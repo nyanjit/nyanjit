@@ -1167,12 +1167,21 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
 
 ## Requests from the wao front end (2026-11-09)
 
-- [ ] Emit `ContextExternal` units for a non-host architecture and CPU profile
-  (the user expects this to work; schedule after the slot-layout round). Skip
-  the host checks for external units in `Unit.encoded` and baseline
-  `templateFor`, update the `Unit.Template` contract and the tests that pin
-  `ErrUnsupported`, and accept it on a byte comparison of cross-emitted against
-  native output under QEMU. 32-bit hosts emitting 64-bit code are unaudited.
+- [x] Emit `ContextExternal` units for a non-host architecture and CPU profile.
+  Done 2026-11-10: external units encode for any target and profile in both
+  tiers, `Bind` still refuses them, and they embed the 4/π table
+  (`machine.OpLiteralAddress`); 592,800 cross-emitted rows on six hosts,
+  386 included, equal each target's own output (JOURNAL 2026-11-10).
+- [ ] ppc64le POWER10: form `OpLiteralAddress` with `PADDI` (R=1) instead of the
+  24-byte BCL/MFLR sequence every level uses now, once code placement
+  guarantees that a prefixed instruction never crosses a 64-byte boundary
+  (hardened entries and `LinkAt` bases are only 16-byte aligned).
+- [x] `TestVariableSlotsWarmSortAndCalls` panics on 386 (QEMU) with
+  `ErrInvalidFunction` from `slotCallProgram`, already at 4284df3: the test
+  builds its call program for a 64-bit host. Found by the cross-emission
+  round's QEMU gates; the rest of that shard passes without it.
+  Fixed 2026-11-10: `slotCallProgram` now builds the call target with
+  `builder.NativeBits`; the slot tests pass on 386 under QEMU.
 - [ ] Decide and build apartments: a compiler-owned interface for generated
   functions that call each other, with bodies placed by their dependencies
   (calls, tail calls, address-taken functions). Design and open questions:
@@ -1206,3 +1215,107 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
 - [ ] Check f64 `FTrunc` and `FRoundToEven` on a signalling NaN. From reading
   `builder/math_functions.go`, not run: both return it through integer
   operations, so it stays signalling, which Wasm does not allow.
+- [ ] Performance findings from wao (2026-11-10; arm64, optimized tier, C ABI,
+  `ContextExternal`; wao is 1.5-1.6x slower than wazero on Emscripten C benchmarks).
+  IR and hot-loop disassembly: `.agents-workspace/tmp/wao-perf-20261110/`. Most
+  costly first:
+  1. Loop-head register rotation. With about 15 live values, a Branch whose cold arm
+     leaves the loop gets a one-step rotation of 14 registers on both edges (a cycle
+     through a scratch register), plus a reverse rotation before the compare: about
+     30 moves per iteration. The block-parameter homes are assigned rotated against
+     their incoming values. No plan covers this yet.
+  2. Float loads and stores go through GPRs: `ldr w15; fmov s0, w15` and
+     `fmov w19, s0; str w19` for `OpLoad32`/`OpStore32` feeding or fed by FP ops.
+  3. Address arithmetic is not folded: `OpAdd(base, index)` then a load gives
+     `add; ldr` instead of `ldr [x1, x14]`; a constant offset as well gives two adds.
+  4. `OpShiftLeftBy` with a count `OpAnd(b, 31)` keeps the `cmp #32; csel` for
+     saturation, although the AND bounds the count below the width.
+  wao's later data: the rotation persists on both edges of a branch with no join
+  below it, so joins do not cause it. These four are now the bulk of the remaining
+  gap (2026-11-10 JOURNAL entry).
+- [ ] wao's requested priority (2026-11-10, relayed from its session: "We shouldn't
+  lose against wazero"; scheduling is the user's call). Even with no bounds checks,
+  wao trails wazero 1.5x on memory-heavy and 1.26x on SQLite, so the gap is code
+  generation. In order:
+  1. Value threading and block-parameter homes: the loop-head rotation above, and in
+     fib's loop (`bench_named.wasm` function 24) 5 moves between caller-saved
+     (x0-x4) and callee-saved (x19-x23) homes before and after every call, plus the
+     head shuffle. wao measured rematerializing its context loads at each use instead
+     of keeping them live 4-10% faster, so fewer values live across blocks and calls
+     pays more than the extra L1 loads.
+  2. FP loads and stores through GPRs (finding 2 above).
+  3. A conditional trap or exit that does not end the block, so bounds checks stop
+     splitting blocks. New IR, so new API. Upper bound from wao's no-check run:
+     -6% memory-heavy, -9% SQLite.
+- [ ] Diagnosis of wao's priorities (2026-11-10, report and prototype diff in
+  `.agents-workspace/tmp/codegen-diag-20261110/`; static arm64 counts only, nothing
+  executed or timed). No-API fixes, ranked:
+  1. Preserved Var homes when the function calls (prototype P2): `compile/scoped_variables.go`
+     offers preserved registers only when Vars outnumber volatile ones, and the
+     "preserved first when calling" ordering needs `PreservesRegister`, which the arm64
+     and amd64 policies lack. -20 to -25% code on wao's large functions (start 39,840 ->
+     29,888 bytes). Needs a gate on calls in hot paths: it grew a riscv64 managed frame
+     past `TestVariableSlotsManagedFrame`'s limit.
+  2. Value-based label-parameter homes (P1): `compile/program_control.go` gives label
+     parameter i the i-th volatile register, and threading orders parameters
+     differently per label, so edges permute (rotation-ssa: about 70 -> 38 instructions
+     per iteration). Parameters past the volatile registers get unshared slots, the
+     cause of balance-ssa's `LimitSpillWords`. -10 to -13% alone, -24 to -28% with P2
+     and P3. Prototype handles one-word integers only.
+  3. Two-part branch conditions with a constant outside +-4095 leave the register path
+     (`compile/emitter_control.go:1978`), so wao's back edge stages 7 values through the
+     stack (P3: particle loop 122 -> 107 instructions, stack accesses 15 -> 2).
+     wao has since moved its preemption poll out of the loop condition (back edge
+     `Branch(cond)`, then a separate `guard == StackPreempt` branch; calls 426 -> 422
+     ms, memory-heavy 337 -> 332), so its loops no longer produce this case. The fix
+     still matters for two-part conditions with large constants in general.
+  Fixes that need API (signatures in the report): FP loads and stores in FP registers
+  (`compile/fp_residency.go` never places a load there; no machine FP load/store with
+  an arbitrary address); address folding for 8/16/32-bit accesses
+  (`compile/select.go:1240`); masked shift counts; `LimitCrossBlockValues` for the
+  threading budget.
+- [ ] The optimized tier returns a bare `ErrInvalidFunction` for an amd64 C call with 7
+  arguments, where the baseline tier returns `ErrBackendLimit` ("amd64 7 arguments (C
+  call), limit 6"). Reproduced on wao's arm64 Var-form `start.json` and `balance.json`
+  lowered for amd64 (`.agents-workspace/tmp/wao-perf-20261110/zz_waodump_test.go`).
+  Validated IR rejected as invalid function is a required fix.
+- [ ] Spill quality on very large functions: on SQLite's largest functions (arm64,
+  optimized tier) wao measured all locals in stack memory 8% faster than keeping
+  only the most-merged locals in memory and the rest SSA, which still needed 56 of
+  57 locals in memory for `sqlite3_step`. Spills and moves around SSA values cost
+  more there than plain loads and stores. For normal functions SSA is 13-60% faster.
+  The same functions hit `LimitArguments` and `LimitSpillWords` (4096); wao retries
+  them with every local in memory. Correction from wao: the 8% compares keeping only
+  the most-merged locals in memory against all locals in memory, over 14 functions;
+  `sqlite3_step` compiles only with 56 or more of its 57 locals in memory. Its
+  `LimitArguments` is not an argument count but the cross-block threading budget,
+  `8 * len(Instructions) + 1<<16` (`compile/cross_block.go:211`; 398,113 > 398,112),
+  which counts each block a value is threaded through plus its predecessors. The
+  error kind misleads front ends; consider a clearer kind or detail. The loop-head
+  rotation above probably comes from the same mechanism: values threaded through
+  label parameters whose homes differ from their sources.
+  Reproducers (from wao; read `README.txt` first, the dumps need the
+  `OpStackAddress` patch): `.agents-workspace/tmp/wao-perf-20261110/repro/`,
+  `rotation-ssa.json` (195 instructions) and `sqlite3_step-{ssa,memory}.json`.
+  Current-form Var dumps (2026-11-10, `ProgramBuilder.Var`, polls on their own
+  branch): `repro/vars2/` (rotation, fib, start, balance).
+  Spill-quality case: SQLite's `balance` (`balance-{ssa,partial20,memory}.json`).
+  All SSA fails with `LimitSpillWords` (4097 > 4096); with 20 of 44 locals in memory
+  it compiles 13,000 instructions to 145,124 bytes of code; with all 44 in memory,
+  14,774 instructions to 53,440 bytes. Keeping 24 locals as SSA nearly triples the
+  code.
+- [ ] Stack-limit checks: wao declares an 8-byte stack area only to get the stack
+  address for its limit compare, and every such function zeroes the area at entry
+  (one add and one store per call). An operation that yields the stack pointer
+  without an area would remove both; it would be new API.
+- [ ] Binaries importing nyanjit are dynamically linked even with `CGO_ENABLED=0`:
+  `backend/execution` imports `purego` (foreign callbacks), which pulls in
+  `ld-linux` (confirmed 2026-11-10 with an example built on arm64). Decide whether
+  static linking matters, for example making the foreign-callback path optional.
+- [ ] Revisit the OnesCount phase-2 compile-time cost (accepted for now by the user,
+  2026-11-10, to be revisited): amd64/base/scopes +1.1% and amd64/base/small +1.0%
+  in two 20-pair blocks, with identical instruction counts (callgrind 5,091,263 vs
+  5,091,266 per op) and the new code never executed on those rows. 16 padded layouts
+  do not average it out (+0.4% to +1.7%). Needs hardware counters (`perf` is
+  unavailable on this host) or another host to name the mechanism. Evidence:
+  `.agents-workspace/tmp/onescount2-review-20261110/timing/report.txt`.

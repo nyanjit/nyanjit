@@ -149,6 +149,16 @@ type baselineLiteralArch interface {
 	encodePool(e *baselineEngine, enc baselineEncoder, pc, base int, pool []uint64) error
 }
 
+// baselineTableArch places a table after the code and literal pool and
+// loads its address (pkTable). Every architecture implements it.
+type baselineTableArch interface {
+	// tableLong reports whether pkTable must use its long form in code of
+	// at most size bytes, table included.
+	tableLong(size int) bool
+	// encodeTable emits zero padding from pc to base, then data.
+	encodeTable(e *baselineEngine, enc baselineEncoder, pc, base int, data []byte) error
+}
+
 // baselineFloatBrancher is implemented by an architecture whose
 // floating-point compare leaves flags that decide the comparison. For
 // OpFCompare record r, it returns the integer branch condition that holds

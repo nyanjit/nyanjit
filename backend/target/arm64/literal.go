@@ -13,13 +13,78 @@ func LiteralSize(ins machine.Instruction) int {
 	if ins.Op == machine.OpLiteralData {
 		return len(ins.Data)
 	}
-	if ins.Op != machine.OpLiteralLoad || !validInstructionRegisters(&ins) {
+	if ins.Op != machine.OpLiteralLoad && ins.Op != machine.OpLiteralAddress || !validInstructionRegisters(&ins) {
 		return 0
+	}
+	if ins.Op == machine.OpLiteralAddress {
+		if ins.Long {
+			return 8
+		}
+		return 4
 	}
 	if ins.Long {
 		return 20
 	}
 	return 4
+}
+
+// literalAddressFarLimit bounds the long form's distance: ADR adds the low 12
+// bits and ADD or SUB (immediate, LSL #12) up to 4095 pages.
+const literalAddressFarLimit = 4095 << 12
+
+// literalAddressPlan forms OpLiteralAddress: ADR within ±1 MiB, or ADR and
+// ADD/SUB with LSL #12 within about ±16 MiB. Both are relative to the code
+// itself, so the address is right wherever the code is placed, and both
+// write only X(A): the long form must not touch X16, which holds an outbound
+// call's target while arguments are placed.
+func literalAddressPlan(ins machine.Instruction, pc int, text bool) (concretePlan, error) {
+	if pc < 0 || ins.Disp > math.MaxInt64 {
+		return concretePlan{}, backend.ErrBackendLimit
+	}
+	if !validGeneralRegisters(ins.A) || ins.A == 31 {
+		return concretePlan{}, machine.ErrUnsupportedOperation
+	}
+	delta := int64(ins.Disp) - int64(pc)
+	a := uint32(ins.A)
+	var p concretePlan
+	if !ins.Long {
+		if delta < -(1<<20) || delta >= 1<<20 {
+			return concretePlan{}, fmt.Errorf("arm64 literal address needs the far form: %w", backend.ErrBackendLimit)
+		}
+		u := uint32(delta)
+		p.parts[0].word = 0x10000000 | (u&3)<<29 | (u>>2&0x7ffff)<<5 | a
+		if text {
+			p.parts[0].text = fmt.Sprintf("adr %s, %#x # literal", registerNameFor("X", a), ins.Disp)
+		}
+		p.n = 1
+		return p, nil
+	}
+	if delta < -literalAddressFarLimit || delta > literalAddressFarLimit+4095 {
+		return concretePlan{}, fmt.Errorf("arm64 literal address offset exceeds the long form's reach: %w", backend.ErrBackendLimit)
+	}
+	// delta = low + pages<<12 with low in [0, 4095]; SUB for a negative page
+	// count.
+	pages, sub := delta>>12, false
+	if delta < 0 {
+		pages, sub = (-delta+4095)>>12, true
+	}
+	low := delta - pages<<12
+	if sub {
+		low = delta + pages<<12
+	}
+	u := uint32(low)
+	p.n = 2
+	p.parts[0].word = 0x10000000 | (u&3)<<29 | (u>>2&0x7ffff)<<5 | a
+	add, mnemonic := uint32(0x91400000), "add"
+	if sub {
+		add, mnemonic = 0xd1400000, "sub"
+	}
+	p.parts[1].word = add | uint32(pages)<<10 | a<<5 | a
+	if text {
+		p.parts[0].text = fmt.Sprintf("adr %s, %#x", registerNameFor("X", a), int64(pc)+low)
+		p.parts[1].text = fmt.Sprintf("%s %s, %s, #%#x, lsl #12 # literal %#x", mnemonic, registerNameFor("X", a), registerNameFor("X", a), pages, ins.Disp)
+	}
+	return p, nil
 }
 
 // The far form uses the current PC plus a signed offset, avoiding assumptions
@@ -73,7 +138,7 @@ func literalPlan(ins machine.Instruction, pc int, text bool) (concretePlan, erro
 	return p, nil
 }
 func (e *ByteAssembler) Literal(ins machine.Instruction) error {
-	if !e.require(ins.Op == machine.OpLiteralLoad || ins.Op == machine.OpLiteralData) {
+	if !e.require(ins.Op == machine.OpLiteralLoad || ins.Op == machine.OpLiteralData || ins.Op == machine.OpLiteralAddress) {
 		return e.err
 	}
 	if !e.require((validInstructionRegisters(&ins))) {
@@ -89,7 +154,23 @@ func (e *ByteAssembler) Literal(ins machine.Instruction) error {
 		}
 		return nil
 	}
+	if ins.Op == machine.OpLiteralAddress {
+		return e.literalAddress(ins)
+	}
 	plan, err := literalPlan(ins, e.pc, false)
+	if err != nil {
+		return err
+	}
+	for _, i := range plan.parts[:plan.n] {
+		e.words = append(e.words, i.word)
+	}
+	return nil
+}
+
+// literalAddress encodes OpLiteralAddress. It is apart from Literal's load
+// path, which copies its plan once.
+func (e *ByteAssembler) literalAddress(ins machine.Instruction) error {
+	plan, err := literalAddressPlan(ins, e.pc, false)
 	if err != nil {
 		return err
 	}
@@ -107,7 +188,13 @@ func (e *TextAssembler) Literal(ins machine.Instruction) error {
 		e.pc += len(ins.Data)
 		return nil
 	}
-	plan, err := literalPlan(ins, e.pc, true)
+	var plan concretePlan
+	var err error
+	if ins.Op == machine.OpLiteralAddress {
+		plan, err = literalAddressPlan(ins, e.pc, true)
+	} else {
+		plan, err = literalPlan(ins, e.pc, true)
+	}
 	if err != nil {
 		return err
 	}

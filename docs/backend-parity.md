@@ -6,7 +6,8 @@ This reference describes native operations, portable fallbacks and ABI restricti
 
 Use `compile.TargetSpec.CPU`, described in [CPU profiles](cpu-profiles.md).
 Explicit cross-target assembly uses a deterministic baseline. Native compilation
-rejects extensions not verified for the executing process. `EmissionReport.CPU`
+rejects extensions not verified for the executing process, except for
+`ContextExternal` units, which encode for any profile and never run here. `EmissionReport.CPU`
 records the resolved profile. `TargetSpec.Vectors` controls vector
 legalization independently.
 

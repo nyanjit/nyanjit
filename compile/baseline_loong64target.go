@@ -235,6 +235,12 @@ func (loong64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 			return 20
 		}
 		return 16
+	case pkTable:
+		// PCADDU12I and ADDI.D, then MOVGR2FR.D into an FP destination.
+		if p.a >= fpBase {
+			return 12
+		}
+		return 8
 	case pkSpill, pkReload:
 		return loong64MemorySize(loong64Offset(e, p.imm))
 	case pkCmpImm:
@@ -489,6 +495,13 @@ func loong64Assembler(enc baselineEncoder) *targetloong64.ByteAssembler {
 	return enc.(*targetloong64.ByteAssembler)
 }
 
+// tableLong: PCADDU12I and ADDI.D reach the table from any baseline code.
+func (loong64BaselineArch) tableLong(int) bool { return false }
+
+func (loong64BaselineArch) encodeTable(e *baselineEngine, enc baselineEncoder, pc, base int, data []byte) error {
+	return loong64Assembler(enc).Literal(machine.Instruction{Op: machine.OpLiteralData, Data: baselineTableBytes(pc, base, data)})
+}
+
 func (loong64BaselineArch) encode(e *baselineEngine, enc baselineEncoder, ps []bPhys, pc int, labels []int32) (int, error) {
 	a := loong64Assembler(enc)
 	for i := range ps {
@@ -586,6 +599,18 @@ func loong64EncodeOne(e *baselineEngine, a *targetloong64.ByteAssembler, p *bPhy
 			loong64FloatMove(a, p.a, loong64Transit)
 		} else {
 			a.Symbol(breg(p.a), name)
+		}
+	case pkTable:
+		a.SetPC(pc)
+		d := p.a
+		if p.a >= fpBase {
+			d = loong64Transit
+		}
+		if err := a.Literal(machine.Instruction{Op: machine.OpLiteralAddress, A: breg(d), Disp: uint64(e.emit.tableBase)}); err != nil {
+			return err
+		}
+		if p.a >= fpBase {
+			loong64FloatMove(a, p.a, loong64Transit)
 		}
 	case pkSpill:
 		if p.a >= fpBase {

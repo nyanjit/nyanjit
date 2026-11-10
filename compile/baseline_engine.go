@@ -159,6 +159,7 @@ type baselineEngine struct {
 	hasGoCall       bool
 	hasCall         bool
 	hasSyscall      bool
+	hasTable        bool // a pkTable was emitted
 	memRead         bool
 	memWrite        bool
 	loads           bool
@@ -246,7 +247,7 @@ func (e *baselineEngine) reset() {
 	clear(e.predMemo)
 	e.usedSymbols = nil
 	e.returns, e.partsReturns = 0, 0
-	e.hasVector, e.hasGoCall, e.hasCall, e.hasSyscall = false, false, false, false
+	e.hasVector, e.hasGoCall, e.hasCall, e.hasSyscall, e.hasTable = false, false, false, false, false
 	e.memRead, e.memWrite, e.fpArith = false, false, false
 	e.loads, e.stores, e.branches, e.hasFunctionCall = false, false, false, false
 	e.vectors, e.wholeProgram = nil, false

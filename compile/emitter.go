@@ -109,6 +109,7 @@ type physicalEmitter struct {
 	hardenErr          error
 	literalFrame       bool // PPC managed literals need a saved LR for asynchronous unwind.
 	hasLiteral         bool
+	embedTables        bool // load built-in tables from the literal pool (compileOptions.external)
 	atomicKeepsFlags   bool // every selected atomic expansion preserves the CPU flags
 	vectorHomes        int
 	spillLimit         int
@@ -233,7 +234,21 @@ func (e *physicalEmitter) constant(dst physReg, value uint64) {
 	e.append(physicalInsn{Op: pConst, A: dst, Imm: value})
 }
 func (e *physicalEmitter) symbol(dst physReg, name string) {
+	if e.embedTables && name == ir.MathPi4Symbol {
+		e.literalAddress(dst, mathPi4Bytes)
+		return
+	}
 	e.append(physicalInsn{Op: pSymbol, A: dst, Symbol: name})
+}
+
+// symbolPair loads a 64-bit symbol into a 386 register pair, low word in lo.
+func (e *physicalEmitter) symbolPair(lo, hi physReg, name string) {
+	if e.embedTables && name == ir.MathPi4Symbol {
+		e.literalAddress(lo, mathPi4Bytes)
+		e.constant(hi, 0)
+		return
+	}
+	e.append(physicalInsn{Op: machine.OpSymbol, Bits: 64, A: lo, HighA: hi, Symbol: name})
 }
 func (e *physicalEmitter) move(dst, src physReg) {
 	e.append(physicalInsn{Op: pMove, A: dst, B: src})

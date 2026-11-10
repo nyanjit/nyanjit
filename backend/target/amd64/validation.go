@@ -1,6 +1,8 @@
 package amd64
 
 import (
+	"math"
+
 	"github.com/moriyoshi/nyanjit/backend"
 	"github.com/moriyoshi/nyanjit/backend/machine"
 	"github.com/moriyoshi/nyanjit/backend/op"
@@ -20,6 +22,17 @@ func (e *ByteAssembler) displacement(from, to, bits, alignment int) bool {
 	}
 	delta := int64(to) - int64(from)
 	return e.require(delta%int64(alignment) == 0 && delta >= -(int64(1)<<(bits-1)) && delta < int64(1)<<(bits-1))
+}
+
+// literalDisplacement checks the rel32 from the end of a size-byte
+// instruction at pc to the literal at disp. It works in int64, so a 32-bit
+// host truncates neither disp nor pc+size.
+func (e *ByteAssembler) literalDisplacement(pc, size int, disp uint64) bool {
+	if pc < 0 || disp > math.MaxInt64 {
+		return e.require(false)
+	}
+	delta := int64(disp) - (int64(pc) + int64(size))
+	return e.require(delta >= math.MinInt32 && delta <= math.MaxInt32)
 }
 
 // Complete GP views use the table extent as their domain. This folds to the
@@ -74,6 +87,8 @@ func validInstructionRegisters(i *machine.Instruction) bool {
 		return validVectorRegister(i.A) && (i.Bits == 0 || i.Bits == 32 || i.Bits == 64) && validSlot(i.Slot, 0)
 	case machine.OpLiteralLoad:
 		return validVectorRegister(i.A) && (i.Bits == 32 || i.Bits == 64 || i.Bits == 128)
+	case machine.OpLiteralAddress:
+		return validGeneralRegisters(i.A) && i.A != 4
 	case machine.OpFloatMove:
 		return validFloatRegisters(i.A, i.B) && (validVectorRegister(i.A) || validVectorRegister(i.B))
 	case machine.OpFloatBits, machine.OpFloatUnary:

@@ -61,8 +61,9 @@ func (t *Template) Relocations() []machine.Relocation {
 }
 
 // Bytes returns a linked copy of the code for use without a mapping address.
-// Code-relative references (386 floating-point literals) return
-// machine.ErrCodeBaseRequired; use LinkAt for those. A symbol without a
+// Code-relative references (386 floating-point literals, and the address of
+// a table embedded in 386 code) return machine.ErrCodeBaseRequired; use
+// LinkAt for those. A symbol without a
 // binding returns machine.ErrUnboundSymbol, and a zero binding or a nil
 // Template backend.ErrInvalidFunction. The bytes take no share of the
 // template's Finalizers: keep the program they came from, and so its

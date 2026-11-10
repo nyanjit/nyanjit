@@ -36,7 +36,8 @@ func linkRelocations(code []byte, relocations []Relocation, bindings map[string]
 			}
 			off := relocation.Offset
 			if relocation.Symbol == "" && off >= 0 && off <= len(linked)-5 && linked[off]&0xf8 == 0xb8 {
-				// A jump table's MOV r32, imm32 of the table address.
+				// The MOV r32, imm32 of a jump table's or OpLiteralAddress's
+				// pool address.
 				const max = uint64(0xffffffff)
 				if relocation.TargetOffset > uint64(len(linked))-4 || *base > max || uint64(len(linked))-1 > max-*base {
 					return nil, backend.ErrInvalidFunction

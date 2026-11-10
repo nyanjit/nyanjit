@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"slices"
-	"strconv"
 	"sync"
 
 	"github.com/moriyoshi/nyanjit/ir"
@@ -77,6 +76,9 @@ type promotionPolicy struct {
 	// wordBits is the width of a general register; a part wider than it
 	// takes several of capacity's registers (64-bit parts on 386).
 	wordBits uint8
+	// addressBits is the target's address width. It is set for every target,
+	// where wordBits is set only for the function-wide policy.
+	addressBits uint8
 }
 
 // promotionPolicyFor returns the policy for lowering with options.
@@ -97,9 +99,9 @@ func promotionPolicyFor(options compileOptions) promotionPolicy {
 		return promotionPolicy{blockCapacity: 1}
 	}
 	if !onlineAllocation || t.RegisterBits() < 64 {
-		return promotionPolicy{blockCapacity: 1}
+		return promotionPolicy{blockCapacity: 1, addressBits: t.RegisterBits()}
 	}
-	return promotionPolicy{loopCarried: true, capacity: [2]int{t.Registers().Len() + len(preservedAllocatable(t)), 0}, wordBits: t.RegisterBits()}
+	return promotionPolicy{loopCarried: true, capacity: [2]int{t.Registers().Len() + len(preservedAllocatable(t)), 0}, wordBits: t.RegisterBits(), addressBits: t.RegisterBits()}
 }
 
 // promotionRetry reports whether lowering that failed with err after
@@ -211,7 +213,7 @@ func promoteVariables(p *ir.Program, facts *programFacts, policy promotionPolicy
 	for v := range promote {
 		promote[v] = true
 	}
-	pinCallGoTargets(p, promote)
+	pinCallGoTargets(p, promote, policy.addressBits)
 	pr := newVariablePromoter(p, facts, policy)
 	defer pr.release()
 	pr.buildBlocks()
@@ -236,8 +238,10 @@ func promoteVariables(p *ir.Program, facts *programFacts, policy promotionPolicy
 }
 
 // pinCallGoTargets keeps the Vars whose Gets callableGoTargets reads to prove
-// a CallGo target.
-func pinCallGoTargets(p *ir.Program, promote []bool) {
+// a CallGo target. A cast to addressBits or more keeps the address, as
+// callableGoTargets assumes; addressBits is the target's, never the host's,
+// so a unit lowers the same on every host.
+func pinCallGoTargets(p *ir.Program, promote []bool, addressBits uint8) {
 	for n := range p.Instructions {
 		ins := &p.Instructions[n]
 		if ins.Op != ir.OpCallGo || len(ins.Args) == 0 {
@@ -246,7 +250,7 @@ func pinCallGoTargets(p *ir.Program, promote []bool) {
 		target := ins.Args[0]
 		for steps := 0; steps < len(p.Instructions); steps++ {
 			t := &p.Instructions[target]
-			if t.Op == ir.OpCastUnsigned && t.Bits >= uint8(strconv.IntSize) {
+			if t.Op == ir.OpCastUnsigned && t.Bits >= addressBits {
 				target = t.A
 				continue
 			}

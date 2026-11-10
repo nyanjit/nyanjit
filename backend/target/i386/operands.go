@@ -135,6 +135,8 @@ var operandFields = [...]operandField{
 	machine.OpCompareSet:   fieldsABC | fieldBits | fieldCondition,
 	machine.OpReverseBytes: fieldsAB | fieldBits,
 	machine.OpAtomic:       fieldsABCD | fieldHighA | fieldBits | fieldImm | fieldArithmetic | fieldSlot,
+	// Data and Imm place the pool entry; the encoder reads only A and Disp.
+	machine.OpLiteralAddress: fieldA | fieldDisp,
 }
 
 // clearUnused zeroes the fields i's opcode does not read.

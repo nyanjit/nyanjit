@@ -1314,6 +1314,10 @@ func (e *baselineEngine) constant(r int8, v uint32) {
 		e.alloc.used |= regBit(e.m.transit)
 	}
 	if c.fl&rfSymbol != 0 {
+		if e.embedsTable(c.imm) {
+			e.put(bPhys{k: pkTable, w: c.bits, a: r})
+			return
+		}
 		e.put(bPhys{k: pkSymbol, w: c.bits, a: r, imm: c.imm})
 		return
 	}
@@ -1324,6 +1328,17 @@ func (e *baselineEngine) constant(r int8, v uint32) {
 		p.k, p.w = pkLiteral, 64
 	}
 	p.sz = uint8(e.size(p))
+}
+
+// embedsTable reports whether symbol index symbol names a table that this
+// unit embeds after its code: ir.MathPi4Symbol in a ContextExternal unit,
+// which runs where this process's copy is not mapped.
+func (e *baselineEngine) embedsTable(symbol uint64) bool {
+	if e.f.Context != ContextExternal || e.symbols[symbol] != ir.MathPi4Symbol {
+		return false
+	}
+	e.hasTable = true
+	return true
 }
 
 // moveTo copies v to location dst (a register or slot) without changing

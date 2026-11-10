@@ -271,6 +271,16 @@ func (x arm64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 			return 20
 		}
 		return 4
+	case pkTable:
+		// ADR, or ADR and ADD in the long form; FMOV into an FP destination.
+		n := 4
+		if p.sub != 0 {
+			n = 8
+		}
+		if p.a >= fpBase {
+			n += 4
+		}
+		return n
 	case pkFrameEnter:
 		return targetarm64.FrameEnterSize(int(p.imm))
 	case pkFrameLeave:
@@ -554,6 +564,18 @@ func arm64EncodeOne(e *baselineEngine, a arm64Encoder, p *bPhys, pc int, labels 
 		a.SetPC(pc)
 		return a.Literal(machine.Instruction{Op: machine.OpLiteralLoad, A: breg(p.a), Bits: 64,
 			Disp: uint64(e.emit.poolBase + 8*int(p.imm)), Long: p.sub != 0})
+	case pkTable:
+		a.SetPC(pc)
+		d := breg(p.a)
+		if p.a >= fpBase {
+			d = breg(arm64X16)
+		}
+		if err := a.Literal(machine.Instruction{Op: machine.OpLiteralAddress, A: d, Disp: uint64(e.emit.tableBase), Long: p.sub != 0}); err != nil {
+			return err
+		}
+		if p.a >= fpBase {
+			a.Float(machine.Instruction{Op: machine.OpFloatMove, Bits: 64, A: breg(p.a), B: d})
+		}
 	case pkFloatABI:
 		a.Float(machine.Instruction{Op: machine.OpFloatMove, Bits: p.w, A: breg(p.a), B: breg(p.b)})
 	default:
@@ -785,6 +807,14 @@ func arm64BinaryImmediate(a arm64Encoder, o ir.Opcode, w uint8, d, s backend.Reg
 // literalsLong reports whether a load in code of size bytes may be beyond
 // LDR (literal)'s 1 MiB reach.
 func (arm64BaselineArch) literalsLong(size int) bool { return size >= 1<<20-4 }
+
+// tableLong reports whether ADR may not reach the table in code of size
+// bytes.
+func (arm64BaselineArch) tableLong(size int) bool { return size >= 1<<20-4 }
+
+func (arm64BaselineArch) encodeTable(e *baselineEngine, enc baselineEncoder, pc, base int, data []byte) error {
+	return enc.(arm64Encoder).Literal(machine.Instruction{Op: machine.OpLiteralData, Data: baselineTableBytes(pc, base, data)})
+}
 
 func (arm64BaselineArch) encodePool(e *baselineEngine, enc baselineEncoder, pc, base int, pool []uint64) error {
 	return enc.(arm64Encoder).Literal(machine.Instruction{Op: machine.OpLiteralData, Data: baselinePoolBytes(e, pc, base, pool)})

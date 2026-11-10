@@ -77,6 +77,9 @@ func validInstructionRegisters(i *machine.Instruction) bool {
 		return validVectorRegister(i.A) && (i.Bits == 0 || i.Bits == 32 || i.Bits == 64) && validSlot(i.Slot, 0)
 	case machine.OpLiteralLoad:
 		return validVectorRegister(i.A) && (i.Bits == 32 || i.Bits == 64)
+	case machine.OpLiteralAddress:
+		// x0 would discard the address.
+		return i.A != 0 && validGeneralRegisters(i.A)
 	case machine.OpFloatMove:
 		return validFloatRegisters(i.A, i.B) && (validVectorRegister(i.A) || validVectorRegister(i.B))
 	case machine.OpFloatBits, machine.OpFloatUnary:

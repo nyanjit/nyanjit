@@ -133,6 +133,8 @@ var operandFields = [...]operandField{
 	machine.OpCompareSet:   fieldsABC | fieldBits | fieldCondition,
 	machine.OpReverseBytes: fieldsAB | fieldBits,
 	machine.OpAtomic:       fieldsABCD | fieldBits | fieldImm | fieldArithmetic,
+	// Data and Imm place the literal; the encoder reads only A and Disp.
+	machine.OpLiteralAddress: fieldA | fieldDisp,
 }
 
 // clearUnused zeroes the fields i's opcode does not read.

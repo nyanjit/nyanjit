@@ -312,7 +312,7 @@ Callable targets must be fixed, closure-free Go function entries supplied as con
 
 `Func.ABI` selects the generated function's entry convention; each `CallC`, `CallGo` and `Syscall` selects its callee convention independently. `Func.Floats` marks entry parameters and the result that travel in floating point registers, so an entry can be a `func(float64) float64`: `Code.Call` and `CallPair` route the marked words through FP registers, `Code.Func` accepts `float32`/`float64` exactly where they are marked, and `Unit.Report().ArgumentLocations()` names the FP registers. Managed frames require pointer-free generated values and a supported Go runtime. `compile.PreflightCall` reports call locations and conservative clobbers, and `Unit.Report()` reports the generated body's register, memory, stack and workspace effects.
 
-Supported targets are `amd64`, `arm64`, `386`, `riscv64`, `loong64` and `ppc64le` (big-endian `ppc64` is rejected). An explicit architecture defaults to its baseline CPU, including on the host. Leaving the architecture empty detects host CPU features. `NativeBits` and `ParamNative` follow the process building the IR, so choose explicit widths for cross-target programs. Callable code and native bytes require the host target.
+Supported targets are `amd64`, `arm64`, `386`, `riscv64`, `loong64` and `ppc64le` (big-endian `ppc64` is rejected). An explicit architecture defaults to its baseline CPU, including on the host. Leaving the architecture empty detects host CPU features. `NativeBits` and `ParamNative` follow the process building the IR, so choose explicit widths for cross-target programs. Callable code requires the host target, and so do the templates of every context except `ContextExternal`: an external unit encodes for any supported target and CPU profile, since it never runs in this process.
 
 The stack policy chooses where spills live. `abi.StackNoUse` leaves the stack pointer unchanged and uses the workspace that `Code.Call` supplies. `abi.StackPlatform` permits a bounded stack frame of up to `StackPolicy.BytesAvailable` bytes. The budget includes ABI frame overhead as well as spill slots; arm64 reserves both a saved link-register word and a saved frame-pointer word (with 16-byte alignment), so 128 bytes permits fewer spills than 128 bytes of value storage. Outbound calls and system calls require `StackPlatform`.
 
@@ -327,7 +327,7 @@ See [CPU profiles](docs/cpu-profiles.md) for ISA selection and [backend parity](
 | `compile.ContextNative` (default) | anywhere, through `Code.Call` | none |
 | `compile.ContextForeign` | a C call in a foreign (non-Go-managed) thread context | C functions |
 | `compile.ContextGoManaged` | a Go-managed call chain (a Go call, or a C entry reached through a Go runtime callback) | Go functions directly, C functions through the runtime gateway. The frame is registered with the Go runtime when bound; generated values must be pointer-free (`AssumePointerFree`). |
-| `compile.ContextExternal` | outside this process, for example from an executable file | system calls and C calls to symbols resolved when linking. `Bind` returns `ErrExternalCallOnly`; use `Bytes` or `LinkAt`. |
+| `compile.ContextExternal` | outside this process, for example from an executable file | system calls and C calls to symbols resolved when linking. `Bind` returns `ErrExternalCallOnly`; use `Bytes` or `LinkAt`. Its template encodes for any target and CPU profile, and carries the table inline math reads in its own code. |
 
 #### Argument and result words
 
@@ -539,7 +539,7 @@ if err != nil { log.Fatal(err) }
 fmt.Print(listing)
 ```
 
-**Cross-target units** give exact reports and listings. Go-managed programs with outbound C calls need the target host's gateways for `Listing`, so cross-target they support `ListingSymbolic` only. Templates require the host Linux target and a CPU profile the host supports.
+**Cross-target units** give exact reports and listings. Go-managed programs with outbound C calls need the target host's gateways for `Listing`, so cross-target they support `ListingSymbolic` only. Templates of `ContextExternal` units encode for any supported target and any CPU profile valid for it, with the same bytes the target would produce for itself; `Bind` still refuses them, so the caller runs them on a matching CPU. Templates of the other contexts require the host Linux target and a CPU profile the host supports, because they embed this process's runtime state.
 
 When the program calls C from Go-managed code, the listing has two forms:
 
@@ -667,7 +667,7 @@ All of these packages are public, supported APIs. NyanJIT is not published yet, 
 
 ## FAQ
 
-**Can I inspect code without executing it?** Yes. `Unit.Report` and `Unit.Listing` never encode or map anything. `Unit.Template` gives bytes, relocation records and the report; `Template.Bytes` returns fully linked bytes when a mapping address is unnecessary. For 386 literal-pool loads it returns `compile.ErrCodeBaseRequired`; use `Template.Bind` to map and link automatically, or `Template.LinkAt` when the final address is known. Lower code meant for another process (an executable file, for example) with `compile.ContextExternal`, which permits system calls.
+**Can I inspect code without executing it?** Yes. `Unit.Report` and `Unit.Listing` never encode or map anything. `Unit.Template` gives bytes, relocation records and the report; `Template.Bytes` returns fully linked bytes when a mapping address is unnecessary. For 386 literal-pool loads it returns `compile.ErrCodeBaseRequired`; use `Template.Bind` to map and link automatically, or `Template.LinkAt` when the final address is known. Lower code meant for another process (an executable file, for example) with `compile.ContextExternal`, which permits system calls and encodes for any target. An external unit that uses `FSin`, `FCos` or `FTan` carries their 4/π table after its code; on 386 its address is absolute, so `Bytes` returns `compile.ErrCodeBaseRequired` and `LinkAt` links it.
 
 **Can generated code call Go functions?** Yes, with `Func{Context: compile.ContextGoManaged}`, which registers the pointer-free generated frame with the Go runtime. A C ABI entry can reach this path through a Go runtime callback trampoline. Arbitrary foreign threads cannot call Go through generated code.
 

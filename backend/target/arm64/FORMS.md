@@ -428,6 +428,14 @@ encoder.
 | `OpLiteralData` | `Data=0000803f` | 4 | Raw pool bytes, emitted as little-endian words. The length must be a multiple of 4. |
 | `OpLiteralData` | `Data=000102030405060708090a0b0c0d0e0f` | 16 | A 128-bit constant. |
 | `OpLiteralData` | `Data=001122` | rejected | The length is not a multiple of 4. |
+| `OpLiteralAddress` | `A=3 Disp=8` | 4 | ADR X(A), literal: X(A) gets the address of the pool bytes at absolute PC Disp. The distance is within ±1 MiB and needs no alignment. Data and Imm only place the bytes in the pool. Writes no flags. |
+| `OpLiteralAddress` | `A=3 Disp=1048575` | 4 | The farthest forward distance of the short form. |
+| `OpLiteralAddress` | `A=3 Disp=1048576` | rejected | Outside ADR's range without `Long`. |
+| `OpLiteralAddress` | `A=3 Disp=1048576 Long` | 8 | Long: ADR X(A) to the low 12 bits of the distance, then ADD (or SUB for a negative distance) X(A), X(A), #pages, LSL #12. It is relative to the code, so it holds wherever the code is placed (ADRP would need a page-aligned mapping), and it writes only X(A): X16 may hold a call target. The distance must lie within -4095 pages and +4095 pages plus 4095 bytes. |
+| `OpLiteralAddress` | `A=3 Disp=16777215 Long` | 8 | The farthest forward distance of the long form. |
+| `OpLiteralAddress` | `A=3 Disp=16777216 Long` | rejected | Beyond the long form's reach. |
+| `OpLiteralAddress` | `A=31 Disp=8` | rejected | Register 31 would be XZR. |
+| `OpLiteralAddress` | `V=A:0 Disp=8` | rejected | A must be a general register. |
 
 ## Barriers
 

@@ -74,7 +74,8 @@ const (
 //
 // Units for a target this host cannot run (another architecture, or a CPU
 // profile the host lacks) give exact reports and listings; their Template
-// reports why the code cannot run here. Go-managed outbound C calls use
+// reports why the code cannot run here, except for ContextExternal units,
+// whose Template encodes for that target. Go-managed outbound C calls use
 // gateways from the target host's runtime, so for those units only
 // ListingSymbolic can render them.
 func Lower(t Target, program ir.Input, f Func) (*Unit, error) {
@@ -290,9 +291,13 @@ func (u *Unit) encoded() (emissionTemplate, error) {
 	}
 	u.encodingOnce.Do(func() {
 		u.finishLiterals()
-		if err := validateEmissionTarget(u.options, emitNative); err != nil {
-			u.encodingErr = err
-			return
+		// External code runs elsewhere, so it encodes for any target and
+		// profile. Other units embed this host's runtime state.
+		if u.boundary != boundaryExternal {
+			if err := validateEmissionTarget(u.options, emitNative); err != nil {
+				u.encodingErr = err
+				return
+			}
 		}
 		assembler := newMachineAssembler(u.options, emitNative)
 		if assembler == nil {
@@ -322,10 +327,20 @@ func (u *Unit) encoded() (emissionTemplate, error) {
 // mapping. Go-managed units are checked against the target's managed-frame
 // rules: a frame above the limit returns a *LimitError (LimitFrameBytes),
 // and a target without managed frames, a workspace or a call without a frame
-// return ErrBackendLimit. Native encoding requires the host architecture and
-// a CPU profile the host supports (ErrUnsupported, ErrCPUUnsupported).
-// This holds for external units too: their template's bytes are encoded
-// for the host architecture. Listing describes code for any target.
+// return ErrBackendLimit. Units of the in-process contexts embed this host's
+// runtime state, so encoding them requires the host architecture and a CPU
+// profile the host supports (ErrUnsupported, ErrCPUUnsupported).
+//
+// A ContextExternal unit runs outside this process, so it encodes for any
+// supported architecture and any CPU profile valid for it, and its template
+// carries that target's bytes. Once TargetSpec names the architecture,
+// nothing about this host is read; an empty Architecture still means the
+// host's, with its CPU profile. Bind still
+// returns ErrExternalCallOnly for it, so whoever runs the bytes chooses a
+// matching CPU. Its code embeds the table inline math reads
+// (ir.MathPi4Symbol) instead of linking this process's copy; on 386 that
+// table's address is absolute, so Bytes returns ErrCodeBaseRequired for such
+// a unit and LinkAt links it. Listing describes code for any target.
 func (u *Unit) Template() (*execution.Template, error) {
 	if u != nil && u.baseline != nil {
 		return u.baseline.templateFor(u.view)

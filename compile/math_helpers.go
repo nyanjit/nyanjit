@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"encoding/binary"
 	"unsafe"
 
 	"github.com/moriyoshi/nyanjit/backend/machine"
@@ -60,6 +61,17 @@ var pi4 = [...]uint64{
 	0xd7f6bf623f1aba10,
 	0xac06608df8f6d757,
 }
+
+// mathPi4Bytes is pi4 as little-endian words: the copy a ContextExternal
+// unit embeds in its literal pool, since this process's table is not
+// mapped where external code runs. Every target is little-endian.
+var mathPi4Bytes = func() []byte {
+	out := make([]byte, 0, 8*len(pi4))
+	for _, word := range pi4 {
+		out = binary.LittleEndian.AppendUint64(out, word)
+	}
+	return out
+}()
 
 // mathTableAddress resolves process-local tables used by inline expansions.
 // The static table remains valid for the lifetime of the process.

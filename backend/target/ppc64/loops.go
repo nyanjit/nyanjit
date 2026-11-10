@@ -257,6 +257,8 @@ func touchesPPCRegister(ins machine.Instruction, reg backend.Register) bool {
 		return ins.A == reg
 	case machine.OpPrefetch:
 		return ins.A == reg
+	case machine.OpLiteralAddress:
+		return ins.A == reg || reg == 12 // r12 holds LR during the expansion
 	case machine.OpCompareRegister:
 		return ins.A == reg || ins.B == reg
 	case machine.OpJump, machine.OpJumpIf, machine.OpFrameEnter, machine.OpFrameLeave, machine.OpSaveLink, machine.OpRestoreLink, machine.OpSaveCondition, machine.OpRestoreCondition:

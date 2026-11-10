@@ -426,6 +426,11 @@ must avoid XMM0–XMM2. Bits is 32 (single) or 64 (double).
 | `OpLiteralLoad` | `V=A:3 Bits=16 Disp=64` | rejected | Bits must be 32, 64 or 128. |
 | `OpLiteralLoad` | `A=0 Bits=64 Disp=64` | rejected | A must be an XMM register. |
 | `OpLiteralLoad` | `V=A:3 Bits=64 Disp=0x80000008` | rejected | The RIP-relative displacement must fit rel32. |
+| `OpLiteralAddress` | `A=0 Disp=64` | 7 | `LEA A, [RIP + rel32]`: A receives the absolute address of the pool bytes at PC Disp. Writes no flags. Data and Imm place the entry in the pool and are not read here. |
+| `OpLiteralAddress` | `A=13 Disp=0x80000006` | 7 | R8–R15 set REX.R. The farthest forward reach: rel32 = 2^31 - 1 from the next PC, 7. |
+| `OpLiteralAddress` | `A=0 Disp=0x80000007` | rejected | The RIP-relative displacement must fit rel32. |
+| `OpLiteralAddress` | `A=4 Disp=64` | rejected | A must not be RSP. |
+| `OpLiteralAddress` | `V=A:3 Disp=64` | rejected | A must be a general register. |
 | `OpLiteralData` | `Data=000000000000f03f` | 8 | Raw pool bytes, emitted as given. The size is `len(Data)`. |
 | `OpLiteralData` | `Data=00000080` | 4 | Any length. |
 

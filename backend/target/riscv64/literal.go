@@ -13,13 +13,13 @@ func LiteralSize(ins machine.Instruction) int {
 	if ins.Op == machine.OpLiteralData {
 		return len(ins.Data)
 	}
-	if ins.Op != machine.OpLiteralLoad || !validInstructionRegisters(&ins) {
+	if ins.Op != machine.OpLiteralLoad && ins.Op != machine.OpLiteralAddress || !validInstructionRegisters(&ins) {
 		return 0
 	}
 	return 8
 }
 func (e *ByteAssembler) Literal(ins machine.Instruction) error {
-	if !e.require(ins.Op == machine.OpLiteralLoad || ins.Op == machine.OpLiteralData) {
+	if !e.require(ins.Op == machine.OpLiteralLoad || ins.Op == machine.OpLiteralData || ins.Op == machine.OpLiteralAddress) {
 		return e.err
 	}
 	if !e.require((validInstructionRegisters(&ins))) {
@@ -48,6 +48,12 @@ func (e *ByteAssembler) Literal(ins machine.Instruction) error {
 	}
 	hi := (delta + 2048) >> 12
 	lo := delta - hi*4096
+	if ins.Op == machine.OpLiteralAddress {
+		// AUIPC A, hi20; ADDI A, A, lo12: A holds the pool address.
+		a := uint32(ins.A)
+		e.words = append(e.words, uint32(hi)<<12|a<<7|0x17, iWord(lo, a, 0, a, 0x13))
+		return nil
+	}
 	funct := uint32(3)
 	if ins.Bits == 32 {
 		funct = 2

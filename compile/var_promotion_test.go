@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/moriyoshi/nyanjit/builder"
@@ -9,11 +10,12 @@ import (
 )
 
 // promotionPolicies are the policies the pass runs with: the per-block
-// allocator's and the Online allocator's.
+// allocator's and the Online allocator's, for a target with this host's
+// address width.
 var promotionPolicies = map[string]promotionPolicy{
-	"block":  {blockCapacity: 1},
-	"online": {loopCarried: true, capacity: [2]int{24, 0}},
-	"all":    {loopCarried: true, capacity: [2]int{1 << 20, 0}},
+	"block":  {blockCapacity: 1, addressBits: strconv.IntSize},
+	"online": {loopCarried: true, capacity: [2]int{24, 0}, addressBits: strconv.IntSize},
+	"all":    {loopCarried: true, capacity: [2]int{1 << 20, 0}, addressBits: strconv.IntSize},
 }
 
 // checkPromotion promotes p under every policy, checks that the promoted

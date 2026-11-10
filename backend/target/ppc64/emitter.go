@@ -352,6 +352,8 @@ func (p *expansion) operation(ins machine.Instruction, pc int) error {
 		p.emit(Instruction{Op: Mtlr, A: 12})
 		return nil
 
+	case machine.OpLiteralAddress:
+		return p.literalAddress(ins, pc)
 	case machine.OpConst:
 		p.constant(ins.A, ins.Imm, false)
 	case machine.OpBarrier:

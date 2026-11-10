@@ -295,6 +295,13 @@ func (x ppc64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 			return 24
 		}
 		return 20
+	case pkTable:
+		// Seven instructions in every form (ppc64TableAddress); MTVSRD into
+		// an FP destination.
+		if p.a >= fpBase {
+			return 32
+		}
+		return 28
 	case pkSpill, pkReload, pkCmp, pkJump, pkJumpIf, pkRet:
 		return 4
 	case pkCmpImm:
@@ -479,6 +486,18 @@ func (o *ppc64Encoder) Bytes() []byte                     { return o.asm.Bytes()
 func (o *ppc64Encoder) Relocations() []machine.Relocation { return o.asm.Relocations() }
 func (o *ppc64Encoder) Text() string                      { return o.text.Text() }
 
+// tableLong: the BCL sequence reaches the table from any baseline code.
+func (ppc64BaselineArch) tableLong(int) bool { return false }
+
+func (ppc64BaselineArch) encodeTable(e *baselineEngine, enc baselineEncoder, pc, base int, data []byte) error {
+	o := &enc.(*ppc64Encoder).ppcOut
+	bytes := baselineTableBytes(pc, base, data)
+	if o.asm != nil {
+		return o.asm.Data(bytes)
+	}
+	return o.text.Data(bytes)
+}
+
 func (ppc64BaselineArch) encoder(e *baselineEngine, text bool) baselineEncoder {
 	if text {
 		return &ppc64Encoder{ppcOut{text: targetppc64.NewTextAssembler()}}
@@ -636,6 +655,53 @@ func gr(r int8) backend.Register { return backend.Register(r) }
 func fr(r int8) backend.Register { return backend.Register(r - fpBase) }
 
 type ppcI = targetppc64.Instruction
+
+// ppc64TableAddress forms the embedded table's address in register a (an FP
+// one through R11) with BCL, which overwrites LR, in seven instructions. It
+// never writes R12, which may hold a call's target or a compare's left
+// operand (transit), and leaves LR as it found it unless a frame saved it:
+//   - With a frame, whose entry saved LR: BCL, MFLR, ADDIS, ADDI and three
+//     NOPs.
+//   - Without one: LR goes to R11 (cycle) around BCL, or to R0 when the
+//     destination is R11; R0 is zeroed again, as the Go ABI expects.
+func ppc64TableAddress(e *baselineEngine, o *ppcOut, a int8) {
+	d := a
+	if d >= fpBase {
+		d = ppcCycle
+	}
+	g := gr(d)
+	save := backend.Register(0)
+	if !e.emit.framed && d != ppcCycle {
+		save = gr(ppcCycle)
+	}
+	if !e.emit.framed {
+		o.emit(ppcI{Op: targetppc64.Mflr, A: save})
+	}
+	delta := int64(e.emit.tableBase) - int64(o.pc+4)
+	hi := (delta + 32768) >> 16
+	if delta < -(1<<31) || delta > (1<<31)-32769 {
+		o.fail(fmt.Errorf("baseline ppc64le: table address out of ADDIS reach: %w", ErrBackendLimit))
+		return
+	}
+	o.emit(ppcI{Op: targetppc64.Bc, BO: 20, BI: 31, Imm: 4, Link: true})
+	o.emit(ppcI{Op: targetppc64.Mflr, A: g})
+	o.emit(ppcI{Op: targetppc64.Addis, A: g, B: g, Imm: hi})
+	o.emit(ppcI{Op: targetppc64.Addi, A: g, B: g, Imm: delta - hi*65536})
+	nop := ppcI{Op: targetppc64.Ori, A: 0, B: 0}
+	switch {
+	case e.emit.framed:
+		o.emit(nop)
+		o.emit(nop)
+		o.emit(nop)
+	case save != 0:
+		o.emit(ppcI{Op: targetppc64.Mtlr, A: save})
+		o.emit(nop)
+	default:
+		o.emit(ppcI{Op: targetppc64.Mtlr, A: 0})
+		o.emit(ppcI{Op: targetppc64.Xor, A: 0, B: 0, C: 0})
+	}
+	ppcMove(o, a, d)
+}
 
 func ppcMove(o *ppcOut, d, s int8) {
 	if d == s {
@@ -809,6 +875,8 @@ func ppc64EncodeOne(e *baselineEngine, o *ppcOut, ps []bPhys, i int, pc int, lab
 		o.emit(ppcI{Op: targetppc64.Oris, A: g, B: g})
 		o.emit(ppcI{Op: targetppc64.Ori, A: g, B: g})
 		ppcMove(o, p.a, d)
+	case pkTable:
+		ppc64TableAddress(e, o, p.a)
 	case pkSlotAddress:
 		o.expand(e, machine.Instruction{Op: machine.OpSlotAddress, A: gr(p.a), Slot: int(p.imm)})
 	case pkSpill, pkReload:

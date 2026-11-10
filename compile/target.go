@@ -303,7 +303,7 @@ func (t *resolvedTarget) options(f Func) compileOptions {
 		ABI: f.ABI, ManagedCalls: f.Context == ContextGoManaged,
 		Stack: f.Stack.Practice, StackPointer: f.Stack.Pointer, StackBytesAvailable: f.Stack.BytesAvailable,
 		AssumePointerFree: f.AssumePointerFree, PreferCompactLoops: f.PreferCompactLoops, Harden: f.Harden,
-		Floats: f.Floats,
+		Floats: f.Floats, external: f.Context == ContextExternal,
 	}
 }
 
@@ -322,6 +322,10 @@ type compileOptions struct {
 	Harden              bool
 	// Floats is the entry's float passing (Func.Floats).
 	Floats abi.FloatPassing
+	// external lowers a ContextExternal function, which runs outside this
+	// process: built-in tables (ir.MathPi4Symbol) are embedded in its literal
+	// pool instead of linked to this process's copies.
+	external bool
 	// withholdPreserved allocates only the target's volatile registers. A
 	// lowering whose preserved-register saves outgrow a small frame budget
 	// retries with it.
@@ -399,7 +403,9 @@ const (
 	// ContextExternal code runs outside this process, for example written to
 	// an executable file. It may make system calls and C calls to symbols
 	// resolved when linking. Its template links with Bytes or LinkAt; Bind
-	// returns ErrExternalCallOnly.
+	// returns ErrExternalCallOnly. It encodes for any architecture and CPU
+	// profile, not only this host's, and embeds the table inline math reads
+	// (ir.MathPi4Symbol) in its own code.
 	ContextExternal
 )
 

@@ -110,7 +110,7 @@ func relaxLiteralStream(stream *machine.Stream, labels []int, bound []bool, arch
 	reach := 0
 	for n, ins := range stream.Instructions() {
 		reach += stream.SizeAt(n)
-		if ins.Op == machine.OpLiteralLoad {
+		if isPoolUser(ins.Op) {
 			hasLiteral = true
 			reach += 15 + len(ins.Data)
 		}
@@ -139,12 +139,12 @@ func relaxLiteralStream(stream *machine.Stream, labels []int, bound []bool, arch
 	poolBytes := 0
 	var loads []int
 	for n, i := range original {
-		if i.Op != machine.OpLiteralLoad {
+		if !isPoolUser(i.Op) {
 			continue
 		}
 		loads = append(loads, n)
 		if _, ok := poolOffsets[string(i.Data)]; !ok {
-			alignment := literalAlignment(i.Data)
+			alignment := poolAlignment(i.Op, i.Imm, i.Data)
 			offset := (poolBytes + alignment - 1) &^ (alignment - 1)
 			poolOffsets[string(i.Data)] = offset
 			poolBytes = offset + len(i.Data)
@@ -176,6 +176,12 @@ func relaxLiteralStream(stream *machine.Stream, labels []int, bound []bool, arch
 			if delta < -(1<<31) || delta >= 1<<31 {
 				return nil, &LimitError{Kind: LimitBranchRange, Needed: int(min(max(delta, -delta), math.MaxInt)), Limit: 1<<31 - 1, Arch: "arm64",
 					Detail: fmt.Sprintf("literal pool load at %#x", positions[n])}
+			}
+			// A literal address's long form reaches 4095 pages (ADR plus
+			// ADD or SUB with LSL #12).
+			if i.Op == machine.OpLiteralAddress && (delta < -(4095<<12) || delta > 4095<<12+4095) {
+				return nil, &LimitError{Kind: LimitBranchRange, Needed: int(min(max(delta, -delta), math.MaxInt)), Limit: 4095<<12 + 4095, Arch: "arm64",
+					Detail: fmt.Sprintf("literal pool address at %#x", positions[n])}
 			}
 			if !i.Long && longSize[k] == 0 && (delta < -(1<<20) || delta >= 1<<20) {
 				i.Long = true
@@ -211,7 +217,7 @@ func relaxFunctionLiterals(program *physicalProgram, emitter machineEmitter, arc
 	}
 	hasLiteral := false
 	for n := range program.code.count() {
-		hasLiteral = hasLiteral || program.code.opAt(n) == machine.OpLiteralLoad
+		hasLiteral = hasLiteral || isPoolUser(program.code.opAt(n))
 	}
 	if !hasLiteral {
 		return nil
@@ -226,7 +232,7 @@ func relaxFunctionLiterals(program *physicalProgram, emitter machineEmitter, arc
 		for i := range insns {
 			program.code.setPC(first+i, pc)
 			pc += emitter.instructionSize(insns[i])
-			if insns[i].Op == machine.OpLiteralLoad {
+			if isPoolUser(insns[i].Op) {
 				reach += 15 + len(insns[i].Data)
 			}
 		}
@@ -270,7 +276,7 @@ func measureLiteralBytes(program physicalProgram) int {
 	entries := map[string]bool{}
 	bytes := 0
 	for n := range program.code.count() {
-		if program.code.opAt(n) != machine.OpLiteralLoad {
+		if !isPoolUser(program.code.opAt(n)) {
 			continue
 		}
 		i := program.code.at(n)
@@ -281,7 +287,7 @@ func measureLiteralBytes(program physicalProgram) int {
 			continue
 		}
 		entries[key] = true
-		alignment := literalAlignment(i.Data)
+		alignment := poolAlignment(i.Op, i.Imm, i.Data)
 		bytes = (bytes + alignment - 1) &^ (alignment - 1)
 		bytes += len(i.Data)
 	}
@@ -308,13 +314,13 @@ func finishLiterals(program *physicalProgram) {
 	var data []byte
 	base := (program.codeBytes + 15) &^ 15
 	for index := range program.code.count() {
-		if program.code.opAt(index) != machine.OpLiteralLoad {
+		if !isPoolUser(program.code.opAt(index)) {
 			continue
 		}
 		ins := program.code.at(index)
 		offset, ok := entries[string(ins.Data)]
 		if !ok {
-			alignment := literalAlignment(ins.Data)
+			alignment := poolAlignment(ins.Op, ins.Imm, ins.Data)
 			offset = (len(data) + alignment - 1) &^ (alignment - 1)
 			data = append(data, make([]byte, offset-len(data))...)
 			data = append(data, ins.Data...)
@@ -345,6 +351,28 @@ func literalBytes(bits uint8, value uint64) []byte {
 	endian.PutUint64(out, value)
 	return out
 }
+
+// literalAddress loads the address of data, placed in the literal pool, into
+// general register dst. data is immutable and may be shared.
+func (e *physicalEmitter) literalAddress(dst physReg, data []byte) {
+	e.hasLiteral = true
+	e.append(physicalInsn{Op: machine.OpLiteralAddress, A: dst, Imm: 8, Data: data})
+}
+
+// isPoolUser reports whether op places Data in the literal pool.
+func isPoolUser(op machine.Opcode) bool {
+	return op == machine.OpLiteralLoad || op == machine.OpLiteralAddress
+}
+
+// poolAlignment is the pool alignment of a literal instruction's Data.
+func poolAlignment(op machine.Opcode, imm uint64, data []byte) int {
+	alignment := literalAlignment(data)
+	if op == machine.OpLiteralAddress && int(imm) > alignment {
+		alignment = int(imm)
+	}
+	return alignment
+}
+
 func (e *physicalEmitter) literal(dst physReg, bits uint8, data []byte) {
 	e.hasLiteral = true
 	e.append(physicalInsn{Op: machine.OpLiteralLoad, A: dst, Bits: bits, Data: append([]byte(nil), data...)})

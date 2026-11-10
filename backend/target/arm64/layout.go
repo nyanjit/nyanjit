@@ -185,7 +185,7 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 		return FloatSize(ins)
 	case machine.OpFloatSpill, machine.OpFloatReload:
 		return FloatMemorySize(ins, stack, goHomes)
-	case machine.OpLiteralLoad:
+	case machine.OpLiteralLoad, machine.OpLiteralAddress:
 		return LiteralSize(ins)
 	case machine.OpIntToFloat, machine.OpFloatToInt:
 		if !validFloatConvert(&ins) {

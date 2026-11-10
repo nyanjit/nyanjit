@@ -11,6 +11,12 @@ func LiteralSize(ins machine.Instruction) int {
 	if ins.Op == machine.OpLiteralData {
 		return len(ins.Data)
 	}
+	if ins.Op == machine.OpLiteralAddress {
+		if !validInstructionRegisters(&ins) {
+			return 0
+		}
+		return 7 // REX.W 8D /r with a RIP-relative disp32.
+	}
 	if ins.Op != machine.OpLiteralLoad || !validInstructionRegisters(&ins) {
 		return 0
 	}
@@ -20,7 +26,7 @@ func LiteralSize(ins machine.Instruction) int {
 	return 8
 }
 func (e *ByteAssembler) Literal(ins machine.Instruction) error {
-	if !e.require(ins.Op == machine.OpLiteralLoad || ins.Op == machine.OpLiteralData) {
+	if !e.require(ins.Op == machine.OpLiteralLoad || ins.Op == machine.OpLiteralData || ins.Op == machine.OpLiteralAddress) {
 		return e.err
 	}
 	if !e.require((validInstructionRegisters(&ins))) {
@@ -31,7 +37,16 @@ func (e *ByteAssembler) Literal(ins machine.Instruction) error {
 		e.code = append(e.code, ins.Data...)
 		return nil
 	}
-	if !e.displacement(e.pc+LiteralSize(ins), int(ins.Disp), 32, 1) {
+	if ins.Op == machine.OpLiteralAddress {
+		// LEA A, [RIP + rel32]; it writes no flags.
+		if !e.literalDisplacement(e.pc, 7, ins.Disp) {
+			return e.err
+		}
+		e.code = append(e.code, 0x48|byte(ins.A>>3&1)<<2, 0x8D, 0x05|byte(ins.A&7)<<3)
+		e.code = appendDisp32(e.code, uint32(int64(ins.Disp)-(int64(e.pc)+7)))
+		return nil
+	}
+	if !e.literalDisplacement(e.pc, LiteralSize(ins), ins.Disp) {
 		return e.err
 	}
 	n := backend.VectorNumber(ins.A)
@@ -58,6 +73,10 @@ func (e *TextAssembler) Literal(ins machine.Instruction) error {
 	}
 	if ins.Op == machine.OpLiteralData {
 		e.line(len(ins.Data), ".byte %s", fmt.Sprintf("% x", ins.Data))
+		return nil
+	}
+	if ins.Op == machine.OpLiteralAddress {
+		e.line(7, "lea %s, [rip + %d] # literal %#x", amd64Name(ins.A), int64(ins.Disp)-int64(e.pc+7), ins.Disp)
 		return nil
 	}
 	op := "movsd"

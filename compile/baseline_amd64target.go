@@ -442,6 +442,12 @@ func (x amd64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 			return 10
 		}
 		return 15
+	case pkTable:
+		// LEA, then a MOVQ into an XMM destination.
+		if p.a < fpBase {
+			return 7
+		}
+		return 12
 	case pkSpill, pkReload:
 		if p.a < fpBase {
 			if e.options.Stack == abi.StackPlatform {
@@ -885,6 +891,18 @@ func amd64EncodeOne(e *baselineEngine, a amd64Encoder, p *bPhys, pc int, labels 
 	case pkLiteral:
 		a.SetPC(pc)
 		return a.Literal(machine.Instruction{Op: machine.OpLiteralLoad, A: breg(p.a), Bits: 64, Disp: uint64(e.emit.poolBase + 8*int(p.imm))})
+	case pkTable:
+		a.SetPC(pc)
+		d := breg(p.a)
+		if p.a >= fpBase {
+			d = r11
+		}
+		if err := a.Literal(machine.Instruction{Op: machine.OpLiteralAddress, A: d, Disp: uint64(e.emit.tableBase)}); err != nil {
+			return err
+		}
+		if p.a >= fpBase {
+			a.Float(machine.Instruction{Op: machine.OpFloatMove, Bits: 64, A: breg(p.a), B: r11})
+		}
 	case pkFloatABI:
 		a.Float(machine.Instruction{Op: machine.OpFloatMove, Bits: p.w, A: breg(p.a), B: breg(p.b)})
 	default:
@@ -1175,6 +1193,13 @@ func amd64EncodeOp(e *baselineEngine, a amd64Encoder, p *bPhys) error {
 
 // literalsLong: RIP-relative loads reach the pool from any baseline code.
 func (amd64BaselineArch) literalsLong(int) bool { return false }
+
+// tableLong: RIP-relative LEA reaches the table from any baseline code.
+func (amd64BaselineArch) tableLong(int) bool { return false }
+
+func (amd64BaselineArch) encodeTable(e *baselineEngine, enc baselineEncoder, pc, base int, data []byte) error {
+	return enc.(amd64Encoder).Literal(machine.Instruction{Op: machine.OpLiteralData, Data: baselineTableBytes(pc, base, data)})
+}
 
 func (amd64BaselineArch) encodePool(e *baselineEngine, enc baselineEncoder, pc, base int, pool []uint64) error {
 	return enc.(amd64Encoder).Literal(machine.Instruction{Op: machine.OpLiteralData, Data: baselinePoolBytes(e, pc, base, pool)})

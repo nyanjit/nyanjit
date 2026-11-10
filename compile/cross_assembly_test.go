@@ -203,12 +203,17 @@ func TestCrossAssemblyNativeEmissionRejectsForeignTarget(t *testing.T) {
 	if _, err := lowerListing(program, spec, compile.Func{}); err != nil {
 		t.Fatal(err)
 	}
+	// External code runs elsewhere, so it encodes for any target; it still
+	// never maps here.
 	template, err := lowerTemplate(program, spec, compile.Func{Context: compile.ContextExternal})
-	if err == nil {
-		_, err = template.Bytes(nil)
+	if err != nil {
+		t.Fatalf("foreign external template: %v", err)
 	}
-	if !errors.Is(err, compile.ErrUnsupported) {
-		t.Fatalf("foreign byte emission: %v", err)
+	if code, err := template.Bytes(nil); err != nil || len(code) == 0 {
+		t.Fatalf("foreign external bytes: %v", err)
+	}
+	if _, err := template.Bind(nil); !errors.Is(err, compile.ErrExternalCallOnly) {
+		t.Fatalf("foreign external Bind: %v", err)
 	}
 	if code, err := nyanjit.Compile(program, spec, compile.Func{}); !errors.Is(err, compile.ErrUnsupported) {
 		if code != nil {

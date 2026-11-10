@@ -5,11 +5,23 @@ import (
 	"github.com/moriyoshi/nyanjit/backend/machine"
 )
 
-// Literal emits absolute SSE2 loads. The displacement is patched to the final
-// code base plus the pool PC while the executable mapping is still writable.
+// Literal emits absolute SSE2 loads, and OpLiteralAddress as MOV r32, imm32
+// of the pool data's address. The displacement or immediate is patched to the
+// final code base plus the pool PC while the executable mapping is still
+// writable.
 func (e *ByteAssembler) Literal(i machine.Instruction) error {
 	if i.Op == machine.OpLiteralData {
 		e.code = append(e.code, i.Data...)
+		return nil
+	}
+	if i.Op == machine.OpLiteralAddress {
+		if !validLiteralAddress(i) {
+			return machine.ErrUnsupportedOperation
+		}
+		// MOV A, imm32: the form machine.LinkRelocationsAt patches with the
+		// code base plus TargetOffset, as for an OpJumpTable's table address.
+		e.relocations = append(e.relocations, machine.Relocation{Encoding: machine.Reloc386Literal, Offset: len(e.code), TargetOffset: i.Disp})
+		e.code = append(e.code, 0xb8|byte(i.A), 0, 0, 0, 0)
 		return nil
 	}
 	if !backend.IsVectorRegister(i.A) || backend.VectorNumber(i.A) >= 8 {
@@ -34,6 +46,13 @@ func (e *TextAssembler) Literal(i machine.Instruction) error {
 		e.record(".byte % x", i.Data)
 		return e.ByteAssembler.Literal(i)
 	}
+	if i.Op == machine.OpLiteralAddress {
+		if !validLiteralAddress(i) {
+			return e.ByteAssembler.Literal(i)
+		}
+		e.record("mov %s, literal + %#x", name(i.A), i.Disp)
+		return e.ByteAssembler.Literal(i)
+	}
 	mnemonic := "movsd"
 	if i.Bits == 32 {
 		mnemonic = "movss"
@@ -45,4 +64,10 @@ func (e *TextAssembler) Literal(i machine.Instruction) error {
 	// relocation and byte-size information as native assembly.
 	e.record("%s %s, [literal + %#x]", mnemonic, registerName(xmmField, uint32(backend.VectorNumber(i.A))), i.Disp)
 	return e.ByteAssembler.Literal(i)
+}
+
+// validLiteralAddress checks OpLiteralAddress, which reads only A and Disp:
+// A must be a GP register.
+func validLiteralAddress(i machine.Instruction) bool {
+	return validInstructionRegisters(i) && !backend.IsVectorRegister(i.A)
 }

@@ -406,6 +406,12 @@ GP operands are mixed in.
 | `OpLiteralData` | `Data=000000000000f03f` | 8 | Pool bytes are emitted unchanged. |
 | `OpLiteralData` | `Data=0000803f` | 4 | The length must be a multiple of 4. |
 | `OpLiteralData` | `Data=000000` | rejected | The length is not a multiple of 4. |
+| `OpLiteralAddress` | `A=3 Disp=0x100` | 24 | A gets the address of the pool bytes at PC Disp, PC-relative: `mflr r12; bcl 20,31,+4; mflr a; mtlr r12; addis a,a,ha; addi a,a,lo`, relative to the PC after the `bcl`. Writes A and r12; LR is restored, and CR, XER and CTR are untouched. Data and Imm only place the bytes in the pool. Every POWER level uses this form: `paddi` would need 64-byte placement of the code. |
+| `OpLiteralAddress` | `A=31 Disp=0x7fff8007` | 24 | The largest forward offset, 0x7fff7fff from the PC after the `bcl`. |
+| `OpLiteralAddress` | `A=3 Disp=0x7fff8008` | rejected | The offset must be within `addis` reach (about ±2 GiB). |
+| `OpLiteralAddress` | `A=0 Disp=0x100` | rejected | r0 reads as zero as the `addi` base. |
+| `OpLiteralAddress` | `A=12 Disp=0x100` | rejected | r12 holds LR during the expansion; r1, r2 and r13 have fixed roles. |
+| `OpLiteralAddress` | `V=A:3 Disp=0x100` | rejected | A must be a general register. |
 
 ## Vectors
 

@@ -1823,7 +1823,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	// pool's data instruction (see finishRegisters).
 	pool, extras := 0, 0
 	for n := range resolved {
-		if resolved[n].Instruction.Op == machine.OpLiteralLoad {
+		if isPoolUser(resolved[n].Instruction.Op) {
 			pool = 1
 		}
 		if needsExtra(&resolved[n].Instruction) {

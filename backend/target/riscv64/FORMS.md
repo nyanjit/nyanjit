@@ -193,6 +193,11 @@ view or native vector register class.
 | `OpLiteralLoad` | `V=A:1 Bits=16 Disp=64` | rejected | Bits is 32 or 64 |
 | `OpLiteralLoad` | `V=A:1 Bits=128 Disp=64` | rejected | |
 | `OpLiteralLoad` | `V=A:1 Bits=64 Disp=0x80000000` | rejected | beyond `auipc` reach |
+| `OpLiteralAddress` | `A=10 Disp=64` | 8 | `auipc A, hi20` + `addi A, A, lo12`: A receives the absolute pool PC Disp. Only A and Disp are read. |
+| `OpLiteralAddress` | `A=31 Disp=0x7ffff7ff` | 8 | the farthest forward reach; ImplicitWrites names a reserved A |
+| `OpLiteralAddress` | `A=10 Disp=0x7ffff800` | rejected | beyond `auipc` reach |
+| `OpLiteralAddress` | `A=0 Disp=64` | rejected | A must not be x0 |
+| `OpLiteralAddress` | `V=A:1 Disp=64` | rejected | A must be a general register |
 | `OpLiteralData` | `Data=0011223344556677` | 8 | raw pool bytes |
 | `OpLiteralData` | `Data=001122` | rejected | length must be a multiple of 4 |
 

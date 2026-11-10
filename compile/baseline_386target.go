@@ -527,6 +527,13 @@ func newI386Enc(e *baselineEngine) *i386Enc {
 	return &i386Enc{a: b, b: b, stack: e.options.Stack, flavor: e.options.ABI}
 }
 
+// tableLong: the table's absolute address has one form.
+func (i386BaselineArch) tableLong(int) bool { return false }
+
+func (i386BaselineArch) encodeTable(e *baselineEngine, enc baselineEncoder, pc, base int, data []byte) error {
+	return enc.(*i386Enc).a.Literal(machine.Instruction{Op: machine.OpLiteralData, Data: baselineTableBytes(pc, base, data)})
+}
+
 func (i386BaselineArch) encoder(e *baselineEngine, text bool) baselineEncoder {
 	if text {
 		t := target386.NewTextAssembler(e.options.Stack)
@@ -727,6 +734,7 @@ type i386Asm interface {
 	Constant(backend.Register, uint64)
 	Symbol(backend.Register, string)
 	SymbolInstruction(machine.Instruction)
+	Literal(machine.Instruction) error
 	Move(backend.Register, backend.Register)
 	Binary(op.Opcode, uint8, backend.Register, backend.Register, backend.Register)
 	BinaryNoFlags(op.Opcode, uint8, backend.Register, backend.Register, backend.Register)
@@ -955,6 +963,16 @@ func (x *i386Enc) one(e *baselineEngine, p *bPhys, pc int, labels []int32) error
 		}
 		a.SymbolInstruction(machine.Instruction{Op: machine.OpSymbol, Bits: 64, A: gEAX, HighA: gEDX, Symbol: name})
 		x.fromPair(rx(p.a))
+	case pkTable:
+		// MOV r32, imm32 with a code-base relocation: the address is 32
+		// bits, zero-extended into an XMM destination.
+		if !isXMM(p.a) {
+			return a.Literal(machine.Instruction{Op: machine.OpLiteralAddress, A: rx(p.a), Disp: uint64(e.emit.tableBase)})
+		}
+		if err := a.Literal(machine.Instruction{Op: machine.OpLiteralAddress, A: gEAX, Disp: uint64(e.emit.tableBase)}); err != nil {
+			return err
+		}
+		x.fmove(32, rx(p.a), gEAX)
 	case pkSpill:
 		if p.sub == i386SaveMark {
 			return nil

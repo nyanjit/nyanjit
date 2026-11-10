@@ -310,7 +310,8 @@ func slotShuffledProgram(scopes, locals int) *ir.Program {
 	return p
 }
 
-// slotCallProgram makes one C call in each of scopes sibling scopes.
+// slotCallProgram makes one C call in each of scopes sibling scopes. Its
+// call target has the host's native width, as C call targets need.
 func slotCallProgram(scopes int) *ir.Program {
 	b := builder.NewBuilder()
 	x := must(b.Param())
@@ -318,7 +319,7 @@ func slotCallProgram(scopes int) *ir.Program {
 	for range scopes {
 		mustDo(b.Enter())
 		v := must(b.Var(must(b.Get(acc))))
-		mustDo(b.Set(acc, must(b.CallC(must(b.Const(0x1000)), must(b.Get(v)), x))))
+		mustDo(b.Set(acc, must(b.CallC(must(b.ConstBits(builder.NativeBits, 0x1000)), must(b.Get(v)), x))))
 		mustDo(b.Leave())
 	}
 	mustDo(b.Return(must(b.Get(acc))))

@@ -111,6 +111,7 @@ var operandFields = [...]operandField{
 	machine.OpFloatMove:        fieldsAB | fieldBits,
 	machine.OpLiteralLoad:      fieldA | fieldBits | fieldDisp,
 	machine.OpLiteralData:      fieldData,
+	machine.OpLiteralAddress:   fieldA | fieldDisp,
 	machine.OpFloatSpill:       fieldA | fieldBits | fieldSlot,
 	machine.OpFloatReload:      fieldA | fieldBits | fieldSlot,
 	machine.OpFloatBits:        fieldsAB | fieldBits | fieldArithmetic,

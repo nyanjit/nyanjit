@@ -133,6 +133,8 @@ var operandFields = [...]operandField{
 	machine.OpCompareSet:   fieldsABC | fieldBits | fieldCondition,
 	machine.OpReverseBytes: fieldsAB | fieldBits,
 	machine.OpAtomic:       fieldsABCD | fieldBits | fieldImm | fieldArithmetic,
+	// Data and Imm place the bytes in the pool; the expansion reads Disp.
+	machine.OpLiteralAddress: fieldA | fieldDisp,
 }
 
 // clearUnused zeroes the fields i's opcode does not read.

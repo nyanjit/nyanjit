@@ -36,6 +36,12 @@ type baselineEmitState struct {
 	poolIndex map[uint64]int32
 	poolBase  int
 	poolBytes []byte
+	// tableBase is the PC of the embedded table (see pkTable), when the
+	// unit has one.
+	tableBase int
+	// framed reports that the unit has a frame, whose entry saves LR on
+	// ppc64le (pkTable's address sequence may then overwrite it).
+	framed bool
 	// arch is architecture-private reusable state, such as encoders.
 	arch any
 	// amd64 is amd64's reusable encoder state.
@@ -54,6 +60,7 @@ type baselineUnit struct {
 	symbols    []string
 	pool       []uint64
 	poolBase   int
+	tableBase  int // the embedded table's PC, or 0 without one
 	code       []byte
 	relocs     []machine.Relocation
 	arity      int
@@ -164,6 +171,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.framed = frame > 0
 	start := a.reserve
 	if frame > 0 {
 		start--
@@ -251,6 +259,24 @@ func (e *baselineEngine) finish() (*Unit, error) {
 			}
 		}
 	}
+	if e.hasTable {
+		// As for the pool: relaxation at most doubles the code, and the
+		// table follows the pool.
+		if tables := e.arch.(baselineTableArch); tables.tableLong(2*size + 32 + 8*len(s.pool) + len(mathPi4Bytes)) {
+			size = 0
+			for i := range pro {
+				p := &pro[i]
+				if p.k == pkTable {
+					p.sub = 1
+					p.sz = uint8(e.arch.size(e, p))
+				}
+				if p.k == pkLabel {
+					s.labels[p.imm] = int32(size)
+				}
+				size += int(p.sz)
+			}
+		}
+	}
 	relax, _ := e.arch.(baselineRelaxer)
 	for changed := e.branches || relax != nil; changed; {
 		changed = false
@@ -296,12 +322,23 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		s.poolBase = (size + 15) &^ 15
 		size = s.poolBase + 8*len(s.pool)
 	}
+	pooled := size
+	s.tableBase = 0
+	if e.hasTable {
+		s.tableBase = (size + 15) &^ 15
+		size = s.tableBase + len(mathPi4Bytes)
+	}
 	enc := e.arch.encoder(e, false)
 	if _, err := e.arch.encode(e, enc, pro, 0, s.labels); err != nil {
 		return nil, baselineEncodeError(err)
 	}
 	if len(s.pool) != 0 {
 		if err := e.arch.(baselineLiteralArch).encodePool(e, enc, code, s.poolBase, s.pool); err != nil {
+			return nil, baselineEncodeError(err)
+		}
+	}
+	if e.hasTable {
+		if err := e.arch.(baselineTableArch).encodeTable(e, enc, pooled, s.tableBase, mathPi4Bytes); err != nil {
 			return nil, baselineEncodeError(err)
 		}
 	}
@@ -336,7 +373,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	*u = baselineUnit{
 		options: e.options, arch: e.arch, m: e.m, architecture: e.target.architecture,
 		phys: slices.Clone(pro), labels: slices.Clone(s.labels), symbols: slices.Clone(e.symbols),
-		pool: slices.Clone(s.pool), poolBase: s.poolBase,
+		pool: slices.Clone(s.pool), poolBase: s.poolBase, tableBase: s.tableBase,
 		code: out.Bytes(), relocs: slices.Clone(out.Relocations()),
 		arity: len(e.params), paramTypes: e.paramTypes, finalizers: e.finalizers, boundary: e.f.Context.boundary(), native: e.target.native,
 		entry: entry,
@@ -500,7 +537,7 @@ func (e *baselineEngine) collectLiterals(ps []bPhys) {
 // renderListing replays the physical records into the text assembler.
 func (u *baselineUnit) renderListing() {
 	e := &baselineEngine{options: u.options, m: u.m, symbols: u.symbols, arch: u.arch}
-	e.emit.poolBase = u.poolBase
+	e.emit.poolBase, e.emit.tableBase, e.emit.framed = u.poolBase, u.tableBase, u.facts.frame > 0
 	enc := u.arch.encoder(e, true)
 	pc, err := u.arch.encode(e, enc, u.phys, 0, u.labels)
 	if err != nil {
@@ -509,6 +546,13 @@ func (u *baselineUnit) renderListing() {
 	}
 	if len(u.pool) != 0 {
 		if err := u.arch.(baselineLiteralArch).encodePool(e, enc, pc, u.poolBase, u.pool); err != nil {
+			u.listingErr = err
+			return
+		}
+		pc = u.poolBase + 8*len(u.pool)
+	}
+	if u.tableBase != 0 {
+		if err := u.arch.(baselineTableArch).encodeTable(e, enc, pc, u.tableBase, mathPi4Bytes); err != nil {
 			u.listingErr = err
 			return
 		}
@@ -522,9 +566,12 @@ func (u *baselineUnit) renderListing() {
 
 func (u *baselineUnit) templateFor(view abi.Report) (*execution.Template, error) {
 	u.templateOnce.Do(func() {
-		if err := validateEmissionTarget(u.options, emitNative); err != nil {
-			u.templateErr = err
-			return
+		// As in Unit.encoded, only external code skips the host checks.
+		if u.boundary != boundaryExternal {
+			if err := validateEmissionTarget(u.options, emitNative); err != nil {
+				u.templateErr = err
+				return
+			}
 		}
 		if u.boundary == boundaryManaged {
 			u.template, u.templateErr = u.managedTemplate(view)
@@ -609,6 +656,12 @@ func programHasVectors(p *ir.Program) bool {
 		}
 	}
 	return false
+}
+
+// baselineTableBytes returns an embedded table's bytes from pc: zero padding
+// to base, then data.
+func baselineTableBytes(pc, base int, data []byte) []byte {
+	return append(make([]byte, base-pc, base-pc+len(data)), data...)
 }
 
 // baselinePoolBytes returns the literal pool's bytes from pc: zero padding

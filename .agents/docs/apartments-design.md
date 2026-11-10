@@ -302,7 +302,7 @@ Go signal path trusts it as `g` while generated code runs.
 
 | Step | Content | Exported API |
 |---|---|---|
-| 0 | Cross-architecture emission for external units | None (documented behaviour changes) |
+| 0 | Cross-architecture emission for external units (done 2026-11-10) | `machine.OpLiteralAddress`, and documented behaviour changes |
 | 1 | `LowerApartment`, direct calls and jumps, PC-relative addresses, tail chains, reach check; amd64 and arm64, both tiers, `ContextExternal`, C ABI | Section 3 |
 | 2 | Clustering, the address-taken region and arm64 veneers | None |
 | 3 | Callee clobber summaries (whether the baseline tier uses them is decided then) | None |

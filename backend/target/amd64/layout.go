@@ -167,7 +167,7 @@ func PhysicalSizeWithCPU(ins machine.Instruction, stack abi.StackPractice, profi
 		return FloatSize(ins)
 	case machine.OpFloatSpill, machine.OpFloatReload:
 		return FloatMemorySize(ins, stack, homes)
-	case machine.OpLiteralLoad:
+	case machine.OpLiteralLoad, machine.OpLiteralAddress:
 		return LiteralSize(ins)
 	case machine.OpLiteralData:
 		return len(ins.Data)

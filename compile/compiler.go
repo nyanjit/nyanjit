@@ -1848,7 +1848,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 				return physicalProgram{}, 0, registerWrites{}, err
 			}
 			lo, hi := g.Registers[0], g.Registers[1]
-			emitter.(*physicalEmitter).append(physicalInsn{Op: machine.OpSymbol, Bits: 64, A: lo, HighA: hi, Symbol: ins.Symbol})
+			emitter.(*physicalEmitter).symbolPair(lo, hi, ins.Symbol)
 			written[lo], written[hi] = true, true
 			if err := alloc.Claim(ins.Dst, g); err != nil {
 				return physicalProgram{}, 0, registerWrites{}, err

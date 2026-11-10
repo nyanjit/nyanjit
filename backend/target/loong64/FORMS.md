@@ -356,6 +356,13 @@ or 64.
 | `OpLiteralLoad` | `V=A:8 Bits=128 Disp=0x100` | 8 | `vld` |
 | `OpLiteralLoad` | `V=A:8 Bits=64 Disp=0x80000000` | rejected | Out of PCADDU12I reach |
 | `OpLiteralLoad` | `A=4 Bits=64 Disp=0x100` | rejected | FP/vector destination only |
+| `OpLiteralAddress` | `A=4 Disp=0x100` | 8 | `pcaddu12i` A + `addi.d` A, A: A gets the pool PC in Disp (±2 GiB). Data and Imm place the pool entry and are not read |
+| `OpLiteralAddress` | `A=4 Disp=0x7ff` | 8 | `pcaddu12i A, 0` + `addi.d A, A, 2047`: the largest low part |
+| `OpLiteralAddress` | `A=4 Disp=0x800` | 8 | `pcaddu12i A, 1` + `addi.d A, A, -2048`: the low part rounds the high part up |
+| `OpLiteralAddress` | `A=19 Disp=0x7ffff7ff` | 8 | The farthest forward reach from PC 0; A may be a scratch register |
+| `OpLiteralAddress` | `A=4 Disp=0x7ffff800` | rejected | Out of PCADDU12I reach |
+| `OpLiteralAddress` | `A=0 Disp=0x100` | rejected | r0 cannot hold the address |
+| `OpLiteralAddress` | `V=A:4 Disp=0x100` | rejected | GP destination only |
 | `OpLiteralData` | `Data=0000803f` | 4 | Raw pool bytes, emitted as is |
 | `OpLiteralData` | `Data=000000000000f03f0000000000000040` | 16 | |
 | `OpLiteralData` | `Data=0000` | rejected | Length must be a multiple of 4 |

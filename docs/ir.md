@@ -112,7 +112,7 @@ The opcodes, branch conditions and byte orders are defined in package `op`, whic
 | Opcode | Operands | Result | Semantics |
 |---|---|---|---|
 | `OpParam` | none | scalar `w` | The next entry parameter: the k-th `OpParam` in instruction order is parameter k. In a control program, every `OpParam` must be in the entry block's segment, and that step's `Arity` counts them. Vector parameters are invalid. A 128-bit parameter is two consecutive 64-bit parameters, low first. |
-| `OpConst` | `Imm`, optional `Symbol` | scalar `w` | The constant `Imm`, which must fit in `w` bits. With `Symbol` set, the value is supplied at compile time from `compile.Func.Constants`, or when a template is linked. `ir.MathPi4Symbol` is provided by the compiler when unbound. |
+| `OpConst` | `Imm`, optional `Symbol` | scalar `w` | The constant `Imm`, which must fit in `w` bits. With `Symbol` set, the value is supplied at compile time from `compile.Func.Constants`, or when a template is linked. `ir.MathPi4Symbol` is provided by the compiler when unbound: this process's table, or in a `ContextExternal` function a copy embedded in its code, whose template then refuses a link-time binding for the symbol. |
 | `OpLabelParam` | `Imm` = parameter index | the label parameter's type | Parameter `Imm` of the label that begins this block (§5.2). `EntryReg` must be 0 or -1. |
 
 ### 4.2 Integer arithmetic and bitwise operations

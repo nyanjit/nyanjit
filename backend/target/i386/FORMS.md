@@ -51,6 +51,10 @@ This does not introduce an allocatable x87 or MMX register class.
 | `OpLiteralLoad` | `V=A:3 Bits=16 Disp=0x40` | rejected | Bits must be 32, 64 or 128. |
 | `OpLiteralLoad` | `A=0 Bits=64 Disp=0x40` | rejected | A must be XMM0-XMM7. |
 | `OpLiteralData` | `Data=0011223344556677` | 8 | Emits Data verbatim; the size is `len(Data)`. |
+| `OpLiteralAddress` | `A=0 Disp=0x40` | 5 | `mov eax, imm32` of the pool data's address. Disp is the pool PC; a `Reloc386Literal` adds the code base to it, so the code needs `LinkAt` (`Bytes` returns `ErrCodeBaseRequired`). Data and Imm only place the pool entry. Writes no flags. |
+| `OpLiteralAddress` | `A=7 Disp=0x40` | 5 | `mov edi, imm32`. Any GP register. |
+| `OpLiteralAddress` | `V=A:3 Disp=0x40` | rejected | A must be a GP register. |
+| `OpLiteralAddress` | `A=8 Disp=0x40` | rejected | A must be EAX-EDI. |
 
 ## Moves and integer arithmetic
 

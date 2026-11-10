@@ -101,7 +101,7 @@ func PhysicalSizeWithCPU(ins machine.Instruction, stack abi.StackPractice, profi
 		return FloatSize(ins)
 	case machine.OpFloatSpill, machine.OpFloatReload:
 		return FloatMemorySize(ins, stack, goHomes)
-	case machine.OpLiteralLoad:
+	case machine.OpLiteralLoad, machine.OpLiteralAddress:
 		return LiteralSize(ins)
 	case machine.OpLiteralData:
 		return len(ins.Data)
@@ -235,7 +235,7 @@ func ImplicitWrites(ins machine.Instruction, stack abi.StackPractice, goHomes in
 	far := func(offset int64) bool { return offset < -2048 || offset > 2047 }
 	// Fixed destinations can be outside the allocator's ordinary pool.
 	switch ins.Op {
-	case machine.OpConst, machine.OpSymbol, machine.OpBinary, machine.OpBinaryImmediate, machine.OpDec,
+	case machine.OpConst, machine.OpSymbol, machine.OpLiteralAddress, machine.OpBinary, machine.OpBinaryImmediate, machine.OpDec,
 		machine.OpNarrow, machine.OpSignExtend, machine.OpScaled, machine.OpMulAdd,
 		machine.OpSelect, machine.OpLoad64, machine.OpLoad8, machine.OpLoad16, machine.OpLoad32, machine.OpCompareSet, machine.OpReverseBytes,
 		machine.OpLoadAddress, machine.OpLoadOffset, machine.OpReload, machine.OpLoadIncoming:

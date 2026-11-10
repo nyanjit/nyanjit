@@ -475,7 +475,7 @@ func emit386(s *onlineSetup, a onlineWalk, pos int, kind uint8) {
 		mark(dst)
 	case o386Symbol:
 		g := operand(0)
-		physical.append(physicalInsn{Op: machine.OpSymbol, Bits: 64, A: g.Registers[0], HighA: g.Registers[1], Symbol: ins.Symbol})
+		physical.symbolPair(g.Registers[0], g.Registers[1], ins.Symbol)
 		mark(g)
 	case o386StreamMul:
 		load(0, 0, 0)

@@ -3425,3 +3425,131 @@ Committed as two commits on top of `Initial`: 414772b (round 6 with the allocati
 ## 2026-11-10 — Baseline commit of the remaining work
 
 On the user's request, everything left uncommitted after 5613279 went into one baseline commit: the earlier rounds since `Initial` (the `opt` package, register views and flag masks on every target, the baseline-tier and allocator work, and the rest) and all docs, including the JOURNAL, LTM, TODO.md and the Apartments design note. Before committing, the files were scanned for binaries, large files, secrets and absolute home paths, and none were found. The working tree had passed the root, `compile`, `varfuzz` and `irconform` tests after the 09:04 reboot, with only doc edits since.
+
+## 2026-11-10 — Cross-emission: host checks, pi4 and ProgramBuilder.TailCall
+
+The cross-emission round stopped before changing any source: the handoff asked mapping to return `ErrCPUUnsupported` for a profile beyond the host, but that error lives in `compile`, which imports `execution`, and `cpuprofile` imports `execution` for its CPUID probe. The handoff's premise was also wrong: `Template.link` already returns `ErrExternalCallOnly` for every external template, so nyanjit never maps one in-process. The user chose option C: external units encode for any architecture and profile, `Bind` keeps returning `ErrExternalCallOnly`, and no exported identifier is added. Rejected: a new `execution.ErrCPUUnsupported` with the CPUID probe moved into assembly (A), only to choose `Bind`'s error; an architecture-only check at mapping (B).
+
+The round found two host dependencies. `pinCallGoTargets` compares against `strconv.IntSize`, so a 386 listing differs between 32- and 64-bit hosts (confirmed under `qemu-i386`; a pre-existing bug in `Listing`). It will compare against the target's word width. `Bytes` and `LinkAt` bind `ir.MathPi4Symbol` for external templates to this process's `pi4` table, an address that is wrong in any other process. The user approved embedding the table in an external unit's literal data. The rejected alternative was leaving the symbol unbound for external templates and requiring callers to bind it.
+
+The user also approved `func (pb *ProgramBuilder) TailCall(from Block, target int, args ...int)` in `ir`, requested by wao for Wasm `return_call`. Until it lands, wao patches the step into a clone and reseals it with `SealOwned`, which validates it fully.
+
+## 2026-11-10 — ProgramBuilder.TailCall landed
+
+Committed as 4284df3. `TailCall` reuses `terminate` with the target and the arguments as one argument list, and `Seal` places them in the step's `Args`, so validation is the existing `validateTailCall`. Tests: sealing and operand order, a non-value operand, a 16-bit target rejected at `Seal`, and the mutual-recursion pair of `TestTailCallMutualRecursion` rebuilt with `ProgramBuilder` and run 10^6 deep in both tiers. A mutant that drops the arguments fails the `ir` test and hangs the execution test until the timeout kills it. Gates: root, `ir`, `builder`, `irconform`, `irinterp`, `opt`, `-race` on `ir`, and vet including 386. QEMU was not run; the change is in `ir` only, and tail-call lowering is unchanged.
+
+The cross-emission round stopped a second time: embedding the `pi4` table needs the address of literal-pool data, and no exported machine form produces one. Its proposal is `machine.OpLiteralAddress` (3A), or an address mode on `OpLiteralLoad` (3B). Both are pending the user's decision; the round lands option C and the `pinCallGoTargets` fix meanwhile.
+
+## 2026-11-10 — machine.OpLiteralAddress approved
+
+The user approved 3A: `machine.OpLiteralAddress` writes the address of literal bytes placed in the literal pool to a GP register: PC-relative on the 64-bit targets, `MOV r32, imm32` with a relocation on 386, which then needs a code base. Only `ContextExternal` units use it, to carry the `pi4` table in their own literal data, so external images no longer contain this process's address. Rejected: an address mode on `OpLiteralLoad` (3B), which changes an existing exported opcode in all six assemblers; deferring, which leaves a host address in external code; copying the table into a stack area per call; rewriting the table loads into select chains.
+
+## 2026-11-10 — wao Phase 7 results
+
+Reported by wao (arm64, one Emscripten C guest, ms, best of 5, startup subtracted, host load 10-13, approximate):
+
+| Engine | calls | memory-heavy | SQLite |
+|---|---|---|---|
+| wao at the phase start | 621 | 572 | 3684 |
+| wao now | 648 | 401 | 3116 |
+| wazero 1.11 | 501 | 239 | 2140 |
+| wasmtime 34 | 502 | 176 | 1376 |
+
+wao's own fixes were block parameters only for locals live at the join, dominance-scoped bounds-check elimination, a cached memory size, immediate shifts, and loop polls whose slow path jumps back to the loop head. The four code-quality findings in TODO.md are now the bulk of the remaining gap. Under `qemu-x86_64`, nyanjit's amd64 output passed every Wasm spec suite wao runs (v2 25,220 assertions, v1 17,176, tail-call 84), in both tiers, on `irinterp`, and with locals in memory or guarded accesses, plus wao's Emscripten C/C++ suite, with no workarounds. On SQLite's largest functions, all locals in memory beat SSA by 8%; elsewhere SSA wins by 13-60%. One lifted Python function still exceeds the predicate budget (about 18,800 branches). Importing nyanjit makes binaries dynamically linked through `purego`, even with `CGO_ENABLED=0` (confirmed here).
+
+## 2026-11-10 — wao: the gap to wazero is code generation
+
+wao's latest numbers (arm64, ms, best of 3, interleaved): wao 559 / 384 / 2962 (calls, memory-heavy, SQLite); wao with no bounds checks 559 / 361 / 2688; wazero 1.11 504 / 240 / 2137. With every check removed, wao still trails wazero 1.5x on memory-heavy and 1.26x on SQLite, so the remaining gap is nyanjit's code generation, not the checks wao emits. Rematerializing wao's context loads at each use instead of keeping them live gained 4-10%. In fib's loop, loop-carried values move between caller- and callee-saved homes around every call. wao's priority order is in TODO.md.
+
+## 2026-11-10 — wao: Vars beat front-end SSA
+
+wao switched from building SSA itself (block parameters for live locals) to lowering Wasm locals to nyanjit Vars, patched in after `Seal` because `ProgramBuilder` rejects `OpGet`/`OpSet`. arm64, ms: calls 559 -> 426, memory-heavy 384 -> 337, SQLite 2962 -> 2367 (wazero 502/238/2139, wasmtime 501/176/1367). Calls now beat both. The 13 SQLite functions that hit `LimitArguments` or `LimitSpillWords` compile without falling back to memory locals, code is 6-17% smaller (PGlite 55.3 MB -> 51.8 MB), and compiles are 25-30% faster. All of wao's suites pass in both tiers, on `irinterp`, and on amd64 under QEMU. Var promotion handles merges better than front-end block parameters, which is consistent with the cross-block threading costs in TODO.md. wao asked for a `ProgramBuilder` API to declare Vars.
+
+## 2026-11-10 — ProgramBuilder.Var approved; diagnosis round started
+
+The user approved `func (pb *ProgramBuilder) Var(entry Block, t Type, initial ...int) int`, with `Append` accepting `OpGet` and `OpSet` on Vars declared this way (root scope only), for wao. `initial` holds value IDs, one per part, as `ir.Variable.Initial` does; a constant initial is an `OpConst` appended first. Rejected: wao's `Var(t Type, initial int) int`, which cannot express a 128-bit Var; explicit `Get` and `Set` methods, which add two identifiers for what `Append` and the Instruction fields already say.
+
+The user also started a diagnosis round on wao's priorities 1 and 2 (edge moves and moves around calls; FP loads and stores through GPRs), with large-function spills and the threading budget, in `.agents-workspace/tmp/codegen-diag-20261110/`. It proposes fixes and lands none.
+
+## 2026-11-10 — Cross-architecture emission for external units
+
+**Rule.** A `ContextExternal` unit runs outside this process. It therefore encodes for any supported architecture and any CPU profile valid for it, in both tiers, and reads nothing about the host. `Unit.encoded` and `baselineUnit.templateFor` skip the host checks only for external units. `Bind`, `BindIn` and `BindAll` still return `ErrExternalCallOnly` for every external template (option C). Go-managed, native and foreign units keep their host checks at encoding, because they embed host runtime state (gateways, float adapters, Go unwind data).
+
+**Rejected alternatives:**
+- keeping the host checks at encoding for same-architecture external units;
+- a mapping-time check needing a new `execution.ErrCPUUnsupported` and a CPUID probe moved to assembly (option A);
+- an architecture-only mapping check (option B);
+- for the table: an address mode on `OpLiteralLoad` (3B), a per-call stack copy, and select chains.
+
+**Host-dependent inputs an external unit could reach:**
+- `pinCallGoTargets` compared casts against `strconv.IntSize`. It now uses the target's address width (`promotionPolicy.addressBits`). This was reachable through ABI Go external units with `OpCallGo`.
+- `Bytes`/`LinkAt` bound `ir.MathPi4Symbol` to this process's table. An external unit now embeds the table, via `machine.OpLiteralAddress` in the optimized tier and `pkTable` in the baseline tier.
+
+**`OpLiteralAddress` forms:**
+- amd64: `LEA` with RIP, 7 bytes.
+- arm64: `ADR` (4 bytes), or `ADR` plus `ADD`/`SUB` with `LSL #12` (8 bytes, about ±16 MiB). Relaxation returns a `LimitError` beyond that.
+- riscv64: `AUIPC`+`ADDI`.
+- loong64: `PCADDU12I`+`ADDI.D`.
+- ppc64le: a 24-byte BCL/MFLR sequence that keeps LR in R12, on every level. POWER10 `PADDI` waits for 64-byte placement (TODO).
+- 386: `MOV r32, imm32` with `Reloc386Literal`, so `Bytes` returns `ErrCodeBaseRequired` and `LinkAt` works.
+
+The ppc64le baseline tier forms its own 28-byte sequence and never writes R12:
+- With a frame, LR is free to overwrite.
+- Without one, LR is kept in R11, or in R0 when the destination is R11. R0 is zeroed afterwards.
+
+**Bugs the round's own checks caught:**
+- The first ppc64le baseline form expanded through R12 after the call target was already in R12. `TestExternalPi4AsCallArgument` crashed under `qemu-ppc64le`; native and encoder tests passed.
+- The arm64 long form originally used X16/X17, and X16 is the call target register. This was found by reading, and the form is now temp-free.
+- Routing arm64 `Literal` through a wrapper copied its plan (about 340 bytes) once more per load. That gave arm64 baseline `fp` +4.8% and `calls` +1.7% (20-pair confirm). Restoring the load path's shape gave 0.987 and 0.984.
+
+**Byte comparison:** 2,600 programs (18 workloads and 2,582 irconform cases, serialized once on arm64 as IR JSON), × 6 targets × 2 tiers × 19 profiles = 98,800 rows per host.
+- All six hosts (arm64 native; amd64, 386, riscv64, ppc64le and loong64 under QEMU) emitting for all targets: 592,800 rows compared, 0 differences. 386 as host included.
+- Flipping one bit of one arm64 reference row produced exactly one difference per other host (4).
+- After the ppc64le/arm64 fixes, a re-dump on arm64 changed exactly 12 rows: ppc64le baseline sin/cos. A ppc64le-target re-dump on six hosts gave 93,600 rows, 0 differences.
+
+**Execution:** arm64-emitted templates ran on every target, against `irinterp`.
+- Sample: 199 programs × 2 tiers × 2 profiles, plus every sin/cos row.
+- Per host: 392 rows and 51,988 inputs (386: 384 and 51,668). 0 mismatches.
+- sin/cos: 24 rows per host, each with 1,027 inputs including Payne-Hanek arguments.
+- Flipping a high bit of one table word gave 3,444 mismatches (arm64 and 386).
+
+**Host differential:** `before/` (4284df3) against the candidate, every context, both tiers. 52,000 rows per host on six hosts. Exactly 16 rows changed on each, all external sin/cos units.
+
+**Exported API diff:** exactly `machine.OpLiteralAddress`.
+
+**Which layer would catch a host dependency:**
+- Only the QEMU cross-host matrix compares a host's output with the target's own, and the corpus is ABI C only.
+- The `pinCallGoTargets` case needs ABI Go, so the 32-bit-host probe found it. `TestCallGoTargetPinUsesTargetWidth` now pins it on any single host: a structural check plus a 386 listing taken from a 386 host.
+- Register clobbers in table sequences only show when code runs under the target's emulator.
+
+## 2026-11-10 — Diagnosis of wao's code-generation gap
+
+A diagnosis round (no fix landed; static arm64 counts only) found code-level causes for wao's priorities, with prototypes behind environment switches in `.agents-workspace/tmp/codegen-diag-20261110/tree`. Edge permutations come from positional label-parameter homes: parameter i gets the i-th volatile register whatever value it carries, and cross-block threading orders each label's parameters differently. Moves around calls come from Var homes that use preserved registers only under register pressure; the preserved-first ordering when a function calls depends on `PreservesRegister`, which the arm64 and amd64 policies do not implement, so it never runs on wao's targets. Large-function code size comes from threading every SSA local into nearly every block, with unshared slots past the volatile registers; that is also why all-memory locals were smaller and why switching to Vars helped. Wao's back edge leaves the register path because a two-part condition's constant exceeds the +-4095 immediate check. Prototype effects on wao's Var-form code: preserved Var homes -20 to -25%, value-based label homes -10 to -13%, both with the constant fix -24 to -28%. Unverified beyond arm64 native tests; one riscv64 frame test fails with the preserved-homes prototype. The round also exposed the optimized tier misreporting an amd64 C-call argument limit as `ErrInvalidFunction` (reproduced here).
+
+## 2026-11-10 — 386 panic in a new slot test
+
+The OnesCount round found `TestVariableSlotsWarmSortAndCalls` panicking on 386 at `ba510e5`. The defect was in my test from the slot follow-up (committed in 414772b): `slotCallProgram` passed a 64-bit constant as the C call target, and the builder checks call targets against the host's native width, so the program is invalid on a 32-bit host. Fixed by building the target with `builder.NativeBits`; the slot tests pass on arm64 and on 386 under QEMU. Native arm64 gates could not catch it; the 386 QEMU package run would have, and the follow-up skipped QEMU.
+
+## 2026-11-10 — OnesCount phase 1 verified; phase 2 approved
+
+An independent review of OnesCount phase 1 found nothing required: 3.4 million native results from 5,200 random programs plus 12.3 million single-operation results, natively and under QEMU on all six targets and the relevant CPU profiles, all match `math/bits`; six mutants and a corrupted reference were caught. Listings of programs without OnesCount are identical (203,892 rows per side), but 31,480 abi reports differ because `abi.VectorOperation.Operation` holds raw opcode numbers that the mid-enum insertion shifted; the implementer's differential never compared reports. The 13 baseline rows at +1.0-2.1% are layout: the implementer blamed the hot function leaving 64-byte alignment, but re-aligning it does not recover the cost, while shifting the unchanged pre code by 16-48 bytes costs up to 2.7% by itself; averaged over four layouts the cost is +0.1-0.4%. The user accepted it and kept the approved placement; moving the opcode to the end was rejected.
+
+The user approved phase 2 option B: `machine.OpOnesCount` and dedicated `OnesCount(w, d, s)` assembler methods (amd64, arm64, ppc64 and i386 byte and text assemblers; riscv64 and loong64 byte assemblers), plus `WithCPU` on the i386 assemblers, 13 identifiers. Rejected: option A, widening `OpCountZeros`/`CountZeros`/`CanCountZeros`, which changes existing exported behaviour and documented FORMS rows; option C, native forms in the baseline tier only; a loong64 `WithCPU` (compile gates LSX); arm64 CSSC (needs a new extension name).
+
+## 2026-11-10 — Independent review of cross-emission
+
+An independent review found the round clean except one required fix. Cross-emission bytes: 3,859 programs of its own (irconform with other Func variants, workloads at a non-default size, 1,250 generated programs, 17 table probes), 5 Func variants, 3 profiles per target, both tiers: 1,422,360 comparisons, 1,185,300 across hosts, 0 differences, including 386 as host; one flipped bit gives exactly one difference. It left `ir.MathPi4Symbol` unbound on purpose, which the implementer's harness had masked by binding every symbol. Boundary tests of every `OpLiteralAddress` form, decoded with the x/arch disassemblers: 0 wrong addresses, 0 valid offsets rejected on a 64-bit host. Execution against irinterp: 1,124-1,686 rows and 162,424-487,272 inputs per host, 0 mismatches; a corrupted table fails every table row. Mapping: 1,440 Bind attempts on external templates return `ErrExternalCallOnly` with no leaked mappings. Timing spot checks all within 1%.
+
+Required fix (R1): the amd64 literal forms (`OpLiteralAddress`, and the older `OpLiteralLoad`) checked their range with `int(ins.Disp)`, so on a 32-bit host a Disp of 2^32 or more encoded a wrong rel32, and valid Disps of 2^31 or more were rejected. The compiler never produces such a Disp; only direct callers of the amd64 assembler on a 386 host could. Fixed with an int64 check (`literalDisplacement`), and the regression cases in `TestLiteralAddress` fail on 386 without it. The existing test also had a case whose pc is beyond `SetPC`'s range on a 32-bit host, so `TestLiteralAddress` had never passed on 386; its guard now skips those pcs. No QEMU gate ran the amd64 encoder tests on 386 before.
+
+Advisories applied: the `Unit.Template` comment now says an empty Architecture still means the host's, and `OpLiteralAddress`'s comment points to FORMS.md for the registers each form writes. Open: a caller's link-time binding for `ir.MathPi4Symbol` on an external template is now refused with `ErrInvalidFunction`, where 4284df3 used it (decision pending).
+
+## 2026-11-10 — External units refuse a link-time pi4 binding
+
+The user decided that an external template keeps refusing a caller's link-time binding for `ir.MathPi4Symbol` (`ErrInvalidFunction`, the general rule for a binding the code does not reference), now that the table is embedded. A compile-time binding through `compile.Func.Constants` is still used. Documented in `ir/math.go` and `docs/ir.md`, and pinned in `TestExternalUnitsEmbedPi4` on all six targets and both tiers. Rejected: ignoring the binding silently, which hides a caller's mistake; honouring it, which brings back a relocation and gives up the self-contained image.
+
+## 2026-11-10 — OnesCount phase 2 verified; decisions on the next rounds
+
+An independent verification of OnesCount phase 2 (native forms, option B) ran in three parts. Correctness: 17,600 encodings decoded by `x/arch` (and binutils on arm64), 12.6M inputs against `irinterp` on six targets and every gating profile, 16 mutants all caught, 249,648 rows without OnesCount byte-identical to phase 1. Review: API diff exactly 4 + 13; one required fix, the optimized tier's `ClobberedFPRegisters` misses V31 (arm64) and F0 (loong64) because `machine.FloatWrites` has no `OpOnesCount` case (the baseline lists them; no test layer caught it, as no test compares the two tiers' reports); smaller items: a per-compile closure for 386 popcnt profiles, doc wording, the ppc64 doc paragraph. Timing: amd64/base/scopes +1.1% and amd64/base/small +1.0% with identical instruction counts; arm64/base/calls is layout.
+
+User decisions: the timing is accepted for now and must be revisited (TODO); the fix round for phase 2 goes ahead; cross-emission is committed; the diagnosis prototype worktree is not handed to wao for now; the no-API codegen fix round (P3, P2 gated on hot calls, P1 generalized, the amd64 7-argument error kind) goes ahead; `compile.LimitCrossBlockValues` ("cross-block values", after `LimitArguments`) is approved for the threading budget.

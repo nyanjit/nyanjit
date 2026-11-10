@@ -11,8 +11,10 @@ import (
 
 // Literal loads always occupy two words, so pools and branches share a stable
 // layout. PCADDU12I uses the instruction PC, not its page boundary.
+// OpLiteralAddress is PCADDU12I A, then ADDI.D A, A: the same reach, with A
+// as its only register.
 func (e *ByteAssembler) Literal(i machine.Instruction) error {
-	if !e.require(i.Op == machine.OpLiteralLoad || i.Op == machine.OpLiteralData) {
+	if !e.require(i.Op == machine.OpLiteralLoad || i.Op == machine.OpLiteralData || i.Op == machine.OpLiteralAddress) {
 		return e.err
 	}
 	if !e.require((validInstructionRegisters(i))) {
@@ -41,6 +43,11 @@ func (e *ByteAssembler) Literal(i machine.Instruction) error {
 	}
 	hi := (delta + 2048) >> 12
 	lo := delta - hi*4096
+	if i.Op == machine.OpLiteralAddress {
+		e.upper(0x1c000000, "pcaddu12i", i.A, uint64(hi))
+		e.ri(0x02c00000, "addi.d", i.A, i.A, lo)
+		return e.err
+	}
 	e.upper(0x1c000000, "pcaddu12i", 19, uint64(hi))
 	op, name := uint32(0x2b800000), "fld.d"
 	if i.Bits == 32 {

@@ -1,8 +1,6 @@
 package compile_test
 
 import (
-	"errors"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -42,7 +40,8 @@ func TestCross386CallNativeTarget(t *testing.T) {
 				if err != nil || !strings.Contains(listing, "call EAX") {
 					t.Fatalf("tier %d parameter %v control %v: missing call EAX (%v):\n%s", tier, parameter, control, err, listing)
 				}
-				if _, err := u.Template(); err != nil && !((runtime.GOOS != "linux" || runtime.GOARCH != "386") && errors.Is(err, compile.ErrUnsupported)) {
+				// External code encodes for 386 on any host.
+				if _, err := u.Template(); err != nil {
 					t.Fatalf("tier %d parameter %v control %v: template: %v", tier, parameter, control, err)
 				}
 			}

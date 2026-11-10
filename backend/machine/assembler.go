@@ -141,7 +141,7 @@ func Visit(ins Instruction, assembler Assembler) error {
 			return ErrUnsupportedOperation
 		}
 		return checkedAssemblyError(v.FloatMemory(ins), checked)
-	case OpLiteralLoad, OpLiteralData:
+	case OpLiteralLoad, OpLiteralData, OpLiteralAddress:
 		v, ok := assembler.(interface{ Literal(Instruction) error })
 		if !ok {
 			return ErrUnsupportedOperation

@@ -248,7 +248,9 @@ func (e *baselineEngine) floatConstant(dst int8, v uint32, fl uint8) {
 	a := &e.alloc
 	c := &e.recs[v]
 	t := e.m.cycle
-	if c.fl&rfSymbol != 0 {
+	if c.fl&rfSymbol != 0 && e.embedsTable(c.imm) {
+		e.put(bPhys{k: pkTable, w: 64, a: t})
+	} else if c.fl&rfSymbol != 0 {
 		e.put(bPhys{k: pkSymbol, w: 64, a: t, imm: c.imm})
 	} else {
 		e.put(bPhys{k: pkConst, w: 64, a: t, imm: c.imm})

@@ -37,6 +37,10 @@ const (
 	pkFloatABI
 	// Tail calls (§9).
 	pkTailCall // leave the frame of imm bytes and jump to the C call target; w: 386 argument words
+	// pkTable loads the address of the table embedded after the code and
+	// literal pool (ir.MathPi4Symbol in a ContextExternal unit): a <- its
+	// address, w bits; sub: 1 for the long form.
+	pkTable
 )
 
 // bPhys is one physical operation (16 bytes). Registers use the engine's

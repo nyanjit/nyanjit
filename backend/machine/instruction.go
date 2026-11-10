@@ -168,6 +168,15 @@ const (
 	// compare-and-swap) and D the replacement. Imm holds the op.MemoryOrder. On
 	// 386, Bits=64 uses the register pairs and fixed registers its FORMS.md lists.
 	OpAtomic
+	// OpLiteralAddress writes to GP register A the address of the literal
+	// bytes in Data, which are placed in the literal pool like OpLiteralData's
+	// and aligned to Imm bytes; Disp receives their final pool PC. 64-bit
+	// targets compute the address PC-relatively. 386 loads it with MOV r32,
+	// imm32 and a Reloc386Literal relocation, so the code then needs a code
+	// base (LinkAt; Bytes returns ErrCodeBaseRequired). Some forms write
+	// more than A: ppc64le also writes R12; each target's FORMS.md lists the
+	// forms, their reach and their registers.
+	OpLiteralAddress
 	opcodeEnd // Keep last: the exclusive upper bound of recognized opcodes.
 )
 
@@ -233,7 +242,8 @@ const (
 	// Reloc386WideImmediate patches consecutive low/high MOV imm32 loads.
 	Reloc386WideImmediate
 	// Reloc386Literal patches an absolute SSE2 pool load, or the MOV r32, imm32
-	// of an OpJumpTable's table address, with code base + TargetOffset.
+	// of an OpJumpTable's table address or an OpLiteralAddress, with code base
+	// + TargetOffset.
 	Reloc386Literal
 	// RelocLoong64Constant patches lu12i.w/ori/lu32i.d/lu52i.d.
 	RelocLoong64Constant

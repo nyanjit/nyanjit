@@ -239,6 +239,12 @@ func (x riscv64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 			return 64
 		}
 		return 60
+	case pkTable:
+		// AUIPC and ADDI, then FMV into an FP destination.
+		if p.a >= fpBase {
+			return 12
+		}
+		return 8
 	case pkSpill:
 		n := rvSlotSize(e, p.imm)
 		if p.a >= fpBase && p.w == 32 {
@@ -385,6 +391,20 @@ func (riscv64BaselineArch) frame(e *baselineEngine, slots int, hasCall bool) (in
 	return frame, nil
 }
 
+// tableLong: AUIPC and ADDI reach the table from any baseline code.
+func (riscv64BaselineArch) tableLong(int) bool { return false }
+
+func (riscv64BaselineArch) encodeTable(e *baselineEngine, enc baselineEncoder, pc, base int, data []byte) error {
+	a, ok := enc.(*targetriscv64.ByteAssembler)
+	if t, text := enc.(*targetriscv64.TextAssembler); text {
+		a, ok = t.ByteAssembler, true
+	}
+	if !ok {
+		return fmt.Errorf("baseline riscv64: encoder %T: %w", enc, ErrInvalidFunction)
+	}
+	return a.Literal(machine.Instruction{Op: machine.OpLiteralData, Data: baselineTableBytes(pc, base, data)})
+}
+
 func (riscv64BaselineArch) encoder(e *baselineEngine, text bool) baselineEncoder {
 	st := rvState(e)
 	if text {
@@ -503,6 +523,18 @@ func rvEncodeOne(e *baselineEngine, st *riscv64EmitState, a *targetriscv64.ByteA
 		}
 		a.Symbol(rvX30, name)
 		a.Float(machine.Instruction{Op: machine.OpFloatMove, Bits: rvFloatBits(p.w), A: breg(p.a), B: rvX30})
+	case pkTable:
+		a.SetPC(pc)
+		d := breg(p.a)
+		if p.a >= fpBase {
+			d = rvX30
+		}
+		if err := a.Literal(machine.Instruction{Op: machine.OpLiteralAddress, A: d, Disp: uint64(e.emit.tableBase)}); err != nil {
+			return err
+		}
+		if p.a >= fpBase {
+			a.Float(machine.Instruction{Op: machine.OpFloatMove, Bits: rvFloatBits(p.w), A: breg(p.a), B: rvX30})
+		}
 	case pkSpill:
 		switch {
 		case p.a < fpBase:

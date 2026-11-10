@@ -54,3 +54,58 @@ func TestAbsoluteLiteralEncodings(t *testing.T) {
 		}
 	}
 }
+
+func TestLiteralAddressEncoding(t *testing.T) {
+	for r := uint8(0); r < 8; r++ {
+		i := machine.Instruction{Op: machine.OpLiteralAddress, A: backend.Register(r), Disp: 0x40, Data: []byte{1, 2}, Imm: 8}
+		a := i386.NewByteAssembler(abi.StackNoUse)
+		x := i386.NewTextAssembler(abi.StackNoUse)
+		// A leading byte puts the instruction at a nonzero offset.
+		for _, enc := range []machine.Assembler{a, x} {
+			if e := machine.Visit(machine.Instruction{Op: machine.OpLiteralData, Data: []byte{0x90}}, enc); e != nil {
+				t.Fatal(e)
+			}
+			if e := machine.Visit(i, enc); e != nil {
+				t.Fatal(e)
+			}
+		}
+		want := []byte{0x90, 0xb8 | r, 0, 0, 0, 0}
+		if !bytes.Equal(a.Bytes(), want) || !bytes.Equal(x.Bytes(), want) || i386.PhysicalSize(i, abi.StackNoUse, 0) != 5 || x.AssembledSize() != 6 {
+			t.Fatalf("r%d bytes=%x/%x want %x", r, a.Bytes(), x.Bytes(), want)
+		}
+		if !strings.Contains(x.Text(), "mov ") || !strings.Contains(x.Text(), "literal + 0x40") {
+			t.Fatal(x.Text())
+		}
+		for _, rs := range [][]machine.Relocation{a.Relocations(), x.Relocations()} {
+			if len(rs) != 1 || rs[0].Encoding != machine.Reloc386Literal || rs[0].Offset != 1 || rs[0].TargetOffset != 0x40 || rs[0].Symbol != "" {
+				t.Fatalf("relocations=%+v", rs)
+			}
+		}
+		if i386.ModifiedFlags(i) != 0 {
+			t.Fatal("literal address changes integer flags")
+		}
+		code := append(a.Bytes(), make([]byte, 0x40)...)
+		if _, err := machine.LinkRelocations(code, a.Relocations(), nil); !errors.Is(err, machine.ErrCodeBaseRequired) {
+			t.Fatalf("link without base: %v", err)
+		}
+		const base = 0x12340000
+		linked, err := machine.LinkRelocationsAt(code, a.Relocations(), nil, base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := uint32(linked[2]) | uint32(linked[3])<<8 | uint32(linked[4])<<16 | uint32(linked[5])<<24; got != base+0x40 {
+			t.Fatalf("linked imm32=%#x want %#x", got, base+0x40)
+		}
+	}
+	for _, i := range []machine.Instruction{{Op: machine.OpLiteralAddress, A: backend.VectorRegister(3)}, {Op: machine.OpLiteralAddress, A: 8}} {
+		if e := machine.Visit(i, i386.NewByteAssembler(abi.StackNoUse)); !errors.Is(e, machine.ErrUnsupportedOperation) {
+			t.Fatalf("invalid literal address: %v", e)
+		}
+		if e := machine.Visit(i, i386.NewTextAssembler(abi.StackNoUse)); e == nil {
+			t.Fatal("text assembler accepted an invalid literal address")
+		}
+		if i386.PhysicalSize(i, abi.StackNoUse, 0) != 0 {
+			t.Fatal("size of an invalid literal address")
+		}
+	}
+}

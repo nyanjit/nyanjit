@@ -103,6 +103,7 @@ func newMachineEmitterIn(e *physicalEmitter, options compileOptions, scratch ...
 		return nil
 	}
 	e.harden = options.Harden
+	e.embedTables = options.external
 	e.withholdPreserved = options.withholdPreserved
 	if len(scratch) > 0 && scratch[0] != nil {
 		options := machine.StreamOptions{Size: e.size, ModifiedFlags: e.modifiedFlags, FlagFacts: e.flagFacts}

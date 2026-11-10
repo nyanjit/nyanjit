@@ -66,6 +66,8 @@ or a hardware certification claim.
 explicit `sse2` is accepted for compatibility. Missing or failed SSE2 discovery
 rejects native compilation with `compile.ErrCPUUnsupported`, including integer
 functions. Cross-target assembly uses the declared baseline without host probing.
+`ContextExternal` units are not checked against the host at all: their
+templates encode for any profile valid for the target.
 
 ### arm64 LSE atomics
 
