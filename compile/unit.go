@@ -154,8 +154,8 @@ func lowerUnitInputOnce(input *loweringInput, options compileOptions, kind emiss
 	scratch := getCompileScratch(options)
 	input.scratch = scratch
 	defer func() { input.scratch = nil; input.homes = nil; putCompileScratch(scratch) }()
-	if input.homes == nil {
-		input.homes = planVariableHomesInto(input.source, newMachineTarget(options), input.facts, &scratch.homes, options.Harden, options.Stack)
+	if input.homes == nil && (len(input.source.Variables) != 0 || len(input.source.StackAreas) != 0) {
+		input.homes = planVariableHomesWithCalls(input.source, newMachineTarget(options), input.facts, &scratch.homes, options.Harden, options.ManagedCalls, options.Stack)
 	}
 	options.Features = slices.Clone(options.Features)
 	var physical *physicalProgram

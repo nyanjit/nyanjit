@@ -20,6 +20,10 @@ func planVariableHomesWithFacts(p *ir.Program, t machineTarget, facts *programFa
 // that lowering of p can write. With harden, blinding later rewrites selected
 // immediates, so those rewrites' registers are excluded too.
 func planVariableHomesInto(p *ir.Program, t machineTarget, facts *programFacts, buffers *homeBuffers, harden bool, stack ...abi.StackPractice) *machine.HomePlan {
+	return planVariableHomesWithCalls(p, t, facts, buffers, harden, false, stack...)
+}
+
+func planVariableHomesWithCalls(p *ir.Program, t machineTarget, facts *programFacts, buffers *homeBuffers, harden, managedCalls bool, stack ...abi.StackPractice) *machine.HomePlan {
 	if t == nil || len(p.Variables) == 0 && len(p.StackAreas) == 0 {
 		return nil
 	}
@@ -41,18 +45,14 @@ func planVariableHomesInto(p *ir.Program, t machineTarget, facts *programFacts, 
 	for _, floating := range plan.FloatHomes {
 		plan.HasFloatingHomes = plan.HasFloatingHomes || floating
 	}
-	wordBits := int(t.RegisterBits())
-	for id, v := range p.Variables {
-		plan.VariableRegions[id], plan.VariableBits[id] = v.Region, uint8(v.Type.Bits())
-		plan.Slots[id] = plan.ReservedSlots
-		plan.Words[id] = (int(v.Type.Bits()) + wordBits - 1) / wordBits
-		plan.ReservedSlots += plan.Words[id]
-		plan.Captures[id] = v.Immutable
-	}
+	siblings := planVariableSlots(plan, p, facts, buffers, int(t.RegisterBits()))
 	var entryBuffer [16]int
 	for _, words := range entryWordsWithFacts(p.Instructions, t.RegisterBits(), entryBuffer[:0], facts) {
 		plan.EntrySlots = append(plan.EntrySlots, plan.ReservedSlots)
 		plan.ReservedSlots += words
+	}
+	if oversizedVariableSlots(plan, p, facts, buffers, int(t.RegisterBits()), siblings) {
+		return plan
 	}
 	var blocked [256]bool
 	blocked[t.ScratchRegister()], blocked[t.WorkspaceRegister()] = true, true
@@ -96,6 +96,17 @@ func planVariableHomesInto(p *ir.Program, t machineTarget, facts *programFacts, 
 		demand[facts.ScopeIndex(scope)] = max(3, demand[facts.ScopeIndex(scope)])
 	}
 	fpDemand := scopeFloatTemporaryDemandInto(p, facts, &buffers.fpDemand, &buffers.ending)
+	// With sibling regions, backing marks the Vars whose slot lowering may
+	// access: those without a register home in their own region, and those
+	// whose register changes in a nested scope.
+	var backing []int
+	if siblings {
+		buffers.history.ending.Observe(len(buffers.ending))
+		backing = resetBufferTracked(&buffers.ending, &buffers.history.ending, len(p.Variables))
+		for id := range backing {
+			backing[id] = 1
+		}
+	}
 	volatileCount := 0
 	for _, r := range registers {
 		if !blocked[r] {
@@ -227,6 +238,7 @@ func planVariableHomesInto(p *ir.Program, t machineTarget, facts *programFacts, 
 		}
 		row := &buffers.rows[facts.ScopeIndex(scope)]
 		homes := row.homes
+		pressured := false
 		for bank, floating := range []bool{false, true} {
 			pool := candidates
 			capacity := min(len(pool), max(0, len(registers)-demand[facts.ScopeIndex(scope)]))
@@ -310,6 +322,7 @@ func planVariableHomesInto(p *ir.Program, t machineTarget, facts *programFacts, 
 					}
 				}
 			} else {
+				pressured = true
 				assignLocals()
 				for id := queues[bank].first(0, bounds[1]); remainingHomes > 0 && id >= 0; id = queues[bank].first(id+1, bounds[1]) {
 					old, _ := plan.Lookup(parentScope, id)
@@ -321,10 +334,22 @@ func planVariableHomesInto(p *ir.Program, t machineTarget, facts *programFacts, 
 		ids := appendBuffer(&row.ids, len(homes))
 		modified := row.modified
 		for id, h := range homes {
+			if siblings && plan.VariableRegions[id] == scope {
+				backing[id] = 0
+			}
 			mask[h.Register/64] |= uint64(1) << (uint(h.Register) % 64)
 			ids = append(ids, id)
 			if facts.VariableUsed(id, scope, true) {
 				modified[id] = true
+			}
+		}
+		// Without pressure, the outer-first assignment preserves every parent
+		// home in its existing register.
+		if siblings && pressured {
+			for id, home := range plan.RegisterOverrides[parentScope] {
+				if next, ok := homes[id]; !ok || next.Register != home.Register {
+					backing[id] = 1
+				}
 			}
 		}
 		sort.Ints(ids)
@@ -341,6 +366,9 @@ func planVariableHomesInto(p *ir.Program, t machineTarget, facts *programFacts, 
 		scopeStack = append(scopeStack, scope)
 	}
 
+	if siblings {
+		finishVariableSlots(plan, p, facts, t, buffers, managedCalls, hasCalls)
+	}
 	return plan
 }
 

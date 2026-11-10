@@ -3,7 +3,8 @@ package machine
 import "github.com/moriyoshi/nyanjit/backend"
 
 // Lookup returns a variable's home in a region. Register overrides are sparse;
-// other visible variables retain their globally assigned spill slot.
+// other visible variables use their assigned physical slot. Vars in disjoint
+// sibling regions may share storage.
 func (p *HomePlan) Lookup(region, variable int) (Home, bool) {
 	if p == nil {
 		return Home{}, false

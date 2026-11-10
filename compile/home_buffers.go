@@ -25,6 +25,7 @@ type homeBuffers struct {
 	candidates, free                                                              []physReg
 	queues                                                                        [2]homeCandidates
 	peakVariables, peakScopes                                                     int
+	callWords                                                                     [16]int
 }
 
 func reuseMap[K comparable, V any](m *map[K]V) {

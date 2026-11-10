@@ -15,7 +15,7 @@ import (
 )
 
 func TestScopedSpillBudgetReportsStorageLimit(t *testing.T) {
-	// Home storage counts every declared Var; promoted Vars do not use it.
+	// Home storage counts simultaneous regions; promoted Vars do not use it.
 	compile.WithoutVarPromotion(t)
 	tests := []struct {
 		name           string
@@ -27,7 +27,6 @@ func TestScopedSpillBudgetReportsStorageLimit(t *testing.T) {
 		{"deep-scopes", workload.DeepScopes, 8000, 8002, false},
 		{"deep-scope-loops", workload.DeepScopeLoops, 4200, 4202, true},
 		{"nested-loops", workload.NestedLoops, 4200, 4202, true},
-		{"sibling-scopes", siblingScopeVars, 4100, 4102, false},
 	}
 	for _, c := range tests {
 		t.Run(c.name, func(t *testing.T) {
@@ -56,8 +55,8 @@ func TestScopedSpillBudgetReportsStorageLimit(t *testing.T) {
 	}
 }
 
-// Each sibling's Var is dead before the next one is declared, but fixed home
-// storage still counts every declaration rather than only simultaneous lives.
+// Each sibling's Var is dead before the next one is declared. The baseline
+// tier still reserves storage for every declaration.
 func siblingScopeVars(n int) *ir.SealedProgram {
 	b := nyanjit.NewBuilder()
 	acc := b.Var(b.Param())
