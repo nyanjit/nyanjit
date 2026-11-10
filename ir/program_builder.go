@@ -3,6 +3,7 @@ package ir
 import (
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // Block identifies a block of a ProgramBuilder.
@@ -27,6 +28,15 @@ type ProgramBuilder struct {
 	owner  []instructionRef // the block and position of each ID
 	err    error
 	sealed bool
+	vars   []builderVar
+}
+
+// builderVar is a root-scope Var: its type, the ID of its first
+// declaration set, and its initial values.
+type builderVar struct {
+	t           Type
+	declaration int
+	initial     []int
 }
 
 type instructionRef struct{ block, index int }
@@ -157,8 +167,9 @@ func (pb *ProgramBuilder) BlockParam(b Block, i int) int {
 
 // Append appends ins to block b and returns its ID. Its operands (A, B, C
 // and Args, as the opcode uses them) are IDs of earlier instructions that
-// produce values. Use Param and NewBlock for parameters; Vars and scopes
-// (OpGet, OpSet, OpScopeEnter, OpScopeLeave) are not available here. Append
+// produce values. Use Param and NewBlock for parameters, and Var to declare
+// the Vars that OpGet and OpSet name. Scopes (OpScopeEnter, OpScopeLeave) are
+// not available here. Append
 // does not copy ins.Args, ins.Data or ins.Effect; Seal does, so the caller may
 // reuse them once the program is sealed.
 func (pb *ProgramBuilder) Append(b Block, ins Instruction) int {
@@ -167,9 +178,14 @@ func (pb *ProgramBuilder) Append(b Block, ins Instruction) int {
 		return -1
 	}
 	switch ins.Op {
-	case OpParam, OpLabelParam, OpGet, OpSet, OpScopeEnter, OpScopeLeave:
+	case OpParam, OpLabelParam, OpScopeEnter, OpScopeLeave:
 		pb.fail("Append cannot add %s", ins.Op)
 		return -1
+	case OpGet, OpSet:
+		if ins.Variable < 0 || ins.Variable >= len(pb.vars) {
+			pb.fail("%s of undeclared Var %d", ins.Op, ins.Variable)
+			return -1
+		}
 	}
 	if ins.Op >= opcodeEnd {
 		pb.fail("unknown opcode %d", ins.Op)
@@ -215,6 +231,47 @@ func (pb *ProgramBuilder) terminate(from Block, term ControlTerm, edges [2]Block
 		return
 	}
 	block.term, block.done, block.to, block.args, block.pred, block.result = term, true, edges, args, pred, result
+}
+
+// Var declares a mutable Var of type t in the root scope and returns its
+// index. Its declaration sets it to initial, one value ID per part (two
+// 64-bit halves for a 128-bit scalar), at the current end of the entry
+// block, which must not be terminated yet. Append then accepts OpGet and
+// OpSet on the Var, with Variable, Imm (the part), Bits and Type filled in as
+// for any Var.
+func (pb *ProgramBuilder) Var(entry Block, t Type, initial ...int) int {
+	if pb.err == nil && entry != pb.Entry() {
+		pb.fail("Var: block %d is not the entry block", entry)
+	}
+	block := pb.open(entry)
+	if block == nil {
+		return -1
+	}
+	if !t.Valid() {
+		pb.fail("Var: invalid type %v", t)
+		return -1
+	}
+	part := t
+	if t == Scalar(128) {
+		part = Scalar(64)
+	}
+	if parts := int(t.Bits() / part.Bits()); len(initial) != parts {
+		pb.fail("Var: %v takes %d initial values, not %d", t, parts, len(initial))
+		return -1
+	}
+	if !pb.checkValues("Var initial value", initial) {
+		return -1
+	}
+	v := len(pb.vars)
+	declaration := -1
+	for i, x := range initial {
+		id := pb.add(entry, block, Instruction{Op: OpSet, Type: part, Bits: part.LaneBits, Variable: v, A: x, Imm: uint64(i)})
+		if i == 0 {
+			declaration = id
+		}
+	}
+	pb.vars = append(pb.vars, builderVar{t: t, declaration: declaration, initial: slices.Clone(initial)})
+	return v
 }
 
 // Jump ends block from with a jump to block to, passing args to its
@@ -492,6 +549,12 @@ func (pb *ProgramBuilder) Seal() (*SealedProgram, error) {
 			}
 		}
 		control.Steps = append(control.Steps, ControlStep{IsLabel: true, Label: position}, step)
+	}
+	if len(pb.vars) != 0 {
+		p.Variables = make([]Variable, len(pb.vars))
+		for v, decl := range pb.vars {
+			p.Variables[v] = Variable{Type: decl.t, Declaration: remap(decl.declaration), Initial: remapAll(decl.initial)}
+		}
 	}
 	if remapErr != nil {
 		return nil, remapErr

@@ -102,6 +102,38 @@ func TestProgramBuilderErrors(t *testing.T) {
 			x := pb.Param(pb.Entry(), ir.Scalar(64))
 			pb.TailCall(pb.Entry(), x, 99)
 		},
+		"Var outside the entry block": func(pb *ir.ProgramBuilder) {
+			x := pb.Param(pb.Entry(), ir.Scalar(64))
+			b := pb.NewBlock()
+			pb.Jump(pb.Entry(), b)
+			pb.Var(b, ir.Scalar(64), x)
+			pb.Return(b, x)
+		},
+		"Var after the entry is terminated": func(pb *ir.ProgramBuilder) {
+			x := pb.Param(pb.Entry(), ir.Scalar(64))
+			pb.Return(pb.Entry(), x)
+			pb.Var(pb.Entry(), ir.Scalar(64), x)
+		},
+		"Var initial value count": func(pb *ir.ProgramBuilder) {
+			x := pb.Param(pb.Entry(), ir.Scalar(64))
+			pb.Var(pb.Entry(), ir.Scalar(128), x)
+			pb.Return(pb.Entry(), x)
+		},
+		"Var initial of the wrong type": func(pb *ir.ProgramBuilder) {
+			x := pb.Param(pb.Entry(), ir.Scalar(64))
+			pb.Var(pb.Entry(), ir.Scalar(32), x)
+			pb.Return(pb.Entry(), x)
+		},
+		"Get of an undeclared Var": func(pb *ir.ProgramBuilder) {
+			v := pb.Append(pb.Entry(), ir.Instruction{Op: ir.OpGet, Variable: 0, Type: ir.Scalar(64), Bits: 64})
+			pb.Return(pb.Entry(), v)
+		},
+		"Get of the wrong width": func(pb *ir.ProgramBuilder) {
+			x := pb.Param(pb.Entry(), ir.Scalar(64))
+			v := pb.Var(pb.Entry(), ir.Scalar(64), x)
+			g := pb.Append(pb.Entry(), ir.Instruction{Op: ir.OpGet, Variable: v, Type: ir.Scalar(32), Bits: 32})
+			pb.Return(pb.Entry(), g)
+		},
 		"Append of a parameter": func(pb *ir.ProgramBuilder) {
 			pb.Append(pb.Entry(), ir.Instruction{Op: ir.OpParam})
 		},
@@ -223,5 +255,76 @@ func TestProgramBuilderTailCallValidation(t *testing.T) {
 	var invalid *ir.ValidationError
 	if !errors.Is(err, ir.ErrInvalidProgram) || !errors.As(err, &invalid) {
 		t.Fatalf("Seal of a 16-bit tail call target: %v, want a ValidationError", err)
+	}
+}
+
+// Var declares root-scope Vars whose declaration sets are their initial
+// values; Get and Set in other blocks merge through the Var, so no block
+// takes parameters.
+func TestProgramBuilderVar(t *testing.T) {
+	s64 := ir.Scalar(64)
+	pb := ir.NewProgramBuilder()
+	entry := pb.Entry()
+	x := pb.Param(entry, s64)
+	zero := pb.Append(entry, ir.Instruction{Op: ir.OpConst, Bits: 64})
+	acc := pb.Var(entry, s64, x)
+	i := pb.Var(entry, s64, zero)
+	loop, body, done := pb.NewBlock(), pb.NewBlock(), pb.NewBlock()
+	pb.Jump(entry, loop)
+	iv := pb.Append(loop, ir.Instruction{Op: ir.OpGet, Variable: i, Type: s64, Bits: 64})
+	pb.Branch(loop, &ir.PredicateExpr{Kind: ir.PredicateCompare, Condition: ir.BranchEqual, Value: iv}, done, nil, body, nil)
+	one := pb.Append(body, ir.Instruction{Op: ir.OpConst, Imm: 1, Bits: 64})
+	av := pb.Append(body, ir.Instruction{Op: ir.OpGet, Variable: acc, Type: s64, Bits: 64})
+	pb.Append(body, ir.Instruction{Op: ir.OpSet, Variable: acc, A: pb.Append(body, ir.Instruction{Op: ir.OpAdd, A: av, B: iv, Bits: 64}), Type: s64, Bits: 64})
+	pb.Append(body, ir.Instruction{Op: ir.OpSet, Variable: i, A: pb.Append(body, ir.Instruction{Op: ir.OpSub, A: iv, B: one, Bits: 64}), Type: s64, Bits: 64})
+	pb.Jump(body, loop)
+	pb.Return(done, pb.Append(done, ir.Instruction{Op: ir.OpGet, Variable: acc, Type: s64, Bits: 64}))
+	if acc != 0 || i != 1 {
+		t.Fatalf("Var indices %d, %d; want 0, 1", acc, i)
+	}
+	sealed, err := pb.Seal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := sealed.Clone()
+	if len(p.Variables) != 2 {
+		t.Fatalf("%d Vars, want 2", len(p.Variables))
+	}
+	for v, initial := range []ir.Opcode{ir.OpParam, ir.OpConst} {
+		decl := p.Variables[v]
+		set := p.Instructions[decl.Declaration]
+		if decl.Scope != 0 || decl.Region != 0 || decl.Immutable || decl.Type != s64 || len(decl.Initial) != 1 ||
+			set.Op != ir.OpSet || set.Variable != v || set.A != decl.Initial[0] || p.Instructions[decl.Initial[0]].Op != initial {
+			t.Errorf("Var %d: %+v, declaration %+v", v, decl, set)
+		}
+	}
+}
+
+// A 128-bit Var takes its two 64-bit halves, set as parts 0 and 1.
+func TestProgramBuilderVar128(t *testing.T) {
+	s64 := ir.Scalar(64)
+	pb := ir.NewProgramBuilder()
+	entry := pb.Entry()
+	lo, hi := pb.Param(entry, s64), pb.Param(entry, s64)
+	v := pb.Var(entry, ir.Scalar(128), lo, hi)
+	next := pb.NewBlock()
+	pb.Jump(entry, next)
+	l := pb.Append(next, ir.Instruction{Op: ir.OpGet, Variable: v, Type: s64, Bits: 64})
+	h := pb.Append(next, ir.Instruction{Op: ir.OpGet, Variable: v, Type: s64, Bits: 64, Imm: 1})
+	pb.Return(next, l, h)
+	sealed, err := pb.Seal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := sealed.Clone()
+	decl := p.Variables[0]
+	if decl.Type != ir.Scalar(128) || len(decl.Initial) != 2 {
+		t.Fatalf("Var %+v", decl)
+	}
+	for part := range 2 {
+		set := p.Instructions[decl.Declaration+part]
+		if set.Op != ir.OpSet || set.Imm != uint64(part) || set.A != decl.Initial[part] || set.Bits != 64 {
+			t.Errorf("part %d declared by %+v", part, set)
+		}
 	}
 }

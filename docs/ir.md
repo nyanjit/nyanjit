@@ -56,7 +56,8 @@ A straight-line program (`Control == nil`) is one block. It returns the scalar v
 - `NewProgramBuilder()` starts a program with an empty entry block, `Entry()`.
 - `Param(entry, type)` declares a scalar function parameter in the entry block.
 - `NewBlock(paramTypes...)` creates a block with parameters, and `BlockParam(block, i)` returns the ID of parameter `i`.
-- `Append(block, instruction)` adds an instruction to any open block and returns its ID. Operands are earlier IDs. Vars and scopes are not available.
+- `Var(entry, type, initial...)` declares a mutable root-scope Var, set to its initial value IDs (one per part) at the current end of the open entry block, and returns its index.
+- `Append(block, instruction)` adds an instruction to any open block and returns its ID. Operands are earlier IDs. `OpGet` and `OpSet` may name Vars declared with `Var`; nested scopes are not available.
 - `Jump`, `Branch` (with a `PredicateExpr` over IDs), `Switch`, `Return` (one value, or a 128-bit low/high pair) and `TailCall` (a `TermTailCall` of a target and its arguments) terminate a block.
 - `Seal()` drops the blocks unreachable from the entry, lays the rest out in reverse postorder so dominators come first, numbers the instructions in that order and seals the program. A `*ValidationError` from it carries the builder's ID in `Index`.
 
