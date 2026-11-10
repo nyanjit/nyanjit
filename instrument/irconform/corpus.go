@@ -3,6 +3,7 @@ package irconform
 import (
 	"fmt"
 	"math"
+	"slices"
 	"unsafe"
 
 	"github.com/moriyoshi/nyanjit/ir"
@@ -250,6 +251,17 @@ func floatCases() []Case {
 		for _, op := range []ir.Opcode{ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv} {
 			cases = append(cases, Case{Name: name("float", op, w), Inputs: pairs,
 				Build: straight(append(params(w, w), ir.Instruction{Op: op, Bits: w, A: 0, B: 1})...)})
+		}
+		// A select on a single-use integer comparison selects from its flags
+		// even when its arms or the compared values are in FP registers.
+		for _, c := range []ir.BranchCondition{ir.BranchBelow, ir.BranchNotEqual} {
+			arith := append(params(w, w), ir.Instruction{Op: ir.OpFAdd, Bits: w, A: 0, B: 1}, ir.Instruction{Op: ir.OpFMul, Bits: w, A: 0, B: 1})
+			cases = append(cases, Case{Name: "float/select-compare-arms-" + conditionName[c] + "-" + itoa(w), Inputs: pairs,
+				Build: straight(append(slices.Clone(arith), ir.Instruction{Op: ir.OpCompare, Bits: w, A: 0, B: 1, Imm: uint64(c)},
+					ir.Instruction{Op: ir.OpSelect, Bits: w, A: 4, B: 2, C: 3})...)})
+			cases = append(cases, Case{Name: "float/select-compare-operands-" + conditionName[c] + "-" + itoa(w), Inputs: pairs,
+				Build: straight(append(slices.Clone(arith), ir.Instruction{Op: ir.OpCompare, Bits: w, A: 2, B: 3, Imm: uint64(c)},
+					ir.Instruction{Op: ir.OpSelect, Bits: w, A: 4, B: 0, C: 1})...)})
 		}
 		cases = append(cases, Case{Name: name("float", ir.OpFMA, w), Inputs: triples,
 			Build: straight(append(params(w, w, w), ir.Instruction{Op: ir.OpFMA, Bits: w, A: 0, B: 1, C: 2})...)})

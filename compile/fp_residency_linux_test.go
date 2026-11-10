@@ -204,3 +204,36 @@ func TestFPAndSIMDShareRegisterOwnership(t *testing.T) {
 		}
 	}
 }
+
+// TestFPResidencySelectOnCompare checks a select fused with its single-use
+// comparison: its Args carry the operands, so the general-register copies of
+// FP-resident arms and comparison inputs must reach them, or the select names
+// a vector register that the integer selects cannot encode.
+func TestFPResidencySelectOnCompare(t *testing.T) {
+	build := func(w uint8, floatArms, floatCompare bool) *ir.Program {
+		in := []ir.Instruction{{Op: ir.OpParam, Bits: w}, {Op: ir.OpParam, Bits: w}}
+		in = append(in, ir.Instruction{Op: ir.OpFAdd, Bits: w, A: 0, B: 1}, ir.Instruction{Op: ir.OpFMul, Bits: w, A: 0, B: 1})
+		left, right, yes, no := 0, 1, 0, 1
+		if floatArms {
+			yes, no = 2, 3
+		}
+		if floatCompare {
+			left, right = 2, 3
+		}
+		in = append(in, ir.Instruction{Op: ir.OpCompare, Bits: w, A: left, B: right, Imm: uint64(ir.BranchBelow)},
+			ir.Instruction{Op: ir.OpSelect, Bits: w, A: 4, B: yes, C: no})
+		return &ir.Program{Arity: 2, Result: 5, Instructions: in}
+	}
+	for _, w := range []uint8{32, 64} {
+		for _, floatCompare := range []bool{false, true} {
+			floatArms := !floatCompare
+			name := fmt.Sprintf("%d/arms=%t", w, floatArms)
+			p := build(w, floatArms, floatCompare)
+			for _, arch := range []string{"amd64", "arm64", "386", "riscv64", "ppc64le", "loong64"} {
+				if _, err := lowerListing(p.Clone(), compile.TargetSpec{Architecture: arch}, compile.Func{ABI: abi.C}); err != nil {
+					t.Errorf("%s %s: %v", name, arch, err)
+				}
+			}
+		}
+	}
+}

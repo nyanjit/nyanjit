@@ -187,7 +187,9 @@ func assignFloatResidency(program machineProgram, wordBits uint8, temps ...*allo
 			return id
 		}
 		switch i.Op {
-		case mVector:
+		case mVector, mSelect:
+			// A fused select's Args are its inputs; A, B and C repeat left,
+			// ifTrue and ifFalse for the allocator's preferences.
 			i.A, i.B, i.C = replace(i.A), replace(i.B), replace(i.C)
 			if i.Args != nil {
 				i.Args = append([]int(nil), i.Args...)
