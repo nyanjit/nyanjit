@@ -3553,3 +3553,91 @@ The user decided that an external template keeps refusing a caller's link-time b
 An independent verification of OnesCount phase 2 (native forms, option B) ran in three parts. Correctness: 17,600 encodings decoded by `x/arch` (and binutils on arm64), 12.6M inputs against `irinterp` on six targets and every gating profile, 16 mutants all caught, 249,648 rows without OnesCount byte-identical to phase 1. Review: API diff exactly 4 + 13; one required fix, the optimized tier's `ClobberedFPRegisters` misses V31 (arm64) and F0 (loong64) because `machine.FloatWrites` has no `OpOnesCount` case (the baseline lists them; no test layer caught it, as no test compares the two tiers' reports); smaller items: a per-compile closure for 386 popcnt profiles, doc wording, the ppc64 doc paragraph. Timing: amd64/base/scopes +1.1% and amd64/base/small +1.0% with identical instruction counts; arm64/base/calls is layout.
 
 User decisions: the timing is accepted for now and must be revisited (TODO); the fix round for phase 2 goes ahead; cross-emission is committed; the diagnosis prototype worktree is not handed to wao for now; the no-API codegen fix round (P3, P2 gated on hot calls, P1 generalized, the amd64 7-argument error kind) goes ahead; `compile.LimitCrossBlockValues` ("cross-block values", after `LimitArguments`) is approved for the threading budget.
+
+## 2026-11-10 — wao confirms cross-architecture emission end to end
+
+wao, on c166eda, builds amd64 `.syso` files from an arm64 wao. All 1,193 v2 spec and tail-call modules encode for amd64 in both tiers without error (`TestCrossCompile`), and the full Emscripten suite (SQLite, C++ EH, setjmp, dylink/PIC, faults) passes with only the test binaries under qemu-x86_64. wao now passes `TargetSpec.CPU` explicitly (GOAMD64 vN -> x86-64-vN; GOARM64 -> armv8.0-a plus lse/pmull). Before, host builds took the detected host CPU, so a `.syso` could carry host-only features; pinning armv8.0-a on arm64 left its benchmark unchanged. Answered wao: in-process contexts still validate the profile against the host at encoding; ContextExternal units never do, even for the host architecture, so whoever runs their bytes checks the CPU.
+
+## 2026-11-10 — OnesCount (population count): IR operation and inline lowering (phase 1)
+- OpOnesCount follows OpTrailingZeros, as approved, and renumbers OpFProductError..OpFence by +1.
+  - 17 JSON fixtures under compile/testdata store ir.Instruction.Op numerically. The implementer rewrote 1,136 values and
+    checked them by decoding with both trees: 2,348 instructions, 0 name differences. Without the rewrite,
+    1,136 differ.
+  - Reports change numerically too: abi VectorOperation.Operation carries the raw opcode, so vector entries
+    >= 54 shift by one (OpVCarrylessMul 59->60, OpVShuffle 74->75, OpVExtend* 75/76->76/77). The operations
+    are the same by name.
+  - The out-of-tree frozen listing corpus needs an Op >= 54 remap before any replay.
+- Inline lowering in both tiers: the SWAR count of 2-, 4- and 8-bit fields, then a shift-and-add byte sum and
+  AND 0x7f.
+  - No multiply, so 386 needs no 64-bit multiply expansion and riscv64 needs no 0x0101... constant.
+  - Ops run at register width without narrows: the input is zero-extended and no field exceeds its width.
+  - Each mask is an AND immediate when the target takes either the w-bit or the register-wide form.
+  - Baseline: an engine-level record expansion (lowerOnesCount) with allocator temporaries. 386 counts
+    EDX:EAX word by word.
+  - Rejected:
+    - Routing through OpCountZeros/CanCountZeros: amd64, arm64 and loong64 Policy.CanCountZeros ignore the
+      opcode, and the route is an exported behaviour change.
+    - Per-encoder expansions: six copies tied to each target's scratch conventions.
+    - A multiply-based byte sum.
+- Test layers:
+  - A mask wrong only at count 64 is caught only by the all-ones edge input; the 5-sample selection verifier
+    misses it.
+  - A wrong 386 pair split is caught mainly at run time. The verifier rejects only some of the functions
+    (96 of them vs 5,148 runtime mismatches, reviewer).
+  - Execution tests with edge inputs are the guard.
+- IR scalar widths are 8/16/32/64 (§3). A request for widths 1 and 33 means validation tests.
+- Compile time (phase 1 vs ba510e5): 13 baseline Var/scope rows measured +1.0-2.1% in two blocks. The
+  reviewer's layout matrix showed a whole-layout effect:
+  - Shifting the unchanged ba510e5 code by 16-48 bytes costs up to +2.7%.
+  - Over four layouts, phase 1 costs +0.1-0.4%.
+  - Re-aligning baselineEngine.instruction alone does not recover it.
+  Not attributable to OnesCount; accepted.
+
+## 2026-11-10 — OnesCount native forms (phase 2, option B)
+- API: machine.OpOnesCount; OnesCount on the amd64/arm64/ppc64/i386 Byte and Text assemblers and the
+  riscv64/loong64 ByteAssembler; i386 WithCPU on both assemblers.
+  - Rejected: widening OpCountZeros/CanCountZeros (option A). It is an exported behaviour change of
+    documented rejections, and the policies ignore the opcode.
+  - ppc64 has no exported opcode constants: unexported popcntd/popcntw follow the lbarx precedent.
+- Forms:
+  - amd64/386 POPCNT behind popcnt. It writes all six arithmetic flags, and no fact is claimed.
+  - arm64 FMOV/CNT.8B/ADDV/FMOV in V31, which is never allocated and is reported by ImplicitWrites and, in
+    both tiers, by Report().ClobberedFPRegisters (loong64 likewise reports F0). The optimized tier first
+    missed both: machine.FloatWrites had no OpOnesCount case. TestOnesCountFPClobbersAgreeAcrossTiers now
+    checks the tiers agree.
+  - riscv64 CPOP/CPOPW, behind zbb in the assembler itself.
+  - ppc64 POPCNTD/POPCNTW (POWER8 floor).
+  - loong64 LSX vpcnt.d through f0/vr0, gated as LSX vector code is (VectorsOff disables it).
+  - The selection carrier is SelectedCountZeros with Arithmetic OpOnesCount; capability comes from an
+    unexported onesCountNative on each compile target.
+- Bug classes:
+  - A count that hides its x86 flag write was missed by compare->count->select/branch tests, because compile
+    re-compares before those consumers. It is caught only by `sub; popcnt; branch on the sub result` with
+    inputs where both arms differ: equal pairs and zero second values (m7: 4,074 mismatches).
+  - The selection verifier caught the 386 native-pair mutant at compile time.
+- Per-compile cost: the baseline finish builds a machine target per compile (newMachineTarget in
+  baseline_emit), so fields added to compile targets cost in tiny programs.
+  - i386Target resolvedFeatures + 48-byte profile: 386/base/tiny +1.2-1.6%.
+  - loong64Target full compileOptions copy: loong64/base/tiny +3.0%.
+  - Both were confirmed in two blocks, then fixed by keeping only options.target (when cpuBound) and reading
+    the capability lazily.
+- Phase 1 -> phase 2 differential: 197,600 rows (both tiers, all targets, popcnt/zbb/lsx profiles included).
+  0 listing, 0 report and 0 error differences. Template bytes differ in 32 math-sin/cos rows, by the pi4
+  address word only.
+- Execution: 1,949,184 inputs against irinterp, 0 mismatches. Every target, native and inline profiles, flag,
+  FP-live and vector-live neighbours.
+- Timing (phase 2 vs phase 1, independent review): 210 rows, median 1.0001.
+  - Confirmed in two blocks: amd64/base/scopes +1.1% and amd64/base/small +1.0%.
+    - Callgrind instruction counts are identical (+2.7 of 5,091,263 Ir/op).
+    - The changed amd64 functions run zero instructions on these rows.
+    - Reverting the amd64 baseline file to phase 1 still gives about +1% at some layouts.
+    - So this is code placement, not added work, though 16 padded layouts did not average it away
+      (geomean +1.1%).
+  - arm64/base/calls is layout: it flips sign with layout.
+  - The user accepted this for now, to be revisited.
+- Port onto c166eda (after cross-emission): `machine.OpOnesCount` follows `OpLiteralAddress`. Independent
+  verification of the port: 520,750 rows per side vs c166eda with listings identical (6 arm64 Go-managed rows
+  differ only in a Go function address), reports identical after the Operation +1 renumbering, external
+  template bytes identical; 7,024,600 inputs against irinterp on six targets; 39,580 cross-emitted rows equal
+  each target's own output and 8,063,280 inputs of arm64-emitted code ran correctly under QEMU; full compile
+  suites under QEMU for amd64, riscv64 and loong64 pass.
