@@ -49,7 +49,7 @@ func (e *TextAssembler) FloatMemory(ins machine.Instruction) error {
 	if e.stack == abi.StackPlatform {
 		base, off = 4, (ins.Slot+e.goHomes)*8
 	}
-	dst, src := fmt.Sprintf("[%s + %d]", amd64RegisterNames[base], off), fmt.Sprintf("xmm%d", backend.VectorNumber(ins.A))
+	dst, src := fmt.Sprintf("[%s + %d]", amd64RegisterNames[base], off), registerName(xmm, uint32(backend.VectorNumber(ins.A)))
 	if ins.Op == machine.OpFloatReload {
 		dst, src = src, dst
 	}

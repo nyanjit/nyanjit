@@ -69,7 +69,7 @@ func TestMultiplyAddCPUSelection(t *testing.T) {
 		} else if sequence[0].Op != Mulld || sequence[1].Op != Add {
 			t.Fatalf("POWER8 fallback=%+v", sequence)
 		}
-		if len(emitter.SpecialWrites(ins)) != 0 || emitter.FlagEffect(ins) {
+		if len(emitter.SpecialWrites(ins)) != 0 || emitter.ModifiedFlags(ins) != 0 {
 			t.Fatal("integer multiply-add must preserve condition/status resources")
 		}
 		if emitter.Size(ins) != len(sequence)*4 {

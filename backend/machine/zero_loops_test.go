@@ -18,7 +18,13 @@ func TestARMZeroLoopPreservesLiveFlags(t *testing.T) {
 				return 8
 			}
 			return 4
-		}, FlagEffect: func(i Instruction) bool { return i.Op == OpDec && !i.PreserveFlags }, FlagFacts: func(i Instruction) FlagState {
+		}, ModifiedFlags: func(i Instruction) FlagMask {
+			if i.Op == OpDec && !i.PreserveFlags {
+				return FlagSign | FlagZero | FlagCarry
+			}
+			return 0
+
+		}, FlagFacts: func(i Instruction) FlagState {
 			if i.Op == OpDec && !i.PreserveFlags {
 				return FlagState{Modified: FlagSign | FlagZero | FlagCarry}
 			}
@@ -53,12 +59,21 @@ func armDecStream() *Stream {
 			return FlagState{Modified: FlagSign | FlagZero | FlagCarry}
 		}
 		return FlagState{}
-	}, ExactFlagFacts: true})
+	}, ModifiedFlags:
+
+	// On arm64 a decrement without flags writes SP when its register is 31, so
+	// a countdown in register 31 keeps its flag-writing form (security audit
+	// 2026-10-25, L24).
+	func(ins Instruction) FlagMask {
+		return func(i Instruction) FlagState {
+			if i.Op == OpDec && !i.PreserveFlags {
+				return FlagState{Modified: FlagSign | FlagZero | FlagCarry}
+			}
+			return FlagState{}
+		}(ins).Modified
+	}})
 }
 
-// On arm64 a decrement without flags writes SP when its register is 31, so
-// a countdown in register 31 keeps its flag-writing form (security audit
-// 2026-10-25, L24).
 func TestARMZeroLoopSkipsRegister31(t *testing.T) {
 	for _, register := range []backend.Register{30, 31} {
 		s := armDecStream()
@@ -147,7 +162,7 @@ func TestRISCZeroLoopEliminatesComparePseudo(t *testing.T) {
 			return 0
 		}
 		return 4
-	}, FlagEffect: func(Instruction) bool { return false }})
+	}, ModifiedFlags: func(Instruction) FlagMask { return 0 }})
 	s.Append(Instruction{Op: OpDec, A: 10, B: 10})
 	s.Append(Instruction{Op: OpCompareImmediate, A: 10})
 	s.Append(Instruction{Op: OpJumpIf, Condition: op.BranchNotEqual, Imm: 0})

@@ -27,7 +27,7 @@ func slotAddressOffset(slot int, stack abi.StackPractice, goHomes int) (base uin
 // slotAddressSize is the byte size of a valid OpSlotAddress, or zero.
 func slotAddressSize(dst backend.Register, slot int, stack abi.StackPractice, goHomes int) int {
 	_, offset, ok := slotAddressOffset(slot, stack, goHomes)
-	if !ok || dst > 30 {
+	if !ok || !validRegister(xn, uint32(dst)) {
 		return 0
 	}
 	if offset > 4095 && offset&4095 != 0 {
@@ -41,7 +41,11 @@ func slotAddressSize(dst backend.Register, slot int, stack abi.StackPractice, go
 // offset's high part shifted by 12 first. It writes no flags.
 func (e *ByteAssembler) SlotAddress(dst backend.Register, slot int) {
 	base, offset, ok := slotAddressOffset(slot, e.stack, e.goHomes)
-	if !e.require(ok && dst <= 30) {
+	if !validRegister(xn, uint32(dst)) {
+		e.requireRegister(xn, uint32(dst))
+		return
+	}
+	if !e.require(ok) {
 		return
 	}
 	add := func(d, n uint32, imm int, shift uint32) uint32 {
@@ -63,16 +67,13 @@ func (e *TextAssembler) SlotAddress(dst backend.Register, slot int) {
 		return
 	}
 	base, offset, _ := slotAddressOffset(slot, e.stack, e.goHomes)
-	name := "SP"
-	if base == 8 {
-		name = "X8"
-	}
+	name := registerName(xnOrSP, base, 64)
 	if offset <= 4095 {
-		e.line("add X%d, %s, #%d", dst, name, offset)
+		e.line("add %s, %s, #%d", registerName(xnOrZR, uint32(dst), 64), name, offset)
 		return
 	}
-	e.line("add X%d, %s, #%d, lsl #12", dst, name, offset>>12)
+	e.line("add %s, %s, #%d, lsl #12", registerName(xnOrZR, uint32(dst), 64), name, offset>>12)
 	if offset&4095 != 0 {
-		e.line("add X%d, X%d, #%d", dst, dst, offset&4095)
+		e.line("add %s, %s, #%d", registerName(xnOrZR, uint32(dst), 64), registerName(xnOrZR, uint32(dst), 64), offset&4095)
 	}
 }

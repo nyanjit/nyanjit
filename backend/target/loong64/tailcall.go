@@ -12,6 +12,9 @@ func (e *ByteAssembler) TailCall(i machine.Instruction) error {
 	if i.Imm != 0 {
 		e.FrameLeave(int(i.Imm))
 	}
-	e.emit(0x4c000280, "jirl r0, r20, 0")
+	e.emit(0x4c000280)
+	if !e.sizeOnly {
+		e.describe("jirl r0, r20, 0")
+	}
 	return nil
 }

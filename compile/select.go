@@ -1351,7 +1351,17 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 			if ins.Op == ir.OpCallGo {
 				kind = machine.SelectedCallGo
 			}
-			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: kind, Dst: id, Args: append([]int(nil), ins.Args...), Effect: ins.Effect, Imm: ins.Imm})
+			args := append([]int(nil), ins.Args...)
+			if i386, ok := target.(*i386Target); ok && (!i386.managedCalls || ins.Op == ir.OpCallGo) && program.Values[args[0]].Words == 2 {
+				// Native values describe the emitting process's width. A
+				// direct 386 call uses the address's low word, just
+				// as its other address operands do. Managed C calls retain
+				// their original callee for the bridge rewrite.
+				callee := newRegisterValue()
+				program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedNarrow, Dst: callee, A: args[0], Imm: 32})
+				args[0] = callee
+			}
+			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: kind, Dst: id, Args: args, Effect: ins.Effect, Imm: ins.Imm})
 		}
 		return -1
 	}

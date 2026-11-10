@@ -30,7 +30,10 @@ func TestOverflowNative(t *testing.T) {
 			t.Fatal(err)
 		}
 		for n, o := range operations {
-			for _, w := range []uint8{8, 16, 32} {
+			for _, w := range []uint8{8, 16, 32, 64} {
+				if w == 64 && n == 2 {
+					continue // The paired StackNoUse flag regression is ADD/SUB.
+				}
 				for _, value := range []bool{false, true} {
 					b := nyanjit.NewBuilderFor(target, compile.Func{ABI: abi.C})
 					x, y := b.ParamBits(w), b.ParamBits(w)
@@ -70,6 +73,8 @@ func TestOverflowNative(t *testing.T) {
 								words = []any{uint8(a), uint8(c)}
 							} else if w == 16 {
 								words = []any{uint16(a), uint16(c)}
+							} else if w == 64 {
+								words = []any{a, c}
 							}
 							got, err := code.Call(execution.Words(words...)...)
 							if err != nil || uint64(got)&0xffffffff != want {

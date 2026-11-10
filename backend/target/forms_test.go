@@ -53,16 +53,40 @@ func visitTarget(newAssembler func() interface {
 	}
 }
 
-func formTargets(t *testing.T) []formTarget {
-	stack := abi.StackPlatform
+func ppcFormTarget(t *testing.T, level abi.PPC64CPU) formTarget {
+	t.Helper()
 	profile, err := abi.NewPPC64Profile("ppc64le", abi.C)
 	if err != nil {
 		t.Fatal(err)
 	}
-	emitter, err := ppc64.NewEmitter(profile, stack)
+	emitter, err := ppc64.NewEmitterForCPU(profile, abi.StackPlatform, false, level)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return formTarget{"ppc64", func(ins machine.Instruction) ([]byte, error) {
+		if ins.Op == machine.OpLiteralData {
+			a := ppc64.NewByteAssembler()
+			if err := a.Data(ins.Data); err != nil {
+				return nil, err
+			}
+			return a.Bytes(), nil
+		}
+		sequence, err := emitter.Expand(ins, 0)
+		if err != nil {
+			return nil, err
+		}
+		a := ppc64.NewByteAssembler()
+		for _, native := range sequence {
+			if err := a.Visit(native); err != nil {
+				return nil, err
+			}
+		}
+		return a.Bytes(), nil
+	}, emitter.Size}
+}
+
+func formTargets(t *testing.T) []formTarget {
+	stack := abi.StackPlatform
 	type assembler = interface {
 		machine.Assembler
 		Bytes() []byte
@@ -79,26 +103,7 @@ func formTargets(t *testing.T) []formTarget {
 			func(i machine.Instruction) int { return loong64.PhysicalSize(i, stack, 0) }},
 		{"riscv64", visitTarget(func() assembler { return riscv64.NewByteAssembler(stack, 0) }),
 			func(i machine.Instruction) int { return riscv64.PhysicalSize(i, stack, 0) }},
-		{"ppc64", func(ins machine.Instruction) ([]byte, error) {
-			if ins.Op == machine.OpLiteralData {
-				a := ppc64.NewByteAssembler()
-				if err := a.Data(ins.Data); err != nil {
-					return nil, err
-				}
-				return a.Bytes(), nil
-			}
-			sequence, err := emitter.Expand(ins, 0)
-			if err != nil {
-				return nil, err
-			}
-			a := ppc64.NewByteAssembler()
-			for _, native := range sequence {
-				if err := a.Visit(native); err != nil {
-					return nil, err
-				}
-			}
-			return a.Bytes(), nil
-		}, emitter.Size},
+		ppcFormTarget(t, abi.PPC64Power8),
 	}
 }
 
@@ -345,6 +350,8 @@ type formRow struct {
 	opcode  machine.Opcode
 	example string
 	bytes   string // a decimal size, "rejected" or "unsupported"
+	lse     bool
+	power10 bool
 }
 
 func readForms(path string) ([]formRow, error) {
@@ -377,7 +384,16 @@ func readForms(path string) ([]formRow, error) {
 		if example == "—" {
 			example = ""
 		}
-		rows = append(rows, formRow{line: line, opcode: opcode, example: strings.Trim(example, "`"), bytes: strings.TrimSpace(cells[3])})
+		example = strings.Trim(example, "`")
+		rest, lse := strings.CutPrefix(example, "CPU=lse ")
+		if lse {
+			example = rest
+		}
+		rest, power10 := strings.CutPrefix(example, "CPU=power10 ")
+		if power10 {
+			example = rest
+		}
+		rows = append(rows, formRow{line: line, opcode: opcode, example: example, bytes: strings.TrimSpace(cells[3]), lse: lse, power10: power10})
 	}
 	return rows, scanner.Err()
 }
@@ -394,12 +410,40 @@ func TestDocumentedForms(t *testing.T) {
 			for _, row := range rows {
 				seen[row.opcode] = true
 				where := fmt.Sprintf("%s:%d %s `%s`", path, row.line, opcodeNames[row.opcode], row.example)
-				ins, err := parseForm(row.opcode, row.example)
+				configured, example := target, row.example
+				if row.lse {
+					if target.dir != "arm64" {
+						t.Errorf("%s: LSE profile requires arm64", where)
+						continue
+					}
+					profile, err := (abi.CPUProfile{Extensions: []string{"lse"}}).Resolved("arm64")
+					if err != nil {
+						t.Fatal(err)
+					}
+					configured.assemble = visitTarget(func() interface {
+						machine.Assembler
+						Bytes() []byte
+						Err() error
+					} {
+						return arm64.NewByteAssembler(abi.StackPlatform, 0).WithCPU(profile)
+					})
+					configured.size = func(ins machine.Instruction) int {
+						return arm64.PhysicalSizeWithCPU(ins, abi.StackPlatform, profile, 0)
+					}
+				}
+				if row.power10 {
+					if target.dir != "ppc64" {
+						t.Errorf("%s: POWER10 profile requires ppc64", where)
+						continue
+					}
+					configured = ppcFormTarget(t, abi.PPC64Power10)
+				}
+				ins, err := parseForm(row.opcode, example)
 				if err != nil {
 					t.Errorf("%s: %v", where, err)
 					continue
 				}
-				code, err := target.assemble(ins)
+				code, err := configured.assemble(ins)
 				switch row.bytes {
 				case "rejected", "unsupported":
 					if err == nil {
@@ -419,7 +463,7 @@ func TestDocumentedForms(t *testing.T) {
 				if len(code) != want {
 					t.Errorf("%s: documented as %d bytes, assembled %d", where, want, len(code))
 				}
-				if size := target.size(ins); size != len(code) {
+				if size := configured.size(ins); size != len(code) {
 					t.Errorf("%s: size function reports %d bytes, assembled %d", where, size, len(code))
 				}
 			}

@@ -41,7 +41,7 @@ func TestSSE2VectorEncodingAndPCs(t *testing.T) {
 		if len(test.want) != text.AssembledSize() || len(test.want) != amd64.VectorSize(test.ins, abi.StackNoUse, 0) {
 			t.Fatal("SIMD emitter/byte/text sizes diverge")
 		}
-		if amd64.FlagEffect(test.ins) {
+		if amd64.ModifiedFlags(test.ins) != 0 {
 			t.Fatal("integer SIMD changes GPR flags")
 		}
 	}
@@ -132,7 +132,7 @@ func checkSSE2VectorEncoding(t *testing.T, ins machine.Instruction, wantHex stri
 	if text.AssembledSize() != len(want) || amd64.VectorSize(ins, abi.StackNoUse, 0) != len(want) {
 		t.Fatal("byte/text/vector PC mismatch")
 	}
-	if amd64.FlagEffect(ins) {
+	if amd64.ModifiedFlags(ins) != 0 {
 		t.Fatal("SIMD shift changed scalar flags")
 	}
 	for _, line := range listing {

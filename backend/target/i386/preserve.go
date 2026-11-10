@@ -16,7 +16,7 @@ type zeroExtension struct {
 // extends reports whether MOVZX has a width-bit source in src: only AL, CL,
 // DL and BL name a low byte, since codes 4-7 select AH, CH, DH and BH.
 func extends(src backend.Register, width uint8) bool {
-	return width == 16 || width == 8 && src < 4
+	return width == 16 || width == 8 && validRegister(gp8, uint32(src))
 }
 
 func (z zeroExtension) append(code []byte) []byte {
@@ -29,7 +29,7 @@ func (z zeroExtension) append(code []byte) []byte {
 
 func (z zeroExtension) text() string {
 	if z.width == 8 {
-		return "movzx " + name(z.dst) + ", " + byteNames[z.src]
+		return "movzx " + name(z.dst) + ", " + registerName(gp8, uint32(z.src))
 	}
 	return "movzx " + name(z.dst) + ", " + name16(z.src)
 }
@@ -155,7 +155,11 @@ func (f preservedForm) modified() machine.FlagMask {
 
 func (e *ByteAssembler) preserved(ins machine.Instruction) {
 	f, ok := preservedFor(ins)
-	if !e.require(ok) {
+	if !ok {
+		e.requirePreserved(false, ins)
+		return
+	}
+	if !e.require(true) {
 		return
 	}
 	switch f.kind {
@@ -177,7 +181,11 @@ func (e *ByteAssembler) preserved(ins machine.Instruction) {
 
 func (e *TextAssembler) preserved(ins machine.Instruction) {
 	f, ok := preservedFor(ins)
-	if !e.require(ok) {
+	if !ok {
+		e.requirePreserved(false, ins)
+		return
+	}
+	if !e.require(true) {
 		return
 	}
 	switch f.kind {
@@ -197,4 +205,17 @@ func (e *TextAssembler) preserved(ins machine.Instruction) {
 		e.record("%s", f.zx.text())
 		e.code = f.zx.append(e.code)
 	}
+}
+
+// Identify a rejected low-byte request without changing the expansion selector's
+// allocation-free contract. Successful alternate MOVZX routes stay accepted.
+func (e *ByteAssembler) requirePreserved(ok bool, ins machine.Instruction) bool {
+	if !ok && (ins.Op == machine.OpBinary || ins.Op == machine.OpShift) && ins.Bits == 8 {
+		e.requireByte(uint32(ins.A))
+	}
+	if !ok && ins.Op == machine.OpBinaryImmediate && ins.Arithmetic == op.OpAnd && uint32(ins.Imm) == 255 {
+		e.requireByte(uint32(ins.A))
+		e.requireByte(uint32(ins.B))
+	}
+	return e.require(ok)
 }

@@ -264,7 +264,7 @@ func killedFlags(s *machine.Stream, code []machine.Instruction, n int) machine.F
 	if killed == 0 {
 		return 0
 	}
-	killed &= FlagFacts(code[n]).Modified
+	killed &= ModifiedFlags(code[n])
 	if killed&(machine.FlagSign|machine.FlagZero) == machine.FlagSign|machine.FlagZero {
 		killed |= flagOverflow
 	}
@@ -274,7 +274,7 @@ func killedFlags(s *machine.Stream, code []machine.Instruction, n int) machine.F
 // candidateFlags returns every flag candidate n may write: ADD, SUB, INC
 // and DEC all write OF.
 func candidateFlags(s *machine.Stream, code []machine.Instruction, n int) machine.FlagMask {
-	return s.ModifiedFlagsAt(n) | FlagFacts(code[n]).Modified | flagOverflow
+	return s.ModifiedFlagsAt(n) | ModifiedFlags(code[n]) | flagOverflow
 }
 
 // mayShorten rejects, without copying i or computing a form, what

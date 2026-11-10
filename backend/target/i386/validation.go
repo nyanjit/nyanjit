@@ -14,9 +14,12 @@ func (e *ByteAssembler) require(ok bool) bool {
 	}
 	return ok && e.err == nil
 }
+
+// Complete GP views use the table extent as their domain. This folds to the
+// ISA bound without loading spelling/storage records on byte and size paths.
 func validGeneralRegisters(regs ...backend.Register) bool {
 	for _, r := range regs {
-		if r >= 8 {
+		if r >= backend.Register(len(registerViews[gp32])) {
 			return false
 		}
 	}
@@ -24,7 +27,9 @@ func validGeneralRegisters(regs ...backend.Register) bool {
 }
 func validFloatRegisters(regs ...backend.Register) bool {
 	for _, r := range regs {
-		if r >= 8 && !(backend.IsVectorRegister(r) && backend.VectorNumber(r) < 8) {
+		// GP and XMM views have the same extent and differ only in the bank
+		// bit. Check their union without a second range test per operand.
+		if r&^backend.VectorRegister(0) >= backend.Register(len(registerViews[gp32])) {
 			return false
 		}
 	}
@@ -32,19 +37,20 @@ func validFloatRegisters(regs ...backend.Register) bool {
 }
 
 // validInstructionRegisters checks the register banks of the fields i's
-// opcode reads (see operandFields).
+// opcode reads (see operandFields). Both banks have eight entries, so OR
+// preserves every bit that would put an operand outside either view.
 func validInstructionRegisters(i machine.Instruction) bool {
 	clearUnused(&i)
-	if !validGeneralRegisters(i.HighA, i.HighB, i.HighC) {
+	if !validGeneralRegisters(i.HighA | i.HighB | i.HighC) {
 		return false
 	}
 	switch i.Op {
 	case machine.OpFloatMove, machine.OpFloatBits, machine.OpFloatUnary, machine.OpFloatBinary, machine.OpFloatFMA, machine.OpFloatSpill, machine.OpFloatReload, machine.OpVector, machine.OpVectorMove, machine.OpVectorSpill, machine.OpVectorReload, machine.OpLiteralLoad,
 		machine.OpIntToFloat, machine.OpFloatToInt, machine.OpFloatCompare,
 		machine.OpX87Result:
-		return validFloatRegisters(i.A, i.B, i.C, i.D, i.E)
+		return validFloatRegisters(i.A | i.B | i.C | i.D | i.E)
 	}
-	return validGeneralRegisters(i.A, i.B, i.C, i.D, i.E)
+	return validGeneralRegisters(i.A | i.B | i.C | i.D | i.E)
 }
 
 // validFloatForm checks scalar float fields beyond their registers. GP

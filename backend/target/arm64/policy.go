@@ -47,9 +47,12 @@ func (p Policy) ParamRegister(index int) (backend.Register, bool) {
 	}
 	return backend.Register(index), true
 }
-func (Policy) ResultRegister() backend.Register         { return 0 }
-func (Policy) ScratchRegister() backend.Register        { return 8 }
-func (Policy) WorkspaceRegister() backend.Register      { return 8 }
+func (Policy) ResultRegister() backend.Register    { return 0 }
+func (Policy) ScratchRegister() backend.Register   { return 8 }
+func (Policy) WorkspaceRegister() backend.Register { return 8 }
+
+// RegisterName returns the canonical storage name. Number 31 has no single
+// storage: "SP/XZR" describes its field-dependent overlays; it is never allocated.
 func (Policy) RegisterName(reg backend.Register) string { return registerNames[reg] }
 func (Policy) CanScaled(scale, disp uint64) bool {
 	return disp == 0 && scale != 0 && scale&(scale-1) == 0

@@ -149,7 +149,10 @@ func (e *ByteAssembler) intToFloat(i machine.Instruction) {
 	if i.Bits == 64 {
 		operation, add = 0x202<<15, "fadd.d"
 	}
-	e.emit(operation|d<<10|d<<5|d, "%s f%d, f%d, f%d", add, d, d, d)
+	e.emit(operation | d<<10 | d<<5 | d)
+	if !e.sizeOnly {
+		e.describe("%s %s, %s, %s", add, registerSpelling(uint32(fieldFP)<<5|d), registerSpelling(uint32(fieldFP)<<5|d), registerSpelling(uint32(fieldFP)<<5|d))
+	}
 	e.land(start, exact)
 }
 
@@ -176,14 +179,23 @@ func (e *ByteAssembler) floatToInt(i machine.Instruction) {
 	f := uint32(backend.VectorNumber(i.B))
 	fraction, bias := uint32(52), int64(1023)
 	if i.Disp == 32 {
-		e.emit(0x452d<<10|f<<5|19, "movfr2gr.s r19, f%d", f)
+		e.emit(0x452d<<10 | f<<5 | 19)
+		if !e.sizeOnly {
+			e.describe("movfr2gr.s r19, %s", registerSpelling(uint32(fieldFP)<<5|f))
+		}
 		fraction, bias = 23, 127
 	} else {
-		e.emit(0x452e<<10|f<<5|19, "movfr2gr.d r19, f%d", f)
+		e.emit(0x452e<<10 | f<<5 | 19)
+		if !e.sizeOnly {
+			e.describe("movfr2gr.d r19, %s", registerSpelling(uint32(fieldFP)<<5|f))
+		}
 	}
 	// The exponent field spans bits Disp-2 down to the fraction width.
 	top := uint32(i.Disp) - 2
-	e.emit(0x00c00000|top<<16|fraction<<10|19<<5|20, "bstrpick.d r20, r19, %d, %d", top, fraction)
+	e.emit(0x00c00000 | top<<16 | fraction<<10 | 19<<5 | 20)
+	if !e.sizeOnly {
+		e.describe("bstrpick.d r20, r19, %d, %d", top, fraction)
+	}
 	// ftintrz is exact while the unbiased exponent k is below limit.
 	limit := int64(n)
 	if signed || n == 64 {
@@ -255,9 +267,15 @@ func (e *ByteAssembler) truncate(i machine.Instruction, wide bool) {
 	}
 	e.floatRR(code, name, 0, f)
 	if wide {
-		e.emit(0x452e<<10|uint32(i.A), "movfr2gr.d r%d, f0", i.A)
+		e.emit(0x452e<<10 | uint32(i.A))
+		if !e.sizeOnly {
+			e.describe("movfr2gr.d %s, f0", registerSpelling(i.A))
+		}
 	} else {
-		e.emit(0x452d<<10|uint32(i.A), "movfr2gr.s r%d, f0", i.A)
+		e.emit(0x452d<<10 | uint32(i.A))
+		if !e.sizeOnly {
+			e.describe("movfr2gr.s %s, f0", registerSpelling(i.A))
+		}
 	}
 }
 
@@ -277,7 +295,10 @@ func (e *ByteAssembler) significand(d backend.Register, width uint64) {
 // nan sets r12 when the float bits in r19 are a NaN: a magnitude above
 // infinity's. It clobbers r20.
 func (e *ByteAssembler) nan(top uint32, width uint64) {
-	e.emit(0x00c00000|top<<16|19<<5|20, "bstrpick.d r20, r19, %d, 0", top)
+	e.emit(0x00c00000 | top<<16 | 19<<5 | 20)
+	if !e.sizeOnly {
+		e.describe("bstrpick.d r20, r19, %d, 0", top)
+	}
 	if width == 32 {
 		e.upper(0x14000000, "lu12i.w", 12, 0x7f800)
 	} else {
@@ -290,9 +311,15 @@ func (e *ByteAssembler) nan(top uint32, width uint64) {
 // binds. The offset is fixed by the expansion, so sizing stays exact.
 func (e *ByteAssembler) forward(code uint32, name string, regs ...backend.Register) int {
 	if len(regs) == 0 {
-		e.emit(code, "%s 0x%x", name)
+		e.emit(code)
+		if !e.sizeOnly {
+			e.describe("%s 0x%x", name)
+		}
 	} else {
-		e.emit(code|uint32(regs[0])<<5|uint32(regs[1]), "%s r%d, r%d, 0x%x", name, regs[0], regs[1])
+		e.emit(code | uint32(regs[0])<<5 | uint32(regs[1]))
+		if !e.sizeOnly {
+			e.describe("%s %s, %s, 0x%x", name, registerSpelling(regs[0]), registerSpelling(regs[1]))
+		}
 	}
 	return len(e.plan) - 1
 }

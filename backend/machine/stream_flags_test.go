@@ -17,7 +17,7 @@ func flagStream(t *testing.T) *machine.Stream {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return machine.NewStream(machine.StreamOptions{Size: emitter.Size, FlagEffect: emitter.FlagEffect, FlagFacts: emitter.FlagFacts})
+	return machine.NewStream(machine.StreamOptions{Size: emitter.Size, ModifiedFlags: emitter.ModifiedFlags, FlagFacts: emitter.FlagFacts})
 }
 
 func TestStreamMergesPartialPPCFlagWrites(t *testing.T) {
@@ -94,7 +94,10 @@ func TestFlagSnapshotsDetachAliases(t *testing.T) {
 func TestIdentityAndWideningFlagAliasesAreWidthProven(t *testing.T) {
 	for _, width := range []uint8{8, 16, 32, 64} {
 		for _, destination := range []uint8{8, 16, 32, 64} {
-			s := machine.NewStream(machine.StreamOptions{FlagEffect: func(machine.Instruction) bool { return true }, Size: func(machine.Instruction) int { return 4 }, FlagFacts: func(machine.Instruction) machine.FlagState {
+			s := machine.NewStream(machine.StreamOptions{ModifiedFlags: func(machine.Instruction) machine.FlagMask {
+				return machine.FlagSign | machine.FlagZero | machine.FlagCarry
+
+			}, Size: func(machine.Instruction) int { return 4 }, FlagFacts: func(machine.Instruction) machine.FlagState {
 				return machine.FlagState{Modified: machine.FlagSign | machine.FlagZero | machine.FlagCarry, Zero: machine.FlagFact{Valid: true, Width: width}, Sign: machine.FlagFact{Valid: true, Width: width}, Carry: machine.FlagFact{Valid: true, Width: width}}
 			}})
 			s.Append(machine.Instruction{Op: machine.OpBinary})
@@ -116,6 +119,11 @@ func width32Stream() *machine.Stream {
 	return machine.NewStream(machine.StreamOptions{Size: func(machine.Instruction) int { return 4 }, FlagFacts: func(machine.Instruction) machine.FlagState {
 		return machine.FlagState{Modified: machine.FlagSign | machine.FlagZero | machine.FlagCarry, Zero: machine.FlagFact{Valid: true, Width: 32},
 			Sign: machine.FlagFact{Valid: true, Width: 32}, Carry: machine.FlagFact{Valid: true, Width: 32}}
+	}, ModifiedFlags: func(ins machine.Instruction) machine.FlagMask {
+		return func(machine.Instruction) machine.FlagState {
+			return machine.FlagState{Modified: machine.FlagSign | machine.FlagZero | machine.FlagCarry, Zero: machine.FlagFact{Valid: true, Width: 32},
+				Sign: machine.FlagFact{Valid: true, Width: 32}, Carry: machine.FlagFact{Valid: true, Width: 32}}
+		}(ins).Modified
 	}})
 }
 

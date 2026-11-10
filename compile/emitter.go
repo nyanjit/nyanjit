@@ -81,6 +81,9 @@ type locatedInsn struct {
 type physicalProgram struct {
 	code      physicalCode // packed, except for a body built into a bodyBuffer
 	codeBytes int
+	// fragmentStream supplies cached measurements for a body until its
+	// workspace is rewound. Finished programs never retain this stream.
+	fragmentStream *machine.Stream
 	// literalsPending defers the literal pool until a unit is listed or
 	// encoded; reportBytes then already counts the finished pool.
 	literalsPending bool
@@ -106,22 +109,21 @@ type physicalEmitter struct {
 	hardenErr          error
 	literalFrame       bool // PPC managed literals need a saved LR for asynchronous unwind.
 	hasLiteral         bool
+	atomicKeepsFlags   bool // every selected atomic expansion preserves the CPU flags
 	vectorHomes        int
 	spillLimit         int
 	stream             *machine.Stream
 	hasCall            bool
 	callAreaBytes      int
 	size               func(physicalInsn) int
-	flagEffect         func(physicalInsn) bool
 	flagFacts          func(physicalInsn) flagState
+	modifiedFlags      func(physicalInsn) machine.FlagMask
 	zeroExtended       func(physicalInsn) uint8 // width A is left zero-extended from, or 0; see zeroExtends
 	frameBytes         func(int, bool) int
 	callBytes          func(bool) int
 	stack              abi.StackPractice
 	budget             int
 	resultReg          physReg
-	binarySetsFlags    bool
-	decSetsCarry       bool
 	linkInFrame        bool
 	longJump           bool
 	longJumpIf         bool
@@ -158,8 +160,7 @@ type physicalEmitter struct {
 
 func (e *physicalEmitter) machineStream() *machine.Stream {
 	if e.stream == nil {
-		e.stream = machine.NewStream(machine.StreamOptions{Size: e.size, FlagEffect: e.flagEffect, FlagFacts: e.flagFacts, ExactFlagFacts: e.binarySetsFlags || e.decSetsCarry,
-			BinarySetsFlags: e.binarySetsFlags, DecSetsCarry: e.decSetsCarry})
+		e.stream = machine.NewStream(machine.StreamOptions{Size: e.size, ModifiedFlags: e.modifiedFlags, FlagFacts: e.flagFacts})
 	}
 	return e.stream
 }
@@ -401,6 +402,9 @@ func (e *physicalEmitter) bodyMode(result physReg, slots int, copyResult bool) (
 	}
 	stream := e.machineStream()
 	program := physicalProgram{stackBytes: frame, callAreaBytes: e.callAreaBytes, flags: stream.Flags()}
+	if !onlineAllocation {
+		program.fragmentStream = stream
+	}
 	if e.bodyBuffer != nil {
 		insns := slices.Grow((*e.bodyBuffer)[:0], len(stream.Instructions()))
 		for n, ins := range stream.Instructions() {
@@ -518,7 +522,7 @@ func (e *physicalEmitter) finishRegisters(result physReg, slots int, destination
 	frameInstruction := func(ins physicalInsn) {
 		program.code.add(&ins, program.codeBytes)
 		program.codeBytes += stream.Size(ins)
-		e.frameFlagWrites = e.frameFlagWrites || stream.ChangesFlags(ins) || stream.ModifiedFlags(ins) != 0
+		e.frameFlagWrites = e.frameFlagWrites || stream.ChangesFlags(ins)
 	}
 	for _, ins := range prologue {
 		frameInstruction(ins)

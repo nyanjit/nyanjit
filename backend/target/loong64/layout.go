@@ -17,7 +17,9 @@ func FrameBytes(slots int, call bool) int {
 	}
 	return ((slots+1)*8 + 15) &^ 15
 }
-func FlagEffect(machine.Instruction) bool { return false }
+
+// ModifiedFlags reports no arithmetic or condition flags on this target.
+func ModifiedFlags(machine.Instruction) machine.FlagMask { return 0 }
 
 // PhysicalSize measures instructions for the stack policy and number of Go
 // argument homes. Zero goHomes selects an unmanaged layout.

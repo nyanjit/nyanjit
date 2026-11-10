@@ -519,8 +519,13 @@ func (e *baselineEngine) analyzeUses() error {
 func (e *baselineEngine) predicateUses(root int32, use func(uint32) error) error {
 	// Shared subtrees are visited once per reference; the predicate budget
 	// bounds the expansion.
-	work := append(e.alloc.stack[:0], root)
-	defer func() { e.alloc.stack = work[:0] }()
+	work := append(e.alloc.predStack[:0], root)
+	defer func() {
+		if scratchPoison {
+			clear(work[:cap(work)])
+		}
+		e.alloc.predStack = work[:0]
+	}()
 	for len(work) != 0 {
 		p := &e.preds[work[len(work)-1]]
 		work = work[:len(work)-1]

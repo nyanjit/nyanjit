@@ -20,12 +20,18 @@ function fmt(x) {
 }
 FNR == 1 { engine = FILENAME; sub(/.*\//, "", engine); sub(/\.txt$/, "", engine) }
 $1 == "kernel" || NF < 6 { next }
+{ kernels[$1] = 1 }
 engine == "nyanjit"   { col = "nyanjit " $2; comp[$1, col] = us($3); run[$1, col] = us($7); seen[col] = 1 }
 engine == "sljit"     { col = "sljit"; comp[$1, col] = us($3); run[$1, col] = us($6); seen[col] = 1 }
 engine == "tpde"      { col = "TPDE " $2; comp[$1, col] = us($3) + us($4); run[$1, col] = us($9); seen[col] = 1 }
 engine == "cranelift" { col = "Cranelift " $2; comp[$1, col] = us($3) + us($4); run[$1, col] = us($9); seen[col] = 1 }
 END {
-	nk = split("tiny chain100 chain1000 loop pressure collatz fp", ks, " ")
+	nb = split("tiny chain100 chain1000 loop pressure collatz fp", bases, " ")
+	nk = 0
+	for (w = 0; w <= 1; w++) for (j = 1; j <= nb; j++) {
+		name = bases[j] (w ? ".i32" : "")
+		if (name in kernels) ks[++nk] = name
+	}
 	nc = split("nyanjit baseline|nyanjit optimized|sljit|TPDE ssa|TPDE alloca|Cranelift speed|Cranelift fast", all, "|")
 	n = 0
 	for (i = 1; i <= nc; i++) if (all[i] in seen) cols[++n] = all[i]

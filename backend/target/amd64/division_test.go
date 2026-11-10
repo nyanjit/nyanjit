@@ -94,7 +94,8 @@ func TestFloatConvertForms(t *testing.T) {
 					if arithmetic == op.OpFFromUnsigned && in == 64 {
 						want = all
 					}
-					if f := FlagFacts(ins); f.Modified != want || FlagEffect(ins) != (want != 0) {
+					if f := FlagFacts(ins); f.Modified != want || ModifiedFlags(ins) != 0 !=
+						(want != 0) {
 						t.Fatalf("%+v: flags %+v", ins, f)
 					}
 				}
@@ -108,7 +109,8 @@ func TestFloatConvertForms(t *testing.T) {
 						if arithmetic == op.OpFToSigned && semantics == op.ConversionNative {
 							want = 0
 						}
-						if f := FlagFacts(ins); f.Modified != want || FlagEffect(ins) != (want != 0) {
+						if f := FlagFacts(ins); f.Modified != want || ModifiedFlags(ins) != 0 !=
+							(want != 0) {
 							t.Fatalf("%+v: flags %+v", ins, f)
 						}
 						if writes := machine.FloatWrites(ins, "amd64"); len(writes) != 0 {

@@ -10,7 +10,7 @@ import (
 
 func TestIncrementPreservesCarryFact(t *testing.T) {
 	for _, operation := range []machine.Opcode{machine.OpInc, machine.OpDec} {
-		s := machine.NewStream(machine.StreamOptions{Size: func(machine.Instruction) int { return 1 }, FlagEffect: func(i machine.Instruction) bool { return FlagFacts(i).Modified != 0 }, FlagFacts: FlagFacts})
+		s := machine.NewStream(machine.StreamOptions{Size: func(machine.Instruction) int { return 1 }, ModifiedFlags: ModifiedFlags, FlagFacts: FlagFacts})
 		s.Append(machine.Instruction{Op: machine.OpBinary, Arithmetic: op.OpAdd, Bits: 64, A: 0, B: 1, C: 2})
 		s.BindFlagValue(3, 1, 2, op.OpAdd, false)
 		s.Append(machine.Instruction{Op: operation, A: 4, B: 4})

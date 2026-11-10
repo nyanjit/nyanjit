@@ -8,7 +8,7 @@ CPU=${1:-0}
 [ $# -gt 0 ] && shift
 export CARGO_TARGET_DIR="$D/../.build/cranelift"
 BIN=$CARGO_TARGET_DIR/release/clbench
-[ -x "$BIN" ] || cargo build --manifest-path "$D/Cargo.toml" --release --locked -q
+cargo build --manifest-path "$D/Cargo.toml" --release --locked -q
 $BIN -k none "$@" # header only
 for k in tiny chain100 chain1000 loop pressure collatz fp; do
 	for c in speed fast; do

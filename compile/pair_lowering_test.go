@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/moriyoshi/nyanjit/backend/machine"
+	target386 "github.com/moriyoshi/nyanjit/backend/target/i386"
 )
 
 func pairTestTarget(t *testing.T) machineTarget {
@@ -13,11 +15,11 @@ func pairTestTarget(t *testing.T) machineTarget {
 
 func pairTestEmitter() *physicalEmitter {
 	return &physicalEmitter{
-		size:       func(physicalInsn) int { return 1 },
-		flagEffect: func(physicalInsn) bool { return false },
-		frameBytes: func(slots int, _ bool) int { return slots * 4 },
-		callBytes:  func(bool) int { return 0 },
-		resultReg:  0,
+		size:          func(physicalInsn) int { return 1 },
+		modifiedFlags: func(physicalInsn) machine.FlagMask { return 0 },
+		frameBytes:    func(slots int, _ bool) int { return slots * 4 },
+		callBytes:     func(bool) int { return 0 },
+		resultReg:     0,
 	}
 }
 
@@ -293,8 +295,7 @@ func TestPairResultSwapUsesTemporarySlot(t *testing.T) {
 		t.Fatal(err)
 	}
 	insns := program.code.decoded()
-	if slots != 1 || len(insns) < 6 || insns[2].ins.Op != pSpill ||
-		insns[3].ins.Op != pMove || insns[4].ins.Op != pReload {
+	if slots != 1 || len(insns) < 6 || insns[2].ins.Op != pSpill || insns[3].ins.Op != pMove || insns[4].ins.Op != pReload {
 		t.Fatalf("swap schedule = %+v, slots %d", insns, slots)
 	}
 	low, high := executePairTestProgram(t, program)
@@ -303,11 +304,11 @@ func TestPairResultSwapUsesTemporarySlot(t *testing.T) {
 	}
 }
 
-func TestPairArithmeticDoesNotClaimScalarFlags(t *testing.T) {
+func TestPairArithmeticFactsExcludeWholePairZero(t *testing.T) {
 	target := pairTestTarget(t)
 	emitter := pairTestEmitter()
-	emitter.flagEffect = func(ins physicalInsn) bool { return ins.Op == pBinary || ins.Op == pBinaryCarry }
-	emitter.binarySetsFlags = true
+	emitter.modifiedFlags = target386.ModifiedFlags
+	emitter.flagFacts = target386.FlagFacts
 	program := machineProgram{
 		Values: []machineValue{pairTestValue(1), pairTestValue(2), {Words: 2, Param: -1, EntryReg: -1, EntrySlot: -1}},
 		Instructions: []machineInstruction{
@@ -320,8 +321,10 @@ func TestPairArithmeticDoesNotClaimScalarFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if physical.flags.Sign.Valid || physical.flags.Zero.Valid || physical.flags.Carry.Valid {
-		t.Fatalf("high-word flags incorrectly describe full pair: %+v", physical.flags)
+	// The high word determines the pair's sign and final carry, but its
+	// zero flag cannot say whether the complete pair is zero.
+	if physical.flags.Zero.Valid || !physical.flags.Sign.MatchesValue(2) || !physical.flags.Carry.MatchesValue(2) || physical.flags.Sign.Width != 64 || physical.flags.Carry.Width != 64 {
+		t.Fatalf("incorrect pair provenance: %+v", physical.flags)
 	}
 }
 

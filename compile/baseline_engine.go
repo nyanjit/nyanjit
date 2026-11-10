@@ -222,6 +222,11 @@ func newBaselineEngine(t *resolvedTarget, f Func) (*baselineEngine, error) {
 	_, e.literals = arch.(baselineLiteralArch)
 	e.options = t.options(f)
 	e.m = arch.model(e.options)
+	if e.archID == archARM64 {
+		// Fresh options still carry the target's exact CPU and feature slices.
+		e.options.cpuBound = t.cpuResolved
+		e.emit.bindARM64CPU(e)
+	}
 	if e.options.ManagedCalls {
 		e.managedModel()
 	}
@@ -231,6 +236,7 @@ func newBaselineEngine(t *resolvedTarget, f Func) (*baselineEngine, error) {
 }
 
 func (e *baselineEngine) reset() {
+	e.emit.armCPUReady = false
 	e.recs, e.vblock, e.blocks, e.args, e.preds = e.recs[:0], e.vblock[:0], e.blocks[:0], e.args[:0], e.preds[:0]
 	e.cases = e.cases[:0]
 	e.vars, e.partVar, e.scopes, e.scopeStack = e.vars[:0], e.partVar[:0], e.scopes[:0], e.scopeStack[:0]
@@ -264,6 +270,9 @@ func (e *baselineEngine) recycle() {
 		e.symbols[i] = ""
 	}
 	e.paramTypes, e.finalizers = nil, nil
+	if cap(e.alloc.predStack) > ir.MaxPredicateNodes {
+		e.alloc.predStack = nil
+	}
 	e.target = nil
 	e.vectors = nil
 	if pool, ok := baselinePools.Load(t); ok {

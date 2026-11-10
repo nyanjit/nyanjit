@@ -13,6 +13,9 @@ func validDivide(ins *machine.Instruction) bool {
 	if ins.Op != machine.OpDivide || !validInstructionRegisters(ins) || !validWidth(ins.Bits) || !op.DivisionSemantics(ins.Imm).Valid() || ins.Imm > 0xff {
 		return false
 	}
+	if divisionWritesFlags(*ins) && !validRegister(xn, uint32(ins.C)) {
+		return false
+	}
 	switch ins.Arithmetic {
 	case op.OpDiv, op.OpDivSigned, op.OpRem, op.OpRemSigned:
 		return true
@@ -43,8 +46,10 @@ func divisionPlan(ins machine.Instruction, text bool) concretePlan {
 	w := ins.Bits
 	d, x, y := ins.A, ins.B, ins.C
 	sf, r := uint32(1)<<31, "X"
+	viewWidth := uint8(64)
 	if w <= 32 {
 		sf, r = 0, "W"
+		viewWidth = 32
 	}
 	signed := ins.Arithmetic == op.OpDivSigned || ins.Arithmetic == op.OpRemSigned
 	remainder := ins.Arithmetic == op.OpRem || ins.Arithmetic == op.OpRemSigned
@@ -52,18 +57,18 @@ func divisionPlan(ins machine.Instruction, text bool) concretePlan {
 	if allOnes {
 		emit(0x7100001f | sf | uint32(y)<<5)
 		if text {
-			listing("cmp %s%d, #0", r, y)
+			listing("cmp %s, #0", registerName(xnOrSP, uint32(y), viewWidth))
 		}
 	}
 	extend := signed && w < 32
 	if extend {
 		emit(0x13000000 | uint32(w-1)<<10 | uint32(x)<<5 | 16)
 		if text {
-			listing("sxt%s W16, W%d", narrowSuffix(w), x)
+			listing("sxt%s W16, %s", narrowSuffix(w), registerName(xnOrZR, uint32(x), 32))
 		}
 		emit(0x13000000 | uint32(w-1)<<10 | uint32(y)<<5 | 17)
 		if text {
-			listing("sxt%s W17, W%d", narrowSuffix(w), y)
+			listing("sxt%s W17, %s", narrowSuffix(w), registerName(xnOrZR, uint32(y), 32))
 		}
 		x, y = 16, 17
 	}
@@ -77,12 +82,12 @@ func divisionPlan(ins machine.Instruction, text bool) concretePlan {
 	}
 	emit(divide | sf | uint32(y)<<16 | uint32(x)<<5 | uint32(q))
 	if text {
-		listing("%s %s%d, %s%d, %s%d", name, r, q, r, x, r, y)
+		listing("%s %s, %s, %s", name, registerNameFor(r, uint32(q)), registerNameFor(r, uint32(x)), registerNameFor(r, uint32(y)))
 	}
 	if remainder {
 		emit(0x1b008000 | sf | uint32(y)<<16 | uint32(x)<<10 | uint32(q)<<5 | uint32(d))
 		if text {
-			listing("msub %s%d, %s%d, %s%d, %s%d", r, d, r, q, r, y, r, x)
+			listing("msub %s, %s, %s, %s", registerNameFor(r, uint32(d)), registerNameFor(r, uint32(q)), registerNameFor(r, uint32(y)), registerNameFor(r, uint32(x)))
 		}
 	}
 	if allOnes {
@@ -90,13 +95,13 @@ func divisionPlan(ins machine.Instruction, text bool) concretePlan {
 		// writes ~0 otherwise; narrowing below trims it to Bits.
 		emit(0x5a800000 | sf | 31<<16 | 1<<12 | uint32(d)<<5 | uint32(d))
 		if text {
-			listing("csinv %s%d, %s%d, %sZR, ne", r, d, r, d, r)
+			listing("csinv %s, %s, %sZR, ne", registerNameFor(r, uint32(d)), registerNameFor(r, uint32(d)), r)
 		}
 	}
 	if w < 32 && (extend || allOnes) {
 		emit(0x53000000 | uint32(w-1)<<10 | uint32(d)<<5 | uint32(d))
 		if text {
-			listing("uxt%s W%d, W%d", narrowSuffix(w), d, d)
+			listing("uxt%s %s, %s", narrowSuffix(w), registerName(xnOrZR, uint32(d), 32), registerName(xnOrZR, uint32(d), 32))
 		}
 	}
 	return out
@@ -118,6 +123,9 @@ func divisionWritesFlags(ins machine.Instruction) bool {
 
 // Divide implements OpDivide.
 func (e *ByteAssembler) Divide(ins machine.Instruction) {
+	if divisionWritesFlags(ins) && !e.requireRegister(xn, uint32(ins.C)) {
+		return
+	}
 	if !e.require(validDivide(&ins)) {
 		return
 	}
@@ -146,10 +154,10 @@ func validFloatConvert(ins *machine.Instruction) bool {
 	}
 	switch ins.Op {
 	case machine.OpIntToFloat:
-		return validVectorRegister(ins.A) && ins.B < 32 && (ins.Imm == 32 || ins.Imm == 64) &&
+		return validVectorRegister(ins.A) && validRegister(xnOrZR, uint32(ins.B)) && (ins.Imm == 32 || ins.Imm == 64) &&
 			(ins.Arithmetic == op.OpFFromSigned || ins.Arithmetic == op.OpFFromUnsigned)
 	case machine.OpFloatToInt:
-		return ins.A < 32 && validVectorRegister(ins.B) && (ins.Disp == 32 || ins.Disp == 64) &&
+		return validRegister(xnOrZR, uint32(ins.A)) && validVectorRegister(ins.B) && (ins.Disp == 32 || ins.Disp == 64) &&
 			op.ConversionSemantics(ins.Imm).Valid() && ins.Imm <= 0xff &&
 			(ins.Arithmetic == op.OpFToSigned || ins.Arithmetic == op.OpFToUnsigned)
 	}
@@ -208,13 +216,13 @@ func floatConvertText(ins machine.Instruction) string {
 		if ins.Arithmetic == op.OpFFromUnsigned {
 			name = "ucvtf"
 		}
-		return fmt.Sprintf("%s %s%d, %s%d", name, fpr(uint64(ins.Bits)), backend.VectorNumber(ins.A), gpr(ins.Imm), ins.B)
+		return fmt.Sprintf("%s %s, %s", name, registerNameFor(fpr(uint64(ins.Bits)), uint32(backend.VectorNumber(ins.A))), registerNameFor(gpr(ins.Imm), uint32(ins.B)))
 	}
 	name := "fcvtzs"
 	if ins.Arithmetic == op.OpFToUnsigned {
 		name = "fcvtzu"
 	}
-	return fmt.Sprintf("%s %s%d, %s%d", name, gpr(uint64(ins.Bits)), ins.A, fpr(ins.Disp), backend.VectorNumber(ins.B))
+	return fmt.Sprintf("%s %s, %s", name, registerNameFor(gpr(uint64(ins.Bits)), uint32(ins.A)), registerNameFor(fpr(ins.Disp), uint32(backend.VectorNumber(ins.B))))
 }
 
 // FloatConvert implements OpIntToFloat and OpFloatToInt.

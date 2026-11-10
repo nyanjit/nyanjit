@@ -16,9 +16,15 @@ func reverseBytesPlan(w uint8, d, s backend.Register, text bool) []expansionStep
 	x := &expansion{text: text}
 	x.mov(d, s)
 	if w == 16 {
-		x.emit([]byte{0x66, 0xc1, modRM(3, 0, byte(d)), 8}, "rol %s, 8", name(d)[1:])
+		x.emit([]byte{0x66, 0xc1, modRM(3, 0, byte(d)), 8})
+		if x.text {
+			x.describe("rol %s, 8", name(d)[1:])
+		}
 	} else {
-		x.emit([]byte{0x0f, 0xc8 | byte(d)}, "bswap %s", name(d))
+		x.emit([]byte{0x0f, 0xc8 | byte(d)})
+		if x.text {
+			x.describe("bswap %s", name(d))
+		}
 	}
 	return x.resolve()
 }

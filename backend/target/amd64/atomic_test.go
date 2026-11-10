@@ -104,8 +104,9 @@ func TestAtomicListingAndFlags(t *testing.T) {
 	for o := op.OpAtomicLoad; o <= op.OpAtomicCompareSwap; o++ {
 		ins.Arithmetic = o
 		writes := o != op.OpAtomicLoad && o != op.OpAtomicStore && o != op.OpAtomicSwap
-		if FlagEffect(ins) != writes || (FlagFacts(ins).Modified != 0) != writes {
-			t.Errorf("%v: flag effect %v, want %v", o, FlagEffect(ins), writes)
+		if ModifiedFlags(ins) != 0 !=
+			writes || (FlagFacts(ins).Modified != 0) != writes {
+			t.Errorf("%v: flag effect %v, want %v", o, ModifiedFlags(ins) != 0, writes)
 		}
 		if !(Policy{}).CanAtomic(o, 8) || (Policy{}).CanAtomic(o, 12) {
 			t.Errorf("%v: CanAtomic", o)

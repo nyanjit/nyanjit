@@ -58,7 +58,8 @@ func TestAtomicFormsAssemble(t *testing.T) {
 				if lines := strings.Count(text.Text(), "\n"); lines != atomicWords(o, lse) || text.AssembledSize() != len(b.Bytes()) {
 					t.Fatalf("lse=%v %v/%d: text %q", lse, o, w, text.Text())
 				}
-				if flags := FlagFacts(ins).Modified != 0; flags != (o == op.OpAtomicCompareSwap) || FlagEffect(ins) != flags {
+				if flags := FlagFacts(ins).Modified != 0; flags != (o == op.OpAtomicCompareSwap) || ModifiedFlags(ins) != 0 !=
+					flags {
 					t.Fatalf("%v/%d: flag effect %v", o, w, flags)
 				}
 			}

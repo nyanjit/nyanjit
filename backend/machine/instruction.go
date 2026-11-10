@@ -200,6 +200,8 @@ type Instruction struct {
 	Op            Opcode
 	Bits          uint8
 	// FlagRequest asks the physical emitter to establish useful result facts.
+	// Only Sign/Zero/Carry may be requested; FlagOther is writer-only. Targets
+	// reject it in forms that consume this field and ignore unused fields.
 	// It is a hint; the emitter reports the flags its expansion actually writes.
 	FlagRequest   FlagMask
 	PreserveFlags bool // Select a flag-neutral arithmetic form after flag liveness analysis.

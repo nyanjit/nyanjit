@@ -42,22 +42,23 @@ static double now() {
 
 static LLVMContext *ctx;
 static DataLayout *layout;
+static int word_bits = 64;
 
 struct Env {
   Module *M;
   Function *F;
   IRBuilder<> B;
-  Type *I64;
+  Type *Word;
   Type *F64;
   BasicBlock *entry;
   Env(Module *M, Function *F)
-      : M(M), F(F), B(M->getContext()), I64(Type::getInt64Ty(M->getContext())),
+      : M(M), F(F), B(M->getContext()), Word(F->getReturnType()),
         F64(Type::getDoubleTy(M->getContext())) {
     entry = BasicBlock::Create(M->getContext(), "", F);
     B.SetInsertPoint(entry);
   }
   BasicBlock *block() { return BasicBlock::Create(M->getContext(), "", F); }
-  Value *c(uint64_t v) { return ConstantInt::get(I64, v); }
+  Value *c(uint64_t v) { return ConstantInt::get(Word, v); }
   Value *fc(double v) { return ConstantFP::get(F64, v); }
   Value *arg(unsigned i) { return F->getArg(i); }
   // -O0 style local: entry-block alloca.
@@ -66,7 +67,7 @@ struct Env {
     B.SetInsertPoint(entry, entry->begin());
     return B.CreateAlloca(t);
   }
-  Value *ld(Value *p) { return B.CreateLoad(I64, p); }
+  Value *ld(Value *p) { return B.CreateLoad(Word, p); }
   Value *ldf(Value *p) { return B.CreateLoad(F64, p); }
   void st(Value *v, Value *p) { B.CreateStore(v, p); }
 };
@@ -93,7 +94,7 @@ static void chain(Env &e, bool ssa) {
     B.CreateRet(x);
     return;
   }
-  Value *px = e.local(e.I64);
+  Value *px = e.local(e.Word);
   e.st(e.arg(0), px);
   for (int i = 0; i < chain_n; i++) {
     e.st(B.CreateMul(e.ld(px), e.c(3)), px);
@@ -112,7 +113,7 @@ static void loop(Env &e, bool ssa) {
   if (ssa) {
     B.CreateBr(cond);
     B.SetInsertPoint(cond);
-    PHINode *i = B.CreatePHI(e.I64, 2), *acc = B.CreatePHI(e.I64, 2);
+    PHINode *i = B.CreatePHI(e.Word, 2), *acc = B.CreatePHI(e.Word, 2);
     B.CreateCondBr(B.CreateICmpUGE(i, n), end, body);
     B.SetInsertPoint(body);
     Value *t = B.CreateXor(B.CreateMul(i, i), B.CreateLShr(i, e.c(3)));
@@ -127,7 +128,7 @@ static void loop(Env &e, bool ssa) {
     B.CreateRet(acc);
     return;
   }
-  Value *acc = e.local(e.I64), *i = e.local(e.I64);
+  Value *acc = e.local(e.Word), *i = e.local(e.Word);
   e.st(e.c(0), acc);
   e.st(e.c(0), i);
   B.CreateBr(cond);
@@ -156,8 +157,8 @@ static void pressure(Env &e, bool ssa) {
     B.SetInsertPoint(cond);
     PHINode *a[VARS];
     for (int k = 0; k < VARS; k++)
-      a[k] = B.CreatePHI(e.I64, 2);
-    PHINode *i = B.CreatePHI(e.I64, 2);
+      a[k] = B.CreatePHI(e.Word, 2);
+    PHINode *i = B.CreatePHI(e.Word, 2);
     B.CreateCondBr(B.CreateICmpUGE(i, n), end, body);
     B.SetInsertPoint(body);
     Value *na[VARS];
@@ -180,10 +181,10 @@ static void pressure(Env &e, bool ssa) {
     B.CreateRet(x);
     return;
   }
-  Value *i = e.local(e.I64);
+  Value *i = e.local(e.Word);
   Value *a[VARS];
   for (int k = 0; k < VARS; k++)
-    a[k] = e.local(e.I64);
+    a[k] = e.local(e.Word);
   for (int k = 0; k < VARS; k++)
     e.st(e.c(k + 1), a[k]);
   e.st(e.c(0), i);
@@ -223,12 +224,12 @@ static void collatz(Env &e, bool ssa) {
   if (ssa) {
     B.CreateBr(outer);
     B.SetInsertPoint(outer);
-    PHINode *x = B.CreatePHI(e.I64, 2), *tot = B.CreatePHI(e.I64, 2);
+    PHINode *x = B.CreatePHI(e.Word, 2), *tot = B.CreatePHI(e.Word, 2);
     B.CreateCondBr(B.CreateICmpUGT(x, n), done, obody);
     B.SetInsertPoint(obody);
     B.CreateBr(inner);
     B.SetInsertPoint(inner);
-    PHINode *y = B.CreatePHI(e.I64, 3), *tin = B.CreatePHI(e.I64, 3);
+    PHINode *y = B.CreatePHI(e.Word, 3), *tin = B.CreatePHI(e.Word, 3);
     B.CreateCondBr(B.CreateICmpEQ(y, e.c(1)), next, ibody);
     B.SetInsertPoint(ibody);
     B.CreateCondBr(B.CreateICmpEQ(B.CreateAnd(y, e.c(1)), e.c(0)), even, odd);
@@ -257,7 +258,7 @@ static void collatz(Env &e, bool ssa) {
     B.CreateRet(tot);
     return;
   }
-  Value *x = e.local(e.I64), *y = e.local(e.I64), *tot = e.local(e.I64);
+  Value *x = e.local(e.Word), *y = e.local(e.Word), *tot = e.local(e.Word);
   e.st(e.c(1), x);
   e.st(e.c(0), tot);
   B.CreateBr(outer);
@@ -304,7 +305,7 @@ static void fpk(Env &e, bool ssa) {
   if (ssa) {
     B.CreateBr(cond);
     B.SetInsertPoint(cond);
-    PHINode *i = B.CreatePHI(e.I64, 2), *cnt = B.CreatePHI(e.I64, 2);
+    PHINode *i = B.CreatePHI(e.Word, 2), *cnt = B.CreatePHI(e.Word, 2);
     B.CreateCondBr(B.CreateICmpUGE(i, n), end, body);
     B.SetInsertPoint(body);
     Value *x = B.CreateFMul(B.CreateSIToFP(i, e.F64), e.fc(0.001));
@@ -316,7 +317,7 @@ static void fpk(Env &e, bool ssa) {
     Value *cnt1 = B.CreateAdd(cnt, e.c(1));
     B.CreateBr(miss);
     B.SetInsertPoint(miss);
-    PHINode *cm = B.CreatePHI(e.I64, 2);
+    PHINode *cm = B.CreatePHI(e.Word, 2);
     cm->addIncoming(cnt, body);
     cm->addIncoming(cnt1, hit);
     Value *i2 = B.CreateAdd(i, e.c(1));
@@ -329,7 +330,7 @@ static void fpk(Env &e, bool ssa) {
     B.CreateRet(cnt);
     return;
   }
-  Value *cnt = e.local(e.I64), *i = e.local(e.I64);
+  Value *cnt = e.local(e.Word), *i = e.local(e.Word);
   Value *x = e.local(e.F64), *y = e.local(e.F64);
   e.st(e.c(0), cnt);
   e.st(e.c(0), i);
@@ -379,14 +380,17 @@ static Function *build(const Kernel &k, bool ssa, std::unique_ptr<Module> &M) {
   M = std::make_unique<Module>("k", *ctx);
   M->setDataLayout(*layout);
   M->setTargetTriple("aarch64-unknown-linux-gnu");
-  Type *I64 = Type::getInt64Ty(*ctx);
-  Type *params[2] = {I64, I64};
-  FunctionType *ft = FunctionType::get(I64, ArrayRef<Type *>(params, k.args), false);
+  Type *Word = Type::getIntNTy(*ctx, word_bits);
+  Type *params[2] = {Word, Word};
+  FunctionType *ft = FunctionType::get(Word, ArrayRef<Type *>(params, k.args), false);
   Function *F = Function::Create(ft, GlobalValue::ExternalLinkage, "f", M.get());
   Env e(M.get(), F);
   k.build(e, ssa);
   return F;
 }
+
+typedef uint32_t (*fn1_32)(uint32_t);
+typedef uint32_t (*fn2_32)(uint32_t, uint32_t);
 
 typedef uint64_t (*fn1)(uint64_t);
 typedef uint64_t (*fn2)(uint64_t, uint64_t);
@@ -403,6 +407,10 @@ static long rss_kb() {
 }
 
 int main(int argc, char **argv) {
+  if (const char *bits = getenv("BITS"); bits && *bits) {
+    if (!strcmp(bits, "32")) word_bits = 32;
+    else if (strcmp(bits, "64")) { fprintf(stderr, "BITS must be 32 or 64\n"); return 2; }
+  }
   const char *only = nullptr, *variant = "alloca", *dump = nullptr;
   double budget = 300e6;
   int rounds = 7;
@@ -523,14 +531,19 @@ int main(int argc, char **argv) {
     void *code = map.lookup_global(F);
     double best = 1e30;
     uint64_t result = 0;
+    uint64_t a = word_bits == 32 && !strcmp(k.name, "collatz") ? 10000 : k.a;
     for (int r = 0; r < rounds; r++) {
       double t0 = now();
-      result = k.args == 2 ? ((fn2)code)(k.a, k.b) : ((fn1)code)(k.a);
+      if (word_bits == 32)
+        result = k.args == 2 ? ((fn2_32)code)(a, k.b) : ((fn1_32)code)(a);
+      else
+        result = k.args == 2 ? ((fn2)code)(a, k.b) : ((fn1)code)(a);
       double t = now() - t0;
       best = std::min(best, t);
     }
     int m = rounds / 2;
-    printf("%-10s %-7s %8.2fus %8.2fus %8.2fus %8.2fus %9.1f %6zu %10.3fus %llu\n", k.name, variant,
+    std::string name = std::string(k.name) + (word_bits == 32 ? ".i32" : "");
+    printf("%-10s %-7s %8.2fus %8.2fus %8.2fus %8.2fus %9.1f %6zu %10.3fus %llu\n", name.c_str(), variant,
            tb[m] / 1e3, tc[m] / 1e3, tm[m] / 1e3, tt[m] / 1e3, tt[m] / k.ops, bytes, best / 1e3,
            (unsigned long long)result);
     fprintf(stderr, "# %s/%s: iters=%ld teardown=%.2fus rss_after_round1=%ldkB rss_end=%ldkB", k.name,

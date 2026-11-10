@@ -10,8 +10,7 @@ import (
 )
 
 // TestSizeQueriesReuseAssemblers checks that sizing and implicit-write
-// queries borrow pooled assemblers, allocating less than a fresh assembler
-// does (the plan's listing arguments may still box large immediates), and
+// queries borrow pooled assemblers without boxing listing arguments, and
 // that a borrowed assembler keeps nothing from an earlier query, including a
 // rejected layout.
 func TestSizeQueriesReuseAssemblers(t *testing.T) {
@@ -39,8 +38,8 @@ func TestSizeQueriesReuseAssemblers(t *testing.T) {
 				t.Fatalf("op%d implicit-write query allocates %g, a fresh assembler %g", tc.i.Op, n, unpooled)
 			}
 		}
-		if n := testing.AllocsPerRun(100, func() { PhysicalSize(tc.i, abi.StackPlatform, 0) }); n >= unpooled {
-			t.Fatalf("op%d size query allocates %g, a fresh assembler %g", tc.i.Op, n, unpooled)
+		if n := testing.AllocsPerRun(100, func() { PhysicalSize(tc.i, abi.StackPlatform, 0) }); n != 0 {
+			t.Fatalf("op%d size query allocates %g, want zero", tc.i.Op, n)
 		}
 		if PhysicalSize(tc.i, abi.StackPlatform, 5000) != 0 || ImplicitWrites(tc.i, abi.StackPlatform, 5000) != nil {
 			t.Fatalf("op%d accepted an invalid home count", tc.i.Op)

@@ -26,10 +26,7 @@ func floatMemoryPlan(ins machine.Instruction, stack abi.StackPractice, homes int
 	var out concretePlan
 	name := ""
 	if text {
-		name = format("X%d", base)
-	}
-	if base == 31 {
-		name = "SP"
+		name = registerName(xnOrSP, uint32(base), 64)
 	}
 	if off > 32760 {
 		out.parts[out.n].word = 0x91000010 | base<<5
@@ -57,7 +54,7 @@ func floatMemoryPlan(ins machine.Instruction, stack abi.StackPractice, homes int
 	}
 	out.parts[out.n].word = op | uint32(off/8)<<10 | base<<5 | uint32(backend.VectorNumber(ins.A))
 	if text {
-		out.parts[out.n].text = format("%s D%d, [%s, #%d]", mn, backend.VectorNumber(ins.A), name, off)
+		out.parts[out.n].text = format("%s %s, [%s, #%d]", mn, registerName(sd, uint32(backend.VectorNumber(ins.A)), 64), name, off)
 	}
 	out.n++
 	return out

@@ -36,6 +36,18 @@ expansion temporaries. The allocatable vector homes are V0..V7 and V19..V29.
 `PhysicalSize(ins, stack, goHomes)` is the authority for the size of any form
 not listed here. It returns 0 for a form it rejects, and also for an empty move.
 
+## Register views and overlays
+
+Scalar S/D and vector Q/V views are aliased register files: S n, D n and
+Q n address the low part of V n. X/W views address the same GP storage.
+Number 31 is an overlaid register: memory bases and arithmetic-immediate
+sources name SP (WSP for a W field), while shifted-register sources and
+discard destinations name XZR/WZR. Logical-immediate destinations name SP
+unless their encoding sets flags. Listings follow each encoded field.
+`Policy.RegisterName(31)` returns the descriptive name `SP/XZR`; number 31
+never belongs to a register set. Forms that require an ordinary GP register
+reject 31 with an `overlaid register` error naming the `xn` field.
+
 ## Constants and moves
 
 | Opcode | Example | Bytes | Constraints |
@@ -190,7 +202,7 @@ rejected; `OpLoad8` and `OpStore8` ignore the byte order.
 
 | Opcode | Example | Bytes | Constraints |
 | --- | --- | --- | --- |
-| `OpSyscall` | — | 4 | SVC #0. `FlagEffect` treats it as writing NZCV. |
+| `OpSyscall` | — | 4 | SVC #0. `ModifiedFlags` treats it as writing NZCV. |
 | `OpCallC` | — | 4 | BLR X16. The caller loads the target into X16. |
 | `OpCallGo` | — | 4 | BLR X16, the same encoding as `OpCallC`. |
 | `OpSaveLink` | `Slot=0` | 4 | STR X30, [SP]. On the platform stack, LR always goes to 0(SP) and Slot is ignored. |
@@ -492,7 +504,7 @@ is the `op.MemoryOrder`, of which only `MemoryOrderSequential` (0) exists. A
 store reads no A. B, C and D are GP registers 0..30 other than X16 and X17,
 and A, where it is written, differs from every input.
 
-These rows are the ARMv8.0 forms the exported assembler emits. Loads are
+Without an LSE CPU profile the assembler emits the ARMv8.0 forms below. Loads are
 `LDAR{B,H}` and stores `STLR{B,H}`. A read-modify-write is an exclusive loop:
 `LDAXR{B,H} X16, [B]`, the operation into X17, `STLXR{B,H} WA, X17, [B]`,
 `CBNZ WA` back, then `MOV A, X16`; the status register is A, so the loop
@@ -500,8 +512,10 @@ writes only X16, X17 and A and has no memory access between the exclusive
 pair. A compare-and-swap compares X16 with C and branches out with `B.NE`
 before the store-exclusive; it is the only form that writes NZCV. The
 FEAT_LSE forms (`LDADDAL`, `MVN X16, C` then `LDCLRAL`, `LDSETAL`, `LDEORAL`,
-`SWPAL`, and `MOV A, C; CASAL A, D, [B]`, with B/H variants) are implemented
-but have no exported switch yet, so these rows do not cover them.
+`SWPAL`, and `MOV A, C; CASAL A, D, [B]`, with B/H variants) are selected by `WithCPU` when the resolved arm64 profile enables `lse`.
+`PhysicalSizeWithCPU` measures the same selected forms. These LSE operations
+preserve NZCV; the baseline `FlagFacts`, `ModifiedFlags` and `ImplicitWrites`
+queries remain conservative for an LSE encoder.
 
 | Opcode | Example | Bytes | Constraints |
 | --- | --- | --- | --- |
@@ -540,3 +554,89 @@ but have no exported switch yet, so these rows do not cover them.
 | `OpAtomic` | `A=3 B=16 Bits=64 Arith=OpAtomicLoad` | rejected | X16 and X17 are the loop temporaries. |
 | `OpAtomic` | `A=3 B=4 C=17 Bits=64 Arith=OpAtomicSwap` | rejected | |
 | `OpAtomic` | `B=4 C=31 Bits=64 Arith=OpAtomicStore` | rejected | Register 31 is not an operand. |
+
+
+### LSE CPU-profile forms
+
+`CPU=lse` in an example means that the assembler uses
+`WithCPU(profile)` with `(abi.CPUProfile{Extensions: []string{"lse"}}).Resolved("arm64")`.
+The zero profile restores the ARMv8.0 forms. `Reset` retains the selected profile;
+changing it updates subsequent instructions and a text assembler's validator.
+A profile resolved for another architecture panics before changing the assembler.
+Operands and sequentially consistent memory ordering have the same contracts
+as the baseline forms. Only atomic AND needs X16 as a temporary; other LSE
+forms write no implicit general register. AND and CAS have two instructions;
+the other LSE forms have one.
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpAtomic` | `CPU=lse A=3 B=4 Bits=8 Arith=OpAtomicLoad` | 4 | `LDAR`; 8-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 Bits=16 Arith=OpAtomicLoad` | 4 | `LDAR`; 16-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 Bits=32 Arith=OpAtomicLoad` | 4 | `LDAR`; 32-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 Bits=64 Arith=OpAtomicLoad` | 4 | `LDAR`; 64-bit value. |
+| `OpAtomic` | `CPU=lse B=4 C=5 Bits=8 Arith=OpAtomicStore` | 4 | `STLR`; 8-bit value. |
+| `OpAtomic` | `CPU=lse B=4 C=5 Bits=16 Arith=OpAtomicStore` | 4 | `STLR`; 16-bit value. |
+| `OpAtomic` | `CPU=lse B=4 C=5 Bits=32 Arith=OpAtomicStore` | 4 | `STLR`; 32-bit value. |
+| `OpAtomic` | `CPU=lse B=4 C=5 Bits=64 Arith=OpAtomicStore` | 4 | `STLR`; 64-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=5 Bits=8 Arith=OpAtomicAdd` | 4 | `LDADDAL`; 8-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=5 Bits=16 Arith=OpAtomicAdd` | 4 | `LDADDAL`; 16-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=5 Bits=32 Arith=OpAtomicAdd` | 4 | `LDADDAL`; 32-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=5 Bits=64 Arith=OpAtomicAdd` | 4 | `LDADDAL`; 64-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=5 Bits=8 Arith=OpAtomicAnd` | 8 | `MVN; LDCLRAL`; 8-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=5 Bits=16 Arith=OpAtomicAnd` | 8 | `MVN; LDCLRAL`; 16-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=5 Bits=32 Arith=OpAtomicAnd` | 8 | `MVN; LDCLRAL`; 32-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=5 Bits=64 Arith=OpAtomicAnd` | 8 | `MVN; LDCLRAL`; 64-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=5 Bits=8 Arith=OpAtomicOr` | 4 | `LDSETAL`; 8-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=5 Bits=16 Arith=OpAtomicOr` | 4 | `LDSETAL`; 16-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=5 Bits=32 Arith=OpAtomicOr` | 4 | `LDSETAL`; 32-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=5 Bits=64 Arith=OpAtomicOr` | 4 | `LDSETAL`; 64-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=5 Bits=8 Arith=OpAtomicXor` | 4 | `LDEORAL`; 8-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=5 Bits=16 Arith=OpAtomicXor` | 4 | `LDEORAL`; 16-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=5 Bits=32 Arith=OpAtomicXor` | 4 | `LDEORAL`; 32-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=5 Bits=64 Arith=OpAtomicXor` | 4 | `LDEORAL`; 64-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=5 Bits=8 Arith=OpAtomicSwap` | 4 | `SWPAL`; 8-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=5 Bits=16 Arith=OpAtomicSwap` | 4 | `SWPAL`; 16-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=5 Bits=32 Arith=OpAtomicSwap` | 4 | `SWPAL`; 32-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=5 Bits=64 Arith=OpAtomicSwap` | 4 | `SWPAL`; 64-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=5 D=6 Bits=8 Arith=OpAtomicCompareSwap` | 8 | `MOV; CASAL`; 8-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=5 D=6 Bits=16 Arith=OpAtomicCompareSwap` | 8 | `MOV; CASAL`; 16-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=5 D=6 Bits=32 Arith=OpAtomicCompareSwap` | 8 | `MOV; CASAL`; 32-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=5 D=6 Bits=64 Arith=OpAtomicCompareSwap` | 8 | `MOV; CASAL`; 64-bit value. |
+| `OpAtomic` | `CPU=lse A=3 B=3 C=5 Bits=64 Arith=OpAtomicAdd` | rejected | The result aliases an input. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=16 Bits=64 Arith=OpAtomicAnd` | rejected | X16 remains reserved. |
+| `OpAtomic` | `CPU=lse A=3 B=4 C=5 Bits=12 Arith=OpAtomicAdd` | rejected | Invalid width. |
+
+## Mixed SP/ZR expansions (2026-11-07)
+
+Narrow zero-count destinations, select conditions, saturating shift counts,
+all-ones quotient divisors and flag-preserving decrement destinations use
+strict `xn` fields. Register 31 would select SP in an immediate instruction
+and ZR in another part of the operation (or unexpectedly write SP). The byte
+and text assemblers reject these forms; size queries return zero. CountZeros
+at 32/64 bits, rotation counts and zero/unchecked division keep their
+consistent ZR fields.
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpCountZeros` | `A=31 B=1 Bits=16 Arith=OpLeadingZeros` | rejected | Narrow destination A must be xn. |
+| `OpCountZeros` | `A=31 B=1 Bits=8 Arith=OpTrailingZeros` | rejected | Narrow destination A must be xn. |
+| `OpSelect` | `A=0 B=31 C=2 D=3` | rejected | Condition B must be xn. |
+| `OpShiftBy` | `A=0 B=1 C=31 Bits=32 Arith=OpShiftRightArithmetic` | rejected | Saturating count C must be xn. |
+| `OpDivide` | `A=0 B=1 C=31 Bits=64 Arith=OpDivSigned Imm=1` | rejected | DivisionAllOnes quotient divisor C must be xn. |
+| `OpDec` | `A=31 B=1 PreserveFlags` | rejected | Flag-preserving destination A must be xn. |
+
+## Logical-immediate SP destinations (2026-11-08)
+
+ORR and EOR immediate always encode SP at destination 31, including when
+PreserveFlags is unset. AND immediate uses XZR only in its ANDS form;
+flag-preserving AND uses SP. All SP destinations require the strict xn view
+and are rejected; sources that consistently encode ZR remain valid.
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpBinaryImmediate` | `A=31 B=1 Imm=0xff Bits=64 Arith=OpOr` | rejected | ORR immediate destination 31 is SP. |
+| `OpBinaryImmediate` | `A=31 B=1 Imm=0xff Bits=64 Arith=OpXor` | rejected | EOR immediate destination 31 is SP. |
+| `OpBinaryImmediate` | `A=31 B=1 Imm=0xff Bits=32 Arith=OpOr PreserveFlags` | rejected | ORR immediate destination 31 is WSP. |
+| `OpBinaryImmediate` | `A=31 B=1 Imm=0xff Bits=32 Arith=OpXor PreserveFlags` | rejected | EOR immediate destination 31 is WSP. |
+| `OpBinaryImmediate` | `A=31 B=1 Imm=0xff Bits=64 Arith=OpAnd PreserveFlags` | rejected | Plain AND immediate destination 31 is SP. |
+| `OpBinaryImmediate` | `A=31 B=1 Imm=0xff Bits=64 Arith=OpAnd` | 4 | ANDS destination 31 is XZR. |

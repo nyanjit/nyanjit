@@ -1,0 +1,46 @@
+package compile
+
+import (
+	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/moriyoshi/nyanjit/ir"
+)
+
+// zeroExtended64 covers complete expansions shared by the 64-bit targets.
+// A shift's nominal width alone is insufficient: immediate RISC-V/LoongArch
+// word rotations sign-extend, while every variable-count expansion explicitly
+// normalizes its result. CompareSet includes its own full boolean extension.
+func zeroExtended64(ins physicalInsn) uint8 {
+	switch ins.Op {
+	case pNarrow:
+		return uint8(ins.Imm)
+	case machine.OpCompareSet:
+		return 1
+	case machine.OpShiftBy:
+		if ins.Bits < 64 {
+			return ins.Bits
+		}
+	}
+	return 0
+}
+
+func amd64ZeroExtended(ins physicalInsn) uint8 {
+	if (ins.Op == pBinary || ins.Op == pBinaryImmediate || ins.Op == pShift) && ins.Bits == 32 {
+		return 32 // every write to a 32-bit x86 GPR clears its upper half
+	}
+	return zeroExtended64(ins)
+}
+
+func arm64ZeroExtended(ins physicalInsn) uint8 {
+	if (ins.Op == pBinary || ins.Op == pBinaryImmediate) && ins.Bits == 32 {
+		return 32 // W-register arithmetic already defines the whole X register
+	}
+	return zeroExtended64(ins)
+}
+
+func ppc64ZeroExtended(ins physicalInsn) uint8 {
+	if ins.Op == pShift && ins.Imm != 0 && ins.Bits < 64 &&
+		(ins.Arithmetic == ir.OpRotateLeft || ins.Arithmetic == ir.OpRotateRight) {
+		return ins.Bits // word rotates clear the high half; narrower ones mask
+	}
+	return zeroExtended64(ins)
+}

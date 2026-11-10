@@ -96,44 +96,19 @@ func (e *baselineEngine) checkManaged() error {
 	return nil
 }
 
-// managedTargets records the fixed destinations of the CallGo records, as
-// callableGoTargets does for the optimized tier: a native-width cast or an
-// immutable Var's Get preserves a fixed target.
+// managedTargets records the fixed set of possible destinations of every
+// CallGo, using the same provenance proof as the optimized tier.
 func (e *baselineEngine) managedTargets() {
-	m := &e.managed
-	for k := range e.recs {
-		r := &e.recs[k]
-		if r.op != ir.OpCallGo {
-			continue
-		}
-		v := e.args[r.x]
-		for steps := 0; steps < len(e.recs); steps++ {
-			t := &e.recs[v]
-			if t.op == ir.OpCastUnsigned && t.bits >= uint8(strconv.IntSize) {
-				v = t.a
-				continue
+	proof := goTargetProof{source: &baselineGoTargetSource{engine: e}}
+	for _, r := range e.recs {
+		if r.op == ir.OpCallGo {
+			if err := proof.add(int(e.args[r.x])); err != nil {
+				e.managed.err = err
+				return
 			}
-			if t.op == ir.OpGet {
-				if bv := &e.vars[t.x]; bv.immutable && bv.parts == 1 {
-					v = bv.initial[0]
-					continue
-				}
-			}
-			break
-		}
-		t := &e.recs[v]
-		if t.op != ir.OpConst {
-			m.err = fmt.Errorf("CallGo requires a fixed Go function constant or symbol; dynamic targets are forbidden: %w", ErrInvalidFunction)
-			return
-		}
-		target := execution.GoCallTarget{Address: t.imm}
-		if t.fl&rfSymbol != 0 {
-			target = execution.GoCallTarget{Symbol: e.symbols[t.imm]}
-		}
-		if !slices.Contains(m.targets, target) {
-			m.targets = append(m.targets, target)
 		}
 	}
+	e.managed.targets = append(e.managed.targets[:0], proof.targets...)
 }
 
 // managedUnit returns the CallGo targets for the unit.

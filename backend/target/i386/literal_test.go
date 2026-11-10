@@ -43,7 +43,7 @@ func TestAbsoluteLiteralEncodings(t *testing.T) {
 					t.Fatalf("relocations=%+v", rs)
 				}
 			}
-			if i386.FlagEffect(i) {
+			if i386.ModifiedFlags(i) != 0 {
 				t.Fatal("pool load changes integer flags")
 			}
 		}

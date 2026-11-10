@@ -21,7 +21,9 @@ import (
 func atomicCode(t testing.TB, o op.Opcode, w uint8, lse bool) *execution.Code {
 	t.Helper()
 	b := NewByteAssembler(abi.StackNoUse, 0)
-	b.lse = lse
+	if lse {
+		b.WithCPU(lseTestProfile(t))
+	}
 	b.Move(10, 0)
 	b.Move(11, 1)
 	b.Move(12, 2)
@@ -183,6 +185,9 @@ func TestAtomicCounterStress(t *testing.T) {
 // TestAtomicSpinLock guards a plain counter with a compare-and-swap lock
 // acquired by JIT code and released by a JIT atomic store.
 func TestAtomicSpinLock(t *testing.T) {
+	if atomicRaceEnabled {
+		t.Skip("the race detector cannot observe the JIT lock")
+	}
 	const goroutines, iterations = 8, 50000
 	for _, lse := range atomicPaths(t) {
 		for _, w := range []uint8{8, 32, 64} {

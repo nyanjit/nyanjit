@@ -13,10 +13,10 @@ func NewTextAssembler(stack abi.StackPractice, goHomes int) *TextAssembler {
 	return &TextAssembler{stack: stack, goHomes: goHomes}
 }
 
-var amd64RegisterNames = [...]string{"RAX", "RCX", "RDX", "RBX", "RSP", "RBP", "RSI", "RDI", "R8", "R9", "R10", "R11", "R12", "R13", "R14", "R15"}
-var amd64RegisterNames32 = [...]string{"EAX", "ECX", "EDX", "EBX", "ESP", "EBP", "ESI", "EDI", "R8D", "R9D", "R10D", "R11D", "R12D", "R13D", "R14D", "R15D"}
-var amd64RegisterNames16 = [...]string{"AX", "CX", "DX", "BX", "SP", "BP", "SI", "DI", "R8W", "R9W", "R10W", "R11W", "R12W", "R13W", "R14W", "R15W"}
-var amd64RegisterNames8 = [...]string{"AL", "CL", "DL", "BL", "SPL", "BPL", "SIL", "DIL", "R8B", "R9B", "R10B", "R11B", "R12B", "R13B", "R14B", "R15B"}
+var amd64RegisterNames = registerNamesFor(gp64)
+var amd64RegisterNames32 = registerNamesFor(gp32)
+var amd64RegisterNames16 = registerNamesFor(gp16)
+var amd64RegisterNames8 = registerNamesFor(gp8rex)
 
 func amd64Name(reg backend.Register) string { return amd64RegisterNames[reg] }
 

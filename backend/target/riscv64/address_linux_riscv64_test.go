@@ -64,8 +64,8 @@ func TestIndexedLoadAcrossBranchUsesExpandedSize(t *testing.T) {
 
 	policy := riscv64.NewPolicy(abi.C, abi.StackNoUse)
 	stream := machine.NewStream(machine.StreamOptions{
-		Size:       func(ins machine.Instruction) int { return riscv64.PhysicalSize(ins, abi.StackNoUse, 0) },
-		FlagEffect: riscv64.FlagEffect,
+		Size:          func(ins machine.Instruction) int { return riscv64.PhysicalSize(ins, abi.StackNoUse, 0) },
+		ModifiedFlags: riscv64.ModifiedFlags,
 	})
 	stream.Append(machine.Instruction{Op: machine.OpCompareImmediate, A: 10})
 	stream.Append(machine.Instruction{Op: machine.OpJumpIf, Condition: op.BranchEqual, Imm: 0, Long: true, Far: true})

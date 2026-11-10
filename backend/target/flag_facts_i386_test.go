@@ -128,7 +128,7 @@ func flagVariants(base machine.Instruction) []machine.Instruction {
 // TestI386FlagFactsMatchEncoding decodes every documented 386 form, and
 // variants of the forms whose flags depend on their fields, and checks
 // i386.FlagFacts against the instructions encoded: Modified is the union of
-// the S, Z and C writes (calls clobber by contract), FlagEffect agrees, and
+// the S, Z and C writes (calls clobber by contract), ModifiedFlags agrees, and
 // each result fact names the last writer of its flag, an instruction on A
 // of the fact's width.
 func TestI386FlagFactsMatchEncoding(t *testing.T) {
@@ -186,8 +186,9 @@ func TestI386FlagFactsMatchEncoding(t *testing.T) {
 			if facts.Modified != want {
 				t.Errorf("%s: Modified %03b, encoding writes %03b", where, facts.Modified, union)
 			}
-			if i386.FlagEffect(ins) != (facts.Modified != 0) {
-				t.Errorf("%s: FlagEffect disagrees with FlagFacts", where)
+			if i386.ModifiedFlags(ins) != 0 !=
+				(facts.Modified != 0) {
+				t.Errorf("%s: ModifiedFlags disagrees with FlagFacts", where)
 			}
 			for n, f := range [3]machine.FlagFact{facts.Sign, facts.Zero, facts.Carry} {
 				if !f.Valid {

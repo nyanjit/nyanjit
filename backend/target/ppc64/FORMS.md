@@ -4,7 +4,8 @@ This table describes the `machine.Instruction` forms that the ppc64 backend
 accepts. It covers little-endian POWER (ppc64le) with the C (ELFv2) profile
 from `abi.NewPPC64Profile("ppc64le", abi.C)`, `abi.StackPlatform`, the POWER8
 baseline and an unmanaged emitter (`NewEmitter`). POWER9 and later only change
-a few expansions; the rows below show POWER8.
+a few expansions; rows without a CPU prefix show POWER8. Examples with
+`CPU=power10` use `NewEmitterForCPU` at `abi.PPC64Power10`.
 
 ppc64 does not implement `machine.Assembler`. `Emitter.Expand` turns each
 machine instruction into concrete four-byte POWER instructions, and
@@ -31,6 +32,25 @@ are reserved:
   holds the result of a float to integer conversion.
 
 The C allocator uses r3..r10.
+
+`FlagRequest` can request Sign/Zero/Carry facts. `FlagOther` is a writer-only
+bit and is rejected by the narrow/sign-extension forms that consume the
+request; operations that ignore this field retain that behavior.
+
+## Register views and overlays
+
+FPR, VSR and VR are aliased register files: FPR n is VSR n, while VR n
+is VSR n+32. Their listing views remain `fN`, `vsN` and `vN` respectively.
+The same ordinal in FPR and VR therefore identifies different storage.
+
+r0 is an overlaid register in an RA-zero field: that field reads literal
+zero rather than the contents of r0. Machine operations that request a
+register base or an `isel` source in that field reject r0 with an
+`overlaid register` error naming `raZero`. Expansion can intentionally
+select literal zero (for example `li`/`lis`, indexed addressing with a zero
+addend, or a zero result of division). These concrete ISA forms remain
+available; they do not request r0 storage. Flag-preserving immediate
+arithmetic with an r0 source continues to use `addic` instead of `addi`.
 
 ## Constants and moves
 
@@ -126,10 +146,12 @@ The C allocator uses r3..r10.
 | `OpNarrow` | `A=3 B=3 Imm=64` | 0 | Width 64 into the same register is elided. |
 | `OpNarrow` | `A=3 B=4 Imm=12` | rejected | The width must be 8, 16, 32 or 64. |
 | `OpNarrow` | `A=3 B=4 Imm=32 Flags=3` | 4 | A FlagRequest selects the record form, `clrldi.`, which sets CR0 from the result. |
+| `OpNarrow` | `A=3 B=4 Imm=32 Flags=8` | rejected | FlagOther is a writer bit, not an arithmetic fact request. |
 | `OpSignExtend` | `A=3 B=4 Imm=8` | 4 | `extsb`/`extsh`/`extsw` for Imm 8/16/32. |
 | `OpSignExtend` | `A=3 B=4 Imm=64` | 4 | Width 64 is a move (0 bytes when A=B). |
 | `OpSignExtend` | `A=3 B=4 Imm=24` | rejected | The width must be 8, 16, 32 or 64. |
 | `OpSignExtend` | `A=3 B=4 Imm=8 Flags=3` | 4 | A FlagRequest selects the record form, `extsb.`. |
+| `OpSignExtend` | `A=3 B=4 Imm=8 Flags=8` | rejected | FlagOther is a writer bit, not an arithmetic fact request. |
 | `OpSignExtend` | `A=3 B=3 Imm=64 Flags=3` | rejected | An in-place 64-bit extension emits nothing to record flags on. |
 | `OpShift` | `A=3 B=4 Imm=3 Bits=64 Arith=OpShiftLeft` | 4 | Immediate count Imm < Bits (Bits=0 means 64): `sldi`. |
 | `OpShift` | `A=3 B=4 Imm=5 Bits=32 Arith=OpShiftRight` | 4 | `srdi` on the full register; the input must be zero-extended. |
@@ -186,12 +208,21 @@ The C allocator uses r3..r10.
 | `OpCompareSet` | `A=3 B=4 C=5 Bits=12 Cond=Less` | rejected | Bits must be 8, 16, 32 or 64. |
 | `OpCompareSet` | `A=3 B=4 C=5 Bits=64 Cond=Sign` | rejected | Cond must be Equal through Above. |
 | `OpCompareSet` | `A=3 B=4 V=C:5 Bits=64 Cond=Less` | rejected | GP registers only. |
-| `OpReverseBytes` | `A=3 B=4 Bits=32` | 12 | A = B with its bytes reversed, on POWER8 and later: `rlwinm A,B,8,0,31` then two `rlwimi A,B,24` inserting the first and third bytes. |
+| `OpReverseBytes` | `A=3 B=4 Bits=32` | 12 | A = B with its bytes reversed, on POWER8/POWER9: `rlwinm A,B,8,0,31` then two `rlwimi A,B,24` inserting the first and third bytes. |
 | `OpReverseBytes` | `A=3 B=3 Bits=32` | 16 | When A is B the word is reversed into r11 and moved. |
 | `OpReverseBytes` | `A=3 B=4 Bits=16` | 8 | `rlwinm A,B,24,24,31; rlwimi A,B,8,16,23`. |
 | `OpReverseBytes` | `A=3 B=4 Bits=64` | 36 | `srdi r12,B,32`, the low word reversed into r11 and the high word into A, `sldi r11,r11,32` and `or A,A,r11`. Writes r11 and r12. |
 | `OpReverseBytes` | `A=3 B=11 Bits=64` | rejected | r11 and r12 are the expansion's temporaries. |
 | `OpReverseBytes` | `A=3 B=4 Bits=8` | rejected | Bits must be 16, 32 or 64. |
+| `OpReverseBytes` | `CPU=power10 A=3 B=4 Bits=64` | 4 | `brd A,B`. Only A is written; CR/XER are preserved. |
+| `OpReverseBytes` | `CPU=power10 A=3 B=3 Bits=64` | 4 | Aliased operands are supported directly. |
+| `OpReverseBytes` | `CPU=power10 A=3 B=4 Bits=32` | 8 | `brw A,B; rldicl A,A,0,32`. The mask zeroes upper lanes. |
+| `OpReverseBytes` | `CPU=power10 A=3 B=3 Bits=32` | 8 | Same sequence with aliased operands; no temporary. |
+| `OpReverseBytes` | `CPU=power10 A=3 B=4 Bits=16` | 8 | `brh A,B; rldicl A,A,0,48`. The mask zeroes upper lanes. |
+| `OpReverseBytes` | `CPU=power10 A=3 B=3 Bits=16` | 8 | Same sequence with aliased operands; no temporary. |
+| `OpReverseBytes` | `CPU=power10 A=3 B=11 Bits=64` | rejected | The portable operation retains its reserved-register contract. |
+| `OpReverseBytes` | `CPU=power10 A=3 B=4 Bits=8` | rejected | Bits must be 16, 32 or 64. |
+
 
 ## Memory
 
@@ -508,3 +539,22 @@ store writes CR0.
 | `OpAtomic` | `A=6 B=4 C=5 D=6 Bits=32 Arith=OpAtomicCompareSwap` | rejected | A must differ from the replacement. |
 | `OpAtomic` | `A=11 B=4 Bits=64 Arith=OpAtomicLoad` | rejected | r11 and r12 are the loop temporaries. |
 | `OpAtomic` | `A=3 B=4 C=12 Bits=64 Arith=OpAtomicSwap` | rejected | |
+
+## Rejected RA-zero register requests
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpLoad64` | `A=3 B=0` | rejected | Requested r0 storage would be literal zero in the `raZero` field. |
+| `OpLoad8` | `A=3 B=0` | rejected | Requested r0 storage would be literal zero in the `raZero` field. |
+| `OpLoad16` | `A=3 B=0` | rejected | Requested r0 storage would be literal zero in the `raZero` field. |
+| `OpLoad32` | `A=3 B=0` | rejected | Requested r0 storage would be literal zero in the `raZero` field. |
+| `OpLoadOffset` | `A=3 B=0 Disp=8` | rejected | Requested r0 storage would be literal zero in the `raZero` field. |
+| `OpLoadAddress` | `A=3 B=0 C=5 Imm=1` | rejected | Requested r0 storage would be literal zero in the `raZero` field. |
+| `OpStore64` | `A=0 B=3` | rejected | Requested r0 storage would be literal zero in the `raZero` field. |
+| `OpStore8` | `A=0 B=3` | rejected | Requested r0 storage would be literal zero in the `raZero` field. |
+| `OpStore16` | `A=0 B=3` | rejected | Requested r0 storage would be literal zero in the `raZero` field. |
+| `OpStore32` | `A=0 B=3` | rejected | Requested r0 storage would be literal zero in the `raZero` field. |
+| `OpStoreOffset` | `A=0 B=3 Disp=8` | rejected | Requested r0 storage would be literal zero in the `raZero` field. |
+| `OpStoreAddress` | `A=0 B=4 C=3 Imm=1` | rejected | Requested r0 storage would be literal zero in the `raZero` field. |
+| `OpSelect` | `A=3 B=4 C=5 D=0` | rejected | Requested r0 storage would be literal zero in the `raZero` field. |
+| `OpShiftBy` | `A=3 B=4 C=0 Bits=64 Arith=OpShiftLeft` | rejected | Requested r0 storage would be literal zero in the `raZero` field. |

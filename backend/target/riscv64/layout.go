@@ -31,10 +31,8 @@ func FrameLeaveSize(frame int) int {
 	return 4 + adjustCount(frame)*4
 }
 
-func FlagEffect(ins machine.Instruction) bool {
-	// RISC-V branches test registers directly; there are no arithmetic flags.
-	return false
-}
+// ModifiedFlags reports no arithmetic or condition flags on this target.
+func ModifiedFlags(machine.Instruction) machine.FlagMask { return 0 }
 
 // PhysicalSize measures instructions for the stack policy and number of Go
 // argument homes. Zero goHomes selects an unmanaged layout.

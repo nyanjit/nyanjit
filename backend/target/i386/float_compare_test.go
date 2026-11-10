@@ -184,7 +184,7 @@ func TestFloatCompareEncoding(t *testing.T) {
 		if n := PhysicalSize(ins, abi.StackPlatform, 0); n != len(want) {
 			t.Errorf("condition %d, %d bits: size %d, want %d", v.c, v.w, n, len(want))
 		}
-		if !FlagEffect(ins) {
+		if !(ModifiedFlags(ins) != 0) {
 			t.Errorf("condition %d: flag writes not reported", v.c)
 		}
 		text := NewTextAssembler(abi.StackPlatform)

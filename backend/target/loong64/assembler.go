@@ -30,7 +30,21 @@ func (p *plannedText) String() string {
 	if p == nil {
 		return ""
 	}
-	return fmt.Sprintf(p.format, p.args...)
+	var local [8]any
+	args := local[:0]
+	if len(p.args) > len(local) {
+		args = make([]any, len(p.args))
+	} else {
+		args = local[:len(p.args)]
+	}
+	for i, arg := range p.args {
+		if ref, ok := arg.(registerSpelling); ok {
+			args[i] = ref.name()
+		} else {
+			args[i] = arg
+		}
+	}
+	return fmt.Sprintf(p.format, args...)
 }
 
 type ByteAssembler struct {
@@ -88,18 +102,23 @@ func (e *ByteAssembler) Text() string {
 	}
 	return s.String()
 }
-func (e *ByteAssembler) emit(w uint32, f string, a ...any) {
-	var text *plannedText
-	if !e.sizeOnly {
-		text = &plannedText{format: f, args: a}
-	}
-	e.plan = append(e.plan, concrete{word: w, text: text})
+func (e *ByteAssembler) emit(w uint32) {
+	e.plan = append(e.plan, concrete{word: w})
+}
+func (e *ByteAssembler) describe(format string, args ...any) {
+	e.plan[len(e.plan)-1].text = &plannedText{format: format, args: args}
 }
 func (e *ByteAssembler) rr(op uint32, name string, d, a backend.Register) {
-	e.emit(op|uint32(a)<<5|uint32(d), "%s r%d, r%d", name, d, a)
+	e.emit(op | uint32(a)<<5 | uint32(d))
+	if !e.sizeOnly {
+		e.describe("%s %s, %s", name, registerSpelling(d), registerSpelling(a))
+	}
 }
 func (e *ByteAssembler) rrr(op uint32, name string, d, a, b backend.Register) {
-	e.emit(op|uint32(b)<<10|uint32(a)<<5|uint32(d), "%s r%d, r%d, r%d", name, d, a, b)
+	e.emit(op | uint32(b)<<10 | uint32(a)<<5 | uint32(d))
+	if !e.sizeOnly {
+		e.describe("%s %s, %s, %s", name, registerSpelling(d), registerSpelling(a), registerSpelling(b))
+	}
 }
 func (e *ByteAssembler) ri(op uint32, name string, d, a backend.Register, v int64) {
 	min, max := int64(0), int64(4095)
@@ -110,10 +129,16 @@ func (e *ByteAssembler) ri(op uint32, name string, d, a backend.Register, v int6
 		e.err = fmt.Errorf("loong64 %s immediate %d outside [%d,%d]: %w", name, v, min, max, machine.ErrInvalidInstruction)
 		return
 	}
-	e.emit(op|(uint32(v)&4095)<<10|uint32(a)<<5|uint32(d), "%s r%d, r%d, %d", name, d, a, v)
+	e.emit(op | (uint32(v)&4095)<<10 | uint32(a)<<5 | uint32(d))
+	if !e.sizeOnly {
+		e.describe("%s %s, %s, %d", name, registerSpelling(d), registerSpelling(a), v)
+	}
 }
 func (e *ByteAssembler) upper(op uint32, name string, d backend.Register, v uint64) {
-	e.emit(op|uint32(v&0xfffff)<<5|uint32(d), "%s r%d, 0x%x", name, d, v&0xfffff)
+	e.emit(op | uint32(v&0xfffff)<<5 | uint32(d))
+	if !e.sizeOnly {
+		e.describe("%s %s, 0x%x", name, registerSpelling(d), v&0xfffff)
+	}
 }
 func (e *ByteAssembler) Constant(d backend.Register, v uint64) {
 	if !e.require((validGeneralRegisters(d))) {
@@ -239,7 +264,10 @@ func (e *ByteAssembler) Narrow(d, a backend.Register, w uint8) {
 		e.Move(d, a)
 		return
 	}
-	e.emit(0x00c00000|uint32(w-1)<<16|uint32(a)<<5|uint32(d), "bstrpick.d r%d, r%d, %d, 0", d, a, w-1)
+	e.emit(0x00c00000 | uint32(w-1)<<16 | uint32(a)<<5 | uint32(d))
+	if !e.sizeOnly {
+		e.describe("bstrpick.d %s, %s, %d, 0", registerSpelling(d), registerSpelling(a), w-1)
+	}
 }
 func (e *ByteAssembler) SignExtend(d, a backend.Register, w uint8) {
 	if !e.require((validGeneralRegisters(d, a)) && (w >= 1 && w <= 64)) {
@@ -252,7 +280,10 @@ func (e *ByteAssembler) SignExtend(d, a backend.Register, w uint8) {
 	case 16:
 		e.rr(0x5800, "ext.w.h", d, a)
 	case 32:
-		e.emit(0x00408000|uint32(a)<<5|uint32(d), "slli.w r%d, r%d, 0", d, a)
+		e.emit(0x00408000 | uint32(a)<<5 | uint32(d))
+		if !e.sizeOnly {
+			e.describe("slli.w %s, %s, 0", registerSpelling(d), registerSpelling(a))
+		}
 	default:
 		if w == 64 {
 			e.Move(d, a)
@@ -273,7 +304,10 @@ func (e *ByteAssembler) shift(operation op.Opcode, d, a backend.Register, c uint
 	if operation == op.OpRotateRight {
 		code, name = 0x004d0000, "rotri.d"
 	}
-	e.emit(code|uint32(c&63)<<10|uint32(a)<<5|uint32(d), "%s r%d, r%d, %d", name, d, a, c&63)
+	e.emit(code | uint32(c&63)<<10 | uint32(a)<<5 | uint32(d))
+	if !e.sizeOnly {
+		e.describe("%s %s, %s, %d", name, registerSpelling(d), registerSpelling(a), c&63)
+	}
 }
 func (e *ByteAssembler) Shift(operation op.Opcode, w uint8, d, a backend.Register, c uint8) {
 	if !e.require((validGeneralRegisters(d, a)) && (validWidth(w)) && (c < w) && (validShift(operation))) {
@@ -299,7 +333,10 @@ func (e *ByteAssembler) Shift(operation op.Opcode, w uint8, d, a backend.Registe
 				code = 0x004c8000
 				name = "rotri.w"
 			}
-			e.emit(code|uint32(c)<<10|uint32(a)<<5|uint32(d), "%s r%d, r%d, %d", name, d, a, c)
+			e.emit(code | uint32(c)<<10 | uint32(a)<<5 | uint32(d))
+			if !e.sizeOnly {
+				e.describe("%s %s, %s, %d", name, registerSpelling(d), registerSpelling(a), c)
+			}
 			return
 		}
 		l, r := c, w-c
@@ -375,7 +412,10 @@ func (e *ByteAssembler) Scaled(d, a, b backend.Register, s, disp uint64) {
 		e.Binary(op.OpAdd, 64, d, a, b)
 	} else if s == 2 || s == 4 || s == 8 || s == 16 {
 		n := bits.TrailingZeros64(s) - 1
-		e.emit(0x002c0000|uint32(n)<<15|uint32(a)<<10|uint32(b)<<5|uint32(d), "alsl.d r%d, r%d, r%d, %d", d, b, a, n+1)
+		e.emit(0x002c0000 | uint32(n)<<15 | uint32(a)<<10 | uint32(b)<<5 | uint32(d))
+		if !e.sizeOnly {
+			e.describe("alsl.d %s, %s, %s, %d", registerSpelling(d), registerSpelling(b), registerSpelling(a), n+1)
+		}
 	} else {
 		if s != 0 && s&(s-1) == 0 {
 			e.shift(op.OpShiftLeft, 19, b, uint8(bits.TrailingZeros64(s)))

@@ -16,19 +16,28 @@ func validReverseBytes(w uint8, d, s backend.Register) bool {
 // reverseBytesPlan copies s to d and reverses d: BSWAP at 32 or 64 bits, or
 // ROL d16, 8 for a zero-extended 16-bit value, which leaves the upper bits
 // zero and writes flags.
-func reverseBytesPlan(w uint8, d, s backend.Register) []expansionStep {
+func reverseBytesPlan(w uint8, d, s backend.Register, text bool) []expansionStep {
 	var x expansion
 	r, src := uint8(d), uint8(s)
 	if r != src {
-		x.emit(gpRR(w == 64, src, r, false, 0x89), "mov %s, %s", gpNames(w == 64)(r), gpNames(w == 64)(src))
+		x.bytes(gpRR(w == 64, src, r, false, 0x89))
+		if text {
+			x.describe("mov %s, %s", gpNames(w == 64)(r), gpNames(w == 64)(src))
+		}
 	}
 	switch w {
 	case 16:
-		x.emit(append(append([]byte{0x66}, gpRR(false, 0, r, false, 0xc1)...), 8), "rol %s, 8", amd64RegisterNames16[r])
+		x.bytes(append(append([]byte{0x66}, gpRR(false, 0, r, false, 0xc1)...), 8))
+		if text {
+			x.describe("rol %s, 8", amd64RegisterNames16[r])
+		}
 	default:
 		code := gpRR(w == 64, 1, r, false, 0x0f) // REX of a register in rm
 		code[len(code)-1] = 0xc8 | r&7
-		x.emit(code, "bswap %s", gpNames(w == 64)(r))
+		x.bytes(code)
+		if text {
+			x.describe("bswap %s", gpNames(w == 64)(r))
+		}
 	}
 	return x.resolve()
 }
@@ -38,13 +47,13 @@ func (e *ByteAssembler) ReverseBytes(w uint8, d, s backend.Register) {
 	if !e.require(validReverseBytes(w, d, s)) {
 		return
 	}
-	e.expansion(reverseBytesPlan(w, d, s))
+	e.expansion(reverseBytesPlan(w, d, s, false))
 }
 func (e *TextAssembler) ReverseBytes(w uint8, d, s backend.Register) {
 	if !e.valid(func(enc *ByteAssembler) { enc.ReverseBytes(w, d, s) }) {
 		return
 	}
-	e.expansion(reverseBytesPlan(w, d, s))
+	e.expansion(reverseBytesPlan(w, d, s, true))
 }
 
 // reverseBytesWritesFlags reports the 16-bit form's ROL.

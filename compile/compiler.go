@@ -3308,7 +3308,14 @@ func emitSelectedOperation(emitter machineEmitter, target machineTarget, values 
 			// The register already holds the narrowed value: its flags,
 			// bound now if the producer left them pending, describe it.
 			emitter.bindFlagValue(ins.Dst, ins.A, -1, ir.OpCastUnsigned, false)
-			emitter.aliasFlagValue(ins.Dst, ins.A, target.RegisterBits())
+			width := target.RegisterBits()
+			if width == 64 {
+				// Native word arithmetic keeps word-width sign, carry and
+				// overflow facts. The 386 masks instead describe a 32-bit
+				// register image even when they clear an eight-bit result.
+				width = uint8(ins.Imm)
+			}
+			emitter.aliasFlagValue(ins.Dst, ins.A, width)
 			if dst != inputRegs[0] {
 				emitter.move(dst, inputRegs[0])
 			}

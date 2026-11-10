@@ -402,9 +402,9 @@ func (riscv64BaselineArch) encoder(e *baselineEngine, text bool) baselineEncoder
 
 func (riscv64BaselineArch) registerName(r int8) string {
 	if r >= fpBase {
-		return "F" + strconv.Itoa(int(r-fpBase))
+		return baselineFNames[r-fpBase]
 	}
-	return "X" + strconv.Itoa(int(r))
+	return baselineXNames[r]
 }
 
 func (riscv64BaselineArch) register(name string) (int8, bool) {

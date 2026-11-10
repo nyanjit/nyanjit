@@ -8,7 +8,10 @@ import (
 	target386 "github.com/moriyoshi/nyanjit/backend/target/i386"
 )
 
-type i386Target struct{ target386.Policy }
+type i386Target struct {
+	target386.Policy
+	managedCalls bool
+}
 type i386ByteAdapter struct{ *target386.ByteAssembler }
 type i386TextAdapter struct{ *target386.TextAssembler }
 
@@ -19,7 +22,7 @@ func (e *i386TextAdapter) artifact() emissionArtifact {
 	return emissionArtifact{assembly: e.Text()}
 }
 func newI386MachineTarget(options compileOptions) machineTarget {
-	return &i386Target{Policy: target386.NewPolicy(options.ABI, options.Stack)}
+	return &i386Target{Policy: target386.NewPolicy(options.ABI, options.Stack), managedCalls: options.ManagedCalls}
 }
 
 // i386SizeFuncs avoids a sizing closure per emitter.
@@ -37,19 +40,18 @@ func i386SizeFunc(stack abi.StackPractice) func(physicalInsn) int {
 
 func initI386MachineEmitter(e *physicalEmitter, options compileOptions) {
 	*e = physicalEmitter{
-		size:       i386SizeFunc(options.Stack),
-		flagEffect: target386.FlagEffect,
-		flagFacts:  target386.FlagFacts,
+		size:          i386SizeFunc(options.Stack),
+		flagFacts:     target386.FlagFacts,
+		modifiedFlags: target386.ModifiedFlags,
 		callBytes: func(calls bool) int {
 			if calls {
 				return 4
 			}
 			return 0
 		},
-		stack:           options.Stack,
-		budget:          options.StackBytesAvailable,
-		resultReg:       0,
-		binarySetsFlags: true,
+		stack:     options.Stack,
+		budget:    options.StackBytesAvailable,
+		resultReg: 0,
 	}
 	e.frameBytes = func(slots int, calls bool) int {
 		return target386.FrameBytesForCallArea(slots, calls, e.callAreaBytes)

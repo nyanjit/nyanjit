@@ -62,26 +62,26 @@ func floatCompareWords(c op.FloatCondition, w uint8, d, a, b backend.Register) [
 		fcmp |= 1 << 22
 	}
 	// WZR discards the boolean, and every CSET/CSINC form preserves NZCV.
-	if d == 31 {
+	if d == overlaidGPRegister {
 		return []uint32{fcmp}
 	}
 	// CSINC Wd, Wn, Wm, cond; CSET Wd, cond is CSINC Wd, WZR, WZR, !cond.
 	csinc := func(n, m backend.Register, cond uint32) uint32 {
 		return 0x1a800400 | uint32(m)<<16 | cond<<12 | uint32(n)<<5 | uint32(d)
 	}
-	cset := func(cond uint32) uint32 { return csinc(31, 31, cond^1) }
+	cset := func(cond uint32) uint32 { return csinc(overlaidGPRegister, overlaidGPRegister, cond^1) }
 	switch c {
 	case op.FloatOrderedNotEqual:
-		return []uint32{fcmp, cset(condMI), csinc(d, 31, condLE)}
+		return []uint32{fcmp, cset(condMI), csinc(d, overlaidGPRegister, condLE)}
 	case op.FloatUnorderedEqual:
-		return []uint32{fcmp, cset(condEQ), csinc(d, 31, condVC)}
+		return []uint32{fcmp, cset(condEQ), csinc(d, overlaidGPRegister, condVC)}
 	}
 	return []uint32{fcmp, cset(floatConditionCodes[c])}
 }
 
 // floatCompareSize is the byte size of a valid OpFloatCompare.
 func floatCompareSize(c op.FloatCondition, d backend.Register) int {
-	if d == 31 {
+	if d == overlaidGPRegister {
 		return 4
 	}
 	if c == op.FloatOrderedNotEqual || c == op.FloatUnorderedEqual {
@@ -115,18 +115,18 @@ func (e *TextAssembler) FloatCompare(c op.FloatCondition, w uint8, d, a, b backe
 	if w == 64 {
 		fpr = "D"
 	}
-	e.line("fcmp %s%d, %s%d", fpr, backend.VectorNumber(a), fpr, backend.VectorNumber(b))
-	if d == 31 {
+	e.line("fcmp %s, %s", registerNameFor(fpr, uint32(backend.VectorNumber(a))), registerNameFor(fpr, uint32(backend.VectorNumber(b))))
+	if d == overlaidGPRegister {
 		return
 	}
 	switch c {
 	case op.FloatOrderedNotEqual:
-		e.line("cset W%d, mi", d)
-		e.line("csinc W%d, W%d, WZR, le", d, d)
+		e.line("cset %s, mi", registerName(xnOrZR, uint32(d), 32))
+		e.line("csinc %s, %s, WZR, le", registerName(xnOrZR, uint32(d), 32), registerName(xnOrZR, uint32(d), 32))
 	case op.FloatUnorderedEqual:
-		e.line("cset W%d, eq", d)
-		e.line("csinc W%d, W%d, WZR, vc", d, d)
+		e.line("cset %s, eq", registerName(xnOrZR, uint32(d), 32))
+		e.line("csinc %s, %s, WZR, vc", registerName(xnOrZR, uint32(d), 32), registerName(xnOrZR, uint32(d), 32))
 	default:
-		e.line("cset W%d, %s", d, conditionMnemonics[floatConditionCodes[c]])
+		e.line("cset %s, %s", registerName(xnOrZR, uint32(d), 32), conditionMnemonics[floatConditionCodes[c]])
 	}
 }

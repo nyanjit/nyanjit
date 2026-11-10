@@ -56,17 +56,26 @@ func floatComparePlan(c op.FloatCondition, w uint8, d, a, b backend.Register, te
 	}
 	compare := func() {
 		if w == 64 {
-			x.sse(0x66, 0x2e, left, right, "ucomisd xmm%d, xmm%d", left, right)
+			x.sse(0x66, 0x2e, left, right)
+			if x.text {
+				x.describe("ucomisd %s, %s", registerName(xmmField, uint32(left)), registerName(xmmField, uint32(right)))
+			}
 		} else {
-			x.sse(0, 0x2e, left, right, "ucomiss xmm%d, xmm%d", left, right)
+			x.sse(0, 0x2e, left, right)
+			if x.text {
+				x.describe("ucomiss %s, %s", registerName(xmmField, uint32(left)), registerName(xmmField, uint32(right)))
+			}
 		}
 	}
 	r := byte(d)
 	switch {
-	case d < 4:
+	case validRegister(gp8, uint32(d)):
 		x.alu(aluXor, d, d)
 		compare()
-		x.emit([]byte{0x0f, 0x90 | f.cc, modRM(3, 0, r)}, "set%s %s", conditionMnemonics[f.cc][1:], [...]string{"AL", "CL", "DL", "BL"}[d])
+		x.emit([]byte{0x0f, 0x90 | f.cc, modRM(3, 0, r)})
+		if x.text {
+			x.describe("set%s %s", conditionMnemonics[f.cc][1:], byteNames[d])
+		}
 	case f.cc == ccBelow:
 		compare()
 		x.alu(aluSbb, d, d)
@@ -75,14 +84,20 @@ func floatComparePlan(c op.FloatCondition, w uint8, d, a, b backend.Register, te
 	case f.cc == ccAboveEqual:
 		compare()
 		x.alu(aluSbb, d, d)
-		x.emit([]byte{0x40 | r}, "inc %s", name(d))
+		x.emit([]byte{0x40 | r})
+		if x.text {
+			x.describe("inc %s", name(d))
+		}
 		return x.resolve()
 	default:
 		skip := x.label()
 		x.alu(aluXor, d, d)
 		compare()
 		x.branch(f.cc^1, skip)
-		x.emit([]byte{0x40 | r}, "inc %s", name(d))
+		x.emit([]byte{0x40 | r})
+		if x.text {
+			x.describe("inc %s", name(d))
+		}
 		x.bind(skip)
 	}
 	if f.fix != 0 {

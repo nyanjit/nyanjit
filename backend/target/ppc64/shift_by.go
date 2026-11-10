@@ -64,6 +64,9 @@ func (p *expansion) shiftBy(operation op.Opcode, width uint8, dst, source, count
 	}
 	// POWER ignores count bits above bit 6 (word shifts: bit 5). Clamp the
 	// entire unsigned count so 128, 256, and high-bit counts cannot wrap.
+	if err := requireRA(uint32(count)); err != nil {
+		return err
+	}
 	p.emit(Instruction{Op: Addi, A: 11, Imm: int64(width)})
 	p.emit(Instruction{Op: Cmpli, Bits: 64, B: count, Imm: int64(width)})
 	p.emit(Instruction{Op: Isel, A: 11, B: count, C: 11, BI: 0})

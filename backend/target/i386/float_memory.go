@@ -38,7 +38,7 @@ func (e *TextAssembler) FloatMemory(i machine.Instruction) error {
 	if e.stack == abi.StackPlatform {
 		base = 4
 	}
-	dst, src := fmt.Sprintf("[%s + %d]", name(base), e.callArea+i.Slot*4), fmt.Sprintf("xmm%d", backend.VectorNumber(i.A))
+	dst, src := fmt.Sprintf("[%s + %d]", name(base), e.callArea+i.Slot*4), registerName(xmmField, uint32(backend.VectorNumber(i.A)))
 	if i.Op == machine.OpFloatReload {
 		dst, src = src, dst
 	}

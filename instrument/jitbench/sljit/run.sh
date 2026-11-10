@@ -7,7 +7,9 @@ D=$(cd "$(dirname "$0")" && pwd)
 CPU=${1:-0}
 [ $# -gt 0 ] && shift
 BIN=$D/../.build/sljit/bench
-[ -x "$BIN" ] || "$D/build.sh"
+if [ ! -x "$BIN" ] || [ "$D/bench.c" -nt "$BIN" ]; then
+	"$D/build.sh"
+fi
 first=1
 for k in tiny chain100 chain1000 loop pressure collatz fp; do
 	if [ $first = 1 ]; then

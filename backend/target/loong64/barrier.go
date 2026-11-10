@@ -36,6 +36,9 @@ func (e *ByteAssembler) Barrier(kind machine.Barrier) error {
 	if BarrierSize(kind) == 0 {
 		return machine.ErrUnsupportedOperation
 	}
-	e.emit(barriers[kind].word, "%s", barriers[kind].text)
+	e.emit(barriers[kind].word)
+	if !e.sizeOnly {
+		e.describe("%s", barriers[kind].text)
+	}
 	return nil
 }

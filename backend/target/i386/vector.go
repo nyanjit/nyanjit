@@ -1,8 +1,6 @@
 package i386
 
 import (
-	"fmt"
-
 	"github.com/moriyoshi/nyanjit/backend"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/machine"
@@ -71,7 +69,7 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, callArea int, 
 		p.code = vectorRR(p.code, prefix, opcode, reg, rm, imm...)
 	}
 	vr := func(r backend.Register) uint8 { return backend.VectorNumber(r) }
-	vn := func(n uint8) string { return fmt.Sprintf("xmm%d", n) }
+	vn := func(n uint8) string { return registerName(xmmField, uint32(n)) }
 	a, b, c := vr(ins.A), vr(ins.B), vr(ins.C)
 	copyVector := func(dst, src uint8) {
 		if dst != src {

@@ -16,7 +16,7 @@ Generated Go frames need runtime metadata and exact unwinder-compatible layouts,
 
 The initial arm64 registration used pointer-free frames and LR placement matching the unwinder. Matching argument registers alone was insufficient; synthetic linker-like metadata made registration possible under explicit Go-version constraints.
 
-F1 showed unmanaged NOSPLIT trampolines could exhaust a goroutine's approximately 800-byte reserve. Main-goroutine stacks hid it; fresh goroutines exposed corruption. The 640/240-byte Bind caps and 4,096-byte foreign cap bound supported entry paths. V1 then bypassed the cap by chaining generated entries through `EntryAddress` and `CallGo`, corrupting runtime P state. Callable compilation rejects generated entries, runtime/purego trampolines and functions in package execution. This is a fixed-target/denylist policy, not a generated stack-guard prologue. Constant targets through Select/Vars remain in TODO.md.
+F1 showed unmanaged NOSPLIT trampolines could exhaust a goroutine's approximately 800-byte reserve. Main-goroutine stacks hid it; fresh goroutines exposed corruption. The 640/240-byte Bind caps and 4,096-byte foreign cap bound supported entry paths. V1 then bypassed the cap by chaining generated entries through `EntryAddress` and `CallGo`, corrupting runtime P state. Callable compilation rejects generated entries, runtime/purego trampolines and functions in package execution. This is a fixed-target/denylist policy, not a generated stack-guard prologue. Both tiers now prove finite entry sets through native-width casts, Select alternatives, and scalar Var initializers/all assignments, including mutable captures and loops. Proof uses the validated source before promotion/threading; it is deliberately flow-insensitive, and Bind validates every candidate. Dynamic sources, generated entries and bridge entries remain rejected.
 
 Frame records must survive `copystack`, async unwinding, tracing and mutex/block profiling:
 
@@ -31,6 +31,10 @@ Pointer escape cannot rely on `//go:uintptrescapes` propagation through interfac
 `Code.Func` replaced generic `execution.Func[F]`; it requires a nonnil pointer to a function variable and leaves it unchanged on signature failure. Function values retain Code and permanently quarantine its mapping. Close uses an atomic closed-bit/in-flight-count state, with deferred unmapping, allowing callback close/reentry without the old RWMutex deadlock. Registration and `plugin.Open` must be serialized by the application. `nyanjit_no_goregister` removes private runtime linknames for non-managed consumers.
 
 JIT loops without calls are not preemptible. Hosts must emit their own execution limits; Go contexts/timeouts cannot interrupt generated loops. GC-setting changes and spin tests require the synchronization described in [verification practice](verification-benchmarking-and-review-practice.md).
+
+### Callback vector preservation
+
+PPC C-to-Go callback upgrades need an explicit nonvolatile-vector clobber probe: ordinary Go arithmetic may never touch V20. TestPPC64ForeignCallbackPreservesVector holds a 128-bit C pattern across a callback whose Go-ABI leaf clears V20. v0.11.3 fails; tagged prerelease v0.12.0-alpha.2 passes on Go 1.26/1.27 with and without cgo, plus C-thread E2E. All four modules now use that tag. This is emulation evidence, separate from the hardware-cache publication requirement.
 
 ## Files
 

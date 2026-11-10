@@ -44,7 +44,7 @@ func convertWritesFlags(i machine.Instruction) bool {
 // bit lies below the rounding position, so the halved conversion rounds as
 // the full value would in every rounding mode. Only A is written among the
 // FP registers.
-func intToFloatPlan(i machine.Instruction) []expansionStep {
+func intToFloatPlan(i machine.Instruction, text bool) []expansionStep {
 	var x expansion
 	a, b := backend.VectorNumber(i.A), uint8(i.B)
 	prefix, suffix := byte(0xf3), "ss"
@@ -52,9 +52,15 @@ func intToFloatPlan(i machine.Instruction) []expansionStep {
 		prefix, suffix = 0xf2, "sd"
 	}
 	// CVTSI2Sx merges into A; clearing A first breaks the dependency on it.
-	x.emit(sseRR(0, false, 0x57, a, a), "xorps xmm%d, xmm%d", a, a)
+	x.bytes(sseRR(0, false, 0x57, a, a))
+	if text {
+		x.describe("xorps %s, %s", registerName(xmm, uint32(a)), registerName(xmm, uint32(a)))
+	}
 	convert := func(src uint8, wide bool) {
-		x.emit(sseRR(prefix, wide, 0x2a, a, src), "cvtsi2%s xmm%d, %s", suffix, a, gpNames(wide)(src))
+		x.bytes(sseRR(prefix, wide, 0x2a, a, src))
+		if text {
+			x.describe("cvtsi2%s %s, %s", suffix, registerName(xmm, uint32(a)), gpNames(wide)(src))
+		}
 	}
 	unsigned := i.Arithmetic == op.OpFFromUnsigned
 	if !unsigned || i.Imm == 32 {
@@ -62,19 +68,40 @@ func intToFloatPlan(i machine.Instruction) []expansionStep {
 		return x.resolve()
 	}
 	big, done := x.label(), x.label()
-	x.emit(gpRR(true, b, b, false, 0x85), "test %s, %s", amd64Name(i.B), amd64Name(i.B))
+	x.bytes(gpRR(true, b, b, false, 0x85))
+	if text {
+		x.describe("test %s, %s", amd64Name(i.B), amd64Name(i.B))
+	}
 	x.branch(0x78, "js", big)
 	convert(b, true)
 	x.branch(0xeb, "jmp", done)
 	x.bind(big)
 	// R11 = (B | (B&1)<<1) >> 1 = B>>1 | B&1.
-	x.emit(gpRR(false, b, 11, false, 0x89), "mov R11D, %s", amd64RegisterNames32[b])
-	x.emit(append(gpRR(false, 4, 11, false, 0x83), 1), "and R11D, 1")
-	x.emit(gpRR(false, 11, 11, false, 0x01), "add R11D, R11D")
-	x.emit(gpRR(true, b, 11, false, 0x09), "or R11, %s", amd64Name(i.B))
-	x.emit(gpRR(true, 5, 11, false, 0xd1), "shr R11, 1")
+	x.bytes(gpRR(false, b, 11, false, 0x89))
+	if text {
+		x.describe("mov R11D, %s", amd64RegisterNames32[b])
+	}
+	x.bytes(append(gpRR(false, 4, 11, false, 0x83), 1))
+	if text {
+		x.describe("and R11D, 1")
+	}
+	x.bytes(gpRR(false, 11, 11, false, 0x01))
+	if text {
+		x.describe("add R11D, R11D")
+	}
+	x.bytes(gpRR(true, b, 11, false, 0x09))
+	if text {
+		x.describe("or R11, %s", amd64Name(i.B))
+	}
+	x.bytes(gpRR(true, 5, 11, false, 0xd1))
+	if text {
+		x.describe("shr R11, 1")
+	}
 	convert(11, true)
-	x.emit(sseRR(prefix, false, 0x58, a, a), "add%s xmm%d, xmm%d", suffix, a, a)
+	x.bytes(sseRR(prefix, false, 0x58, a, a))
+	if text {
+		x.describe("add%s %s, %s", suffix, registerName(xmm, uint32(a)), registerName(xmm, uint32(a)))
+	}
 	x.bind(done)
 	return x.resolve()
 }
@@ -83,7 +110,7 @@ func intToFloatPlan(i machine.Instruction) []expansionStep {
 // result is the integer indefinite MIN. Range checks read B with UCOMISx
 // (NaN) and by moving its bits into A, which is free once the conversion's
 // value is known to be unusable; no other register is written.
-func floatToIntPlan(i machine.Instruction) []expansionStep {
+func floatToIntPlan(i machine.Instruction, text bool) []expansionStep {
 	var x expansion
 	a, b := uint8(i.A), backend.VectorNumber(i.B)
 	in, w := uint8(i.Disp), i.Bits
@@ -100,21 +127,36 @@ func floatToIntPlan(i machine.Instruction) []expansionStep {
 	// exact over the whole unsigned 32-bit range.
 	wideConvert := w == 64 || unsigned
 	convert := func() {
-		x.emit(sseRR(prefix, wideConvert, 0x2c, a, b), "cvtt%s2si %s, xmm%d", suffix, gpNames(wideConvert)(a), b)
+		x.bytes(sseRR(prefix, wideConvert, 0x2c, a, b))
+		if text {
+			x.describe("cvtt%s2si %s, %s", suffix, gpNames(wideConvert)(a), registerName(xmm, uint32(b)))
+		}
 	}
 	nan := func(label int) {
-		x.emit(sseRR(compare, false, 0x2e, b, b), "%s xmm%d, xmm%d", compareName, b, b)
+		x.bytes(sseRR(compare, false, 0x2e, b, b))
+		if text {
+			x.describe("%s %s, %s", compareName, registerName(xmm, uint32(b)), registerName(xmm, uint32(b)))
+		}
 		x.branch(0x7a, "jp", label)
 	}
 	bits := func() {
 		if in == 64 {
-			x.emit(appendFPTransfer(nil, 64, false, b, a), "movq %s, xmm%d", a64, b)
+			x.bytes(appendFPTransfer(nil, 64, false, b, a))
+			if text {
+				x.describe("movq %s, %s", a64, registerName(xmm, uint32(b)))
+			}
 		} else {
-			x.emit(appendFPTransfer(nil, 32, false, b, a), "movd %s, xmm%d", a32, b)
+			x.bytes(appendFPTransfer(nil, 32, false, b, a))
+			if text {
+				x.describe("movd %s, %s", a32, registerName(xmm, uint32(b)))
+			}
 		}
 	}
 	shift := func(wide bool, digit, count byte, mnemonic string) {
-		x.emit(append(gpRR(wide, digit, a, false, 0xc1), count), "%s %s, %d", mnemonic, gpNames(wide)(a), count)
+		x.bytes(append(gpRR(wide, digit, a, false, 0xc1), count))
+		if text {
+			x.describe("%s %s, %d", mnemonic, gpNames(wide)(a), count)
+		}
 	}
 	// sign sets A to all ones for a negative B and to zero otherwise, in the
 	// low 32 bits only unless full.
@@ -130,27 +172,47 @@ func floatToIntPlan(i machine.Instruction) []expansionStep {
 			shift(false, 7, 31, "sar")
 		}
 	}
-	xorSelf := func() { x.emit(gpRR(false, a, a, false, 0x31), "xor %s, %s", a32, a32) }
+	xorSelf := func() {
+		x.bytes(gpRR(false, a, a, false, 0x31))
+		if text {
+			x.describe("xor %s, %s", a32, a32)
+		}
+	}
 	zero, done := x.label(), x.label()
 	convert()
 	switch {
 	case !unsigned && !saturate:
 	case !unsigned:
 		// Only MIN can be the indefinite value; A - 1 overflows only for it.
-		x.emit(append(gpRR(w == 64, 7, a, false, 0x83), 1), "cmp %s, 1", gpNames(w == 64)(a))
+		x.bytes(append(gpRR(w == 64, 7, a, false, 0x83), 1))
+		if text {
+			x.describe("cmp %s, 1", gpNames(w == 64)(a))
+		}
 		x.branch(0x71, "jno", done)
 		nan(zero)
 		if w == 64 {
 			sign(true)
-			x.emit(gpRR(true, 2, a, false, 0xf7), "not %s", a64)
-			x.emit(append(gpRR(true, 7, a, false, 0x0f, 0xba), 63), "btc %s, 63", a64)
+			x.bytes(gpRR(true, 2, a, false, 0xf7))
+			if text {
+				x.describe("not %s", a64)
+			}
+			x.bytes(append(gpRR(true, 7, a, false, 0x0f, 0xba), 63))
+			if text {
+				x.describe("btc %s, 63", a64)
+			}
 		} else {
 			sign(false)
-			x.emit(append(gpRR(false, 6, a, false, 0x81), 0xff, 0xff, 0xff, 0x7f), "xor %s, 0x7fffffff", a32)
+			x.bytes(append(gpRR(false, 6, a, false, 0x81), 0xff, 0xff, 0xff, 0x7f))
+			if text {
+				x.describe("xor %s, 0x7fffffff", a32)
+			}
 		}
 		x.branch(0xeb, "jmp", done)
 	case w == 32 && !saturate:
-		x.emit(gpRR(false, a, a, false, 0x89), "mov %s, %s", a32, a32)
+		x.bytes(gpRR(false, a, a, false, 0x89))
+		if text {
+			x.describe("mov %s, %s", a32, a32)
+		}
 	case w == 32:
 		// In range exactly when the 64-bit result's high half is zero; then
 		// convert again rather than spend a temporary on the value. Out of
@@ -163,7 +225,10 @@ func floatToIntPlan(i machine.Instruction) []expansionStep {
 		x.bind(out)
 		nan(zero)
 		sign(false)
-		x.emit(gpRR(false, 2, a, false, 0xf7), "not %s", a32)
+		x.bytes(gpRR(false, 2, a, false, 0xf7))
+		if text {
+			x.describe("not %s", a32)
+		}
 		x.branch(0xeb, "jmp", done)
 	default:
 		// A negative result is the indefinite value or a negative B. B in
@@ -173,7 +238,10 @@ func floatToIntPlan(i machine.Instruction) []expansionStep {
 		if in == 32 {
 			exponent, threshold, fraction, mantissa = 0xbe, 0x100, 23, 40
 		}
-		x.emit(gpRR(true, a, a, false, 0x85), "test %s, %s", a64, a64)
+		x.bytes(gpRR(true, a, a, false, 0x85))
+		if text {
+			x.describe("test %s, %s", a64, a64)
+		}
 		x.branch(0x79, "jns", done)
 		other := x.label()
 		if saturate {
@@ -181,19 +249,31 @@ func floatToIntPlan(i machine.Instruction) []expansionStep {
 			// exponent; other values above threshold are negative.
 			bits()
 			shift(in == 64, 5, fraction, "shr")
-			x.emit(append(gpRR(false, 7, a, false, 0x81), byte(exponent), byte(exponent>>8), 0, 0), "cmp %s, 0x%x", a32, exponent)
+			x.bytes(append(gpRR(false, 7, a, false, 0x81), byte(exponent), byte(exponent>>8), 0, 0))
+			if text {
+				x.describe("cmp %s, 0x%x", a32, exponent)
+			}
 			x.branch(0x75, "jne", other)
 		}
 		bits()
 		shift(true, 4, mantissa, "shl")
-		x.emit(append(gpRR(true, 5, a, false, 0x0f, 0xba), 63), "bts %s, 63", a64)
+		x.bytes(append(gpRR(true, 5, a, false, 0x0f, 0xba), 63))
+		if text {
+			x.describe("bts %s, 63", a64)
+		}
 		if saturate {
 			x.branch(0xeb, "jmp", done)
 			// Positive and beyond 2^64, infinity included, gives MAX.
 			x.bind(other)
 			nan(zero)
-			x.emit(append(gpRR(false, 7, a, false, 0x81), byte(threshold), byte(threshold>>8), 0, 0), "cmp %s, 0x%x", a32, threshold)
-			x.emit(gpRR(true, a, a, false, 0x19), "sbb %s, %s", a64, a64)
+			x.bytes(append(gpRR(false, 7, a, false, 0x81), byte(threshold), byte(threshold>>8), 0, 0))
+			if text {
+				x.describe("cmp %s, 0x%x", a32, threshold)
+			}
+			x.bytes(gpRR(true, a, a, false, 0x19))
+			if text {
+				x.describe("sbb %s, %s", a64, a64)
+			}
 			x.branch(0xeb, "jmp", done)
 		}
 	}
@@ -205,22 +285,22 @@ func floatToIntPlan(i machine.Instruction) []expansionStep {
 	return x.resolve()
 }
 
-func floatConvertPlan(i machine.Instruction) []expansionStep {
+func floatConvertPlan(i machine.Instruction, text bool) []expansionStep {
 	if i.Op == machine.OpIntToFloat {
-		return intToFloatPlan(i)
+		return intToFloatPlan(i, text)
 	}
-	return floatToIntPlan(i)
+	return floatToIntPlan(i, text)
 }
 
 func (e *ByteAssembler) FloatConvert(ins machine.Instruction) {
 	if !e.require(validFloatConvert(ins)) {
 		return
 	}
-	e.expansion(floatConvertPlan(ins))
+	e.expansion(floatConvertPlan(ins, false))
 }
 func (e *TextAssembler) FloatConvert(ins machine.Instruction) {
 	if !e.valid(func(enc *ByteAssembler) { enc.FloatConvert(ins) }) {
 		return
 	}
-	e.expansion(floatConvertPlan(ins))
+	e.expansion(floatConvertPlan(ins, true))
 }

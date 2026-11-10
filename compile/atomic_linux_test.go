@@ -483,3 +483,41 @@ func TestAtomicRepeatsStayDistinct(t *testing.T) {
 		}
 	}
 }
+
+// Pinned loop variables must survive the fixed temporaries used by narrow
+// atomic expansions, including both the address and the iteration count.
+func TestAtomicLoopVarHomes(t *testing.T) {
+	for _, tier := range atomicTiers {
+		for _, w := range []uint8{8, 16, 32, 64} {
+			for _, operation := range atomicOperations {
+				t.Run(fmt.Sprintf("tier%d/%v/%d", tier, operation, w), func(t *testing.T) {
+					code := atomicCompile(t, tier, func(b *n.Builder) {
+						address := b.Var(b.ParamNative())
+						count := b.Var(b.Const(4))
+						head, done := b.NewLabel(), b.NewLabel()
+						b.Bind(head)
+						b.Branch(b.CompareImmediate(b.Get(count), ir.BranchEqual, 0), done)
+						atomicEmit(b, operation, b.Get(address), b.ConstBits(w, 3), b.ConstBits(w, 9), w)
+						b.Set(count, b.Sub(b.Get(count), b.Const(1)))
+						b.Jump(head)
+						b.Bind(done)
+						b.Return(b.CastUnsigned(b.AtomicLoad(b.Get(address), w), 64))
+					})
+					defer code.Close()
+					buffer := atomicBuffer(1)
+					buffer[0] = 3
+					want := uint64(3)
+					for range 4 {
+						if next, writes := atomicReference(operation, w, want, 3, 9); writes {
+							want = next
+						}
+					}
+					lo, hi, err := code.CallPair(execution.Words(atomicNative(unsafe.Pointer(&buffer[0])))...)
+					if err != nil || execution.Wide(lo, hi) != want || buffer[0] != want {
+						t.Fatalf("got %#x, %v; memory %#x; want %#x", execution.Wide(lo, hi), err, buffer[0], want)
+					}
+				})
+			}
+		}
+	}
+}

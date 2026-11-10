@@ -69,7 +69,8 @@ func TestDivisionEncodingSizeAndListing(t *testing.T) {
 					t.Fatalf("%+v: implicit writes %v, want %v", ins, got, want)
 				}
 				flags := !remainder && s == op.DivisionAllOnes
-				if got := FlagFacts(ins).Modified != 0; got != flags || FlagEffect(ins) != flags || strings.HasPrefix(words[0], "cmp") != flags {
+				if got := FlagFacts(ins).Modified != 0; got != flags || ModifiedFlags(ins) != 0 !=
+					flags || strings.HasPrefix(words[0], "cmp") != flags {
 					t.Fatalf("%+v: flag model %v, want %v (%v)", ins, got, flags, words)
 				}
 			}
@@ -275,7 +276,7 @@ func TestFloatConvertEncodingSizeAndListing(t *testing.T) {
 				if want := fmt.Sprintf("%s %s3, %s5", name, fp, gp); len(got) != 1 || got[0] != want {
 					t.Fatalf("%+v: %q, want %q", ins, got, want)
 				}
-				if FlagFacts(ins).Modified != 0 || FlagEffect(ins) || ImplicitWrites(ins) != nil {
+				if FlagFacts(ins).Modified != 0 || ModifiedFlags(ins) != 0 || ImplicitWrites(ins) != nil {
 					t.Fatalf("%+v: conversion has side effects", ins)
 				}
 			}
@@ -288,7 +289,7 @@ func TestFloatConvertEncodingSizeAndListing(t *testing.T) {
 					if want := fmt.Sprintf("%s %s6, %s29", name, gp, fp); len(got) != 1 || got[0] != want {
 						t.Fatalf("%+v: %q, want %q", ins, got, want)
 					}
-					if FlagFacts(ins).Modified != 0 || FlagEffect(ins) || ImplicitWrites(ins) != nil {
+					if FlagFacts(ins).Modified != 0 || ModifiedFlags(ins) != 0 || ImplicitWrites(ins) != nil {
 						t.Fatalf("%+v: conversion has side effects", ins)
 					}
 				}

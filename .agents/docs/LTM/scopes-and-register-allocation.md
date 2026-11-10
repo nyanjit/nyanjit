@@ -28,7 +28,13 @@ Historical whole-function instruction counts:
 | pressure4 | 64 -> 35 | 54 -> 27 | 53 -> 28 | 70 -> 29 |
 | idctvar | 453 -> 361 | 376 -> 289 | 506 -> 398 | 616 -> 514 |
 
-386 sum fell 52 -> 42; the four 64-bit loops became frameless. Fixed storage includes every declared Var word, even register homes and disjoint sibling scopes. A 4,200-deep arm64 case needed 4,202 words against a 4,095-word limit, motivating required/reserved/available diagnostics.
+386 sum fell 52 -> 42; the four 64-bit loops became frameless. At that point fixed storage included every declared Var word, even register homes and disjoint sibling scopes; the optimized tier now shares sibling storage (see below), the baseline tier does not. A 4,200-deep arm64 case needed 4,202 words against a 4,095-word limit, motivating required/reserved/available diagnostics.
+
+The 2026-11-07 scope-relative layout trial kept lifetimes and register-home choices fixed and passed targeted native/QEMU execution, including 4,100 sibling one-word Vars. It was rolled back under its strict report gate: smaller LoongArch frames/spill offsets remove reserved R19/R20 writes, changing ClobberedRegisters in 38 comparisons in addition to storage sizes. The baseline stage was not attempted. Fixed storage across siblings remains the implementation; this trial's rejection concerns report acceptance, separately from the earlier liveness-based reuse proposal.
+
+The 2026-11-08 retry relaxed the clobber-report rule and passed its broad differential (211,766 rows, no new Lower rejection; 31,642 host Compile checks, no new rejection) and confirmed compile timings. An added valid reversed-Var-ID sibling case nevertheless grew code by 204 bytes on RISC-V and 224 on LoongArch while frames shrank. Parent-first layout moves some frequently accessed child homes upward when ancestor Vars have later IDs, crossing address-encoding thresholds. The no-code-growth gate rejected stage 1; it was restored byte-for-byte and stage 2 was not attempted. A future trial needs a conservative fallback or a different acceptance rule; no implementation or API change is retained.
+
+Since 2026-11-10 the optimized tier shares sibling Var storage with a two-class ancestor-first layout (`compile/variable_slots.go`): memory-backed Vars stack on their ancestors' memory-backed Vars, register-only Vars sit above their chain's register-only Vars and their subtree's memory-backed Vars. Inside one scope and class the order is first Get or Set, never Var ID, because ID-ordered layouts moved a hot child Var past the 12-bit displacements under renumbering. Chain-only programs keep the ID-order layout byte for byte; the sibling check runs once before the scope walk and the backing bookkeeping is skipped without siblings. Register overrides of moved Vars are rewritten so `HomePlan.Lookup` is unchanged. Over 1,119,532 audit rows it keeps 99.31% of the hotness-ordered candidate's frame reduction with no StackBytes growth and no new rejection against the ID-order layout; 4,100 sibling Vars compile and run on every target. Hotness scoring gave no aggregate code-size gain at about twice the planner cost and is gone. Known cost: a hot child behind many memory-backed ancestors can cross a short displacement (the 300-root fixture with reversed Var IDs grows RISC-V by 660 bytes and LoongArch by 496). Compile time is within 1% on every executing row; siblings4000 end-to-end with promotion off costs +1.4 to +2.5%. Evidence: `.agents-workspace/tmp/scope-slots-anc-20261109/report.txt`.
 
 The whole-function allocator uses linear scan with splitting and block parameters as phis, without SSA conversion. It replays results through `Mover`, rather than exposing a plan. Loop-entry pressure trimming survived evaluation; next-use weighting merely moved reloads to back edges and was removed.
 
@@ -36,7 +42,7 @@ The unified protocol names residency as `regalloc.Residency`, uses destination-f
 
 The experimental compile port behind `NYANJIT_INTERNAL_ONLINE_ALLOCATION=1` progressed through straight-line, calls/homes/386 and whole control programs. Its +5..+14% cost exceeded the +5% gate, and the user stopped it. Online description/walking cost about 40 ns per position against a needed 20. This is a recorded stopping decision, not authorization to resume the port.
 
-The balance study measured allocation at about 4.5% of compile CPU and no loop spills on 64-bit targets. Policy changes offered callee-saved registers last and moved live-across-call values into free preserved registers (2,000 -> 2 call spills). Adding EBX/ESI/EDI initially failed ABI checks; later entry saves and clean eviction made it viable. Creation-order scheduling improved chain (170 -> 2 spills) but damaged pressure (0 -> about 4,000); the remaining investigation is in TODO.md.
+The balance study measured allocation at about 4.5% of compile CPU and no loop spills on 64-bit targets. Policy changes offered callee-saved registers last and moved live-across-call values into free preserved registers (2,000 -> 2 call spills). Adding EBX/ESI/EDI initially failed ABI checks; later entry saves and clean eviction made it viable. Creation-order scheduling improved chain (170 -> 2 spills) but damaged pressure (0 -> about 4,000); the later investigation retained the dependency-first schedule. On 2026-11-06, a tree-pressure operand priority added 180 physical spill instructions and grew 37 bodies across 31,176 target/stack outcomes; closed-tree gating changed none. Both were scratch prototypes. The investigation TODO is closed without a scheduler replacement: selected register groups, shared live frontiers, fixed/tied constraints, folding and effect/scope boundaries remain necessary design inputs.
 
 ## Files
 
@@ -65,3 +71,7 @@ Consolidated from these headings in `.agents/docs/JOURNAL.md`:
 - 2026-10-26 — Allocations down 42–99%, and a frozen corpus that had stopped meaning anything
 - 2026-10-27 — A register allocator protocol, and porting compile onto it
 - 2026-11-01 — Scaled multiplication and a shared stack VM
+
+- 2026-11-07 — Scope-relative Var slots: stage 1 rejected by report gate
+
+- 2026-11-08 — Scope-relative retry: out-of-preorder code growth counterexample

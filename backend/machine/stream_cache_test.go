@@ -12,12 +12,11 @@ func TestStreamSizeCacheAndLayoutFacts(t *testing.T) {
 			}
 			return 4
 		},
-		FlagEffect: func(Instruction) bool { t.Fatal("exact facts should be queried only once"); return false },
+		ModifiedFlags: func(Instruction) FlagMask { return FlagZero },
 		FlagFacts: func(i Instruction) FlagState {
 			facts++
 			return FlagState{Modified: FlagZero, Zero: FlagFact{Valid: true, Width: 64}}
 		},
-		ExactFlagFacts: true,
 	})
 	s.Reserve(2)
 	s.Append(Instruction{Op: OpBinary})
@@ -26,7 +25,7 @@ func TestStreamSizeCacheAndLayoutFacts(t *testing.T) {
 		t.Fatalf("sizes%d facts%d", sizes, facts)
 	}
 	s.ReplaceKeepingFacts([]Instruction{{Op: OpBinary, Long: true}})
-	if s.PC() != 8 || s.SizeAt(0) != 8 || !s.Flags().Zero.MatchesValue(9) || facts != 2 {
+	if s.PC() != 8 || s.SizeAt(0) != 8 || !s.Flags().Zero.MatchesValue(9) || facts != 1 {
 		t.Fatal("layout lost size or value facts")
 	}
 	s.Replace([]Instruction{{Op: OpBinary}})
@@ -38,7 +37,16 @@ func TestStreamSizeCacheAndLayoutFacts(t *testing.T) {
 func TestLayoutRewriteRecomputesFlagSummary(t *testing.T) {
 	for _, mode := range []string{"exact", "union", "legacy"} {
 		t.Run(mode, func(t *testing.T) {
-			options := StreamOptions{Size: func(Instruction) int { return 4 }, FlagEffect: func(i Instruction) bool { return i.Op == OpBinary || mode == "union" && i.Op == OpJumpIf }}
+			options := StreamOptions{Size: func(Instruction) int { return 4 }, ModifiedFlags: func(i Instruction) FlagMask {
+				if mode == "union" && i.Op == OpJumpIf {
+					return FlagOther
+				}
+				if i.Op == OpBinary {
+					return FlagSign | FlagZero | FlagCarry
+				}
+				return 0
+
+			}}
 			if mode != "legacy" {
 				options.FlagFacts = func(i Instruction) FlagState {
 					if i.Op == OpBinary {
@@ -47,7 +55,6 @@ func TestLayoutRewriteRecomputesFlagSummary(t *testing.T) {
 					return FlagState{}
 				}
 			}
-			options.ExactFlagFacts = mode == "exact"
 			s := NewStream(options)
 			s.Append(Instruction{Op: OpBinary})
 			s.Append(Instruction{Op: OpJumpIf})
@@ -79,13 +86,18 @@ func TestReplaceAtMeasuresOneInstruction(t *testing.T) {
 			}
 			return 4
 		},
+		ModifiedFlags: func(i Instruction) FlagMask {
+			if i.Op == OpBinary && !i.PreserveFlags {
+				return FlagZero
+			}
+			return 0
+		},
 		FlagFacts: func(i Instruction) FlagState {
 			if i.Op == OpBinary && !i.PreserveFlags {
 				return FlagState{Modified: FlagZero, Zero: FlagFact{Valid: true, Width: 64}}
 			}
 			return FlagState{}
 		},
-		ExactFlagFacts: true,
 	})
 	s.Append(Instruction{Op: OpBinary})
 	s.BindFlagValue(9, 2, 3, 0, false)
@@ -128,7 +140,16 @@ func TestReplaceAtMeasuresOneInstruction(t *testing.T) {
 func TestReplaceAtMatchesLayoutRewrite(t *testing.T) {
 	for _, mode := range []string{"exact", "union", "legacy"} {
 		t.Run(mode, func(t *testing.T) {
-			options := StreamOptions{Size: func(i Instruction) int { return 4 + int(i.Imm) }, FlagEffect: func(i Instruction) bool { return i.Op == OpBinary || mode == "union" && i.Op == OpJumpIf }}
+			options := StreamOptions{Size: func(i Instruction) int { return 4 + int(i.Imm) }, ModifiedFlags: func(i Instruction) FlagMask {
+				if mode == "union" && i.Op == OpJumpIf {
+					return FlagOther
+				}
+				if i.Op == OpBinary {
+					return FlagSign | FlagZero | FlagCarry
+				}
+				return 0
+
+			}}
 			if mode != "legacy" {
 				options.FlagFacts = func(i Instruction) FlagState {
 					if i.Op == OpBinary {
@@ -137,7 +158,6 @@ func TestReplaceAtMatchesLayoutRewrite(t *testing.T) {
 					return FlagState{}
 				}
 			}
-			options.ExactFlagFacts = mode == "exact"
 			code := []Instruction{{Op: OpBinary}, {Op: OpJumpIf}, {Op: OpBinary}}
 			rewritten := []Instruction{{Op: OpJumpIf, Imm: 2}, {Op: OpJumpIf}, {Op: OpMove, Imm: 4}}
 			in, whole := NewStream(options), NewStream(options)
@@ -165,7 +185,16 @@ func TestReplaceAtMatchesLayoutRewrite(t *testing.T) {
 func TestModifiedFlagsAtFollowsEveryRewrite(t *testing.T) {
 	for _, mode := range []string{"exact", "union", "legacy"} {
 		t.Run(mode, func(t *testing.T) {
-			options := StreamOptions{Size: func(Instruction) int { return 4 }, FlagEffect: func(i Instruction) bool { return i.Op == OpBinary || mode == "union" && i.Op == OpJumpIf }}
+			options := StreamOptions{Size: func(Instruction) int { return 4 }, ModifiedFlags: func(i Instruction) FlagMask {
+				if mode == "union" && i.Op == OpJumpIf {
+					return FlagOther
+				}
+				if i.Op == OpBinary {
+					return FlagSign | FlagZero | FlagCarry
+				}
+				return 0
+
+			}}
 			if mode != "legacy" {
 				options.FlagFacts = func(i Instruction) FlagState {
 					switch {
@@ -179,7 +208,6 @@ func TestModifiedFlagsAtFollowsEveryRewrite(t *testing.T) {
 					return FlagState{}
 				}
 			}
-			options.ExactFlagFacts = mode == "exact"
 			var w Workspace
 			for _, s := range []*Stream{NewStream(options), w.Stream(options)} {
 				check := func(step string) {

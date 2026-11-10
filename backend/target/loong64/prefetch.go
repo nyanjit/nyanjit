@@ -16,6 +16,9 @@ func (e *ByteAssembler) Prefetch(i machine.Instruction) error {
 	if !e.require(validInstructionRegisters(i) && i.Imm <= uint64(op.PrefetchWrite)) {
 		return e.err
 	}
-	e.emit(0x2ac00000|uint32(i.A)<<5|prefetchHints[i.Imm], "preld %d, r%d, 0", prefetchHints[i.Imm], i.A)
+	e.emit(0x2ac00000 | uint32(i.A)<<5 | prefetchHints[i.Imm])
+	if !e.sizeOnly {
+		e.describe("preld %d, %s, 0", prefetchHints[i.Imm], registerSpelling(i.A))
+	}
 	return nil
 }

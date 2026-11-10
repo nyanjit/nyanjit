@@ -10,8 +10,8 @@ func TestLayoutInstructionAt(t *testing.T) {
 	// OpConst stands in for a zero-size pseudo-instruction such as a label.
 	sizes := map[machine.Opcode]int{machine.OpMove: 4, machine.OpConst: 0, machine.OpReturn: 2}
 	stream := machine.NewStream(machine.StreamOptions{
-		Size:       func(i machine.Instruction) int { return sizes[i.Op] },
-		FlagEffect: func(machine.Instruction) bool { return false },
+		Size:          func(i machine.Instruction) int { return sizes[i.Op] },
+		ModifiedFlags: func(machine.Instruction) machine.FlagMask { return 0 },
 	})
 	for _, op := range []machine.Opcode{machine.OpMove, machine.OpConst, machine.OpConst, machine.OpMove, machine.OpReturn, machine.OpConst} {
 		stream.Append(machine.Instruction{Op: op})
@@ -54,8 +54,8 @@ func TestLayoutInstructionAt(t *testing.T) {
 	// A size the target rejects breaks PC order, so no PC maps back.
 	sizes[machine.OpConst] = -1
 	broken := machine.NewStream(machine.StreamOptions{
-		Size:       func(i machine.Instruction) int { return sizes[i.Op] },
-		FlagEffect: func(machine.Instruction) bool { return false },
+		Size:          func(i machine.Instruction) int { return sizes[i.Op] },
+		ModifiedFlags: func(machine.Instruction) machine.FlagMask { return 0 },
 	})
 	broken.Append(machine.Instruction{Op: machine.OpMove})
 	broken.Append(machine.Instruction{Op: machine.OpConst})

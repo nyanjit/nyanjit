@@ -23,9 +23,11 @@ func (e *TextAssembler) Text() string { return strings.Join(e.lines, "\n") + "\n
 func (e *TextAssembler) record(format string, args ...any) {
 	e.lines = append(e.lines, fmt.Sprintf(format, args...))
 }
-func name(reg backend.Register) string {
-	return [...]string{"EAX", "ECX", "EDX", "EBX", "ESP", "EBP", "ESI", "EDI"}[reg]
-}
+
+var i386RegisterNames = registerNamesFor(gp32)
+var i386RegisterNames16 = registerNamesFor(gp16)
+
+func name(reg backend.Register) string { return i386RegisterNames[reg] }
 func arithName(operation op.Opcode) string {
 	return map[op.Opcode]string{op.OpAdd: "add", op.OpSub: "sub", op.OpMul: "imul", op.OpAnd: "and", op.OpOr: "or", op.OpXor: "xor"}[operation]
 }
@@ -229,11 +231,11 @@ func (e *TextAssembler) Load8(dst, addr backend.Register) {
 	e.ByteAssembler.Load8(dst, addr)
 }
 func (e *TextAssembler) Store8(addr, value backend.Register) {
-	if !e.require(validGeneralRegisters(addr) && validGeneralRegisters(value) && value < 4) {
+	if !e.require(validGeneralRegisters(addr) && e.requireByte(uint32(value))) {
 		return
 	}
 
-	e.record("mov byte ptr [%s], %s", name(addr), [...]string{"AL", "CL", "DL", "BL"}[value])
+	e.record("mov byte ptr [%s], %s", name(addr), registerName(gp8, uint32(value)))
 	e.ByteAssembler.Store8(addr, value)
 }
 func (e *TextAssembler) LoadAddress(dst, base, index backend.Register, scale, disp uint64) {

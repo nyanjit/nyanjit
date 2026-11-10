@@ -16,6 +16,7 @@ Implementation decisions and historical acceptance evidence formerly spread acro
 - [Backend parity validation](#backend-parity-validation)
 - [Target validation records](#target-validation-records)
 - [Compile-time baseline](#compile-time-baseline)
+- [Register views and overlays (plan)](#register-views-and-overlays-plan)
 - [Document provenance](#document-provenance)
 
 ## Compilation tiers
@@ -48,7 +49,13 @@ Scope transitions reserve the destination region before relocating snapshots or 
 
 Historical compact HomePlan representations used sparse per-region `RegisterOverrides` and `HomePlan.Lookup(region, variable)` rather than copying dense Regions. Agreement tests caught an uncached-compact fallback reading only Regions. Public names and representations may evolve; consult current `backend/machine` and `backend/regalloc` before changing a representation. Scope/next-use/FP-home analyses are computed incrementally or once, with lazy capture eligibility and ownership lists avoiding whole-function rescans.
 
-Every declared Var word has fixed spill storage, including register homes and disjoint sibling scopes; slots are not reused between scopes. The documented allocator budget is 4,096 logical words (4,095 for ARM64 control flow), shared with parameters and temporary spills. A 64-bit Var needs two words on 386. Thus 4,100 sibling one-word Vars can exceed storage even if only one is live, and raising Stack.BytesAvailable does not raise this limit. Managed-frame and edge/ABI requirements impose separate limits. Reuse was rejected during the earlier allocation work because it changes lifetimes, scheduling and listing offsets; the follow-up lives in TODO.md.
+In the optimized tier, sibling scopes share Var storage through a two-class ancestor-first layout (`compile/variable_slots.go`). Memory-backed Vars of a scope follow the memory-backed Vars of their ancestors; register-only Vars of a scope follow their ancestors' register-only Vars and every memory-backed Var of the scope's subtree, so the slots that lowering actually accesses come first and siblings start at the same offsets. A home is memory-backed when no register holds it in its own region, when a nested scope changes or drops its register under pressure, or when a call clobbers its register (a managed C call counts the Go ABI bridge's clobbers). Within one scope and class, Vars follow their first Get or Set, so renumbering Vars does not move them; Vars without one follow, ordered by declaration and initial values. The layout is O(V + S), plus a sort of scopes not numbered in first-use order. It is allocation-free when warm, including programs with calls of up to 16 arguments. Builder programs never reach the sort, because a Var's declaration is its first use. Register overrides carry their Var's slot, so the planner rewrites the overrides of Vars whose slot moved; `HomePlan.Lookup` is unchanged.
+
+Programs whose Var-owning regions form one ancestor chain keep the ID-order layout and the old output byte for byte, and the planner skips the backing bookkeeping for them. The baseline tier still reserves fixed storage for every declared Var word. The allocator budget is 4,096 logical words (4,095 for ARM64 control flow), shared with parameters and temporary spills, and a 64-bit Var needs two words on 386. The budget now counts simultaneous regions in the optimized tier, so 4,100 sibling one-word Vars compile and run on every target; a chain of that size is still rejected. Raising Stack.BytesAvailable does not raise this limit. Managed-frame and edge/ABI requirements impose separate limits. Hotness-ordered first fit was tried in earlier rounds and dropped: it bought no aggregate code size at about twice the planner cost. The ancestor-first order can push a hot child Var past a short displacement when many ancestor Vars are memory-backed; the 300-root fixture with reversed Var IDs grows RISC-V code by 660 bytes and LoongArch by 496 against the ID-order layout, while per-target totals fall.
+
+The 2026-11-07 scope-relative experiment passed targeted execution but was not retained: 38 LoongArch configurations lost R19/R20 address-expansion clobbers when frames/spill offsets shrank. That exceeds the handoff's gate allowing report changes only to spill/frame sizes. The fixed-storage rule stayed current until the 2026-11-10 layout described above; the baseline experiment was not started. See the [experiment record](JOURNAL.md#2026-11-07--scope-relative-var-slots-stage-1-rejected-by-report-gate).
+
+The 2026-11-08 retry allowed those clobber removals and passed its broad differential, native checks and confirmed compile-time gate. It was also rolled back: a valid program with sibling scopes and reversed Var IDs increased RISC-V code from 18,024 to 18,228 bytes and LoongArch code from 16,080 to 16,304, while frames shrank from 5,136 to 4,944/4,928 bytes. Scope-relative bases can move frequently accessed child homes to higher offsets when ancestor Vars have later IDs; a smaller maximum does not guarantee smaller code. The no-code-growth acceptance rule blocked that prototype, and stage 2 was not started. The acceptance rule later became aggregate per-target totals with every growing program listed. Evidence: `.agents-workspace/tmp/scope-slots-20261108/report.txt`.
 
 Critical regressions include reserved homes overwritten by 386 multiply/select scratch, ARM AND facts taken at the wrong encoding width, missing amd64 Go-call R15 clobbers during GC, and loss of the workspace base under StackNoUse. Parameters seven/eight on amd64 must use fallible ABI lookup, not index a six-register array; the RISC-V Go argument bank has sixteen registers, not the earlier nine.
 
@@ -127,9 +134,32 @@ POWER tracks CR0 and XER independently. Logical operations preserve carry; immed
 
 PPC PreferCompactLoops uses CTR only for natural countdown loops whose counter uses, dedicated-counter effects and individual CFG flag liveness permit it. External entries initialize CTR, backedges bypass initialization and fallthrough restores the GPR counter to zero. Calls, overlapping CTR loops, side entries, early exits and observable counters retain the original form. Out-of-range bdnz relaxes through flag-preserving bdz/b. ARM can use SUB/CBNZ when outgoing flags are dead, and RISC targets use direct register branches; amd64 LOOP selection has its own register/flag constraints.
 
-Preserved-register planning must account for FP-to-GPR and late edge writes; repeat lowering with required saves when an unsaved write appears. Branch/literal passes return scratch on success and error, avoiding aliasing that lets a later clear erase live instructions. New source fields must participate in packed storage, side tables, decode and tests; packed and located sizes are Go-host properties (64/136 bytes on a 64-bit host, 52/88 on a 32-bit host).
+Preserved-register planning must account for FP-to-GPR and late edge writes; repeat lowering with required saves when an unsaved write appears. Check resolved writes before allocating owned output even when literals still need finishing, then recheck writes exposed by the finished pool. Branch/literal passes return scratch on success and error, avoiding aliasing that lets a later clear erase live instructions. New source fields must participate in packed storage, side tables, decode and tests; packed and located sizes are Go-host properties (56/136 bytes on a 64-bit host, 52/88 on a 32-bit host). Packed PCs and slots use signed 32-bit fields; outliers keep full-width values in the instruction's side-table entry.
 
 Narrow-memory lowering may retry once with bytes when a native plan exceeds register/frame limits. Widen a 32-bit address before adding byte offsets on a 64-bit target. Discarded loads still perform the access. Go Data alignment promises and public unaligned-access semantics are independent of this retry policy.
+
+Vector legalization reserves owned instruction storage from a bounded count of native pieces, scalar fallbacks, lazy extractions, lane packing, Vars and stack zeroing. The still-unused boundary table marks extractions counted once, then lowering overwrites it with actual instruction boundaries. Conservative unused capacity above max(64 instructions, one quarter of the result) is compacted. There is no separate global instruction-buffer pool outside the scratch accounting.
+
+The optimized emitter can omit a narrowing only when the preceding physical instruction already guarantees the required zero extension. Complete variable-count expansions and boolean compares normalize their own results; raw RISC-V/LoongArch immediate word rotations may sign-extend and do not qualify. Native 32-bit x86/ARM writes and masked POWER rotates have target-specific proofs. A skipped word mask must alias word-width sign/carry/overflow facts; the 386 mask facts describe its 32-bit register image instead. A 386 paired flag-only branch trial may use StackNoUse workspace, with reserved slots and workspace size handled by the ordinary fragment path.
+
+Callable Go-target provenance is proved on the validated, symbol-bound source before Var promotion or cross-block threading can replace snapshots with label parameters. Both tiers share a worklist proof over constants, native-width casts, Select alternatives and scalar Var initializers/all assignments. The proof is flow-insensitive and visits each nonconstant value/Var once across call sites. Assignment cycles are permitted only through earlier initialized Vars; every collected entry still passes execution's Bind-time validation. Allocation's existing home-pinning policy is unchanged.
+
+Shared predicate lowering expands each use node by node in both tiers. Validation's 16,384 expanded-node budget bounds accepted input, including shared subtrees. Optional decision-graph rewriting belongs to `opt.SharedPredicates`, described below. Baseline predicate liveness uses its own traversal stack, separate from lazy dominance construction; paired 386 leaves clear compare facts before a following leaf can reuse them.
+
+Every stream uses a target ModifiedFlags callback as its sole writer authority.
+The four-bit mask tracks Sign, Zero, Carry and writer-only Other. FlagFacts
+supplies provenance only for nonzero masks; its Modified field is ignored.
+Nil masks mean no flag writes. All six targets supply the query, with POWER
+reporting auxiliary CR writes through FlagOther. Workspace releases clear both
+callbacks. Layout rewrites use only masks. Legacy inference switches are gone
+because every real target that enabled them also supplied full facts. Measured
+fragment packing reserves four mask bits and covers auxiliary POWER writers
+without a separate exactness fallback. Requests and liveness readers never
+produce FlagOther; POWER rejects it in request-consuming forms.
+
+PPC foreign callback dependency checks must keep a C nonvolatile vector live while Go actually clobbers it. TestPPC64ForeignCallbackPreservesVector generates both a C-ABI preservation probe and a Go-ABI clobber leaf without a C compiler. The purego v0.11.3 candidate fails; the tagged prerelease v0.12.0-alpha.2 replaces the former development pin after Go 1.26/1.27, cgo/no-cgo and C-thread validation. QEMU checks do not establish real-hardware cache publication.
+
+The 2026-11-06 scheduling investigation retains the current effect/scope-ordered dependency walk. A source tree-pressure priority changed 123 of 19,047 successful target/stack lowerings, adding 180 physical spills and growing 37 bodies; a closed-tree restriction changed none. Both were scratch-only prototypes. A replacement needs a model of shared live frontiers, selected register groups, fixed/tied constraints, folding and effect boundaries, with compile-cost/code-quality gates.
 
 Managed frames reserve runtime-required top words and argument homes; ARM gap-free managed entry and RISC-V/LoongArch save-RA-before-SP ordering are unwinder requirements. C-thread signal-window and real POWER/LoongArch cache-publication questions remain in TODO.md. Execute stack-growth/trace/profiling regressions on fresh goroutines; ordinary call loops can hide runtime corruption.
 
@@ -2635,6 +2665,97 @@ taskset -c 5 env GOMAXPROCS=1 go test ./compile -run '^$' -bench '^BenchmarkPrep
 </details>
 
 
+## Register views and overlays (plan)
+
+Implemented 2026-11-07 from the user-approved plan. Each target has an
+unexported operand-field enum and a static table that associates a field
+and number (and width on arm64) with validity, storage identity and spelling.
+The table is shared by validation and listing paths; the text assemblers
+retain their existing byte validation. No exported identifier or signature
+was added or changed. Correctness, allocation and timing acceptance is
+complete; longer balanced rechecks resolve the short-run timing outliers.
+
+### Storage, views and overlays
+
+A storage identity is a (file, index) pair; x86 high-byte entries also carry
+a bit offset. A view describes the part of storage an operand addresses.
+Aliased register files have distinct views of the same storage:
+
+- arm64 S/D/Q views address the low part of V n; W/X views share GP storage.
+- POWER FPR n aliases VSR n, while VR n aliases VSR n+32.
+- LoongArch f n is the low part of vr n and xr n.
+- x86 byte/word/dword/qword views address parts of one GP register; scalar
+  and vector XMM uses share storage.
+
+Overlaid registers change meaning with an operand field or prefix. arm64
+31 is SP/WSP in stack-pointer fields and XZR/WZR in zero/discard fields.
+POWER r0 in an RA-zero field reads literal zero. x86 byte codes 4-7 select
+AH/CH/DH/BH without REX and SPL/BPL/SIL/DIL with REX. RISC-V x0 and
+LoongArch r0 have a fixed zero meaning and are not overlays.
+
+### Target integration
+
+1. arm64 uses `xn`, `xnOrSP`, `xnOrZR`, `sd` and `vq`, with width selecting
+   W/X, S/D or V/Q spellings. Every variable-register listing site uses a
+   view lookup. Memory bases, immediate arithmetic and comparisons select
+   SP fields; shifted-register arithmetic, data operands and discard
+   destinations select ZR fields. FCMP's A=31 discard remains a comparison
+   without a result instruction. Strict GP fields reject 31 with an
+   `overlaid register` error naming `xn`.
+2. POWER validates requested machine operands before expansion. Memory
+   bases, `isel` sources, shift counts passing through `isel`, slot-address
+   destinations and jump-table operands cannot silently read r0 as zero.
+   Expansion's intentional literal-zero operands remain valid: `li`/`lis`,
+   a zero addend of indexed addressing and division's zero selection need
+   those concrete ISA forms. Flag-preserving arithmetic with an r0 input
+   still selects `addic`, whose source reads register storage. FPR/VSR/VR
+   listing names come from their distinct storage views.
+3. amd64 uses `gp8rex` for requested low-byte operands, forcing REX for
+   either ModRM field when necessary. i386's `gp8` validation replaces the
+   Store8 and preserved-MOVZX hand checks; codes 4-7 report an overlaid
+   register error. Its reserved `x87st` view validates an index against a
+   supplied stack depth; OpX87Result uses ST(0) at depth one. There is no
+   new MMX or x87 allocator class.
+4. LoongArch f/vr/xr and RISC-V x/f listing sites use their tables. Policy
+   names continue to identify canonical storage. The one approved policy
+   name change is arm64 RegisterName(31) = "SP/XZR"; number 31 is never a
+   register-set member.
+
+### Sizing and validation
+
+Spellings are constant text with static offset/length spans. The view tables
+are pointer-free, avoiding initialization allocations and additional GC roots;
+query paths use array lookups. ARM shift/count plans and lane permutations,
+and amd64 compare/conversion/reversal plans,
+separate word/byte emission from guarded text formatting. This also prevents
+string-to-interface boxing from adding allocations to size queries. ARM and
+i386 FP transfer closures call text-only helpers to keep view lookups from
+disabling byte-path inlining. Like amd64, i386 caches small spelling
+projections from its table so legacy GP-name helpers retain their inlining
+budget. LoongArch also retains listing operands during byte emission: compact numeric view
+references preserve the original allocation counts. Its existing
+plannedText.String resolves names into a temporary argument array when a
+listing is requested. Keeping those expressions small preserves Go's
+inlining and avoids indirectly boxing opcode names in the byte path.
+
+The documented-form overlay matrix mutates every register field, including
+unused fields. An independent ARM ISA decoder checks SP/WSP fields against
+encoded words; an x86 decoder checks both byte ModRM fields with REX.
+Per-target tests verify alias storage and the i386 x87 depth boundary.
+Documented-form allocation comparisons and compiler byte/listing/report
+differentials use an immutable snapshot taken before this implementation.
+See the 2026-11-07 register-view implementation entry in JOURNAL.md for the
+completed gates and measurements.
+
+### Approval
+
+The user approved this plan and its behavior changes on 2026-11-07:
+arm64 Policy.RegisterName(31) returns "SP/XZR" (chosen over "", "?" and
+"X31"), arm64 listings name register 31 by its field, and POWER rejects
+requested r0 storage in RA-zero fields. Per-site spelling and ad hoc overlay
+checks were replaced with the private tables; no shared exported helper or
+new register class was introduced.
+
 ## Document provenance
 
 | Former document | Consolidated location |
@@ -2649,3 +2770,67 @@ taskset -c 5 env GOMAXPROCS=1 go test ./compile -run '^$' -bench '^BenchmarkPrep
 | docs/perf-baseline.json | [Compile-time baseline](#compile-time-baseline), with all samples |
 
 Read [LTM/INDEX.md](LTM/INDEX.md) for broader implementation investigations and later compile-cost measurements. Architectural follow-ups belong to TODO.md; append new findings to JOURNAL.md and refine this guide when mechanisms change.
+
+
+## Measured fragment reuse (2026-11-06)
+
+The user-approved machine.Stream.AppendMeasured method accepts a known encoded
+size and conservative Sign/Zero/Carry/Other mask. It skips target callbacks and
+invalidates modified facts without creating cross-fragment value provenance.
+Direct control lowering reuses fragment measurements only when multiple
+fragments justify the metadata copy; single-fragment programs and the stopped
+Online path keep ordinary append. Hardening and rewritten instruction forms
+fall back; POWER auxiliary CR writers now use FlagOther in the measured mask.
+A borrowed source Stream is consumed before rewind and never reaches a finished Unit.
+
+Measurements use a one-word scratch arena with full history, poison, decay
+and total-budget accounting. Packed/located instruction sizes are unchanged.
+Branch compaction follows linear paths directly and queues alternatives.
+See [the completion report](JOURNAL.md#measured-fragment-append-and-branch-traversal-2026-11-06) for the
+six-target timings, held-result controls and 62,208-outcome equivalence gate.
+
+
+## arm64 LSE profiles and liveness (2026-11-06)
+
+The approved ByteAssembler.WithCPU, TextAssembler.WithCPU and
+PhysicalSizeWithCPU APIs select the existing LSE forms from ResolvedCPU.
+Both tiers bind one profile to sizing and emission; baseline reusable encoders
+and their sizer are rebound on each lease. Optimized emitters use fixed LSE
+size callbacks for ordinary stack/home counts. Their private facts account for
+preserved NZCV and selected atomics retain earlier arithmetic provenance.
+Public baseline flag queries remain conservative for LSE.
+
+A conservative CAS invalidation mask is not a guaranteed kill under LSE.
+ElideDeadFlags and FuseZeroLoops use measured CAS size to distinguish the
+24-byte exclusive sequence from the 8-byte flag-preserving LSE sequence.
+Their new unit/native regressions fail before the guards; applying each old
+pass independently produces the wrong native result. Correct sizing must
+match the selected profile. See [the report](JOURNAL.md#arm64-lse-cpu-profiles-and-flag-liveness-2026-11-06) for
+native execution, Go-version/poison checks, frozen baseline identity and the
+small compile-cost tradeoff. No instruction fields were repurposed for CPU
+metadata, and no validation was removed.
+
+
+## POWER10 byte reversal (2026-11-06)
+
+The approved ppc64 Brd/Brw/Brh concrete opcodes occupy values 127/128/129.
+Emitter.reverseBytes selects them only at POWER10; raw encoders accept them
+without CPU gating, as with existing POWER9 instructions. Portable 16/32-bit
+operations require a non-record Rldicl after Brh/Brw because those instructions
+reverse every lane rather than zeroing the upper lanes. The 64-bit operation
+shrinks from nine instructions to one and writes only its result register.
+Both tiers already bind the CPU level to sizing and expansion emitters;
+CPU-specific FORMS rows and native QEMU tests verify both tiers and stack
+practices. All 62,208 baseline-profile outcomes remain unchanged. See
+[the completion report](JOURNAL.md#power10-byte-reversal-completion-2026-11-06).
+
+
+## Optional IR passes
+
+`opt` is a caller-selected IR-to-IR layer above compilation. `opt.Pipeline` seals mutable input clones, reuses sealed inputs, and seals a detached clone of each changed pass output before the next pass. Nil output means unchanged and preserves the sealed input pointer. Indexed, typed error wrappers preserve validation errors. Pass outputs and per-call scratch remain independent of sealed inputs and returned results. Concurrent pipelines require concurrent-safe passes.
+
+The shared-predicate planner moved from both compiler tiers to `opt.SharedPredicates` on 2026-11-07. Iterative reduced ordered decision construction keeps first-appearance leaf order, unique nodes and memoized apply. Work is bounded per predicate by `StepsPerNode` (default 4) times expanded nodes, with no fixed ceiling; exhaustion leaves the branch unchanged. Only sharing that reduces reachable comparisons is rewritten. Constants become jumps with the selected arguments. The root decision stays in its segment; later decisions become empty segments in `Analysis.ScopeAt(original.End)`, with comparison operands listed in `Values` and carried by dominance. Original edge arguments occur only on terminal edges. Anchors survive, but moving a comparison to another block may lose flag reuse or add transfers.
+
+Compiler targets and `compile.Func` do not select these passes, and `compile` cannot import `opt` (the instrumentation layering test checks this). A `compile.Func.Passes` field was rejected because it would make the compiler depend on a higher layer. Tuning the old compiler's cap would keep rewriting policy inside compilation; deleting the planner would discard a useful explicit optimization. All compiler planner scratch, retention accounting and decay hooks were removed rather than kept as dormant compatibility code.
+
+Constant folding can remove a parameterized block's only predecessor, which IR validation rejects even when that block is unreachable. The pass retains the discarded argument edge in an unreachable jump-only block after the folded jump, in the same end scope. This preserves arbitrary vector/mask parameter declarations and instruction IDs without IR-wide renumbering or scope repairs. A parameterized critical-edge regression exposed this; Builder DAG fuzzing alone did not, because ordinary Builder labels take no parameters. Negative work allowances return unchanged before multiplication; positive work multiplication saturates instead of overflowing.

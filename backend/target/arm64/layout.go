@@ -56,20 +56,6 @@ func FrameLeaveSize(frame int) int {
 	return AdjustSize(frame) + 8 // saved FP and LR loads
 }
 
-func FlagEffect(ins machine.Instruction) bool {
-	switch ins.Op {
-	case machine.OpCarryBit, machine.OpWordCarry, machine.OpShiftBy, machine.OpDec, machine.OpSelect, machine.OpSyscall, machine.OpCallC, machine.OpCallGo, machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpFloatCompare,
-		machine.OpJumpTable, machine.OpCompareSet:
-		return true
-	case machine.OpDivide:
-		return divisionWritesFlags(ins)
-	case machine.OpAtomic:
-		return atomicWritesFlags(ins)
-	default:
-		return false
-	}
-}
-
 type ImmediatePart struct {
 	Op    string
 	Imm   uint16
@@ -239,7 +225,7 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 	// consults operandFields instead of clearing the instruction.
 	used := operandFields[ins.Op]
 	if ins.A&registerMask(used, fieldA)|ins.B&registerMask(used, fieldB)|ins.C&registerMask(used, fieldC)|
-		ins.D&registerMask(used, fieldD)|ins.E&registerMask(used, fieldE) >= 32 {
+		ins.D&registerMask(used, fieldD)|ins.E&registerMask(used, fieldE) >= backend.Register(len(registerViews[xnOrZR][0])) {
 		return 0
 	}
 	switch ins.Op {
@@ -249,7 +235,7 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 		}
 		return 4
 	case machine.OpBinaryImmediate:
-		if ins.PreserveFlags && ins.A == 31 && binaryFlagBits(ins.Arithmetic) != 0 {
+		if ins.A == overlaidGPRegister && immediateDestinationSP(ins.Arithmetic, !ins.PreserveFlags) {
 			return 0
 		}
 		switch ins.Arithmetic {
@@ -314,10 +300,13 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 		}
 		return 4
 	case machine.OpCountZeros:
+		if ins.Bits < 32 && !validRegister(xn, uint32(ins.A)) {
+			return 0
+		}
 		if !validWidth(ins.Bits) || ins.Arithmetic != op.OpLeadingZeros && ins.Arithmetic != op.OpTrailingZeros {
 			return 0
 		}
-		return len(countZerosPlan(ins.Arithmetic, ins.Bits, ins.A, ins.B)) * 4
+		return len(countZerosPlan(ins.Arithmetic, ins.Bits, ins.A, ins.B, false)) * 4
 	case machine.OpCarryBit, machine.OpWordCarry:
 		if ins.CarryMode > machine.CarryFlags || ins.Arithmetic != op.OpAdd && ins.Arithmetic != op.OpSub ||
 			ins.Bits != 32 && ins.Bits != 64 {
@@ -340,10 +329,13 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 	case machine.OpDivide:
 		return divisionPlan(ins, false).n * 4
 	case machine.OpShiftBy:
+		if shiftBySaturates(ins.Arithmetic) && !validRegister(xn, uint32(ins.C)) {
+			return 0
+		}
 		if !validWidth(ins.Bits) || !validShift(ins.Arithmetic) {
 			return 0
 		}
-		return len(shiftByPlan(ins.Arithmetic, ins.Bits, ins.A, ins.B, ins.C)) * 4
+		return len(shiftByPlan(ins.Arithmetic, ins.Bits, ins.A, ins.B, ins.C, false)) * 4
 	case machine.OpConst:
 		return immediateCount(ins.Imm) * 4
 	case machine.OpSymbol:
@@ -361,6 +353,9 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 	case machine.OpBarrier:
 		return BarrierSize(ins.Barrier)
 	case machine.OpSelect:
+		if !validRegister(xn, uint32(ins.B)) {
+			return 0
+		}
 		return 8
 	case machine.OpSelectFlags:
 		if !validBranchCondition(ins.Condition) {
@@ -405,7 +400,12 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 			return 8
 		}
 		return 4
-	case machine.OpDec, machine.OpMulAdd, machine.OpLoad64, machine.OpStore64, machine.OpLoad8, machine.OpStore8,
+	case machine.OpDec:
+		if ins.PreserveFlags && !validRegister(xn, uint32(ins.A)) {
+			return 0
+		}
+		return 4
+	case machine.OpMulAdd, machine.OpLoad64, machine.OpStore64, machine.OpLoad8, machine.OpStore8,
 		machine.OpLoad16, machine.OpStore16, machine.OpLoad32, machine.OpStore32,
 		machine.OpSyscall, machine.OpCallC, machine.OpCallGo, machine.OpReturn, machine.OpJump:
 		return 4
@@ -451,9 +451,9 @@ func ImplicitWrites(ins machine.Instruction) []backend.Register {
 			return []backend.Register{16, 17}
 		}
 	case machine.OpShiftBy:
-		plan = shiftByPlan(ins.Arithmetic, ins.Bits, ins.A, ins.B, ins.C)
+		plan = shiftByPlan(ins.Arithmetic, ins.Bits, ins.A, ins.B, ins.C, false)
 	case machine.OpCountZeros:
-		plan = countZerosPlan(ins.Arithmetic, ins.Bits, ins.A, ins.B)
+		plan = countZerosPlan(ins.Arithmetic, ins.Bits, ins.A, ins.B, false)
 	case machine.OpDivide:
 		p := divisionPlan(ins, false)
 		for _, i := range p.parts[:p.n] {

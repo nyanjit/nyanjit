@@ -16,8 +16,14 @@ func TestDeadPPCFlagsKeepCarryAcrossCRWriter(t *testing.T) {
 			return machine.FlagState{Modified: machine.FlagSign | machine.FlagZero}
 		}
 		return machine.FlagState{}
-	}, FlagEffect: func(i machine.Instruction) bool {
-		return i.Op == machine.OpBinary && !i.PreserveFlags || i.Op == machine.OpCompareImmediate
+	}, ModifiedFlags: func(i machine.Instruction) machine.FlagMask {
+		if i.Op == machine.OpBinary && !i.PreserveFlags {
+			return machine.FlagSign | machine.FlagZero | machine.FlagCarry
+		}
+		if i.Op == machine.OpCompareImmediate {
+			return machine.FlagSign | machine.FlagZero
+		}
+		return 0
 	}})
 	s.Append(machine.Instruction{Op: machine.OpBinary, Arithmetic: op.OpAdd, Bits: 64})
 	s.Append(machine.Instruction{Op: machine.OpCompareImmediate})

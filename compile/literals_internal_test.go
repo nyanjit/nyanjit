@@ -60,7 +60,7 @@ func TestMixedLiteralPoolNaturalAlignment(t *testing.T) {
 func TestLiteralExpansionRemapsControlLabels(t *testing.T) {
 	e := new(physicalEmitter)
 	initARM64MachineEmitter(e, uncheckedTarget(TargetSpec{}).options(Func{}))
-	s := machine.NewStream(machine.StreamOptions{Size: e.instructionSize, FlagEffect: func(machine.Instruction) bool { return false }})
+	s := machine.NewStream(machine.StreamOptions{Size: e.instructionSize, ModifiedFlags: func(machine.Instruction) machine.FlagMask { return 0 }})
 	s.Append(machine.Instruction{Op: machine.OpBranchZero, A: 0, Bits: 64, Long: true, Imm: 1})
 	s.Append(machine.Instruction{Op: machine.OpLiteralLoad, A: backend.VectorRegister(3), Bits: 64, Data: make([]byte, 8)})
 	s.Append(machine.Instruction{Op: machine.OpLiteralData, Data: make([]byte, 1<<20)})

@@ -64,7 +64,7 @@ func validFloatCompare(c op.FloatCondition, w uint8, d, a, b backend.Register) b
 // aliases the inputs, and is cleared before UCOMISx so that SETcc, which
 // writes only A's low byte, leaves it zero-extended. No other register is
 // written.
-func floatComparePlan(c op.FloatCondition, w uint8, d, a, b backend.Register) []expansionStep {
+func floatComparePlan(c op.FloatCondition, w uint8, d, a, b backend.Register, text bool) []expansionStep {
 	var x expansion
 	f := floatCompareForms[c]
 	r, left, right := uint8(d), backend.VectorNumber(a), backend.VectorNumber(b)
@@ -76,14 +76,29 @@ func floatComparePlan(c op.FloatCondition, w uint8, d, a, b backend.Register) []
 		prefix, name = 0x66, "ucomisd"
 	}
 	a32 := amd64RegisterNames32[r]
-	x.emit(gpRR(false, r, r, false, 0x31), "xor %s, %s", a32, a32)
-	x.emit(sseRR(prefix, false, 0x2e, left, right), "%s xmm%d, xmm%d", name, left, right)
-	x.emit(gpRR(false, 0, r, true, 0x0f, 0x90|f.cc), "%s %s", setMnemonics[f.cc], amd64RegisterNames8[r])
+	x.bytes(gpRR(false, r, r, false, 0x31))
+	if text {
+		x.describe("xor %s, %s", a32, a32)
+	}
+	x.bytes(sseRR(prefix, false, 0x2e, left, right))
+	if text {
+		x.describe("%s %s, %s", name, registerName(xmm, uint32(left)), registerName(xmm, uint32(right)))
+	}
+	x.bytes(gpRR(false, 0, r, true, 0x0f, 0x90|f.cc))
+	if text {
+		x.describe("%s %s", setMnemonics[f.cc], amd64RegisterNames8[r])
+	}
 	switch f.fix {
 	case fixAdc:
-		x.emit(append(gpRR(false, fixAdc, r, false, 0x83), 0), "adc %s, 0", a32)
+		x.bytes(append(gpRR(false, fixAdc, r, false, 0x83), 0))
+		if text {
+			x.describe("adc %s, 0", a32)
+		}
 	case fixSbb:
-		x.emit(append(gpRR(false, fixSbb, r, false, 0x83), 0), "sbb %s, 0", a32)
+		x.bytes(append(gpRR(false, fixSbb, r, false, 0x83), 0))
+		if text {
+			x.describe("sbb %s, 0", a32)
+		}
 	}
 	return x.resolve()
 }
@@ -94,11 +109,11 @@ func (e *ByteAssembler) FloatCompare(c op.FloatCondition, w uint8, d, a, b backe
 	if !e.require(validFloatCompare(c, w, d, a, b)) {
 		return
 	}
-	e.expansion(floatComparePlan(c, w, d, a, b))
+	e.expansion(floatComparePlan(c, w, d, a, b, false))
 }
 func (e *TextAssembler) FloatCompare(c op.FloatCondition, w uint8, d, a, b backend.Register) {
 	if !e.valid(func(enc *ByteAssembler) { enc.FloatCompare(c, w, d, a, b) }) {
 		return
 	}
-	e.expansion(floatComparePlan(c, w, d, a, b))
+	e.expansion(floatComparePlan(c, w, d, a, b, true))
 }

@@ -27,7 +27,7 @@ func TestFuseLoopsInvalidLabels(t *testing.T) {
 // first (security audit 2026-10-25, L13).
 func TestFuseLoopsKeepsFlagsReadPastPartialWriters(t *testing.T) {
 	size := func(i machine.Instruction) int { return amd64.PhysicalSize(i, abi.StackPlatform, 0) }
-	exact := machine.StreamOptions{Size: size, FlagEffect: amd64.FlagEffect, FlagFacts: amd64.FlagFacts, ExactFlagFacts: true}
+	exact := machine.StreamOptions{Size: size, ModifiedFlags: amd64.ModifiedFlags, FlagFacts: amd64.FlagFacts}
 	for _, tc := range []struct {
 		name  string
 		after machine.Instruction

@@ -53,24 +53,24 @@ func decodeWord(word uint32, pc int) string {
 		if word>>25&3 == 1 {
 			width = "d"
 		}
-		return fmt.Sprintf("fmadd.%s f%d, f%d, f%d, f%d", width, rd, rs1, rs2, word>>27&31)
+		return fmt.Sprintf("fmadd.%s %s, %s, %s, %s", width, registerName(fp, uint32(rd)), registerName(fp, uint32(rs1)), registerName(fp, uint32(rs2)), registerName(fp, uint32(word>>27&31)))
 	case 0x37:
-		return fmt.Sprintf("lui x%d, 0x%x", rd, word>>12)
+		return fmt.Sprintf("lui %s, 0x%x", registerName(gp, uint32(rd)), word>>12)
 	case 0x17:
-		return fmt.Sprintf("auipc x%d, 0x%x", rd, word>>12)
+		return fmt.Sprintf("auipc %s, 0x%x", registerName(gp, uint32(rd)), word>>12)
 	case 0x1b:
 		if funct3 == 1 && (word>>20 == 0x600 || word>>20 == 0x601) {
 			op := "clzw"
 			if word>>20 == 0x601 {
 				op = "ctzw"
 			}
-			return fmt.Sprintf("%s x%d, x%d", op, rd, rs1)
+			return fmt.Sprintf("%s %s, %s", op, registerName(gp, uint32(rd)), registerName(gp, uint32(rs1)))
 		}
 		if funct3 == 5 && word&0xfe000000 == 0x60000000 {
-			return fmt.Sprintf("roriw x%d, x%d, %d", rd, rs1, word>>20&31)
+			return fmt.Sprintf("roriw %s, %s, %d", registerName(gp, uint32(rd)), registerName(gp, uint32(rs1)), word>>20&31)
 		}
 		if funct3 == 0 {
-			return fmt.Sprintf("addiw x%d, x%d, %d", rd, rs1, immI)
+			return fmt.Sprintf("addiw %s, %s, %d", registerName(gp, uint32(rd)), registerName(gp, uint32(rs1)), immI)
 		}
 	case 0x13:
 		switch funct3 {
@@ -78,40 +78,40 @@ func decodeWord(word uint32, pc int) string {
 			if word == 0x00000013 {
 				return "nop"
 			}
-			return fmt.Sprintf("addi x%d, x%d, %d", rd, rs1, immI)
+			return fmt.Sprintf("addi %s, %s, %d", registerName(gp, uint32(rd)), registerName(gp, uint32(rs1)), immI)
 		case 3:
-			return fmt.Sprintf("sltiu x%d, x%d, %d", rd, rs1, immI)
+			return fmt.Sprintf("sltiu %s, %s, %d", registerName(gp, uint32(rd)), registerName(gp, uint32(rs1)), immI)
 		case 6:
 			if text, ok := prefetchText(word); ok {
 				return text
 			}
-			return fmt.Sprintf("ori x%d, x%d, %d", rd, rs1, immI)
+			return fmt.Sprintf("ori %s, %s, %d", registerName(gp, uint32(rd)), registerName(gp, uint32(rs1)), immI)
 		case 7:
-			return fmt.Sprintf("andi x%d, x%d, %d", rd, rs1, immI)
+			return fmt.Sprintf("andi %s, %s, %d", registerName(gp, uint32(rd)), registerName(gp, uint32(rs1)), immI)
 		case 4:
-			return fmt.Sprintf("xori x%d, x%d, %d", rd, rs1, immI)
+			return fmt.Sprintf("xori %s, %s, %d", registerName(gp, uint32(rd)), registerName(gp, uint32(rs1)), immI)
 		case 1:
 			if word>>20 == 0x600 || word>>20 == 0x601 {
 				op := "clz"
 				if word>>20 == 0x601 {
 					op = "ctz"
 				}
-				return fmt.Sprintf("%s x%d, x%d", op, rd, rs1)
+				return fmt.Sprintf("%s %s, %s", op, registerName(gp, uint32(rd)), registerName(gp, uint32(rs1)))
 			}
 			if word&0xfc000000 == 0 {
-				return fmt.Sprintf("slli x%d, x%d, %d", rd, rs1, word>>20&63)
+				return fmt.Sprintf("slli %s, %s, %d", registerName(gp, uint32(rd)), registerName(gp, uint32(rs1)), word>>20&63)
 			}
 		case 5:
 			if word>>20 == 0x6b8 {
-				return fmt.Sprintf("rev8 x%d, x%d", rd, rs1)
+				return fmt.Sprintf("rev8 %s, %s", registerName(gp, uint32(rd)), registerName(gp, uint32(rs1)))
 			}
 			switch word & 0xfc000000 {
 			case 0:
-				return fmt.Sprintf("srli x%d, x%d, %d", rd, rs1, word>>20&63)
+				return fmt.Sprintf("srli %s, %s, %d", registerName(gp, uint32(rd)), registerName(gp, uint32(rs1)), word>>20&63)
 			case 0x60000000:
-				return fmt.Sprintf("rori x%d, x%d, %d", rd, rs1, word>>20&63)
+				return fmt.Sprintf("rori %s, %s, %d", registerName(gp, uint32(rd)), registerName(gp, uint32(rs1)), word>>20&63)
 			case 0x40000000:
-				return fmt.Sprintf("srai x%d, x%d, %d", rd, rs1, word>>20&63)
+				return fmt.Sprintf("srai %s, %s, %d", registerName(gp, uint32(rd)), registerName(gp, uint32(rs1)), word>>20&63)
 			}
 		}
 	case 0x33, 0x3b:
@@ -162,7 +162,7 @@ func decodeWord(word uint32, pc int) string {
 			if word&0x7f == 0x3b {
 				mnemonic += "w"
 			}
-			return fmt.Sprintf("%s x%d, x%d, x%d", mnemonic, rd, rs1, rs2)
+			return fmt.Sprintf("%s %s, %s, %s", mnemonic, registerName(gp, uint32(rd)), registerName(gp, uint32(rs1)), registerName(gp, uint32(rs2)))
 		}
 	case 0x53:
 		if (funct7 == 0x10 || funct7 == 0x11) && funct3 <= 2 {
@@ -172,21 +172,21 @@ func decodeWord(word uint32, pc int) string {
 			}
 			if rs1 == rs2 {
 				name := []string{"fmv", "fneg", "fabs"}[funct3]
-				return fmt.Sprintf("%s.%s f%d, f%d", name, width, rd, rs1)
+				return fmt.Sprintf("%s.%s %s, %s", name, width, registerName(fp, uint32(rd)), registerName(fp, uint32(rs1)))
 			}
 			name := []string{"fsgnj", "fsgnjn", "fsgnjx"}[funct3]
-			return fmt.Sprintf("%s.%s f%d, f%d, f%d", name, width, rd, rs1, rs2)
+			return fmt.Sprintf("%s.%s %s, %s, %s", name, width, registerName(fp, uint32(rd)), registerName(fp, uint32(rs1)), registerName(fp, uint32(rs2)))
 		}
 		if rs2 == 0 && funct3 == 0 {
 			switch funct7 {
 			case 0x78:
-				return fmt.Sprintf("fmv.w.x f%d, x%d", rd, rs1)
+				return fmt.Sprintf("fmv.w.x %s, %s", registerName(fp, uint32(rd)), registerName(gp, uint32(rs1)))
 			case 0x79:
-				return fmt.Sprintf("fmv.d.x f%d, x%d", rd, rs1)
+				return fmt.Sprintf("fmv.d.x %s, %s", registerName(fp, uint32(rd)), registerName(gp, uint32(rs1)))
 			case 0x70:
-				return fmt.Sprintf("fmv.x.w x%d, f%d", rd, rs1)
+				return fmt.Sprintf("fmv.x.w %s, %s", registerName(gp, uint32(rd)), registerName(fp, uint32(rs1)))
 			case 0x71:
-				return fmt.Sprintf("fmv.x.d x%d, f%d", rd, rs1)
+				return fmt.Sprintf("fmv.x.d %s, %s", registerName(gp, uint32(rd)), registerName(fp, uint32(rs1)))
 			}
 		}
 		if (funct7 == 0x20 && rs2 == 1 && funct3 == 7) || (funct7 == 0x21 && rs2 == 0 && funct3 == 0) {
@@ -194,7 +194,7 @@ func decodeWord(word uint32, pc int) string {
 			if funct7 == 0x21 {
 				name = "fcvt.d.s"
 			}
-			return fmt.Sprintf("%s f%d, f%d", name, rd, rs1)
+			return fmt.Sprintf("%s %s, %s", name, registerName(fp, uint32(rd)), registerName(fp, uint32(rs1)))
 		}
 		types := []string{"w", "wu", "l", "lu"}
 		width := "s"
@@ -207,12 +207,12 @@ func decodeWord(word uint32, pc int) string {
 			if funct3 == 1 {
 				rounding = ", rtz"
 			}
-			return fmt.Sprintf("fcvt.%s.%s x%d, f%d%s", types[rs2], width, rd, rs1, rounding)
+			return fmt.Sprintf("fcvt.%s.%s %s, %s%s", types[rs2], width, registerName(gp, uint32(rd)), registerName(fp, uint32(rs1)), rounding)
 		case (funct7 == 0x68 || funct7 == 0x69) && rs2 < 4 && funct3 == 7:
-			return fmt.Sprintf("fcvt.%s.%s f%d, x%d", width, types[rs2], rd, rs1)
+			return fmt.Sprintf("fcvt.%s.%s %s, %s", width, types[rs2], registerName(fp, uint32(rd)), registerName(gp, uint32(rs1)))
 		case (funct7 == 0x50 || funct7 == 0x51) && funct3 <= 2:
 			name := []string{"fle", "flt", "feq"}[funct3]
-			return fmt.Sprintf("%s.%s x%d, f%d, f%d", name, width, rd, rs1, rs2)
+			return fmt.Sprintf("%s.%s %s, %s, %s", name, width, registerName(gp, uint32(rd)), registerName(fp, uint32(rs1)), registerName(fp, uint32(rs2)))
 		}
 		if funct3 == 7 {
 			if (funct7 == 0x2c || funct7 == 0x2d) && rs2 == 0 {
@@ -220,63 +220,63 @@ func decodeWord(word uint32, pc int) string {
 				if funct7 == 0x2d {
 					width = "d"
 				}
-				return fmt.Sprintf("fsqrt.%s f%d, f%d", width, rd, rs1)
+				return fmt.Sprintf("fsqrt.%s %s, %s", width, registerName(fp, uint32(rd)), registerName(fp, uint32(rs1)))
 			}
 			mnemonic := map[uint32]string{0: "fadd.s", 1: "fadd.d", 4: "fsub.s", 5: "fsub.d", 8: "fmul.s", 9: "fmul.d", 12: "fdiv.s", 13: "fdiv.d"}[funct7]
 			if mnemonic != "" {
-				return fmt.Sprintf("%s f%d, f%d, f%d", mnemonic, rd, rs1, rs2)
+				return fmt.Sprintf("%s %s, %s, %s", mnemonic, registerName(fp, uint32(rd)), registerName(fp, uint32(rs1)), registerName(fp, uint32(rs2)))
 			}
 		}
 	case 0x03:
 		switch funct3 {
 		case 5:
-			return fmt.Sprintf("lhu x%d, %d(x%d)", rd, immI, rs1)
+			return fmt.Sprintf("lhu %s, %d(%s)", registerName(gp, uint32(rd)), immI, registerName(gp, uint32(rs1)))
 		case 6:
-			return fmt.Sprintf("lwu x%d, %d(x%d)", rd, immI, rs1)
+			return fmt.Sprintf("lwu %s, %d(%s)", registerName(gp, uint32(rd)), immI, registerName(gp, uint32(rs1)))
 		case 3:
-			return fmt.Sprintf("ld x%d, %d(x%d)", rd, immI, rs1)
+			return fmt.Sprintf("ld %s, %d(%s)", registerName(gp, uint32(rd)), immI, registerName(gp, uint32(rs1)))
 		case 4:
-			return fmt.Sprintf("lbu x%d, %d(x%d)", rd, immI, rs1)
+			return fmt.Sprintf("lbu %s, %d(%s)", registerName(gp, uint32(rd)), immI, registerName(gp, uint32(rs1)))
 		}
 	case 0x07:
 		if funct3 == 2 {
-			return fmt.Sprintf("flw f%d, %d(x%d)", rd, immI, rs1)
+			return fmt.Sprintf("flw %s, %d(%s)", registerName(fp, uint32(rd)), immI, registerName(gp, uint32(rs1)))
 		}
 		if funct3 == 3 {
-			return fmt.Sprintf("fld f%d, %d(x%d)", rd, immI, rs1)
+			return fmt.Sprintf("fld %s, %d(%s)", registerName(fp, uint32(rd)), immI, registerName(gp, uint32(rs1)))
 		}
 	case 0x23, 0x27:
 		imm := signBits((word>>25)<<5|word>>7&31, 12)
 		if word&0x7f == 0x27 && funct3 == 3 {
-			return fmt.Sprintf("fsd f%d, %d(x%d)", rs2, imm, rs1)
+			return fmt.Sprintf("fsd %s, %d(%s)", registerName(fp, uint32(rs2)), imm, registerName(gp, uint32(rs1)))
 		}
 		if word&0x7f == 0x23 {
 			switch funct3 {
 			case 1:
-				return fmt.Sprintf("sh x%d, %d(x%d)", rs2, imm, rs1)
+				return fmt.Sprintf("sh %s, %d(%s)", registerName(gp, uint32(rs2)), imm, registerName(gp, uint32(rs1)))
 			case 2:
-				return fmt.Sprintf("sw x%d, %d(x%d)", rs2, imm, rs1)
+				return fmt.Sprintf("sw %s, %d(%s)", registerName(gp, uint32(rs2)), imm, registerName(gp, uint32(rs1)))
 			case 0:
-				return fmt.Sprintf("sb x%d, %d(x%d)", rs2, imm, rs1)
+				return fmt.Sprintf("sb %s, %d(%s)", registerName(gp, uint32(rs2)), imm, registerName(gp, uint32(rs1)))
 			case 3:
-				return fmt.Sprintf("sd x%d, %d(x%d)", rs2, imm, rs1)
+				return fmt.Sprintf("sd %s, %d(%s)", registerName(gp, uint32(rs2)), imm, registerName(gp, uint32(rs1)))
 			}
 		}
 	case 0x63:
 		mnemonic := map[uint32]string{0: "beq", 1: "bne", 4: "blt", 5: "bge", 6: "bltu", 7: "bgeu"}[funct3]
 		if mnemonic != "" {
 			offset := (word>>31&1)<<12 | (word>>7&1)<<11 | (word>>25&63)<<5 | (word>>8&15)<<1
-			return fmt.Sprintf("%s x%d, x%d, 0x%x", mnemonic, rs1, rs2, int64(pc)+signBits(offset, 13))
+			return fmt.Sprintf("%s %s, %s, 0x%x", mnemonic, registerName(gp, uint32(rs1)), registerName(gp, uint32(rs2)), int64(pc)+signBits(offset, 13))
 		}
 	case 0x6f:
 		offset := (word>>31&1)<<20 | (word>>12&255)<<12 | (word>>20&1)<<11 | (word>>21&1023)<<1
-		return fmt.Sprintf("jal x%d, 0x%x", rd, int64(pc)+signBits(offset, 21))
+		return fmt.Sprintf("jal %s, 0x%x", registerName(gp, uint32(rd)), int64(pc)+signBits(offset, 21))
 	case 0x67:
 		if rd == 0 && rs1 == 1 && immI == 0 {
 			return "ret"
 		}
 		if funct3 == 0 {
-			return fmt.Sprintf("jalr x%d, %d(x%d)", rd, immI, rs1)
+			return fmt.Sprintf("jalr %s, %d(%s)", registerName(gp, uint32(rd)), immI, registerName(gp, uint32(rs1)))
 		}
 	case 0x0f:
 		switch word {
@@ -312,7 +312,7 @@ func decodeAtomic(word uint32) string {
 	}
 	order := [...]string{"", ".rl", ".aq", ".aqrl"}[word>>25&3]
 	if name == "lr" {
-		return fmt.Sprintf("lr.%s%s x%d, (x%d)", size, order, rd, rs1)
+		return fmt.Sprintf("lr.%s%s %s, (%s)", size, order, registerName(gp, uint32(rd)), registerName(gp, uint32(rs1)))
 	}
-	return fmt.Sprintf("%s.%s%s x%d, x%d, (x%d)", name, size, order, rd, rs2, rs1)
+	return fmt.Sprintf("%s.%s%s %s, %s, (%s)", name, size, order, registerName(gp, uint32(rd)), registerName(gp, uint32(rs2)), registerName(gp, uint32(rs1)))
 }

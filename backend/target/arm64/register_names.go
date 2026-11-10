@@ -13,5 +13,6 @@ var registerNames = func() (names [256]string) {
 		names[n] = "X" + strconv.Itoa(int(n))
 		names[backend.VectorRegister(n)] = "V" + strconv.Itoa(int(n))
 	}
+	names[31] = "SP/XZR"
 	return
 }()

@@ -33,13 +33,13 @@ func Chain(n int) *ir.SealedProgram {
 	return finish(b)
 }
 
-// Pressure keeps n/2 values live until the end, forcing spills.
+// Pressure keeps max(n/2, 1) values live until the end, forcing spills.
 func Pressure(n int) *ir.SealedProgram {
 	b := nyanjit.NewBuilder()
 	x, y := b.Param(), b.Param()
 	vals := []nyanjit.Value{}
 	v := x
-	for i := 0; i < n/2; i++ {
+	for i := 0; i < max(n/2, 1); i++ {
 		v = b.Add(b.Mul(v, y), b.Const(uint64(i)))
 		vals = append(vals, v)
 	}

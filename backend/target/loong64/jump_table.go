@@ -41,18 +41,33 @@ func (e *ByteAssembler) JumpTable(ins machine.Instruction) error {
 	e.rrr(0x00130000, "maskeqz", 19, a, b)
 	e.rrr(0x00138000, "masknez", b, 20, b)
 	e.rrr(0x00150000, "or", b, b, 19)
-	e.emit(0x18000000|5<<5|19, "pcaddi r19, 5")
-	e.emit(0x002c0000|1<<15|19<<10|uint32(b)<<5|uint32(b), "alsl.d r%d, r%d, r19, 2", b, b)
-	e.emit(0x28800000|uint32(b)<<5|uint32(b), "ld.w r%d, r%d, 0", b, b)
+	e.emit(0x18000000 | 5<<5 | 19)
+	if !e.sizeOnly {
+		e.describe("pcaddi r19, 5")
+	}
+	e.emit(0x002c0000 | 1<<15 | 19<<10 | uint32(b)<<5 | uint32(b))
+	if !e.sizeOnly {
+		e.describe("alsl.d %s, %s, r19, 2", registerSpelling(b), registerSpelling(b))
+	}
+	e.emit(0x28800000 | uint32(b)<<5 | uint32(b))
+	if !e.sizeOnly {
+		e.describe("ld.w %s, %s, 0", registerSpelling(b), registerSpelling(b))
+	}
 	e.rrr(0x00108000, "add.d", b, b, 19)
-	e.emit(0x4c000000|uint32(b)<<5, "jirl r0, r%d, 0", b)
+	e.emit(0x4c000000 | uint32(b)<<5)
+	if !e.sizeOnly {
+		e.describe("jirl r0, %s, 0", registerSpelling(b))
+	}
 	start := e.pc + 4*(len(e.plan)-first)
 	for _, target := range ins.Table {
 		// Sizing sees labels; only assembly checks the target PCs.
 		if !e.sizeOnly && !e.require(target%4 == 0 && int64(target-start) == int64(int32(target-start))) {
 			return e.err
 		}
-		e.emit(uint32(int32(target-start)), ".word 0x%x-0x%x", target, start)
+		e.emit(uint32(int32(target - start)))
+		if !e.sizeOnly {
+			e.describe(".word 0x%x-0x%x", target, start)
+		}
 	}
 	return e.err
 }

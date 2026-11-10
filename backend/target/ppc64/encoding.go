@@ -13,20 +13,17 @@ func invalidInstruction(ins Instruction) error {
 // Encode converts one concrete POWER instruction to an instruction word.
 // Byte order is applied by ByteAssembler after encoding.
 func Encode(ins Instruction) (word uint32, err error) {
+	record := uint32(0)
 	if ins.Record {
 		switch ins.Op {
 		case Add, Adde, Subfe, Addze, Subfze, Addc, Subf, Subfc, Mulld, Mulhdu, Mulhwu, Mulhd, Mulhw, And, Or, Xor, Rldicl, Rldicr, Rlwinm, Rlwimi, Rlwnm, Rldcl, Sld, Srd, Srad, Slw, Srw, Sraw, Sradi, Extsb, Extsh, Extsw:
-			defer func() {
-				if err == nil {
-					word |= 1
-				}
-			}()
+			record = 1
 		case Addic: // Record is encoded in its primary opcode.
 		default:
 			return 0, invalidInstruction(ins)
 		}
 	}
-	if ins.A > 31 || ins.B > 31 || ins.C > 31 || ins.D > 31 {
+	if !validRegister(gpr, uint32(ins.A|ins.B|ins.C|ins.D)) {
 		return 0, invalidInstruction(ins)
 	}
 	if word, ok := atomicReservationWord(ins); ok {
@@ -37,7 +34,7 @@ func Encode(ins Instruction) (word uint32, err error) {
 		return opcode<<26 | first<<21 | second<<16 | uint32(uint16(ins.Imm))
 	}
 	x := func(xo uint32, first, second, third uint32) uint32 {
-		return 31<<26 | first<<21 | second<<16 | third<<11 | xo<<1
+		return 31<<26 | first<<21 | second<<16 | third<<11 | xo<<1 | record
 	}
 	md := func(opcode uint32) (uint32, error) {
 		if ins.Shift > 63 || ins.Mask > 63 {
@@ -45,7 +42,7 @@ func Encode(ins Instruction) (word uint32, err error) {
 		}
 		sh, mask := uint32(ins.Shift), uint32(ins.Mask)
 		return 30<<26 | b<<21 | a<<16 | (sh&31)<<11 | (sh>>5)<<1 |
-			(mask&31)<<6 | (mask>>5)<<5 | opcode, nil
+			(mask&31)<<6 | (mask>>5)<<5 | opcode | record, nil
 	}
 	switch ins.Op {
 	case Addi, Addis, Addic, Subfic:
@@ -131,7 +128,7 @@ func Encode(ins Instruction) (word uint32, err error) {
 			return 0, invalidInstruction(ins)
 		}
 		mask := uint32(ins.Mask)
-		return 30<<26 | b<<21 | a<<16 | c<<11 | (mask&31)<<6 | (mask>>5)<<5 | 16, nil
+		return 30<<26 | b<<21 | a<<16 | c<<11 | (mask&31)<<6 | (mask>>5)<<5 | 16 | record, nil
 	case Rlwinm, Rlwimi, Rlwnm:
 		if ins.Shift > 31 || ins.Mask > 31 || ins.MaskEnd > 31 {
 			return 0, invalidInstruction(ins)
@@ -142,12 +139,18 @@ func Encode(ins Instruction) (word uint32, err error) {
 		} else if ins.Op == Rlwnm {
 			opcode, sh = 23, c
 		}
-		return opcode<<26 | b<<21 | a<<16 | sh<<11 | uint32(ins.Mask)<<6 | uint32(ins.MaskEnd)<<1, nil
+		return opcode<<26 | b<<21 | a<<16 | sh<<11 | uint32(ins.Mask)<<6 | uint32(ins.MaskEnd)<<1 | record, nil
 	case Sradi:
 		if ins.Shift > 63 {
 			return 0, invalidInstruction(ins)
 		}
-		return 31<<26 | b<<21 | a<<16 | (uint32(ins.Shift)&31)<<11 | 413<<2 | uint32(ins.Shift>>5)<<1, nil
+		return 31<<26 | b<<21 | a<<16 | (uint32(ins.Shift)&31)<<11 | 413<<2 | uint32(ins.Shift>>5)<<1 | record, nil
+	case Brd:
+		return x(187, b, a, 0), nil
+	case Brw:
+		return x(155, b, a, 0), nil
+	case Brh:
+		return x(219, b, a, 0), nil
 	case Extsb:
 		return x(954, b, a, 0), nil
 	case Extsh:

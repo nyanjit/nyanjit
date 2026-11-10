@@ -1,7 +1,7 @@
 # Documents for both humans and coding agents
 
 * [README.md](./README.md) ... what NyanJIT is, the API and its contracts, supported targets and tiers, limits, and the Performance section with the comparison tables.
-* [docs/](./docs/) ... consumer references, one subject each: [ir.md](./docs/ir.md) (the IR specification), [dual-tier-design.md](./docs/dual-tier-design.md) (tier selection and segment front ends), [sealed-programs.md](./docs/sealed-programs.md), [backend-parity.md](./docs/backend-parity.md) and the others.
+* [docs/](./docs/) ... consumer references, one subject each: [ir.md](./docs/ir.md) (the IR specification), [dual-tier-design.md](./docs/dual-tier-design.md) (tier selection and segment front ends), [sealed-programs.md](./docs/sealed-programs.md), [opt.md](./docs/opt.md) (optional IR passes), [backend-parity.md](./docs/backend-parity.md) and the others.
 * `backend/target/*/FORMS.md` ... the documented encoding forms and sizes per target; `TestDocumentedForms` assembles every row.
 * [TODO.md](./TODO.md) ... the project's to-do list: audit findings, encoder findings and open follow-ups, in dated sections. Check and update it when picking up or finishing work.
 * [e2e/README.md](./e2e/README.md) ... the cross-platform end-to-end matrix.

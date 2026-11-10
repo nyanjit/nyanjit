@@ -69,7 +69,7 @@ func vectorPlan(code []byte, ins machine.Instruction, stack abi.StackPractice, h
 		code = vectorRR(code, prefix, opcode, reg, rm, wide, imm...)
 	}
 	vr := func(r backend.Register) uint8 { return backend.VectorNumber(r) }
-	vn := func(n uint8) string { return fmt.Sprintf("xmm%d", n) }
+	vn := func(n uint8) string { return registerName(xmm, uint32(n)) }
 	a, b, c := vr(ins.A), vr(ins.B), vr(ins.C)
 	copyVector := func(dst, src uint8) {
 		if dst != src {

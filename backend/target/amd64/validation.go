@@ -22,16 +22,18 @@ func (e *ByteAssembler) displacement(from, to, bits, alignment int) bool {
 	return e.require(delta%int64(alignment) == 0 && delta >= -(int64(1)<<(bits-1)) && delta < int64(1)<<(bits-1))
 }
 
+// Complete GP views use the table extent as their domain. This folds to the
+// ISA bound without loading spelling/storage records on byte and size paths.
 func validGeneralRegisters(regs ...backend.Register) bool {
 	for _, r := range regs {
-		if r >= 16 {
+		if r >= backend.Register(len(registerViews[gp32])) {
 			return false
 		}
 	}
 	return true
 }
 func validVectorRegister(r backend.Register) bool {
-	return backend.IsVectorRegister(r) && backend.VectorNumber(r) < 16
+	return backend.IsVectorRegister(r) && backend.VectorNumber(r) < uint8(len(registerViews[xmm]))
 }
 func validFloatRegisters(regs ...backend.Register) bool {
 	for _, r := range regs {

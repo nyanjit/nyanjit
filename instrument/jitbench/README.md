@@ -43,6 +43,30 @@ Each engine can also run on its own: `ENGINE/run.sh CPU [harness flags]`. The fl
 
 Every engine's kernel returns the same result, which each line prints last. Mutable locals are NyanJIT `Var`s, Cranelift `Variable`s, and sljit registers. TPDE gets LLVM IR in two forms: `alloca`, what a simple frontend emits, and `ssa`, the same function after mem2reg.
 
+## Integer widths
+
+All four harnesses accept `BITS=32` for 32-bit integer parameters, results,
+constants and mutable state. Rows carry an `.i32` suffix so the summary keeps
+these results separate from the default 64-bit kernels:
+
+```
+BITS=32 instrument/jitbench/run.sh -c 5 -o /path/to/results
+BITS=32 instrument/jitbench/nyanjit/run.sh 5 -arch 386 -t 20ms -r 1
+```
+
+Use the same width across engines when comparing with cross-compiled 386.
+The default 64-bit NyanJIT kernels use register pairs on 386; sljit requires a
+64-bit host for its default mode. `.i32` integer
+kernels use scalar registers. The `fp.i32` polynomial still uses binary64
+floating-point operations; its counter and result are 32-bit integers.
+Integer arithmetic wraps at the selected width. `collatz.i32` uses 10,000
+instead of 100,000 as its input on every engine: its largest intermediate is
+27,114,424, within 32 bits. The other inputs are unchanged.
+
+Short smoke runs verify results; their timings do not refresh the README's
+engine comparison tables. Run a complete session on a quiet host before
+publishing comparisons. `BITS` must be 32 or 64 (unset means 64).
+
 ## What is timed
 
 Each line is the median of 7 rounds of a 300 ms budget, divided by the number of compiles in the round. `run` is the best of several calls of a function compiled again after the timing loop.

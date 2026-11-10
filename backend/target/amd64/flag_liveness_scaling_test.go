@@ -47,8 +47,8 @@ func flagStaircase(m int, loop bool) (*machine.Stream, []int, []bool) {
 // outlive the rest of the chain on a straight line.
 func incChain(m int) (*machine.Stream, []int, []bool) {
 	s := machine.NewStream(machine.StreamOptions{
-		Size:       func(i machine.Instruction) int { return PhysicalSize(i, abi.StackPlatform, 0) },
-		FlagEffect: FlagEffect,
+		Size:          func(i machine.Instruction) int { return PhysicalSize(i, abi.StackPlatform, 0) },
+		ModifiedFlags: ModifiedFlags,
 	})
 	for range m {
 		s.Append(machine.Instruction{Op: machine.OpInc, A: 2, B: 6})

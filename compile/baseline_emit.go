@@ -19,15 +19,17 @@ import (
 
 // baselineEmitState holds the reusable encoders and the final layout.
 type baselineEmitState struct {
-	asm        *targetarm64.ByteAssembler
-	asmStack   abi.StackPractice
-	asmHomes   int
-	sizer      *targetarm64.ByteAssembler
-	sizerStack abi.StackPractice
-	sizerHomes int
-	sizeErr    bool
-	phys       []bPhys
-	labels     []int32
+	armCPU      abi.ResolvedCPU
+	armCPUReady bool
+	asm         *targetarm64.ByteAssembler
+	asmStack    abi.StackPractice
+	asmHomes    int
+	sizer       *targetarm64.ByteAssembler
+	sizerStack  abi.StackPractice
+	sizerHomes  int
+	sizeErr     bool
+	phys        []bPhys
+	labels      []int32
 	// pool holds the literal pool's entries from poolBase; poolIndex maps
 	// a value to its entry.
 	pool      []uint64

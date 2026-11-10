@@ -236,7 +236,7 @@ func relaxFunctionLiterals(program *physicalProgram, emitter machineEmitter, arc
 		program.codeBytes = pc
 		return nil
 	}
-	stream := machine.NewStream(machine.StreamOptions{Size: emitter.instructionSize, FlagEffect: func(machine.Instruction) bool { return false }})
+	stream := machine.NewStream(machine.StreamOptions{Size: emitter.instructionSize, ModifiedFlags: func(machine.Instruction) machine.FlagMask { return 0 }})
 	for n := range program.code.count() {
 		stream.Append(program.code.at(n))
 	}

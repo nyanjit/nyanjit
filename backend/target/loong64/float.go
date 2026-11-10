@@ -9,7 +9,10 @@ import (
 // f0-f2 are expansion temporaries. The allocator uses f8-f23, which are
 // volatile in both LP64D and Go ABIInternal; f24-f31 remain C callee-saves.
 func (e *ByteAssembler) floatRR(op uint32, name string, d, a uint32) {
-	e.emit(op|a<<5|d, "%s f%d, f%d", name, d, a)
+	e.emit(op | a<<5 | d)
+	if !e.sizeOnly {
+		e.describe("%s %s, %s", name, registerSpelling(uint32(fieldFP)<<5|d), registerSpelling(uint32(fieldFP)<<5|a))
+	}
 }
 func (e *ByteAssembler) floatInput(r backend.Register, temp uint32, bits uint8) uint32 {
 	if backend.IsVectorRegister(r) {
@@ -19,7 +22,10 @@ func (e *ByteAssembler) floatInput(r backend.Register, temp uint32, bits uint8) 
 	if bits == 64 {
 		op, name = 0x452a<<10, "movgr2fr.d"
 	}
-	e.emit(op|uint32(r)<<5|temp, "%s f%d, r%d", name, temp, r)
+	e.emit(op | uint32(r)<<5 | temp)
+	if !e.sizeOnly {
+		e.describe("%s %s, %s", name, registerSpelling(uint32(fieldFP)<<5|temp), registerSpelling(r))
+	}
 	return temp
 }
 func (e *ByteAssembler) floatOutput(d backend.Register, src uint32, bits uint8) {
@@ -27,7 +33,10 @@ func (e *ByteAssembler) floatOutput(d backend.Register, src uint32, bits uint8) 
 	if bits == 64 {
 		op, name = 0x452e<<10, "movfr2gr.d"
 	}
-	e.emit(op|src<<5|uint32(d), "%s r%d, f%d", name, d, src)
+	e.emit(op | src<<5 | uint32(d))
+	if !e.sizeOnly {
+		e.describe("%s %s, %s", name, registerSpelling(d), registerSpelling(uint32(fieldFP)<<5|src))
+	}
 	// MOVFR2GR.S sign extends. Values in the general bank carry zero-extended
 	// bit patterns, including negative FP32 values and NaNs.
 	if bits == 32 {
@@ -104,7 +113,10 @@ func (e *ByteAssembler) Float(i machine.Instruction) {
 			if w == 64 {
 				op = 0x82 << 20
 			}
-			e.emit(op|c<<15|b<<10|a<<5|d, "fmadd.%s f%d, f%d, f%d, f%d", suffix, d, a, b, c)
+			e.emit(op | c<<15 | b<<10 | a<<5 | d)
+			if !e.sizeOnly {
+				e.describe("fmadd.%s %s, %s, %s, %s", suffix, registerSpelling(uint32(fieldFP)<<5|d), registerSpelling(uint32(fieldFP)<<5|a), registerSpelling(uint32(fieldFP)<<5|b), registerSpelling(uint32(fieldFP)<<5|c))
+			}
 		} else {
 			var operation uint32
 			var name string
@@ -124,7 +136,10 @@ func (e *ByteAssembler) Float(i machine.Instruction) {
 			if w == 64 {
 				operation += 1 << 15
 			}
-			e.emit(operation|b<<10|a<<5|d, "%s%s f%d, f%d, f%d", name, suffix, d, a, b)
+			e.emit(operation | b<<10 | a<<5 | d)
+			if !e.sizeOnly {
+				e.describe("%s%s %s, %s, %s", name, suffix, registerSpelling(uint32(fieldFP)<<5|d), registerSpelling(uint32(fieldFP)<<5|a), registerSpelling(uint32(fieldFP)<<5|b))
+			}
 		}
 	}
 	if !backend.IsVectorRegister(i.A) {
@@ -174,7 +189,10 @@ func (e *ByteAssembler) FloatMemory(i machine.Instruction) error {
 			name = "fld.s"
 		}
 	}
-	e.emit(op|(uint32(off)&4095)<<10|uint32(base)<<5|uint32(backend.VectorNumber(i.A)), "%s f%d, %d(r%d)", name, backend.VectorNumber(i.A), off, base)
+	e.emit(op | (uint32(off)&4095)<<10 | uint32(base)<<5 | uint32(backend.VectorNumber(i.A)))
+	if !e.sizeOnly {
+		e.describe("%s %s, %d(%s)", name, registerSpelling(uint32(fieldFP)<<5|uint32(backend.VectorNumber(i.A))), off, registerSpelling(base))
+	}
 	return nil
 }
 

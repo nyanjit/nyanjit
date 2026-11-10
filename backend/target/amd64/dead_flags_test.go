@@ -10,10 +10,9 @@ import (
 
 func deadFlagStream(code ...machine.Instruction) *machine.Stream {
 	s := machine.NewStream(machine.StreamOptions{
-		Size:           func(i machine.Instruction) int { return PhysicalSize(i, abi.StackPlatform, 0) },
-		FlagEffect:     FlagEffect,
-		FlagFacts:      FlagFacts,
-		ExactFlagFacts: true,
+		Size:          func(i machine.Instruction) int { return PhysicalSize(i, abi.StackPlatform, 0) },
+		ModifiedFlags: ModifiedFlags,
+		FlagFacts:     FlagFacts,
 	})
 	for _, i := range code {
 		s.Append(i)
@@ -126,8 +125,8 @@ func TestElideDeadFlagsIgnoresInexactStreams(t *testing.T) {
 	size := func(i machine.Instruction) int { return PhysicalSize(i, abi.StackPlatform, 0) }
 	streams := map[string]machine.StreamOptions{
 		"size only": {Size: size},
-		"legacy":    {Size: size, FlagEffect: FlagEffect},
-		"exact":     {Size: size, FlagEffect: FlagEffect, FlagFacts: FlagFacts, ExactFlagFacts: true},
+		"legacy":    {Size: size, ModifiedFlags: ModifiedFlags},
+		"exact":     {Size: size, ModifiedFlags: ModifiedFlags, FlagFacts: FlagFacts},
 	}
 	add := machine.Instruction{Op: machine.OpBinary, Arithmetic: op.OpAdd, Bits: 64, A: 0, B: 7, C: 6}
 	branch := machine.Instruction{Op: machine.OpJumpIf, Condition: op.BranchEqual, Imm: 0}

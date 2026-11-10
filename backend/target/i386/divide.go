@@ -74,28 +74,55 @@ func divide32(x *expansion, ins machine.Instruction) {
 		x.unary(unaryDiv, c)
 		x.mov(a, divideResult(remainder))
 	case ins.Bits == 32:
-		x.emit([]byte{0x99}, "cdq")
+		x.emit([]byte{0x99})
+		if x.text {
+			x.describe("cdq")
+		}
 		x.unary(unaryIDiv, c)
 		x.mov(a, divideResult(remainder))
 	case ins.Bits == 16:
 		// IDIV r/m16 reads C's low 16 bits as signed: no extension needed.
-		x.emit([]byte{0x66, 0x99}, "cwd")
-		x.emit([]byte{0x66, 0xf7, modRM(3, unaryIDiv, byte(c))}, "idiv %s", name16(c))
+		x.emit([]byte{0x66, 0x99})
+		if x.text {
+			x.describe("cwd")
+		}
+		x.emit([]byte{0x66, 0xf7, modRM(3, unaryIDiv, byte(c))})
+		if x.text {
+			x.describe("idiv %s", name16(c))
+		}
 		if remainder {
-			x.emit([]byte{0x0f, 0xb7, modRM(3, byte(a), 2)}, "movzx %s, DX", name(a))
+			x.emit([]byte{0x0f, 0xb7, modRM(3, byte(a), 2)})
+			if x.text {
+				x.describe("movzx %s, DX", name(a))
+			}
 		} else {
-			x.emit([]byte{0x0f, 0xb7, modRM(3, byte(a), 0)}, "movzx %s, AX", name(a))
+			x.emit([]byte{0x0f, 0xb7, modRM(3, byte(a), 0)})
+			if x.text {
+				x.describe("movzx %s, AX", name(a))
+			}
 		}
 	default:
 		// IDIV r/m8 divides AX. C may be ESI or EDI, which have no byte
 		// register, so the divisor goes through DL.
-		x.emit([]byte{0x66, 0x98}, "cbw")
+		x.emit([]byte{0x66, 0x98})
+		if x.text {
+			x.describe("cbw")
+		}
 		x.mov(2, c)
-		x.emit([]byte{0xf6, modRM(3, unaryIDiv, 2)}, "idiv DL")
+		x.emit([]byte{0xf6, modRM(3, unaryIDiv, 2)})
+		if x.text {
+			x.describe("idiv DL")
+		}
 		if remainder {
-			x.emit([]byte{0x0f, 0xb6, modRM(3, byte(a), 4)}, "movzx %s, AH", name(a))
+			x.emit([]byte{0x0f, 0xb6, modRM(3, byte(a), 4)})
+			if x.text {
+				x.describe("movzx %s, AH", name(a))
+			}
 		} else {
-			x.emit([]byte{0x0f, 0xb6, modRM(3, byte(a), 0)}, "movzx %s, AL", name(a))
+			x.emit([]byte{0x0f, 0xb6, modRM(3, byte(a), 0)})
+			if x.text {
+				x.describe("movzx %s, AL", name(a))
+			}
 		}
 	}
 	if !checked {
@@ -108,7 +135,10 @@ func divide32(x *expansion, ins machine.Instruction) {
 	case remainder:
 		x.mov(a, 0)
 	case semantics == op.DivisionAllOnes:
-		x.emit(append32([]byte{0xb8 | byte(a)}, mask), "mov %s, 0x%x", name(a), mask)
+		x.emit(append32([]byte{0xb8 | byte(a)}, mask))
+		if x.text {
+			x.describe("mov %s, 0x%x", name(a), mask)
+		}
 	default:
 		x.alu(aluXor, a, a)
 	}
@@ -191,7 +221,10 @@ func divide64(x *expansion, ins machine.Instruction) {
 	// from the normalized top divisor word (Hacker's Delight, divDU): the
 	// estimate is the quotient or one less, and one compare corrects it.
 	x.bind(large)
-	x.emit([]byte{0x0f, 0xbd, modRM(3, byte(ecx), byte(esi))}, "bsr ECX, ESI")
+	x.emit([]byte{0x0f, 0xbd, modRM(3, byte(ecx), byte(esi))})
+	if x.text {
+		x.describe("bsr ECX, ESI")
+	}
 	x.immediate(groupXor, ecx, 31) // n, the leading zeros of the high word
 	x.mov(edi, esi)
 	x.double(true, edi, ebx, -1) // the top 32 bits of v << n
@@ -205,7 +238,10 @@ func divide64(x *expansion, ins machine.Instruction) {
 	x.mov(edi, eax)
 	x.unary(unaryMul, ebx)
 	x.mov(ecx, edi)
-	x.emit([]byte{0x0f, 0xaf, modRM(3, byte(ecx), byte(esi))}, "imul ECX, ESI")
+	x.emit([]byte{0x0f, 0xaf, modRM(3, byte(ecx), byte(esi))})
+	if x.text {
+		x.describe("imul ECX, ESI")
+	}
 	x.alu(aluAdd, edx, ecx) // EDX:EAX = q0 * v, below 2^64
 	x.load(ecx, s)
 	x.alu(aluSub, ecx, eax)
@@ -220,7 +256,10 @@ func divide64(x *expansion, ins machine.Instruction) {
 		x.alu(aluSub, ecx, ebx)
 		x.alu(aluSbb, eax, esi)
 	} else {
-		x.emit([]byte{0x40 | byte(edi)}, "inc EDI")
+		x.emit([]byte{0x40 | byte(edi)})
+		if x.text {
+			x.describe("inc EDI")
+		}
 	}
 	x.bind(done)
 	if remainder {
@@ -233,7 +272,10 @@ func divide64(x *expansion, ins machine.Instruction) {
 	x.bind(join)
 	if signed {
 		m, text := x.memory(groupCmp, s+3)
-		x.emit(append(append([]byte{0x83}, m...), 0), "cmp dword ptr %s, 0", text)
+		x.emit(append(append([]byte{0x83}, m...), 0))
+		if x.text {
+			x.describe("cmp dword ptr %s, 0", text)
+		}
 		x.branch(ccNotSign, end)
 		x.negate64(eax, edx)
 	}
@@ -254,10 +296,7 @@ func divide64(x *expansion, ins machine.Instruction) {
 	x.bind(end)
 }
 
-func name16(r backend.Register) string {
-	return [...]string{"AX", "CX", "DX", "BX", "SP", "BP", "SI", "DI"}[r]
-}
-
+func name16(r backend.Register) string { return i386RegisterNames16[r] }
 func (e *ByteAssembler) Divide(ins machine.Instruction) {
 	if !e.require(validDivide(ins)) {
 		return

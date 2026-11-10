@@ -36,7 +36,7 @@ func FuseZeroLoops(s *Stream, labels []int, bound []bool, architecture string) (
 		labelIndex[l] = i
 		protected[i] = true
 	}
-	live, err := liveFlags(s, old, labels, bound, labelIndex)
+	live, err := liveFlags(s, old, labels, bound, labelIndex, architecture == "arm64")
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +125,7 @@ func FuseZeroLoops(s *Stream, labels []int, bound []bool, architecture string) (
 // path from it before the stream says they are written again. A worklist
 // revisits an instruction only when the flags live after it grow, so the
 // work is linear in the code and its branches.
-func liveFlags(s *Stream, code []Instruction, labels []int, bound []bool, labelIndex []int) ([]FlagMask, error) {
+func liveFlags(s *Stream, code []Instruction, labels []int, bound []bool, labelIndex []int, arm64 bool) ([]FlagMask, error) {
 	// branchesTo[first[i]:first[i+1]] are the branches that target
 	// instruction i.
 	first := make([]int, len(code)+2)
@@ -178,7 +178,14 @@ func liveFlags(s *Stream, code []Instruction, labels []int, bound []bool, labelI
 		default:
 			needed = live[i+1]
 		}
-		needed &^= s.ModifiedFlagsAt(i)
+		modified := s.ModifiedFlagsAt(i)
+		// ARM's exclusive CAS is six words and overwrites NZCV. Its
+		// shorter LSE form preserves flags, even when a caller supplies
+		// the conservative baseline flag callback.
+		if arm64 && ins.Op == OpAtomic && ins.Arithmetic == op.OpAtomicCompareSwap && s.SizeAt(i) != 24 {
+			modified = 0
+		}
+		needed &^= modified
 		if ins.Op == OpJumpIf || ins.Op == OpSelectFlags {
 			needed |= FlagSign | FlagZero | FlagCarry
 		}

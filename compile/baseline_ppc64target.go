@@ -515,17 +515,30 @@ func (ppc64BaselineArch) encode(e *baselineEngine, enc baselineEncoder, ps []bPh
 
 func (ppc64BaselineArch) registerName(r int8) string {
 	if r >= fpBase {
-		return "F" + strconv.Itoa(int(r-fpBase))
+		return baselineFNames[r-fpBase]
 	}
-	return "R" + strconv.Itoa(int(r))
+	return baselineRNames[r]
 }
 
 func (ppc64BaselineArch) register(name string) (int8, bool) {
 	if len(name) < 2 {
 		return 0, false
 	}
-	n, err := strconv.Atoi(name[1:])
-	if err != nil || n < 0 || n > 31 {
+	var n int
+	switch {
+	case len(name) == 2 && name[1] >= '0' && name[1] <= '9':
+		n = int(name[1] - '0')
+	case len(name) == 3 && name[1] >= '0' && name[1] <= '9' && name[2] >= '0' && name[2] <= '9':
+		n = int(name[1]-'0')*10 + int(name[2]-'0')
+	default:
+		// Preserve noncanonical spellings accepted by the existing parser.
+		var err error
+		n, err = strconv.Atoi(name[1:])
+		if err != nil {
+			return 0, false
+		}
+	}
+	if n < 0 || n > 31 {
 		return 0, false
 	}
 	switch name[0] {

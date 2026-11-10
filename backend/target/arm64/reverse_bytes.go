@@ -39,10 +39,10 @@ func (e *TextAssembler) ReverseBytes(w uint8, d, s backend.Register) {
 	}
 	switch w {
 	case 64:
-		e.line("rev X%d, X%d", d, s)
+		e.line("rev %s, %s", registerName(xnOrZR, uint32(d), 64), registerName(xnOrZR, uint32(s), 64))
 	case 32:
-		e.line("rev W%d, W%d", d, s)
+		e.line("rev %s, %s", registerName(xnOrZR, uint32(d), 32), registerName(xnOrZR, uint32(s), 32))
 	default:
-		e.line("rev16 W%d, W%d", d, s)
+		e.line("rev16 %s, %s", registerName(xnOrZR, uint32(d), 32), registerName(xnOrZR, uint32(s), 32))
 	}
 }

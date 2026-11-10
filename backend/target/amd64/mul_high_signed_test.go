@@ -31,8 +31,8 @@ func TestMulHighSignedEncoding(t *testing.T) {
 			t.Errorf("%d bits A=%d B=%d C=%d: % x, %v; want % x", test.w, test.d, test.a, test.b, e.code, e.Err(), test.code)
 		}
 		ins := machine.Instruction{Op: machine.OpMulHighSigned, Bits: test.w, A: test.d, B: test.a, C: test.b}
-		if PhysicalSize(ins, abi.StackPlatform, 0) != len(test.code) || !FlagEffect(ins) {
-			t.Errorf("%d bits: size %d, flag effect %t", test.w, PhysicalSize(ins, abi.StackPlatform, 0), FlagEffect(ins))
+		if PhysicalSize(ins, abi.StackPlatform, 0) != len(test.code) || !(ModifiedFlags(ins) != 0) {
+			t.Errorf("%d bits: size %d, flag effect %t", test.w, PhysicalSize(ins, abi.StackPlatform, 0), ModifiedFlags(ins) != 0)
 		}
 	}
 	for _, bad := range []machine.Instruction{

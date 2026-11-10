@@ -107,7 +107,7 @@ func TestFloatingStatusEffects(t *testing.T) {
 	for _, op := range []machine.Opcode{machine.OpFloatUnary, machine.OpFloatBinary, machine.OpFloatFMA, machine.OpCallC, machine.OpCallGo} {
 		i := machine.Instruction{Op: op}
 		writes := p.SpecialWrites(i)
-		if len(writes) != 1 || p.ResourceName(writes[0]) != "FCSR0" || loong64.FlagEffect(i) {
+		if len(writes) != 1 || p.ResourceName(writes[0]) != "FCSR0" || loong64.ModifiedFlags(i) != 0 {
 			t.Fatalf("op%d resources%v", op, writes)
 		}
 	}

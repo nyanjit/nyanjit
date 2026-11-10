@@ -60,12 +60,11 @@ type slotFrame struct {
 
 func (e *ByteAssembler) slotFrame() slotFrame { return slotFrame{e.stack, e.callArea} }
 
-func (x *expansion) emit(code []byte, format string, args ...any) {
-	step := expansionStep{code: code, target: -1}
-	if x.text {
-		step.text = fmt.Sprintf(format, args...)
-	}
-	x.steps = append(x.steps, step)
+func (x *expansion) emit(code []byte) {
+	x.steps = append(x.steps, expansionStep{code: code, target: -1})
+}
+func (x *expansion) describe(format string, args ...any) {
+	x.steps[len(x.steps)-1].text = fmt.Sprintf(format, args...)
 }
 func (x *expansion) label() int {
 	x.labels = append(x.labels, -1)
@@ -178,36 +177,60 @@ const (
 
 func (x *expansion) mov(d, s backend.Register) {
 	if d != s {
-		x.emit([]byte{0x89, modRM(3, byte(s), byte(d))}, "mov %s, %s", name(d), name(s))
+		x.emit([]byte{0x89, modRM(3, byte(s), byte(d))})
+		if x.text {
+			x.describe("mov %s, %s", name(d), name(s))
+		}
 	}
 }
 
 // alu emits `op d, s` for an "op r/m32, r32" opcode, test included.
 func (x *expansion) alu(opcode byte, d, s backend.Register) {
-	x.emit([]byte{opcode, modRM(3, byte(s), byte(d))}, "%s %s, %s", aluMnemonics[opcode], name(d), name(s))
+	x.emit([]byte{opcode, modRM(3, byte(s), byte(d))})
+	if x.text {
+		x.describe("%s %s, %s", aluMnemonics[opcode], name(d), name(s))
+	}
 }
 
 // immediate emits a group-1 `op d, imm` in appendImmediate's shortest form.
 func (x *expansion) immediate(group byte, d backend.Register, imm uint32) {
 	code := appendImmediate(nil, group, d, imm)
 	if shortImmediate(imm) {
-		x.emit(code, "%s %s, %d", groupMnemonics[group], name(d), int32(imm))
+		x.emit(code)
+		if x.text {
+			x.describe("%s %s, %d", groupMnemonics[group], name(d), int32(imm))
+		}
 		return
 	}
-	x.emit(code, "%s %s, 0x%x", groupMnemonics[group], name(d), imm)
+	x.emit(code)
+	if x.text {
+		x.describe("%s %s, 0x%x", groupMnemonics[group], name(d), imm)
+	}
 }
 func (x *expansion) testImmediate(d backend.Register, imm uint32) {
-	x.emit(append32([]byte{0xf7, modRM(3, 0, byte(d))}, imm), "test %s, 0x%x", name(d), imm)
+	x.emit(append32([]byte{0xf7, modRM(3, 0, byte(d))}, imm))
+	if x.text {
+		x.describe("test %s, 0x%x", name(d), imm)
+	}
 }
 func (x *expansion) shift(group byte, d backend.Register, count byte) {
 	if count == 1 {
-		x.emit([]byte{0xd1, modRM(3, group, byte(d))}, "%s %s, 1", shiftMnemonics[group], name(d))
+		x.emit([]byte{0xd1, modRM(3, group, byte(d))})
+		if x.text {
+			x.describe("%s %s, 1", shiftMnemonics[group], name(d))
+		}
 		return
 	}
-	x.emit([]byte{0xc1, modRM(3, group, byte(d)), count}, "%s %s, %d", shiftMnemonics[group], name(d), count)
+	x.emit([]byte{0xc1, modRM(3, group, byte(d)), count})
+	if x.text {
+		x.describe("%s %s, %d", shiftMnemonics[group], name(d), count)
+	}
 }
 func (x *expansion) shiftCL(group byte, d backend.Register) {
-	x.emit([]byte{0xd3, modRM(3, group, byte(d))}, "%s %s, CL", shiftMnemonics[group], name(d))
+	x.emit([]byte{0xd3, modRM(3, group, byte(d))})
+	if x.text {
+		x.describe("%s %s, CL", shiftMnemonics[group], name(d))
+	}
 }
 
 // double emits shld (left) or shrd d, s by count, or by CL when count < 0.
@@ -217,13 +240,22 @@ func (x *expansion) double(left bool, d, s backend.Register, count int) {
 		opcode, mnemonic = 0xa4, "shld"
 	}
 	if count < 0 {
-		x.emit([]byte{0x0f, opcode + 1, modRM(3, byte(s), byte(d))}, "%s %s, %s, CL", mnemonic, name(d), name(s))
+		x.emit([]byte{0x0f, opcode + 1, modRM(3, byte(s), byte(d))})
+		if x.text {
+			x.describe("%s %s, %s, CL", mnemonic, name(d), name(s))
+		}
 		return
 	}
-	x.emit([]byte{0x0f, opcode, modRM(3, byte(s), byte(d)), byte(count)}, "%s %s, %s, %d", mnemonic, name(d), name(s), count)
+	x.emit([]byte{0x0f, opcode, modRM(3, byte(s), byte(d)), byte(count)})
+	if x.text {
+		x.describe("%s %s, %s, %d", mnemonic, name(d), name(s), count)
+	}
 }
 func (x *expansion) unary(group byte, r backend.Register) {
-	x.emit([]byte{0xf7, modRM(3, group, byte(r))}, "%s %s", unaryMnemonics[group], name(r))
+	x.emit([]byte{0xf7, modRM(3, group, byte(r))})
+	if x.text {
+		x.describe("%s %s", unaryMnemonics[group], name(r))
+	}
 }
 
 // negate64 negates the pair high:low.
@@ -252,41 +284,59 @@ func (x *expansion) memory(reg byte, slot int) ([]byte, string) {
 }
 func (x *expansion) load(r backend.Register, slot int) {
 	m, text := x.memory(byte(r), slot)
-	x.emit(append([]byte{0x8b}, m...), "mov %s, dword ptr %s", name(r), text)
+	x.emit(append([]byte{0x8b}, m...))
+	if x.text {
+		x.describe("mov %s, dword ptr %s", name(r), text)
+	}
 }
 func (x *expansion) store(slot int, r backend.Register) {
 	m, text := x.memory(byte(r), slot)
-	x.emit(append([]byte{0x89}, m...), "mov dword ptr %s, %s", text, name(r))
+	x.emit(append([]byte{0x89}, m...))
+	if x.text {
+		x.describe("mov dword ptr %s, %s", text, name(r))
+	}
 }
 func (x *expansion) storeImmediate(slot int, imm uint32) {
 	m, text := x.memory(0, slot)
-	x.emit(append32(append([]byte{0xc7}, m...), imm), "mov dword ptr %s, 0x%x", text, imm)
+	x.emit(append32(append([]byte{0xc7}, m...), imm))
+	if x.text {
+		x.describe("mov dword ptr %s, 0x%x", text, imm)
+	}
 }
 
 // memoryImmediate emits a group-1 `op dword [slot], imm`.
 func (x *expansion) memoryImmediate(group byte, slot int, imm uint32) {
 	m, text := x.memory(group, slot)
 	if shortImmediate(imm) {
-		x.emit(append(append([]byte{0x83}, m...), byte(imm)), "%s dword ptr %s, %d", groupMnemonics[group], text, int32(imm))
+		x.emit(append(append([]byte{0x83}, m...), byte(imm)))
+		if x.text {
+			x.describe("%s dword ptr %s, %d", groupMnemonics[group], text, int32(imm))
+		}
 		return
 	}
-	x.emit(append32(append([]byte{0x81}, m...), imm), "%s dword ptr %s, 0x%x", groupMnemonics[group], text, imm)
+	x.emit(append32(append([]byte{0x81}, m...), imm))
+	if x.text {
+		x.describe("%s dword ptr %s, 0x%x", groupMnemonics[group], text, imm)
+	}
 }
 
 // sse emits an SSE register form: [prefix] 0F opcode /r [imm8]. prefix 0
 // means none.
-func (x *expansion) sse(prefix, opcode, reg, rm byte, format string, args ...any) {
+func (x *expansion) sse(prefix, opcode, reg, rm byte) {
 	code := []byte{0x0f, opcode, modRM(3, reg, rm)}
 	if prefix != 0 {
 		code = append([]byte{prefix}, code...)
 	}
-	x.emit(code, format, args...)
+	x.emit(code)
 }
 
 // sseMemory emits [prefix] 0F opcode with an XMM register and slot.
 func (x *expansion) sseMemory(prefix, opcode, xmm byte, slot int, mnemonic string) {
 	m, text := x.memory(xmm, slot)
-	x.emit(append([]byte{prefix, 0x0f, opcode}, m...), "%s xmm%d, qword ptr %s", mnemonic, xmm, text)
+	x.emit(append([]byte{prefix, 0x0f, opcode}, m...))
+	if x.text {
+		x.describe("%s %s, qword ptr %s", mnemonic, registerName(xmmField, uint32(xmm)), text)
+	}
 }
 
 func emitExpansion(e *ByteAssembler, steps []expansionStep) {

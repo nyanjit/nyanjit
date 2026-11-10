@@ -85,12 +85,12 @@ func TestFlagFacts(t *testing.T) {
 			}
 			return fact.Width
 		}
-		if f.Modified != tt.modified || width(f.Sign) != tt.sign || width(f.Zero) != tt.zero || width(f.Carry) != tt.carry ||
-			f.Carry.ConditionValid != tt.carryCondition || tt.carryCondition && f.Carry.Condition != op.BranchBelow {
+		if f.Modified != tt.modified || width(f.Sign) != tt.sign || width(f.Zero) != tt.zero || width(f.Carry) != tt.carry || f.Carry.ConditionValid != tt.carryCondition || tt.carryCondition && f.Carry.Condition != op.BranchBelow {
 			t.Errorf("%s: %+v", tt.name, f)
 		}
-		if i386.FlagEffect(tt.ins) != (tt.modified != 0) {
-			t.Errorf("%s: FlagEffect %v", tt.name, i386.FlagEffect(tt.ins))
+		if i386.ModifiedFlags(tt.ins) != 0 !=
+			(tt.modified != 0) {
+			t.Errorf("%s: ModifiedFlags %v", tt.name, i386.ModifiedFlags(tt.ins) != 0)
 		}
 	}
 }
@@ -99,7 +99,7 @@ func TestFlagFacts(t *testing.T) {
 // keep an ADD's carry fact.
 func TestIncrementKeepsCarry(t *testing.T) {
 	for _, operation := range []machine.Opcode{machine.OpInc, machine.OpDec} {
-		s := machine.NewStream(machine.StreamOptions{Size: func(machine.Instruction) int { return 1 }, FlagEffect: i386.FlagEffect, FlagFacts: i386.FlagFacts, ExactFlagFacts: true})
+		s := machine.NewStream(machine.StreamOptions{Size: func(machine.Instruction) int { return 1 }, ModifiedFlags: i386.ModifiedFlags, FlagFacts: i386.FlagFacts})
 		s.Append(machine.Instruction{Op: machine.OpBinary, Arithmetic: op.OpAdd, Bits: 32, A: 0, B: 0, C: 1})
 		s.BindFlagValue(3, 1, 2, op.OpAdd, false)
 		s.Append(machine.Instruction{Op: operation, A: 4, B: 4})
@@ -118,7 +118,7 @@ func TestNarrowZeroAliases(t *testing.T) {
 		bits  uint8
 		alias bool
 	}{{32, false}, {8, true}} {
-		s := machine.NewStream(machine.StreamOptions{Size: func(machine.Instruction) int { return 1 }, FlagEffect: i386.FlagEffect, FlagFacts: i386.FlagFacts, ExactFlagFacts: true})
+		s := machine.NewStream(machine.StreamOptions{Size: func(machine.Instruction) int { return 1 }, ModifiedFlags: i386.ModifiedFlags, FlagFacts: i386.FlagFacts})
 		s.Append(machine.Instruction{Op: machine.OpBinary, Arithmetic: op.OpAdd, Bits: tt.bits, A: 0, B: 0, C: 1})
 		s.BindFlagValue(3, 1, 2, op.OpAdd, false)
 		s.Append(machine.Instruction{Op: machine.OpNarrow, A: 0, B: 0, Imm: 8})
@@ -133,7 +133,7 @@ func TestNarrowZeroAliases(t *testing.T) {
 // and carry, which stay the pair's: its low word, a 32-bit narrowing, does
 // not inherit the 64-bit sign.
 func TestPairFlags(t *testing.T) {
-	s := machine.NewStream(machine.StreamOptions{Size: func(machine.Instruction) int { return 1 }, FlagEffect: i386.FlagEffect, FlagFacts: i386.FlagFacts, ExactFlagFacts: true})
+	s := machine.NewStream(machine.StreamOptions{Size: func(machine.Instruction) int { return 1 }, ModifiedFlags: i386.ModifiedFlags, FlagFacts: i386.FlagFacts})
 	s.Append(machine.Instruction{Op: machine.OpBinary, Arithmetic: op.OpAdd, Bits: 32, A: 0, B: 0, C: 1})
 	s.Append(machine.Instruction{Op: machine.OpReload, A: 1})
 	s.Append(machine.Instruction{Op: machine.OpBinaryCarry, Arithmetic: op.OpAdd, A: 2, B: 2, C: 1})

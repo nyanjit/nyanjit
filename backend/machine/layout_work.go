@@ -53,7 +53,7 @@ func (s *Stream) releaseWork(poison bool) {
 	s.layout.located = s.layout.located[:0]
 	// Callbacks and flag facts can retain caller storage; they are not scratch.
 	s.size = nil
-	s.flagEffect = nil
+	s.modifiedFlags = nil
 	s.flagFacts = nil
 	s.flags = FlagState{}
 	s.previousZero = FlagFact{}

@@ -70,7 +70,7 @@ func check386Vector(t *testing.T, i machine.Instruction, wantHex, text string) {
 	if !bytes.Equal(a.Bytes(), want) || x.AssembledSize() != len(want) || i386.VectorSize(i, abi.StackNoUse, 0) != len(want) || i386.PhysicalSize(i, abi.StackNoUse, 0) != len(want) || !strings.Contains(x.Text(), text) {
 		t.Fatalf("%+v got%x want%x text%s", i, a.Bytes(), want, x.Text())
 	}
-	if i386.FlagEffect(i) {
+	if i386.ModifiedFlags(i) != 0 {
 		t.Fatal("SIMD unexpectedly modifies GP flags")
 	}
 }

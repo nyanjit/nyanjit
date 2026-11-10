@@ -17,12 +17,12 @@ func floatPlan(ins machine.Instruction, p *planCode) {
 		if to {
 			rr(0x66, 0x6e, fp, byte(gp))
 			if p.text {
-				p.line("movd xmm%d, %s", fp, name(gp))
+				p.floatMoveText(to, fp, gp)
 			}
 		} else {
 			rr(0x66, 0x7e, fp, byte(gp))
 			if p.text {
-				p.line("movd %s, xmm%d", name(gp), fp)
+				p.floatMoveText(to, fp, gp)
 			}
 		}
 	}
@@ -32,7 +32,7 @@ func floatPlan(ins machine.Instruction, p *planCode) {
 			movd(true, 2, hi)
 			rr(0x66, 0x62, dst, 2)
 			if p.text {
-				p.line("punpckldq xmm%d, xmm2", dst)
+				p.floatPairText("punpckldq", dst, 2)
 			}
 		}
 	}
@@ -43,7 +43,7 @@ func floatPlan(ins machine.Instruction, p *planCode) {
 			rr(0x66, 0x70, 2, src)
 			p.code = append(p.code, 0x55)
 			if p.text {
-				p.line("pshufd xmm2, xmm%d, 0x55", src)
+				p.floatShuffleText(src)
 			}
 			movd(false, 2, hi)
 		}
@@ -59,7 +59,7 @@ func floatPlan(ins machine.Instruction, p *planCode) {
 		if dst != src {
 			rr(0x66, 0x28, dst, src)
 			if p.text {
-				p.line("movapd xmm%d, xmm%d", dst, src)
+				p.floatPairText("movapd", dst, src)
 			}
 		}
 	}
@@ -97,7 +97,7 @@ func floatPlan(ins machine.Instruction, p *planCode) {
 		src := input(ins.B, ins.HighB, 0, sw)
 		rr(prefix, opcode, dst, src)
 		if p.text {
-			p.line("%s xmm%d, xmm%d", mnemonic, dst, src)
+			p.line("%s %s, %s", mnemonic, registerName(xmmField, uint32(dst)), registerName(xmmField, uint32(src)))
 		}
 	case machine.OpFloatBinary:
 		left, right := input(ins.B, ins.HighB, 0, width), input(ins.C, ins.HighC, 1, width)
@@ -115,7 +115,7 @@ func floatPlan(ins machine.Instruction, p *planCode) {
 		opcode, mnemonic := sseArithmetic(ins.Arithmetic)
 		rr(prefix, opcode, dst, right)
 		if p.text {
-			p.line("%s%s xmm%d, xmm%d", mnemonic, suffix, dst, right)
+			p.line("%s%s %s, %s", mnemonic, suffix, registerName(xmmField, uint32(dst)), registerName(xmmField, uint32(right)))
 		}
 	case machine.OpFloatBits:
 		src := input(ins.B, ins.HighB, 1, width)
@@ -126,12 +126,30 @@ func floatPlan(ins machine.Instruction, p *planCode) {
 		}
 		rr(0x66, opcode, dst, 0)
 		if p.text {
-			p.line("%s xmm%d, xmm0", mnemonic, dst)
+			p.line("%s %s, xmm0", mnemonic, registerName(xmmField, uint32(dst)))
 		}
 	}
 	if !backend.IsVectorRegister(ins.A) {
 		transferOut(width, dst, ins.A, ins.HighA)
 	}
+}
+
+// Keep view formatting outside the transfer closures so byte-only plans retain
+// their inlining budget.
+func (p *planCode) floatMoveText(to bool, fp uint8, gp backend.Register) {
+	a, b := registerName(xmmField, uint32(fp)), name(gp)
+	if !to {
+		a, b = b, a
+	}
+	p.line("movd %s, %s", a, b)
+}
+
+func (p *planCode) floatPairText(mnemonic string, dst, src uint8) {
+	p.line("%s %s, %s", mnemonic, registerName(xmmField, uint32(dst)), registerName(xmmField, uint32(src)))
+}
+
+func (p *planCode) floatShuffleText(src uint8) {
+	p.line("pshufd xmm2, %s, 0x55", registerName(xmmField, uint32(src)))
 }
 
 func FloatSize(ins machine.Instruction) int {

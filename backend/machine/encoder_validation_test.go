@@ -248,7 +248,8 @@ func FuzzEncoderVisit(f *testing.F) {
 					_, _ = arm64.ImplicitWrites(ins), arm64.FlagFacts(ins)
 				case 1:
 					a, size = amd64.NewByteAssembler(stack, 0), amd64.PhysicalSize
-					_, _ = amd64.FlagFacts(ins), amd64.FlagEffect(ins)
+					_, _ = amd64.FlagFacts(ins), amd64.ModifiedFlags(ins) != 0
+
 				case 2:
 					a, size = riscv64.NewByteAssembler(stack, 0), riscv64.PhysicalSize
 					_ = riscv64.ImplicitWrites(ins, stack, 0)
@@ -257,7 +258,8 @@ func FuzzEncoderVisit(f *testing.F) {
 					_ = loong64.ImplicitWrites(ins, stack, 0)
 				case 4:
 					a, size = i386.NewByteAssembler(stack), i386.PhysicalSize
-					_ = i386.FlagEffect(ins)
+					_ = i386.ModifiedFlags(ins) != 0
+
 				}
 				err := machine.Visit(ins, a)
 				if err == nil {
@@ -280,7 +282,8 @@ func FuzzEncoderVisit(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, _, _ = emitter.ImplicitWrites(ins), emitter.SpecialWrites(ins), emitter.FlagEffect(ins)
+		_, _, _ = emitter.ImplicitWrites(ins), emitter.SpecialWrites(ins), emitter.ModifiedFlags(ins) != 0
+
 		want := 0
 		if plan, err := emitter.Expand(ins, 0); err == nil && ins.Op != machine.OpLiteralData {
 			a := ppc64.NewByteAssembler()

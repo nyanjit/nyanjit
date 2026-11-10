@@ -332,7 +332,11 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			}
 		}
 	}
+	fragmentCount := 0
 	for id, step := range e.steps {
+		if step.kind == stepBuilder {
+			fragmentCount++
+		}
 		if step.kind != stepExit {
 			continue
 		}
@@ -385,9 +389,16 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		buffers = new(controlBuffers)
 	}
 	fragments := resetBufferTracked(&buffers.fragments, &buffers.history.fragments, len(e.steps))
+	var fragmentMeasures [][]fragmentMeasure
+	// Single-fragment programs spend more copying metadata than they save
+	// in callbacks. Online records bodies after their source streams expire.
+	if fragmentCount > 1 && !onlineAllocation {
+		fragmentMeasures = resetBufferTracked(&buffers.fragmentMeasures, &buffers.history.fragmentMeasures, len(e.steps))
+	}
 	buffers.maps.homesUsed, buffers.maps.slotsUsed = 0, 0
 	// Fragment copies live until the pass assembles them; they share chunks.
 	fragmentArena := buffers.arenas.fragments[:0]
+	measureArena := buffers.arenas.measures[:0]
 	// Each fragment's body is copied into fragments before the next fragment
 	// emitter builds one, so the bodies share one buffer.
 	var bodyBuffer *[]locatedInsn
@@ -401,7 +412,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	// double up to 16 emitters, so a stale pointer to one keeps little else
 	// alive.
 	emitterChunk := buffers.arenas.emitters[:0]
-	fragmentInsns, emitterCount := 0, 0
+	fragmentInsns, measuredInsns, emitterCount := 0, 0, 0
 	// The steps' export registers share chunks; a step reads its own.
 	var exportRegisterArena []int
 	if e.scratch != nil {
@@ -410,6 +421,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		defer func() {
 			a := &buffers.arenas
 			a.fragments = keepArena(fragmentArena, &a.history.fragments, fragmentInsns)
+			a.measures = keepArena(measureArena, &a.history.measures, measuredInsns)
 			a.bodies = keepArena(*bodyBuffer, &a.history.bodies, cap(*bodyBuffer))
 			a.emitters = keepArena(emitterChunk, &a.history.emitters, emitterCount)
 		}()
@@ -681,10 +693,19 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			}
 			if selectErr == nil {
 				fastProgram.PreferredRegisters = program.PreferredRegisters
+				if options.Stack == abi.StackNoUse && target.Architecture() == "386" &&
+					fastProgram.Values[fastProgram.Result].Words == 2 {
+					fastProgram.ReservedSlots = e.reservedSlots
+				}
 				fastEmitter := leaseFragmentEmitter()
 				allocations++
 				fastPhysical, fastWorkspace, fastWritten, allocErr := allocateBranchBlock(fastProgram, target, fastEmitter, allocationBuffers)
-				if allocErr == nil && fastWorkspace == 0 &&
+				// A 386 pair may spill to workspace even when its predicate
+				// consumes only flags. The ordinary fragment path already
+				// accounts for that workspace and its slot references.
+				workspaceOK := fastWorkspace == 0 || options.Stack == abi.StackNoUse &&
+					target.Architecture() == "386" && fastProgram.Values[fastProgram.Result].Words == 2
+				if allocErr == nil && workspaceOK &&
 					flagOnlyBranch(e.steps[id+1].predicate, s.ops, fastProgram, fastPhysical.flags, target.Architecture(), options.Harden) {
 					program, physical, workspace, fragmentWritten = fastProgram, fastPhysical, fastWorkspace, fastWritten
 					fastFlags = true
@@ -788,6 +809,13 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		emitter.(*physicalEmitter).callAreaBytes = max(emitter.(*physicalEmitter).callAreaBytes, physical.callAreaBytes)
 		fragmentInsns += physical.code.count()
 		fragments[id] = carve(&fragmentArena, physical.code.count())
+		if fragmentMeasures != nil {
+			measuredInsns += physical.code.count()
+			fragmentMeasures[id] = carve(&measureArena, physical.code.count())
+			for n := range physical.code.count() {
+				fragmentMeasures[id] = append(fragmentMeasures[id], physical.fragmentMeasure(n))
+			}
+		}
 		for n := range physical.code.count() {
 			ins := physical.code.at(n)
 			fragments[id] = append(fragments[id], ins)
@@ -1346,9 +1374,12 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				return nil
 			}
 			if _, ok := currentPairs[node.Value]; ok {
+				// The pair comparison changes CPU flags on each short-circuit path.
+				currentFlags = flagState{}
 				return emitPairedRegisters(stream, node, currentPairs, yes, no, fallthroughLabel)
 			}
 			if target.RegisterBits() == 32 && instructionBits(currentOps[node.Value]) == 64 {
+				currentFlags = flagState{}
 				return emitPairedPredicate(stream, node, currentSlots, edgeScratchSlot, yes, no, fallthroughLabel, &written)
 			}
 			if !node.WithValue && node.Immediate == 0 &&
@@ -1589,8 +1620,14 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			for n, ins := range fragment {
 				if floatBranchValid && floatBranchDiscard && n == len(fragment)-1 {
 					ins.A = 31 // WZR discards CSET, retaining FCMP's NZCV.
+					stream.append(ins)
+					continue
 				}
-				stream.append(ins)
+				if fragmentMeasures != nil {
+					stream.appendMeasured(ins, fragmentMeasures[id][n])
+				} else {
+					stream.append(ins)
+				}
 			}
 		case stepJump:
 			if err := edgeMoves(id, 0); err != nil {
@@ -1793,15 +1830,15 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			extras++
 		}
 	}
-	// Without a finished pool the program holds the resolved instructions
-	// unchanged, so a pass to repeat stops before building it.
-	unchanged := pool == 0 || kind.layout()
-	if unchanged {
-		recordResolvedImplicitWrites(target, resolved, &written)
-		if missing := unsavedPreservedWrites(target, stream, &written); len(missing) != 0 {
-			return emissionArtifact{}, abi.EmissionReport{}, unsavedPreservedError{missing}
-		}
+	// Reject writes already visible in the resolved stream before building
+	// owned output, including when a literal pool still needs finishing.
+	recordResolvedImplicitWrites(target, resolved, &written)
+	if missing := unsavedPreservedWrites(target, stream, &written); len(missing) != 0 {
+		return emissionArtifact{}, abi.EmissionReport{}, unsavedPreservedError{missing}
 	}
+	// Finishing literals may expose additional implicit writes; keep that
+	// check after the pool has its final offsets as well.
+	unchanged := pool == 0 || kind.layout()
 	physical := physicalProgram{code: newPhysicalCode(len(resolved)+pool, extras+pool), codeBytes: stream.machineStream().PC(), stackBytes: frame}
 	for n := range resolved {
 		physical.code.add(&resolved[n].Instruction, resolved[n].PC)

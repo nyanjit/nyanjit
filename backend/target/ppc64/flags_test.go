@@ -74,7 +74,7 @@ func TestPPCFlagFactsAreWidthAndResourceSpecific(t *testing.T) {
 			}
 		}
 		narrow := machine.Instruction{Op: machine.OpNarrow, A: 3, B: 3, Imm: 32}
-		if emitter.FlagEffect(narrow) || emitter.FlagFacts(narrow).Modified != 0 {
+		if emitter.ModifiedFlags(narrow) != 0 || emitter.FlagFacts(narrow).Modified != 0 {
 			t.Fatal("unrequested parameter/FP normalization modifies flags")
 		}
 		narrow.FlagRequest = machine.FlagZero
@@ -150,7 +150,7 @@ func TestCTRLoopExpansionAndEffects(t *testing.T) {
 				t.Fatalf("BDNZ encoding=%#x,%v", word, err)
 			}
 		}
-		if emitter.FlagEffect(ins) || emitter.FlagFacts(ins).Modified != 0 || len(emitter.ImplicitWrites(ins)) != 0 {
+		if emitter.ModifiedFlags(ins) != 0 || emitter.FlagFacts(ins).Modified != 0 || len(emitter.ImplicitWrites(ins)) != 0 {
 			t.Fatal("CTR loop must preserve S/Z/C and all GPRs")
 		}
 		if writes := emitter.SpecialWrites(ins); !slices.Equal(writes, []machine.Resource{{Class: machine.ResourceCountRegister}}) {
@@ -158,7 +158,7 @@ func TestCTRLoopExpansionAndEffects(t *testing.T) {
 		}
 	}
 	set := machine.Instruction{Op: machine.OpSetCount, A: 3}
-	if emitter.Size(set) != 4 || emitter.FlagEffect(set) || len(emitter.ImplicitWrites(set)) != 0 {
+	if emitter.Size(set) != 4 || emitter.ModifiedFlags(set) != 0 || len(emitter.ImplicitWrites(set)) != 0 {
 		t.Fatal("CTR initialization changed another resource")
 	}
 }

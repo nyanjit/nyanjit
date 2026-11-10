@@ -27,9 +27,41 @@ Profile the current target/tier before attributing cost to the newest change. 38
 
 Check both cold/one-off and recurring/alternating demand. Lost stream history remembered 16,006 instructions for a roughly 124k-instruction workload, causing nine grows, about 70 MB allocated and 57 MB copied per lowering. Observing before trim and retaining recurring demand improved optimized 386 15.6% with 55% less B/op, but loong64 sign-aliases regressed 3-6% because scanning retained memory outweighed reuse. Retention is a measured tradeoff.
 
-The packed program first saved 10-26% memory but slowed compilation 1.8-9.2%. Narrow field stores followed by 136-byte copies stalled store forwarding. In-place packing/decoding, batches of 16 and specialized FP/spill queries changed the outcome to 0.5-5.9% faster across targets while keeping the memory reduction. The cited 64-byte packed/136-byte located sizes describe the 64-bit build host; current `compile/physical_code_test.go` explicitly checks 52/88 bytes on a 32-bit host. Compiling a 386 target on a 64-bit host does not change the Go struct layout.
+The packed program first saved 10-26% memory but slowed compilation 1.8-9.2%. Narrow field stores followed by 136-byte copies stalled store forwarding. In-place packing/decoding, batches of 16 and specialized FP/spill queries changed the outcome to 0.5-5.9% faster across targets while keeping the memory reduction. The historical 64-byte packed/136-byte located sizes describe the 64-bit build host; the 2026-11-06 sweep reduced the packed form to 56 bytes using inline 32-bit PCs/slots and full-width side-table outliers. `compile/physical_code_test.go` checks 56/136 bytes on a 64-bit host and 52/88 on a 32-bit host. Compiling a 386 target on a 64-bit host does not change the Go struct layout.
 
 Keep baselines visible. The initial compact-only 10-26% memory result and the work-summary 18-38% reduction against 537ae6f use different comparisons. Likewise, older and later Cranelift ratios came from separate runs. Source documents retain the exact measurements; do not combine their percentages. BenchmarkZZW8 is a historical local harness absent from the checkout.
+
+## Measured fragment reuse (2026-11-06)
+
+The approved Stream.AppendMeasured API reuses known sizes and conservative
+S/Z/C/Other masks while invalidating modified facts. Direct control lowering caches
+one word per instruction only for multiple-fragment functions; an all-fragment
+prototype hurt large 386 chains through extra scratch work. Its arena is fully
+budgeted/poisoned/decayed, packed instruction sizes are unchanged, and finished
+Units retain no source Stream. The experimental Online path cannot lend source
+streams until its late record callbacks, so it keeps ordinary append. Rewrites
+fall back when measurements change. POWER auxiliary CR writes now carry
+FlagOther and use the measured path.
+Branch compaction's direct linear walk preserves its validation and outputs.
+See [the report](../JOURNAL.md#measured-fragment-append-and-branch-traversal-2026-11-06) for matched timings and
+held-result evidence; short B/op samples above the recurring-demand threshold
+can be dominated by pool warmup and do not prove retained-memory changes.
+
+## Optional modified-mask callbacks (2026-11-06)
+
+The approved StreamOptions.ModifiedFlags callback skips full FlagState returns
+when no tracked flag changes; nonzero effects still obtain facts for binding.
+It also serves mask queries and layout rewrites. i386 enables it using its
+approved public ModifiedFlags helper, independently checked against full facts.
+Every target now supplies the authoritative mask query. Nil means no writes;
+FlagFacts.Modified is ignored. Mask-only configurations infer no arithmetic
+provenance. FlagOther represents auxiliary writers, and callback reset/rewind
+requires explicit coverage. The boolean/exactness and legacy inference options
+have been removed.
+Matched 386 loop-kernel controls improve about 0.6-1.5%; short large-chain
+results change sign with a longer timing budget, so do not overstate that case.
+No instruction arena was added. See
+[the completion report](../JOURNAL.md#stream-masks-and-the-386-callback-2026-11-06).
 
 ## Files
 

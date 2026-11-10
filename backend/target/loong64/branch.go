@@ -6,10 +6,25 @@ import (
 	"github.com/moriyoshi/nyanjit/backend/op"
 )
 
-func (e *ByteAssembler) Ret()     { e.emit(0x4c000020, "jirl r0, r1, 0") }
-func (e *ByteAssembler) Syscall() { e.emit(0x002b0000, "syscall 0") }
-func (e *ByteAssembler) CallC()   { e.emit(0x4c000281, "jirl r1, r20, 0") }
-func (e *ByteAssembler) CallGo()  { e.CallC() }
+func (e *ByteAssembler) Ret() {
+	e.emit(0x4c000020)
+	if !e.sizeOnly {
+		e.describe("jirl r0, r1, 0")
+	}
+}
+func (e *ByteAssembler) Syscall() {
+	e.emit(0x002b0000)
+	if !e.sizeOnly {
+		e.describe("syscall 0")
+	}
+}
+func (e *ByteAssembler) CallC() {
+	e.emit(0x4c000281)
+	if !e.sizeOnly {
+		e.describe("jirl r1, r20, 0")
+	}
+}
+func (e *ByteAssembler) CallGo() { e.CallC() }
 func (e *ByteAssembler) Compare(i machine.Instruction) error {
 	if !e.require((validInstructionRegisters(i))) {
 		return e.err
@@ -75,14 +90,20 @@ func (e *ByteAssembler) farJump(from, to int) {
 	hi := (v + 2048) >> 12
 	lo := v - hi<<12
 	e.upper(0x1c000000, "pcaddu12i", 19, uint64(hi))
-	e.emit(0x4c000000|(uint32(lo>>2)&0xffff)<<10|19<<5, "jirl r0, r19, %d", lo)
+	e.emit(0x4c000000 | (uint32(lo>>2)&0xffff)<<10 | 19<<5)
+	if !e.sizeOnly {
+		e.describe("jirl r0, r19, %d", lo)
+	}
 }
 func (e *ByteAssembler) b(from, to int) {
 	if !e.require(e.displacement(from, to, 28, 4)) {
 		return
 	}
 	v := uint32((int64(to) - int64(from)) >> 2)
-	e.emit(0x50000000|(v&0xffff)<<10|(v>>16&0x3ff), "b 0x%x", to)
+	e.emit(0x50000000 | (v&0xffff)<<10 | (v >> 16 & 0x3ff))
+	if !e.sizeOnly {
+		e.describe("b 0x%x", to)
+	}
 }
 func (e *ByteAssembler) Jump(to int) { e.JumpForm(to, false) }
 func (e *ByteAssembler) JumpForm(to int, long bool) {
@@ -108,7 +129,10 @@ func (e *ByteAssembler) JumpIfRange(c op.BranchCondition, to int, long, far bool
 	}
 	op, name, a, b := branch(c, e.left, e.right)
 	if !long {
-		e.emit(op|(uint32((to-e.pc)>>2)&0xffff)<<10|uint32(a)<<5|uint32(b), "%s r%d, r%d, 0x%x", name, a, b, to)
+		e.emit(op | (uint32((to-e.pc)>>2)&0xffff)<<10 | uint32(a)<<5 | uint32(b))
+		if !e.sizeOnly {
+			e.describe("%s %s, %s, 0x%x", name, registerSpelling(a), registerSpelling(b), to)
+		}
 		return
 	}
 	skip := 8
@@ -117,7 +141,10 @@ func (e *ByteAssembler) JumpIfRange(c op.BranchCondition, to int, long, far bool
 	}
 	op ^= 0x04000000
 	inv := invertedBranch(name)
-	e.emit(op|uint32(skip/4)<<10|uint32(a)<<5|uint32(b), "%s r%d, r%d, 0x%x", inv, a, b, e.pc+skip)
+	e.emit(op | uint32(skip/4)<<10 | uint32(a)<<5 | uint32(b))
+	if !e.sizeOnly {
+		e.describe("%s %s, %s, 0x%x", inv, registerSpelling(a), registerSpelling(b), e.pc+skip)
+	}
 	if far {
 		e.farJump(e.pc+4, to)
 	} else {
@@ -138,7 +165,10 @@ func (e *ByteAssembler) BranchZeroRange(r backend.Register, width uint8, nz bool
 	}
 	if !long {
 		v := uint32((to - e.pc) >> 2)
-		e.emit(op|(v&0xffff)<<10|uint32(r)<<5|(v>>16&31), "%s r%d, 0x%x", name, r, to)
+		e.emit(op | (v&0xffff)<<10 | uint32(r)<<5 | (v >> 16 & 31))
+		if !e.sizeOnly {
+			e.describe("%s %s, 0x%x", name, registerSpelling(r), to)
+		}
 		return
 	}
 	skip := 8
@@ -151,7 +181,10 @@ func (e *ByteAssembler) BranchZeroRange(r backend.Register, width uint8, nz bool
 	} else {
 		name = "bnez"
 	}
-	e.emit(op|uint32(skip/4)<<10|uint32(r)<<5, "%s r%d, 0x%x", name, r, e.pc+skip)
+	e.emit(op | uint32(skip/4)<<10 | uint32(r)<<5)
+	if !e.sizeOnly {
+		e.describe("%s %s, 0x%x", name, registerSpelling(r), e.pc+skip)
+	}
 	if far {
 		e.farJump(e.pc+4, to)
 	} else {

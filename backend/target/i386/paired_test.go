@@ -49,7 +49,8 @@ func TestPairedImmediateShiftEncodings(t *testing.T) {
 			}
 			// Word moves alone keep the flags.
 			writes := strings.Contains(tt.text, "sh") || strings.Contains(tt.text, "sar")
-			if i386.PhysicalSize(ins, abi.StackNoUse, 0) != len(want) || i386.FlagEffect(ins) != writes {
+			if i386.PhysicalSize(ins, abi.StackNoUse, 0) != len(want) || i386.ModifiedFlags(ins) != 0 !=
+				writes {
 				t.Fatal("wrong size/flag effect")
 			}
 		})

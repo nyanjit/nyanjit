@@ -49,9 +49,9 @@ func floatPlan(code []byte, ins machine.Instruction, lines *[]vectorLine) ([]byt
 		}
 		code = appendFPTransfer(code, width, to, fp, uint8(gp))
 		if text && to {
-			line("%s xmm%d, %s", op, fp, names[gp])
+			line("%s %s, %s", op, registerName(xmm, uint32(fp)), names[gp])
 		} else if text {
-			line("%s %s, xmm%d", op, names[gp], fp)
+			line("%s %s, %s", op, names[gp], registerName(xmm, uint32(fp)))
 		}
 	}
 	input := func(reg backend.Register, temp uint8, width uint8) uint8 {
@@ -72,7 +72,7 @@ func floatPlan(code []byte, ins machine.Instruction, lines *[]vectorLine) ([]byt
 			if a != b {
 				rr(0x66, 0x28, a, b, false)
 				if text {
-					line("movapd xmm%d, xmm%d", a, b)
+					line("movapd %s, %s", registerName(xmm, uint32(a)), registerName(xmm, uint32(b)))
 				}
 			}
 		} else if backend.IsVectorRegister(ins.A) {
@@ -91,7 +91,7 @@ func floatPlan(code []byte, ins machine.Instruction, lines *[]vectorLine) ([]byt
 		if dst != src {
 			rr(0x66, 0x28, dst, src, false)
 			if text {
-				line("movapd xmm%d, xmm%d", dst, src)
+				line("movapd %s, %s", registerName(xmm, uint32(dst)), registerName(xmm, uint32(src)))
 			}
 		}
 		operation, name := byte(0x57), "xorpd"
@@ -100,7 +100,7 @@ func floatPlan(code []byte, ins machine.Instruction, lines *[]vectorLine) ([]byt
 		}
 		rr(0x66, operation, dst, 0, false)
 		if text {
-			line("%s xmm%d, xmm0", name, dst)
+			line("%s %s, xmm0", name, registerName(xmm, uint32(dst)))
 		}
 	} else if ins.Op == machine.OpFloatUnary {
 		sw, opcode, name := width, byte(0x51), "sqrt"+suffix
@@ -117,20 +117,20 @@ func floatPlan(code []byte, ins machine.Instruction, lines *[]vectorLine) ([]byt
 		src := input(ins.B, 0, sw)
 		rr(prefix, opcode, dst, src, false)
 		if text {
-			line("%s xmm%d, xmm%d", name, dst, src)
+			line("%s %s, %s", name, registerName(xmm, uint32(dst)), registerName(xmm, uint32(src)))
 		}
 	} else if ins.Op == machine.OpFloatBinary {
 		left, right := input(ins.B, 0, width), input(ins.C, 1, width)
 		if dst != left {
 			rr(0x66, 0x28, dst, left, false)
 			if text {
-				line("movapd xmm%d, xmm%d", dst, left)
+				line("movapd %s, %s", registerName(xmm, uint32(dst)), registerName(xmm, uint32(left)))
 			}
 		}
 		opcode, name := sseArithmetic(ins.Arithmetic)
 		rr(prefix, opcode, dst, right, false)
 		if text {
-			line("%s%s xmm%d, xmm%d", name, suffix, dst, right)
+			line("%s%s %s, %s", name, suffix, registerName(xmm, uint32(dst)), registerName(xmm, uint32(right)))
 		}
 	} else if ins.Op == machine.OpFloatFMA {
 		z, x, y := input(ins.D, 0, width), input(ins.B, 1, width), input(ins.C, 2, width)
@@ -142,7 +142,7 @@ func floatPlan(code []byte, ins machine.Instruction, lines *[]vectorLine) ([]byt
 		} else if dst != z {
 			rr(0x66, 0x28, dst, z, false)
 			if text {
-				line("movapd xmm%d, xmm%d", dst, z)
+				line("movapd %s, %s", registerName(xmm, uint32(dst)), registerName(xmm, uint32(z)))
 			}
 		}
 		b2 := byte(0xe2 ^ (dst>>3)<<7 ^ (rm>>3)<<5)
@@ -152,7 +152,7 @@ func floatPlan(code []byte, ins machine.Instruction, lines *[]vectorLine) ([]byt
 		}
 		code = append(code, 0xc4, b2, b3, opcode, 0xc0|(dst&7)<<3|rm&7)
 		if text {
-			line("%s xmm%d, xmm%d, xmm%d", name, dst, source, rm)
+			line("%s %s, %s, %s", name, registerName(xmm, uint32(dst)), registerName(xmm, uint32(source)), registerName(xmm, uint32(rm)))
 		}
 	}
 	if !backend.IsVectorRegister(ins.A) {

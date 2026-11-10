@@ -45,3 +45,26 @@ func TestCArgumentExtensionAcrossArchitectures(t *testing.T) {
 		}
 	}
 }
+
+func Test386ManagedCalleeReachesBridgeAsConstant(t *testing.T) {
+	for _, address := range []uint64{0x7000, 0x100007000} {
+		options := mustTarget(t, TargetSpec{Architecture: "386"}).options(Func{ABI: abi.C, Context: ContextGoManaged, Stack: StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}})
+		ops := []instruction{{Op: opConst, Bits: 64, Imm: address}, {Op: opConst, Bits: 64, Imm: 7}, {Op: opCallC, Args: []int{0, 1}}}
+		program, err := selectProgram(ops, nil, 0, 2, newMachineTarget(options))
+		if err != nil {
+			t.Fatal(err)
+		}
+		callee := program.Instructions[len(program.Instructions)-1].Args[0]
+		if !program.Values[callee].Constant {
+			t.Fatal("selection materialized a managed constant callee")
+		}
+		if err := bridgeManagedCCalls(&program, options, emitText); err != nil {
+			t.Fatal(err)
+		}
+		call := program.Instructions[len(program.Instructions)-1]
+		packed := program.Values[call.Args[1]]
+		if !packed.Constant || packed.Imm != 1<<32|0x7000 {
+			t.Fatalf("bridge callee %+v, want low address with one wide-argument bit", packed)
+		}
+	}
+}

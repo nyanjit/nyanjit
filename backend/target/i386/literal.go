@@ -43,6 +43,6 @@ func (e *TextAssembler) Literal(i machine.Instruction) error {
 	}
 	// Text needs no process address: the symbolic pool PC retains the same
 	// relocation and byte-size information as native assembly.
-	e.record("%s xmm%d, [literal + %#x]", mnemonic, backend.VectorNumber(i.A), i.Disp)
+	e.record("%s %s, [literal + %#x]", mnemonic, registerName(xmmField, uint32(backend.VectorNumber(i.A))), i.Disp)
 	return e.ByteAssembler.Literal(i)
 }

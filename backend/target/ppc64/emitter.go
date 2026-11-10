@@ -114,7 +114,7 @@ func (e *Emitter) Expand(ins machine.Instruction, pc int) ([]Instruction, error)
 // expand appends the expansion of ins at pc to p.
 func (p *expansion) expand(ins machine.Instruction, pc int) error {
 	clearUnused(&ins)
-	if pc < 0 || pc%4 != 0 || !ins.ByteOrder.Valid() {
+	if pc < 0 || pc%4 != 0 || !ins.ByteOrder.Valid() || ins.FlagRequest & ^(machine.FlagSign|machine.FlagZero|machine.FlagCarry) != 0 {
 		return machine.ErrUnsupportedOperation
 	}
 	if ins.ByteOrder != op.ByteOrderNative {
@@ -256,6 +256,9 @@ func (p *expansion) shift(operation op.Opcode, width uint8, dst, source backend.
 }
 
 func (p *expansion) memory(load bool, data, base backend.Register, displacement uint64, index int, order op.ByteOrder) error {
+	if err := requireRA(uint32(base)); err != nil {
+		return err
+	}
 	native := op.ByteOrderLittleEndian
 	if !order.Valid() {
 		return machine.ErrUnsupportedOperation
@@ -534,6 +537,9 @@ func (p *expansion) operation(ins machine.Instruction, pc int) error {
 			p.emit(Instruction{Op: Add, A: ins.A, B: ins.B, C: 11})
 		}
 	case machine.OpSelect:
+		if err := requireRA(uint32(ins.D)); err != nil {
+			return err
+		}
 		p.emit(Instruction{Op: Cmpli, B: ins.B, Bits: 64})
 		p.emit(Instruction{Op: Isel, A: ins.A, B: ins.D, C: ins.C, BI: 2})
 	case machine.OpSelectFlags:
@@ -548,8 +554,8 @@ func (p *expansion) operation(ins machine.Instruction, pc int) error {
 		if bo == 4 {
 			set, clear = clear, set
 		}
-		if set == 0 {
-			return machine.ErrInvalidInstruction
+		if err := requireRA(uint32(set)); err != nil {
+			return err
 		}
 		p.emit(Instruction{Op: Isel, A: ins.A, B: set, C: clear, BI: bi})
 	case machine.OpLoad64:
@@ -569,6 +575,13 @@ func (p *expansion) operation(ins machine.Instruction, pc int) error {
 		}
 		return p.memory(false, ins.C, ins.A, 0, int(ins.B), ins.ByteOrder)
 	case machine.OpLoad16, machine.OpLoad32, machine.OpStore16, machine.OpStore32:
+		base := ins.B
+		if ins.Op == machine.OpStore16 || ins.Op == machine.OpStore32 {
+			base = ins.A
+		}
+		if err := requireRA(uint32(base)); err != nil {
+			return err
+		}
 		if !ins.ByteOrder.Valid() || ins.ByteOrder == op.ByteOrderBigEndian {
 			return machine.ErrUnsupportedOperation
 		}
@@ -586,8 +599,14 @@ func (p *expansion) operation(ins machine.Instruction, pc int) error {
 		}
 		p.emit(Instruction{Op: op, A: a, B: b})
 	case machine.OpLoad8:
+		if err := requireRA(uint32(ins.B)); err != nil {
+			return err
+		}
 		p.emit(Instruction{Op: Lbz, A: ins.A, B: ins.B})
 	case machine.OpStore8:
+		if err := requireRA(uint32(ins.A)); err != nil {
+			return err
+		}
 		p.emit(Instruction{Op: Stb, A: ins.B, B: ins.A})
 	case machine.OpFloatSpill, machine.OpFloatReload:
 		if ins.Slot < 0 {
@@ -947,15 +966,4 @@ func (e *Emitter) SpecialWrites(ins machine.Instruction) []machine.Resource {
 		}
 	}
 	return result
-}
-
-// FlagEffect reports modifications of condition/status resources, including
-// auxiliary CR fields used to branch on carry.
-func (e *Emitter) FlagEffect(ins machine.Instruction) bool {
-	for _, resource := range e.SpecialWrites(ins) {
-		if resource.Class == machine.ResourceConditionField || resource.Class == machine.ResourceIntegerStatus {
-			return true
-		}
-	}
-	return false
 }

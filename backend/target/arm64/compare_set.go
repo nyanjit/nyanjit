@@ -30,7 +30,7 @@ func compareSetSignedNarrow(c op.BranchCondition, w uint8) bool {
 // extended-register compare, where register 31 is SP, so it takes X0-X30.
 func validCompareSet(c op.BranchCondition, w uint8, d, a, b backend.Register) bool {
 	return c <= op.BranchAbove && validWidth(w) && validGeneralRegisters(d, a, b) &&
-		(!compareSetSignedNarrow(c, w) || d < 31 && a < 31 && b < 31)
+		(!compareSetSignedNarrow(c, w) || validRegister(xn, uint32(d)) && validRegister(xn, uint32(a)) && validRegister(xn, uint32(b)))
 }
 
 // compareSetPlan returns the words of an OpCompareSet and the condition its
@@ -69,7 +69,16 @@ func cset(d backend.Register, c op.BranchCondition) uint32 {
 // CompareSet implements OpCompareSet: W d is 1 when the w-bit integers in a
 // and b satisfy c, else 0. It writes NZCV.
 func (e *ByteAssembler) CompareSet(c op.BranchCondition, w uint8, d, a, b backend.Register) {
-	if !e.require(validCompareSet(c, w, d, a, b)) {
+	if !validCompareSet(c, w, d, a, b) {
+		if compareSetSignedNarrow(c, w) {
+			e.requireRegister(xn, uint32(d))
+			e.requireRegister(xn, uint32(a))
+			e.requireRegister(xn, uint32(b))
+		}
+		e.require(false)
+		return
+	}
+	if !e.require(true) {
 		return
 	}
 	words, _ := compareSetPlan(c, w, d, a, b)
@@ -92,14 +101,14 @@ func (e *TextAssembler) CompareSet(c op.BranchCondition, w uint8, d, a, b backen
 		if w == 16 {
 			extend = "sxth"
 		}
-		e.line("%s W%d, W%d", extend, d, left)
-		e.line("cmp W%d, W%d, %s", d, right, extend)
+		e.line("%s %s, %s", extend, registerName(xnOrZR, uint32(d), 32), registerName(xnOrZR, uint32(left), 32))
+		e.line("cmp %s, %s, %s", registerName(xnOrZR, uint32(d), 32), registerName(xnOrZR, uint32(right), 32), extend)
 	case w == 64:
-		e.line("cmp X%d, X%d", a, b)
+		e.line("cmp %s, %s", registerName(xnOrZR, uint32(a), 64), registerName(xnOrZR, uint32(b), 64))
 	default:
-		e.line("cmp W%d, W%d", a, b)
+		e.line("cmp %s, %s", registerName(xnOrZR, uint32(a), 32), registerName(xnOrZR, uint32(b), 32))
 	}
-	e.line("cset W%d, %s", d, conditionMnemonics[integerConditionCodes[tested]])
+	e.line("cset %s, %s", registerName(xnOrZR, uint32(d), 32), conditionMnemonics[integerConditionCodes[tested]])
 }
 
 // compareSetSize is the byte size of a valid OpCompareSet.

@@ -12,10 +12,9 @@ import (
 
 func deadFlagStream(code ...machine.Instruction) *machine.Stream {
 	s := machine.NewStream(machine.StreamOptions{
-		Size:           func(i machine.Instruction) int { return PhysicalSize(i, abi.StackPlatform, 0) },
-		FlagEffect:     FlagEffect,
-		FlagFacts:      FlagFacts,
-		ExactFlagFacts: true,
+		Size:          func(i machine.Instruction) int { return PhysicalSize(i, abi.StackPlatform, 0) },
+		ModifiedFlags: ModifiedFlags,
+		FlagFacts:     FlagFacts,
 	})
 	for _, i := range code {
 		s.Append(i)
@@ -176,7 +175,7 @@ func TestLEAEncodings(t *testing.T) {
 		if size := PhysicalSize(tc.ins, abi.StackPlatform, 0); size != len(tc.want) {
 			t.Errorf("%+v: size %d, want %d", tc.ins, size, len(tc.want))
 		}
-		if f := FlagFacts(tc.ins); f.Modified != 0 || FlagEffect(tc.ins) {
+		if f := FlagFacts(tc.ins); f.Modified != 0 || ModifiedFlags(tc.ins) != 0 {
 			t.Errorf("%+v: LEA modifies flags %v", tc.ins, f.Modified)
 		}
 		text := NewTextAssembler(abi.StackPlatform)
@@ -212,8 +211,8 @@ func TestElideDeadFlagsIgnoresInexactStreams(t *testing.T) {
 	size := func(i machine.Instruction) int { return PhysicalSize(i, abi.StackPlatform, 0) }
 	streams := map[string]machine.StreamOptions{
 		"size only": {Size: size},
-		"legacy":    {Size: size, FlagEffect: FlagEffect},
-		"exact":     {Size: size, FlagEffect: FlagEffect, FlagFacts: FlagFacts, ExactFlagFacts: true},
+		"legacy":    {Size: size, ModifiedFlags: ModifiedFlags},
+		"exact":     {Size: size, ModifiedFlags: ModifiedFlags, FlagFacts: FlagFacts},
 	}
 	add := machine.Instruction{Op: machine.OpBinary, Arithmetic: op.OpAdd, Bits: 32, A: 0, B: 7, C: 6}
 	branch := machine.Instruction{Op: machine.OpJumpIf, Condition: op.BranchEqual, Imm: 0}

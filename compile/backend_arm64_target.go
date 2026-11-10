@@ -4,6 +4,7 @@ import (
 	"github.com/moriyoshi/nyanjit/backend"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/moriyoshi/nyanjit/backend/op"
 	targetarm64 "github.com/moriyoshi/nyanjit/backend/target/arm64"
 )
 
@@ -50,6 +51,63 @@ func arm64SizeFunc(stack abi.StackPractice, homes int) func(physicalInsn) int {
 	return func(ins physicalInsn) int { return targetarm64.PhysicalSize(ins, stack, homes) }
 }
 
+var arm64LSEProfile = func() abi.ResolvedCPU {
+	p, err := (abi.CPUProfile{Extensions: []string{"lse"}}).Resolved("arm64")
+	if err != nil {
+		panic(err)
+	}
+	return p
+}()
+
+// Keep profile checks off non-atomic size queries, and avoid a closure per
+// fragment for the ordinary stack/home configurations.
+var arm64LSESizeFuncs = [2][2]func(physicalInsn) int{
+	{
+		func(ins physicalInsn) int {
+			if ins.Op == machine.OpAtomic {
+				return targetarm64.PhysicalSizeWithCPU(ins, abi.StackNoUse, arm64LSEProfile, 0)
+			}
+			return targetarm64.PhysicalSize(ins, abi.StackNoUse, 0)
+		},
+		func(ins physicalInsn) int {
+			if ins.Op == machine.OpAtomic {
+				return targetarm64.PhysicalSizeWithCPU(ins, abi.StackNoUse, arm64LSEProfile, 9)
+			}
+			return targetarm64.PhysicalSize(ins, abi.StackNoUse, 9)
+		},
+	},
+	{
+		func(ins physicalInsn) int {
+			if ins.Op == machine.OpAtomic {
+				return targetarm64.PhysicalSizeWithCPU(ins, abi.StackPlatform, arm64LSEProfile, 0)
+			}
+			return targetarm64.PhysicalSize(ins, abi.StackPlatform, 0)
+		},
+		func(ins physicalInsn) int {
+			if ins.Op == machine.OpAtomic {
+				return targetarm64.PhysicalSizeWithCPU(ins, abi.StackPlatform, arm64LSEProfile, 9)
+			}
+			return targetarm64.PhysicalSize(ins, abi.StackPlatform, 9)
+		},
+	},
+}
+
+func arm64LSESizeFunc(stack abi.StackPractice, homes int) func(physicalInsn) int {
+	if stack <= abi.StackPlatform && (homes == 0 || homes == 9) {
+		return arm64LSESizeFuncs[stack][homes/9]
+	}
+	return func(ins physicalInsn) int {
+		return targetarm64.PhysicalSizeWithCPU(ins, stack, arm64LSEProfile, homes)
+	}
+}
+
+func arm64LSEFlagFacts(ins physicalInsn) flagState {
+	if ins.Op == machine.OpAtomic {
+		return flagState{}
+	}
+	return targetarm64.FlagFacts(ins)
+}
+
 func initARM64MachineEmitter(e *physicalEmitter, options compileOptions) {
 	frameBytes := arm64FrameBytes
 	if (options.ABI == abi.Go || options.ManagedCalls) && options.Stack == abi.StackPlatform {
@@ -71,16 +129,15 @@ func initARM64MachineEmitter(e *physicalEmitter, options compileOptions) {
 		limit -= 1 + homes
 	}
 	*e = physicalEmitter{vectorHomes: homes, spillLimit: limit,
-		size:         arm64SizeFunc(options.Stack, homes),
-		flagEffect:   func(ins physicalInsn) bool { return targetarm64.FlagFacts(ins).Modified != 0 },
-		flagFacts:    targetarm64.FlagFacts,
-		frameBytes:   frameBytes,
-		callBytes:    func(bool) int { return 0 },
-		stack:        options.Stack,
-		budget:       options.StackBytesAvailable,
-		resultReg:    0,
-		decSetsCarry: true,
-		linkInFrame:  true,
+		size:          arm64SizeFunc(options.Stack, homes),
+		modifiedFlags: targetarm64.ModifiedFlags,
+		flagFacts:     targetarm64.FlagFacts,
+		frameBytes:    frameBytes,
+		callBytes:     func(bool) int { return 0 },
+		stack:         options.Stack,
+		budget:        options.StackBytesAvailable,
+		resultReg:     0,
+		linkInFrame:   true,
 		entrySaves: func() []physReg {
 			if options.ManagedCalls && options.ABI == abi.C {
 				return []physReg{19, 20, 21, 22, 23, 24, 25, 26, 27}
@@ -94,6 +151,18 @@ func initARM64MachineEmitter(e *physicalEmitter, options compileOptions) {
 			return nil
 		}(),
 	}
+	if resolvedFeatures(options).Has("lse") {
+		e.atomicKeepsFlags = true
+		e.size = arm64LSESizeFunc(options.Stack, homes)
+		e.flagFacts = arm64LSEFlagFacts
+		e.modifiedFlags = func(ins physicalInsn) machine.FlagMask {
+			if ins.Op == machine.OpAtomic {
+				return 0
+			}
+			return targetarm64.ModifiedFlags(ins)
+		}
+	}
+	e.zeroExtended = arm64ZeroExtended
 }
 
 func newARM64MachineAssembler(options compileOptions, kind emissionKind) machineAssembler {
@@ -102,10 +171,10 @@ func newARM64MachineAssembler(options compileOptions, kind emissionKind) machine
 		goHomes = 8 + 1
 	}
 	if kind == emitText {
-		return &arm64TextAdapter{TextAssembler: targetarm64.NewTextAssembler(options.Stack, goHomes)}
+		return &arm64TextAdapter{TextAssembler: targetarm64.NewTextAssembler(options.Stack, goHomes).WithCPU(resolvedFeatures(options))}
 	}
 	if kind == emitNative {
-		return &arm64ByteAdapter{ByteAssembler: targetarm64.NewByteAssembler(options.Stack, goHomes)}
+		return &arm64ByteAdapter{ByteAssembler: targetarm64.NewByteAssembler(options.Stack, goHomes).WithCPU(resolvedFeatures(options))}
 	}
 	return nil
 }
@@ -115,6 +184,12 @@ func (*arm64Target) CanReuse(ins machineInstruction, _ int) bool {
 }
 
 func (t *arm64Target) ImplicitWrites(ins machine.Instruction) []backend.Register {
+	if ins.Op == machine.OpAtomic && t.profile.Has("lse") {
+		if ins.Arithmetic == op.OpAtomicAnd {
+			return []backend.Register{16}
+		}
+		return nil
+	}
 	if ins.Op == machine.OpFloatSpill || ins.Op == machine.OpFloatReload {
 		offset := ins.Slot * 8
 		if t.stack == abi.StackPlatform {

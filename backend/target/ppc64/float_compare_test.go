@@ -83,7 +83,7 @@ func TestFloatCompareExpansion(t *testing.T) {
 						t.Errorf("condition %d, %d bits, word %d: %#x, want %#x", c, w, i, g, word)
 					}
 				}
-				if !e.FlagEffect(ins) || e.FlagFacts(ins).Modified != machine.FlagSign|machine.FlagZero {
+				if !(e.ModifiedFlags(ins) != 0) || e.FlagFacts(ins).Modified != machine.FlagSign|machine.FlagZero {
 					t.Errorf("condition %d: CR0 write not reported", c)
 				}
 				if writes := e.ImplicitWrites(ins); len(writes) != 1 || writes[0] != 3 {

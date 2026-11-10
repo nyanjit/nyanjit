@@ -100,13 +100,13 @@ func (e *ByteAssembler) BinaryImmediate(operation op.Opcode, width uint8, dst, l
 }
 
 // BinaryImmediateNoFlags is selected only after flag liveness proves NZCV
-// dead. Without the S bit, register 31 names SP as the destination of ADD,
-// SUB and AND, so a flag-free write to XZR has no encoding.
+// dead. Immediate destinations that name SP cannot encode a write to XZR.
 func (e *ByteAssembler) BinaryImmediateNoFlags(operation op.Opcode, width uint8, dst, left backend.Register, value uint64) {
-	if !e.require(dst != 31 || binaryFlagBits(operation) == 0) {
-		return
-	}
 	e.binaryImmediate(operation, width, dst, left, value, false)
+}
+
+func immediateDestinationSP(operation op.Opcode, setFlags bool) bool {
+	return operation == op.OpOr || operation == op.OpXor || !setFlags && binaryFlagBits(operation) != 0
 }
 
 func (e *ByteAssembler) binaryImmediate(operation op.Opcode, width uint8, dst, left backend.Register, value uint64, setFlags bool) {
@@ -114,6 +114,9 @@ func (e *ByteAssembler) binaryImmediate(operation op.Opcode, width uint8, dst, l
 		return
 	}
 	if !e.require((validGeneralRegisters(dst, left)) && (width == 0 || validWidth(width)) && (validBinary(operation))) {
+		return
+	}
+	if dst == overlaidGPRegister && immediateDestinationSP(operation, setFlags) && !e.requireRegister(xn, uint32(dst)) {
 		return
 	}
 
@@ -163,9 +166,6 @@ func (e *ByteAssembler) Narrow(dst, src backend.Register, width uint8) {
 		return
 	}
 
-	if !e.require(width >= 1 && width <= 64 && dst >= 0 && dst <= 31 && src >= 0 && src <= 31) {
-		return
-	}
 	e.words = append(e.words, 0xD3400000|uint32(width-1)<<10|uint32(src)<<5|uint32(dst))
 }
 func (e *ByteAssembler) SignExtend(dst, src backend.Register, width uint8) {
@@ -173,9 +173,6 @@ func (e *ByteAssembler) SignExtend(dst, src backend.Register, width uint8) {
 		return
 	}
 
-	if !e.require(width >= 1 && width <= 64 && dst >= 0 && dst <= 31 && src >= 0 && src <= 31) {
-		return
-	}
 	e.words = append(e.words, 0x93400000|uint32(width-1)<<10|uint32(src)<<5|uint32(dst))
 }
 func (e *ByteAssembler) Decrement(dst, src backend.Register) {
@@ -241,6 +238,9 @@ func (e *ByteAssembler) MulAdd(dst, base, index, factor backend.Register) {
 }
 
 func (e *ByteAssembler) SelectValue(dst, condition, ifTrue, ifFalse backend.Register) {
+	if !e.requireRegister(xn, uint32(condition)) {
+		return
+	}
 	if !e.require((validGeneralRegisters(dst, condition, ifTrue, ifFalse))) {
 		return
 	}
@@ -251,10 +251,6 @@ func (e *ByteAssembler) SelectValue(dst, condition, ifTrue, ifFalse backend.Regi
 
 func (e *ByteAssembler) SelectFlags(dst, ifTrue, ifFalse backend.Register, condition op.BranchCondition) {
 	if !e.require((validGeneralRegisters(dst, ifTrue, ifFalse)) && validBranchCondition(condition)) {
-		return
-	}
-
-	if !e.require(dst < 32 && ifTrue < 32 && ifFalse < 32) {
 		return
 	}
 
@@ -323,7 +319,7 @@ func (e *ByteAssembler) LoadOffset(dst, base backend.Register, disp uint64) {
 		return
 	}
 
-	if !e.require(dst >= 0 && dst <= 31 && base >= 0 && base <= 31 && (int64(disp) >= -256 && int64(disp) <= 255 || disp <= 4095*8 && disp%8 == 0)) {
+	if !e.require(int64(disp) >= -256 && int64(disp) <= 255 || disp <= 4095*8 && disp%8 == 0) {
 		return
 	}
 	e.words = append(e.words, arm64BaseOffsetWord(0xF9400000, 0xF8400000, dst, base, disp))
@@ -334,7 +330,7 @@ func (e *ByteAssembler) StoreOffset(base, value backend.Register, disp uint64) {
 		return
 	}
 
-	if !e.require(value >= 0 && value <= 31 && base >= 0 && base <= 31 && (int64(disp) >= -256 && int64(disp) <= 255 || disp <= 4095*8 && disp%8 == 0)) {
+	if !e.require(int64(disp) >= -256 && int64(disp) <= 255 || disp <= 4095*8 && disp%8 == 0) {
 		return
 	}
 	e.words = append(e.words, arm64BaseOffsetWord(0xF9000000, 0xF8000000, value, base, disp))
@@ -377,7 +373,7 @@ func (e *ByteAssembler) Bytes() []byte {
 func (e *ByteAssembler) Err() error { return e.err }
 
 func (e *ByteAssembler) validSlot(reg backend.Register, slot int) bool {
-	if reg < 0 || reg > 31 || slot < 0 || slot > 4095 {
+	if !validGeneralRegisters(reg) || slot < 0 || slot > 4095 {
 		e.err = machine.ErrInvalidInstruction
 		return false
 	}
@@ -533,7 +529,7 @@ func (e *ByteAssembler) CompareImmediate(reg backend.Register, value int64) {
 		return
 	}
 
-	if !e.require(reg >= 0 && reg <= 31 && value >= -4095 && value <= 4095) {
+	if !e.require(value >= -4095 && value <= 4095) {
 		return
 	}
 	base := uint32(0xF100001F)
@@ -593,7 +589,7 @@ func (e *ByteAssembler) BranchZero(reg backend.Register, width uint8, nonzero bo
 		return
 	}
 
-	if !e.require(reg >= 0 && reg <= 31 && (width == 8 || width == 16 || width == 32 || width == 64) && ((!long && e.displacement(e.pc, target, 21, 4)) || (long && e.displacement(e.pc+4, target, 28, 4)))) {
+	if !e.require((!long && e.displacement(e.pc, target, 21, 4)) || (long && e.displacement(e.pc+4, target, 28, 4))) {
 		return
 	}
 	base := uint32(0x34000000)
@@ -618,7 +614,7 @@ func (e *ByteAssembler) BranchBit(reg backend.Register, width uint8, bit uint8, 
 		return
 	}
 
-	if !e.require(reg >= 0 && reg <= 31 && bit < width && ((!long && e.displacement(e.pc, target, 16, 4)) || (long && e.displacement(e.pc+4, target, 28, 4)))) {
+	if !e.require(bit < width && ((!long && e.displacement(e.pc, target, 16, 4)) || (long && e.displacement(e.pc+4, target, 28, 4)))) {
 		return
 	}
 	base := uint32(0x36000000) | uint32(bit>>5)<<31 | uint32(bit&31)<<19
@@ -715,6 +711,9 @@ func encodeWords(words []uint32) []byte {
 
 // DecrementNoFlags is selected only after flag liveness proves NZCV dead.
 func (e *ByteAssembler) DecrementNoFlags(d, s backend.Register) {
+	if !e.requireRegister(xn, uint32(d)) {
+		return
+	}
 	if !e.require((validGeneralRegisters(d, s))) {
 		return
 	}

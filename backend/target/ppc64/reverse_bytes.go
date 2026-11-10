@@ -2,11 +2,12 @@ package ppc64
 
 import (
 	"github.com/moriyoshi/nyanjit/backend"
+	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/machine"
 )
 
-// CanReverseBytes reports byte reversal at every width, built from rotate
-// and insert instructions every POWER8 has.
+// CanReverseBytes reports byte reversal at every width, with rotate/insert
+// sequences on POWER8/9 and byte-reverse instructions on POWER10.
 func (Policy) CanReverseBytes(width uint8) bool { return width == 16 || width == 32 || width == 64 }
 
 // reverseWord reverses the 16 or 32 bits of s into d, which must differ
@@ -23,13 +24,27 @@ func (p *expansion) reverseWord(w uint8, d, s backend.Register) {
 }
 
 // reverseBytes sets GP A to the Bits-wide integer in GP B with its bytes
-// reversed. A 16- or 32-bit value is reversed through r11 when A is B. A
-// 64-bit one reverses its low word into r11 and its high word, shifted into
-// r12, into A, then merges them; A is written after B's last read.
+// reversed and zero-extended. POWER8/9 use r11 for aliased narrow operands
+// and r11/r12 for 64 bits; POWER10 writes only A.
 func (p *expansion) reverseBytes(ins machine.Instruction) error {
 	d, s, w := ins.A, ins.B, ins.Bits
 	if w != 16 && w != 32 && w != 64 || d > 31 || s > 31 || d == 11 || d == 12 || s == 11 || s == 12 {
 		return machine.ErrUnsupportedOperation
+	}
+	if p.emitter.cpu >= abi.PPC64Power10 {
+		o := Brd
+		if w == 32 {
+			o = Brw
+		} else if w == 16 {
+			o = Brh
+		}
+		p.emit(Instruction{Op: o, A: d, B: s})
+		// brw and brh reverse each word or halfword of the full register.
+		// The portable operation returns only the zero-extended low lane.
+		if w < 64 {
+			p.emit(Instruction{Op: Rldicl, A: d, B: d, Mask: 64 - w})
+		}
+		return nil
 	}
 	if w < 64 {
 		if d != s {

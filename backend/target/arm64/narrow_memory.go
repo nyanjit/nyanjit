@@ -67,6 +67,6 @@ func (e *TextAssembler) NarrowMemory(i machine.Instruction) error {
 	if !load {
 		d, a = i.B, i.A
 	}
-	e.line("%s W%d, [X%d]", name, d, a)
+	e.line("%s %s, [%s]", name, registerName(xnOrZR, uint32(d), 32), registerName(xnOrSP, uint32(a), 64))
 	return nil
 }

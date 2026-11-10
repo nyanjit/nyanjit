@@ -44,6 +44,9 @@ profiles check the
 minimum CPU level as well as extensions, so POWER9 cannot accept POWER10.
 `maddld` and `ca32` require an explicit POWER9-or-newer level; they are rejected
 with POWER8, including its default profile.
+An explicit `power10` profile selects `brd` for 64-bit byte reversal and
+`brw`/`brh` plus a zero-extension mask for 32/16 bits in both compiler tiers.
+POWER8 and POWER9 use rotate/insert sequences.
 
 AVX512 extensions imply AVX512F; AVX512F, AVX2, FMA and F16C imply AVX. AVX
 implies XSAVE, with native execution still checked against process-enabled
@@ -63,6 +66,33 @@ or a hardware certification claim.
 explicit `sse2` is accepted for compatibility. Missing or failed SSE2 discovery
 rejects native compilation with `compile.ErrCPUUnsupported`, including integer
 functions. Cross-target assembly uses the declared baseline without host probing.
+
+### arm64 LSE atomics
+
+Both tiers select LSE atomic forms when the resolved profile contains `lse`:
+
+```go
+spec := compile.TargetSpec{
+    Architecture: "arm64",
+    CPU: abi.CPUProfile{Extensions: []string{"lse"}},
+}
+```
+
+An explicit arm64 target with an empty profile uses ARMv8.0 exclusive loops.
+An implicit host target selects LSE when verified host discovery reports it.
+Loads/stores remain LDAR/STLR; read-modify-write operations use the AL forms
+of LDADD, LDCLR, LDSET, LDEOR, SWP and CAS. All four widths (8, 16, 32, 64)
+keep sequentially consistent ordering and return zero-extended old values.
+LSE instructions preserve NZCV. AND and CAS use two instructions; the other
+LSE atomic operations use one.
+
+Backend consumers select the same profile with arm64 ByteAssembler.WithCPU
+or TextAssembler.WithCPU and measure with PhysicalSizeWithCPU. The zero
+ResolvedCPU restores baseline emission, Reset retains the chosen contract,
+and foreign-architecture profiles panic. The existing FlagFacts, ModifiedFlags
+and ImplicitWrites helpers describe the baseline and conservatively cover
+LSE; they can invalidate more facts than the LSE instruction changes. Use
+sizing that matches the selected profile when running layout and flag passes.
 
 ### 386 scalar floating point
 

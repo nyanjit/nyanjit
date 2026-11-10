@@ -40,7 +40,7 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, homes int, tex
 		if dst != src {
 			emit(0x4ea01c00 | src<<16 | src<<5 | dst)
 			if text {
-				plan.parts[plan.n-1].text = format("mov V%d.16B, V%d.16B", dst, src)
+				plan.parts[plan.n-1].text = format("mov %s.16B, %s.16B", registerName(vq, uint32(dst), 0), registerName(vq, uint32(src), 0))
 			}
 		}
 	}
@@ -62,14 +62,11 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, homes int, tex
 		}
 		baseName := ""
 		if text {
-			baseName = format("X%d", base)
-		}
-		if base == 31 {
-			baseName = "SP"
+			baseName = registerName(xnOrSP, uint32(base), 64)
 		}
 		emit(word | uint32(offset/16)<<10 | base<<5 | a)
 		if text {
-			plan.parts[plan.n-1].text = format("%s Q%d, [%s, #%d]", mnemonic, a, baseName, offset)
+			plan.parts[plan.n-1].text = format("%s %s, [%s, #%d]", mnemonic, registerName(vq, uint32(a), 128), baseName, offset)
 		}
 		return plan, nil
 	}
@@ -78,17 +75,17 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, homes int, tex
 	case op.OpVLoad:
 		emit(0x3dc00000 | uint32(ins.B)<<5 | a)
 		if text {
-			plan.parts[plan.n-1].text = format("ldr Q%d, [X%d]", a, ins.B)
+			plan.parts[plan.n-1].text = format("ldr %s, [%s]", registerName(vq, uint32(a), 128), registerName(xnOrSP, uint32(ins.B), 64))
 		}
 	case op.OpVStore:
 		emit(0x3d800000 | uint32(ins.A)<<5 | b)
 		if text {
-			plan.parts[plan.n-1].text = format("str Q%d, [X%d]", b, ins.A)
+			plan.parts[plan.n-1].text = format("str %s, [%s]", registerName(vq, uint32(b), 128), registerName(xnOrSP, uint32(ins.A), 64))
 		}
 	case op.OpVZero:
 		emit(0x4f00e400 | a)
 		if text {
-			plan.parts[plan.n-1].text = format("movi V%d.16B, #0", a)
+			plan.parts[plan.n-1].text = format("movi %s.16B, #0", registerName(vq, uint32(a), 0))
 		}
 	case op.OpVSplat:
 		gpr := "W"
@@ -97,7 +94,7 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, homes int, tex
 		}
 		emit(0x4e000c00 | (1<<size)<<16 | uint32(ins.B)<<5 | a)
 		if text {
-			plan.parts[plan.n-1].text = format("dup V%d.%s, %s%d", a, suffix, gpr, ins.B)
+			plan.parts[plan.n-1].text = format("dup %s.%s, %s", registerName(vq, uint32(a), 0), suffix, registerNameFor(gpr, uint32(ins.B)))
 		}
 	case op.OpVExtract:
 		imm5 := (uint32(ins.Imm) << (size + 1)) | 1<<size
@@ -110,7 +107,7 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, homes int, tex
 		}
 		emit(word | imm5<<16 | b<<5 | uint32(ins.A))
 		if text {
-			plan.parts[plan.n-1].text = format("umov %s%d, V%d.%s[%d]", gpr, ins.A, b, lane, ins.Imm)
+			plan.parts[plan.n-1].text = format("umov %s, %s.%s[%d]", registerNameFor(gpr, uint32(ins.A)), registerName(vq, uint32(b), 0), lane, ins.Imm)
 		}
 	case op.OpVInsert, op.OpVInsertZero:
 		copyVector(a, b)
@@ -122,7 +119,7 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, homes int, tex
 		_, _, lane := vectorLanes(ins.Bits)
 		emit(0x4e001c00 | imm5<<16 | uint32(ins.C)<<5 | a)
 		if text {
-			plan.parts[plan.n-1].text = format("ins V%d.%s[%d], %s%d", a, lane, ins.Imm, gpr, ins.C)
+			plan.parts[plan.n-1].text = format("ins %s.%s[%d], %s", registerName(vq, uint32(a), 0), lane, ins.Imm, registerNameFor(gpr, uint32(ins.C)))
 		}
 	case op.OpShiftLeft, op.OpShiftRight, op.OpRotateLeft, op.OpRotateRight:
 		if ins.Bits != 32 {
@@ -136,7 +133,7 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, homes int, tex
 		if !rotate && count >= 32 {
 			emit(0x4f00e400 | a)
 			if text {
-				plan.parts[plan.n-1].text = format("movi V%d.16B, #0", a)
+				plan.parts[plan.n-1].text = format("movi %s.16B, #0", registerName(vq, uint32(a), 0))
 			}
 			break
 		}
@@ -152,7 +149,7 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, homes int, tex
 			}
 			emit(base | immediate<<16 | src<<5 | dst)
 			if text {
-				plan.parts[plan.n-1].text = format("%s V%d.4S, V%d.4S, #%d", mnemonic, dst, src, count)
+				plan.parts[plan.n-1].text = format("%s %s.4S, %s.4S, #%d", mnemonic, registerName(vq, uint32(dst), 0), registerName(vq, uint32(src), 0), count)
 			}
 		}
 		if rotate && a != b {
@@ -164,7 +161,7 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, homes int, tex
 			}
 			emit(base | immediate<<16 | b<<5 | a)
 			if text {
-				plan.parts[plan.n-1].text = format("%s V%d.4S, V%d.4S, #%d", mnemonic, a, b, 32-count)
+				plan.parts[plan.n-1].text = format("%s %s.4S, %s.4S, #%d", mnemonic, registerName(vq, uint32(a), 0), registerName(vq, uint32(b), 0), 32-count)
 			}
 			break
 		}
@@ -177,7 +174,7 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, homes int, tex
 		if rotate {
 			emit(0x4ea01c00 | 30<<16 | a<<5 | a)
 			if text {
-				plan.parts[plan.n-1].text = format("orr V%d.16B, V%d.16B, V30.16B", a, a)
+				plan.parts[plan.n-1].text = format("orr %s.16B, %s.16B, V30.16B", registerName(vq, uint32(a), 0), registerName(vq, uint32(a), 0))
 			}
 		}
 	case op.OpVCarrylessMul:
@@ -187,7 +184,7 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, homes int, tex
 		swap := func(src uint32) uint32 {
 			emit(0x6e004000 | src<<16 | src<<5 | 31)
 			if text {
-				plan.parts[plan.n-1].text = format("ext V31.16B, V%d.16B, V%d.16B, #8", src, src)
+				plan.parts[plan.n-1].text = format("ext V31.16B, %s.16B, %s.16B, #8", registerName(vq, uint32(src), 0), registerName(vq, uint32(src), 0))
 			}
 			return 31
 		}
@@ -204,7 +201,7 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, homes int, tex
 		}
 		emit(word | y<<16 | x<<5 | a)
 		if text {
-			plan.parts[plan.n-1].text = format("%s V%d.1Q, V%d.%s, V%d.%s", mnemonic, a, x, arrangement, y, arrangement)
+			plan.parts[plan.n-1].text = format("%s %s.1Q, %s.%s, %s.%s", mnemonic, registerName(vq, uint32(a), 0), registerName(vq, uint32(x), 0), arrangement, registerName(vq, uint32(y), 0), arrangement)
 		}
 	case op.OpVCompare:
 		if ins.Bits != 8 || ins.Imm != uint64(op.BranchEqual) {
@@ -212,7 +209,7 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, homes int, tex
 		}
 		emit(0x6e208c00 | c<<16 | b<<5 | a)
 		if text {
-			plan.parts[plan.n-1].text = format("cmeq V%d.16B, V%d.16B, V%d.16B", a, b, c)
+			plan.parts[plan.n-1].text = format("cmeq %s.16B, %s.16B, %s.16B", registerName(vq, uint32(a), 0), registerName(vq, uint32(b), 0), registerName(vq, uint32(c), 0))
 		}
 	case op.OpVMaskBits:
 		// Periodic bit weights, constructed without an aligned literal pool.
@@ -229,7 +226,7 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, homes int, tex
 		}
 		emit(0x4e201c00 | 30<<16 | b<<5 | 30)
 		if text {
-			plan.parts[plan.n-1].text = format("and V30.16B, V%d.16B, V30.16B", b)
+			plan.parts[plan.n-1].text = format("and V30.16B, %s.16B, V30.16B", registerName(vq, uint32(b), 0))
 		}
 		emit(0x6e004000 | 30<<16 | 30<<5 | 31)
 		if text {
@@ -245,7 +242,7 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, homes int, tex
 		}
 		emit(0x0e023c00 | 30<<5 | uint32(ins.A))
 		if text {
-			plan.parts[plan.n-1].text = format("umov W%d, V30.H[0]", ins.A)
+			plan.parts[plan.n-1].text = format("umov %s, V30.H[0]", registerName(xnOrZR, uint32(ins.A), 32))
 		}
 	case op.OpVShuffle, op.OpVExtendUnsigned, op.OpVExtendSigned:
 		if err := lanePlan(&plan, ins, a, b, c, text); err != nil {
@@ -276,7 +273,7 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, homes int, tex
 		}
 		emit(base | size<<22 | c<<16 | b<<5 | a)
 		if text {
-			plan.parts[plan.n-1].text = format("%s V%d.%s, V%d.%s, V%d.%s", mnemonic, a, suffix, b, suffix, c, suffix)
+			plan.parts[plan.n-1].text = format("%s %s.%s, %s.%s, %s.%s", mnemonic, registerName(vq, uint32(a), 0), suffix, registerName(vq, uint32(b), 0), suffix, registerName(vq, uint32(c), 0), suffix)
 		}
 	default:
 		return concretePlan{}, machine.ErrUnsupportedOperation

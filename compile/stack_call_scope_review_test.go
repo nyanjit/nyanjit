@@ -6,7 +6,6 @@ import (
 
 	n "github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 )
 
@@ -52,9 +51,7 @@ func TestStackNoUseCallsIndependentOfControlFlow(t *testing.T) {
 				if !errors.Is(err, compile.ErrStackRequired) {
 					t.Errorf("%s %s loop%v: %v, want ErrStackRequired", arch, kind, loop, err)
 				}
-				// The builder requires a host-native function pointer. A 64-bit
-				// host cannot construct a valid 386 call target for the positive case.
-				if kind == "C" && (arch != "386" || builder.NativeBits == 32) {
+				if kind == "C" {
 					opts.Stack = compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}
 					if _, err := lowerListing(p, spec, opts); err != nil {
 						t.Errorf("%s C loop%v StackPlatform: %v", arch, loop, err)

@@ -43,6 +43,9 @@ func atomicForms(w uint8) (load, store, reserve, conditional Opcode) {
 // r12 are the loop temporaries, so no operand may name them; A, when
 // written, differs from every input.
 func (p *expansion) atomic(ins machine.Instruction) error {
+	if err := requireRA(uint32(ins.B)); err != nil {
+		return err
+	}
 	w, o := ins.Bits, ins.Arithmetic
 	if w != 8 && w != 16 && w != 32 && w != 64 || o < op.OpAtomicLoad || o > op.OpAtomicCompareSwap ||
 		ins.Imm > 0xff || !op.MemoryOrder(ins.Imm).Valid() {
@@ -120,14 +123,31 @@ func atomicReservationText(ins Instruction) string {
 	if name == "" {
 		return ""
 	}
-	return fmt.Sprintf("%s r%d, %d, r%d", name, ins.A, ins.B, ins.C)
+	return fmt.Sprintf("%s %s, %d, %s", name, registerName(gpr, uint32(ins.A)), ins.B, registerName(gpr, uint32(ins.C)))
 }
 
 // atomicReservationWord encodes a load-reserve (EH=0) or store-conditional
 // (Rc=1) X-form word, with RA in B and RB in C.
 func atomicReservationWord(ins Instruction) (uint32, bool) {
-	xo := map[Opcode]uint32{lbarx: 52, lharx: 116, lwarx: 20, ldarx: 84, stbcx: 694, sthcx: 726, stwcx: 150, stdcx: 214}[ins.Op]
-	if xo == 0 {
+	var xo uint32
+	switch ins.Op {
+	case lbarx:
+		xo = 52
+	case lharx:
+		xo = 116
+	case lwarx:
+		xo = 20
+	case ldarx:
+		xo = 84
+	case stbcx:
+		xo = 694
+	case sthcx:
+		xo = 726
+	case stwcx:
+		xo = 150
+	case stdcx:
+		xo = 214
+	default:
 		return 0, false
 	}
 	word := 31<<26 | uint32(ins.A)<<21 | uint32(ins.B)<<16 | uint32(ins.C)<<11 | xo<<1

@@ -43,6 +43,12 @@ func validJumpTableOperands(ins *machine.Instruction) bool {
 
 // jumpTable expands an OpJumpTable at pc.
 func (p *expansion) jumpTable(ins machine.Instruction, pc int) error {
+	if err := requireRA(uint32(ins.A)); err != nil {
+		return err
+	}
+	if err := requireRA(uint32(ins.B)); err != nil {
+		return err
+	}
 	if !validJumpTableOperands(&ins) {
 		return machine.ErrUnsupportedOperation
 	}

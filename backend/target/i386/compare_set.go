@@ -14,7 +14,12 @@ var integerConditionCodes = [...]byte{0x4, 0x5, 0xc, 0xd, 0xe, 0xf, 0x2, 0x3, 0x
 // conditionSuffixes name the condition codes in mnemonics.
 var conditionSuffixes = [16]string{"o", "no", "b", "ae", "e", "ne", "be", "a", "s", "ns", "p", "np", "l", "ge", "le", "g"}
 
-var byteNames = [...]string{"AL", "CL", "DL", "BL"}
+var byteNames = func() (names [4]string) {
+	for n := range names {
+		names[n] = registerName(gp8, uint32(n))
+	}
+	return
+}()
 
 // conditionCode returns the condition code that tests c: an integer
 // condition, a sign flag test or an overflow test.
@@ -35,7 +40,7 @@ func conditionCode(c op.BranchCondition) (byte, bool) {
 // registers, so its operands must be EAX..EBX.
 func validCompareSet(c op.BranchCondition, w uint8, d, a, b backend.Register) bool {
 	signedByte := w == 8 && machine.ComparisonFor(c) == machine.CompareSigned
-	return c <= op.BranchAbove && (w == 8 || w == 16 || w == 32) && validGeneralRegisters(d, a, b) && (!signedByte || a < 4 && b < 4)
+	return c <= op.BranchAbove && (w == 8 || w == 16 || w == 32) && validGeneralRegisters(d, a, b) && (!signedByte || validRegister(gp8, uint32(a)) && validRegister(gp8, uint32(b)))
 }
 
 // compareSetPlan compares B with C, at 32 bits for equality, unsigned and
@@ -50,21 +55,39 @@ func compareSetPlan(c op.BranchCondition, w uint8, d, a, b backend.Register, tex
 	case machine.ComparisonFor(c) != machine.CompareSigned || w == 32:
 		x.alu(aluCmp, a, b)
 	case w == 16:
-		x.emit([]byte{0x66, 0x39, modRM(3, right, left)}, "cmp %s, %s", name(a)[1:], name(b)[1:])
+		x.emit([]byte{0x66, 0x39, modRM(3, right, left)})
+		if x.text {
+			x.describe("cmp %s, %s", registerName(gp16, uint32(a)), registerName(gp16, uint32(b)))
+		}
 	default:
-		x.emit([]byte{0x38, modRM(3, right, left)}, "cmp %s, %s", byteNames[a], byteNames[b])
+		x.emit([]byte{0x38, modRM(3, right, left)})
+		if x.text {
+			x.describe("cmp %s, %s", byteNames[a], byteNames[b])
+		}
 	}
 	cc := integerConditionCodes[c]
 	r := byte(d)
-	if d < 4 {
-		x.emit([]byte{0x0f, 0x90 | cc, modRM(3, 0, r)}, "set%s %s", conditionSuffixes[cc], byteNames[d])
-		x.emit([]byte{0x0f, 0xb6, modRM(3, r, r)}, "movzx %s, %s", name(d), byteNames[d])
+	if validRegister(gp8, uint32(d)) {
+		x.emit([]byte{0x0f, 0x90 | cc, modRM(3, 0, r)})
+		if x.text {
+			x.describe("set%s %s", conditionSuffixes[cc], byteNames[d])
+		}
+		x.emit([]byte{0x0f, 0xb6, modRM(3, r, r)})
+		if x.text {
+			x.describe("movzx %s, %s", name(d), byteNames[d])
+		}
 		return x.resolve()
 	}
 	skip := x.label()
-	x.emit(append32([]byte{0xb8 | r}, 0), "mov %s, 0", name(d))
+	x.emit(append32([]byte{0xb8 | r}, 0))
+	if x.text {
+		x.describe("mov %s, 0", name(d))
+	}
 	x.branch(cc^1, skip)
-	x.emit([]byte{0x40 | r}, "inc %s", name(d))
+	x.emit([]byte{0x40 | r})
+	if x.text {
+		x.describe("inc %s", name(d))
+	}
 	x.bind(skip)
 	return x.resolve()
 }
@@ -72,13 +95,29 @@ func compareSetPlan(c op.BranchCondition, w uint8, d, a, b backend.Register, tex
 // CompareSet sets GP register d to 1 when the w-bit integers in a and b
 // satisfy c, else to 0. It writes flags.
 func (e *ByteAssembler) CompareSet(c op.BranchCondition, w uint8, d, a, b backend.Register) {
-	if !e.require(validCompareSet(c, w, d, a, b)) {
+	if !validCompareSet(c, w, d, a, b) {
+		if w == 8 && machine.ComparisonFor(c) == machine.CompareSigned {
+			e.requireByte(uint32(a))
+			e.requireByte(uint32(b))
+		}
+		e.require(false)
+		return
+	}
+	if !e.require(true) {
 		return
 	}
 	emitExpansion(e, compareSetPlan(c, w, d, a, b, false))
 }
 func (e *TextAssembler) CompareSet(c op.BranchCondition, w uint8, d, a, b backend.Register) {
-	if !e.require(validCompareSet(c, w, d, a, b)) {
+	if !validCompareSet(c, w, d, a, b) {
+		if w == 8 && machine.ComparisonFor(c) == machine.CompareSigned {
+			e.requireByte(uint32(a))
+			e.requireByte(uint32(b))
+		}
+		e.require(false)
+		return
+	}
+	if !e.require(true) {
 		return
 	}
 	recordExpansion(e, compareSetPlan(c, w, d, a, b, true))
@@ -105,7 +144,10 @@ func selectFlagsPlan(dst, ifTrue, ifFalse backend.Register, c op.BranchCondition
 		x.mov(dst, ifFalse)
 	}
 	if dst != ifTrue || dst != ifFalse {
-		x.emit([]byte{0x0f, 0x40 | cc, modRM(3, byte(dst), byte(ifTrue))}, "cmov%s %s, %s", conditionSuffixes[cc], name(dst), name(ifTrue))
+		x.emit([]byte{0x0f, 0x40 | cc, modRM(3, byte(dst), byte(ifTrue))})
+		if x.text {
+			x.describe("cmov%s %s, %s", conditionSuffixes[cc], name(dst), name(ifTrue))
+		}
 	}
 	return x.resolve()
 }

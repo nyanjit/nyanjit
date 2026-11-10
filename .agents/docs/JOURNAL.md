@@ -112,3 +112,3316 @@ Also separated proposed SIMD operators/floating/scalable-memory contracts from i
 Updated AGENTS, README, E2E links, open TODO references, LTM navigation and the distill-memories destination guidance. Checked TODO descriptions and existing journal sections were preserved. Architecture separates historical design targets from measured tier results and marks archived pending roadmap statuses as historical; TODO.md remains the active work list.
 
 Validation compares all embedded JSON objects with the originals, checks local links/anchors and moved-file references, confirms untouched consumer specifications and Go files, and checks Markdown whitespace/punctuation. This is a documentation reorganization; no code or exported API changed, and no benchmarks or Go test suites were run.
+
+## 2026-11-06 — TODO sweep: address widths, encoder allocation and compact output
+
+Reviewed all 31 unchecked TODO entries and closed nine: seven implementation
+items, the already-documented raw register-31/R0 contract and the stale compiler
+Stream-handle investigation. The remaining 22 stay in TODO.md; the complete
+disposition and evidence are in [the sweep record](#todo-sweep-2026-11-06).
+
+A 64-bit emitting process reproduced the optimized 386 CallC failure:
+ParamNative/ConstNative produce a two-word value, while validateProgram requires
+a one-word callee. Selection now explicitly narrows the call address to the
+target's low word. Changing NativeBits to target width was rejected: it is
+documented as the emitting process's width and ordinary 64-bit arguments must
+keep their two-word ABI layout. TestCross386CallNativeTarget fails before the
+fix and passes after it for constant/parameter and control/straight-line cases
+at both tiers. The previous broad StackNoUse test explicitly excluded the
+positive cross-386 C-call case, so the existing suite had not caught it; the
+exclusion is removed. Callable Go-target provenance checks remain intact.
+
+amd64's uncommon arithmetic plans now share byte appenders with ByteAssembler
+and only construct text for listings. i386 expansions/SSE helpers and shift
+plans, and LoongArch word emitters, guard listing-argument construction at the
+call sites. Guarding formatting inside a variadic callee still boxes its
+arguments; splitting byte/word emission from description avoids that cost.
+Pooling amd64's assemblers was rejected because returned plans retain their
+byte buffers. Baseline register reports use constant names on all four
+remaining targets. Representative size-query allocations fell from 36 to 14
+(amd64 shift), 13 to six (unsigned high multiply), 22 to nine (signed), 20 to
+seven (carry), 61 to 28 (i386 shift), 25 to 14 (i386 divide) and ten to zero
+(LoongArch large constant). Encoded sizes stayed identical. The existing
+LoongArch allocation test now requires zero allocations.
+
+Packed PCs and slots now use signed 32-bit fields with full-width outliers in
+the instruction's side-table entry. This makes packedInsn 56 bytes on a
+64-bit host (previously 64), still 52 on a 32-bit host. Silent truncation was
+rejected; existing field/round-trip/random mutation tests plus explicit
+wide/compact transition tests preserve all int values, empty borrowed slices
+and shared side-table storage. Resolved preserved-register writes are checked
+before allocating owned physical output even when a literal pool is pending;
+the finished pool still receives its final write check.
+
+The Workspace lease contract already expires handles at Reset/Rewind/Release.
+Emitter initialization obtains a current stream on every lease; fragment
+instructions and flag snapshots detach before reuse. Ownership, retry,
+recurring-demand and concurrent-lowering checks pass normally and under
+scratch poison. No live compiler Stream handle crossing a lease boundary was
+found; regrowth/history improvements alone were not considered a correctness
+argument. No generational API or weaker validation was introduced.
+
+Five alternating before/after rounds on core 5, GOMAXPROCS=1, Go 1.27.2,
+200 ms per benchmark: baseline chain1000 median 178331 -> 177551 ns/op,
+tiny 1025 -> 1020; Prepare small 31570 -> 31394, chain 3220970 -> 3175325,
+pressure 4503850 -> 4493417, fp 7592110 -> 7638140. Prepare median B/op:
+small 9337 -> 9081, chain 891314 -> 822713, pressure 1329450 -> 1239330,
+fp 2611120 -> 2561970. Timing changes are small and do not establish a broad
+speed gain; these local tests do not refresh the comparison with other JITs.
+
+Validation: native root and nested backend suites, root/backend vet, focused
+compile scratch-poison checks and backend machine/target poison suites pass.
+Frozen workload/irconform inputs (2592 programs, both tiers, six targets)
+produce 31104 outcomes: all 31077 previously successful listings/reports match;
+26 errors remain unchanged and the optimized 386 calls workload now succeeds.
+The 386 compiler and amd64 encoder test binaries cross-build. QEMU execution
+could not start because the x86 ELF loaders are absent; no x86 runtime or
+hardware-cache acceptance is claimed. Scratch scripts, overlays, inputs,
+hashes, logs and binaries are under
+`.agents-workspace/tmp/todo-sweep-20261105/`. No production exported API,
+dependency version or prologue order changed.
+
+## 2026-11-06 — Legalizer bounds, width-correct mask elision and paired overflow
+
+Continued the TODO sweep and closed three more entries: vector-legalizer
+capacity, duplicate narrowings and 386 paired StackNoUse overflow flag reuse.
+The original 31 unchecked entries now have 12 resolutions and 19 remain in
+TODO.md. Full evidence is in
+[the continuation record](#todo-continuation-2026-11-06). Existing work and
+journal sections are preserved; no production exported API changed and no
+validation pass was removed.
+
+The legalizer now reserves owned output from an operation-count bound covering
+native pieces, lazy extraction, packing, scalar vector/memory expansion,
+variable operations and stack zeroing. It borrows the still-unused boundary
+table to mark each input's lazy extraction once; normal lowering overwrites
+the marks. Capacity is capped at the existing legalization budget. Conservative
+unused tails above max(64 instructions, one quarter of the result) are
+compacted. Removed the independent global buffer pool: its 4 MiB retention
+cap meant large scalar outputs regrew on every compile, even for recurring
+workloads. Raising that unaccounted global cap was rejected; a second dry
+lowering was rejected because it would repeat the legalization work. Tests
+watch the backing array during emission, before compaction, for native and
+scalar shapes, shuffles, widening, masks, lane access, Vars, fallback memory
+and stack zeroing on all six targets.
+
+The optimized emitter now recognizes complete zero-extending expansions,
+native 32-bit x86/ARM writes and masked POWER rotates. It removes only an
+additional mask: SETcc keeps the first MOVZX that defines the full boolean.
+Raw RISC-V/LoongArch immediate word rotates may sign-extend and do not qualify.
+Initially aliasing a skipped word mask at the 64-bit register width lost
+word-width carry/overflow and sign facts. Existing
+TestOverflowBranchReadsFlag, TestNativeArithmeticPredicateFlags and
+TestSignedArithmeticFlagsAcrossWidening caught the lost flag reuse through
+their listing assertions. Fixed by aliasing at the semantic word width on
+64-bit targets, while keeping 386's register-image-width convention. The new
+mask-count regression fails on the before build (SETcc followed by two
+MOVZX instructions) and passes after; native arithmetic checks include dirty
+high bits and oversized unsigned counts.
+
+The 386 paired-overflow fast trial had required zero workspace. Accept a
+workspace-using pair under StackNoUse only after the same flag-only predicate
+proof, propagate reserved slots into the trial, and use ordinary workspace
+accounting. The platform-only exclusion in TestI386FlagListings is removed;
+the test fails before the change and now finds JO/JNO after ADC/SBB. Extended
+TestOverflowNative to 64-bit ADD/SUB at both tiers, as branches and predicate
+values, against exact signed arithmetic; these execute under QEMU 386.
+Hardened pairs retain their checked fallback. The stopped Online allocation
+port was not resumed.
+
+Capacity-only benchmarks (the intermediate binary contains no new
+zero-extension hooks), Go 1.27.2, core 5, GOMAXPROCS=1, five alternating
+rounds at 200 ms each: Prepare vectors median 4599196 -> 4574100 ns/op and
+3875777 -> 3846850 B/op; sha256-scalar 23045459 -> 17599975 ns/op and
+62600812 -> 15136684 B/op; sha256-simd 1664804 -> 1687636 ns/op and
+1370760 -> 1367505 B/op. The scalar case improves about 24% in median time
+and 76% in allocation; native timing differences are small. These local
+measurements do not refresh comparisons against other JIT engines.
+
+Held-result checks compare the before tree with all continuation changes,
+16 Units sharing one source/Target, two GCs per reading and three alternating
+fresh-process rounds. Median retained bytes/Unit: vectors 2034834 -> 2034835;
+sha256-scalar 8017315 -> 7443872; sha256-simd 752099 -> 752102. Native rows
+are unchanged within noise; scalar SHA-256 retains about 7% less. Fewer
+transient allocations were not used as a substitute for this check.
+
+A frozen 2592-program set across six targets, both tiers and both stack
+practices produced 62208 outcomes: 529 changed, no acceptance changes and no
+growing successful function. Every baseline-tier output matches. Aggregate
+reported code bytes saved: 386 444, amd64 9828, arm64 832, riscv64 216,
+loong64 72, ppc64le 20304 (31696 total across configurations).
+
+Validation passes: full native root suite and vet; root/compiler/irconform
+scratch-poison suites; focused 386/amd64 QEMU root/compiler regressions;
+complete QEMU i386/amd64 encoder packages; and QEMU conformance at native,
+vectors-off, baseline CPU and baseline tier configurations. The earlier
+missing-loader limitation is resolved with Debian libc 2.41-12+deb13u4
+i386/amd64 packages unpacked only under the new scratch directory. No host
+packages or other projects' containers changed. This is emulation evidence,
+not POWER/LoongArch hardware-cache acceptance. Sources, overlays, outputs,
+measurements, sysroots and logs are under
+`.agents-workspace/tmp/todo-continue-20261106/`; the prior frozen input corpus
+and private Go cache were reused.
+
+
+## 2026-11-06 — Finite Go entry sets and bounded predicate decisions
+
+Closed the Select/mutable-Var CallGo target and predicate-DAG TODOs without
+production exported API changes. Both tiers share a linear provenance walk
+through constants/symbols, native casts, Select alternatives and scalar Var
+initializers/all assignments. The optimized proof reads the validated,
+symbol-bound source: proving the rewritten graph was rejected after the new
+loop regression showed threading replaces a snapshot with a label parameter.
+Every candidate still passes Bind-time validation; dynamic and generated
+sources remain forbidden. The proof deliberately includes later/unreachable
+assignments. New before-overlay tests fail on the previous implementation;
+stack-growth/GC and malformed initializer-cycle tests also pass.
+
+Shared predicates can lower to a reduced ordered decision graph. Bounded,
+iterative apply falls back after 65,536 visits; the existing 16,384 expanded
+IR-node acceptance limit stays. Only sharing with fewer comparisons uses the
+graph. Clear flag facts at shared blocks; retain flag-only optimized fragments
+on the original path unless the graph has just one decision. Reusing linear
+flag state at multi-predecessor blocks was rejected as unsound. Native and
+QEMU tests exercise integer/float/overflow/hardening cases, and 500 random DAG
+truth tables check an independent expression interpreter.
+
+Five alternating core-5/GOMAXPROCS=1 benchmark runs: a comparison shared 1,024
+times compiles in 547,865 -> 16,541 ns/op optimized (189,445 -> 11,912 B/op),
+and 68,330 -> 17,147 ns/op baseline (73,710 -> 4,032 B/op). Single-comparison
+medians stay essentially unchanged. All six targets/both tiers emit roughly
+one comparison's code instead of 8-60 KB. The frozen 62,208-outcome corpus has
+identical acceptance, listings and reports; JSON loses graph identity, so
+new dedicated tests establish DAG coverage. Full native tests, scratch-poison
+compiler/conformance tests and vet pass. Details and cross-target validation
+are in [todo-targets-and-predicates-2026-11-06.md](#go-target-sets-and-shared-predicates-2026-11-06).
+
+
+## 2026-11-06 — Width-matched JIT comparison kernels
+
+Closed the jitbench 32-bit-kernel follow-up: BITS=32 selects 32-bit integer
+parameters/results, constants and state in NyanJIT, sljit, Cranelift and
+TPDE. Rows/dumps use .i32 names, summaries keep widths separate, and TPDE
+forwards BITS into its container. Default NyanJIT 64-bit IR and all 84 target/
+tier listing-report pairs are identical. Typed Words/CallPair also repair the
+harness's native-386 64-bit argument/result handling.
+
+Keep the FP polynomial binary64 while narrowing its integer loop state.
+Reject simply truncating the 100,000-input Collatz trajectory: its larger
+intermediates can change or prevent termination. Every 32-bit engine uses
+10,000 instead; a reference scan bounds its intermediate at 27,114,424 and
+counts 849,666 steps. All seven kernels agree across 49 engine/form rows.
+Native and QEMU 386 Go tests compare both widths/tiers against independent
+references (including wrapping and high-bit inputs). Full native tests/vet
+pass. Smoke timings ran during builds and are not comparative results; the
+README comparison tables were not refreshed. Details:
+[todo-benchmarks-2026-11-06.md](#32-bit-jit-comparison-kernels-2026-11-06).
+
+
+## 2026-11-06 — Closing settled scope and roadmap reviews
+
+Final status audit closed sibling-slot reuse under the already rejected
+round-6 proposal: fixed homes and their documented limits stay the current
+design. It also closed the POWER roadmap's staleness review because the
+archive deliberately retains historical statuses. Neither closure claims a
+new allocator or completion of all archived POWER requirements. TODO.md now
+records 17 of the original 31 entries closed and 14 genuine outstanding
+requirements retained. [todo-status-audit-2026-11-06.md](#final-todo-status-audit-2026-11-06) identifies the action
+or evidence each remaining entry needs. The stopped public Online port is
+separate from the current direct allocator's byte-register borrowing issue.
+
+
+## 2026-11-06 — Tagged callbacks, private 386 masks and scheduling evidence
+
+Replaced the alpha.1 purego development pseudo-version with tagged prerelease
+v0.12.0-alpha.2 in all four modules/checksums. Reject v0.11.3: both the fresh
+historical fixture and new repository TestPPC64ForeignCallbackPreservesVector
+lose C V20 across its Go callback. The new test holds all 128 bits live while
+a Go-ABI machine-code leaf clears V20; ordinary arithmetic callbacks do not
+exercise that clobber. alpha.2 passes Go 1.26/1.27 with/without cgo and real
+C-thread E2E. Native root/backend suites and five-target callback/FFI checks
+pass. Host QEMU 8.2.2 internally crashes on the existing amd64 batch test with
+both dependency versions; the identical candidate binary passes under Debian
+QEMU 10.0.13. This is an emulator/environment control, not a named patch cause.
+
+Added private 386 modifiedFlags for the elider/FlagEffect queries. Keep the
+full FlagFacts path intact: centralizing its dispatch through another helper
+added cost; microbenchmarks also caught an extra-call rotation regression
+that ordinary functional tests cannot see. Final query medians (core 5,
+GOMAXPROCS=1, five alternating 150 ms rounds): move 5.509 -> 4.176 ns, add
+19.690 -> 7.093 ns, preserved add 40.270 -> 40.670 ns, rotate 6.522 -> 6.764 ns.
+Local optimized 386 chain1000 cross-compile: 6,257,444 -> 6,034,108 ns; other
+kernel movements are small. No broad speed claim or comparison-table refresh.
+Full-state/boolean snapshots agree over 2,156,544 combinations and the frozen
+62,208 outcomes are unchanged. Exact-mask tests retain the independent full
+facts as oracle; inexact-stream and carry/OF protections remain. The remaining
+cross-package mask proposal still needs API approval.
+
+Completed the scheduling investigation without changing production selection.
+Current selection mixes folding with an effect/scope-ordered dependency walk.
+Across 31,176 outcomes (19,047 successful), a tree-pressure priority grew 37
+bodies, added 180 physical spills and 24 reloads, net +552 bytes; closed-tree
+gating changed none. Reject both tested policies. A future policy must model
+shared live frontiers, selected register groups, fixed/tied constraints,
+folding and effect boundaries. This does not rule out every DAG scheduler.
+
+Closed the byte-register follow-up with the already stopped experimental
+Online port. The earlier status-audit row claiming active-path work was wrong;
+the default direct path already uses free byte registers, with native/QEMU386
+tests passing. The port remains stopped. TODO.md now records 20 of the 31
+original entries closed and 11 genuine requirements open. Details and logs:
+[todo-flags-and-probes-2026-11-06.md](#386-flags-callback-release-and-scheduling-2026-11-06).
+
+
+## 2026-11-06 — Approved measured append and direct branch traversal
+
+The user approved exactly `func (s *Stream) AppendMeasured(ins Instruction,
+size int, modified FlagMask)` in package machine, plus compiler integration,
+before the method was exported. It records cached size/mask/writer data with
+no target callbacks, invalidates changed facts, preserves the others/aliases,
+and establishes no arithmetic provenance for BindFlagValue. Full-state copying
+was rejected because fragment value IDs and aliases belong to separate contexts.
+
+Direct control lowering captures measurements before its source Stream expires,
+using one scratch uint per instruction with budget/history/poison/decay coverage.
+Finished Units retain no source Stream and packed/located instruction sizes stay
+56/136 B on 64-bit hosts and 52/88 B on 32-bit hosts. An all-fragment prototype
+regressed a short 386 chain1000 sample 6.9% against branch-only, so single-fragment
+functions keep ordinary append. Online records after stream rewind and also
+keeps ordinary append; its stopped port was not resumed. Rewrites and comparison
+blinding remeasure. POWER can report auxiliary CR writers through FlagEffect
+with zero ModifiedFlagsAt: a dedicated regression requires fallback so the
+union-of-effects FlagsClobbered summary is preserved. Aggregate corpus identity
+alone would not establish that isolated-writer contract.
+
+Branch compaction follows linear/unconditional paths directly and queues only
+alternatives, keeping all checks and failure behavior. New graph/fallthrough
+tests and 20,000 deterministic generated machine streams preserve outputs,
+labels, caches and errors. All 62,208 frozen compiler outcomes remain identical.
+Full root/backend suites pass on Go 1.26.9/1.27.2, full compile/irconform/machine
+scratch-poison checks pass, and actual 386 QEMU machine/compiler tests pass with
+the loader prefix inherited by subprocesses. Vet and whitespace checks pass.
+
+Core-5/GOMAXPROCS=1 Go-1.27.2 alternating initial/branch-only/final measurements
+show combined loop-kernel reductions of 1.8-2.3% arm64, 2.1-6.5% amd64,
+5.6-10.3% 386, 1.4-3.6% RISC-V, 2.7-4.7% LoongArch and 4.7-15.4% POWER.
+Tiny/large-straight-line controls are near neutral within variation. The longer
+386 chain control is 5.641 ms initial, 5.639 ms branch-only and 5.571 ms final.
+Held-Unit deltas across six targets are -17.4 to +8.0 B/unit, consistent with
+noise. The report records raw-trial protocols and limits; no other-engine
+comparison table was refreshed. TODO now has 21 original closures and ten open
+entries. See [todo-measured-append-2026-11-06.md](#measured-fragment-append-and-branch-traversal-2026-11-06) for implementation and evidence.
+
+
+## 2026-11-06 — Approved arm64 LSE selection and CAS liveness
+
+The user approved the three arm64 declarations and both-tier integration:
+ByteAssembler.WithCPU(abi.ResolvedCPU) *ByteAssembler,
+TextAssembler.WithCPU(abi.ResolvedCPU) *TextAssembler and
+PhysicalSizeWithCPU(machine.Instruction, abi.StackPractice, abi.ResolvedCPU,
+int) int. Approval preceded export. The zero token retains baseline forms;
+foreign profiles panic before mutation, text validation follows profile changes
+and Reset keeps the selection. Both tiers now emit and size under one profile,
+including rebinding reused baseline encoders/sizers. Optimized fixed sizing
+callbacks avoid a closure per fragment; private facts preserve NZCV across
+selected LSE atomics and implicit-register reports follow the chosen expansion.
+
+The baseline CAS invalidation mask is conservative for LSE and cannot be used
+as a definite overwrite. The old elider and loop fuser could remove a needed
+flag producer before LSE CAS. Both regressions fail before the guards; native
+controls with just the old elider or just the old fuser return 9 instead of 7.
+The existing raw LSE execution layer never ran those passes and missed the bug
+class. Correctly measured CAS size distinguishes exclusive (24 B) from LSE
+(8 B); unknown forms are conservative. This preserves baseline optimizations
+without a fourth public CPU-aware flag API or hidden instruction fields.
+Compiler/private facts retain the exact selected-profile behavior; public
+baseline flag queries retain their conservative contract.
+
+Public-profile tests cover all operations, widths and both stack practices at
+both tiers; native execution covers both profiles/tiers, neighbouring bytes,
+old results and CAS success/failure. Native arithmetic/branch flags across CAS
+are checked through the selected compiler path. An atomic/literal/branch test
+passes on Go 1.26.9 and 1.27.2. Full root/backend suites on both versions,
+compile/irconform/machine/arm64 scratch poison, all documented/mutated LSE forms,
+actual 386 machine/portable CPU tests, vet and whitespace checks pass. All
+62,208 frozen baseline-profile compiler outcomes match the prior tree.
+
+Matched core-5/GOMAXPROCS=1 Go-1.27.2 non-atomic compile controls are roughly
+neutral on explicit baseline profiles (-1.1% to +0.8%) and +0.1% to +2.8% with
+LSE-aware callbacks. This small cost was retained for correct per-profile flag
+accounting; no other-engine table or runtime-speed claim was refreshed. A
+scratch-only pointer-based first selection pass had mostly sub-1% mixed effects
+and was not retained from limited short-run evidence. The broad compile-time
+comparison remains open. TODO now has 22 closures and nine open original items.
+See [todo-arm64-lse-2026-11-06.md](#arm64-lse-cpu-profiles-and-flag-liveness-2026-11-06) for implementation and the raw-trial protocol.
+
+
+## 2026-11-06 — Approved stream masks and 386 fact-query avoidance
+
+The user approved exactly `func ModifiedFlags(ins machine.Instruction)
+machine.FlagMask` in package i386 and an additional StreamOptions field
+`ModifiedFlags func(Instruction) FlagMask`, plus compiler integration, before
+production export. The prior private helper was renamed outright, with no
+compatibility wrapper. Full FlagFacts remains independent. Both ordinary and
+workspace compiler streams receive the optional callback; only i386 enables it.
+
+With full facts, the callback must match their Modified mask; zero skips the
+full callback without losing prior facts or aliases. Nonzero effects still
+produce bindable provenance. Mask and layout queries use the callback directly.
+Without full facts, it tracks masks without legacy arithmetic inference. Nil
+keeps prior behavior. Exact/legacy/union behavior, callback rebind-to-nil and
+AppendMeasured bypass are covered. The fragment cache's auxiliary-writer check
+also handles mask-only configurations, so a zero tracked mask does not erase a
+legacy union-only clobber. No validation was removed and no metadata arena added.
+
+Full root/backend suites pass on Go 1.26.9/1.27.2, full compile/irconform and
+machine/i386 poison suites pass, all 62,208 frozen outcomes match, and actual
+386 QEMU machine/encoder/compiler flag/overflow checks pass. The independent
+mask/facts matrix remains intact; 4,096 seeded stream snapshots match including
+provenance, aliases, sizes, masks and writer summaries. Vet/whitespace checks pass.
+
+Core-5/GOMAXPROCS=1 Go-1.27.2 alternating five-by-180-ms controls improve 386 loop
+kernels about 0.6-1.5%. The short paired chain1000 sample regressed 3.8%; eight
+alternating 700-ms trials instead give 5.593 ms before and
+5.526 ms after. Keep that sample-length sensitivity explicit rather
+than claim a universal large-chain win. Other targets show small mixed effects.
+The test-only AppendMeasured shortcut was replaced by tests of the actual option;
+its microbenchmark was not treated as compiler evidence. The broader compile-time
+comparison stays open. TODO now has 23 closures and eight open original items.
+See [todo-stream-masks-2026-11-06.md](#stream-masks-and-the-386-callback-2026-11-06) for contracts, measurements and test logs.
+
+
+## 2026-11-06 — Approved POWER10 byte-reversal opcodes
+
+The user approved exact package ppc64 declarations Brd Opcode=127,
+Brw Opcode=128 and Brh Opcode=129 and both-tier integration before export.
+The private prototype names were replaced outright. Existing emitter CPU
+plumbing already covers both tiers' sizing and expansion, so additional
+assembler/profile APIs were unnecessary. POWER8/9 keep their old sequences;
+POWER10 uses one instruction for 64 bits and two for 16/32 bits, writing only
+the result register and preserving CR/XER. Operand acceptance is unchanged.
+
+A single Brw/Brh was rejected for portable narrow reversal: those instructions
+reverse every register lane, so nonzero upper input bits survive. A following
+non-record Rldicl enforces zero extension. Raw lane tests and portable tests
+with dirty upper bits cover different contracts; normal narrowed compiler
+inputs alone would not establish the raw operation's semantics. LLVM 19
+independently confirms all three encodings.
+
+Full Go 1.26.9/1.27.2 root/backend suites, final exported-API checks, documented
+forms, focused poison and vet pass. POWER10 QEMU passes the full ppc64 target
+suite and 37,632 reversal calls across raw lane, portable and both-tier paths;
+POWER8/9 fallback probes pass. All 62,208 frozen baseline outcomes match.
+Exact 64-bit expansion size drops from 36 to 4 bytes; no real-hardware runtime
+performance claim is made. TODO now has 24 closures and seven remaining
+original entries. See [todo-power10-reverse-2026-11-06.md](#power10-byte-reversal-completion-2026-11-06) for evidence.
+
+
+## 2026-11-06 — TODO sweep completion reports
+
+At the user's request, folded the ten standalone completion/status reports
+into this entry and redirected their references here. Earlier journal entries
+are retained; only their report references were redirected. API proposals stay
+separate. Each report below retains its original evidence, measurement context
+and interim counts. The final status audit records 24 of the original 31 items
+closed and seven remaining; TODO.md is the active work list. Earlier reports'
+remaining-item tables are historical snapshots, not additional follow-ups.
+
+- [TODO sweep (2026-11-06)](#todo-sweep-2026-11-06)
+- [TODO continuation (2026-11-06)](#todo-continuation-2026-11-06)
+- [Go target sets and shared predicates (2026-11-06)](#go-target-sets-and-shared-predicates-2026-11-06)
+- [32-bit JIT comparison kernels (2026-11-06)](#32-bit-jit-comparison-kernels-2026-11-06)
+- [386 flags, callback release and scheduling (2026-11-06)](#386-flags-callback-release-and-scheduling-2026-11-06)
+- [Measured fragment append and branch traversal (2026-11-06)](#measured-fragment-append-and-branch-traversal-2026-11-06)
+- [arm64 LSE CPU profiles and flag liveness (2026-11-06)](#arm64-lse-cpu-profiles-and-flag-liveness-2026-11-06)
+- [Stream masks and the 386 callback (2026-11-06)](#stream-masks-and-the-386-callback-2026-11-06)
+- [POWER10 byte reversal completion (2026-11-06)](#power10-byte-reversal-completion-2026-11-06)
+- [Final TODO status audit (2026-11-06)](#final-todo-status-audit-2026-11-06)
+
+### TODO sweep (2026-11-06)
+
+The sweep began with 31 unchecked entries. Nine are now checked: seven
+implementation fixes and two contract/ownership investigations. Twenty-two
+remain open. No production exported identifier or signature changed, and no
+validation pass was removed. Work started on November 5 and finished after
+midnight in Asia/Tokyo.
+
+#### Resolved entries
+
+| Entry | Resolution and evidence |
+| --- | --- |
+| amd64 size-plan construction | Shift, BMI2 shift, signed/unsigned high multiply and carry plans use shared byte appenders; listing text and its arguments are constructed only for text assembly. |
+| i386 listing argument boxing | Split expansion emission from description at the call sites, including SSE helpers; shift plans also omit instruction text on byte/size paths. Private labels remain available for branch resolution. |
+| LoongArch listing argument boxing | Split word emission from description. Size-only visitors skip argument construction; the existing size-query test now requires zero allocations. ByteAssembler still retains descriptions for its Text method. |
+| Baseline register names | arm64, riscv64, loong64 and ppc64 use constant name tables. |
+| Preserved-register retries with literals | Inspect resolved writes before creating owned physical output even with pending literals. Retain the finished-pool check for any additional writes. |
+| Packed PC/slot widths | Signed 32-bit inline fields reduce packedInsn from 64 to 56 bytes on 64-bit hosts. Full-width outliers share the instruction's existing side-table entry; 32-bit-host layout stays 52 bytes. Existing exhaustive round-trip and mutation tests plus explicit wide/compact transition tests cover the change. |
+| 386 cross-compilation call targets | Reproduced the rejected two-word callee on arm64. Selection now narrows the address to 32 bits while preserving native values' process-width semantics and 64-bit argument layout. Constant/parameter and straight-line/control cases pass at both tiers. |
+| Raw register 31/R0 contract | Already documented in arm64 and ppc64 FORMS.md: register 31 means SP/XZR by field and is excluded from allocation; POWER RA=R0 means literal zero. Existing form/encoding checks pass. |
+| Stale Stream handles | Workspace Reset/Rewind/Release explicitly expire leases. Every emitter lease gets a current stream; fragment instructions and flag snapshots are detached before reuse. Normal and poison ownership/retry/reuse tests pass. No live compiler handle crossing a lease boundary was found; history/regrowth fixes alone were not used to close the finding. |
+
+#### Allocation and timing measurements
+
+Go 1.27.2, linux/arm64 on the Cortex-X925 host. Size-query measurements used
+1,000 AllocsPerRun repetitions with GOMAXPROCS=1 on core 5. The before build
+used a Go overlay of the original production files from HEAD; the after
+build used the working tree. Each row retained its original encoded size.
+
+| Size query | Bytes | Allocations before | After |
+| --- | ---: | ---: | ---: |
+| amd64 arithmetic-right variable shift, 16 bits | 32 | 36 | 14 |
+| amd64 unsigned high multiply, 16 bits | 11 | 13 | 6 |
+| amd64 signed high multiply, 16 bits | 20 | 22 | 9 |
+| amd64 carry from operands | 12 | 20 | 7 |
+| i386 arithmetic-right variable shift, 64 bits | 53 | 61 | 28 |
+| i386 unsigned divide, 32 bits | 12 | 25 | 14 |
+| loong64 large constant | 16 | 10 | 0 |
+
+Five alternating before/after rounds, GOMAXPROCS=1 on core 5, 200 ms per
+benchmark. These are local compiler benchmarks, not a refresh of the JIT
+comparison table. Timing differences are small; they do not establish a
+broad speed improvement or close the Cranelift comparison TODO.
+
+| Benchmark | Before ns/op (median) | After | Before B/op (median) | After |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline Lower chain1000 | 178,331 | 177,551 | 105,006 | 105,001 |
+| Baseline Lower tiny | 1,025 | 1,020 | 2,072 | 2,072 |
+| Prepare small | 31,570 | 31,394 | 9,337 | 9,081 |
+| Prepare chain | 3,220,970 | 3,175,325 | 891,314 | 822,713 |
+| Prepare pressure | 4,503,850 | 4,493,417 | 1,329,450 | 1,239,330 |
+| Prepare fp | 7,592,110 | 7,638,140 | 2,611,120 | 2,561,970 |
+
+#### Remaining entries
+
+These remain unchecked in TODO.md. Ordinary compiler work is still queued;
+it is not all blocked on approval or unavailable hardware.
+
+| Entry | Current disposition |
+| --- | --- |
+| F22 module publication | Root still requires unpublished backend v0.0.0 with a local replace. Publish/tag backend and choose the release version before changing root go.mod; no release was published. |
+| L11 purego release | Upstream v0.11.3 is available, with a 386 alignment release note. Existing evidence says v0.11.2 fails the POWER V20 callback probe while the pin passes. Keep the pin until the candidate passes a fresh PPC64LE probe. [Release](https://github.com/ebitengine/purego/releases/tag/v0.11.3). |
+| Optimized compile-time gap | Historical comparison remains a performance objective; the small local results above do not replace a matched comparison run. |
+| AppendMeasured | Needs public API approval and a precise flag-fact invalidation contract, not just a cached size. |
+| Threaded-program validation | Keep the correctness check; removing it is an explicit user decision. |
+| i386 mask-only flag query | Still needs an approved public query so compile can avoid the full FlagState result. |
+| Vector legalizer output capacity/pool budget | Global legalizedCode remains outside compileScratch accounting and loses reuse above 4 MiB. A preallocation estimate must cover native splitting, unpacking, scalar fallback and stack zeroing without excessive reservation. |
+| Online 386 byte-store spill | Remains in the separately stopped Online allocation port. This sweep does not resume that port or add its proposed occupancy API. |
+| StackNoUse paired overflow flags | Remains open. The fast branch trial currently requires zero workspace; changing that acceptance condition needs coverage of paired exports and workspace saves. |
+| Duplicate narrowings | Still an optimization follow-up across amd64/ppc64/loong64/riscv64. The SETcc expansion's MOVZX itself remains necessary to define the full result. |
+| 32-bit jitbench kernels | Remains benchmark design work: all engines must use matching 32-bit semantics before comparing 386 to 64-bit hosts. |
+| arm64 LSE selection | CPU-aware assemblers and sizing still require API approval. |
+| POWER10 byte reversal | Exported concrete POWER opcodes and CPU gating still require API approval. |
+| Select/Var Go call targets | Fixed-target provenance restrictions remain. Relaxing them needs proof that every possible target is an allowed ordinary Go entry. |
+| Predicate DAG sharing | Expanded-node budget remains the protection; shared-node lowering is still unimplemented. |
+| Sibling-scope spill reuse | Previously rejected because it changes homes, lifetimes and listings. Kept open without reversing that decision. |
+| One POWER literal base | Still needs an allocated base surviving calls while preserving managed LR/frame rules. |
+| Real POWER/LoongArch cache publication | Still needs hardware evidence. QEMU cannot establish cache coherence. |
+| LoongArch Pinner panic | Still a single unreproduced QEMU observation; no fix or emulator attribution is claimed. |
+| Archived POWER roadmap | Archive already declares its statuses historical. Current native narrow memory and scalar FP do not complete the broader requirements. C allocation still names r3-r10; managed growth/maps, wider ABI shapes, callback acceptance, branch reach and OS ports need individual checks. |
+| Pressure-aware DAG scheduling | Selector still uses an iterative dependency walk with folding decisions. A scheduling experiment must preserve effects/scopes and measure spills for both chain and pressure; no replacement or Online-port restart was attempted. |
+| RISC-V/LoongArch prologue signal window | Keep the tested RA-before-SP order. A signal on a foreign C thread between those instructions can overwrite memory below its old SP. Choosing that tradeoff or a context-aware C-frame order remains a user decision; no prologue order changed. |
+
+The existing API proposals can be reviewed separately before implementation:
+
+```go
+// package machine (proposal already recorded in TODO.md)
+func (s *Stream) AppendMeasured(ins Instruction, size int, modified FlagMask)
+
+// package i386 (proposed mask-only query)
+func ModifiedFlags(ins machine.Instruction) machine.FlagMask
+
+// package arm64 (CPU-aware encoding and sizing)
+func (e *ByteAssembler) WithCPU(profile abi.ResolvedCPU) *ByteAssembler
+func (e *TextAssembler) WithCPU(profile abi.ResolvedCPU) *TextAssembler
+func PhysicalSizeWithCPU(ins machine.Instruction, stack abi.StackPractice, profile abi.ResolvedCPU, goHomes int) int
+```
+
+POWER10 concrete opcode names/values need a separate API proposal. None of
+these proposed identifiers was added by this sweep.
+
+#### Verification and limits
+
+- Root and nested backend go test ./... suites pass on linux/arm64.
+- Root and backend go vet ./... pass.
+- Focused compile scratch-poison tests cover ownership, recurring demand,
+  retries, packed output and the cross-386 call regression. Backend machine
+  and target tests also pass with scratch poison.
+- A frozen set of 2,592 workload/irconform programs was replayed at both tiers
+  across six targets: 31,104 outcomes. All 31,077 previously successful
+  listings and reports match exactly. Of 27 previous errors, 26 remain
+  unchanged; the optimized 386 calls workload now succeeds.
+- The new cross-386 regression fails before the fix on the 64-bit host and
+  passes after it. Both amd64 encoder and 386 compiler test binaries
+  cross-build. Local QEMU execution could not start because the x86 ELF
+  loaders are absent; no x86 execution result is claimed.
+- No hardware-cache acceptance, new POWER roadmap acceptance, dependency
+  upgrade or refreshed comparison against other JITs is claimed.
+
+Reproducible scripts, original-file overlay, frozen input corpus, per-outcome
+hashes and logs are under
+`.agents-workspace/tmp/todo-sweep-20261105/`. The workspace used a private Go
+build cache there after a shared-cache entry proved read-only.
+
+The [same-day continuation](#todo-continuation-2026-11-06) closed three
+further entries and resolved the x86 execution limitation above by obtaining
+isolated QEMU sysroots. It records the completed x86 conformance/encoder
+execution checks and the updated count of 19 remaining entries.
+
+### TODO continuation (2026-11-06)
+
+Closed three more entries after the [first sweep](#todo-sweep-2026-11-06):
+vector-legalizer output capacity, duplicate narrowings, and 386 paired
+StackNoUse overflow flags. Of the original 31 entries, 12 are now closed and
+19 remain in TODO.md. No production exported API changed, no validation was
+removed and the stopped Online allocation port was not resumed.
+
+#### Owned vector-legalizer output
+
+The legalizer reserves instruction storage from a bounded operation count:
+native 128-bit pieces, scalar fallbacks, lazy extraction counted once per
+input, repacking, variable operations, byte memory expansion and stack
+zeroing. The unused boundary table supplies the temporary extraction marks;
+normal lowering overwrites every mark with the actual boundary. The estimate
+is capped at the existing legalization budget and does not change validation
+or the budget's error behavior.
+
+The independent global instruction-buffer pool is removed. Its buffers over
+4 MiB were never reused, and even recurring scalar SHA-256 kept regrowing
+them. Output is owned from the start; conservative excess capacity above
+max(64 instructions, one quarter of the result) is compacted. Capacity tests
+watch the backing array during emission, so final compaction cannot hide
+growth. Cases cover native/scalar vectors, shuffles, widening, masks, lane
+access, variables, fallback memory and stack zeroing across six targets.
+
+#### Normalization and flag provenance
+
+The optimized emitter skips an additional mask after a proven complete
+zero-extending expansion: variable-count operations and boolean compares on
+64-bit targets, native 32-bit x86/ARM writes, masked POWER immediate rotates
+and an existing narrowing. A comparison's SETcc retains the first MOVZX that
+defines the complete result. Raw RISC-V/LoongArch immediate word rotations
+may sign-extend and remain outside the proof.
+
+Skipping a word mask must retain word-width sign/carry/overflow provenance.
+Initially using the register's 64-bit width lost those facts. Existing
+TestOverflowBranchReadsFlag, TestNativeArithmeticPredicateFlags and
+TestSignedArithmeticFlagsAcrossWidening caught the resulting extra compares
+and lost overflow branches. Alias facts at the word width on 64-bit targets;
+keep the 386 register-image-width convention. The new
+TestNarrowedExpansionsDoNotRepeatMasks fails on the before build and verifies
+both mask counts and native arithmetic against Go, including dirty incoming
+high bits and saturating shift counts.
+
+#### Paired 386 overflow without a platform frame
+
+The fast branch trial previously required zero workspace. A 386 pair can need
+workspace even when the branch consumes only its arithmetic flags. Accept
+that case under StackNoUse, carry reserved slots into the trial, and use the
+ordinary fragment workspace accounting. The predicate must still be fully
+decided by flags; hardened paired cases keep their checked fallback.
+
+The old platform-only test exclusion is removed. TestI386FlagListings fails
+before the fix and now finds JO/JNO after the high-word ADC/SBB. The native
+overflow differential also covers 64-bit ADD/SUB with exact signed arithmetic
+at both tiers, as a branch and as a predicate value. These cases execute under
+QEMU 386, not merely as cross-target listings.
+
+#### Measurements
+
+Go 1.27.2, Cortex-X925 core 5, GOMAXPROCS=1. The capacity change was measured
+separately from mask removal, using five alternating before/after rounds and
+200 ms per benchmark. This is a local compiler measurement; the comparison
+tables against other JIT engines were not refreshed.
+
+| Prepare workload | Before ns/op (median) | Capacity change | Before B/op (median) | Capacity change |
+| --- | ---: | ---: | ---: | ---: |
+| vectors | 4,599,196 | 4,574,100 | 3,875,777 | 3,846,850 |
+| sha256-scalar | 23,045,459 | 17,599,975 | 62,600,812 | 15,136,684 |
+| sha256-simd | 1,664,804 | 1,687,636 | 1,370,760 | 1,367,505 |
+
+Scalar SHA-256 allocates about 76% less and its median compile time falls
+about 24%. The native vector/SIMD timing changes are small and do not
+establish a speed change.
+
+Held-result measurements compare the before tree with all continuation
+changes, with 16 Units sharing one source/Target, two GCs before each reading,
+three alternating rounds and fresh processes per workload:
+
+| Workload | Before retained bytes/Unit (median) | After |
+| --- | ---: | ---: |
+| vectors | 2,034,834 | 2,034,835 |
+| sha256-scalar | 8,017,315 | 7,443,872 |
+| sha256-simd | 752,099 | 752,102 |
+
+The few-byte differences in the native rows are noise. The tested held
+results do not regress; scalar SHA-256 retains about 7% less.
+
+The frozen set of 2,592 programs was replayed on six targets, both tiers and
+both stack practices: 62,208 outcomes, of which 529 changed. Acceptance and
+all baseline-tier outputs are unchanged. No previously successful program
+grows. Aggregate reported code size falls by 31,696 bytes across the changed
+outcomes (the same source appears in multiple configurations):
+
+| Target | Changed outcomes | Code bytes saved |
+| --- | ---: | ---: |
+| 386 | 2 | 444 |
+| amd64 | 266 | 9,828 |
+| arm64 | 135 | 832 |
+| riscv64 | 21 | 216 |
+| loong64 | 21 | 72 |
+| ppc64le | 84 | 20,304 |
+
+#### Verification
+
+- Full native root suite and go vet ./... pass.
+- Root/compiler/irconform suites pass with nyanjit_scratch_poison.
+- 386 and amd64 QEMU conformance suites pass, including the native, vectors-off,
+  baseline CPU and baseline tier configurations.
+- Complete i386 and amd64 encoder package suites pass under QEMU.
+- Focused QEMU root/compiler suites pass for overflow, arithmetic flag reuse,
+  narrowing, packed physical output and the earlier 386 call-width fix.
+- The narrowing and paired-overflow listing regressions fail on their before
+  builds; the existing arithmetic-flag tests retain their assertions.
+
+The first sweep's missing-loader limitation is resolved. Debian libc
+2.41-12+deb13u4 packages for i386/amd64 were downloaded from the public Debian
+mirror and unpacked only into the scratch directory. The host installation
+and other projects' containers were not changed. This remains emulation
+evidence; the POWER/LoongArch hardware-cache TODO is unchanged.
+
+Sources, the before overlay, benchmark binaries, frozen comparison outputs,
+QEMU sysroots and logs are under
+`.agents-workspace/tmp/todo-continue-20261106/`. The first sweep's frozen
+input corpus and private Go build cache were reused. Existing journal
+sections were preserved; findings were appended in a new entry.
+
+### Go target sets and shared predicates (2026-11-06)
+
+Closed two more entries after the previous continuation: fixed Go-call target
+sets through Select and mutable Vars, and shared predicate lowering. Of the
+original 31 entries, 14 are closed and 17 remain. No production exported
+identifier or signature changed.
+
+#### Finite Go-call target sets
+
+Both tiers use one iterative provenance proof. It follows constants/symbols,
+native-width casts, both Select alternatives, and every initializer/assignment
+of scalar Vars. Mutable captures and loop assignments are included. The
+optimized proof reads the validated, symbol-bound source before promotion and
+threading: a valid loop snapshot can become a label parameter during those
+rewrites, whose incidental shape cannot establish source provenance. Keeping
+proof on the rewritten graph was rejected after the loop test exposed that
+boundary. Home-pinning/allocation policy is unchanged.
+
+The proof is deliberately flow-insensitive: an unreachable bad alternative or
+a dynamic assignment after the last call still rejects the template. Native
+parameter, memory, arithmetic, narrowing and label-parameter sources remain
+invalid. Every candidate is retained for Bind-time exact-entry validation;
+zero, an interior address, a generated entry and execution bridges remain
+invalid even if never selected. Assignment cycles cannot establish an empty
+proof: a Var initializer must precede its declaration. Shared provenance nodes
+are visited once across all call sites (8,192-node/8,192-call regression).
+
+#### Shared predicate decisions
+
+Both tiers can turn a shared predicate into a reduced ordered binary decision
+diagram. Unique comparison identities define variables in first-appearance
+order. Each reachable decision emits one block; constant results emit no
+comparison. Comparisons operate on already evaluated immutable snapshots.
+The planner is iterative and budgets all apply visits (65,536), including
+memo hits, then falls back without changing acceptance. It is used only for
+actual sharing and fewer reachable comparisons than the expanded expression.
+The existing 16,384 expanded-node IR limit remains in force.
+
+Multi-block optimized graphs keep flag-only fragments on the old lowering
+path, since those fragments can omit materialized operands. Shared blocks
+clear their incoming flag facts; a one-decision reduction can consume the
+original arithmetic/float flags. Baseline clears compare-fusion facts for
+its shared graph. Internal labels use the usual hardening barriers. Expanded
+trees and exhausted plans retain their original lowering.
+
+#### Measurements
+
+Go 1.27.2, Cortex-X925 core 5, GOMAXPROCS=1; five alternating before/after
+runs, 150 ms per benchmark. Medians for one comparison used 1,024 times:
+
+| Tier | Before ns/op | After ns/op | Before B/op | After B/op |
+| --- | ---: | ---: | ---: | ---: |
+| Optimized | 547,865 | 16,541 | 189,445 | 11,912 |
+| Baseline | 68,330 | 17,147 | 73,710 | 4,032 |
+
+Single-comparison medians stayed essentially unchanged: optimized 9,890 to
+9,781 ns/op (4,314 B/op), baseline 1,566 to 1,574 ns/op (2,152 B/op).
+The repeated graph's code previously occupied 8-60 KB depending on target
+and tier; it now has the same size as the single comparison on all six
+targets. Tests allow a small layout difference rather than matching exact
+instruction bytes.
+
+#### Validation
+
+- Full native root-module tests and go vet pass; compiler/conformance tests
+  also pass with scratch poisoning.
+- Fixed Go-target choice tests fail on the before implementation. Shared
+  predicate code-size tests fail before the graph lowering on all six targets
+  and both tiers.
+- 500 deterministic random predicate DAGs compare reduced-plan truth tables
+  against a separate expression interpreter for all 64 input assignments.
+  Dedicated tests cover the apply work budget, 13-level repeated sharing,
+  constants, hardening, wide integer, float and arithmetic-overflow cases.
+- The frozen 2,592-program corpus spans six targets, both tiers and two stack
+  practices (62,208 outcomes): acceptance, listings and reports are identical.
+  The JSON corpus cannot preserve pointer sharing; dedicated DAG tests supply
+  that coverage.
+- Native arm64 and QEMU amd64, 386, RISC-V, LoongArch and POWER10 execute
+  the new managed-call/provenance and predicate regressions.
+
+Scratch sources, overlays, benchmark binaries and logs are under
+`.agents-workspace/tmp/todo-third-20261106/`. QEMU uses Debian libc sysroots
+extracted there; no host libraries were installed. Engine comparison tables
+were not refreshed by these local Go benchmarks.
+
+### 32-bit JIT comparison kernels (2026-11-06)
+
+Closed the 32-bit jitbench-kernel TODO. Of the original 31 sweep entries,
+15 are now closed and 16 remain. Those remaining entries require actual
+engineering, API/contract decisions, release/dependency validation or hardware
+access; they were not checked off as completed work.
+
+All four harnesses accept BITS=32 for integer parameters, results, constants
+and mutable state. Rows have an .i32 suffix, including cross-compile output
+and Cranelift dumps; summarize.awk keeps the widths separate. TPDE's runner
+passes BITS into its container. The foreign-engine runners rebuild changed
+sources rather than silently invoking an older cached binary. No production
+exported identifier or signature changed.
+
+The FP polynomial remains binary64; its counter/count are 32-bit. Arithmetic
+wraps at the chosen integer width. Collatz32 uses 10,000 as its argument on
+every engine, because the 100,000-input trajectory can exceed 32 bits. A Go
+reference scan verifies its maximum intermediate is 27,114,424. Other kernel
+arguments stay unchanged. Default mode remains 64-bit; sljit requires a
+64-bit host for that mode. NyanJIT uses typed execution.Words and CallPair
+so a native 386 harness can pass and collect 64-bit values correctly too.
+
+#### Validation
+
+Short-budget, one-kernel-per-process runs on core 5 check correctness, not
+comparative speed. All variants agree:
+
+| Kernel | Result |
+| --- | ---: |
+| tiny.i32 | 7 |
+| chain100.i32 | 1,961,941,501 |
+| chain1000.i32 | 1,698,178,177 |
+| loop.i32 | 1,598,284,224 |
+| pressure.i32 | 1,385,708,159 |
+| collatz.i32 | 849,666 |
+| fp.i32 | 999,999 |
+
+There are 49 matching rows: NyanJIT baseline/optimized (14), sljit (7),
+Cranelift speed/fast with verifier enabled (14), TPDE alloca/SSA (14).
+Cranelift/TPDE engine versions are unchanged. TPDE ran in a new named,
+CPU-pinned, --rm container, with a scratch copy of its build and a new
+nyanjit-bench-tpde-i32:20261106 image because the earlier local image was absent.
+Pre-existing build directories and other projects' containers were untouched.
+
+New Go differential tests run every kernel at 32/64 bits and both tiers
+against independent arithmetic/control-flow references. They cover wrapping,
+high-bit inputs and logical shifts, and pass natively and under QEMU 386.
+All 32-bit kernels cross-compile for 386. Comparing the before/after default
+NyanJIT kernels gives seven identical sealed-IR snapshots and 84 identical
+listing/report pairs across six targets and both tiers. Full root tests,
+go vet, C compilation and shell syntax checks pass.
+
+The smoke timings were taken during build activity and are not performance
+results. README's comparison tables are unchanged. See
+instrument/jitbench/README.md for BITS=32 use. Scratch binaries, source copies,
+logs and smoke tables are under
+.agents-workspace/tmp/todo-bench32-20261106/.
+
+### 386 flags, callback release and scheduling (2026-11-06)
+
+Closed three more original sweep entries: the purego pseudo-version upgrade,
+the inactive Online-port byte-register follow-up, and the pressure-aware
+scheduling investigation. Of the original 31 entries, 20 are closed and 11
+remain. A private 386 flag-mask optimization also reduces unnecessary work
+within the encoder; the public stream mask-query proposal remains open.
+No production exported identifier or signature changed. No commit or release
+of NyanJIT was made.
+
+#### Tagged dependency and callback regression
+
+All four module requirements and checksum files now select the tagged
+prerelease v0.12.0-alpha.2, replacing the alpha.1 development pseudo-version.
+The candidate's go.mod requires Go 1.25, so NyanJIT's Go 1.26 minimum stays.
+The [stable v0.11.3 release](https://github.com/ebitengine/purego/releases/tag/v0.11.3)
+failed the fresh POWER V20 probe, despite its 386 alignment fix. Checking
+current upstream tags also found
+[v0.12.0-alpha.2](https://github.com/ebitengine/purego/tree/v0.12.0-alpha.2),
+which passed. The verified module sum is
+h1:Ud79qNQcoEo9eML7wGvKlng7ttq5L3nQsYmL/lJWsAY=.
+
+TestPPC64ForeignCallbackPreservesVector is now a repository regression. A
+small C-ABI machine-code function holds a 128-bit pattern in V20 across a
+registered Go callback. That callback invokes a Go-ABI leaf which deliberately
+clears V20. The test checks all 128 bits after the callback and preserves
+its own caller's vector register and LR. It needs no C compiler and exposes
+what an ordinary Go arithmetic callback does not: actual nonvolatile-vector
+clobbering. The test fails on v0.11.3 and passes on the previous pin and alpha.2.
+
+Validation includes native root/backend suites on Go 1.26.9 and 1.27.2;
+focused compiler callback, stack-growth, reentry and execution/float/foreign
+checks on QEMU 386, amd64, RISC-V, LoongArch and POWER; POWER no-cgo checks on
+both Go versions; and POWER cgo tests plus the entire e2e/ppc64cgo module on
+both versions. The latter uses a real cross-compiled C shared library and
+C-thread callbacks, in a new named CPU-pinned --rm container. Existing host
+libraries and other projects' containers were untouched.
+
+The host's amd64 QEMU 8.2.2 crashes internally on TestBindAllCallsEachCode with
+both the old pin and alpha.2. An identical alpha.2 test binary passes this
+case and all selected foreign/float checks under Debian QEMU 10.0.13 in a
+container. This is an emulator/environment control, not evidence of a new
+dependency regression or a specific QEMU patch. The ordinary compiler
+callback regressions also pass on the host emulator. Hardware cache-publication
+validation remains a separate open requirement.
+
+#### Private 386 flag masks
+
+The encoder's dead-flag pass and existing FlagEffect API now call private
+modifiedFlags instead of constructing a full FlagState only to read Modified.
+The detailed FlagFacts path stays unchanged. The private helper shares the
+form table and preserved/shift/atomic/conversion rules; an exhaustive matrix
+compares its exact mask with the independently maintained full facts.
+Legacy/inexact stream checks remain in the elider, including carry and OF
+liveness. A public mask callback for cross-package stream queries still
+requires API design/approval; this change does not claim to eliminate full
+state returns when a stream needs provenance.
+
+Two attempted helper layouts centralized the full-fact dispatch as well.
+Microbenchmarks exposed an extra-call regression for rotations, and compiler
+measurements favored leaving the full-fact path intact. Only the private
+query helper and its call sites were kept. Functional tests alone cannot
+catch this cost regression.
+
+Go 1.27.2, Cortex-X925 core 5, GOMAXPROCS=1; five alternating before/after
+runs, 150 ms per case. Median FlagEffect query times:
+
+| Form | Before ns/op | After ns/op |
+| --- | ---: | ---: |
+| Move | 5.509 | 4.176 |
+| Add | 19.690 | 7.093 |
+| Preserved add | 40.270 | 40.670 |
+| Rotate | 6.522 | 6.764 |
+
+The add query improves substantially; preserved/rotate differences are small.
+Local optimized 386 cross-compilation medians, using the same default 64-bit
+kernels before/after (paired on 386), are:
+
+| Kernel | Before ns/op | After ns/op |
+| --- | ---: | ---: |
+| tiny | 6,112 | 6,097 |
+| chain1000 | 6,257,444 | 6,034,108 |
+| loop | 51,744 | 51,658 |
+| pressure | 268,730 | 270,418 |
+| collatz | 93,457 | 93,273 |
+| fp | 90,196 | 89,873 |
+
+Most end-to-end differences are small. These local measurements do not close
+the broader optimized-tier comparison goal or refresh README's engine tables.
+
+For the flag change, before/after full facts and FlagEffect match over
+2,156,544 instruction combinations. The frozen 62,208-outcome corpus has
+identical acceptance, listings and reports. Native tests, full QEMU 386
+encoder/machine suites, scratch-poison compiler/conformance tests and vet
+pass. The dependency upgrade received the additional runtime checks above.
+
+#### Scheduling investigation
+
+The current selector schedules effect/scope roots in source order, then
+walks dependencies with an explicit stack. Folding and temporary numbering
+are intertwined with that walk. Two scratch overlays tested preferring the
+higher tree-pressure operand at the generic integer-binary fallback, after
+folding: a plain tree estimate and a variant limited to closed trees whose
+computed dependencies have no external users. Neither changed operand roles.
+No production scheduling code was changed.
+
+The frozen 2,592-program corpus plus six chain/pressure programs at sizes
+1,000, 4,000 and 8,000 spans six targets and two stack practices: 31,176
+outcomes, including 19,047 successful lowerings and unchanged acceptance.
+Instruction value IDs preserve shared DAG dependencies in this JSON corpus.
+The tree-priority variant changed 123 successful outcomes: 76 smaller and
+37 larger bodies, net +552 bytes, +180 spill instructions and +24 reloads.
+It increased storage in 26 outcomes. Closed-tree gating changed none of the
+measured outputs. These are code-quality screening results for the tested
+heuristics; they do not establish a useful replacement policy.
+
+Retain the current schedule. Any future replacement must model shared live
+frontiers, selected register groups/banks and fixed/tied constraints, preserve
+folding and effect/scope boundaries, and pass compile-cost and code-quality
+gates. The original investigation is complete; the broader compile-performance
+objective remains open. The stopped Online allocator port was not resumed.
+
+#### Inactive Online item and artifacts
+
+The byte-register spill item is specific to
+NYANJIT_INTERNAL_ONLINE_ALLOCATION=1, the port stopped after exceeding its
+compile-cost gate. The default direct Residency walk already uses a free
+byte register before borrowing through a spill. Existing byte preference and
+store tests pass natively and under QEMU 386. Close the inactive-port follow-up
+under that earlier stop decision. The previous status-audit row describing
+it as active-path work was incorrect and is corrected.
+
+Sources, candidate module caches, overlays, before/after snapshots,
+benchmark/test binaries and logs are under
+.agents-workspace/tmp/todo-fourth-20261106/. Tests use its private module cache
+and the previous todo-sweep-20261105 Go cache/temp directory. Explicit Go 1.26
+commands also set GOROOT and PATH to the 1.26.9 toolchain, since the host's
+GOROOT otherwise selects 1.27.2. Only temporary, named containers were used;
+no host package installation or unrelated cleanup occurred.
+
+### Measured fragment append and branch traversal (2026-11-06)
+
+The user approved the exact package-machine signature and compiler integration:
+
+```go
+func (s *Stream) AppendMeasured(ins Instruction, size int, modified FlagMask)
+```
+
+This closes the twenty-first of the original 31 TODOs; ten remain. The broader
+optimized-vs-Cranelift comparison remains open. No validation was removed,
+and no commit or release was made.
+
+#### Contract and implementation
+
+AppendMeasured records the supplied nonnegative encoded size and conservative
+Sign/Zero/Carry mask, updates the PC and cached marks/writer count, and calls
+none of Size, FlagEffect or FlagFacts. It invalidates only modified facts,
+preserves the others and their aliases, and creates no arithmetic provenance
+for BindFlagValue. Negative sizes panic before mutation. Instructions retains
+its ordinary borrowing rules. The public method is documented in its GoDoc,
+README.md and backend/README.md.
+
+Control lowering copies cached sizes/masks before the source fragment stream
+expires. Metadata uses one uint per instruction in a separate scratch arena,
+with existing history, poison, decay, per-buffer and 32 MiB total budgets.
+Oversized sizes or unknown mask bits fall back without truncation. Final packed
+instructions remain 56 bytes on 64-bit hosts and 52 on 32-bit hosts; located
+instructions remain 136 and 88 bytes. Finished Units retain no fragment Stream.
+
+Cache reuse is enabled for direct lowering with multiple fragments. A first
+all-fragment prototype regressed the short 386 chain1000 sample by 6.9%
+against branch-only, while offering little on other large single-fragment
+kernels. Single-fragment programs therefore keep ordinary append. The stopped
+experimental Online path also keeps ordinary append: it records bodies after
+its source stream leases have expired. This does not resume its port.
+
+Rewritten terminal FP comparisons, hardening comparisons and changed branch
+forms are remeasured. Layout/relocation still remeasure changed forms. POWER
+FlagEffect includes auxiliary CR writes that can have a zero Sign/Zero/Carry
+mask; those writers fall back so FlagsClobbered remains correct. An explicit
+regression covers this union-of-effects case. Copying full FlagState snapshots
+was rejected because fragment value IDs/aliases belong to separate contexts.
+
+Branch compaction now follows straight-line and unconditional paths directly,
+queuing alternate successors. It preserves validation, branch threading,
+reachability, failure atomicity and layout behavior. New tests cover a graph
+with alternate paths, a jump table, backedges and dead code, plus invalid
+conditional fallthrough past the stream end.
+
+#### Measurements
+
+Go 1.27.2, Cortex-X925 core 5, GOMAXPROCS=1, optimized 64-bit-integer kernels,
+including paired 64-bit operations for the 386 target. Initial, branch-only
+and final binaries alternated in forward/reverse order, one process per
+kernel; four 180 ms trials per variant/target/kernel (432 process runs).
+All test/build jobs completed before timing. These are compiler comparisons
+within NyanJIT, not refreshed comparisons with the other engines.
+
+The range covers loop, pressure, collatz and fp. Positive figures mean less
+compile time. Small differences should be read within timing variation.
+
+| Target | Combined reduction vs initial | Measured append reduction vs branch-only |
+| --- | --- | --- |
+| arm64 | 1.8-2.3% | 0.7-1.4% |
+| amd64 | 2.1-6.5% | 0.9-4.6% |
+| 386 | 5.6-10.2% | 4.3-8.7% |
+| riscv64 | 1.4-3.6% | 0.2-2.4% |
+| loong64 | 2.7-4.7% | 1.1-3.4% |
+| ppc64le | 4.7-15.4% | 4.7-15.1% |
+
+Tiny ranged from 4.8% faster (amd64) to 1.4% slower (arm64) in the short run;
+large straight-line samples varied more with GC/pool warmup. A longer control
+for 386 chain1000 used eight alternating 600 ms trials per variant: initial
+5.641 ms, branch-only 5.639 ms and final
+5.571 ms. The single-fragment path has no measurement arena.
+
+Separate held-Unit controls retained 128 tiny/pressure Units or 12 chain1000
+Units, with two GCs before and after collection, for all six targets and both
+branch-only/final variants. Differences were -17.4 to +8.0 B per Unit,
+consistent with measurement noise; no fragment Stream or metadata arena is
+retained by a Unit. Short B/op samples for large chains were sensitive to
+scratch warmup, so they are not used as evidence of retained memory.
+
+#### Validation
+
+- Complete root and backend tests on Go 1.26.9 and 1.27.2 passed.
+- Full scratch-poison compile, irconform and machine package tests passed.
+- All 62,208 frozen listing/report/acceptance outcomes match initial, across
+  six targets, both tiers and both stack practices.
+- All 20,000 deterministic generated valid/invalid machine-stream outcomes
+  match before/after the branch traversal change, including cached sizes,
+  masks, labels and errors.
+- Full machine tests and the selected compiler predicate/flag/packing tests
+  passed as actual 386 binaries under QEMU. QEMU_LD_PREFIX was required for
+  subprocess tests to find their loader; the first run without it failed
+  for that environmental reason.
+- Go vet for compile, the benchmark harness and machine, plus git diff
+  whitespace checks, passed.
+
+The new regression cases cover all masks, zero-byte instructions, callback
+avoidance, fact/alias preservation, BindFlagValue behavior, negative sizes,
+rewrites, workspace reuse, metadata overflow, auxiliary flag writers,
+finished-unit ownership, scratch accounting/poisoning and total-budget trim.
+
+Scratch sources, overlays, binaries and logs are under
+.agents-workspace/tmp/todo-fifth-20261106/. final-bench.json preserves raw
+trials; long-chain-bench.json and held-*-{branch,current}.log preserve the
+longer and held-result controls.
+
+### arm64 LSE CPU profiles and flag liveness (2026-11-06)
+
+The user approved these three additions in package arm64 and their integration
+into both tiers before they were exported:
+
+```go
+func (e *ByteAssembler) WithCPU(profile abi.ResolvedCPU) *ByteAssembler
+func (e *TextAssembler) WithCPU(profile abi.ResolvedCPU) *TextAssembler
+func PhysicalSizeWithCPU(ins machine.Instruction, stack abi.StackPractice, profile abi.ResolvedCPU, goHomes int) int
+```
+
+This closes the twenty-second of the original 31 TODOs; nine remain. No
+validation was removed, and no commit or release was made.
+
+#### Behavior
+
+A resolved arm64 profile with lse selects the existing LSE atomic encodings.
+The zero profile restores ARMv8.0 exclusive forms. Foreign architecture
+profiles panic before assembler mutation. WithCPU returns its receiver and
+changes subsequent instructions; it also updates an initialized text validator.
+Reset retains the selected profile. PhysicalSize keeps its baseline contract;
+the new size helper applies the same operand validation to the selected form.
+
+Both tiers now use the resolved profile for byte/text emission and sizing.
+The baseline rebinds its reusable encoder and sizer on every lease. Optimized
+emitters use fixed sizing callbacks for the common stack/home combinations,
+so fragments gain no profile-capturing sizing closure. LSE preserves NZCV,
+and optimized selected atomics keep earlier arithmetic provenance. Private
+implicit-register accounting reports X16 for LSE AND and no scratch writes
+for the other LSE operations. Public baseline flag and implicit-write queries
+remain conservative when used with LSE. Baseline-tier generic effect reports
+retain their existing conservative convention.
+
+LDAR/STLR remain four bytes. Add/or/xor/swap become one four-byte instruction;
+AND and CAS take eight bytes. All widths, register restrictions, aligned-address
+requirements, zero-extended results and sequential consistency stay intact.
+An explicit arm64 baseline target remains ARMv8.0; an implicit host target can
+now select LSE from verified discovery. Documentation was updated in CPU
+profiles, backend parity, backend README and arm64 FORMS.md. The forms harness
+assembles all 35 new LSE rows; mutation testing now includes all four LSE
+stack/home combinations.
+
+#### Flag-liveness regressions
+
+The baseline CAS callback reports NZCV modified, conservatively covering both
+profiles. That is safe for invalidation, but is not a definite overwrite under
+LSE. Both ElideDeadFlags and FuseZeroLoops could treat it as a kill and remove
+a needed producer's flag-setting form. Existing LSE execution tests did not
+apply these passes and did not catch this relationship.
+
+Both passes now distinguish the six-word exclusive CAS from the two-word LSE
+CAS using the stream's measured size. Unknown sizes are conservative. The
+exclusive form retains its earlier optimizations, so baseline-profile output
+stays unchanged. This requires sizing for the selected CPU, as layout already
+does. No CPU information is hidden in unused instruction fields.
+
+Two regression tests fail before their guards. Independent native controls,
+with only the old elider or only the old fuser overlaid, each return 9 instead
+of 7; fixed passes return 7 for both CAS success and failure. The optimized
+compiler also executes a branch on an earlier sum across CAS, and its listing
+keeps ADDS without inserting another CMP. The public-profile native matrix
+checks all operations and widths in both tiers under both profiles, including
+neighbouring bytes, old results and CAS outcomes. Another test combines atomics,
+an FP literal pool and branches under both profiles/tiers on both Go versions.
+
+#### Validation
+
+- Complete root and backend tests passed on Go 1.26.9 and 1.27.2, including
+  native atomic contention, spinlock and memory-order tests.
+- Full compile/irconform scratch-poison tests and machine/arm64 poison tests
+  passed. Native guard tests and public-profile execution tests passed.
+- All 62,208 frozen listing/report/acceptance outcomes match the prior tree:
+  six target baseline profiles, both tiers and both stack practices. This is
+  baseline-profile identity, not an assertion that enabling LSE leaves code
+  unchanged.
+- All documented forms and mutated size/encoding cases passed, with new LSE
+  configurations. Complete machine tests and portable CPU/LSE guard tests also
+  passed as actual 386 binaries under QEMU.
+- Go vet and whitespace checks passed. No public API beyond the three approved
+  declarations was added this turn.
+
+#### Compile-cost control
+
+Cortex-X925 core 5, GOMAXPROCS=1, Go 1.27.2; four alternating before/current
+trials for each profile. Each test-binary invocation measured Builder through
+Lower on the same six non-atomic kernels, 180 ms per kernel. No build/test job
+ran during timing. Positive figures mean more compile time. These are small
+within-NyanJIT controls, not a refresh of the other-engine comparison tables.
+
+| Kernel | Explicit baseline profile | Explicit LSE profile |
+| --- | --- | --- |
+| tiny | -0.44% | +0.72% |
+| loop | -0.61% | +0.14% |
+| pressure | +0.30% | +1.11% |
+| collatz | -0.42% | +0.68% |
+| fp | -1.06% | +0.96% |
+| chain1000 | +0.76% | +2.84% |
+
+The baseline path is approximately neutral. The LSE-aware fact callback adds
+about 0-3% on these non-atomic kernels; its exact CAS accounting avoids claiming
+that preserved flags were overwritten. The broad optimized compile-time TODO
+remains open. No runtime speedup is inferred from shorter instruction sequences.
+
+An independent scratch-only selection experiment replaced first-pass instruction
+copies with pointers. Most short-kernel effects were within about 1%, mixed in
+sign; the short 386 large-chain sample improved more. It was not retained on
+that limited evidence. The production selector is unchanged from the prior turn.
+
+Sources, overlays, binaries, raw measurements and test logs are under
+.agents-workspace/tmp/todo-sixth-20261106/. In particular, old-elider-native.log
+and old-fuser-native.log record the native failures; lse-bench.json records all
+96 timing rows.
+
+### Stream masks and the 386 callback (2026-11-06)
+
+The user approved this new package-i386 function and its compiler integration:
+
+```go
+func ModifiedFlags(ins machine.Instruction) machine.FlagMask
+```
+
+The user also approved this additional field in machine.StreamOptions:
+
+```go
+ModifiedFlags func(Instruction) FlagMask
+```
+
+Approval preceded production export. This closes the twenty-third of the
+original 31 TODOs; eight remain. No validation was removed, and no commit or
+release was made.
+
+#### Behavior and integration
+
+The public i386 query replaces the former private helper outright. It keeps
+the independently checked mask rules for widths, shifts/rotations, preserved
+forms, conversions, paired atomics and partial carry writes. Full FlagFacts
+remains independent and unchanged; no compatibility wrapper was added.
+
+The optional stream callback supplies the modified S/Z/C mask. With FlagFacts,
+it must agree with FlagFacts(ins).Modified. Append skips full facts for a zero
+mask, preserving earlier provenance/aliases; nonzero masks still obtain their
+full facts for BindFlagValue. Direct mask queries and layout rewrites avoid
+full state construction. Legacy/union FlagEffect handling and ExactFlagFacts
+keep their existing role. With no full callback, the new option tracks exact
+masks without inferring arithmetic facts, even if BinarySetsFlags or
+DecSetsCarry is set. Nil keeps the old behavior. ChangesFlags reports the
+new mask or the legacy boolean effect; AppendMeasured bypasses all callbacks.
+
+Both owned and workspace-backed compiler streams receive the optional query.
+Only i386 enables it in this change. Workspace reset/rewind leases overwrite
+it, including nil, to prevent stale configuration. Fragment measurement also
+retains union-only writers in mask-only configurations: a zero tracked mask
+must not erase a legacy auxiliary clobber. No instruction fields or packed
+instruction representations changed.
+
+#### Verification
+
+- Complete root and backend tests pass on Go 1.26.9 and 1.27.2.
+- Full compile/irconform and machine/i386 scratch-poison suites pass.
+- All 62,208 frozen listing/report/acceptance outcomes match the preceding
+  tree across six targets, both tiers and both stack practices.
+- The mask helper still matches independent full facts across the existing
+  form/width/count/carry/preserve/register matrix. A 4,096-instruction seeded
+  stream compares every snapshot, alias, PC, cached size/mask and writer count
+  with and without the new option.
+- New stream tests cover callback counts, partial facts and aliases,
+  mask-only semantics, exact/legacy unions, rewrites, AppendMeasured and
+  workspace reset/rewind. The compiler's auxiliary-writer fragment test covers
+  mask-only streams too.
+- Actual 386 QEMU binaries pass complete machine and i386 encoder tests plus
+  focused compiler arithmetic/flag/overflow/fragment tests.
+- Go vet and whitespace checks pass. No new public API beyond the approved
+  function and struct field was added this turn.
+
+#### Compile-time controls
+
+Go 1.27.2, Cortex-X925 core 5, GOMAXPROCS=1. Before/after binaries alternated
+in forward/reverse order, one process per target/kernel, five 180 ms trials
+per variant (360 runs). The kernels use default 64-bit integers, paired on
+386. No build or test job overlapped timing. Numbers include Builder through
+Lower; positive percentages mean more compile time.
+
+| 386 kernel | Before us | After us | Change |
+| --- | ---: | ---: | ---: |
+| tiny | 6.457 | 6.421 | -0.56% |
+| loop | 49.158 | 48.791 | -0.75% |
+| pressure | 244.499 | 241.926 | -1.05% |
+| collatz | 89.325 | 88.789 | -0.60% |
+| fp | 86.938 | 85.594 | -1.55% |
+| chain1000 | 6103.923 | 6337.967 | +3.83% |
+
+The loop kernels improve by about 0.6-1.5% in this sample. The short chain1000
+sample was slower, so a longer control used eight alternating 700 ms trials:
+5.593 ms before and 5.526 ms after
+(-1.21%). The change in result with
+timing budget limits the strength of a large-chain claim. Other-target short
+controls have small mixed changes, approximately -1.3% to +1.4%.
+
+The earlier test-only shortcut used AppendMeasured to model zero-mask appends
+and showed only a small stream microbenchmark gain. It was replaced by tests
+of the actual approved option; the compiler measurements above are the relevant
+integration control. The broader optimized-vs-Cranelift TODO stays open and
+no cross-engine README table was refreshed.
+
+Scratch sources, overlays, binaries and logs are under
+.agents-workspace/tmp/todo-seventh-20261106/. bench.json and bench-long.json
+retain raw timing samples. The callback adds one function value to reusable
+stream/emitter configuration; it creates no per-instruction metadata arena.
+
+### POWER10 byte reversal completion (2026-11-06)
+
+The user approved these exact package ppc64 declarations and both-tier
+integration before export:
+
+```go
+const Brd Opcode = 127
+const Brw Opcode = 128
+const Brh Opcode = 129
+```
+
+The three names are appended to the existing enumeration without renumbering
+older opcodes. No compatibility aliases or new assembler/profile methods are
+needed. This closes the POWER10 reversal TODO: 24 of the original 31 open
+entries are closed and seven remain.
+
+#### Behavior
+
+Encode, ByteAssembler and TextAssembler support the three concrete POWER10
+instructions. A is the destination GPR and B is the source, with aliasing and
+ordinary register-zero semantics. Brd reverses a doubleword; Brw reverses
+each word independently; Brh reverses each halfword independently. They
+preserve CR/XER and reject Record. As with existing POWER9 concrete opcodes,
+raw callers are responsible for CPU support.
+
+NewEmitterForCPU selects the instructions only for POWER10. Portable
+OpReverseBytes uses Brd at 64 bits and Brw/Brh plus a non-record Rldicl mask
+at 32/16 bits. A single narrow reverse instruction was rejected because it
+retains reversed upper lanes when upper source bits are nonzero. The mask
+ensures the portable operation's zero-extension contract. Reserved r11/r12
+operands retain their existing rejection contract on every CPU.
+
+Both compiler tiers already pass the chosen POWER level to their sizing and
+expansion emitters. Reusing that path keeps listing, byte counts and native
+emission consistent without additional compiler configuration or public API.
+Effect queries derive from the selected sequence: POWER10 writes only the
+result register, preserving all flags and avoiding expansion temporaries.
+
+| Width | POWER8/9 bytes, distinct / aliased source | POWER10 bytes |
+| --- | --- | --- |
+| 16 | 8 / 12 | 8 |
+| 32 | 12 / 16 | 8 |
+| 64 | 36 / 36 | 4 |
+
+These are exact expansion sizes, not runtime benchmark results. Real POWER
+hardware performance and instruction-cache publication remain unverified.
+
+#### Verification
+
+- LLVM 19 llvm-mc (powerpc64le, pwr10) independently confirms all three
+  encodings: 0x7c830176, 0x7cc50136 and 0x7d0701b6 for the documented operands.
+- Full root/backend suites pass on Go 1.26.9 and 1.27.2. After export, the
+  full Go 1.27 compiler/irconform/backend suites and focused Go 1.26 compiler,
+  target and documented-form suites also pass.
+- POWER10 QEMU passes the full ppc64 encoder suite and the 72-unit compiler
+  profile/execution matrix (two tiers, two stack practices, three widths,
+  three CPU levels and source dead/live).
+- The POWER10 execution checks total 37,632 calls: 18,432 direct portable
+  reversals, 768 raw lane reversals and 18,432 compiled calls. They compare
+  against independent Go math/bits or byte-lane references, including
+  aliasing and nonzero upper source bits. Additional POWER8/POWER9 QEMU
+  checks verify fallback execution and skip POWER10-only raw instructions.
+- CPU-specific documented rows validate encoding and exact sizes. Tests also
+  cover invalid operands, unsupported Record, PCs and flag/register effects.
+- Focused compiler scratch-poison checks, vet and gofmt/whitespace checks pass.
+- All 62,208 frozen baseline-profile outcomes match the previous turn's
+  listings, reports, code sizes and acceptance errors across six targets,
+  both tiers and both stack practices.
+
+Source changes are in backend/target/ppc64, backend/target/forms_test.go and
+compile/ppc64_reverse*_test.go. Consumer contracts are in docs/cpu-profiles.md,
+backend/README.md and the ppc64 FORMS table. Scratch logs, frozen outcomes and
+binaries are in .agents-workspace/tmp/todo-eighth-20261106/.
+
+### Final TODO status audit (2026-11-06)
+
+Of the 31 entries open when the sweep began, 24 are now closed and 7 remain.
+Implementation/validation details are in [todo-sweep-2026-11-06.md](#todo-sweep-2026-11-06),
+[todo-continuation-2026-11-06.md](#todo-continuation-2026-11-06), [todo-targets-and-predicates-2026-11-06.md](#go-target-sets-and-shared-predicates-2026-11-06) and
+[todo-benchmarks-2026-11-06.md](#32-bit-jit-comparison-kernels-2026-11-06). The user approved Stream.AppendMeasured, the three arm64 CPU-profile
+declarations, i386.ModifiedFlags and StreamOptions.ModifiedFlags, with their
+integrations, and ppc64.Brd/Brw/Brh with both-tier integration, before
+they were exported.
+No validation check was removed and no commit/release was made.
+
+The settled status reviews retain existing decisions:
+
+- Sibling spill-slot reuse was explicitly rejected in round 6. Fixed homes
+  and their limits remain the documented design. That settled proposal does
+  not need implementation under the present policy.
+- The POWER roadmap explicitly archives historical statuses. Its requested
+  staleness audit is done. Scalar memory/FP improvements do not establish
+  completion of every historical managed-stack, ABI, callback or OS-port goal.
+- The byte-register follow-up belongs to the stopped experimental Online
+  port. The earlier table incorrectly described it as active-path work; the
+  default direct path already handles a free byte register.
+
+The tagged purego upgrade and scheduling investigation are also complete;
+see [the follow-up](#386-flags-callback-release-and-scheduling-2026-11-06). The initial private 386
+mask-query improvement was followed by the approved public query and stream option.
+
+The approved measured append and branch traversal follow-up is complete; see
+[the completion report](#measured-fragment-append-and-branch-traversal-2026-11-06).
+
+The approved arm64 LSE profile APIs and both-tier integration are complete;
+see [the LSE report](#arm64-lse-cpu-profiles-and-flag-liveness-2026-11-06).
+
+The approved stream-mask callback and 386 integration are complete; see
+[the stream-mask report](#stream-masks-and-the-386-callback-2026-11-06).
+
+The approved POWER10 byte-reversal opcodes and both-tier selection are complete;
+see [the POWER10 report](#power10-byte-reversal-completion-2026-11-06).
+
+Every unchecked entry still names unresolved work:
+
+| Entry | Why it remains open |
+| --- | --- |
+| F22 backend/root publication | Needs release/version choice and remote backend tag; no publication authorized by this sweep. |
+| Optimized compile-time gap | Broad performance work remains; smoke timings and rare-operation gains do not prove the comparison goal. |
+| Threaded validation | Removing the check requires the user's explicit correctness/performance decision. |
+| One POWER literal base | Requires allocation, call-survival and managed-LR design/validation. |
+| POWER/LoongArch cache publication | Real hardware validation is still unavailable. QEMU results do not close it. |
+| LoongArch Pinner panic | A once-seen failure remains unexplained; ordinary passing runs do not prove it fixed. |
+| RISC-V/LoongArch C-thread prologue | Existing ordering remains pending the explicit signal-window contract decision. |
+
+These are real remaining requirements, not completed or obsolete items left
+unchecked. The sweep closes the settled items and preserves that distinction.
+
+
+## 2026-11-06 — Approved API proposals
+
+At the user's request, folded the four API proposal records into the journal
+following consolidation of the completion reports. These historical proposals
+preserve the exact approved declarations, contracts, alternatives, integration
+plans and evidence available before approval. Their linked completion records
+above describe the delivered implementations and final validation.
+
+- [Measured stream append proposal (2026-11-06)](#measured-stream-append-proposal-2026-11-06)
+- [arm64 LSE CPU-profile proposal (2026-11-06)](#arm64-lse-cpu-profile-proposal-2026-11-06)
+- [Stream flag-mask callback proposal (2026-11-06)](#stream-flag-mask-callback-proposal-2026-11-06)
+- [POWER10 byte-reversal opcode proposal (2026-11-06)](#power10-byte-reversal-opcode-proposal-2026-11-06)
+
+### Measured stream append proposal (2026-11-06)
+
+The user approved this method in package machine and its compiler integration on
+2026-11-06. It is now implemented; see [the completion report](#measured-fragment-append-and-branch-traversal-2026-11-06).
+
+Approved signature:
+
+```go
+func (s *Stream) AppendMeasured(ins Instruction, size int, modified FlagMask)
+```
+
+The caller supplies a nonnegative encoded size and a conservative mask of
+Sign, Zero and Carry flags changed by this exact instruction. The method
+appends the instruction, updates the PC and cached size/mask/writer data,
+and calls none of Size, FlagEffect or FlagFacts. It clears the modified
+facts and preserves the others, including aliases. It does not infer new
+arithmetic facts: BindFlagValue after this append has nothing to bind.
+A negative size panics before changing the stream. The instruction slice
+has the same borrowing/lifetime rules as Append.
+
+The implementation and regression tests are in backend/machine/stream_measured.go
+and stream_measured_test.go. The complete machine package passes on Go 1.26.9
+and 1.27.2, including scratch-poison and actual 386 QEMU runs.
+
+#### Compiler integration
+
+lowerControlProgram already emits each fragment into a Stream before
+copying it into the shared body and fragment arenas. Capture SizeAt and
+ModifiedFlagsAt there; reuse them while appending the unchanged fragment
+into the final Stream. Keep normal Append for instruction rewrites,
+comparison blinding, or branch-form changes that make cached metadata
+inapplicable. Final relocation/layout remains responsible for remeasuring
+changed displacements and instruction forms.
+
+The final packed physical program must remain 56 bytes per instruction
+on 64-bit hosts and 52 on 32-bit hosts. Temporary metadata must have an
+explicit scratch-retention budget and poison/reset coverage. Compare the
+extra scratch cost with the actual compiler benefit before retaining an
+integration. The source profile estimated 3.5% amd64 and 2% arm64; these
+are historical estimates, not measurements of this prototype.
+
+Facts cannot simply be copied from fragment streams: their value IDs and
+aliases belong to separate lowering contexts. Conservative invalidation
+is the intentionally limited contract; control lowering already keeps
+separate per-fragment facts for its predicate decisions. Adding a public
+full-facts append API was rejected as unnecessary for this use.
+
+#### Approval requirement
+
+AGENTS.md requires: "No new exported identifier, and no changed exported
+signature, without the user's approval. Present the exact Go signature
+first." The user approved the signature and compiler integration before the method
+was exported or used across the machine/compile boundary.
+
+### arm64 LSE CPU-profile proposal (2026-11-06)
+
+The user approved these additions and compiler integration on 2026-11-06
+before export. They are implemented; see [the completion report](#arm64-lse-cpu-profiles-and-flag-liveness-2026-11-06).
+
+Approved declarations in package arm64:
+
+```go
+func (e *ByteAssembler) WithCPU(profile abi.ResolvedCPU) *ByteAssembler
+func (e *TextAssembler) WithCPU(profile abi.ResolvedCPU) *TextAssembler
+func PhysicalSizeWithCPU(ins machine.Instruction, stack abi.StackPractice, profile abi.ResolvedCPU, goHomes int) int
+```
+
+The implementation is in backend/target/arm64/cpu.go and the public API
+regressions are in cpu_test.go. Native execution, profile switching, Reset,
+foreign-profile rejection and operand rejection all pass. The compiler
+integration also fixes the CPU-dependent CAS liveness relationships described
+in the completion report.
+
+#### Contract
+
+The zero ResolvedCPU keeps the ARMv8.0 exclusive sequences. A resolved arm64
+profile containing lse selects the existing acquire/release LSE expansions.
+A profile resolved for another architecture panics before changing assembler
+state. WithCPU returns its receiver, changes subsequent operations only and
+keeps a text assembler's private validating byte encoder in sync. Reset
+retains the selected profile. PhysicalSize retains its baseline behavior;
+PhysicalSizeWithCPU applies the same operand validation and measures the
+selected sequence. Existing constructors and signatures stay unchanged.
+
+Load/store sizes stay four bytes. Add/or/xor/swap shrink to four bytes;
+and/CAS use eight bytes. All widths (8, 16, 32, 64) keep their existing
+alignment, memory-order, register-alias and zero-extension contracts.
+
+#### Compiler integration and validation
+
+Both tiers must use one resolved profile for sizing, text and bytes. The
+baseline's reusable assembler and sizing encoder must be rebound on every
+lease, including after Reset. The optimized tier keeps fixed sizing callbacks
+for ordinary stack/home combinations rather than allocating a closure for
+each fragment. Its private flag and implicit-register accounting will follow
+the selected expansion. Existing public baseline FlagFacts/ImplicitWrites
+queries remain conservative when used with LSE; no extra public query is
+proposed in this change.
+
+Document LSE forms and test the public profile route. Verify sizes, listings,
+reports and encoded bytes under both profiles, literal/branch layout, source
+profile immutability, mixed-profile reuse and both stack practices. Execute
+both tiers' atomics at every width on this LSE-capable arm64 host, including
+contention and CAS success/failure. Run full root/backend tests on Go 1.26 and
+1.27, scratch poison and the frozen six-target outcome comparison; baseline
+profiles must remain unchanged. Native default profiles may select LSE now.
+
+#### Approval requirement
+
+AGENTS.md says: "No new exported identifier, and no changed exported
+signature, without the user's approval. Present the exact Go signature
+first." The user approved the three signatures and compiler integration before
+export or use across the package boundary.
+
+### Stream flag-mask callback proposal (2026-11-06)
+
+The user approved both additions and compiler integration on 2026-11-06 before
+production export. See [the completion report](#stream-masks-and-the-386-callback-2026-11-06).
+
+Approved function in package i386:
+
+```go
+func ModifiedFlags(ins machine.Instruction) machine.FlagMask
+```
+
+Approved additional field in the existing machine.StreamOptions struct:
+
+```go
+ModifiedFlags func(Instruction) FlagMask
+```
+
+The public query is in backend/target/i386/flag_mask.go. Its full-fact
+comparison matrix remains independent. The stream option and callback-path
+regressions are in backend/machine/stream.go and stream_mask_test.go; actual
+386 stream comparisons and benchmarks are in i386/flag_mask_stream_test.go.
+The private prototype was replaced after approval by these production-path tests.
+
+#### Contract and implementation
+
+The new function exposes the existing exact modified-mask query without
+constructing a full FlagState. It has the same input convention as FlagFacts;
+operand acceptance remains the assembler/size helper's responsibility.
+
+The optional stream callback supplies the modified Sign/Zero/Carry mask. If
+FlagFacts is also supplied, the mask must equal FlagFacts(ins).Modified. A
+zero mask allows Append to skip FlagFacts entirely while preserving all earlier
+facts and aliases; nonzero masks still obtain the full facts needed to bind
+arithmetic provenance. Mask-only queries and layout rewrites use the callback
+without requesting full facts. The existing ExactFlagFacts and FlagEffect
+union/legacy behavior stays intact.
+
+Without FlagFacts, an explicitly supplied ModifiedFlags callback tracks its
+exact mask, invalidates those facts and creates no arithmetic provenance.
+BinarySetsFlags/DecSetsCarry do not invent facts in that mask-only mode.
+A nil ModifiedFlags callback keeps the existing behavior. ChangesFlags uses
+its nonzero mask or the legacy FlagEffect result; it retains its old behavior
+when the new callback is nil. AppendMeasured continues to bypass all callbacks.
+
+This is an optimization contract: callback results must be consistent, just as
+size callbacks must describe the emitted instruction. No existing instruction
+validation, threading validation or flags-liveness check is removed.
+
+#### Compiler integration and validation
+
+The physical emitter passes the optional callback into both owned and
+workspace streams. i386 supplies ModifiedFlags alongside its existing full
+FlagFacts callback; other targets keep their present configuration. Workspace
+leases must overwrite the callback, including clearing it when omitted.
+
+Test zero-mask callback avoidance, nonzero fact production/binding, partial
+writers/aliases, mask-only streams, exact/union/legacy options, layout rewrites,
+AppendMeasured and workspace reset/rewind. Preserve listings/reports, frozen
+six-target outcomes and i386 overflow/carry/flags semantics. Run Go 1.26/1.27,
+scratch poison, actual 386 execution and matched compile-time controls before
+retaining the integration. A microbenchmark prototype is not evidence of a
+whole-compiler speedup.
+
+#### Approval requirement
+
+AGENTS.md says: "No new exported identifier, and no changed exported
+signature, without the user's approval. Present the exact Go signature
+first." The user approved the function, added exported field and compiler integration
+before production export or use across the package boundary.
+
+### POWER10 byte-reversal opcode proposal (2026-11-06)
+
+The user approved these exact declarations and both-tier integration before
+export on 2026-11-06. They are implemented; see
+[the completion report](#power10-byte-reversal-completion-2026-11-06).
+
+Approved declarations in package ppc64:
+
+```go
+const Brd Opcode = 127
+const Brw Opcode = 128
+const Brh Opcode = 129
+```
+
+The implementation appends these names to the existing opcode enumeration;
+all existing values remain unchanged. The prototype used private
+names brd, brw and brh until approval; they were replaced outright. No public signature changes are needed.
+
+#### Contract and compiler integration
+
+These are concrete POWER10 (ISA 3.1) instructions. Instruction.A is the
+GPR destination and Instruction.B is the GPR source, including register 0
+as an ordinary register. They accept overlapping operands. Brd reverses
+all eight bytes; Brw reverses each 32-bit lane independently; Brh reverses
+each 16-bit lane independently. None supports Record or changes CR/XER.
+Encode, ByteAssembler and TextAssembler accept these concrete instructions
+without CPU gating, consistent with existing POWER9 opcodes. Raw callers
+must ensure that the execution CPU supports the instruction.
+
+NewEmitterForCPU selects them only at PPC64Power10. Portable OpReverseBytes
+uses Brd alone at 64 bits and Brw/Brh followed by a non-record Rldicl at
+32/16 bits. The mask preserves the portable zero-extension contract even
+when the source's upper bits are nonzero. POWER8 and POWER9 retain their
+existing expansions and operand acceptance, including reserved r11/r12.
+
+Both compiler tiers already propagate the selected POWER level to the
+emitter used for sizing and expansion. They therefore receive the selected
+sequence without additional public APIs. The existing effect queries derive
+writes and flags from the concrete sequence: POWER10 writes only the result
+register and preserves CR/XER.
+
+#### Evidence before approval
+
+LLVM 19 llvm-mc with powerpc64le/pwr10 independently confirms all three
+encodings: brd r3,r4 = 0x7c830176, brw r5,r6 = 0x7cc50136 and brh r7,r8 =
+0x7d0701b6. The full portable ppc64 target suite passes on the arm64 host.
+POWER10 QEMU execution passes 18,432 calls comparing all three widths,
+aliased/distinct operands and POWER8/9/10 expansions with Go math/bits.
+Inputs include nonzero upper bits. This provides instruction/ABI coverage;
+it does not establish real POWER hardware performance or cache publication.
+
+Prototype files are backend/target/ppc64/{instruction,encoding,text,reverse_bytes}.go
+and reverse_bytes{,_linux_ppc64le}_test.go. Logs and binaries are under
+.agents-workspace/tmp/todo-eighth-20261106/.
+
+
+## 2026-11-06 — One authoritative stream flag mask
+
+Implemented the user-approved stream-flagmask handoff: ModifiedFlags is the
+only writer authority, FlagFacts supplies optional provenance for nonzero
+masks and its Modified field is ignored. Nil masks mean no writes. Removed
+StreamOptions.FlagEffect/ExactFlagFacts and the BinarySetsFlags/DecSetsCarry
+inference switches; every real target enabling inference already supplied
+full facts. Replaced each target's exported boolean writer query with the
+approved mask query, retaining i386's existing query and adding FlagOther=8.
+No other production export was added and no compatibility shim remains.
+
+FlagOther represents auxiliary POWER condition writes without invalidating
+Sign/Zero/Carry facts. It counts in writer summaries and measured append;
+fragment measurements now pack four mask bits and no longer need
+fragmentFlagsExact or the POWER fallback. Requests and liveness readers never
+produce Other; POWER rejects it in request-consuming forms while preserving
+unused-field behavior. All stream users, including stackvm, are migrated.
+Workspace release explicitly clears the mask callback to avoid retaining
+caller storage in pooled streams.
+
+The old boolean queries were not equivalent to precise effects on every form.
+AMD omitted leading/trailing-zero writers and overclaimed zero-count shifts
+or carry-flag passthrough; ARM missed flag-setting arithmetic/counts and
+overclaimed preserved/rotate/carry-passthrough forms. POWER's
+boolean returned false for some unencodable call placeholders while its facts
+still clobbered S/Z/C by contract. Retaining those boolean inaccuracies was
+rejected: new masks match precise facts and preserve compiler outputs.
+Independent legacy oracles bound each correction; the report names all cases.
+The old legacy-inference pair test was replaced with a real-i386-facts test:
+the high word gives the whole pair's sign and carry, but not its zero.
+
+A fresh snapshot of 1,538 current files preceded edits. Newly generated 2,592
+fixtures produced 93,312 matching before/after outcomes: six baseline targets
+plus POWER10, arm64 LSE and amd64 BMI2, both tiers and stack practices. Successful
+outcomes compare listing, bytes, relocations and report hashes; failures also
+match. The historical frozen corpus was not used as the oracle.
+
+Native root/backend, module-only, scratch-poison, race, vet-all and E2E gates
+pass on Go 1.26.9/1.27.2. QEMU full machine/target packages and focused compiler
+flag/control tests pass on 386, amd64, RISC-V, LoongArch and POWER10 with both
+Go versions; POWER8/9 fallbacks pass too. Go 1.26 RISC-V requests /lib/ld.so.1,
+so a private scratch sysroot copy adds that loader alias. The existing sysroot
+and host state are unchanged. A cold Go 1.26 vet matrix timed out at its final
+cross-platform stage, then passed with a larger bound and warmed cache.
+
+After all heavy checks finished, core-5/GOMAXPROCS=1 Go-1.27.2 comparisons
+alternated binaries and reversed order over six 350-ms trials per variant,
+48 architecture/tier/kernel combinations and 576 timed processes. No median
+regressed by more than 1% (maximum +0.96%). Optimized POWER improves 2.8-8.0%;
+other optimized targets range from -2.53% to +0.71%. Baseline controls range
+from -1.79% to +0.96%. These are local controls, not refreshed other-engine
+comparisons. Raw samples and commands are retained with the handoff.
+
+The complete API inventory, legacy-equivalence exceptions, gate commands,
+measurement table and artifact paths are in
+.agents-workspace/tmp/stream-flagmask-20261106/report.txt. The staged review
+batch is unchanged; no commit, package installation, binfmt/system change,
+privileged container or persistent Go environment change was made.
+
+
+## 2026-11-06 — Final stream-mask timing confirmation
+
+After the final acceptance checks and test-data expansion, repeated the full
+four-target/two-tier comparison as the final heavy job. Preserved the earlier
+576-process control separately. The repeat used six alternating 350-ms trials
+per variant, then eight 900-ms confirmation trials per variant for each sample
+initially above +1%. A waiting controller shell first caused a false busy-core
+reading and no samples; pinning the entire controller to CPU 6 fixed it while
+keeping the requested CPU-5 process check before every timed child.
+
+amd64 optimized chain1000: initial +1.45%, longer confirmation +0.71%.
+ppc64le baseline fp: initial +1.11%, longer confirmation +0.47%.
+
+No final/confirmed median exceeds +1%. Optimized POWER improves 2.77-7.53%;
+ARM improves 0.50-1.95%; amd64 ranges -0.75% to +0.71% and 386 -1.64% to +0.32%.
+Baseline controls range -1.65% to +0.85%. The final pass records 608 timed
+processes (1,184 across both complete runs). report.txt contains all 48 final
+rows, both initial outliers, commands, API inventory and the explicit legacy
+boolean-equivalence caveat. The final fresh differential remains 93,312 equal
+outcomes, including 93,072 listing/byte/relocation/report comparisons and 240
+matching lowering errors. No production code changed during timing.
+
+## 2026-11-06 — Independent review of the staged TODO sweep
+
+Three parallel verifications of the staged sweep against HEAD a1fb01f
+(scratch: `.agents-workspace/tmp/review-staged-20261106/`; follow-ups in its
+`handoff-followups.md`).
+
+Clean: about 8.49M pre/post listing lines (six targets, 19 configurations,
+both tiers) with 0 OK->ERR flips; with the narrowing removal and the
+fast-fragment reserved-slot line reverted, every change claimed
+byte-identical is. Narrowing removal never grows code and executes correctly
+on five targets (arm64 is also affected, which the sweep's note omitted).
+The finite Go call-target proof rejected every dynamic-source probe. About
+664k mutation records: 0 panics, 0 accepted-then-invalid. 17.8k -race
+comparisons with no race. The API matches the approved declarations exactly.
+Legalizer B/op on sha256-scalar fell from 29-48 MB to 7-13 MB, held heap per
+optimized Unit fell 3-15%, and held legalizer slack is 0%.
+
+Found by the review, not by the sweep's tests:
+- Per-predicate decision-graph budget (65,536 steps each): 120 adversarial
+  predicates inside the 16,384-node program budget took compiles from tens of
+  ms to about 2 s on both tiers. Execution tests cannot catch this class; only
+  an adversarial compile-time probe did.
+- arm64 baseline +15% on chain: CPU profile resolved on every size query.
+  arm64 optimized +3%, with one extra allocation per Template from the Go
+  target proof.
+- The fast-fragment ReservedSlots assignment, added for 386 StackNoUse,
+  changes frames on every target (+16 bytes in a few programs); cross-386
+  call-address narrowing grows 386 managed listings 10-57%. Only a pre/post
+  ablation differential attributed these; the frozen-outcome comparison the
+  sweep used did not.
+- The claimed 2-3.5% AppendMeasured gain did not reproduce against HEAD
+  (0.994-1.033).
+
+Pre-existing defects found by new feature generators executed against
+irinterp: a 386 optimized miscompile (a 64-bit Overflow leaf combined by
+And/Or leaves the second leaf without its own compare), baseline loong64 and
+riscv64 atomic expansions clobbering pinned Var homes, and a baseline
+"value N has no location" panic on predicate DAGs with calls. Existing
+generators lacked narrow ops, overflow-in-And shapes and atomics with live
+Vars, which is why these survived earlier rounds.
+
+## 2026-11-07 — Review follow-ups: predicate lifetimes, atomic homes and bounded planning
+
+The independent 2026-11-06 review's three correctness repros were reproduced
+before their fixes. The 386 optimized tier retained pre-comparison flag facts
+after a paired overflow comparison; clearing the predicate emitter's facts on
+both paired paths fixes the next And/Or/Not/Carry leaf. The regression covers
+Add/Sub/Mul, both tiers and Harden on/off. The scalar IR stops at 64 bits, so
+amd64/arm64 have no analogous single-value 128-bit pair predicate.
+
+Baseline narrow atomics on loong64 and riscv64 used fixed expansion registers
+that could also hold pinned Vars. Home assignment now excludes the fixed sets
+of reachable atomic operations on those two targets. This was chosen over
+saving/restoring pinned homes around every expansion: the existing allocator
+already models forbidden home registers. Other targets' home assignment is
+unchanged. The reviewer seeds reproduce a loong64 crash and a riscv64 hang;
+the new loop regression and initial 50-seed execution sweeps pass on both.
+
+The baseline "value N has no location" panic was a scratch reentrancy bug:
+predicateUses walked alloc.stack, then its dominance callback lazily built
+dominators using the same stack. Pending predicate nodes were overwritten,
+liveness missed operands, and later comparisons had no location. A separate
+alloc.predStack fixes tree and DAG predicates. It is poisoned on return and
+bounded when recycling engines. The regression fails before the fix and
+passes through Lower and Stream on six targets in external and managed
+contexts. Ordinary instruction and earlier mutation tests missed this shape;
+the review's feature generator exposed it.
+
+Predicate decision planning now permits four apply steps per expanded input
+node, capped by the existing program bound. A separate 65,536-step allowance
+for every predicate was rejected because it multiplies adversarial work.
+predicatePlanScratch (controlBuffers.predicate and baselineEngine.predicatePlan)
+reuses the seen/ID/unique/apply maps and BDD nodes; maps clear caller pointers
+at each return, poison mode clears nodes, and BufferHistory decay plus scratch
+budget accounting bound retained storage. The initial 120-predicate probe fell
+from 1.30 s to 35 ms optimized and 1.10 s to 7.3 ms baseline; these were
+correctness smoke measurements under load, not final pinned performance data.
+The linear-budget and large-to-small reuse regressions pass. A full gate caught
+and corrected accounting that initially charged nil maps as allocated storage.
+
+Fast-fragment reserved slots are restricted to 386 StackNoUse pair trials.
+Reported example frames return to 328 bytes on amd64, 416 on arm64 and 144 on
+386. Applying the reservation generally was rejected because it grows frames
+and can reject previously accepted stack budgets. Managed 386 callees retain
+their original value until bridge rewriting; a representative managed program
+returns from 13,760 to 8,832 code bytes. Direct calls retain address narrowing.
+The documented rule that 386 calls use the low 32 address bits, including host
+constants above 4 GiB, remains intentional. Target-specific constant rejection
+was rejected here because it would contradict that existing IR contract.
+
+Correction to the earlier AppendMeasured performance claim: the independent
+review did not reproduce the estimated 2-3.5% optimized amd64/arm64 improvement
+against HEAD. Its measured post/HEAD ratios were 0.994-1.033. Treat the earlier
+source-profile percentages as estimates, not demonstrated end-to-end gains.
+
+## 2026-11-07 — Register views and overlays: design decision
+
+The 2026-11-06 sweep closed the register 31/R0 entry by keeping the status
+quo. Review found arm64 listings print `X31` where the bytes encode SP or
+XZR, and ppc64 enforces "r0 reads as zero" in some RA fields but only
+documents it in others. The user asked for these to be named and handled in
+the assembler, and for aliased register files (386 MM0-MM7 over x87 R0-R7 was
+the prompting example) to be covered by the same design.
+
+Decision: separate storage from view. "Aliased register files" are views of
+shared storage, mapped to (file, index); "overlaid registers" are numbers
+whose storage depends on the field (arm64 31, ppc64 r0 in RA fields, x86 byte
+codes 4-7). One unexported field table per target drives both validation and
+listing names. Plan and stages: [ARCHITECTURE.md](ARCHITECTURE.md#register-views-and-overlays-plan).
+
+Rejected:
+- Keep the status quo: bytes are right, but listings disagree with
+  `objdump` and the r0 rule is only partly enforced.
+- Reject overlaid numbers everywhere: removes legitimate SP-based addressing
+  and zero-register discard destinations, which documented forms use.
+- A public aliasing model (classes for x87/MMX, a storage query on Policy)
+  now: no target allocates from those files, so it would be API with no user.
+  The x87st field only reserves room for ST(i) rendering.
+
+Follow-up decision (2026-11-07): `arm64.Policy.RegisterName(31)` will return
+`"SP/XZR"`. Rejected `""` (the cross-target "no register at this ordinal"
+marker, but uninformative) and `"?"` (reads as "unknown" although the number
+is known; an arm64-only magic string that looks like a name in reports).
+
+## 2026-11-07 — Independent review of the stream flag-mask consolidation
+
+Verified Codex's consolidation of `machine.StreamOptions` onto one
+`ModifiedFlags` authority (scratch: `.agents-workspace/tmp/review-flagmask-20261106/`).
+
+- Exported API diff is exactly the approved set: `machine.FlagOther`,
+  `ModifiedFlags` on amd64/arm64/loong64/riscv64 and `(*ppc64.Emitter)`;
+  `FlagEffect`, `ExactFlagFacts`, `BinarySetsFlags` and `DecSetsCarry`
+  deleted. No stream ever reached the deleted legacy inference.
+- Generated code unchanged: 8.35M listing lines per side (including a new
+  POWER CTR-loop generator), 797k cross-target byte keys, 1.64M random stream
+  appends compared step by step, 570k mutation records, and execution on
+  native arm64 and QEMU POWER8/9/10, amd64, 386, riscv64 and loong64. The only
+  differences are intended ppc64 FlagOther marks and a `ChangesFlags` answer
+  no compiler path reads.
+- amd64 optimized `chain`/`pressure` +1.5-2.2%: two flag queries per writer.
+  Filed in the review follow-up handoff.
+- Test-layer gap: no existing generator produced POWER `bdnz` loops or
+  auxiliary CR writers, so the POWER flag-writer path the change touched had
+  no differential coverage before the review added one.
+- Harness false positive (not a defect): stored NaN bit patterns differ
+  between irinterp and hardware (for example `7ff8000000000040` against
+  `7fffffffffffffbf`), which `docs/ir.md` allows. Execution harnesses must
+  compare memory modulo NaN payload and sign, not only skip NaN results.
+
+## 2026-11-07 — Review follow-ups: final performance and acceptance
+
+The final predicate planner retains the four-steps-per-expanded-node bound and
+adds a 64-step ceiling per trial. CPU 5 measurements showed that the original
+input-proportional allowance alone still cost 3.75x HEAD on the baseline
+120-predicate adversarial probe. A one-step-per-node allowance was rejected:
+it lost existing small-DAG reductions, including a constant predicate. The
+64-step ceiling preserves the existing truth-table, execution and code-size
+tests; its final 120-predicate ratios are 1.077 optimized and 1.808 baseline
+against HEAD. The earlier standalone confirmation measured 1.056/1.845.
+
+The arm64 baseline resolves and binds its CPU profile when leasing an engine.
+Sizing no longer checks profile readiness per query. Byte/text encoder leases
+still bind the cached contract, and reused sizing encoders retain it across
+Reset. A final six-sample alternating/reversed CPU 5 confirmation measured
+313,875.5 ns versus HEAD's 311,574 ns on chain (1.0074). The broader focus
+matrix measured 1.0102; the starting tree was about 12.5% slower than the final
+implementation. These small differences should be read with their measurement
+variation, rather than as exact guarantees for every run.
+
+Call-target proof construction is lazy for programs without CallGo. Arm64
+optimized tiny drops from 23 to 22 allocations and 4,192 to 4,160 B/op.
+Optimized arm64 chain/pressure are about 0.979/0.972 of HEAD; chain alternation
+is 0.982-0.994. Tiny remains about 4% above HEAD despite the allocation fix.
+Sampled tiny profiles spread across selection, allocation and GC, with no
+single confirmed explanation for that remaining difference. CPU-profile/LSE
+selection and binding remain required by the ISA contract; further isolation
+of small-kernel overhead is tracked in TODO.md.
+
+The amd64 modified-mask closure caches BMI2 and no longer builds full flag
+facts for shifts or MulHigh. A 491,520-case mask/facts differential passes.
+Final optimized chain is 0.9876 of the starting tree and 1.0086 of HEAD;
+pressure is 1.0022 of the starting tree and 1.0172 of HEAD. Thus the cheaper
+path improves chain but does not demonstrate a pressure gain. Its final
+pressure profile has Stream.Append at 17.27% cumulative, versus the review's
+21.8% after the first mask consolidation. The separate mask and provenance
+callbacks remain part of the approved contract. No stronger performance claim
+is made for this change.
+
+Final acceptance: native root/backend/workspace-off/poison/race/vet/e2e gates
+pass on Go 1.26.9 and 1.27.2; all cross-target compiler shards pass on both.
+System QEMU 8.2 internally crashes in unchanged arena/binding tests, including
+before binaries. Official static QEMU 10.0.13 was checksum-verified and
+unpacked only under the review workspace; its matrix passes, including
+POWER8/9/10. No host packages, binfmt or service configuration were changed.
+The final feature sweeps execute 342,504 inputs without result/memory
+mismatches. The 41,751 mutation records have no panics or unexpected
+validation failures; 155 callable-Go proof rejections are expected policy.
+Retention passes on both Go versions. New scratch consists of alloc.predStack
+and predicatePlanScratch's seen/ID/unique/apply maps and BDD nodes, with
+poisoning, clearing, decay and budget accounting.
+
+The fresh differential has 209,492 before rows and 209,673 after rows. Its
+8,482 changed records are explained by fixes 1-6 and Pressure(1)'s generator
+repair; a 75,348-row functional-only replay has zero unexplained changes.
+There is one intentional OK-to-limit transition: riscv64 baseline seed
+2611060054 needs a 160-byte frame after excluding atomic scratch registers
+from pinned homes, rather than the unsafe 128-byte frame. Reverting only that
+home exclusion restores the old size. The 128-byte budget must therefore be
+rejected. Direct Go callees on managed 386 still require narrowing; a fresh
+differential caught an initially too-broad exemption, and the final exemption
+applies only to managed C callees. The regression uses ConstNative so its
+fixture is valid on emitting hosts of either pointer width.
+
+Production exported identifiers added, removed or changed in this round: zero.
+The initial staged diff and HEAD remain unchanged; all work is uncommitted.
+
+Percentage clarification for the preceding entry: final arm64 baseline chain
+compile time is about 12.5% lower than the starting tree (ratio 0.8749);
+equivalently, the starting tree is about 14.3% above the final result.
+
+## 2026-11-07 — Register views and overlays implementation
+
+Implemented the approved register-view plan with private operand-field tables
+on all six targets. Each entry records spelling and storage identity; x86
+high-byte views include a bit offset. POWER FPR n aliases VSR n and VR n
+aliases VSR n+32. ARM S/D/Q/V and LoongArch f/vr/xr views share storage.
+i386 reserves a depth-checked x87st view without an allocation class.
+No production exported identifier or signature was added or changed.
+
+The observable changes are the approved ARM RegisterName(31) descriptor
+"SP/XZR", ARM field-specific SP/WSP or XZR/WZR listings, and rejection of
+requested r0 storage in POWER RA-zero fields. Validation precedes expansion:
+intentional literal-zero li/lis, indexed zero addends and division selection
+remain encodable; the r0-source addi-to-addic fallback remains. Fourteen new
+rejected FORMS rows enforce the remaining documented RA restrictions. The
+FlagState.Modified comment now includes FlagOther.
+
+Raw integer formatting was replaced with static spelling views. Eager string
+lookups were rejected for retained LoongArch listing operands: boxing them
+added an allocation per name even during byte emission. Compact numeric view
+references, resolved only by the existing plannedText.String, retain the
+original allocation counts. Calling even a small packing helper pushed rrr
+past Go's inlining budget, so its direct numeric expressions are deliberate.
+Spelling spans into constant blobs keep the view tables pointer-free. ARM
+and i386 FP transfer closures delegate formatting to text-only helpers;
+otherwise view lookup costs disabled inlining in byte-only plans. The i386
+GP/XMM domains share an eight-entry extent; their combined validation keeps
+forbidden bits while avoiding repeated operand range loops.
+
+The compiler differential alone exercised only CSEL register-31 listing
+changes. The documented-form mutation matrix and independent ISA decoder
+also caught ARM immediate SP fields (including narrow-count arithmetic and
+MulAdd's distinct ZR source). This is why raw operand-field tests complement
+compiler-only differential tests. The x86 decoder checks both byte ModRM
+fields and REX; alias tests check storage separately from spelling.
+
+The final-source differential has 209,854 configurations on each side, no
+acceptance/report changes and no unexplained changes. Only 708 ARM listings
+change, containing 1,009 CSEL lines now naming XZR. Their line changes were
+replayed; the raw overlay dump covers 37,845 cases and has only 27 new POWER
+rejections plus ARM field-name changes. The final dump exactly matches the
+validated post-refactor dump. Canonical cross-target emission covers 50,232
+configurations and 38,821 successful byte encodings, all identical, across
+both tiers, both stack practices, ARM LSE and POWER10. The scratch bridge
+uses symbolic gateways so host function addresses do not contaminate hashes.
+
+The documented-form matrix covers 33,640 register mutations, including unused
+fields. Size-query comparisons cover 1,585 common forms: no allocation
+increases, 34 amd64 and 32 arm64 improvements. The simple move query stays at
+zero on all six targets, and LoongArch's reused-assembler query stays at zero.
+
+All 18 native suite invocations pass on Go 1.26.9 and Go 1.27.2: root/backend,
+workspace-off, scratch-poison, race, vet-all and e2e. All 84 QEMU package/shard
+runs pass on those toolchains, including 386, amd64, riscv64, loong64 and
+ppc64le POWER8/POWER10; all 40 cross-test binaries build. QEMU and sysroots
+are the existing workspace-local copies, with no host installation. The
+production API inventory is unchanged; gofmt and git diff --check pass.
+The 1,553-file before-source manifest is intact and the initial staged diff
+is byte-for-byte unchanged.
+
+
+The timing gate passes after controlled longer rechecks. The exact final
+binary's full CPU5/GOMAXPROCS=1 sweep covers 210 target/tier/workload cases,
+two samples per side at 150ms in alternating and reversed order. Its 31
+outliers and five controls were measured independently with four balanced
+pairs at 600ms. Five short medians remained above 1.01 (maximum 1.0444 on
+RISC-V calls). Those five and two controls were then measured with six
+balanced two-second pairs per case after all other test/build jobs exited.
+All seven longer medians pass (after/before):
+- 386/base/chain: 0.9983.
+- 386/base/loops: 1.0044.
+- arm64/base/fp: 0.9985.
+- arm64/base/sha256-scalar: 0.9930.
+- loong64/base/loops: 1.0079.
+- loong64/opt/deep-scope-loops: 0.9977.
+- riscv64/opt/calls: 0.9909.
+
+The 210-case acceptance table retains every case and substitutes its
+higher-precision recheck where available. Its maximum is 1.0087,
+loong64/base/scopes (0.87% slower).
+The shorter outliers are retained as measurement history. RISC-V calls has
+multiple allocation-size/time clusters across processes; a five-second
+profiled i386 loop comparison measured 1,535,355 -> 1,533,128 ns/op despite
+its slower short unprofiled median. These results justify longer balanced
+samples before treating small full-suite deltas as regressions. The benchmark
+lowers prebuilt IR and emits a Template on host ARM; IR construction is
+outside the timer. Raw commands, binary hashes, quiet-host observations,
+profiles and per-case provenance remain in the task workspace. Both register
+view implementation and timing TODO entries are closed.
+
+All work remains uncommitted. The pre-existing staged diff is preserved. No
+host package, binfmt, service, container or persistent Go setting was changed.
+
+## 2026-11-07 — Scope-relative Var slots: feasibility and API impact
+
+Question (user): sibling-scope spill-slot sharing was closed as won't-do in
+the 2026-11-06 sweep; can it be achieved by laying slots out along the outer
+nesting scope? Analysis only; no code changed and the TODO item stays closed
+until the user decides to reopen it.
+
+Scheme: a scope's base slot is its parent's base plus the words of the
+parent's own Vars; a Var's slot is its region's base plus its offset within
+the region. Siblings share a base, so `ReservedSlots` becomes the maximum over
+root-to-leaf scope chains instead of the sum of all Var words. Entry slots,
+label-parameter slots and edge temporaries stay above that maximum.
+
+Soundness rests on existing IR rules, not on new analysis:
+- a Var is storage for its region's lifetime, and Get/Set are valid only
+  while that region is entered (docs/ir.md §7, :456, :471);
+- an edge cannot cross a scope boundary (docs/ir.md :381), so two siblings
+  are never entered at once;
+- re-entering a region re-runs its declarations (entry-sequence rule, :464),
+  so no value survives from an earlier instance or a sibling;
+- captures have `Declaration == Region.Enter`, so they belong to the child's
+  range; outer Vars live in ancestor ranges, so Enter spills and Leave reloads
+  of outer homes never touch a sibling range.
+
+This differs from the reuse rejected in round 6, which was liveness-based and
+changed allocation, lifetimes and listing offsets. The scope-relative layout
+changes offsets and frame size only; register homes, lifetimes and scheduling
+are untouched. In the optimized tier, programs whose Var IDs already follow
+region preorder and that have no Vars in sibling scopes get the same layout as
+today, so their listings stay byte-identical. It removes the documented case
+where 4,100 sibling one-word Vars exceed the ~4,096-word spill budget.
+
+Home plan finding (API impact): none. Every reader maps Var to slot
+(`compile/scoped_variables.go:255`, `compile/allocation_online_homes.go:45`,
+`compile/compiler.go:1204`, `backend/machine/home_plan.go:30`); nothing maps a
+slot back to a Var or assumes slot numbers are unique. `machine.HomePlan`
+already carries `Slots`, `Words`, `Parents` and `VariableRegions`, and only
+the values of `Slots` and `ReservedSlots` would change. `machine.Home`'s
+"Slot is always reserved" stays true. `compile.LimitSpillWords` already means
+"the spill storage a function needs"; it just reports less. `abi.EmissionReport`
+keeps its fields, with smaller frame and spill sizes where siblings had Vars.
+A hand-built `HomePlan` could already give two Vars one slot, so this is an
+implementation detail, not a contract change. Needed text changes, not API:
+the `HomePlan.Lookup` comment ("globally assigned spill slot") and the
+fixed-storage statements in ARCHITECTURE "Scopes and variable homes", the
+closed TODO entry and the scopes LTM. No consumer document under `README.md`
+or `docs/` promises one slot per Var.
+
+Cost: the optimized tier is the loop at `compile/scoped_variables.go:46-50`
+plus a preorder base computation, but most Vars there are promoted to SSA, so
+the gain is mainly for unpromoted Vars and the limit case. The baseline tier,
+where every Var has a home, hands out Var homes and cross-block value homes
+lazily from one monotonic counter (`compile/baseline_alloc.go:931`, `:1023`);
+rewinding it at Leave is unsound because a value exported across Leave may
+hold a slot above the mark. It needs a separate scope-laid-out Var area, which
+changes baseline listings more widely. Rejected alternative: leave it to front
+ends to declare one Var in the common outer scope; that works today but keeps
+the Var live across the whole parent.
+
+## 2026-11-07 — Scope-relative Var slots: stage 1 rejected by report gate
+
+Implemented the optimized-tier scope-relative layout as a two-stage experiment,
+then restored its source and tests to the handoff's before snapshot. No stage
+landed; the baseline stage was not attempted. The handoff explicitly requires
+stopping a stage that fails acceptance and keeping the last passing stage.
+
+The prototype assigned each region a base after all ancestor Var words,
+including captures, and reused sibling storage. It used one existing
+homeBuffers table and temporarily reused/restored the plan's parent map;
+there was no new exported identifier, signature or scratch field. Sorted scope
+IDs have lower-ID parents, so the work is O(Vars + scopes). A chain/preorder
+fast path retained the old layout. The reused layout routine allocated zero
+in AllocsPerRun. Stack areas stayed first, and entry/label/export/edge storage
+stayed above the Var maximum. Scalarized vector Vars, FP widths, 386 pairs and
+the allocator's existing VectorSlotParity rules were retained.
+
+Targeted native and QEMU tests passed on 386, amd64, arm64, riscv64, loong64,
+and ppc64le POWER8/POWER10 with Go 1.27.2. Each execution profile ran 16 mixed
+scope programs in both tiers and stack practices against irinterp over four
+inputs, including captures, repeated scope entry, nested siblings, FP/vector
+Vars and exports used after another sibling. The optimized tier also compiled
+4,100 one-word sibling Vars for every target and executed them on each native
+or emulated target. These tests did not reject the layout's semantics.
+
+The full differential produced 221,502 records on each side across all nine
+corpus modes, six targets, both tiers/stack practices and the ISA profiles.
+All 21,870 changed listings were eligible: 21,529 sibling-only cases, 208
+with siblings and out-of-order Var IDs, and 133 out-of-order-only cases.
+Baseline output was unchanged. There were 21,685 changed reports, 937 changed
+host-native byte rows, 116 newly successful rows after frame constraints
+relaxed, and 151 changed errors as earlier frame failures stopped masking
+later checks (112 location/prefix changes, 38 call-boundary rejections and
+one unavailable 386 FMA). No common successful row increased code, frame or
+workspace bytes. Another 6,334 records changed only private slot diagnostics.
+
+The stopping condition was the report gate: 38 LoongArch rows lost R19/R20
+clobbers when smaller frames or spill offsets stopped needing their address
+expansions (17 lose both, 16 R20 only, five R19 only). The rule permits report
+changes only in smaller spill/frame sizes. In pscope seed 2611070005,
+loong64 C/Plat, reserved homes/entry words fall 267 -> 79, referenced spill
+words 279 -> 91, frame bytes 2,240 -> 736, and code bytes 16,160 -> 14,768.
+R20 disappears from ClobberedRegisters: the old large-frame prologue writes
+it, while the small-frame prologue does not. Report comparison caught this
+extra effect change even though execution tests passed. Keeping that tighter
+clobber report would widen the stated acceptance; retaining artificial writes
+or inaccurate resource reporting solely for equality was not pursued.
+
+Compile benchmarks and the full Go 1.26/1.27 poison/race/vet/e2e/package matrix
+were not reached: the report-field gate had already rejected the stage. The
+legacy spill-budget and home-planning tests pass after rollback. All Go files
+and tests match the initial snapshot again; only the experiment's documentation
+and TODO record remain. The scratch workspace scope-slots-20261107 keeps the
+prototype patch/tree, full records, classifications, counterexample replay,
+slot-identity audit and scope-workload slot/frame table. No commit, staging
+operation or host configuration change was made.
+
+## 2026-11-07 — Optional IR pass layer; the predicate planner leaves compile
+
+Review of the follow-up round found that its per-predicate planning bound,
+`min(4 x expanded nodes, 64)` (`compile/predicate_plan.go`), gives back much
+of the sweep's shared-predicate code-size gain: over feat seeds
+2611370000-2611371499 total code is 6.5-17% larger than with `4 x expanded
+nodes` alone (amd64 +16-17%), single programs up to 30x, while still below
+HEAD. The 64 ceiling bought about 3.5 ms on the baseline tier of a hostile
+120-predicate program, to meet a 2x-of-HEAD acceptance the reviewer had set.
+
+Decision (user): rewriting predicate expression structure is not the
+compiler's job. The IR contract already charges front ends for shared
+subtrees (the 16,384 expanded-node budget) and tells them to split
+conditions or compute values. The planner moves into a new pluggable
+IR-to-IR layer on top of the compiler, off by default:
+
+```go
+package opt
+type Pass interface { Run(p *ir.SealedProgram) (*ir.Program, error) }
+type Pipeline []Pass
+func (pl Pipeline) Run(in ir.Input) (*ir.SealedProgram, error)
+type SharedPredicates struct{ StepsPerNode int }
+func (SharedPredicates) Run(p *ir.SealedProgram) (*ir.Program, error)
+```
+
+The user approved these signatures. Passes take a validated, borrowed
+SealedProgram (analyses available) and return a new Program or nil for
+"unchanged"; the pipeline validates each pass's output. `compile` does not
+import `opt`, so "off by default" holds by construction.
+
+Rejected alternatives: tuning the in-compile cap (the bound would stay a
+compiler-owned policy over front-end structure); deleting the planner
+outright (the transform is still useful to front ends that want it); a
+`compile.Func.Passes` field (it would make compile depend on the pass
+layer). Known migration risks: an IR rewrite must create labels in the
+destination scope and keep `Values` complete, and anchored (Carry/Overflow)
+comparisons that move into later blocks may lose flag reuse, so the pass is
+measured against the uncapped in-lowering planner rather than required to be
+listing-identical.
+
+
+## 2026-11-07 — Optional IR passes and shared-predicate planner move
+
+The user approved `opt.Pass`, `opt.Pipeline`, `opt.Pipeline.Run`, `opt.SharedPredicates` with `StepsPerNode`, and its value-receiver `Run`. Compilation runs no IR passes by default. Both predicate traversal bodies now match HEAD a1fb01f exactly; planner scratch/accounting/decay hooks are gone, while paired-386 flag invalidation, predStack liveness, dominance scratch separation and expanded-input validation remain.
+
+The optional pass reuses iterative reduced ordered decisions and first-appearance leaf order, with 4 times expanded nodes as the default apply allowance and no fixed ceiling. Per-call scratch retains no inputs. Mutable pipeline inputs and changed pass outputs are detached and validated; unchanged sealed identity and wrapped validation errors are preserved. Keeping the first decision in its original segment preserves available local flag reuse; later decisions use dominance and labels in the segment's end scope. Tuning the in-compiler cap was rejected because rewriting policy would remain in compilation; deleting the planner would discard a useful explicit transformation; `compile.Func.Passes` was rejected because compilation would depend on a higher pass layer.
+
+A critical-edge/argument test found that folding a branch could orphan a parameterized block, invalid even if unreachable. An unreachable jump-only predecessor preserves its argument declarations and arbitrary scalar/vector/mask types without renumbering instructions or scope metadata. Pure Builder DAG fuzzing missed this class because ordinary Builder labels have no parameters. Tests also cover non-root end scopes, exits, anchors, switches, irreducible control and wide return parts. Negative work bounds are checked before multiplying to avoid wrapped positive budgets.
+
+Five variants each produced 218,030 differential records over all requested generators, six targets, both tiers/stacks, LSE and POWER10. Default compilation changes 12,207 listings and 12,192 reports, all in shared-predicate programs, with no changed success/error statuses. Other HEAD differences retain earlier sweep fixes. Optional output rewrites 131 programs; 192 anchored decisions move to new blocks in 75 programs and lose cross-block flag eligibility. Aggregate code size versus uncapped in-lowering planning peaks at +1.174% (optimized 386); the transformed 386 subset grows 26.3%, including a 4,964 -> 41,056 byte example with 5,136 extra moves and a 400 -> 2,464 byte frame. All 22 new compilation rejections use an explicit 128-byte frame budget; 110 previous rejections become successful. The transfer-overhead follow-up is in TODO, and the consumer reference explains possible frame growth.
+
+Native Go 1.26.9/1.27.2 gates, standalone and poison modes, race/vet/e2e, and all QEMU target/profile checks pass. Two cumulative 386 compiler shard timeouts pass on identical big-core reruns; raw failures remain recorded. Final DAG/interpreter fuzzing completes 142,871 cases in 60 seconds; concurrent pipeline use passes under race with four Ps. Static containing objects shrink by 160 bytes; a repeated-predicate optimized scratch fixture loses an estimated 2,162 retained planner bytes (planner-specific accounting, not whole-heap claims).
+
+CPU5/GOMAXPROCS=1 balanced benchmark measurements: 210 workload/target/tier cases, maximum paired median change +4.629% (BenchmarkZZX/loong64/opt/outer-values-threaded); adversarial public Compile ratios versus HEAD: optimized 0.9933, baseline 1.0006. The default compile-time +1% gate is NOT MET: 38/210 cases exceed it, maximum +4.629%. Other host cores remain heavily active; accepted runs have no detected CPU5 external runtime interference. Padding/sizing trials were not reliably beneficial and remain scratch only. TODO records the acceptance gap. Complete code-size tables, allocations, pass time, scheduler checks, API inventory and raw evidence are in `.agents-workspace/tmp/opt-pipeline-20261107/report.txt`. The before snapshot, HEAD and pre-existing index are preserved. No commits or host configuration changes.
+
+## 2026-11-07 — Independent review of the follow-up and register-views rounds
+
+Snapshots: follow-ups pre `review-staged-20261106/before`, post (= register
+views pre) `register-views-20261107/before`, register views post
+`scope-slots-20261107/before`. Three parallel reviewers (differential, fixes,
+performance).
+
+Register views: accepted. 10,400,893 listing configurations over nine
+generators, six targets, both tiers and 23-27 configs: the only differences
+are 231,230 arm64 listings changing register-31 spelling (`csel ... X31` ->
+`XZR`), with identical bytes, normalized listing hashes and reports.
+2,585,932 compiled register-31 lines agree with GNU objdump (153,112 did not
+in the pre tree). 688,584 cross-target byte keys identical. Raw form
+mutation: 28 (differential) / 351 (fixes reviewer, wider mutation) new ppc64
+rejections, all r0 in RA-zero fields, several of which the pre tree encoded
+as wrong code (ShiftBy C=r0 through `isel` read literal zero). Exported API
+inventory (3,078 identifiers) unchanged. No size-query allocation increase
+over 2,397 documented forms. Compile time: two rows at +1.0-1.3%
+(amd64/base/outer-values, loong64/base/tiny) in both orders, attributed to
+binary layout (the changed target code got faster; extra time is in
+unchanged compile functions); accepted. Pre-existing gap the new spellings
+exposed: arm64 CountZeros/Select/ShiftBy/Divide/Dec accept register 31 in
+operands one expansion instruction encodes as SP and another as XZR (machine
+API only; compiler never allocates 31).
+
+Follow-ups: items 1-10 fixed. Ablation by reverting items singly and in
+combinations attributes every changed key (feat 349,914; featflat 45,951;
+rand 4,014; ...) to items 1-6; items 7-10 change nothing over 2,520,000 feat
+keys. The five panic seeds (354 panics in pre) and the 386 Overflow-And
+miscompile are gone. 27.2M executions against irinterp natively and under
+QEMU 10 (amd64, 386, riscv64, loong64, POWER8/9/10): 0 mismatches outside
+764 NaN-derived memory words in rand, identical on every tree. Poison build
+identical; 424,000 concurrent comparisons (87,200 under -race) clean.
+Unintended: item 4's absolute 64-step cap made 281,462 feat listings grow
+(+16.2% over changed seeds, worst 200x); removing only the cap brings output
+back to the uncapped planner on 987 of 1,000 seeds. Superseded by the
+user's decision to move the planner into `opt` (entry above). Item 1's
+conservative flag-fact clearing costs +45% on one 386 program, +0.09%
+overall. Performance: arm64 baseline back to HEAD (0.997x), amd64 opt
+about +1% vs HEAD (was +2.5%); the sweep is 3-21% faster than HEAD per
+target/tier geomean. arm64 tiny is +2.5% vs HEAD because the sweep
+resolves the CPU profile three more times per lowering
+(`compile/backend_arm64_target.go:154`, `:174`, `:177`). Retention
+deltas about 1 KB; predicate scratch decays. QEMU: all ten CPU configs pass
+except 386 `qemu32,-sse3` TestBaselineFloatLibm, which fails identically at
+HEAD (emulator fma). Test layer notes: only the differential's wide feat
+sweep and the fixes reviewer's code-size ablation caught the cap's size
+loss; the implementer's existing DAG size tests did not. Follow-ups:
+`.agents-workspace/tmp/review-rounds-20261107/handoff-followups2.md`.
+
+
+## 2026-11-07 — Register-view review follow-ups 2
+
+The register-view and follow-up rounds were accepted by independent review. This handoff keeps their behavior and the completed optional-pass round. ARM lowering now binds the validated Target CPU contract before detaching its feature list and retains it when reports copy the CPU. A private marker fits beside the existing option bool; baseline leases bind directly from the immutable target. A second profile value in every options copy was rejected as unnecessary storage/copying; repeated resolution after harmless slice detachment was rejected because ownership changes do not change the CPU contract. Detached-profile and alternating baseline-lease tests cover LSE selection, sizes and both encoders.
+
+Raw ARM forms could mix register 31's SP and ZR meanings: narrow CountZeros A, Select B, saturating ShiftBy C, all-ones quotient Divide C, and flag-preserving Dec A. They now require the strict xn view in byte/text/size paths, including the overlaid-register diagnostic. Consistent SP/ZR forms remain valid. The regression covers 26 rejected forms under both stack practices, ordinary-register neighbors and nine legal overlay forms; six rejected documentation rows pass TestDocumentedForms. Reviewing every immediate/SP-addressing expansion found no additional mixed operand. Compiler execution missed this raw-machine bug because allocation excludes 31; encoding/size agreement alone also missed it because both paths agreed on the wrong SP field.
+
+The optional paired-predicate change was not taken: every emitted CMP overwrites all Sign/Zero/Carry facts currently represented by FlagState, so invalidating the actual modified mask retains no additional fact. Retaining old arithmetic provenance across high/low-word short-circuit paths needs a stronger path-specific proof or replacement comparison facts. The conservative fix and exact Overflow-And repro pass on QEMU 386, both tiers. The full output differential caught an implementation mistake in the naming cleanup: the shared ARM/RISC-V table also renamed ordinary RISC-V X31 in 14,848 baseline reports (no listing or byte changes). Restoring the shared X31 entry and documenting ARM's exclusion, with a cross-architecture naming/allocation test, removes the regression. ARM-only register-view tests had not caught it. Cleanup moves the backend README paragraph, removes redundant raw ARM bounds in favor of the field table, names the overlaid register constant, types LoongArch field constants with explicit packing conversions, documents ST(0)'s sole depth-one x87 form instead of testing a constant true condition, and documents why ARM cannot reach the shared X31 entry.
+
+Final CPU5/GOMAXPROCS=1 timing against HEAD a1fb01f uses ten independent processes per side, two seconds per workload, alternating and reversed. Optimized tiny's paired median is 0.982527x (forward 0.982244, reversed 0.986746); baseline is 1.002408x (forward 1.000000, reversed 1.006436). Both tiers/orders pass the +1% gate. CPU5 preflight and external-runtime/child-CPU checks reject detected interference; other cores remain active, so this is not evidence of a globally idle host. The unchanged-harness measurements time Lower plus host Template with prebuilt sealed IR and Target. The separate optional-pass 210-case default timing gap was not remeasured or closed.
+
+Both pre/post corpora contain 218,030 records across the requested generators, six targets, both tiers/stacks, ABI/context/frame variants, LSE and POWER10: zero changed listings, encoded-byte hashes, reports or success/error results. Native Go 1.26.9/1.27.2 normal, standalone, poison, race, vet and e2e gates pass, as do 40 final QEMU binary artifacts and 84 final package/shard checks, including POWER8/POWER10 and GOMAXPROCS=1 on RISC-V. Any compiler shards listed before the final name-fix rebuild were rerun in full with the new regression; raw preliminary statuses remain separate. The API inventory is empty; no production source was added/deleted; the before snapshot, HEAD and original staging index remain intact. Commands, raw evidence and the report are in `.agents-workspace/tmp/review-rounds-20261107/followups2/`. No commits or host configuration changes.
+
+Prior review acceptance (not new measurements): amd64 baseline outer-values was +1.0-1.1% and loong64 baseline tiny +1.0-1.3% (about 12 ns of 1.1 us), in both orders. Changed target code became faster; extra time was in unchanged compile functions, attributed to binary layout and accepted. The review's 764 random memory differences were NaN-derived payload/sign differences, pre-existing and identical across trees. Remaining HEAD costs, the approval-dependent POWER RA-zero spelling, and QEMU 10 qemu32,-sse3 FMA behavior are recorded in TODO.
+
+## 2026-11-08 — Independent review of the opt pass-layer and follow-ups 2 rounds
+
+Three reviewers (differential/semantics, fixes/design, perf/QEMU) checked the
+`opt` round (planner moved from compile to `opt.SharedPredicates`) and the
+follow-ups 2 round. Both are accepted; follow-ups are in
+`.agents-workspace/tmp/review-opt-20261107/handoff-followups3.md`.
+
+- **Default output.** Over 5.56M keys (implementer corpus plus new seeds,
+  six targets, both tiers, CPU profiles), the opt round's differences are
+  exactly the planner removal: a T0 copy with only the two
+  `sharedPredicatePlan` call sites stubbed equals T1 on every key. HEAD lowers
+  every DAG program byte-identically to its tree-expanded form, and so does
+  T1. Follow-ups 2 changed 0 keys.
+- **Pass semantics.** 211,511 fuzzed programs (145,676 rewritten) across
+  StepsPerNode settings including negative and huge values: no error, panic,
+  invalid output, aliasing, input mutation or nondeterminism; irinterp
+  agreement except NaN-unspecified originals refined by the rewrite.
+  1.84M executions (arm64 native, QEMU 386/amd64/riscv64/loong64/ppc64le) with
+  0 pass-caused mismatches. Contracts, idempotence, -race and poison clean.
+- **Bug class: rewrite exceeds limits the original met.** The pass grows
+  optimized-tier frames and register pressure: `nyanjit.Compile`'s call-frame
+  limit (640 / 240 bytes, `backend/execution/code.go`) rejects programs whose
+  original compiled (386 302, ppc64le 21, amd64 13 on a 3,000-seed feat set),
+  and one 386 program hits `ErrBackendLimit` in allocation. The implementer's
+  corpus measured only `Lower`, so the claim "no new rejections" missed the
+  execution-layer limit. Lesson: acceptance for an IR rewrite must compile
+  through `nyanjit.Compile`, not only `Lower`.
+- **Code size.** Totals shrink on every target and tier (386 opt -5.2%,
+  others -5.9% to -13.7%; baseline -5% to -10%), but 386 opt grows on 13,683
+  configs (2,348 over 2x); worst feat 2611070144, 6,031 -> 41,056 bytes.
+  Mechanism: the optimized tier threads every cross-block-live value through
+  each new block's parameters, so each new edge copies all live values (on
+  386 about 160 movs per edge through memory). The baseline tier keeps fixed
+  homes and shrinks. This is a general weakness of value threading under many
+  small blocks, not of the pass; sent as investigate-only.
+- **Compile time.** The opt round's failed gate (38/210 rows over +1%, max
+  +4.6%) is data layout: removing the planner's 160-byte scratch field shifts
+  later baseline engine fields; padding it back drops 31 rows over 1% to 8.
+  Optimized tier slightly faster. Follow-ups 2 arm64 tiny: opt 0.979x, base
+  1.003x of HEAD. Allocations and retention unchanged; default compile of the
+  120-predicate probes now matches HEAD memory (bdd120 base 1.62 MB -> 543 KB).
+  The pass itself gives up on bdd120 after 9.35 ms and 21.5 MB.
+- **Pre-existing, found incidentally.** arm64 ORR/EOR immediate with
+  destination 31 encodes SP (the follow-ups 2 sweep covered only
+  flag-setting forms). The ppc64 encoder builds a map literal for every
+  instruction (`atomicReservationWord`), 51-59% of ppc64le baseline compile
+  time on fp and calls workloads.
+- **Coverage gap.** `workload.All()` contains no shared predicate, so the
+  compile benchmarks never exercise the pass or the old planner.
+- QEMU 10: 109/110 jobs pass; the failure is the known 386 `qemu32,-sse3`
+  libm fma result. Go 1.26 gates were not run by either round.
+
+## 2026-11-08 — Opt review follow-ups 3 and pass-through home investigation
+
+- Expanded optional-pass contracts: fewer comparisons do not imply smaller
+  optimized code or a smaller frame/register requirement. Keep the original
+  for fallback on code growth or stack-budget, callable-frame or allocation
+  rejection. `Lower` acceptance is insufficient. Actual `nyanjit.Compile` on
+  ARM feat 2617275706 accepts the original and rejects the rewrite's 960-byte
+  frame against 640. Native-width QEMU 386 feat 2611070791 returns documented
+  `ErrBackendLimit` in fragment 16 under NoUse and Platform; no error-kind fix
+  was necessary. Generating that seed on the 64-bit host misses the limit.
+- Fixed ARM logical-immediate ORR/EOR destination 31: it writes SP with either
+  flag setting, so byte/text/size paths now require strict `xn`. AND without S
+  is strict too; ANDS retains ZR. Named the overlaid register independently of
+  the register count. Added the operation/width/flags rejection matrix and six
+  documented forms. The earlier expansion-focused sweep missed opcode/S-bit
+  dependent single instructions; the new tests catch that class. Re-sweep
+  includes existing signed-narrow CompareSet strictness and every form family
+  (details in the work directory's arm64-register-sweep.txt).
+- Replaced PPC `atomicReservationWord`'s per-instruction eight-entry map with
+  a switch. Canonical baseline register names take digit arithmetic; Atoi
+  remains for accepted noncanonical spellings. Listings, bytes and reports
+  remain identical for POWER8/9/10 and both tiers. Six balanced CPU-5 pairs
+  (GOMAXPROCS=1): base/fp 2.835 ms -> 1.126 ms (paired ratio 0.3993),
+  base/calls 4.174 -> 1.629 ms (0.3905), opt/loops 13.931 -> 12.687 ms
+  (0.9115). The report retains all 34 rows, bytes/allocations and raw pairs.
+- Reuse planner maps/stacks within one Run, clearing each predicate's state
+  and preserving work accounting and immediate exhaustion. Rejected a global
+  pool: Run-local storage keeps concurrent ownership simple and needs no poison
+  protocol. A bounded map-free sharing probe avoids planner maps for trees.
+  Built-in owned output is sealed directly; custom pass output still clones.
+  Rewritten terminal edge argument arrays are detached per step before sealing.
+  The ownership test now checks direct Run output; the former seal clone hid
+  that aliasing. Also fixed independent error assertions, transitive/nonempty
+  import-graph checks, the obsolete i386 helper and README/TODO placement.
+- Six balanced CPU-5 pairs: direct bdd120 Run 9.252 ms, 21,485,760 B,
+  17,400 allocations -> 3.585 ms, 120,280 B, 87 allocations (0.3878);
+  Pipeline bdd120 9.204 -> 3.621 ms (0.3936), diamond120 Pipeline
+  3.524 -> 1.833 ms (0.5200). bdd1 Pipeline 76.660 -> 68.962 us
+  (0.8989). Canonical pass outputs/unchanged identity match before on
+  15,925 review-generator rows, including 7,609
+  changed outputs; generation/injection errors remain explicit.
+- Item 2 remains scratch-only, with no production threading/home/copy change.
+  The prototype merges only scalar label parameters whose every incoming value
+  resolves to one non-parameter origin, assigns one reserved memory home, and
+  exports an existing canonical EntrySlot without re-spilling. Cyclic/nontrivial
+  phis, vector/mask values and register-home coalescing remain separate. This
+  improves pass-through memory homes without assuming expression equivalence
+  or ignoring loop edges. A bounded worklist and stronger interference/lifetime
+  analysis are preferable to landing its repeated scans and per-parameter
+  allocations as-is.
+- On feat 2611070144, optimized 386 pass code 41,056 -> 32,688 bytes;
+  reported frame 2,464 -> 640 (explicit local reservation 2,448 -> 624,
+  plus 16 saved bytes), exact mov instructions 5,768 -> 4,569. Original code
+  stays 6,031 bytes. AMD64 pass code 9,138 -> 6,200, frame 1,760 -> 496.
+  Baseline is unchanged. This removes only part of the copies and does not
+  establish default callability (386's default limit is 240). The default
+  mixed-corpus estimate changes 403
+  programs' listings; pass-output prototype differences and size/frame/workspace
+  totals are retained per target/tier. Seed compile paired ratios: 386 0.8301,
+  PPC 0.9004, ARM 1.0354, Loong64 1.0670. Ordinary 42-row compile geomean
+  is 1.0031, with additional analysis allocations. Native ARM and QEMU 386
+  bounded interpreter/execution checks found no mismatches; adoption remains
+  a user decision in TODO.md, with production-grade work still needed.
+  Seven tight-budget configs grow code (six 386, one RISC-V), with three
+  allocation/retry report changes; coalescing is not monotonically smaller.
+- Recorded the independent review's layout acceptance: the opt round's 38/210
+  rows above +1% (max +4.6%) arise from removing the planner's 160-byte field
+  and shifting later baseline fields. Its T1 padding experiment reduces 31
+  above-1% rows to 8, geomeans 0.996-1.004; hot functions differ only in field
+  offsets. PPC base/calls +1.1% is placement, Loong opt/outer-values-threaded
+  +1.0% is noise, and optimized generally improves. Follow-ups 2 ARM tiny is
+  accepted (opt 0.979x, base 1.003x). No padding added. `workload.All()` has
+  no shared predicates; docs say ordinary compile benchmarks do not measure
+  pass planning, and TODO tracks a representative workload for another round.
+- Validation: Go 1.26.9 and 1.27.2 root/backend, GOWORK=off, scratch poison,
+  race, vet-all and e2e all pass. Both toolchains' QEMU matrix passes 54 runs
+  each on 386/amd64/riscv64/loong64/PPC8/PPC10, including opt and PPC encoder.
+  Production default and pass-enabled differentials each compare
+  253,114 rows across six targets/two tiers
+  with zero listing, byte, report, error or canonical-IR differences. Initial
+  hardened comparisons drew fresh blinding randomness (16,722 default rows);
+  deterministic per-key random readers in scratch were required to compare
+  exact bytes/reports rather than normalize their differences away. All inputs,
+  raw outputs, commands, benchmark contention guards and prototype evidence
+  are under `.agents-workspace/tmp/review-opt-20261107/followups3/`.
+  No API change, commits, staging or host configuration changes. The snapshot,
+  existing index/HEAD and pre-existing journal prefix are preserved.
+
+## 2026-11-08 — Scope-relative retry: out-of-preorder code growth counterexample
+
+- Retried the scope-relative Var layout with the user-approved relaxed rule:
+  smaller frames may remove address-expansion clobbers. Reapplied the complete
+  first prototype, including HomePlan.Lookup's comment and the sibling-limit
+  test changes. No new exported identifier or signature was needed.
+- The broad differential passes the relaxed rule: 211,766 rows, 21,882 changed
+  common-success listings (21,541 sibling-only, 208 sibling plus out-of-order
+  Var IDs, 133 out-of-order-only), 116 new Lower successes, no new rejection.
+  All six targets/two tiers, both stack practices, ARM LSE, POWER8/9/10 and
+  all nine generators are covered. Actual host nyanjit.Compile acceptance was
+  checked on 31,642 rows: 564 newly fit and none newly reject. Rejected-program
+  error changes are classified in the report rather than discarded.
+- Clobber changes are exactly the original 38 LoongArch cases: 33 frame and
+  five workspace cases; R19 drops in 22 and R20 in 33 (17 both, five R19-only,
+  16 R20-only). No register is added. Replayed every case: removed writes are
+  ORI/ADD.D for memoryBase's out-of-signed-12-bit offsets and ADDI.D for the
+  large-frame prologue. These registers also serve other expansions, but their
+  dropped writes in these cases are specifically frame/address construction.
+  The relaxed rule fixes the earlier stopping condition without artificial
+  writes or inaccurate reports.
+- New acceptance failure: a valid program with 300 ancestor Vars, two sibling
+  scopes with 24 hot Vars each and loop re-entry. Reversing Var descriptors and
+  consistently renaming Get/Set IDs preserves valid IR and semantics. With
+  promotion disabled, the prototype changes RISC-V code 18,024 -> 18,228 bytes
+  and frame 5,136 -> 4,944; LoongArch code 16,080 -> 16,304 and frame
+  5,136 -> 4,928. Clobber sets remain equal. Other tested targets do not grow
+  code. This is code-size growth despite less storage, not a wrong-result
+  finding.
+- Mechanism is visible in the hot loop: an access at 408(SP) moves to 2,608(SP)
+  when later-ID ancestor Vars are placed before the child. RISC-V replaces a
+  direct load/store with LUI/ADDIW/ADD plus the memory operation; LoongArch uses
+  ORI/ADD.D plus load/store. Fewer total slots do not imply smaller offsets
+  for every Var, especially under arbitrary valid Var numbering and weighted
+  accesses. The broad corpus did not expose growth; the added Var-ID-permutation
+  resource audit did. Future slot-layout validation needs such threshold and
+  access-frequency cases, not only total frame/spill measurements.
+- Stopped stage 1 and restored every Go source/test byte-for-byte to the fresh
+  snapshot, as the handoff requires when a stage fails. Stage 2 was not started.
+  Keeping the prototype would violate the explicit no-CodeBytes-growth rule;
+  a conservative legacy-layout fallback would be a separate design choice and
+  is tracked in TODO. The retained implementation still has fixed sibling
+  storage and its previous 4,100-sibling limit. No API, commit, staging or host
+  configuration change was made.
+- Validation of the unretained prototype: Go 1.26.9 and 1.27.2 native root and
+  backend (workspace/off, poison), race, vet-all and e2e all pass; both QEMU
+  matrices pass (108 package/shard runs total, 386/amd64/riscv64/loong64 and
+  POWER8/POWER10, GOMAXPROCS=1). Scope tests exercise captures, mixed integer
+  widths, FP32/64, vectors, 386 pairs, nested siblings, re-entry and Leave
+  exports against irinterp. Optimized 4,100 one-word siblings compile on all
+  targets/both stacks and execute on each execution profile; baseline mixed
+  execution is an unchanged control, not a landed baseline stage.
+- Compile-time gate also passed after controlled confirmation: six balanced
+  full sweeps on quiet CPU 5, GOMAXPROCS=1, initially had 27/210 rows above
+  +1%. One-case-at-a-time 1s checks confirmed every flagged row (four balanced
+  pairs; four early probes used six). All final paired medians are below 1.01,
+  maximum 1.009923. All initial/focused samples and contention checks remain
+  available. No samples were removed except predeclared contention rejection.
+  The initial long-batch differences were not used as evidence of a code cost.
+- Scope storage examples in the prototype: default loops on 386 Platform
+  reserves 1,608 -> 10 words, references 1,612 -> 14 spill words, and frame
+  6,480 -> 80 bytes; NoUse workspace 6,464 -> 72. The other five targets
+  reserve 804 -> five words with no emitted frame before or after. These are
+  prototype findings only. Full 192-row scope storage table, all listing/report
+  classes, errors, benchmarks, commands, preserved source and counterexample
+  listings are in `.agents-workspace/tmp/scope-slots-20261108/report.txt` and
+  its sibling artifacts. The post-rollback legacy budget tests pass.
+
+## 2026-11-08 — Var slot layout follows hotness, optimized tier only
+
+The second scope-relative slot attempt was rolled back on a valid Var-ID
+permutation: a parent-first layout put 300 root Vars ahead of a hot child
+Var, moving it from 408(SP) to 2608(SP), past the 12-bit displacement on
+riscv64 and loong64 (+204 / +224 code bytes). Any fixed order (ID order,
+parent-first, child-first) has such a counterexample, because Var IDs and
+scope position say nothing about which Var is hot.
+
+Decision (user): in the optimized tier, place Vars in decreasing static
+hotness (uses weighted by loop depth, ties by Var ID) at the lowest offset
+not used by a conflicting Var (ancestor or descendant region); siblings
+still share. The baseline tier gets no hotness ordering, and its sibling
+sharing (stage 2) is deferred, to keep baseline compile cost flat.
+
+Rejected: a legacy-layout fallback chosen per program (extra compile work,
+still not monotone); keeping a strict per-program no-growth rule (no
+heuristic layout can satisfy it). Acceptance becomes: per-target totals do
+not grow, every growing program is listed and explained, listings are
+invariant under Var-ID permutation, and no new rejections through `Lower`
+or `nyanjit.Compile`. Handoff:
+`.agents-workspace/tmp/scope-slots-hot-20261108/handoff.md`.
+
+## 2026-11-08 — Hotness slot prototype stopped on Var-ID permutation
+
+- Implemented the third attempt only in the fresh snapshot's scratch copy,
+  `.agents-workspace/tmp/scope-slots-hot-20261108/prototype/`: optimized-tier
+  Get/Set hotness weighted by layout back-edge depth, decreasing score with
+  literal Var-ID ties, lowest nonconflicting contiguous words, sibling overlays.
+  Per-word AVL trees hold disjoint region intervals; overlap finds exactly
+  ancestor/equal/descendant conflicts. Existing homeBuffers scratch is reused;
+  the warm layout test measures zero allocations. With V Vars, W declared words,
+  P instructions, E control edges and L labels, worst-case work is
+  O(P+E+L+V log V+V*W log V), scratch O(P+L+V+W). No baseline layout change.
+- The early order-independence gate fails. A valid 32-root-Var loop with two
+  sibling child regions gives all root Vars equal score 50. Consistently swapping
+  Var descriptors and Get/Set IDs 30/31 changes listings and actual machine bytes
+  on all six targets under both stack practices. Both Vars are memory homed on
+  every target (Register=-1), so this counterexample needs no register-home
+  reassignment: the tie-break itself changes their offsets. ARM64 accesses swap
+  SP+256 and SP+264. This is an address-layout finding, not a wrong-result claim.
+- Literal Var-ID ordering is deterministic for one input; it does not preserve
+  semantic Vars' order under renaming. The private equal-use placement test and
+  compiler listing/byte permutation tests expose that distinction. Changing the
+  tie to declaration order or canonicalizing IDs would change the interpretation
+  of the handoff and needs a policy decision; it was not silently substituted.
+  Parent-first/ID-order layouts already failed the earlier hot-child resource
+  check; a legacy fallback was rejected in the user's hotness decision.
+- Also replayed the previous 300-root/two-24-child fixture and a hot-root mirror
+  with two 300-Var siblings. Each fails listing and byte invariance on all six
+  targets/both stacks. Across the three focused fixtures: 144 rows per side,
+  all 72 baseline records identical, all 72 optimized listings changed versus
+  before, and 36/36 optimized permutation comparisons fail. No Lower error or
+  resource growth occurs in this small sample. Hotness reduces RISC-V/LoongArch
+  code in the old counterexample and mirror, but that does not pass the separate
+  order rule. Full records, report-field classes and resource tables are kept in
+  the work dir; this is not a full-corpus totals result.
+- Honored the explicit stop rule. Main Go sources/tests were never edited and
+  remain byte-for-byte equal to before; the prototype/patch are preserved for
+  review. No sharing lands and baseline remains unchanged. The broad differential,
+  actual Compile acceptance, semantic/capacity/QEMU, poison/race/full native
+  gates and CPU-5 timings were not reached. Focused work used only CPU 9,
+  GOMAXPROCS=1 and timeout, avoiding the reviewer's CPU-5 benchmarks. No API,
+  index, commit or host configuration change. TODO tracks the tie-policy issue.
+
+## 2026-11-08 — Independent review of the follow-ups 3 round
+
+Three reviewers (differential, fixes/design, perf/QEMU) checked the round
+(opt docs caveats, arm64 ORR/EOR destination 31, ppc64 encoder map literal,
+SharedPredicates scratch reuse and edge-argument cloning, small items).
+Accepted; follow-ups in
+`.agents-workspace/tmp/review-fu3-20261108/handoff-followups4.md`.
+
+- **Output identity.** 10.89M compiler keys (10.90M with the pass applied
+  first) identical; pass output IR identical over about 2.95M decisions
+  (422,088 program variants x 7 StepsPerNode values) except the intended
+  removal of Args/OtherArgs sharing between decision steps (755,531 aliased
+  outputs before, 0 after). Concurrency with a shared pass value, poison
+  and -race clean. The item 2 prototype is not in the tree.
+- **arm64 register 31.** An independent sweep of 3.56M instruction forms,
+  decoded with objdump, finds no form that encodes 31 as SP in one
+  instruction and ZR in another; the only change is the 72 rejected OR/XOR
+  immediate forms. Byte, text and size queries agree on every 31 case. A
+  pre-existing size-query mismatch for misaligned arm64 branch targets
+  surfaced (size 4 where the assembler rejects).
+- **ppc64 encoder.** The map literal in `atomicReservationWord` was 57% of
+  ppc64le base/fp. Replaced by a switch (equal on all 256 opcodes) and the
+  baseline register parser (equal on 10.2M strings): ppc64le baseline
+  compile geomean 0.55x (base/calls 0.40x), optimized 0.88x, identical
+  output on POWER8/9/10. Next costs: a non-open-coded Record defer in
+  `ppc64.Encode` (4-5%), a likely store-forwarding stall in the baseline FP
+  emit path (11% of base/fp).
+- **Pass cost.** bdd120 gives up in 3.6 ms / 120 KB (was 9.5 ms / 21.5 MB),
+  diamond120 0.53x. Two regressions introduced by scratch reuse: cleared
+  maps keep the largest predicate's capacity (big-then-small adversarial
+  case +24%), and the no-op path is 4 ns plus 4.5% on loop workloads
+  slower; most of the no-op time is a by-value range over 224-byte control
+  steps. Lesson: a scratch-reuse change needs an adversarial
+  size-sequence benchmark and a no-op benchmark, not only the large probes.
+- **Pre-existing:** a typed nil `*SharedPredicates` in a Pipeline panics.
+- **Layout.** riscv64 base fp/calls/sha256-scalar +1.6-2.2% with no riscv64
+  code change and byte-identical hot functions: placement.
+- Gates pass on Go 1.26.9 and 1.27.2; QEMU 110/110 jobs pass apart from
+  the known 386 `qemu32,-sse3` fma failure.
+
+## 2026-11-08 — Follow-ups 4: predicate scratch, nil passes and POWER Record encoding
+
+- Applied the independent follow-ups 3 review's required fixes without an API
+  change. Oversized predicate-planner maps are replaced across large-to-small
+  trials (4x size threshold and 128-entry floor); the traversal map sheds its
+  capacity after the next input's actual size is known. Other trials reuse maps.
+  Cached root/child facts avoid repeated map lookups in ordinary planning. Always
+  clearing preserves the adversarial slowdown; always reallocating loses the
+  earlier allocation improvement. Output order still follows explicit traversal,
+  never map iteration. A reused-vs-fresh scratch test covers large/small sequences
+  at work factors 4 and 64, including budget exhaustion.
+- No-op control scans now borrow steps by pointer and enter a separate planner
+  only at the first compound branch candidate. Pipeline rejects typed nil pointers,
+  maps, slices, funcs and channels with the indexed nil-pass error. Built-in direct
+  dispatch keeps reflection off its common path. The first reflection-only
+  prototype slowed tiny no-op cases; the all-workload benchmark caught that and
+  prompted direct dispatch. The reviewer's typed-nil repro panics on before and
+  returns the expected error after; new tests also cover all nil kinds and non-nil
+  counterparts. Public comments and docs/opt.md describe the contract.
+- Final CPU-5 timings (Go 1.27.2, GOMAXPROCS=1, balanced/reversed orders): all
+  18 no-op workloads beat U0 (worst ratio 0.93464); loop cases are 3.9-7.3x faster
+  than this round's before. bdd1 69.12 -> 66.45 us, bdd120 3.616 -> 3.520 ms,
+  diamond120 1.822 -> 1.800 ms; B/op and alloc counts are unchanged (87/87/3183).
+  Big-then-1,000-small at default steps: before 16.146 -> 10.399 ms, below the
+  same-session U0 equivalent 10.928 ms. At 64 steps: 107.840 -> 91.852 ms,
+  below U0's 105.034 ms. The mixed case deliberately pays for new small maps;
+  ordinary BDD allocations remain unchanged. Quietness/CPU contention checks and
+  every sample, including earlier candidates, are retained in the work dir.
+- POWER Encode sets Rc in successful X/MD/rotate/shift word construction instead
+  of a conditional defer; Addic retains its primary-opcode handling. All 280,800
+  raw encoder forms (including Record errors) match before. PPC baseline compile
+  geomean is 0.91574x, optimized 0.97858x; baseline calls/fp ratios 0.88364/0.87823.
+  All 17 baseline rows improve; three optimized rows are slightly slower, maximum
+  +0.94%, with all samples reported. The defer runtime nodes disappear from the
+  profile top. New FP top: ppc64EncodeOp 17.23%, Encode 13.87%, ppcOut.emit 10.08%.
+  Calls top: baselineEngine.call 13.63%, Encode 13.21%, register 7.13%.
+- FP construction and parser cold-path candidates were measured separately and
+  removed: four balanced-pair ablations show ratios 0.99957 and 0.99792, within
+  the sample spread. The baseline PPC compiler source equals before exactly.
+  Kept those prototypes and recorded later numeric-call-register work in TODO.
+- Completed comment/wrapper, import, wrapping and allocation-limit wording fixes,
+  the missing TODO checkbox, and ARM overlaid-register constant uses. Recorded the
+  pre-existing BranchZero/BranchBit size/assembly alignment discrepancy in TODO.
+  An unconditional alignment check passed the direct target test but rejected
+  valid symbolic label IDs during early size queries: opt native execution tests
+  caught that cross-layer mistake. Reverted it entirely and kept the probe only
+  in the work dir; no size-query rejection change is retained.
+- Recorded the independent review's older riscv64 baseline fp/calls/sha256-scalar
+  +1.6-2.2% as placement, alongside the earlier layout cases: no riscv64 source
+  change, and the review found the top 30 hot functions byte-identical apart from
+  placement. This is review evidence, not a new timing claim from this round.
+- Final validation: 506,228 differential records are identical across before/after
+  (253,114 without the pass, 253,114 with it), including listings, bytes, full
+  reports and errors. Standalone pass checks match on 1,584 valid original/DAG
+  injection variants plus eight generation-error records. Default traces retain
+  full listings; pass traces use exact SHA-256 listing identities to reduce trace
+  cost. No report or encoded-byte value is normalized.
+- Go 1.26.9 and 1.27.2: all 18 native workspace/off/poison/race/vet/e2e commands
+  pass; 60 cross-builds and 108 QEMU package/compiler-shard runs pass (386, amd64,
+  riscv64 with GOMAXPROCS=1, loong64, POWER8/POWER10; includes opt/PPC encoder).
+  The selected source is frozen; main and differential copies match across 600
+  production Go files. API inventory, gofmt, diff checks and preservation audits
+  pass. No commit, staging, stash or host configuration change. Full tables,
+  commands, profiles, candidates and report are in
+  `.agents-workspace/tmp/review-fu3-20261108/followups4/report.txt`.
+
+## 2026-11-08 — Hotness slot retry with position ties stops on timing
+
+Retried the preserved optimized-tier sibling-Var layout after follow-ups 4, with
+user-approved position ties and the before-relative renaming rule. The private
+prototype orders by saturated static loop-weighted Get/Set hotness, first use
+(captures count Enter), second use and immutable source-value positions. Mutable
+initialization Sets and captures' first explicit Gets separate observable ties;
+identical unread captures remain interchangeable. ID-sorted Enter.Args is never
+a tie key. Placement uses bounded per-word AVL scope-interval occupancy, existing
+homeBuffers scratch and contiguous widths. The authorized no-sibling choice keeps
+all ancestor-chain layouts unchanged, including loops. Reordering those chains in
+the initial candidate had added address scratch clobbers in seven configurations;
+the no-sibling choice removes those additions. No ID-based fallback was added.
+
+The second candidate's complete resource comparison has 211,766 rows across nine
+generators/six targets/profile and stack variants, including 105,879 whole-record
+identical baseline rows. Of 80,073 common optimized successes, 21,861 listings
+change, all with sibling Vars; 972 have offsets-only changes. Changed report fields
+are StackBytes (14,673), WorkspaceBytes (6,208), CodeBytes (588), and 38 permitted
+LoongArch address-scratch clobber removals, with no additions or other field changes.
+Code/stack/workspace/spill-word totals do not grow on any target. Code deltas by
+amd64/arm64/386/riscv64/ppc64le/loong64 are -8,736/-1,312/-290/-97,488/0/-68,296 bytes.
+There are 171 per-configuration growth entries: 106 amd64 code, 51 stack and 14
+workspace. All 106 replayed code-growth listings retain mnemonic counts; byte
+growth is in SP memory encodings plus literal alignment. Frames/workspaces can
+grow when the highest referenced home moves upward despite fewer reserved words.
+There are no new Lower or host Compile rejections; 116 and 564 respectively become
+accepted. Still-rejected error changes are counted and classified in the report.
+
+The third candidate preserves candidate 2's layout but speeds the no-sibling
+check. Its focused renaming tests cover 216 optimized permutation pairs: before
+already differs on 214, prototype on 156, and zero pairs newly differ. Both the
+old resource-order program and hot-root mirror have no code growth. Pre-existing
+ID-ordered fixed slots, local register-home banks and capture initialization
+remain; semantic register-home reversals affect 58/94/88/84/92 homes on the five
+64-bit targets. These policies are recorded in TODO, without changing them here.
+Warm layout/capture tests allocate zero; native ARM64 mixed-type execution against
+irinterp, 4,100 sibling Vars (six-target Lower plus native execution), interval
+occupancy tests and ancestor spill-budget regressions pass. The full resource
+corpus belongs to candidate 2; candidate 3 has focused tests, not a repeated full
+corpus or full release-gate claim.
+
+CPU 5 quiet-core GOMAXPROCS=1 screening covered 210 compile rows. Longer balanced
+confirmation cleared several initial flags, then baseline 386 sha256-simd exceeded
+the per-row 1% gate: before 4,585,312.5 ns/op versus candidate 3 4,673,974.5 ns/op,
++1.9336%, four pairs alternating A/B and B/A. All samples have 837 allocs/op.
+Baseline source and generated corpus records are unchanged; possible linked-code
+placement or measurement effects are not established causes. The timing layer,
+not resource/semantic checks, catches this acceptance failure. The handoff says
+stop on any unmet rule, so no further implementation or full Go 1.26/1.27,
+workspace-off/poison/race/vet/e2e/QEMU gates were run. No padding, report weakening,
+legacy fallback or waived timing limit was introduced. Parent-first and ID-order
+schemes remain rejected as in the earlier trials.
+
+Main Go sources/tests were never changed and equal the fresh before snapshot;
+only TODO and this journal entry are retained. No API changes, commit, staging,
+stash or host configuration changes. The prototype, final patch, full growth CSV,
+resource/renaming/timing artifacts and commands are preserved under
+`.agents-workspace/tmp/scope-slots-hot2-20261108/`; see its `report.txt`.
+
+## 2026-11-08 — Independent review of the follow-ups 4 round
+
+Three reviewers checked the round (BDD scratch map reallocation, no-op pass
+path by pointer, typed-nil pass rejection, ppc64 `Encode` without the
+Record defer, small items). Accepted; one gap is in
+`.agents-workspace/tmp/review-fu4-20261108/handoff-followups5.md`.
+
+- **Output identity.** 12.03M compiler keys (12.08M with the pass first),
+  cross-target bytes (1.17M rows) and pass output IR (319,642 variants x 7
+  budgets, including a new adversarial size-sequence generator that reaches
+  both reallocation branches) identical. ppc64 `Encode` identical on 601.8M
+  raw forms (reviewer grid) and 14.9M (second reviewer); Record accepted on
+  exactly the 33 listed opcodes.
+- **Typed nil.** Every nil kind in a Pass interface now returns the indexed
+  nil-pass error; non-nil zero values are accepted; the built-in fast path
+  and the reflect check agree.
+- **Pass cost.** No-op path below the reference tree on every workload, loop
+  workloads 3.8-7.3x faster than the previous round; bdd/diamond unchanged.
+  Residual gap: `resetPredicateMap` sizes from the expanded node count and
+  the last map length, so a self-conjunction DAG (8,191 expanded nodes, one
+  memo entry) keeps large maps after a big BDD, 13-15% slower than before
+  scratch reuse on that sequence. Lesson: capacity heuristics need a
+  distinct-vs-expanded-size adversary, not only big/small sequences.
+- **ppc64le.** Removing the non-open-coded defer: baseline 0.92x, optimized
+  0.98x on POWER8 and POWER10, all 68 rows faster.
+- **Layout.** Only `ppc64.Encode` changed in the test binary (880 bytes
+  smaller), yet baseline scopes/outer-values on amd64, arm64 and riscv64
+  measured +1.1-1.3% with byte-identical hot functions: code placement
+  after the shrunk function. This is further evidence that single-row
+  compile-time gates of 1% are within this host's placement noise.
+- Gates pass on Go 1.26.9 and 1.27.2; QEMU 110/110 jobs pass apart from the
+  known 386 `qemu32,-sse3` fma failure.
+
+## 2026-11-08 — Hotness slot timing attribution and optimization stop
+
+Took a fresh 1,580-file/symlink before snapshot and retried the measured hot2
+prototype3 without changing the main Go tree. All 35 previously flagged rows got
+coverage, before/prototype CPU profiles, top-30 compiled-function comparisons and
+12 balanced CPU 5 pairs (500 ms/sample, GOMAXPROCS=1), with median and IQR. The
+normalizer preserves non-relocation instruction bits, constants, field offsets,
+function sizes and symbolic call destinations; it removes address relocation
+operands. Function addresses/mod64/mod4096 are recorded separately. All 14
+flagged baseline paths exclude the changed functions and have identical normalized
+hot functions. The old 386 baseline sha256-simd stop does not reproduce: ratio
+0.999432 in the first candidate and 1.001215 in the revised candidate. Baseline
+placement cases satisfy the user's explicit exception; no baseline gating fix
+was needed.
+
+The complete first confirmation pass has 32 timing passes, one placement pass
+(386 baseline vectors, +4.82%) and two optimized arm64 failures: loops +2.13%,
+many-vars +4.10%. Coverage distinguishes shared planner entry from actual slot
+logic: 21 optimized rows enter the modified planner, nine reach its post-guard
+body and only four run scoring/placement. All 21 were required to meet the timing
+limit rather than treating an early return from a changed function as absence.
+
+A private revised candidate makes four related optimizations: combine score and
+occurrence-position scans, visit control steps by pointer (avoiding 216-byte
+record copies), extract slot setup from the large register-home planner, and skip
+home planning when there are no Vars or stack areas. No placement rule or scratch
+field changes; no padding, file reordering, ID fallback, report weakening or new
+API. ARM64 disassembly shows score-helper stack storage 544 -> 160 bytes and the
+register-home planner 2,656 -> 2,624 bytes (before-layout planner: 2,640). Focused
+native correctness, 4,100-sibling capacity, ancestor limits and warm zero-allocation
+checks pass. Valid Builder programs benchmark the isolated slot stage with facts
+and storage preallocated: 4,100 siblings plus one root Var, 46,437 -> 505,484.5 ns;
+1,000 nested scopes plus one root Var, 10,012 -> 20,289.5 ns. Each has 12 balanced
+pairs and zero warm B/op/allocs/op. These are slot-stage costs, not complete Lower
+or whole home-planner costs.
+
+The revised candidate clears both original optimized failures in 12 pairs:
+arm64 loops ratio 1.0093496 and many-vars 0.9942914 (95 -> 94 allocs/op). It then
+stops at amd64 optimized deep-scopes, ratio 1.0122325: medians 3,452,039.5 ->
+3,494,266.5 ns/op; IQR 56,379.5 -> 26,997 ns. All 41 compared hot functions (the
+union of each profile's top 30) match after relocation normalization, and every
+sample saves one allocation (6,049 -> 6,048). The slot helpers do not execute,
+but the newly changed lowerUnitInputOnce caller guard does. Thus the placement
+exception's no-changed-code condition is not met. This is an observed gate
+failure on a changed path, not established evidence that the slot algorithm or
+guard itself causes the slowdown. Its remaining cause is unresolved; the limit
+was not waived. Revised confirmation stops after 15 rows: 13 timed passes, one
+placement pass and this failure; 20 are unremeasured after the required stop.
+
+Timing artifacts preserve 1,248 accepted invocations and 84 rejected only by the
+predeclared contention rule (external CPU/wall <0.5%, child CPU/wall >99%, quiet
+CPU 5 before each run); no sample is discarded for its result. All 35 original
+attributions and all 35 revised path/profile identities are preserved. The full
+landed-tree resource, growth, renaming, Go 1.26/1.27 native/off/poison/race/vet/e2e,
+QEMU and retained-memory gates were not entered, and earlier hot2 evidence is not
+borrowed as their validation. No optimized-tier sharing lands; baseline remains
+unchanged. Main Go sources/tests equal before, with unchanged HEAD/index and no
+API, commit, staging, stash or host configuration change. Only TODO and this
+append-only record are retained. Counterexamples, both private candidates, the
+optimized patch, all medians/IQRs, profiles, placement tables, commands and
+report are in `.agents-workspace/tmp/scope-slots-hot3-20261108/`. The prior
+parent-first, ID-order, ID tie-break and per-program fallback alternatives remain
+rejected; the compile-time stop is caught by repeated timing plus path coverage,
+not by the selected semantic tests. Open work remains in TODO.md.
+
+## 2026-11-08 — Review follow-ups 5: predicate map allocation peaks
+
+The optional shared-predicate planner now retains each scratch map's allocation
+high-water length across smaller trials and resets it when replacing the map.
+The next memo/unique need uses distinct nodes (`len(seen)`), while the expanded
+node count still bounds BDD work. A zero marker represents peaks within the
+existing 128-entry reuse floor; larger peaks are exact. A deterministic reference
+model verifies the same allocation decisions as exact peak tracking. This avoids
+small-map marker writes; the earlier exact-small-peak trial slowed the standalone
+DAG12 control about 1.2%. No public API or transformation semantics changed.
+
+The new large-BDD/self-conjunction and gradual-shrink tests fail before the fix:
+memo/unique retained large allocations for an 8,191-expanded/13-distinct-node DAG,
+and seen forgot its peak across 512 -> 128 -> 32 nodes. Existing semantic tests
+did not catch this retention/performance bug. Both Go versions pass native root/
+backend/workspace-off/poison, race and vet gates (18 commands), plus 12 opt QEMU
+runs across 386, amd64, riscv64, loong64 and POWER8/10. Pass serialization matches
+on 3,363 variants x seven budgets; 432 compiler spot records match (290 listings/
+reports, 142 rejections). API comparison is empty. Optional-pass prose is rewrapped.
+
+CPU5/GOMAXPROCS=1 balanced/reversed measurements make the two required large-BDD
+DAG cases 23.2%/25.3% faster than current and 2.1%/10.3% faster than U0 in the
+standard internal test harness. An external consumer harness, with identical
+fixtures and no linked opt internal tests, confirms U0 improvements of 7.0%/11.4%.
+Decay cases improve, with deliberate extra map allocations. Full strict timing
+acceptance is not claimed: diamond120 is +0.36% in 12 one-second pairs and +0.72%
+externally. Other small positives vary across protocols. Internal no-op pressure
+is +0.049 ns despite identical pass instruction words/addresses and becomes
+faster externally; that control does not establish a cause for all differences.
+The fix remains uncommitted for review; TODO tracks the unfulfilled timing gate.
+No padding, positive tolerance or layout exception is assumed. Raw results and
+commands: `.agents-workspace/tmp/review-fu4-20261108/followups5/report.txt`.
+
+Supplied follow-ups 4 review evidence (not a new measurement here): baseline
+scopes/outer-values on amd64, arm64 and riscv64 were 1.1-1.3% slower V0 -> V1
+when only `ppc64.Encode` shrank by 880 bytes. Later hot functions shifted while
+their code remained byte-identical apart from relocation, including targets that
+never execute the PPC encoder. This is a concrete binary-layout sensitivity case.
+The review's later PPC profile percentages are added to the existing TODO item
+for both-tier investigation. No commit, staging or host configuration changes.
+
+## 2026-11-09 — Independent review of follow-ups 5 and the stopped slot-layout round
+
+Three parallel reviewers (correctness for each round, one shared perf reviewer on
+CPU 5). Material: `.agents-workspace/tmp/review-fu5-20261108/` and
+`.agents-workspace/tmp/review-hot3-20261108/`.
+
+Follow-ups 5 (BDD scratch map high-water marks):
+- Pass output identical W0 vs W1 on 283,038 program variants (1.97M direct
+  trials, budgets 0, 1, 4, 64, -1, 1<<40, MaxInt) and 105,747 reuse-sequence
+  plan calls; no races in 16-worker shared-Pipeline runs; API unchanged; gates
+  and QEMU `opt` (386, riscv64, POWER8) pass.
+- Regression found: sizing the next memo/unique need from `len(seen)` (the
+  reviewer's own prescription in the handoff) makes every repeated
+  budget-exhausting predicate replace and regrow both maps, because memo use
+  scales with BDD work (up to steps x expanded nodes), not with distinct nodes.
+  W1/W0 1.38-1.86x and up to 10x allocations on CSE and self-conjoined shapes at
+  steps 4. Caught by a reviewer allocation probe; the implementer's benchmarks
+  kept memo under the 128-entry floor or did not repeat. Using the map's own
+  last length as the need (shed one call later) removes the churn, keeps both
+  DAG gains vs U0 and is 0.58-0.71x on steps-64 exhaustion cases.
+- Lesson: a sizing predictor for a reused map must be the quantity the map
+  actually holds, and acceptance needs a repeated steady-state case, not only
+  shrink transitions.
+- Test gap: deleting the seen map's mark resets survives `go test ./opt/`.
+- diamond120 +0.36% is not a code cost: quiet reruns 0.9991-1.0040 over 16-20
+  pairs, 32 of 34 hot functions identical at the same addresses, the mark code
+  bounded at about 0.05%. bdd1 shows a small real +0.94% (CI 1.006-1.014).
+
+Slot layout round 4 (stopped on amd64/opt/deep-scopes +1.22%):
+- The stop does not reproduce: P4/B 1.0005-1.0039 over 20-40 quiet pairs, the
+  empty-home guard alone 0.9965-1.0015, all 54 hot functions byte-identical
+  apart from placement (the guard's 16 bytes shift 16 hot functions' mod 64).
+  All 35 flagged rows clear; amd64/opt/loops carries a real +0.75% layout cost
+  (CI upper 1.2%). A single 12-pair run is not enough to stop on a 1% gate.
+- P4 equals P3 on 1.71M records; baseline identical; renaming adds no new
+  differences; about 70K irinterp executions match natively and under QEMU.
+- Defect 1, new rejections: 9 programs B lowers are rejected under a 128-byte
+  budget (one also by `nyanjit.Compile`); in the sib612 repro the callee-saved
+  area moves three words past the highest Var slot although ReservedSlots
+  falls. Caught by a new sibling-heavy generator; hot2's corpus missed it.
+- Defect 2, quadratic placement: the first-fit search advances one word per
+  conflict, about V^2/2 probes when many Vars conflict and any sibling pair
+  disables the chain fast path (rootwide 65,600 Vars: planner 23 ms -> 1.83 s,
+  Lower 0.14 s -> 1.95 s with promotion off). The implementer's isolated layout
+  benchmark covered only the benign sibling and chain shapes.
+- With default promotion the layout never runs on large programs; with Vars
+  kept in homes it costs about +3% on 4,000 siblings and accepts the
+  4,100-sibling program B rejects.
+
+Process: a correctness reviewer's job reached 107 GB RSS and pushed the host
+into swap for ten minutes; the perf reviewer discarded that window and added
+swap/PSI/neighbour gates. Bound reviewer job memory from now on.
+
+## 2026-11-09 — Review follow-ups 6: predicate scratch reuse and scanning
+
+The follow-ups 5 distinct-node predictor for memo/unique storage caused repeated
+budget-exhausting predicates to discard and regrow useful maps. Memo use follows
+BDD work (steps times expanded input), rather than distinct predicate nodes.
+The earlier handoff prescribed that predictor; this was not an implementation
+slip. A reviewer allocation probe caught the regression. Prior benchmarks kept
+maps under the 128-entry reuse floor or did not repeat the same hard predicate;
+semantic tests did not expose the allocation regression.
+
+Memo/unique now reuse their own last lengths, capped by proven next-trial work
+bounds (unique also includes initial leaves). Saturated budgets remain safe.
+Allocation peaks still survive smaller trials. Large storage is released by
+the second small BDD trial; same-predicate steady state preserves map identity.
+Plain last-use W2 was rejected after big500-small500 measured +1.904% versus W1
+in 20 quiet pairs (95% interval 1.01526-1.02716). The work cap avoids that first
+unnecessary clear. A regression distinguishes bounded transitions from plain W2.
+Another test fails W1's repeated exhaustion (44 allocations per trial) and passes
+with zero allocations after warm-up. Both seen-copy mark-reset mutants now fail;
+they had survived the previous opt suite. The reset helper and pipeline comments
+now explain their purpose without the orphan line.
+
+The capped byte-key candidate still cost +1.3508% on big-only/steps0 over 40
+pairs. A word-sized private memo tag removes key padding without enlarging the
+three-word key; Go replaces the generated two-call hasher with regular memory
+hashing. That candidate improved BDD work, but its unchanged loop scan measured
+1.94136x W1 in 20 pairs. Source/fixture identity ruled out workload changes; the
+physical cause was not established. Predicate-first candidate guards reduce
+ordinary-step scanning work. A private scan method keeps the no-control path
+small. Term-first, conditional-select and direct public-loop alternatives were
+rejected because nested scanning or tiny regressed. Transformation rules and
+exported API are unchanged. No padding or workload-specific exceptions were added.
+
+The supplied independent review settles diamond120 as placement/noise: W1/W0
+0.9991-1.0040 over 16-20 quiet pairs, code identity and a 0.05% changed-instruction
+bound. This is review evidence, not a new claimed measurement. Original reports
+and raw samples remain intact.
+
+Final-source gates pass on Go 1.26.9 and 1.27.2: 18 native root/backend,
+workspace-off, poison, race, vet and e2e jobs plus 12 QEMU opt runs (386, amd64,
+riscv64, loong64 and POWER8/10). The exported API is unchanged. Serialized pass
+records match on 4,642 variants and 30,448 direct trials; 500 reuse sequences
+match on 4,377 plan calls, with no fresh/reused mismatch. All 432 compiler spot
+records match (290 listings/reports and 142 rejections). The ownership/alias
+checks pass. The pre-existing dirty tree and index are preserved.
+
+Final timing uses CPU5/GOMAXPROCS=1, balanced alternating/reversed pairs, strict
+per-sample quiet/no-swap/low-pressure gates and CPU6-9 load records. Each of 58
+comparisons starts with eight 500ms pairs. Initial slowdowns above 0.5% receive
+20 new 1s pairs; uncertain strict limits receive one additional 20-pair block,
+pooled with all previous confirmation samples. All raw attempts remain available.
+Heavy jobs have wall-time, GOMEMLIMIT=2GiB and 8GiB process-group RSS bounds;
+all builds and gates finish before timing starts.
+
+Large DAG versus U0: BenchmarkZZAdv2/big500-dag11-small700: 0.835496x (8 pairs).
+Large DAG versus U0: BenchmarkZZAdv2/big500-dag12-small500: 0.877407x (8 pairs).
+
+Default CSE ratios versus W0: k16 0.781316x (8 pairs), k40 0.779484x (8 pairs), k100 0.837523x (8 pairs).
+Default CSE allocations are restored to W0 (77/89/103); high-budget
+reductions are detailed in the report. No churn allocation count increases.
+bdd1/W0 is 0.893852x (8 pairs); the earlier measured +0.94% does not remain in this candidate.
+The strict timing gate is not fully met; remaining rows are recorded in TODO
+and the report, without silently granting a layout exception:
+
+- BenchmarkZZOptPass/wl-sha256-scalar: 1.010531x W1 in 40 pairs (95% interval
+  1.009144-1.011509).
+
+No permitted bigself/bigdag timing residue remains.
+
+The implementation is uncommitted. Full commands, intervals, intermediate
+alternatives, source snapshots and review artifacts:
+`.agents-workspace/tmp/review-fu5-20261108/followups6/report.txt`.
+
+## 2026-11-09 — Hotness slot layout round 5 stops on compile-time and scaling gates
+
+The implementer session ran out of usage after the v6 compile-time confirmations;
+the reviewing session closed the round out (end-to-end rerun, report, docs).
+Report: `.agents-workspace/tmp/scope-slots-hot4-20261109/report.txt`; selected
+private source `candidate-v6/`. Main Go sources are unchanged.
+
+Both reviewed defects are fixed in v6:
+- Frame growth: P4 gave the lowest offsets to the hottest Vars even when their
+  homes stay in registers (disabling IR Var promotion does not disable register
+  homes), so unused register-home words sat below Vars that really spill, and
+  the callee-save area follows the highest referenced spill word. v6 places
+  memory-backed homes before register-only homes, keeping hotness/position ties
+  within each class. The first full audit then exposed six managed-context
+  frame growths: C calls in a managed context go through a Go ABI bridge with
+  broader clobbers, so v4+ classifies backing homes with the bridge's effects.
+- Quadratic search: replaced by merged occupied ranges over descendant-leaf
+  intervals of Var-owning scope groups, with prefix counters when hot order
+  already places ancestors first (same lowest-free result; not a parent-first
+  fallback). wide 1024 -> 16384 Vars: 18x time for 16x Vars (P4 about 245x).
+- Private audit: 1,119,532 records, no new rejection, no StackBytes growth, no
+  baseline change, clobbers only lose LoongArch R19/R20; renaming adds no new
+  difference (216 pairs); API unchanged.
+
+Gates that fail:
+- Compile time, 40 pairs in two independent blocks: loop rows that execute the
+  layout stay above 1% (amd64 opt loops 1.0098, arm64 1.0211, loong64 1.0128,
+  riscv64 1.0103, amd64 opt nested-loops 1.0111, loong64 opt calls 1.0107, 386
+  opt outer-values-threaded 1.0144). v5 was worse (arm64 loops 1.025). The home
+  planner rises from 7.2-7.5% to about 9.1% of samples; slot finishing is about
+  1.3% and placement 0.6%, so it is executed cost, not placement.
+- Scaling, promotion off: siblings4000 Lower +5.3% (arm64) and +10.4%
+  (riscv64) in 12 pairs; end-to-end rerun (20 pairs) Lower +4.8% (amd64) and
+  +4.9% (arm64), above P4's +1.1-2.7%. Several promotion-on scaling rows over
+  +5% come from 4-pair screens at about 1 ms where the layout does not run and
+  look like noise; they were not re-gated.
+- The prepared end-to-end harness's native arm64 `nyanjit.Compile` case fails
+  on both sides ("outbound calls require an external execution boundary").
+
+Process: the implementer asked the user mid-round and recorded the answer that
+the +5% scaling gate applies to matching acceptance outcomes only, with newly
+accepted programs reported separately.
+
+Rejected alternatives remain as before (parent-first fixed layout, ID-order
+layout, ID tie-break, per-program legacy fallback). Which layer caught each
+earlier stop: the reviewer's `sib` generator caught frame growth, the reviewer's
+scaling shapes caught the quadratic search, the private full audit caught the
+managed-call growths, and 40-pair confirmations caught the executed loop cost.
+
+## 2026-11-09 — Independent review of follow-ups 6 and a cheaper slot-layout scheme
+
+Follow-ups 6 (predicate scratch reuse and scanning) reviewed with fresh seeds.
+Correctness: pass output byte-identical pre vs post over 282,961 variants and
+1,964,735 direct trials (11 generators, budgets 0, 1, 4, 64, -1, 1<<40,
+MaxInt), 12,000 reuse sequences with no reused-vs-fresh mismatch, and 8,599
+calls under qemu-i386. The cap never falls below what the next trial inserts
+(20,973 trials checked, 3,881 reaching the bound exactly). The kind-as-int
+memo key is lossless (`ir.PredicateKind` is uint8); the padded-key hasher is
+gone from the binary. The scan reordering is equivalent on validated IR.
+Same-predicate mixes are at 0 allocations and 0 map replacements after
+warm-up; alternating big/small mixes still replace maps (equal to or better
+than pre), recorded in TODO.md. All native, poison, race, vet and QEMU gates
+pass; exported API unchanged. Eight mutants each fail an opt test; the unique
+cap's `len(leaves)` term is untested.
+
+Timing (CPU 5, ABBA, gated): bdd1 0.882, bdd120 0.776, diamond120 0.884,
+wl-loops 0.900, big-then-small steps64 0.846; churn cases 0.41-0.82 against
+both FU5-before and FU6-before, allocations as the implementer reported.
+wl-sha256-scalar is 1.0079 over 60 pairs, not 1.053 over 40. The executed
+path is the same 19 instructions on both sides; `SharedPredicates.Run` moved
+16 bytes and the benchmark closure 144 bytes. Padding either back gives
+0.9997 and 1.0003 (40 pairs each); both entries at the old addresses give
+1.0032, so the effect is whole-layout aliasing rather than one alignment
+rule. Other nil-control rows move 0.06-0.14%. Production compile does not
+import `opt`.
+
+Slot layout (round 5 candidate v6) feasibility, measurement only. On the
+64-bit `loops` rows the layout runs on 802 register-only Vars and changes
+neither frame nor code; on siblings4000 with promotion off it changes no
+frame either, and half its 4.8% is the rewrite of every scope's override
+map. nested-loops pays about 0.4% from planner bookkeeping that runs
+without siblings; loong64 calls never runs the new code; 386
+outer-values-threaded is under 0.01%. A skip precheck (memory-backed Vars in
+siblings, a gap in the old layout, or over the spill limit) keeps skipped
+output identical but is lossy, because lowering ReservedSlots shrinks frames
+through entry and allocator spill slots even with no memory-backed Var: it
+loses 22% of the shrinking functions in the non-sib corpora and 120 of 718
+new Plat128 acceptances. A two-class ancestor-first layout (memory-backed
+first, each scope after its ancestor chain, O(V+S), no scoring) keeps 99.3%
+of v6's frame reduction over 298,758 rows, identical total code bytes (so
+hotness ordering buys nothing in aggregate), no frame growth vs before, the
+same acceptances, and 27,392 native arm64 runs matching irinterp. Evidence:
+`.agents-workspace/tmp/review-fu6-20261109/` and
+`.agents-workspace/tmp/scope-slots-hot4-20261109/feasibility/`.
+
+## 2026-11-09 — wl-sha256-scalar accepted as placement; slot-layout round 6 started
+
+The user accepted the follow-ups 6 wl-sha256-scalar row (1.0079x) as code
+placement on the review's padding evidence, closing that gate. The user
+approved one slot-layout round on the two-class ancestor-first scheme, run by
+a Claude subagent while Codex is unavailable. `machine.HomePlan.Lookup`
+behaviour stays unchanged (no approval was given to change it), so the
+override-map rewrite stays, optimized only privately.
+
+## 2026-11-09 — Function groups design note
+
+wao (a Wasm AOT compiler on nyanjit) asked for direct calls between generated
+functions. Discussion with the user widened this to a generic interface: a
+compiler-owned group whose members refer to each other through `OpConst Symbol`,
+with bodies placed by their dependencies (tail calls, direct calls and
+address-taken functions). Design, API proposal and open questions:
+`.agents/docs/function-groups-design.md`. Nothing is implemented, and the API is
+not approved.
+
+Rejected: a direct-call opcode or `Symbol` on `OpCallC` (calls only); rewriting
+`OpCallC` on a constant symbol under `ContextExternal` (changes existing output);
+`Func.NearSymbols` (solves reach but leaves calls on the C ABI and placement with
+the consumer, which still pushes front ends to large function bodies); conventions
+defined by consumers (register assignment becomes API); a whole-program allocator
+(compilation stays online). A constant-truth predicate node was considered and is
+unnecessary: `TermJump` already expresses an unconditional branch at no budget
+cost.
+
+Also decided: cross-architecture emission for external units goes ahead after the
+slot-layout round, and the predicate budget stays as it is for now.
+
+## 2026-11-09 — Function groups: scope confirmed
+
+The user confirmed a compiler-owned group, `ContextExternal` first, tail-call
+adjacency and reach before clustering, and amd64 and arm64 first, and put the
+baseline tier in step 1. The exported API in
+`.agents/docs/function-groups-design.md` is still unapproved. Writing this up
+exposed a limit on tail-call fallthrough: the final jump can be dropped only when
+it ends the member, with no literal pool after it.
+
+## 2026-11-09 — Function groups: wao's requirements
+
+wao's measurements (ffmpeg-core: 22,209 functions, 32 MB of Wasm) changed the
+pipeline in `.agents/docs/function-groups-design.md`: members are now lowered and
+encoded concurrently, recorded as relocations, then placed and patched. The
+rejected alternative was lazy encoding after placement, which would retain every
+member's physical program. Added a proposed `GroupError` and raised arm64 veneers
+as an open question, because a late `LimitBranchRange` costs a full re-lowering.
+
+## 2026-11-09 — Apartments: name and veneers
+
+The user named the proposed function-group interface `Apartment`, rejecting
+`Group` as too generic (`Image` and `Module` were the other candidates), and put
+arm64 veneers in step 2. The design note moved from
+`.agents/docs/function-groups-design.md` to `.agents/docs/apartments-design.md`;
+earlier entries still use the old path and name.
+
+## 2026-11-09 — Apartments: API approved
+
+The user approved the API in section 3 of `.agents/docs/apartments-design.md`:
+`compile.LowerApartment`, `ApartmentFunction`, `Apartment` with `Template`,
+`Offset`, `Report` and `Listing`, `ApartmentError`, and the listed `machine` and
+assembler additions. Names outside that list, or changes to it, need approval
+again. Nothing is implemented yet.
+
+## 2026-11-09 — OnesCount approved
+
+The user approved `OpOnesCount` and `Builder.OnesCount` for wao's Wasm `popcnt`
+(signatures in TODO.md). `OnesCount` was chosen over `PopCount` to match
+`LeadingZeros` and `TrailingZeros`, which follow Go's `math/bits`. Not implemented
+yet.
+
+## 2026-11-09 — Compare-fused select with FP operands fails after Lower
+
+wao found a valid program that `Lower` accepts in the optimized tier and `Listing`
+and `Template` then reject with `machine: invalid instruction operand`. Six IR
+instructions reproduce it: `Select(Compare(p0, p1), FAdd(p0, p1), FMul(p0, p1))`.
+`compile/select.go` fuses a select on a single-use compare into `SelectedSelect`
+with `Args` holding its inputs, and `assignFloatResidency` rewrites only `A`, `B`
+and `C` for `mSelect`, so the select keeps FP-class IDs. arm64, amd64, ppc64le and
+386 (32-bit selects) fail; riscv64 and loong64 do not fuse; baseline is unaffected.
+Latent since fusion was added (HEAD and every snapshot with fusion fail).
+
+No test layer caught it because no fused select reached that rewrite: irconform's
+fusion cases have integer arms, varfuzz has no compare-as-value expression, the
+differential generator builds `Select` from `And`, and `select_compare_test.go` is
+integer only. Real Wasm libm code caught it.
+
+## 2026-11-10 — Two-class ancestor-first Var slot layout lands, optimized tier
+
+Round 6 replaced the hotness-ordered first fit with the ancestor-first layout
+the feasibility study proposed and landed it uncommitted. Report:
+`.agents-workspace/tmp/scope-slots-anc-20261109/report.txt`.
+
+Decisions:
+- Two classes per scope (memory-backed, register-only), each scope after its
+  ancestor chain, O(V + S), allocation-free when warm. Chain-only programs
+  keep the ID-order layout and identical output.
+- Within one scope and class the order is first Get or Set. The prototype used
+  Var IDs; earlier rounds rejected ID-order layouts because renumbering pushed
+  a hot child Var past the 12-bit displacements. The renaming corpus has no
+  new difference.
+- The sibling check runs once before the scope walk and gates the backing
+  bookkeeping; overrides are rewritten only for Vars whose slot moved, through
+  the per-scope sorted ID lists rather than map iteration.
+
+Rejected: hotness-ordered first fit (no aggregate code-size gain at about
+twice the planner cost); a skip precheck (lossy, because lowering
+ReservedSlots shrinks frames through entry and allocator spill slots even with
+no memory-backed Var); changing `HomePlan.Lookup` to drop the override rewrite
+(not approved).
+
+Results against `before/` and v6 over 1,119,532 audit rows: no new rejection
+through `Lower` or `nyanjit.Compile`, no StackBytes growth, baseline rows
+identical, 718 new `Lower` and 8,198 new `Compile` acceptances. Frames
+592,879,476 -> 173,098,356 bytes (v6 170,166,612: 99.31% of its reduction);
+code 8,899,784,113 -> 8,483,237,487 (v6 8,483,266,323). 56,040 rows have a
+larger frame than v6, at most 208 bytes, because ancestor-first reserves more
+words than first fit; 871 `Compile` acceptances of v6 are lost (before also
+rejects them). One row grows code against before (+8 bytes, equal to v6).
+Short-form limits crossed relative to v6 are spill-area-relative estimates: 12-bit
+on 30 rows of one pscope program, where code shrinks; disp8 on 131,149 amd64 and
+386 rows, of which 554 amd64 rows grow code (+19,888 bytes, amd64 total still
+below v6). A fixture outside the audit corpus (300 memory-backed roots, hot
+children) grows RISC-V by 660 and LoongArch by 496 bytes against before; TODO
+tracks whether that needs a mitigation.
+
+Timing, 40 pairs on CPU 5: no row running the new code exceeds 1%; the v6
+failures are gone (amd64 opt loops 0.9986). 386 base vectors 1.0143 and POWER
+base tiny 1.0113 exceed it, but run none of the new code, have byte-identical
+hot functions and fall to 0.9997 and 1.0022 when `before/` is padded to the
+candidate's addresses. siblings4000 with promotion off costs 1.0142 (arm64
+Lower), 1.0253 (amd64 Lower), 1.0188 (arm64 Compile); round 5 was about 1.05.
+
+Scaling needed a better measurement: the reused harness takes the best of three
+cold single shots and is bimodal, flagging 16 rows over +5%, chain shapes that
+do not run the layout among them. Warm 500 ms loops over two 20-pair blocks put
+all 16 at or below 1.0285. Slot-stage doubling exceeds the 2.3x target on 19 of
+80 pairs (maximum 2.67), all at V >= 8,200, where the plain linear loop in
+`before/` reaches 2.77; this was judged near-linear.
+
+Test-layer findings:
+- `TestZZRVExec`, the reviewer harness used for execution against irinterp,
+  never compared anything: builder programs have no ParameterTypes, so it
+  passed no arguments and irinterp rejected every input. The feasibility
+  study's "27,392 native arm64 runs matching irinterp" were all such
+  rejections. Counting `interr` lines exposed it. With parameters derived from
+  the IR the landed tree has 52,874 compiled configurations and 317,244 runs on
+  all targets, including POWER8 and POWER10, with no mismatch.
+- A mutant that skips moving the entry slots survived until
+  `TestVariableSlotsPlannedHomes` asserted that they stay inside the reserved
+  words.
+- The renaming analyzer flags 30 pairs of two sib seeds because `before/`
+  rejects them at the 8,192-byte budget. With a 1 MiB budget all 72 pairs of
+  those seeds already differ on `before/`, so none is new.
+
+## 2026-11-10 — Compare-fused FP select fixed
+
+Applied the fix for the failure recorded on 2026-11-09: `mSelect` now shares
+`mVector`'s rewrite in `assignFloatResidency`, including `Args`. Added
+`TestFPResidencySelectOnCompare` and irconform `float/select-compare-arms-*` and
+`-operands-*` cases at 32 and 64 bits, which fail with the original error when the
+fix is removed through an overlay. Root and backend tests, the scratch-poison build,
+race on `./compile` and irconform, and vet pass on arm64. QEMU execution was not run
+for this change.
+
+## 2026-11-10 — Independent review of slot-layout round 6
+
+Reviewed the landed two-class ancestor-first layout against `before/`. Correctness:
+no defect. 356,286 inputs compared with `instrument/irinterp` (arm64 native, amd64,
+riscv64 and 386 under QEMU), 0 mismatches, on programs with 660,445 sibling pairs;
+dropping the ancestor constraint gives 1,602 mismatches, so the check can fail.
+450,340 fresh rows: no new rejections, no frame growth, baseline and chain-only
+output identical; 31,176 renaming pairs with no new differences. Outbound calls were
+checked at the plan level only, and loong64 and ppc64le were not executed.
+
+Timing (CPU 5, ABBA, two 20-pair blocks): all 23 confirmed `BenchmarkZZX` rows are
+within 1% on the pooled median, including every round-5 failure; nine have a CI upper
+bound above 1.01. siblings4000 with promotion off is +1.0 to +1.1%, below the
+implementer's +1.4 to +2.5%. Scaling stays under +5% (worst +3.82%, chainsib:1000).
+Slot-stage doubling exceeds 2.3x on 21 of 80 size pairs, but statement counts double
+exactly (1.9996x to 2.0000x), so it is linear work with memory-hierarchy growth.
+
+One defect the implementer's shapes could not catch, because none has calls:
+`variableSlotMemory` allocates per call op. Caught by a reviewer shape with one C call
+per scope. The earlier "27,392 native runs" in the 2026-11-09 feasibility entry were
+vacuous: that harness passed no arguments, so nothing was compared.
+
+## 2026-11-10 — Per-call allocation in the slot layout, and a test for its sort
+
+Round 6's review found `variableSlotMemory` allocating a 128-byte buffer per call op. The buffer escapes through `abi.CallSpec`, so a local array does not help. The fix is a fixed `callWords [16]int` field in `homeBuffers`. A tracked slice was rejected: the words live for one loop iteration, and a fixed array needs no history, decay or retention accounting. Calls with more than 16 arguments still allocate through `append`, as before. Neither `cachedCallEffect` nor `stack386Arguments` keeps the slice, so reuse between calls is safe.
+
+Results against the code before round 6, two blocks of 20 ABBA pairs on CPU 5:
+
+| Shape, promotion off | Before the fix | After the fix |
+|---|---|---|
+| 1000 calls, arm64 | 1.0345, 1.0339 | 1.0217, 1.0216 |
+| 200 calls, riscv64 | 1.0290, 1.0274 | 1.0238, 1.0239 |
+| 50 calls, arm64 | 1.0300, 1.0290 | 1.0277, 1.0276 |
+
+With promotion on, 1000 calls on arm64 measures 0.9991 and 1.0020 (1.0022 and 1.0030 before the fix). Allocations drop from 9051 to 8051, equal to the code before round 6. The allocation explains only part of the cost. In a 4.8 s profile of the 1000-call row, `variableSlotMemory` is 1.25% and `planVariableSlots` 0.63%, which is about the remaining +2.2%, and `layoutVariableSlots` draws no samples. That profile has only 9 samples in those two functions, so the split is coarse. The remainder is the classification work: one call-effect lookup per call, and a `Lookup` per register Var in the call's scope.
+
+Output is unchanged: 756 call programs per promotion mode (six targets, 2 to 40 scopes, 0 to 20 arguments) have identical listings hashes and identical rejections against the pre-fix code; 312 of the 756 are accepted. The first run of that comparison was vacuous, because `go test` without `-v` hides stdout on a pass and the empty outputs compared equal. It was caught from the line counts and rerun.
+
+`TestVariableSlotsSortScaling` first failed its own vacuity guard: a builder's `Var` sets its initial value at the declaration, so builder programs always have first uses in ID order and never reach the sort. The test renumbers Var IDs directly, as `TestVariableSlotsRenaming` does, and fails if the Vars are already in first-use order. A mutant without the sort fails it. 16x the Vars takes 27.8x (2 wide scopes) and 20.5x (many 8-Var scopes). The new allocation test failed before the fix with 64 allocations for 64 calls.
+
+Native gates pass (root, compile, varfuzz, irconform, poison, race on compile, vet including GOARCH=386, retained at GOMAXPROCS 1 and 6). Not run: Go 1.26 and QEMU execution. The change is target-independent.
+
+## 2026-11-10 — Slot layout round 6 accepted and committed
+
+The user accepted three remaining costs of round 6: `Lower` at +2.2 to +2.8% on sibling programs with one C call per scope and promotion off; the slot stage exceeding 2.3x per doubling on 21 of 80 pairs (statement counts double exactly, so the work is linear); and the code growth on the 300-root reversed-ID fixture (+660 bytes riscv64, +496 loong64).
+
+Committed as two commits on top of `Initial`: 414772b (round 6 with the allocation fix) and 5613279 (FP select fix). Only those code and test files went in. `compile/unit.go` carries only round 6's hunk, because the file's other changes belong to earlier uncommitted rounds. Each commit was built and tested as its own tree (root, `compile`, `varfuzz`, `irconform`; `backend/machine` for the first). About 290 files of earlier work stay uncommitted, as do the docs recording these rounds, which are mixed with them. A host reboot at 09:04 on 2026-11-10 lost nothing.
+
+## 2026-11-10 — Baseline commit of the remaining work
+
+On the user's request, everything left uncommitted after 5613279 went into one baseline commit: the earlier rounds since `Initial` (the `opt` package, register views and flag masks on every target, the baseline-tier and allocator work, and the rest) and all docs, including the JOURNAL, LTM, TODO.md and the Apartments design note. Before committing, the files were scanned for binaries, large files, secrets and absolute home paths, and none were found. The working tree had passed the root, `compile`, `varfuzz` and `irconform` tests after the 09:04 reboot, with only doc edits since.

@@ -326,6 +326,9 @@ type compileOptions struct {
 	// lowering whose preserved-register saves outgrow a small frame budget
 	// retries with it.
 	withholdPreserved bool
+	// cpuBound keeps the target's validated CPU contract after lowering
+	// detaches its feature list and stores the report's CPU copy.
+	cpuBound bool
 	// target is the Target these options came from, when there is one. Its
 	// resolved CPU profile and scratch pool are shared by every lowering.
 	target *resolvedTarget

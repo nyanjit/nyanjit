@@ -13,7 +13,7 @@ func TestARM64LiteralBranchJointFixedPoint(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			options := mustTarget(t, TargetSpec{Architecture: "arm64"}).options(Func{})
 			target, emitter := newMachineTarget(options), newMachineEmitter(options)
-			s := machine.NewStream(machine.StreamOptions{Size: emitter.instructionSize, FlagEffect: func(machine.Instruction) bool { return false }})
+			s := machine.NewStream(machine.StreamOptions{Size: emitter.instructionSize, ModifiedFlags: func(machine.Instruction) machine.FlagMask { return 0 }})
 			load := machine.Instruction{Op: machine.OpLiteralLoad, A: backend.VectorRegister(3), Bits: 64, Data: make([]byte, 8)}
 			branch := machine.Instruction{Op: machine.OpBranchBit, A: 0, Bits: 64, Imm: 1}
 			// Initial pool base is 16 bytes below the literal's 1 MB boundary.
@@ -103,7 +103,7 @@ func TestARM64LiteralBranchJointFixedPoint(t *testing.T) {
 func TestARM64StraightLineLiteralLayoutIsFinal(t *testing.T) {
 	options := mustTarget(t, TargetSpec{Architecture: "arm64"}).options(Func{})
 	e := newMachineEmitter(options)
-	s := machine.NewStream(machine.StreamOptions{Size: e.instructionSize, FlagEffect: func(machine.Instruction) bool { return false }})
+	s := machine.NewStream(machine.StreamOptions{Size: e.instructionSize, ModifiedFlags: func(machine.Instruction) machine.FlagMask { return 0 }})
 	s.Append(machine.Instruction{Op: machine.OpLiteralLoad, A: backend.VectorRegister(3), Bits: 64, Data: make([]byte, 8)})
 	s.Append(machine.Instruction{Op: machine.OpLiteralData, Data: make([]byte, (1<<20)-12)})
 	s.Append(machine.Instruction{Op: machine.OpReturn})

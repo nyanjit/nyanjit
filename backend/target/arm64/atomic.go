@@ -14,7 +14,7 @@ import (
 // last with the old value. No memory access sits between the exclusive pair,
 // and the loop branches only to its own start.
 //
-// With FEAT_LSE (the unexported lse switch), read-modify-writes are single
+// With FEAT_LSE selected by WithCPU, read-modify-writes are single
 // LDADDAL, LDCLRAL, LDSETAL, LDEORAL and SWPAL instructions, and
 // compare-and-swap is MOV A, C; CASAL A, D, [B]. The byte and halfword forms
 // zero-extend the old value, as LDAXRB and LDAXRH do.
@@ -36,7 +36,7 @@ func validAtomic(ins *machine.Instruction) bool {
 		ins.Arithmetic < op.OpAtomicLoad || ins.Arithmetic > op.OpAtomicCompareSwap || ins.ByteOrder != op.ByteOrderNative {
 		return false
 	}
-	usable := func(r backend.Register) bool { return r < 31 && r != 16 && r != 17 }
+	usable := func(r backend.Register) bool { return validRegister(xn, uint32(r)) && r != 16 && r != 17 }
 	o := ins.Arithmetic
 	if !usable(ins.B) || atomicReadsC(o) && !usable(ins.C) || atomicReadsD(o) && !usable(ins.D) {
 		return false
@@ -73,13 +73,13 @@ func atomicPlan(ins machine.Instruction, lse, text bool) concretePlan {
 	case op.OpAtomicLoad:
 		emit(sz | 0x08DFFC00 | b<<5 | a)
 		if text {
-			listing("ldar%s %s%d, [X%d]", suffix, r, a, b)
+			listing("ldar%s %s, [%s]", suffix, registerNameFor(r, uint32(a)), registerName(xnOrZR, uint32(b), 64))
 		}
 		return out
 	case op.OpAtomicStore:
 		emit(sz | 0x089FFC00 | b<<5 | c)
 		if text {
-			listing("stlr%s %s%d, [X%d]", suffix, r, c, b)
+			listing("stlr%s %s, [%s]", suffix, registerNameFor(r, uint32(c)), registerName(xnOrZR, uint32(b), 64))
 		}
 		return out
 	}
@@ -92,7 +92,7 @@ func atomicPlan(ins machine.Instruction, lse, text bool) concretePlan {
 			// LDCLR clears the bits set in Rs: and with C is a clear of ~C.
 			emit(sf | 0x2A2003E0 | c<<16 | 16)
 			if text {
-				listing("mvn %s16, %s%d", r, r, c)
+				listing("mvn %s, %s", registerNameFor(r, 16), registerNameFor(r, uint32(c)))
 			}
 			mnemonic, opc, rs = "ldclral", 0x1000, 16
 		case op.OpAtomicOr:
@@ -104,24 +104,24 @@ func atomicPlan(ins machine.Instruction, lse, text bool) concretePlan {
 		case op.OpAtomicCompareSwap:
 			emit(0xAA0003E0 | c<<16 | a)
 			if text {
-				listing("mov X%d, X%d", a, c)
+				listing("mov %s, %s", registerName(xnOrZR, uint32(a), 64), registerName(xnOrZR, uint32(c), 64))
 			}
 			emit(sz | 0x08E0FC00 | a<<16 | b<<5 | d)
 			if text {
-				listing("casal%s %s%d, %s%d, [X%d]", suffix, r, a, r, d, b)
+				listing("casal%s %s, %s, [%s]", suffix, registerNameFor(r, uint32(a)), registerNameFor(r, uint32(d)), registerName(xnOrZR, uint32(b), 64))
 			}
 			return out
 		}
 		emit(sz | 0x38E00000 | opc | rs<<16 | b<<5 | a)
 		if text {
-			listing("%s%s %s%d, %s%d, [X%d]", mnemonic, suffix, r, rs, r, a, b)
+			listing("%s%s %s, %s, [%s]", mnemonic, suffix, registerNameFor(r, uint32(rs)), registerNameFor(r, uint32(a)), registerName(xnOrZR, uint32(b), 64))
 		}
 		return out
 	}
 	// L: LDAXR R16, [B]
 	emit(sz | 0x085FFC00 | b<<5 | 16)
 	if text {
-		listing("ldaxr%s %s16, [X%d]", suffix, r, b)
+		listing("ldaxr%s %s, [%s]", suffix, registerNameFor(r, 16), registerName(xnOrZR, uint32(b), 64))
 	}
 	value := c
 	switch o {
@@ -137,7 +137,7 @@ func atomicPlan(ins machine.Instruction, lse, text bool) concretePlan {
 		}
 		emit(sf | word | c<<16 | 16<<5 | 17)
 		if text {
-			listing("%s %s17, %s16, %s%d", mnemonic, r, r, r, c)
+			listing("%s %s, %s, %s", mnemonic, registerNameFor(r, 17), registerNameFor(r, 16), registerNameFor(r, uint32(c)))
 		}
 		value = 17
 	case op.OpAtomicCompareSwap:
@@ -147,7 +147,7 @@ func atomicPlan(ins machine.Instruction, lse, text bool) concretePlan {
 		}
 		emit(cmp | c<<16 | 16<<5)
 		if text {
-			listing("cmp %s16, %s%d", r, r, c)
+			listing("cmp %s, %s", registerNameFor(r, 16), registerNameFor(r, uint32(c)))
 		}
 		// B.NE to the final MOV, three words ahead.
 		emit(0x54000000 | 3<<5 | 1)
@@ -158,17 +158,17 @@ func atomicPlan(ins machine.Instruction, lse, text bool) concretePlan {
 	}
 	emit(sz | 0x0800FC00 | a<<16 | b<<5 | value)
 	if text {
-		listing("stlxr%s W%d, %s%d, [X%d]", suffix, a, r, value, b)
+		listing("stlxr%s %s, %s, [%s]", suffix, registerName(xnOrZR, uint32(a), 32), registerNameFor(r, uint32(value)), registerName(xnOrZR, uint32(b), 64))
 	}
 	// CBNZ WA back to the LDAXR.
 	back := uint32(out.n) & 0x7ffff
 	emit(0x35000000 | (-back&0x7ffff)<<5 | a)
 	if text {
-		listing("cbnz W%d, .-%d", a, 4*back)
+		listing("cbnz %s, .-%d", registerName(xnOrZR, uint32(a), 32), 4*back)
 	}
 	emit(0xAA0003E0 | 16<<16 | a)
 	if text {
-		listing("mov X%d, X16", a)
+		listing("mov %s, X16", registerName(xnOrZR, uint32(a), 64))
 	}
 	return out
 }
@@ -184,6 +184,9 @@ func atomicSize(ins machine.Instruction, lse bool) int { return 4 * atomicPlan(i
 
 // Atomic implements OpAtomic.
 func (e *ByteAssembler) Atomic(ins machine.Instruction) error {
+	if ins.Arithmetic != op.OpAtomicStore && !e.requireRegister(xn, uint32(ins.A)) || !e.requireRegister(xn, uint32(ins.B)) || atomicReadsC(ins.Arithmetic) && !e.requireRegister(xn, uint32(ins.C)) || atomicReadsD(ins.Arithmetic) && !e.requireRegister(xn, uint32(ins.D)) {
+		return e.err
+	}
 	p := atomicPlan(ins, e.lse, false)
 	if !e.require(p.n != 0) {
 		return e.err

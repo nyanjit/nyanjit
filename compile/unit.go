@@ -148,6 +148,7 @@ func lowerUnitInputOnce(input *loweringInput, options compileOptions, kind emiss
 	if err != nil {
 		return nil, err
 	}
+	options.cpuBound = options.target != nil && options.target.resolvedFor(options)
 	if input.arity > abi.MaxArgumentsFor(targetArchitecture(options)) {
 		return nil, entryArityError(input.arity, targetArchitecture(options))
 	}

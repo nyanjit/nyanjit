@@ -42,11 +42,11 @@ func TestFlagTrialEligibility(t *testing.T) {
 }
 
 // PPC reports condition-field effects beyond the S/Z/C facts used by branches.
-func TestEmitterRetainsFlagEffectsOutsideArithmeticFacts(t *testing.T) {
+func TestEmitterRetainsFlagWritesOutsideArithmeticFacts(t *testing.T) {
 	e := &physicalEmitter{
-		size:       func(physicalInsn) int { return 4 },
-		flagEffect: func(physicalInsn) bool { return true },
-		flagFacts:  func(physicalInsn) flagState { return flagState{} },
+		size:          func(physicalInsn) int { return 4 },
+		modifiedFlags: func(physicalInsn) machine.FlagMask { return machine.FlagOther },
+		flagFacts:     func(physicalInsn) flagState { return flagState{} },
 	}
 	e.append(physicalInsn{Op: pJumpIf})
 	if !e.flagsClobbered() {

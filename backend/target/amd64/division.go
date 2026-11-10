@@ -26,6 +26,12 @@ type expansion struct {
 func (x *expansion) emit(code []byte, format string, args ...any) {
 	x.steps = append(x.steps, expansionStep{code, fmt.Sprintf(format, args...), -1})
 }
+func (x *expansion) bytes(code []byte) {
+	x.steps = append(x.steps, expansionStep{code: code, target: -1})
+}
+func (x *expansion) describe(format string, args ...any) {
+	x.steps[len(x.steps)-1].text = fmt.Sprintf(format, args...)
+}
 func (x *expansion) label() int {
 	x.labels = append(x.labels, -1)
 	return len(x.labels) - 1
@@ -92,7 +98,7 @@ func gpRR(wide bool, reg, rm uint8, byteRM bool, opcode ...byte) []byte {
 	if wide {
 		rex |= 8
 	}
-	if rex != 0x40 || byteRM && rm >= 4 && rm < 8 {
+	if rex != 0x40 || byteRM && byteNeedsREX(rm) {
 		code = append(code, rex)
 	}
 	code = append(code, opcode...)

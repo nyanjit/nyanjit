@@ -11,8 +11,8 @@ import (
 func TestRelaxBranchesKeepsValidatedSizes(t *testing.T) {
 	calls := 0
 	s := machine.NewStream(machine.StreamOptions{
-		Size:       func(i machine.Instruction) int { calls++; return arm64.PhysicalSize(i, abi.StackNoUse, 0) },
-		FlagEffect: func(machine.Instruction) bool { return false },
+		Size:          func(i machine.Instruction) int { calls++; return arm64.PhysicalSize(i, abi.StackNoUse, 0) },
+		ModifiedFlags: func(machine.Instruction) machine.FlagMask { return 0 },
 	})
 	s.Append(machine.Instruction{Op: machine.OpJumpIf, Long: true})
 	s.Append(machine.Instruction{Op: machine.OpMove, A: 1, B: 2})
@@ -33,8 +33,8 @@ func TestRelaxBranchesKeepsValidatedSizes(t *testing.T) {
 func TestCompactionKeepsUnchangedSizes(t *testing.T) {
 	calls := 0
 	s := machine.NewStream(machine.StreamOptions{
-		Size:       func(i machine.Instruction) int { calls++; return arm64.PhysicalSize(i, abi.StackNoUse, 0) },
-		FlagEffect: func(machine.Instruction) bool { return false },
+		Size:          func(i machine.Instruction) int { calls++; return arm64.PhysicalSize(i, abi.StackNoUse, 0) },
+		ModifiedFlags: func(machine.Instruction) machine.FlagMask { return 0 },
 	})
 	s.Append(machine.Instruction{Op: machine.OpMove, A: 1, B: 2})
 	s.Append(machine.Instruction{Op: machine.OpJump})
@@ -64,7 +64,7 @@ func TestCompactionRemeasuresChangedBranchFields(t *testing.T) {
 				}
 				return n
 			},
-			FlagEffect: func(machine.Instruction) bool { return false },
+			ModifiedFlags: func(machine.Instruction) machine.FlagMask { return 0 },
 		})
 		s.Append(machine.Instruction{Op: machine.OpJumpIf})
 		var labels []int
@@ -101,8 +101,8 @@ func TestCompactionRemeasuresChangedBranchFields(t *testing.T) {
 func TestPublicRewriteStillChecksEveryInstruction(t *testing.T) {
 	calls := 0
 	s := machine.NewStream(machine.StreamOptions{
-		Size:       func(i machine.Instruction) int { calls++; return arm64.PhysicalSize(i, abi.StackNoUse, 0) },
-		FlagEffect: func(machine.Instruction) bool { return false },
+		Size:          func(i machine.Instruction) int { calls++; return arm64.PhysicalSize(i, abi.StackNoUse, 0) },
+		ModifiedFlags: func(machine.Instruction) machine.FlagMask { return 0 },
 	})
 	s.Append(machine.Instruction{Op: machine.OpMove, A: 1, B: 2})
 	calls = 0

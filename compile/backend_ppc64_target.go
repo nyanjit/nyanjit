@@ -46,7 +46,7 @@ func initPPC64MachineEmitter(e *physicalEmitter, options compileOptions) bool {
 	if err != nil {
 		return false
 	}
-	*e = physicalEmitter{literalFrame: options.ManagedCalls, size: emitter.Size, flagEffect: emitter.FlagEffect, flagFacts: emitter.FlagFacts,
+	*e = physicalEmitter{literalFrame: options.ManagedCalls, size: emitter.Size, modifiedFlags: emitter.ModifiedFlags, flagFacts: emitter.FlagFacts,
 		frameBytes: emitter.FrameBytes, callBytes: func(bool) int { return 0 },
 		stack: options.Stack, budget: options.StackBytesAvailable, resultReg: 3, linkInFrame: true,
 		longJumpIf: true, entrySavesForCalls: true,
@@ -54,6 +54,7 @@ func initPPC64MachineEmitter(e *physicalEmitter, options compileOptions) bool {
 		entryFloatSaves: ppc64EntryFloatSaves(options),
 		entryResources:  ppc64EntryResources(options),
 	}
+	e.zeroExtended = ppc64ZeroExtended
 	return true
 }
 

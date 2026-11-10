@@ -56,9 +56,9 @@ func TestPackedInsnCoversInstruction(t *testing.T) {
 }
 
 func TestPackedInsnIsCompactAndPointerFree(t *testing.T) {
-	// 64 bytes on 64-bit hosts and 52 on 32-bit ones, against 136 and 88
+	// 56 bytes on 64-bit hosts and 52 on 32-bit ones, against 136 and 88
 	// for a locatedInsn.
-	want := uintptr(64)
+	want := uintptr(56)
 	if unsafe.Sizeof(int(0)) == 4 {
 		want = 52
 	}
@@ -154,7 +154,7 @@ func TestPhysicalCodeRoundTrip(t *testing.T) {
 	}
 	extras := 0
 	for n, w := range want {
-		if needsExtra(&w.ins) {
+		if needsExtra(&w.ins) || int(int32(w.pc)) != w.pc {
 			extras++
 		}
 		if got := code.at(n); !sameInstruction(got, w.ins) {
@@ -318,6 +318,25 @@ func TestPhysicalCodeMutations(t *testing.T) {
 				t.Fatalf("round %d step %d: %d extras for %d instructions", round, step, len(code.extra), len(code.packed))
 			}
 		}
+	}
+}
+
+func TestPhysicalCodeWideLayoutTransitions(t *testing.T) {
+	var code physicalCode
+	ins := machine.Instruction{Op: machine.OpSpill, Slot: 7, Data: []byte{}, Symbol: "kept"}
+	code.add(&ins, 0)
+	for _, slot := range []int{math.MaxInt, math.MinInt, 3, math.MaxInt32} {
+		ins.Slot = slot
+		code.set(0, &ins, math.MaxInt)
+		for _, pc := range []int{math.MinInt, 4, math.MaxInt32, math.MaxInt} {
+			code.setPC(0, pc)
+			if code.pcAt(0) != pc || !sameInstruction(code.at(0), ins) {
+				t.Fatalf("pc %d slot %d: got pc %d, instruction %+v", pc, slot, code.pcAt(0), code.at(0))
+			}
+		}
+	}
+	if len(code.extra) != 1 {
+		t.Fatalf("layout mutations kept %d extras, want one", len(code.extra))
 	}
 }
 

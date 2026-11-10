@@ -18,7 +18,7 @@ func TestPublicStructFieldCompatibility(t *testing.T) {
 		{machine.Instruction{}, "Data VectorType Op Bits FlagRequest PreserveFlags Symbol Arithmetic Condition Comparison ByteOrder A B C D E HighA HighB HighC CarryMode Imm Disp CallAreaBytes Slot Indexed Long Far"},
 		{machine.SelectedInstruction{}, "Variable Data LiteralMask Type Op Bits ByteOrder ZeroExtended Indexed Symbol Arithmetic Dst A B C Imm Disp Args Effect"},
 		{machine.HomePlan{}, "Slots FloatHomes AdditionalRegisters Regions Modified Parents Captures Reserved Words EntrySlots ReservedSlots HasFloatingHomes VariableRegions VariableBits RegionBounds ReservedRegions RegisterVariables RegisterOverrides"},
-		{machine.StreamOptions{}, "Size FlagEffect FlagFacts BinarySetsFlags DecSetsCarry ExactFlagFacts"},
+		{machine.StreamOptions{}, "Size ModifiedFlags FlagFacts"},
 		{machine.Relocation{}, "TargetOffset Symbol Offset Encoding"},
 	}
 	for _, c := range cases {

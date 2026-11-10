@@ -65,13 +65,7 @@ var lanePermutations = [...]struct {
 // from X16; two sources add TBX, and a V30 constant when the first TBL
 // writes A.
 func lanePlan(plan *concretePlan, ins machine.Instruction, a, b, c uint32, text bool) error {
-	emit := func(word uint32, f string, args ...any) {
-		plan.parts[plan.n].word = word
-		if text {
-			plan.parts[plan.n].text = fmt.Sprintf(f, args...)
-		}
-		plan.n++
-	}
+	emit := func(word uint32) { plan.parts[plan.n].word = word; plan.n++ }
 	size, suffix, lane := vectorLanes(ins.Bits)
 	if ins.Arithmetic != op.OpVShuffle {
 		// USHLL/SSHLL #0 (UXTL/SXTL); the 2 forms read the high half.
@@ -85,7 +79,10 @@ func lanePlan(plan *concretePlan, ins machine.Instruction, a, b, c uint32, text 
 			name += "2"
 			half = map[uint8]string{8: "16B", 16: "8H", 32: "4S"}[ins.Bits/2]
 		}
-		emit(word|uint32(ins.Bits/2)<<16|b<<5|a, "%s V%d.%s, V%d.%s", name, a, suffix, b, half)
+		emit(word | uint32(ins.Bits/2)<<16 | b<<5 | a)
+		if text {
+			plan.parts[plan.n-1].text = fmt.Sprintf("%s %s.%s, %s.%s", name, registerName(vq, uint32(a), 0), suffix, registerName(vq, uint32(b), 0), half)
+		}
 		return nil
 	}
 	indices, n, ok := shuffleIndices(&ins)
@@ -109,7 +106,10 @@ func lanePlan(plan *concretePlan, ins machine.Instruction, a, b, c uint32, text 
 	for k, src := range [2]uint32{b, c} {
 		if all(func(i int) int { return k*n + i }) {
 			if a != src {
-				emit(0x4ea01c00|src<<16|src<<5|a, "mov V%d.16B, V%d.16B", a, src)
+				emit(0x4ea01c00 | src<<16 | src<<5 | a)
+				if text {
+					plan.parts[plan.n-1].text = fmt.Sprintf("mov %s.16B, %s.16B", registerName(vq, uint32(a), 0), registerName(vq, uint32(src), 0))
+				}
 			}
 			return nil
 		}
@@ -121,7 +121,10 @@ func lanePlan(plan *concretePlan, ins machine.Instruction, a, b, c uint32, text 
 			src, k = c, k-uint32(n)
 		}
 		imm5 := k<<(size+1) | 1<<size
-		emit(0x4e000400|imm5<<16|src<<5|a, "dup V%d.%s, V%d.%s[%d]", a, suffix, src, lane, k)
+		emit(0x4e000400 | imm5<<16 | src<<5 | a)
+		if text {
+			plan.parts[plan.n-1].text = fmt.Sprintf("dup %s.%s, %s.%s[%d]", registerName(vq, uint32(a), 0), suffix, registerName(vq, uint32(src), 0), lane, k)
+		}
 		return nil
 	}
 	pairs := [4][2]int{{0, 1}, {1, 0}, {0, 0}, {1, 1}}
@@ -133,7 +136,10 @@ func lanePlan(plan *concretePlan, ins machine.Instruction, a, b, c uint32, text 
 				return pair[x/n]*n + x%n
 			}) {
 				x, y := registers[pair[0]], registers[pair[1]]
-				emit(p.word|size<<22|y<<16|x<<5|a, "%s V%d.%s, V%d.%s, V%d.%s", p.name, a, suffix, x, suffix, y, suffix)
+				emit(p.word | size<<22 | y<<16 | x<<5 | a)
+				if text {
+					plan.parts[plan.n-1].text = fmt.Sprintf("%s %s.%s, %s.%s, %s.%s", p.name, registerName(vq, uint32(a), 0), suffix, registerName(vq, uint32(x), 0), suffix, registerName(vq, uint32(y), 0), suffix)
+				}
 				return nil
 			}
 		}
@@ -146,7 +152,10 @@ func lanePlan(plan *concretePlan, ins machine.Instruction, a, b, c uint32, text 
 			}) {
 				x, y := registers[pair[0]], registers[pair[1]]
 				bytes := uint32(k) * uint32(ins.Bits) / 8
-				emit(0x6e000000|y<<16|bytes<<11|x<<5|a, "ext V%d.16B, V%d.16B, V%d.16B, #%d", a, x, y, bytes)
+				emit(0x6e000000 | y<<16 | bytes<<11 | x<<5 | a)
+				if text {
+					plan.parts[plan.n-1].text = fmt.Sprintf("ext %s.16B, %s.16B, %s.16B, #%d", registerName(vq, uint32(a), 0), registerName(vq, uint32(x), 0), registerName(vq, uint32(y), 0), bytes)
+				}
 				return nil
 			}
 		}
@@ -187,24 +196,51 @@ func lanePlan(plan *concretePlan, ins machine.Instruction, a, b, c uint32, text 
 	move := func(v uint64) {
 		parts := immediatePlan(v)
 		for _, part := range parts.parts[:parts.n] {
-			emit(part.word(16), "%s X16, #%d, lsl #%d", part.op, part.imm, part.shift)
+			emit(part.word(16))
+			if text {
+				plan.parts[plan.n-1].text = fmt.Sprintf("%s X16, #%d, lsl #%d", part.op, part.imm, part.shift)
+			}
 		}
 	}
 	move(low)
 	if low == high {
-		emit(0x4e080c00|16<<5|31, "dup V31.2D, X16")
+		emit(0x4e080c00 | 16<<5 | 31)
+		if text {
+			plan.parts[plan.n-1].text = fmt.Sprintf("dup V31.2D, X16")
+		}
 	} else {
-		emit(0x4e081c00|16<<5|31, "ins V31.D[0], X16")
+		emit(0x4e081c00 | 16<<5 | 31)
+		if text {
+			plan.parts[plan.n-1].text = fmt.Sprintf("ins V31.D[0], X16")
+		}
 		move(high)
-		emit(0x4e181c00|16<<5|31, "ins V31.D[1], X16")
+		emit(0x4e181c00 | 16<<5 | 31)
+		if text {
+			plan.parts[plan.n-1].text = fmt.Sprintf("ins V31.D[1], X16")
+		}
 	}
 	if single {
-		emit(0x4e000000|31<<16|first<<5|a, "tbl V%d.16B, {V%d.16B}, V31.16B", a, first)
+		emit(0x4e000000 | 31<<16 | first<<5 | a)
+		if text {
+			plan.parts[plan.n-1].text = fmt.Sprintf("tbl %s.16B, {%s.16B}, V31.16B", registerName(vq, uint32(a), 0), registerName(vq, uint32(first), 0))
+		}
 		return nil
 	}
-	emit(0x4e000000|31<<16|first<<5|a, "tbl V%d.16B, {V%d.16B}, V31.16B", a, first)
-	emit(0x4f00e400|16<<5|30, "movi V30.16B, #16")
-	emit(0x6e201c00|30<<16|31<<5|31, "eor V31.16B, V31.16B, V30.16B")
-	emit(0x4e001000|31<<16|second<<5|a, "tbx V%d.16B, {V%d.16B}, V31.16B", a, second)
+	emit(0x4e000000 | 31<<16 | first<<5 | a)
+	if text {
+		plan.parts[plan.n-1].text = fmt.Sprintf("tbl %s.16B, {%s.16B}, V31.16B", registerName(vq, uint32(a), 0), registerName(vq, uint32(first), 0))
+	}
+	emit(0x4f00e400 | 16<<5 | 30)
+	if text {
+		plan.parts[plan.n-1].text = fmt.Sprintf("movi V30.16B, #16")
+	}
+	emit(0x6e201c00 | 30<<16 | 31<<5 | 31)
+	if text {
+		plan.parts[plan.n-1].text = fmt.Sprintf("eor V31.16B, V31.16B, V30.16B")
+	}
+	emit(0x4e001000 | 31<<16 | second<<5 | a)
+	if text {
+		plan.parts[plan.n-1].text = fmt.Sprintf("tbx %s.16B, {%s.16B}, V31.16B", registerName(vq, uint32(a), 0), registerName(vq, uint32(second), 0))
+	}
 	return nil
 }

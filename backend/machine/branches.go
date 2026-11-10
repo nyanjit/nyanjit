@@ -232,30 +232,37 @@ func compactBranchesOnce(stream *Stream, labels []int, bound []bool) ([]int, err
 	for len(pending) != 0 {
 		index := pending[len(pending)-1]
 		pending = pending[:len(pending)-1]
-		if index < 0 || index >= len(code) {
-			return nil, ErrInvalidBranch
-		}
-		if reachable[index] {
-			continue
-		}
-		reachable[index] = true
-		ins := &code[index]
-		if remove[index] {
-			pending = append(pending, index+1)
-			continue
-		}
-		switch ins.Op {
-		case OpJump:
-			pending = append(pending, labelIndex[target[index]])
-		case OpJumpIf, OpBranchZero, OpBranchBit, OpLoop:
-			pending = append(pending, labelIndex[target[index]], index+1)
-		case OpJumpTable:
-			for _, label := range ins.Table {
-				pending = append(pending, labelIndex[destinations[label]])
+		// Follow the fallthrough path directly; only alternate successors
+		// need the work list. Most instructions have just one successor.
+	path:
+		for {
+			if index < 0 || index >= len(code) {
+				return nil, ErrInvalidBranch
 			}
-		case OpReturn, OpTailCall:
-		default:
-			pending = append(pending, index+1)
+			if reachable[index] {
+				break
+			}
+			reachable[index] = true
+			ins := &code[index]
+			if remove[index] {
+				index++
+				continue
+			}
+			switch ins.Op {
+			case OpJump:
+				index = labelIndex[target[index]]
+				continue
+			case OpJumpIf, OpBranchZero, OpBranchBit, OpLoop:
+				pending = append(pending, labelIndex[target[index]])
+			case OpJumpTable:
+				for _, label := range ins.Table {
+					pending = append(pending, labelIndex[destinations[label]])
+				}
+				break path
+			case OpReturn, OpTailCall:
+				break path
+			}
+			index++
 		}
 	}
 	if !changed {

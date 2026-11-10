@@ -40,8 +40,8 @@ func (w *Workspace) Stream(options StreamOptions) *Stream {
 	s.pc, s.flagWriters, s.pending = 0, 0, 0
 	s.flags, s.previousZero = FlagState{}, FlagFact{}
 	s.lastOp, s.lastImm = 0, 0
-	s.size, s.flagEffect, s.flagFacts = o.Size, o.FlagEffect, o.FlagFacts
-	s.exactFlagFacts, s.binarySetsFlags, s.decSetsCarry = o.ExactFlagFacts, o.BinarySetsFlags, o.DecSetsCarry
+	s.size, s.flagFacts = o.Size, o.FlagFacts
+	s.modifiedFlags = o.ModifiedFlags
 	s.aliasArena = nil
 	return s
 }

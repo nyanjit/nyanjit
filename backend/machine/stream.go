@@ -45,10 +45,14 @@ const (
 	FlagSign FlagMask = 1 << iota
 	FlagZero
 	FlagCarry
+	// FlagOther marks writes to condition resources outside Sign/Zero/Carry.
+	// It is writer-only: requests and liveness readers never produce it.
+	FlagOther
 )
 
 // FlagState is the arithmetic flag information available to a following
-// branch. Modified includes flags that were written but have no useful fact.
+// branch. Modified includes flags that were written but have no useful fact,
+// and may include FlagOther for condition resources outside Sign/Zero/Carry.
 type FlagState struct {
 	Sign, Zero, Carry FlagFact
 	Modified          FlagMask
@@ -77,12 +81,9 @@ type Stream struct {
 	lastOp                          Opcode
 	lastImm                         uint64
 	flagFacts                       func(Instruction) FlagState
-	exactFlagFacts                  bool
+	modifiedFlags                   func(Instruction) FlagMask
 	pending                         FlagMask
 	size                            func(Instruction) int
-	flagEffect                      func(Instruction) bool
-	binarySetsFlags                 bool
-	decSetsCarry                    bool
 
 	// aliasArena backs fact alias lists in chunks; each list owns its
 	// region. Lists never leave the stream uncopied, and the arena is dropped,
@@ -92,22 +93,20 @@ type Stream struct {
 
 // StreamOptions supplies the architecture's size and flag behavior.
 type StreamOptions struct {
-	Size       func(Instruction) int
-	FlagEffect func(Instruction) bool
-	// FlagFacts supplies exact per-flag effects and unbound arithmetic facts.
-	// Flags outside Modified survive. Nil uses the legacy x86/arm64 behavior.
-	FlagFacts       func(Instruction) FlagState
-	BinarySetsFlags bool
-	DecSetsCarry    bool
-	// ExactFlagFacts makes FlagFacts authoritative and avoids calling FlagEffect twice.
-	ExactFlagFacts bool
+	Size func(Instruction) int
+	// ModifiedFlags is the sole authority for modified flags, including
+	// FlagOther. Nil means no flags are written.
+	ModifiedFlags func(Instruction) FlagMask
+	// FlagFacts supplies optional arithmetic provenance for flags selected
+	// by ModifiedFlags. Its Modified field is ignored. It is called only
+	// when ModifiedFlags returns a nonzero mask; FlagOther carries no fact.
+	FlagFacts func(Instruction) FlagState
 }
 
 // NewStream returns an empty stream that sizes instructions and tracks flags
 // as options describe. Workspace streams reuse storage instead.
 func NewStream(options StreamOptions) *Stream {
-	return &Stream{exactFlagFacts: options.ExactFlagFacts, size: options.Size, flagEffect: options.FlagEffect, flagFacts: options.FlagFacts,
-		binarySetsFlags: options.BinarySetsFlags, decSetsCarry: options.DecSetsCarry}
+	return &Stream{size: options.Size, flagFacts: options.FlagFacts, modifiedFlags: options.ModifiedFlags}
 }
 
 // Instructions returns the current sequence. Callers must treat it as
@@ -148,18 +147,14 @@ func (s *Stream) PC() int { return s.pc }
 // A negative size means the target cannot encode ins.
 func (s *Stream) Size(ins Instruction) int { return s.size(ins) }
 
-// ChangesFlags reports whether ins overwrites any arithmetic flag. A stream
-// without flag metadata reports none.
-func (s *Stream) ChangesFlags(ins Instruction) bool { return s.flagEffect != nil && s.flagEffect(ins) }
+// ChangesFlags reports whether ModifiedFlags returns a nonzero writer mask.
+func (s *Stream) ChangesFlags(ins Instruction) bool { return s.ModifiedFlags(ins) != 0 }
 
-// ModifiedFlags reports the exact flags overwritten by an instruction.
-// Targets without individual flag metadata conservatively overwrite all.
+// ModifiedFlags reports the flags overwritten by an instruction, including
+// FlagOther. A nil callback reports no writes, regardless of FlagFacts.
 func (s *Stream) ModifiedFlags(ins Instruction) FlagMask {
-	if s.flagFacts != nil {
-		return s.flagFacts(ins).Modified
-	}
-	if s.ChangesFlags(ins) {
-		return FlagSign | FlagZero | FlagCarry
+	if s.modifiedFlags != nil {
+		return s.modifiedFlags(ins)
 	}
 	return 0
 }
@@ -210,61 +205,30 @@ func reversedAliases(aliases []int) []int {
 func (s *Stream) Append(ins Instruction) {
 	s.pending = 0
 	s.previousZero, s.lastOp, s.lastImm = s.flags.Zero, ins.Op, ins.Imm
-	changesFlags := false
-	if (!s.exactFlagFacts || s.flagFacts == nil) && s.flagEffect != nil {
-		changesFlags = s.flagEffect(ins)
-	}
-	if s.flagFacts != nil {
-		effect := s.flagFacts(ins)
-		s.flags.Modified = effect.Modified
-		if effect.Modified&FlagSign != 0 {
-			s.flags.Sign = effect.Sign
-			if effect.Sign.Valid {
+	modified := s.ModifiedFlags(ins)
+	s.flags.Modified = modified
+	if modified != 0 {
+		var facts FlagState
+		if s.flagFacts != nil {
+			facts = s.flagFacts(ins)
+		}
+		if modified&FlagSign != 0 {
+			s.flags.Sign = facts.Sign
+			if facts.Sign.Valid {
 				s.pending |= FlagSign
 			}
 		}
-		if effect.Modified&FlagZero != 0 {
-			s.flags.Zero = effect.Zero
-			if effect.Zero.Valid {
+		if modified&FlagZero != 0 {
+			s.flags.Zero = facts.Zero
+			if facts.Zero.Valid {
 				s.pending |= FlagZero
 			}
 		}
-		if effect.Modified&FlagCarry != 0 {
-			s.flags.Carry = effect.Carry
-			if effect.Carry.Valid {
+		if modified&FlagCarry != 0 {
+			s.flags.Carry = facts.Carry
+			if facts.Carry.Valid {
 				s.pending |= FlagCarry
 			}
-		}
-		changesFlags = changesFlags || effect.Modified != 0
-	} else if changesFlags {
-		switch ins.Op {
-		case OpBinaryCarry, OpWordCarry:
-			// The high word's flags do not describe the whole paired value.
-			s.flags = FlagState{Modified: FlagSign | FlagZero | FlagCarry}
-		case OpBinary, OpBinaryImmediate:
-			if s.binarySetsFlags && ins.Arithmetic != op.OpMul {
-				s.flags = FlagState{Sign: FlagFact{Valid: true}, Zero: FlagFact{Valid: true}, Modified: FlagSign | FlagZero | FlagCarry}
-				s.pending = FlagSign | FlagZero
-				if ins.Arithmetic == op.OpAdd || ins.Arithmetic == op.OpSub {
-					s.flags.Carry = FlagFact{Valid: true}
-					s.pending |= FlagCarry
-				}
-			} else {
-				s.flags = FlagState{Modified: FlagSign | FlagZero | FlagCarry}
-			}
-		case OpInc, OpDec:
-			// x86 INC/DEC leave carry untouched; arm64 SUBS updates it.
-			s.flags.Sign = FlagFact{Valid: true}
-			s.flags.Zero = FlagFact{Valid: true}
-			s.flags.Modified = FlagSign | FlagZero
-			s.pending = FlagSign | FlagZero
-			if ins.Op == OpDec && s.decSetsCarry {
-				s.flags.Carry = FlagFact{Valid: true, NoBorrow: true}
-				s.flags.Modified |= FlagCarry
-				s.pending |= FlagCarry
-			}
-		default:
-			s.flags = FlagState{Modified: FlagSign | FlagZero | FlagCarry}
 		}
 	}
 	if len(s.instructions) == cap(s.instructions) {
@@ -274,13 +238,8 @@ func (s *Stream) Append(ins Instruction) {
 	size := s.size(ins)
 	s.sizes = append(s.sizes, size)
 	s.pc += size
-	var mark uint8
-	if s.flagFacts != nil {
-		mark = uint8(s.flags.Modified)
-	} else if changesFlags {
-		mark = uint8(FlagSign | FlagZero | FlagCarry)
-	}
-	if changesFlags {
+	mark := uint8(modified)
+	if modified != 0 {
 		mark |= flagWriter
 		s.flagWriters++
 	}
@@ -459,16 +418,9 @@ const flagWriter uint8 = 0x80
 // mark returns ModifiedFlags of ins, with flagWriter when it counts toward
 // FlagsClobbered, as Append decides them.
 func (s *Stream) mark(ins Instruction) uint8 {
-	writes := (!s.exactFlagFacts || s.flagFacts == nil) && s.flagEffect != nil && s.flagEffect(ins)
-	var mark uint8
-	if s.flagFacts != nil {
-		modified := s.flagFacts(ins).Modified
-		mark = uint8(modified)
-		writes = writes || modified != 0
-	} else if writes {
-		mark = uint8(FlagSign | FlagZero | FlagCarry)
-	}
-	if writes {
+	modified := s.ModifiedFlags(ins)
+	mark := uint8(modified)
+	if modified != 0 {
 		mark |= flagWriter
 	}
 	return mark

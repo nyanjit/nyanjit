@@ -67,6 +67,6 @@ func (e *TextAssembler) Literal(ins machine.Instruction) error {
 	if ins.Bits == 128 {
 		op = "movdqu"
 	}
-	e.line(LiteralSize(ins), "%s xmm%d, [rip + %d] # literal %#x", op, backend.VectorNumber(ins.A), int64(ins.Disp)-int64(e.pc+LiteralSize(ins)), ins.Disp)
+	e.line(LiteralSize(ins), "%s %s, [rip + %d] # literal %#x", op, registerName(xmm, uint32(backend.VectorNumber(ins.A))), int64(ins.Disp)-int64(e.pc+LiteralSize(ins)), ins.Disp)
 	return nil
 }

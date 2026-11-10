@@ -16,9 +16,7 @@ func TestConditionalBranchForms(t *testing.T) {
 	long.Long = true
 	far := long
 	far.Far = true
-	if !policy.BranchFits(short, 0, 4094, 4) || policy.BranchFits(short, 0, 4096, 4) ||
-		!policy.BranchFits(long, 0, 4096, 8) || policy.BranchFits(long, 0, 1<<20+8192, 8) ||
-		!policy.BranchFits(far, 0, 1<<20+8192, 12) {
+	if !policy.BranchFits(short, 0, 4094, 4) || policy.BranchFits(short, 0, 4096, 4) || !policy.BranchFits(long, 0, 4096, 8) || policy.BranchFits(long, 0, 1<<20+8192, 8) || !policy.BranchFits(far, 0, 1<<20+8192, 12) {
 		t.Fatal("incorrect conditional branch reach")
 	}
 	for _, test := range []struct {
@@ -63,8 +61,8 @@ func TestFarBranchesRelaxToNearestForm(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			stream := machine.NewStream(machine.StreamOptions{
-				Size:       func(ins machine.Instruction) int { return PhysicalSize(ins, abi.StackPlatform, 0) },
-				FlagEffect: FlagEffect,
+				Size:          func(ins machine.Instruction) int { return PhysicalSize(ins, abi.StackPlatform, 0) },
+				ModifiedFlags: ModifiedFlags,
 			})
 			stream.Append(machine.Instruction{Op: test.op, Imm: 0, Long: true, Far: test.op == machine.OpJumpIf})
 			for covered := 0; covered < test.padding; covered += 60 {

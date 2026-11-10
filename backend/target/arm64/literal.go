@@ -47,7 +47,7 @@ func literalPlan(ins machine.Instruction, pc int, text bool) (concretePlan, erro
 		var p concretePlan
 		p.parts[0].word = base | uint32(delta/4)&0x7ffff<<5 | n
 		if text {
-			p.parts[0].text = fmt.Sprintf("ldr %s%d, %#x # literal", prefix, n, ins.Disp)
+			p.parts[0].text = fmt.Sprintf("ldr %s, %#x # literal", registerNameFor(prefix, uint32(n)), ins.Disp)
 		}
 		p.n = 1
 		return p, nil
@@ -68,7 +68,7 @@ func literalPlan(ins machine.Instruction, pc int, text bool) (concretePlan, erro
 		p.parts[1].text = fmt.Sprintf("movz W17, #%#x", u&0xffff)
 		p.parts[2].text = fmt.Sprintf("movk W17, #%#x, lsl #16", u>>16)
 		p.parts[3].text = "add X16, X16, W17, sxtw"
-		p.parts[4].text = fmt.Sprintf("ldr %s%d, [X16] # literal %#x", prefix, n, ins.Disp)
+		p.parts[4].text = fmt.Sprintf("ldr %s, [X16] # literal %#x", registerNameFor(prefix, uint32(n)), ins.Disp)
 	}
 	return p, nil
 }

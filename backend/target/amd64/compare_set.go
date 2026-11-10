@@ -38,7 +38,7 @@ func validCompareSet(c op.BranchCondition, w uint8, d, a, b backend.Register) bo
 // SPL..DIL in either field.
 func byteRR(reg, rm uint8, opcode ...byte) []byte {
 	code := gpRR(false, reg, rm, true, opcode...)
-	if code[0]&0xf0 != 0x40 && reg >= 4 && reg < 8 {
+	if code[0]&0xf0 != 0x40 && byteNeedsREX(reg) {
 		code = append([]byte{0x40}, code...)
 	}
 	return code
@@ -48,7 +48,7 @@ func byteRR(reg, rm uint8, opcode ...byte) []byte {
 // byte from the condition and zero-extends it. Equality and unsigned
 // conditions on zero-extended narrow operands compare at 32 bits. A may alias
 // B or C, since both are read before A is written.
-func compareSetPlan(c op.BranchCondition, w uint8, d, a, b backend.Register) []expansionStep {
+func compareSetPlan(c op.BranchCondition, w uint8, d, a, b backend.Register, text bool) []expansionStep {
 	var x expansion
 	r, left, right := uint8(d), uint8(a), uint8(b)
 	if machine.ComparisonFor(c) != machine.CompareSigned && w < 32 {
@@ -56,16 +56,31 @@ func compareSetPlan(c op.BranchCondition, w uint8, d, a, b backend.Register) []e
 	}
 	switch w {
 	case 8:
-		x.emit(byteRR(right, left, 0x38), "cmp %s, %s", amd64RegisterNames8[left], amd64RegisterNames8[right])
+		x.bytes(byteRR(right, left, 0x38))
+		if text {
+			x.describe("cmp %s, %s", amd64RegisterNames8[left], amd64RegisterNames8[right])
+		}
 	case 16:
-		x.emit(append([]byte{0x66}, gpRR(false, right, left, false, 0x39)...), "cmp %s, %s", amd64RegisterNames16[left], amd64RegisterNames16[right])
+		x.bytes(append([]byte{0x66}, gpRR(false, right, left, false, 0x39)...))
+		if text {
+			x.describe("cmp %s, %s", amd64RegisterNames16[left], amd64RegisterNames16[right])
+		}
 	default:
 		names := gpNames(w == 64)
-		x.emit(gpRR(w == 64, right, left, false, 0x39), "cmp %s, %s", names(left), names(right))
+		x.bytes(gpRR(w == 64, right, left, false, 0x39))
+		if text {
+			x.describe("cmp %s, %s", names(left), names(right))
+		}
 	}
 	cc := integerConditionCodes[c]
-	x.emit(gpRR(false, 0, r, true, 0x0f, 0x90|cc), "set%s %s", conditionSuffixes[cc], amd64RegisterNames8[r])
-	x.emit(gpRR(false, r, r, true, 0x0f, 0xb6), "movzx %s, %s", amd64RegisterNames32[r], amd64RegisterNames8[r])
+	x.bytes(gpRR(false, 0, r, true, 0x0f, 0x90|cc))
+	if text {
+		x.describe("set%s %s", conditionSuffixes[cc], amd64RegisterNames8[r])
+	}
+	x.bytes(gpRR(false, r, r, true, 0x0f, 0xb6))
+	if text {
+		x.describe("movzx %s, %s", amd64RegisterNames32[r], amd64RegisterNames8[r])
+	}
 	return x.resolve()
 }
 
@@ -75,13 +90,13 @@ func (e *ByteAssembler) CompareSet(c op.BranchCondition, w uint8, d, a, b backen
 	if !e.require(validCompareSet(c, w, d, a, b)) {
 		return
 	}
-	e.expansion(compareSetPlan(c, w, d, a, b))
+	e.expansion(compareSetPlan(c, w, d, a, b, false))
 }
 func (e *TextAssembler) CompareSet(c op.BranchCondition, w uint8, d, a, b backend.Register) {
 	if !e.valid(func(enc *ByteAssembler) { enc.CompareSet(c, w, d, a, b) }) {
 		return
 	}
-	e.expansion(compareSetPlan(c, w, d, a, b))
+	e.expansion(compareSetPlan(c, w, d, a, b, true))
 }
 
 // validSelectFlags reports whether CMOVcc encodes the condition: an integer
@@ -94,7 +109,7 @@ func validSelectFlags(dst, ifTrue, ifFalse backend.Register, c op.BranchConditio
 // selectFlagsPlan sets dst to ifTrue when the live flags satisfy c and to
 // ifFalse otherwise, with a flag-preserving MOV and a 64-bit CMOVcc. When dst
 // is ifTrue it moves ifFalse in on the negated condition instead.
-func selectFlagsPlan(dst, ifTrue, ifFalse backend.Register, c op.BranchCondition) []expansionStep {
+func selectFlagsPlan(dst, ifTrue, ifFalse backend.Register, c op.BranchCondition, text bool) []expansionStep {
 	var x expansion
 	d, t, f := uint8(dst), uint8(ifTrue), uint8(ifFalse)
 	cc, _ := conditionCode(c)
@@ -103,10 +118,16 @@ func selectFlagsPlan(dst, ifTrue, ifFalse backend.Register, c op.BranchCondition
 	case d == t:
 		t, cc = f, cc^1
 	default:
-		x.emit(gpRR(true, f, d, false, 0x89), "mov %s, %s", amd64RegisterNames[d], amd64RegisterNames[f])
+		x.bytes(gpRR(true, f, d, false, 0x89))
+		if text {
+			x.describe("mov %s, %s", amd64RegisterNames[d], amd64RegisterNames[f])
+		}
 	}
 	if d != t || d != f {
-		x.emit(gpRR(true, d, t, false, 0x0f, 0x40|cc), "cmov%s %s, %s", conditionSuffixes[cc], amd64RegisterNames[d], amd64RegisterNames[t])
+		x.bytes(gpRR(true, d, t, false, 0x0f, 0x40|cc))
+		if text {
+			x.describe("cmov%s %s, %s", conditionSuffixes[cc], amd64RegisterNames[d], amd64RegisterNames[t])
+		}
 	}
 	return x.resolve()
 }
@@ -117,11 +138,11 @@ func (e *ByteAssembler) SelectFlags(dst, ifTrue, ifFalse backend.Register, condi
 	if !e.require(validSelectFlags(dst, ifTrue, ifFalse, condition)) {
 		return
 	}
-	e.expansion(selectFlagsPlan(dst, ifTrue, ifFalse, condition))
+	e.expansion(selectFlagsPlan(dst, ifTrue, ifFalse, condition, false))
 }
 func (e *TextAssembler) SelectFlags(dst, ifTrue, ifFalse backend.Register, condition op.BranchCondition) {
 	if !e.valid(func(enc *ByteAssembler) { enc.SelectFlags(dst, ifTrue, ifFalse, condition) }) {
 		return
 	}
-	e.expansion(selectFlagsPlan(dst, ifTrue, ifFalse, condition))
+	e.expansion(selectFlagsPlan(dst, ifTrue, ifFalse, condition, true))
 }

@@ -23,10 +23,11 @@ type physicalCode struct {
 }
 
 // packedInsn is a machine.Instruction and its PC without the pointer fields:
-// 64 bytes on a 64-bit host, against 136 for a locatedInsn.
+// 56 bytes on a 64-bit host, against 136 for a locatedInsn. Wide PCs and
+// slots are rare and live in packedExtra without truncation.
 type packedInsn struct {
 	imm, disp   uint64
-	pc, slot    int
+	pc, slot    int32
 	extra       uint32 // one more than the index of the instruction's packedExtra; zero for none
 	vectorType  abi.ValueType
 	op          machine.Opcode
@@ -49,6 +50,8 @@ const (
 	packedIndexed
 	packedLong
 	packedFar
+	packedWidePC
+	packedWideSlot
 )
 
 // packedExtra holds the fields of an instruction that has any of them set.
@@ -57,6 +60,7 @@ type packedExtra struct {
 	symbol        string
 	table         []int
 	callAreaBytes int
+	pc, slot      int
 }
 
 // newPhysicalCode reserves room for count packed instructions, extras of
@@ -71,7 +75,7 @@ func newPhysicalCode(count, extras int) physicalCode {
 
 // needsExtra reports whether ins keeps a packedExtra.
 func needsExtra(ins *machine.Instruction) bool {
-	return ins.Data != nil || ins.Symbol != "" || ins.Table != nil || ins.CallAreaBytes != 0
+	return ins.Data != nil || ins.Symbol != "" || ins.Table != nil || ins.CallAreaBytes != 0 || int(int32(ins.Slot)) != ins.Slot
 }
 
 // countExtras counts the instructions that keep a packedExtra.
@@ -90,7 +94,7 @@ func countExtras(insns []machine.Instruction) int {
 // read back with wide loads across those narrow stores, which do not
 // forward.
 func pack(p *packedInsn, ins *machine.Instruction, pc int) {
-	p.imm, p.disp, p.pc, p.slot = ins.Imm, ins.Disp, pc, ins.Slot
+	p.imm, p.disp, p.pc, p.slot = ins.Imm, ins.Disp, int32(pc), int32(ins.Slot)
 	p.vectorType, p.op, p.bits, p.flagRequest = ins.VectorType, ins.Op, ins.Bits, ins.FlagRequest
 	p.arithmetic, p.condition, p.comparison = ins.Arithmetic, ins.Condition, ins.Comparison
 	p.byteOrder, p.barrier = ins.ByteOrder, ins.Barrier
@@ -109,6 +113,12 @@ func pack(p *packedInsn, ins *machine.Instruction, pc int) {
 	if ins.Far {
 		switches |= packedFar
 	}
+	if int(p.pc) != pc {
+		switches |= packedWidePC
+	}
+	if int(p.slot) != ins.Slot {
+		switches |= packedWideSlot
+	}
 	p.switches = switches
 }
 
@@ -125,8 +135,8 @@ func (c *physicalCode) add(ins *machine.Instruction, pc int) {
 	p := &c.packed[n]
 	pack(p, ins, pc)
 	p.extra = 0
-	if needsExtra(ins) {
-		c.extra = append(c.extra, packedExtra{data: ins.Data, symbol: ins.Symbol, table: ins.Table, callAreaBytes: ins.CallAreaBytes})
+	if needsExtra(ins) || p.switches&packedWidePC != 0 {
+		c.extra = append(c.extra, packedExtra{data: ins.Data, symbol: ins.Symbol, table: ins.Table, callAreaBytes: ins.CallAreaBytes, pc: pc, slot: ins.Slot})
 		p.extra = uint32(len(c.extra))
 	}
 }
@@ -144,7 +154,7 @@ func (c *physicalCode) at(n int) (ins machine.Instruction) {
 // decode stores packed instruction n into ins, field by field.
 func (c *physicalCode) decode(n int, ins *machine.Instruction) {
 	p := &c.packed[n]
-	ins.Imm, ins.Disp, ins.Slot = p.imm, p.disp, p.slot
+	ins.Imm, ins.Disp, ins.Slot = p.imm, p.disp, int(p.slot)
 	ins.VectorType, ins.Op, ins.Bits, ins.FlagRequest = p.vectorType, p.op, p.bits, p.flagRequest
 	ins.PreserveFlags = p.switches&packedPreserveFlags != 0
 	ins.Arithmetic, ins.Condition, ins.Comparison = p.arithmetic, p.condition, p.comparison
@@ -157,6 +167,9 @@ func (c *physicalCode) decode(n int, ins *machine.Instruction) {
 	if p.extra != 0 {
 		x := &c.extra[p.extra-1]
 		ins.Data, ins.Symbol, ins.Table, ins.CallAreaBytes = x.data, x.symbol, x.table, x.callAreaBytes
+		if p.switches&packedWideSlot != 0 {
+			ins.Slot = x.slot
+		}
 	} else {
 		ins.Data, ins.Symbol, ins.Table, ins.CallAreaBytes = nil, "", nil, 0
 	}
@@ -196,7 +209,11 @@ func (c *physicalCode) pcAt(n int) int {
 	if len(c.located) != 0 {
 		return c.located[n].pc
 	}
-	return c.packed[n].pc
+	p := &c.packed[n]
+	if p.switches&packedWidePC != 0 {
+		return c.extra[p.extra-1].pc
+	}
+	return int(p.pc)
 }
 
 // floatProbesFrom sets the floatWriteKey fields of batch's instructions to
@@ -232,7 +249,11 @@ func (c *physicalCode) spillSlots(wordBits uint8) int {
 	for n := range c.packed {
 		p := &c.packed[n]
 		if words := spillSlotWords(p.op, p.bits, word); words != 0 {
-			slots = max(slots, p.slot+words)
+			slot := int(p.slot)
+			if p.switches&packedWideSlot != 0 {
+				slot = c.extra[p.extra-1].slot
+			}
+			slots = max(slots, slot+words)
 		}
 	}
 	return slots
@@ -248,11 +269,11 @@ func (c *physicalCode) set(n int, ins *machine.Instruction, pc int) {
 	}
 	p := &c.packed[n]
 	pack(p, ins, pc)
-	x := packedExtra{data: ins.Data, symbol: ins.Symbol, table: ins.Table, callAreaBytes: ins.CallAreaBytes}
+	x := packedExtra{data: ins.Data, symbol: ins.Symbol, table: ins.Table, callAreaBytes: ins.CallAreaBytes, pc: pc, slot: ins.Slot}
 	switch {
 	case p.extra != 0:
 		c.extra[p.extra-1] = x
-	case needsExtra(ins):
+	case needsExtra(ins) || p.switches&packedWidePC != 0:
 		c.extra = append(c.extra, x)
 		p.extra = uint32(len(c.extra))
 	}
@@ -264,7 +285,17 @@ func (c *physicalCode) setPC(n, pc int) {
 		c.located[n].pc = pc
 		return
 	}
-	c.packed[n].pc = pc
+	p := &c.packed[n]
+	p.pc = int32(pc)
+	p.switches &^= packedWidePC
+	if int(p.pc) != pc {
+		if p.extra == 0 {
+			c.extra = append(c.extra, packedExtra{})
+			p.extra = uint32(len(c.extra))
+		}
+		c.extra[p.extra-1].pc = pc
+		p.switches |= packedWidePC
+	}
 }
 
 // setDisp replaces instruction n's Disp.

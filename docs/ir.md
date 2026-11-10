@@ -251,6 +251,11 @@ These representation differences are invisible at the IR level.
 | `OpCallGo` | `Args[0]` = Go function code pointer; `Args[1:]`; optional `Effect`; `Imm` = `abi.FloatPassing` | Calls a pointer-free Go function with scalar arguments through the Go register ABI (ABI0 word slots on 386), and returns the result register. |
 | `OpSyscall` | `Args[0]` = system call number; up to 6 more `Args` | Makes a raw Linux system call and returns its raw result, with errors as negative values. |
 
+Call addresses must be valid for the target. On 386, calls use the low 32 bits
+of a 64-bit address, including a `ParamNative` or `ConstNative` value built by a
+64-bit emitting process. Native values keep their declared process width;
+ordinary 64-bit call arguments still take two stack words.
+
 **Arguments.**
 - Call arguments are scalars of at most 64 bits.
 - For C calls, 8- and 16-bit values are zero-extended. 32-bit values are extended as the psABI says: loong64 and riscv64 sign-extend them, including unsigned ones.
@@ -259,6 +264,8 @@ These representation differences are invisible at the IR level.
 - An `OpSyscall` on 386 is `INT 0x80`: it passes the low 32 bits of the number and of each argument (EAX, then EBX, ECX, EDX, ESI, EDI and EBP), and its 64-bit result is EAX sign-extended, so `-errno` reads as on the 64-bit targets.
 
 **Results and stacks.** The Builder emits call results as 64-bit values (`Bits == 0`), or 32-bit ones for an `abi.FloatResult32` result; other results of narrower `Bits` are not specified. Calls need a platform stack (`abi.StackPlatform`).
+
+**Callable Go targets.** In `ContextGoManaged`, `OpCallGo` must select from a finite set of ordinary Go function constants or symbols, through native-width casts, `OpSelect`, or scalar Vars. The proof includes every Var initializer and assignment, including unreachable or later assignments. `Bind` checks every candidate entry. Parameters, loads, arithmetic, label parameters and generated entries cannot supply callable targets. See the [trust model](../README.md#safety--trust-model).
 
 **Float passing.** `Imm` is an `abi.FloatPassing` (`Builder.CallCWithFloats`, `CallGoWithFloats`): bit *i* marks `Args[1+i]` as a value that travels in a floating point register, and `FloatResult32` or `FloatResult64` marks a binary32 or binary64 result. Zero passes everything in integer registers. The IR stays untyped: a marked value is the IEEE bit pattern, and lowering converts at the boundary to the target's representation (riscv64 NaN-boxes binary32; ppc64le holds it in double format). `compile.Func.Floats` marks the generated function's own parameters and result the same way.
 - Validation requires marks only for arguments the call passes, each 32 or 64 bits wide, at most one result width, and a call `Bits` equal to that width. `OpSyscall` keeps `Imm == 0`.
@@ -399,7 +406,7 @@ Two rules apply:
 
 **Values.** `Builder.PredicateValue(p, w)` turns a predicate into a 0/1 value of `w` bits: each comparison node becomes an `OpCompare` at its operands' width, `And`/`Or` become `OpAnd`/`OpOr` and `Not` an `OpXor` with 1. Both sides of a short circuit are evaluated, which is unobservable because comparison leaves are pure (§8). `Builder.CompareValue` emits one `OpCompare`. Selection fuses an `OpSelect` whose condition is a single-use `OpCompare` into the comparison and a flag-reading select (`CMOVcc`, `CSEL`, `isel`) on the targets that have one.
 
-**Size limit.** A predicate's expanded size counts each use of a shared subtree. It is limited to `MaxPredicateNodes` (16,384), both per predicate and summed over all of a program's predicates. Each case of a `TermSwitch` counts as one node, in the switch and in the program's sum. A larger program fails validation with `ErrPredicateLimit`, and compiling it, or building it with a Builder, returns a `compile.LimitError` of kind `LimitPredicateNodes`. Cycles are invalid. Predicate walks use explicit worklists, so depth is unlimited.
+**Size limit.** A predicate's expanded size counts each use of a shared subtree. It is limited to `MaxPredicateNodes` (16,384), both per predicate and summed over all of a program's predicates. Each case of a `TermSwitch` counts as one node, in the switch and in the program's sum. A larger program fails validation with `ErrPredicateLimit`, and compiling it, or building it with a Builder, returns a `compile.LimitError` of kind `LimitPredicateNodes`. Cycles are invalid. Predicate walks use explicit worklists, so depth is unlimited. Lowering expands shared subtrees node by node. The optional [`opt.SharedPredicates`](opt.md) pass can share comparison blocks or simplify a shared predicate to a constant before compilation. Validation precedes every pass, so the expanded-size budget applies to the program as written.
 
 ## 6. The dominance rule
 

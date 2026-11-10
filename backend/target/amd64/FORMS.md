@@ -28,6 +28,16 @@ as noted in the rows. A width of `Bits=0` means 64 bits wherever the
 assembler accepts it. `PhysicalSize` is the authority for the size of any
 form not listed here.
 
+## Register views and overlays
+
+GP views at 64, 32, 16 and 8 bits address the corresponding part of
+one register. XMM scalar and vector uses are aliased register files. Byte
+codes 4-7 are overlaid registers: without REX they address AH/CH/DH/BH,
+and with REX they address SPL/BPL/SIL/DIL. Instructions requesting a low
+byte select the `gp8rex` view and force REX where needed; they never
+silently select a high byte. Size queries consult the same validity data
+without constructing names.
+
 ## Constants and moves
 
 | Opcode | Example | Bytes | Constraints |

@@ -22,9 +22,6 @@ var flag386Builds = []struct {
 	build func(b *nyanjit.Builder, x, y nyanjit.Value) (nyanjit.Predicate, nyanjit.Value)
 	// want matches the listing of the optimized tier; never must not.
 	want, never string
-	// platform limits the case to a platform frame: without one, a 64-bit
-	// overflow check needs a workspace and keeps the computed form.
-	platform bool
 }{
 	{name: "add-zero", w: 32, build: func(b *nyanjit.Builder, x, y nyanjit.Value) (nyanjit.Predicate, nyanjit.Value) {
 		s := b.Add(x, y)
@@ -57,10 +54,10 @@ var flag386Builds = []struct {
 		return b.Overflow(b.Mul(x, y)), nyanjit.Value{}
 	}, want: `\nimul E\w+, E\w+\nj(o|no) `, never: `cmp|imul E\w+\n|shr`},
 	// A pair's ADC or SBB leaves the 64-bit sign, carry and overflow.
-	{name: "overflow-add-64", w: 64, platform: true, build: func(b *nyanjit.Builder, x, y nyanjit.Value) (nyanjit.Predicate, nyanjit.Value) {
+	{name: "overflow-add-64", w: 64, build: func(b *nyanjit.Builder, x, y nyanjit.Value) (nyanjit.Predicate, nyanjit.Value) {
 		return b.Overflow(b.Add(x, y)), nyanjit.Value{}
 	}, want: `\nadd E\w+, E\w+\n(mov [^\n]*\n)*adc E\w+, E\w+\nj(o|no) `, never: `cmp|xor`},
-	{name: "overflow-sub-64", w: 64, platform: true, build: func(b *nyanjit.Builder, x, y nyanjit.Value) (nyanjit.Predicate, nyanjit.Value) {
+	{name: "overflow-sub-64", w: 64, build: func(b *nyanjit.Builder, x, y nyanjit.Value) (nyanjit.Predicate, nyanjit.Value) {
 		return b.Overflow(b.Sub(x, y)), nyanjit.Value{}
 	}, want: `\nsub E\w+, E\w+\n(mov [^\n]*\n)*sbb E\w+, E\w+\nj(o|no) `, never: `cmp|xor`},
 	{name: "add-carry-64", w: 64, build: func(b *nyanjit.Builder, x, y nyanjit.Value) (nyanjit.Predicate, nyanjit.Value) {
@@ -99,9 +96,6 @@ func TestI386FlagListings(t *testing.T) {
 			continue
 		}
 		for fi, f := range funcs {
-			if c.platform && f.Stack.Practice != abi.StackPlatform {
-				continue
-			}
 			u := lower386(t, compile.TierOptimized, func(b *nyanjit.Builder) {
 				x, y := b.ParamBits(c.w), b.ParamBits(c.w)
 				p, r := c.build(b, x, y)

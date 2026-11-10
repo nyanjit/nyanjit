@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"runtime"
-	"sync"
 
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/ir"
@@ -87,17 +86,13 @@ func legalizeVectorsWithMemoryFallback(source *ir.Program, options compileOption
 	}
 	// Phase 1 scalarizes labeled vector homes. Entry and call ABI remain scalar.
 	native = native && source.Control == nil && len(source.Variables) == 0
-	held := legalizedCode.Get().(*[]ir.Instruction)
-	code := *held
-	if cap(code) < len(source.Instructions) {
-		code = make([]ir.Instruction, 0, len(source.Instructions))
-	}
-	l := &vectorLegalizer{source: source, out: &ir.Program{Arity: source.Arity, Result: -1, Instructions: code}, values: make([]legalizedValue, len(source.Instructions)), boundary: make([]int, len(source.Instructions)+1), arch: arch, bits: bits, native: native, byteMemory: byteMemory, info: info}
+	l := &vectorLegalizer{source: source, out: &ir.Program{Arity: source.Arity, Result: -1}, values: make([]legalizedValue, len(source.Instructions)), boundary: make([]int, len(source.Instructions)+1), arch: arch, bits: bits, native: native, byteMemory: byteMemory, info: info}
 	l.initializeVariables()
 	l.out.ParameterTypes, l.out.Finalizers = source.ParameterTypes, source.Finalizers
 	if len(source.StackAreas) != 0 {
 		l.prepareStack()
 	}
+	l.out.Instructions = make([]ir.Instruction, 0, l.instructionCapacity())
 	budget := legalizedBudget(len(source.Instructions))
 	for id, ins := range source.Instructions {
 		if l.stack != nil && id == l.stack.zeroAt {
@@ -117,7 +112,12 @@ func legalizeVectorsWithMemoryFallback(source *ir.Program, options compileOption
 	}
 	l.boundary[len(source.Instructions)] = len(l.out.Instructions)
 	l.finishVariables()
-	l.out.Instructions = keepLegalizedCode(held, l.out.Instructions)
+	// Common native plans fit the estimate closely and transfer their storage
+	// directly. Conservative scalar/permutation bounds must not inflate the
+	// legalized program: compact them when the unused tail is large.
+	if cap(l.out.Instructions)-len(l.out.Instructions) > max(64, len(l.out.Instructions)/4) {
+		l.out.Instructions = append(make([]ir.Instruction, 0, len(l.out.Instructions)), l.out.Instructions...)
+	}
 	scalar := func(id int) int {
 		if id < 0 {
 			return id
@@ -223,24 +223,6 @@ func legalizeVectorsWithMemoryFallback(source *ir.Program, options compileOption
 	return l.out, l.reports, nil
 }
 
-// legalizedCode keeps the buffers legalization builds programs in. The
-// finished program gets an exact copy, so a recurring size grows its buffer
-// once instead of every legalization regrowing its own.
-var legalizedCode = sync.Pool{New: func() any { return new([]ir.Instruction) }}
-
-// keepLegalizedCode returns an exact copy of built and returns built's
-// storage to legalizedCode. Storage that outgrew scratchBufferLimit is not
-// kept, so the program keeps it instead of paying for a copy.
-func keepLegalizedCode(held *[]ir.Instruction, built []ir.Instruction) []ir.Instruction {
-	if bufferBytes(built) > scratchBufferLimit {
-		return built
-	}
-	out := append(make([]ir.Instruction, 0, len(built)), built...)
-	clear(built)
-	*held = built[:0]
-	legalizedCode.Put(held)
-	return out
-}
 func mapVectorPredicate(p *ir.PredicateExpr, scalar func(int) int) (*ir.PredicateExpr, error) {
 	if p == nil {
 		return nil, nil

@@ -36,7 +36,7 @@ func instructionText(ins Instruction) string {
 	if text := atomicReservationText(ins); text != "" {
 		return text
 	}
-	r := func(register uint8) string { return fmt.Sprintf("r%d", register) }
+	r := func(register uint8) string { return registerName(gpr, uint32(register)) }
 	a, b, c := r(uint8(ins.A)), r(uint8(ins.B)), r(uint8(ins.C))
 	three := func(name string) string { return fmt.Sprintf("%s %s, %s, %s", name, a, b, c) }
 	logicalImmediate := func(name string) string { return fmt.Sprintf("%s %s, %s, %#x", name, a, b, ins.Imm) }
@@ -95,7 +95,7 @@ func instructionText(ins Instruction) string {
 	case Mulld:
 		return three("mulld")
 	case Maddld:
-		return fmt.Sprintf("maddld %s, %s, %s, r%d", a, b, c, ins.D)
+		return fmt.Sprintf("maddld %s, %s, %s, %s", a, b, c, registerName(gpr, uint32(ins.D)))
 	case And:
 		return three("and")
 	case Or:
@@ -121,6 +121,12 @@ func instructionText(ins Instruction) string {
 		return fmt.Sprintf("rlwinm %s, %s, %d, %d, %d", a, b, ins.Shift, ins.Mask, ins.MaskEnd)
 	case Sradi:
 		return fmt.Sprintf("sradi %s, %s, %d", a, b, ins.Shift)
+	case Brd:
+		return fmt.Sprintf("brd %s, %s", a, b)
+	case Brw:
+		return fmt.Sprintf("brw %s, %s", a, b)
+	case Brh:
+		return fmt.Sprintf("brh %s, %s", a, b)
 	case Extsb:
 		return fmt.Sprintf("extsb %s, %s", a, b)
 	case Extsh:
@@ -212,56 +218,56 @@ func instructionText(ins Instruction) string {
 		}
 		return fmt.Sprintf("bc %d, %d, %#x", ins.BO, ins.BI, int64(ins.PC)+ins.Imm)
 	case Lfs:
-		return fmt.Sprintf("lfs f%d, %d(r%d)", ins.A, ins.Imm, ins.B)
+		return fmt.Sprintf("lfs %s, %d(%s)", registerName(fpr, uint32(ins.A)), ins.Imm, registerName(gpr, uint32(ins.B)))
 	case Fneg, Fabs:
 		op := "fneg"
 		if ins.Op == Fabs {
 			op = "fabs"
 		}
-		return fmt.Sprintf("%s f%d, f%d", op, ins.A, ins.B)
+		return fmt.Sprintf("%s %s, %s", op, registerName(fpr, uint32(ins.A)), registerName(fpr, uint32(ins.B)))
 	case Fmr:
-		return fmt.Sprintf("fmr f%d, f%d", ins.A, ins.B)
+		return fmt.Sprintf("fmr %s, %s", registerName(fpr, uint32(ins.A)), registerName(fpr, uint32(ins.B)))
 	case Lfd:
-		return fmt.Sprintf("lfd f%d, %d(%s)", ins.A, ins.Imm, b)
+		return fmt.Sprintf("lfd %s, %d(%s)", registerName(fpr, uint32(ins.A)), ins.Imm, b)
 	case Stfd:
-		return fmt.Sprintf("stfd f%d, %d(%s)", ins.A, ins.Imm, b)
+		return fmt.Sprintf("stfd %s, %d(%s)", registerName(fpr, uint32(ins.A)), ins.Imm, b)
 	case Lvx:
-		return fmt.Sprintf("lvx v%d, %s, %s", ins.A, b, c)
+		return fmt.Sprintf("lvx %s, %s, %s", registerName(vr, uint32(ins.A)), b, c)
 	case Stvx:
-		return fmt.Sprintf("stvx v%d, %s, %s", ins.A, b, c)
+		return fmt.Sprintf("stvx %s, %s, %s", registerName(vr, uint32(ins.A)), b, c)
 	case Mfcr:
 		return "mfcr " + a
 	case Mtcrf:
 		return fmt.Sprintf("mtcrf %#x, %s", ins.Imm, a)
 	case Mtvsrd:
-		return fmt.Sprintf("mtvsrd vs%d, %s", ins.A, b)
+		return fmt.Sprintf("mtvsrd %s, %s", registerName(vsr, uint32(ins.A)), b)
 	case Mfvsrd:
-		return fmt.Sprintf("mfvsrd %s, vs%d", a, ins.B)
+		return fmt.Sprintf("mfvsrd %s, %s", a, registerName(vsr, uint32(ins.B)))
 	case Mfvsrwz:
-		return fmt.Sprintf("mfvsrwz %s, vs%d", a, ins.B)
+		return fmt.Sprintf("mfvsrwz %s, %s", a, registerName(vsr, uint32(ins.B)))
 	case Xxsldwi:
-		return fmt.Sprintf("xxsldwi vs%d, vs%d, vs%d, %d", ins.A, ins.B, ins.C, ins.Shift)
+		return fmt.Sprintf("xxsldwi %s, %s, %s, %d", registerName(vsr, uint32(ins.A)), registerName(vsr, uint32(ins.B)), registerName(vsr, uint32(ins.C)), ins.Shift)
 	case Xscvspdpn:
-		return fmt.Sprintf("xscvspdpn vs%d, vs%d", ins.A, ins.B)
+		return fmt.Sprintf("xscvspdpn %s, %s", registerName(vsr, uint32(ins.A)), registerName(vsr, uint32(ins.B)))
 	case Xscvdpspn:
-		return fmt.Sprintf("xscvdpspn vs%d, vs%d", ins.A, ins.B)
+		return fmt.Sprintf("xscvdpspn %s, %s", registerName(vsr, uint32(ins.A)), registerName(vsr, uint32(ins.B)))
 	case Frsp:
-		return fmt.Sprintf("frsp f%d, f%d", ins.A, ins.B)
+		return fmt.Sprintf("frsp %s, %s", registerName(fpr, uint32(ins.A)), registerName(fpr, uint32(ins.B)))
 	case Fsqrt:
 		name := "fsqrt"
 		if ins.Bits == 32 {
 			name += "s"
 		}
-		return fmt.Sprintf("%s f%d, f%d", name, ins.A, ins.B)
+		return fmt.Sprintf("%s %s, %s", name, registerName(fpr, uint32(ins.A)), registerName(fpr, uint32(ins.B)))
 	case Fadd, Fsub, Fmul, Fdiv, Fmadd:
 		name := map[Opcode]string{Fadd: "fadd", Fsub: "fsub", Fmul: "fmul", Fdiv: "fdiv", Fmadd: "fmadd"}[ins.Op]
 		if ins.Bits == 32 {
 			name += "s"
 		}
 		if ins.Op == Fmadd {
-			return fmt.Sprintf("%s f%d, f%d, f%d, f%d", name, ins.A, ins.B, ins.C, ins.D)
+			return fmt.Sprintf("%s %s, %s, %s, %s", name, registerName(fpr, uint32(ins.A)), registerName(fpr, uint32(ins.B)), registerName(fpr, uint32(ins.C)), registerName(fpr, uint32(ins.D)))
 		}
-		return fmt.Sprintf("%s f%d, f%d, f%d", name, ins.A, ins.B, ins.C)
+		return fmt.Sprintf("%s %s, %s, %s", name, registerName(fpr, uint32(ins.A)), registerName(fpr, uint32(ins.B)), registerName(fpr, uint32(ins.C)))
 	case Mflr:
 		return "mflr " + a
 	case Mtlr:
@@ -281,20 +287,20 @@ func instructionText(ins Instruction) string {
 	case Divd, Divdu, Divw, Divwu, Modsd, Modud, Modsw, Moduw:
 		return three(map[Opcode]string{Divd: "divd", Divdu: "divdu", Divw: "divw", Divwu: "divwu", Modsd: "modsd", Modud: "modud", Modsw: "modsw", Moduw: "moduw"}[ins.Op])
 	case Mtvsrwa:
-		return fmt.Sprintf("mtvsrwa vs%d, %s", ins.A, b)
+		return fmt.Sprintf("mtvsrwa %s, %s", registerName(vsr, uint32(ins.A)), b)
 	case Mtvsrwz:
-		return fmt.Sprintf("mtvsrwz vs%d, %s", ins.A, b)
+		return fmt.Sprintf("mtvsrwz %s, %s", registerName(vsr, uint32(ins.A)), b)
 	case Fcfid, Fcfidu:
 		name := map[Opcode]string{Fcfid: "fcfid", Fcfidu: "fcfidu"}[ins.Op]
 		if ins.Bits == 32 {
 			name += "s"
 		}
-		return fmt.Sprintf("%s f%d, f%d", name, ins.A, ins.B)
+		return fmt.Sprintf("%s %s, %s", name, registerName(fpr, uint32(ins.A)), registerName(fpr, uint32(ins.B)))
 	case Fctidz, Fctiduz, Fctiwz, Fctiwuz:
 		name := map[Opcode]string{Fctidz: "fctidz", Fctiduz: "fctiduz", Fctiwz: "fctiwz", Fctiwuz: "fctiwuz"}[ins.Op]
-		return fmt.Sprintf("%s f%d, f%d", name, ins.A, ins.B)
+		return fmt.Sprintf("%s %s, %s", name, registerName(fpr, uint32(ins.A)), registerName(fpr, uint32(ins.B)))
 	case Fcmpu:
-		return fmt.Sprintf("fcmpu cr0, f%d, f%d", ins.B, ins.C)
+		return fmt.Sprintf("fcmpu cr0, %s, %s", registerName(fpr, uint32(ins.B)), registerName(fpr, uint32(ins.C)))
 	case Cror, Crnor:
 		name := "cror"
 		if ins.Op == Crnor {
@@ -304,9 +310,9 @@ func instructionText(ins Instruction) string {
 	case Blr:
 		return "blr"
 	case dcbt:
-		return fmt.Sprintf("dcbt 0, r%d", ins.B)
+		return fmt.Sprintf("dcbt 0, %s", registerName(gpr, uint32(ins.B)))
 	case dcbtst:
-		return fmt.Sprintf("dcbtst 0, r%d", ins.B)
+		return fmt.Sprintf("dcbtst 0, %s", registerName(gpr, uint32(ins.B)))
 	case Sync:
 		return "sync"
 	case Isync:

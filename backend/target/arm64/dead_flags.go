@@ -4,6 +4,7 @@ import (
 	"sort"
 
 	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/moriyoshi/nyanjit/backend/op"
 )
 
 const everyFlag = machine.FlagSign | machine.FlagZero | machine.FlagCarry
@@ -72,9 +73,9 @@ func flagCandidate(i *machine.Instruction) bool {
 	case machine.OpBinary:
 		return binaryFlagBits(i.Arithmetic) != 0
 	case machine.OpBinaryImmediate:
-		return binaryFlagBits(i.Arithmetic) != 0 && i.A != 31
+		return binaryFlagBits(i.Arithmetic) != 0 && i.A != overlaidGPRegister
 	case machine.OpDec:
-		return i.A != 31
+		return i.A != overlaidGPRegister
 	}
 	return false
 }
@@ -169,6 +170,14 @@ func killedFlags(s *machine.Stream, code []machine.Instruction, n int) machine.F
 	m := s.ModifiedFlagsAt(n)
 	if m == 0 {
 		return 0
+	}
+	// Baseline facts conservatively invalidate flags at CAS. Only the
+	// exclusive expansion actually overwrites them; its measured size
+	// distinguishes it from the shorter LSE sequence, which keeps NZCV.
+	if code[n].Op == machine.OpAtomic && code[n].Arithmetic == op.OpAtomicCompareSwap {
+		if size := atomicSize(code[n], false); size == 0 || s.SizeAt(n) != size {
+			return 0
+		}
 	}
 	return m & FlagFacts(code[n]).Modified
 }

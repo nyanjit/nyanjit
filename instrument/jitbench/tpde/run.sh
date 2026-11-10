@@ -7,9 +7,11 @@ set -e
 D=$(cd "$(dirname "$0")" && pwd)
 J=$(cd "$D/.." && pwd)
 CPU=${1:-0}
-[ -x "$J/.build/tpde/tpdebench" ] || "$D/build.sh"
+if [ ! -x "$J/.build/tpde/tpdebench" ] || [ "$D/harness/bench.cpp" -nt "$J/.build/tpde/tpdebench" ]; then
+	"$D/build.sh"
+fi
 exec docker run --rm --name "nyanjit-bench-tpde-run-$CPU-$$" --cpuset-cpus "$CPU" \
-	-u "$(id -u):$(id -g)" -v "$J/.build/tpde:/work:ro" -w /work nyanjit-bench-tpde:local sh -c '
+	-e BITS="${BITS:-64}" -u "$(id -u):$(id -g)" -v "$J/.build/tpde:/work:ro" -w /work nyanjit-bench-tpde:local sh -c '
 		./tpdebench -header
 		for k in tiny chain100 chain1000 loop pressure collatz fp; do
 			for v in alloca ssa; do

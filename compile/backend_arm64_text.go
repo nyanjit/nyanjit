@@ -5,7 +5,7 @@ import (
 )
 
 var arm64FrameBytes = targetarm64.FrameBytes
-var arm64FlagEffect = targetarm64.FlagEffect
+var arm64ModifiedFlags = targetarm64.ModifiedFlags
 var arm64PhysicalSize = targetarm64.PhysicalSize
 
 type arm64TextAdapter struct{ *targetarm64.TextAssembler }

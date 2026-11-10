@@ -33,7 +33,7 @@ func jumpTableHeadWords(n uint64) int {
 // validJumpTableOperands checks the registers and the table length of an
 // OpJumpTable, whose entries may still be labels.
 func validJumpTableOperands(ins *machine.Instruction) bool {
-	return len(ins.Table) >= 2 && validGeneralRegisters(ins.A, ins.B) && ins.A != 31 && ins.B != 31 && ins.A != ins.B &&
+	return len(ins.Table) >= 2 && validGeneralRegisters(ins.A, ins.B) && validRegister(xn, uint32(ins.A)) && validRegister(xn, uint32(ins.B)) && ins.A != ins.B &&
 		ins.A != 16 && ins.A != 17 && ins.B != 16 && ins.B != 17
 }
 
@@ -58,6 +58,9 @@ func jumpTableSize(ins *machine.Instruction) int {
 
 // JumpTable implements OpJumpTable.
 func (e *ByteAssembler) JumpTable(ins machine.Instruction) error {
+	if !e.requireRegister(xn, uint32(ins.A)) || !e.requireRegister(xn, uint32(ins.B)) {
+		return e.err
+	}
 	if !e.require(validJumpTable(&ins, e.pc)) {
 		return e.err
 	}
@@ -86,10 +89,10 @@ func (e *TextAssembler) JumpTable(ins machine.Instruction) error {
 	}
 	e.Constant(ins.B, uint64(len(ins.Table)-1))
 	start := e.pc + 4*6
-	e.line("cmp X%d, X%d", ins.A, ins.B)
-	e.line("csel X%d, X%d, X%d, lo", ins.B, ins.A, ins.B)
+	e.line("cmp %s, %s", registerName(xnOrZR, uint32(ins.A), 64), registerName(xnOrZR, uint32(ins.B), 64))
+	e.line("csel %s, %s, %s, lo", registerName(xnOrZR, uint32(ins.B), 64), registerName(xnOrZR, uint32(ins.A), 64), registerName(xnOrZR, uint32(ins.B), 64))
 	e.line("adr X16, 0x%x", start)
-	e.line("ldrsw X17, [X16, X%d, lsl #2]", ins.B)
+	e.line("ldrsw X17, [X16, %s, lsl #2]", registerName(xnOrZR, uint32(ins.B), 64))
 	e.line("add X16, X16, X17")
 	e.line("br X16")
 	for _, target := range ins.Table {

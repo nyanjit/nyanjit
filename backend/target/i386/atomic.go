@@ -146,19 +146,34 @@ func atomic32(x *expansion, ins machine.Instruction) {
 	load := func(r backend.Register) {
 		switch w {
 		case 8:
-			x.emit(atomicMemory(nil, r, b, 0x0f, 0xb6), "movzx %s, byte ptr %s", name(r), mem)
+			x.emit(atomicMemory(nil, r, b, 0x0f, 0xb6))
+			if x.text {
+				x.describe("movzx %s, byte ptr %s", name(r), mem)
+			}
 		case 16:
-			x.emit(atomicMemory(nil, r, b, 0x0f, 0xb7), "movzx %s, word ptr %s", name(r), mem)
+			x.emit(atomicMemory(nil, r, b, 0x0f, 0xb7))
+			if x.text {
+				x.describe("movzx %s, word ptr %s", name(r), mem)
+			}
 		default:
-			x.emit(atomicMemory(nil, r, b, 0x8b), "mov %s, dword ptr %s", name(r), mem)
+			x.emit(atomicMemory(nil, r, b, 0x8b))
+			if x.text {
+				x.describe("mov %s, dword ptr %s", name(r), mem)
+			}
 		}
 	}
 	extend := func(from backend.Register) {
 		switch w {
 		case 8:
-			x.emit([]byte{0x0f, 0xb6, modRM(3, byte(a), byte(from))}, "movzx %s, %s", name(a), atomicRegisterName(from, 8))
+			x.emit([]byte{0x0f, 0xb6, modRM(3, byte(a), byte(from))})
+			if x.text {
+				x.describe("movzx %s, %s", name(a), atomicRegisterName(from, 8))
+			}
 		case 16:
-			x.emit([]byte{0x0f, 0xb7, modRM(3, byte(a), byte(from))}, "movzx %s, %s", name(a), name16(from))
+			x.emit([]byte{0x0f, 0xb7, modRM(3, byte(a), byte(from))})
+			if x.text {
+				x.describe("movzx %s, %s", name(a), name16(from))
+			}
 		default:
 			x.mov(a, from)
 		}
@@ -168,14 +183,23 @@ func atomic32(x *expansion, ins machine.Instruction) {
 		load(a)
 	case op.OpAtomicStore:
 		x.mov(edx, c)
-		x.emit(atomicMemory(append([]byte(nil), size...), edx, b, rm(0x87)...), "xchg %s ptr %s, %s", ptr, mem, atomicRegisterName(edx, w))
+		x.emit(atomicMemory(append([]byte(nil), size...), edx, b, rm(0x87)...))
+		if x.text {
+			x.describe("xchg %s ptr %s, %s", ptr, mem, atomicRegisterName(edx, w))
+		}
 	case op.OpAtomicAdd:
 		x.mov(edx, c)
-		x.emit(atomicMemory(locked, edx, b, rm(0x0f, 0xc1)...), "lock xadd %s ptr %s, %s", ptr, mem, atomicRegisterName(edx, w))
+		x.emit(atomicMemory(locked, edx, b, rm(0x0f, 0xc1)...))
+		if x.text {
+			x.describe("lock xadd %s ptr %s, %s", ptr, mem, atomicRegisterName(edx, w))
+		}
 		extend(edx)
 	case op.OpAtomicSwap:
 		x.mov(edx, c)
-		x.emit(atomicMemory(append([]byte(nil), size...), edx, b, rm(0x87)...), "xchg %s ptr %s, %s", ptr, mem, atomicRegisterName(edx, w))
+		x.emit(atomicMemory(append([]byte(nil), size...), edx, b, rm(0x87)...))
+		if x.text {
+			x.describe("xchg %s ptr %s, %s", ptr, mem, atomicRegisterName(edx, w))
+		}
 		extend(edx)
 	case op.OpAtomicAnd, op.OpAtomicOr, op.OpAtomicXor:
 		opcode := map[op.Opcode]byte{op.OpAtomicAnd: aluAnd, op.OpAtomicOr: aluOr, op.OpAtomicXor: aluXor}[ins.Arithmetic]
@@ -184,13 +208,19 @@ func atomic32(x *expansion, ins machine.Instruction) {
 		x.bind(retry)
 		x.mov(edx, eax)
 		x.alu(opcode, edx, c)
-		x.emit(atomicMemory(locked, edx, b, rm(0x0f, 0xb1)...), "lock cmpxchg %s ptr %s, %s", ptr, mem, atomicRegisterName(edx, w))
+		x.emit(atomicMemory(locked, edx, b, rm(0x0f, 0xb1)...))
+		if x.text {
+			x.describe("lock cmpxchg %s ptr %s, %s", ptr, mem, atomicRegisterName(edx, w))
+		}
 		x.branch(ccNotEqual, retry)
 		extend(eax)
 	case op.OpAtomicCompareSwap:
 		x.mov(eax, c)
 		x.mov(edx, d)
-		x.emit(atomicMemory(locked, edx, b, rm(0x0f, 0xb1)...), "lock cmpxchg %s ptr %s, %s", ptr, mem, atomicRegisterName(edx, w))
+		x.emit(atomicMemory(locked, edx, b, rm(0x0f, 0xb1)...))
+		if x.text {
+			x.describe("lock cmpxchg %s ptr %s, %s", ptr, mem, atomicRegisterName(edx, w))
+		}
 		extend(eax)
 	}
 }
@@ -203,27 +233,54 @@ func atomic64(x *expansion, ins machine.Instruction) {
 	x.load(esi, s)
 	switch ins.Arithmetic {
 	case op.OpAtomicLoad:
-		x.emit([]byte{0xf3, 0x0f, 0x7e, modRM(0, 0, byte(esi))}, "movq xmm0, qword ptr [ESI]")
-		x.sse(0x66, 0x7e, 0, byte(eax), "movd EAX, xmm0")
-		x.emit([]byte{0x66, 0x0f, 0x73, modRM(3, 2, 0), 32}, "psrlq xmm0, 32")
-		x.sse(0x66, 0x7e, 0, byte(edx), "movd EDX, xmm0")
+		x.emit([]byte{0xf3, 0x0f, 0x7e, modRM(0, 0, byte(esi))})
+		if x.text {
+			x.describe("movq xmm0, qword ptr [ESI]")
+		}
+		x.sse(0x66, 0x7e, 0, byte(eax))
+		if x.text {
+			x.describe("movd EAX, xmm0")
+		}
+		x.emit([]byte{0x66, 0x0f, 0x73, modRM(3, 2, 0), 32})
+		if x.text {
+			x.describe("psrlq xmm0, 32")
+		}
+		x.sse(0x66, 0x7e, 0, byte(edx))
+		if x.text {
+			x.describe("movd EDX, xmm0")
+		}
 		return
 	case op.OpAtomicStore:
 		x.sseMemory(0xf3, 0x7e, 0, s+1, "movq")
-		x.emit([]byte{0x66, 0x0f, 0xd6, modRM(0, 0, byte(esi))}, "movq qword ptr [ESI], xmm0")
-		x.emit([]byte{0x0f, 0xae, 0xf0}, "mfence")
+		x.emit([]byte{0x66, 0x0f, 0xd6, modRM(0, 0, byte(esi))})
+		if x.text {
+			x.describe("movq qword ptr [ESI], xmm0")
+		}
+		x.emit([]byte{0x0f, 0xae, 0xf0})
+		if x.text {
+			x.describe("mfence")
+		}
 		return
 	case op.OpAtomicCompareSwap:
 		x.load(eax, s+1)
 		x.load(edx, s+2)
 		x.load(ebx, s+3)
 		x.load(ecx, s+4)
-		x.emit([]byte{0xf0, 0x0f, 0xc7, modRM(0, 1, byte(esi))}, "lock cmpxchg8b qword ptr [ESI]")
+		x.emit([]byte{0xf0, 0x0f, 0xc7, modRM(0, 1, byte(esi))})
+		if x.text {
+			x.describe("lock cmpxchg8b qword ptr [ESI]")
+		}
 		return
 	}
 	// A torn first read only costs a retry: CMPXCHG8B reloads EDX:EAX.
-	x.emit([]byte{0x8b, modRM(0, byte(eax), byte(esi))}, "mov EAX, dword ptr [ESI]")
-	x.emit([]byte{0x8b, modRM(1, byte(edx), byte(esi)), 4}, "mov EDX, dword ptr [ESI + 4]")
+	x.emit([]byte{0x8b, modRM(0, byte(eax), byte(esi))})
+	if x.text {
+		x.describe("mov EAX, dword ptr [ESI]")
+	}
+	x.emit([]byte{0x8b, modRM(1, byte(edx), byte(esi)), 4})
+	if x.text {
+		x.describe("mov EDX, dword ptr [ESI + 4]")
+	}
 	if ins.Arithmetic == op.OpAtomicSwap {
 		x.load(ebx, s+1)
 		x.load(ecx, s+2)
@@ -239,11 +296,20 @@ func atomic64(x *expansion, ins machine.Instruction) {
 		x.mov(ebx, eax)
 		x.mov(ecx, edx)
 		m, text := x.memory(byte(ebx), s+1)
-		x.emit(append([]byte{low}, m...), "%s EBX, dword ptr %s", aluMnemonics[low-2], text)
+		x.emit(append([]byte{low}, m...))
+		if x.text {
+			x.describe("%s EBX, dword ptr %s", aluMnemonics[low-2], text)
+		}
 		m, text = x.memory(byte(ecx), s+2)
-		x.emit(append([]byte{high}, m...), "%s ECX, dword ptr %s", aluMnemonics[high-2], text)
+		x.emit(append([]byte{high}, m...))
+		if x.text {
+			x.describe("%s ECX, dword ptr %s", aluMnemonics[high-2], text)
+		}
 	}
-	x.emit([]byte{0xf0, 0x0f, 0xc7, modRM(0, 1, byte(esi))}, "lock cmpxchg8b qword ptr [ESI]")
+	x.emit([]byte{0xf0, 0x0f, 0xc7, modRM(0, 1, byte(esi))})
+	if x.text {
+		x.describe("lock cmpxchg8b qword ptr [ESI]")
+	}
 	x.branch(ccNotEqual, retry)
 }
 

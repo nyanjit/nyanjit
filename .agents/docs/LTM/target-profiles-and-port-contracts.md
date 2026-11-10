@@ -35,6 +35,18 @@ Iterative reachability, scheduling and deferred materialization replaced recursi
 - `backend/target/`, `compile/*target.go`: target encoders and lowering.
 - `.github/workflows/ci.yml`, `.github/workflows/e2e-linux.yml`, `e2e/crossbuild.star`: native/version/cross-build coverage.
 
+## POWER10 byte reversal (2026-11-06)
+
+User-approved ppc64.Brd/Brw/Brh expose the concrete ISA 3.1 instructions;
+raw callers ensure CPU support. Both compiler tiers select them through the
+existing NewEmitterForCPU level. Brw/Brh reverse each lane independently,
+so portable 32/16-bit results also need a non-record Rldicl to zero upper
+lanes. Brd alone handles 64 bits. They preserve CR/XER and write only the
+result register; older CPU levels retain their rotate/insert expansions.
+LLVM encodings, POWER8/9/10 QEMU checks, both-tier execution and all frozen
+baseline outcomes pass. This is not hardware cache/performance evidence.
+See [the report](../JOURNAL.md#power10-byte-reversal-completion-2026-11-06).
+
 ## Test Coverage
 
 Parity acceptance recorded 462 package/build checks (120 amd64, 120 arm64, 116 riscv64, 106 386), then 1,465 Linux matrix checks with 16 skips on Go 1.26.9/1.27.2. LoongArch's integer/FP sweep ran 178,562 executions. Missing SSE2 is negatively tested with a `GO386=softfloat` driver on `qemu32,-sse2`. These counts describe historical harness coverage, not independent test cases.

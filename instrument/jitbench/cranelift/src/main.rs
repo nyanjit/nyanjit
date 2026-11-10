@@ -15,7 +15,6 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::{ArenaMemoryProvider, JITBuilder, JITModule};
 use cranelift_module::{default_libcall_names, Module};
 
-const I64: types::Type = types::I64;
 const F64: types::Type = types::F64;
 
 struct Kernel {
@@ -62,8 +61,9 @@ fn chain1000(b: &mut FunctionBuilder) {
 }
 
 fn var(b: &mut FunctionBuilder, init: i64) -> Variable {
-    let v = b.declare_var(I64);
-    let c = b.ins().iconst(I64, init);
+    let word = b.func.signature.params[0].value_type;
+    let v = b.declare_var(word);
+    let c = b.ins().iconst(word, init);
     b.def_var(v, c);
     v
 }
@@ -148,7 +148,8 @@ fn collatz(b: &mut FunctionBuilder) {
     let n = b.block_params(e)[0];
     let x = var(b, 1);
     let total = var(b, 0);
-    let y = b.declare_var(I64);
+    let word = b.func.signature.params[0].value_type;
+    let y = b.declare_var(word);
     let outer = b.create_block();
     let outer_body = b.create_block();
     let inner = b.create_block();
@@ -372,6 +373,7 @@ impl Binder {
 }
 
 struct Jit {
+    word: types::Type,
     isa: OwnedTargetIsa,
     ctx: Context,
     fctx: FunctionBuilderContext,
@@ -383,9 +385,9 @@ impl Jit {
         self.ctx.clear();
         let mut sig = Signature::new(self.isa.default_call_conv());
         for _ in 0..k.args {
-            sig.params.push(AbiParam::new(I64));
+            sig.params.push(AbiParam::new(self.word));
         }
-        sig.returns.push(AbiParam::new(I64));
+        sig.returns.push(AbiParam::new(self.word));
         self.ctx.func.signature = sig.clone();
         self.ctx.func.name = UserFuncName::user(0, 0);
         let mut b = FunctionBuilder::new(&mut self.ctx.func, &mut self.fctx);
@@ -438,7 +440,7 @@ fn cross_compile(jit: &mut Jit, only: Option<&str>, config: &str, budget: f64, r
             cs.push(sc / n as f64);
         }
         let (b, c) = (median(&mut bs), median(&mut cs));
-        println!("{:<10} {:<6} {:>10.0} {:>10.0} {:>10.0} {:>8}", k.name, config, b, c, b + c, size);
+        println!("{:<10} {:<6} {:>10.0} {:>10.0} {:>10.0} {:>8}", kernel_name(k.name, jit.word), config, b, c, b + c, size);
     }
 }
 
@@ -452,7 +454,23 @@ fn usage() -> ! {
     std::process::exit(2)
 }
 
+fn kernel_name(name: &str, word: types::Type) -> String {
+    if word == types::I32 {
+        format!("{name}.i32")
+    } else {
+        name.to_string()
+    }
+}
+
 fn main() {
+    let word = match std::env::var("BITS").as_deref() {
+        Err(_) | Ok("") | Ok("64") => types::I64,
+        Ok("32") => types::I32,
+        _ => {
+            eprintln!("BITS must be 32 or 64");
+            std::process::exit(2)
+        }
+    };
     let mut config = "speed".to_string();
     let mut only: Option<String> = None;
     let mut mode = BindMode::Fresh;
@@ -509,7 +527,7 @@ fn main() {
     };
     let isa = builder.finish(settings::Flags::new(flags)).unwrap();
 
-    let mut jit = Jit { isa: isa.clone(), ctx: Context::new(), fctx: FunctionBuilderContext::new() };
+    let mut jit = Jit { word, isa: isa.clone(), ctx: Context::new(), fctx: FunctionBuilderContext::new() };
     let mut binder = Binder { isa, mode, module: None, defined: 0 };
     let budget = budget_ms * 1e6;
 
@@ -532,7 +550,7 @@ fn main() {
             jit.ctx.set_disasm(true);
             jit.compile();
             let cc = jit.ctx.compiled_code().unwrap();
-            let base = format!("{dir}/{}-{config}", k.name);
+            let base = format!("{dir}/{}-{config}", kernel_name(k.name, word));
             std::fs::write(format!("{base}.vcode"), cc.vcode.as_deref().unwrap_or("")).unwrap();
             std::fs::write(format!("{base}.bin"), cc.code_buffer()).unwrap();
             std::fs::write(format!("{base}.clif"), format!("{}", jit.ctx.func.display())).unwrap();
@@ -577,15 +595,24 @@ fn main() {
         let p = binder.bind(&sig, align, jit.bytes());
         let mut best = f64::MAX;
         let mut result = 0u64;
+        let a = if word == types::I32 && k.name == "collatz" { 10_000 } else { k.a };
         for _ in 0..7 {
             let t0 = Instant::now();
             result = unsafe {
-                if k.args == 2 {
+                if word == types::I32 {
+                    if k.args == 2 {
+                        let f: extern "C" fn(u32, u32) -> u32 = std::mem::transmute(p);
+                        f(std::hint::black_box(a as u32), std::hint::black_box(k.b as u32)) as u64
+                    } else {
+                        let f: extern "C" fn(u32) -> u32 = std::mem::transmute(p);
+                        f(std::hint::black_box(a as u32)) as u64
+                    }
+                } else if k.args == 2 {
                     let f: extern "C" fn(u64, u64) -> u64 = std::mem::transmute(p);
-                    f(std::hint::black_box(k.a), std::hint::black_box(k.b))
+                    f(std::hint::black_box(a), std::hint::black_box(k.b))
                 } else {
                     let f: extern "C" fn(u64) -> u64 = std::mem::transmute(p);
-                    f(std::hint::black_box(k.a))
+                    f(std::hint::black_box(a))
                 }
             };
             best = best.min(t0.elapsed().as_nanos() as f64);
@@ -593,7 +620,7 @@ fn main() {
         binder.release();
         println!(
             "{:<10} {:<6} {:>8.2}us {:>8.2}us {:>8.2}us {:>8.2}us {:>9.1} {:>8} {:>10.3}us {}",
-            k.name,
+            kernel_name(k.name, word),
             config,
             b / 1e3,
             c / 1e3,

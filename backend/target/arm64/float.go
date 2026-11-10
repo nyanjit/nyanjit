@@ -44,6 +44,12 @@ func fpArithmeticWord(operation op.Opcode, width uint8) uint32 {
 	return base
 }
 
+// Keep naming outside the input closure: its byte path must remain cheap
+// enough for Go to inline even when it only reads an existing FP register.
+func floatInputText(width uint8, vector, integer uint32) string {
+	return fmt.Sprintf("fmov %s, %s", registerName(sd, vector, width), registerName(xnOrZR, integer, width))
+}
+
 func floatPlan(ins machine.Instruction, text bool) concretePlan {
 	if !validFloat(&ins) {
 		return concretePlan{}
@@ -75,7 +81,7 @@ func floatPlan(ins machine.Instruction, text bool) concretePlan {
 		}
 		emit(fpMoveToVector(w, t, uint32(r)))
 		if text {
-			out.parts[out.n-1].text = formatText("fmov %s%d, %s%d", fpr(w), t, gpr(w), r)
+			out.parts[out.n-1].text = floatInputText(w, t, uint32(r))
 		}
 		return t
 	}
@@ -94,7 +100,7 @@ func floatPlan(ins machine.Instruction, text bool) concretePlan {
 			if d != s {
 				emit(base | s<<5 | d)
 				if text {
-					out.parts[out.n-1].text = formatText("fmov %s%d, %s%d", fpr(w), d, fpr(w), s)
+					out.parts[out.n-1].text = formatText("fmov %s, %s", registerNameFor(fpr(w), uint32(d)), registerNameFor(fpr(w), uint32(s)))
 				}
 			}
 		} else if backend.IsVectorRegister(ins.A) {
@@ -102,7 +108,7 @@ func floatPlan(ins machine.Instruction, text bool) concretePlan {
 		} else {
 			emit(fpMoveToInteger(w, uint32(ins.A), uint32(backend.VectorNumber(ins.B))))
 			if text {
-				out.parts[out.n-1].text = formatText("fmov %s%d, %s%d", gpr(w), ins.A, fpr(w), backend.VectorNumber(ins.B))
+				out.parts[out.n-1].text = formatText("fmov %s, %s", registerNameFor(gpr(w), uint32(ins.A)), registerNameFor(fpr(w), uint32(backend.VectorNumber(ins.B))))
 			}
 		}
 		return out
@@ -118,7 +124,7 @@ func floatPlan(ins machine.Instruction, text bool) concretePlan {
 		}
 		emit(base | src<<5 | d)
 		if text {
-			out.parts[out.n-1].text = formatText("%s %s%d, %s%d", name, fpr(w), d, fpr(w), src)
+			out.parts[out.n-1].text = formatText("%s %s, %s", name, registerNameFor(fpr(w), uint32(d)), registerNameFor(fpr(w), uint32(src)))
 		}
 	} else if ins.Op == machine.OpFloatUnary {
 		sw, word, name := w, uint32(0x1e21c000), "fsqrt"
@@ -136,7 +142,7 @@ func floatPlan(ins machine.Instruction, text bool) concretePlan {
 		s := input(ins.B, 16, sw)
 		emit(word | s<<5 | d)
 		if text {
-			out.parts[out.n-1].text = formatText("%s %s%d, %s%d", name, fpr(w), d, fpr(sw), s)
+			out.parts[out.n-1].text = formatText("%s %s, %s", name, registerNameFor(fpr(w), uint32(d)), registerNameFor(fpr(sw), uint32(s)))
 		}
 	} else {
 		a, b := input(ins.B, 16, w), input(ins.C, 17, w)
@@ -148,19 +154,19 @@ func floatPlan(ins machine.Instruction, text bool) concretePlan {
 			}
 			emit(base | b<<16 | c<<10 | a<<5 | d)
 			if text {
-				out.parts[out.n-1].text = formatText("fmadd %s%d, %s%d, %s%d, %s%d", fpr(w), d, fpr(w), a, fpr(w), b, fpr(w), c)
+				out.parts[out.n-1].text = formatText("fmadd %s, %s, %s, %s", registerNameFor(fpr(w), uint32(d)), registerNameFor(fpr(w), uint32(a)), registerNameFor(fpr(w), uint32(b)), registerNameFor(fpr(w), uint32(c)))
 			}
 		} else {
 			emit(fpArithmeticWord(ins.Arithmetic, w) | b<<16 | a<<5 | d)
 			if text {
-				out.parts[out.n-1].text = formatText("%s %s%d, %s%d, %s%d", fpArithmeticName(ins.Arithmetic), fpr(w), d, fpr(w), a, fpr(w), b)
+				out.parts[out.n-1].text = formatText("%s %s, %s, %s", fpArithmeticName(ins.Arithmetic), registerNameFor(fpr(w), uint32(d)), registerNameFor(fpr(w), uint32(a)), registerNameFor(fpr(w), uint32(b)))
 			}
 		}
 	}
 	if !backend.IsVectorRegister(ins.A) {
 		emit(fpMoveToInteger(w, uint32(ins.A), d))
 		if text {
-			out.parts[out.n-1].text = formatText("fmov %s%d, %s%d", gpr(w), ins.A, fpr(w), d)
+			out.parts[out.n-1].text = formatText("fmov %s, %s", registerNameFor(gpr(w), uint32(ins.A)), registerNameFor(fpr(w), uint32(d)))
 		}
 	}
 	return out

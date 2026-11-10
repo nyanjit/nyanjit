@@ -120,7 +120,9 @@ func emitAtomic(e *physicalEmitter, ins *machineInstruction, dst physReg, inputs
 		physical.D = inputs[2]
 	}
 	e.append(physical)
-	e.forgetFlags()
+	if !e.atomicKeepsFlags {
+		e.forgetFlags()
+	}
 }
 
 // homeAtomicExpansion is the template homeExpansion reports for an atomic, so

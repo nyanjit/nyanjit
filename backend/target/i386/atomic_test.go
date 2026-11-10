@@ -87,8 +87,9 @@ func TestAtomicRejections(t *testing.T) {
 			t.Errorf("%v: CanAtomic", o)
 		}
 		ins := machine.Instruction{Op: machine.OpAtomic, Arithmetic: o, Bits: 32}
-		if writes := o != op.OpAtomicLoad && o != op.OpAtomicStore && o != op.OpAtomicSwap; i386.FlagEffect(ins) != writes {
-			t.Errorf("%v: FlagEffect %v", o, !writes)
+		if writes := o != op.OpAtomicLoad && o != op.OpAtomicStore && o != op.OpAtomicSwap; i386.ModifiedFlags(ins) != 0 !=
+			writes {
+			t.Errorf("%v: ModifiedFlags %v", o, !writes)
 		}
 	}
 }

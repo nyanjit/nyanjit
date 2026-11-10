@@ -238,7 +238,7 @@ func TestDivideEffectsAndRejections(t *testing.T) {
 	}
 	unchecked := checked
 	unchecked.Imm = uint64(op.DivisionUnchecked)
-	if emitter.FlagEffect(unchecked) || len(emitter.ImplicitWrites(unchecked)) != 1 {
+	if emitter.ModifiedFlags(unchecked) != 0 || len(emitter.ImplicitWrites(unchecked)) != 1 {
 		t.Errorf("unchecked division needs no guard: %v", emitter.ImplicitWrites(unchecked))
 	}
 	for _, ins := range []machine.Instruction{

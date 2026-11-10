@@ -177,7 +177,7 @@ func checkNEONShift(t *testing.T, ins machine.Instruction, want []uint32, listin
 	if text.AssembledSize() != len(want)*4 || arm64.VectorSize(ins, abi.StackNoUse, 0) != len(want)*4 {
 		t.Fatal("byte/text/vector PC mismatch")
 	}
-	if arm64.FlagEffect(ins) {
+	if arm64.ModifiedFlags(ins) != 0 {
 		t.Fatal("SIMD shift changed scalar flags")
 	}
 	for _, line := range listing {

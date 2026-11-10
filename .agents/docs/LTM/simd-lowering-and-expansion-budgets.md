@@ -24,7 +24,7 @@ F19 demonstrated why source IR limits are insufficient: 16,000 scalar-fallback `
 
 386 native `OpVMaskBits` results wider than 32 bits originally failed allocation; PMOVMSKB now produces 32 bits and zero-extends. ARM `OpVMaskBits` implicitly writes X16 and must report that write. LoongArch LP64D preserves only low 64-bit FP halves, so vr24-vr31 are unsuitable for keeping vectors live across calls.
 
-The vector legalizer's 4 MiB pool cap matters for performance: above-cap outputs must transfer directly to the program instead of paying an exact-size copy for a buffer that cannot return to the pool. See [packed program and pooling](packed-physical-program-and-store-forwarding.md). Remaining capacity-planning work belongs in TODO.md.
+The former vector-legalizer pool stopped retaining buffers above 4 MiB, so large outputs regrew on every compile. On 2026-11-06 it was replaced with owned output reserved from a bounded count of native pieces, lazy extractions, scalar fallbacks, packing, Vars and stack zeroing. The unused boundary table marks extractions already counted and is then overwritten by actual boundaries. Conservative excess capacity is compacted; the independent global buffer pool is gone. Existing expansion validation/budgets remain in place. Capacity-only scalar SHA-256 benchmarks fell from 62.6 to 15.1 MB allocated per compile, with median compile time 23.05 to 17.60 ms (five alternating rounds, core 5, GOMAXPROCS=1). Native vector/SHA timings stayed near noise. See [the continuation](../JOURNAL.md#todo-continuation-2026-11-06) for held-result measurements and verification.
 
 ## Files
 

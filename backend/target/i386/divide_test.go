@@ -48,7 +48,7 @@ func TestDivideAndConvertEncodings(t *testing.T) {
 			if !bytes.Equal(b.Bytes(), want) || !bytes.Equal(a.Bytes(), want) || a.Text() != tt.text {
 				t.Fatalf("bytes=%x listing=%s; want %x %s", b.Bytes(), a.Text(), want, tt.text)
 			}
-			if !i386.FlagEffect(tt.ins) {
+			if !(i386.ModifiedFlags(tt.ins) != 0) {
 				t.Fatal("the expansion writes flags")
 			}
 		})

@@ -15,33 +15,37 @@ type shiftByInstruction struct {
 
 // RCX (and R11 for shifts) must be freed by the allocator. R10 may be the
 // workspace base, and is never used as an untracked expansion temporary.
-func shiftByPlan(op op.Opcode, width uint8, dst, src, count backend.Register) []shiftByInstruction {
-	return shiftByCPUPlan(op, width, dst, src, count, abi.ResolvedCPU{})
-}
-func shiftByCPUPlan(operation op.Opcode, width uint8, dst, src, count backend.Register, profile abi.ResolvedCPU) []shiftByInstruction {
+func shiftByCPUPlan(operation op.Opcode, width uint8, dst, src, count backend.Register, profile abi.ResolvedCPU, text bool) []shiftByInstruction {
 	if bmiShift(operation, width, profile) {
-		return bmiShiftPlan(operation, width, dst, src, count)
+		return bmiShiftPlan(operation, width, dst, src, count, text)
 	}
 	var out []shiftByInstruction
-	emit := func(code []byte, format string, args ...any) {
-		out = append(out, shiftByInstruction{code, fmt.Sprintf(format, args...)})
-	}
+	emit := func(code []byte) { out = append(out, shiftByInstruction{code: code}) }
+	describe := func(format string, args ...any) { out[len(out)-1].text = fmt.Sprintf(format, args...) }
 	move := func(d, s backend.Register) {
 		if d != s {
-			emit(appendMovReg(nil, uint8(d), uint8(s)), "mov %s, %s", amd64Name(d), amd64Name(s))
+			emit(appendMovReg(nil, uint8(d), uint8(s)))
+			if text {
+				describe("mov %s, %s", amd64Name(d), amd64Name(s))
+			}
 		}
 	}
 	narrow := func(d backend.Register) {
-		b := NewByteAssembler(0, 0)
-		b.Narrow(d, d, width)
+		code := appendNarrow(nil, d, d, width)
 		name := amd64RegisterNames8[d]
 		if width == 16 {
 			name = amd64RegisterNames16[d]
 		}
 		if width == 32 {
-			emit(b.Bytes(), "mov %s, %s", amd64RegisterNames32[d], amd64RegisterNames32[d])
+			emit(code)
+			if text {
+				describe("mov %s, %s", amd64RegisterNames32[d], amd64RegisterNames32[d])
+			}
 		} else {
-			emit(b.Bytes(), "movzx %s, %s", amd64RegisterNames32[d], name)
+			emit(code)
+			if text {
+				describe("movzx %s, %s", amd64RegisterNames32[d], name)
+			}
 		}
 	}
 	move(1, count)
@@ -50,8 +54,7 @@ func shiftByCPUPlan(operation op.Opcode, width uint8, dst, src, count backend.Re
 	if !rotate {
 		if operation == op.OpShiftRightArithmetic {
 			if width < 64 {
-				b := NewByteAssembler(0, 0)
-				b.SignExtend(dst, dst, width)
+				code := appendSignExtend(nil, dst, dst, width)
 				name := amd64RegisterNames8[dst]
 				if width == 16 {
 					name = amd64RegisterNames16[dst]
@@ -59,14 +62,21 @@ func shiftByCPUPlan(operation op.Opcode, width uint8, dst, src, count backend.Re
 				if width == 32 {
 					name = amd64RegisterNames32[dst]
 				}
-				emit(b.Bytes(), "movsx %s, %s", amd64Name(dst), name)
+				emit(code)
+				if text {
+					describe("movsx %s, %s", amd64Name(dst), name)
+				}
 			}
 			move(11, dst)
-			b := NewByteAssembler(0, 0)
-			b.Shift(op.OpShiftRightArithmetic, 64, 11, 11, 63)
-			emit(b.Bytes(), "sar R11, 63")
+			emit(appendShift(nil, op.OpShiftRightArithmetic, 64, 11, 11, 63))
+			if text {
+				describe("sar R11, 63")
+			}
 		} else {
-			emit([]byte{0x41, 0xbb, 0, 0, 0, 0}, "mov R11D, 0")
+			emit([]byte{0x41, 0xbb, 0, 0, 0, 0})
+			if text {
+				describe("mov R11D, 0")
+			}
 		}
 	}
 	dataWidth := width
@@ -97,10 +107,19 @@ func shiftByCPUPlan(operation op.Opcode, width uint8, dst, src, count backend.Re
 	if dataWidth == 32 {
 		name = amd64RegisterNames32[dst]
 	}
-	emit(append(prefix, opcode, 0xc0|group<<3|byte(dst&7)), "%s %s, CL", mnemonic, name)
+	emit(append(prefix, opcode, 0xc0|group<<3|byte(dst&7)))
+	if text {
+		describe("%s %s, CL", mnemonic, name)
+	}
 	if !rotate {
-		emit([]byte{0x48, 0x83, 0xf9, width}, "cmp RCX, %d", width)
-		emit([]byte{0x49 | byte(dst>>3)<<2, 0x0f, 0x43, 0xc0 | byte(dst&7)<<3 | 3}, "cmovae %s, R11", amd64Name(dst))
+		emit([]byte{0x48, 0x83, 0xf9, width})
+		if text {
+			describe("cmp RCX, %d", width)
+		}
+		emit([]byte{0x49 | byte(dst>>3)<<2, 0x0f, 0x43, 0xc0 | byte(dst&7)<<3 | 3})
+		if text {
+			describe("cmovae %s, R11", amd64Name(dst))
+		}
 	}
 	if width < 64 {
 		narrow(dst)
@@ -112,7 +131,7 @@ func (e *ByteAssembler) ShiftBy(op op.Opcode, width uint8, dst, src, count backe
 		return
 	}
 
-	for _, i := range shiftByCPUPlan(op, width, dst, src, count, e.profile) {
+	for _, i := range shiftByCPUPlan(op, width, dst, src, count, e.profile, false) {
 		e.code = append(e.code, i.code...)
 	}
 }
@@ -120,7 +139,7 @@ func (e *TextAssembler) ShiftBy(op op.Opcode, width uint8, dst, src, count backe
 	if !e.valid(func(enc *ByteAssembler) { enc.ShiftBy(op, width, dst, src, count) }) {
 		return
 	}
-	for _, i := range shiftByCPUPlan(op, width, dst, src, count, e.profile) {
+	for _, i := range shiftByCPUPlan(op, width, dst, src, count, e.profile, true) {
 		e.line(len(i.code), "%s", i.text)
 	}
 }
@@ -141,20 +160,31 @@ func vexBMI(dst, src, v backend.Register, pp, opcode byte) []byte {
 	}
 	return []byte{0xc4, b2, 0x80 | byte(^v&15)<<3 | pp, opcode, 0xc0 | byte(dst&7)<<3 | byte(src&7)}
 }
-func bmiShiftPlan(operation op.Opcode, width uint8, dst, src, count backend.Register) []shiftByInstruction {
+func bmiShiftPlan(operation op.Opcode, width uint8, dst, src, count backend.Register, text bool) []shiftByInstruction {
 	var out []shiftByInstruction
-	emit := func(code []byte, text string) { out = append(out, shiftByInstruction{code, text}) }
+	emit := func(code []byte) { out = append(out, shiftByInstruction{code: code}) }
+	describe := func(format string, args ...any) { out[len(out)-1].text = fmt.Sprintf(format, args...) }
 	if operation == op.OpShiftRightArithmetic {
 		if src != 11 {
-			emit(appendMovReg(nil, 11, uint8(src)), "mov R11, "+amd64Name(src))
+			emit(appendMovReg(nil, 11, uint8(src)))
+			if text {
+				describe("mov R11, %s", amd64Name(src))
+			}
 		}
-		b := NewByteAssembler(0, 0)
-		b.Shift(op.OpShiftRightArithmetic, 64, 11, 11, 63)
-		emit(b.code, "sar R11, 63")
+		emit(appendShift(nil, op.OpShiftRightArithmetic, 64, 11, 11, 63))
+		if text {
+			describe("sar R11, 63")
+		}
 	} else {
-		emit([]byte{0x41, 0xbb, 0, 0, 0, 0}, "mov R11D, 0")
+		emit([]byte{0x41, 0xbb, 0, 0, 0, 0})
+		if text {
+			describe("mov R11D, 0")
+		}
 	}
-	emit([]byte{0x48 | byte(count>>3), 0x83, 0xf8 | byte(count&7), width}, fmt.Sprintf("cmp %s, %d", amd64Name(count), width))
+	emit([]byte{0x48 | byte(count>>3), 0x83, 0xf8 | byte(count&7), width})
+	if text {
+		describe("cmp %s, %d", amd64Name(count), width)
+	}
 	pp := byte(1)
 	mnemonic := "shlx"
 	if operation == op.OpShiftRight {
@@ -165,11 +195,16 @@ func bmiShiftPlan(operation op.Opcode, width uint8, dst, src, count backend.Regi
 		pp = 2
 		mnemonic = "sarx"
 	}
-	emit(vexBMI(dst, src, count, pp, 0xf7), fmt.Sprintf("%s %s, %s, %s", mnemonic, amd64Name(dst), amd64Name(src), amd64Name(count)))
-	emit([]byte{0x49 | byte(dst>>3)<<2, 0x0f, 0x43, 0xc0 | byte(dst&7)<<3 | 3}, "cmovae "+amd64Name(dst)+", R11")
+	emit(vexBMI(dst, src, count, pp, 0xf7))
+	if text {
+		describe("%s %s, %s, %s", mnemonic, amd64Name(dst), amd64Name(src), amd64Name(count))
+	}
+	emit([]byte{0x49 | byte(dst>>3)<<2, 0x0f, 0x43, 0xc0 | byte(dst&7)<<3 | 3})
+	if text {
+		describe("cmovae %s, R11", amd64Name(dst))
+	}
 	if width < 64 {
-		b := NewByteAssembler(0, 0)
-		b.Narrow(dst, dst, width)
+		code := appendNarrow(nil, dst, dst, width)
 		name := amd64RegisterNames8[dst]
 		if width == 16 {
 			name = amd64RegisterNames16[dst]
@@ -181,7 +216,10 @@ func bmiShiftPlan(operation op.Opcode, width uint8, dst, src, count backend.Regi
 		if width == 32 {
 			mnemonic = "mov"
 		}
-		emit(b.code, fmt.Sprintf("%s %s, %s", mnemonic, amd64RegisterNames32[dst], name))
+		emit(code)
+		if text {
+			describe("%s %s, %s", mnemonic, amd64RegisterNames32[dst], name)
+		}
 	}
 	return out
 }

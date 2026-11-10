@@ -53,10 +53,10 @@ func initRISCV64MachineEmitter(e *physicalEmitter, options compileOptions) {
 		size: func(ins physicalInsn) int {
 			return targetriscv64.PhysicalSizeWithCPU(ins, options.Stack, profile, goHomes)
 		},
-		flagEffect: targetriscv64.FlagEffect,
-		frameBytes: frameBytes,
-		callBytes:  func(bool) int { return 0 },
-		stack:      options.Stack, budget: options.StackBytesAvailable,
+		modifiedFlags: targetriscv64.ModifiedFlags,
+		frameBytes:    frameBytes,
+		callBytes:     func(bool) int { return 0 },
+		stack:         options.Stack, budget: options.StackBytesAvailable,
 		resultReg: 10, linkInFrame: true, longJump: true, longJumpIf: true, farJumpIf: true,
 		// All C-preserved registers must survive a transitive Go call, even
 		// if this body does not allocate them. Leaf managed entries only need
@@ -75,6 +75,7 @@ func initRISCV64MachineEmitter(e *physicalEmitter, options compileOptions) {
 			return nil
 		}(),
 	}
+	e.zeroExtended = zeroExtended64
 }
 func newRISCV64MachineAssembler(options compileOptions, kind emissionKind) machineAssembler {
 	goHomes := riscv64GoHomes(options)

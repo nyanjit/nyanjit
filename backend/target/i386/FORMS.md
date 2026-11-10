@@ -22,6 +22,18 @@ registers is a pair: the low word is in A, B or C and the high word is in
 HighA, HighB or HighC. For memory opcodes, `Load64`/`Store64` move a single
 32-bit word. All `Imm` and `Disp` values are 32-bit fields.
 
+## Register views and overlays
+
+GP word and dword views address the corresponding part of one register.
+Scalar and vector XMM uses are aliased register files. Byte codes 4-7 are
+overlaid registers: they address AH/CH/DH/BH rather than low bytes of
+ESP/EBP/ESI/EDI. The `gp8` view therefore rejects those low-byte requests
+with an `overlaid register` error; i386 cannot encode the REX byte view.
+
+The private `x87st` view resolves ST(i) relative to a supplied stack depth.
+`OpX87Result` uses ST(0) at depth one for its implicit FLD/FSTP operand.
+This does not introduce an allocatable x87 or MMX register class.
+
 ## Constants, symbols and literals
 
 | Opcode | Example | Bytes | Constraints |

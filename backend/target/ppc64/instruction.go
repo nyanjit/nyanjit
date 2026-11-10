@@ -154,6 +154,12 @@ const (
 	sthcx
 	stwcx
 	stdcx
+	// Brd, Brw and Brh reverse bytes in a doubleword, each word or each
+	// halfword, respectively (POWER10, ISA 3.1). A is the destination and B
+	// the source GPR. They preserve CR/XER and do not accept Record.
+	Brd
+	Brw
+	Brh
 )
 
 // Instruction is a concrete instruction selected by Emitter. A is the

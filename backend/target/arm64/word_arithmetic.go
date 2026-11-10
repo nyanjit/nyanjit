@@ -25,7 +25,7 @@ func (e *TextAssembler) MulHigh(w uint8, d, a, b backend.Register) {
 		return
 	}
 	if w == 64 {
-		e.line("umulh X%d, X%d, X%d", d, a, b)
+		e.line("umulh %s, %s, %s", registerName(xnOrZR, uint32(d), 64), registerName(xnOrZR, uint32(a), 64), registerName(xnOrZR, uint32(b), 64))
 	} else {
 		e.Binary(op.OpMul, 64, d, a, b)
 		e.Shift(op.OpShiftRight, 64, d, d, w)
@@ -66,15 +66,15 @@ func (e *TextAssembler) MulHighSigned(w uint8, d, a, b backend.Register) {
 	}
 	switch w {
 	case 64:
-		e.line("smulh X%d, X%d, X%d", d, a, b)
+		e.line("smulh %s, %s, %s", registerName(xnOrZR, uint32(d), 64), registerName(xnOrZR, uint32(a), 64), registerName(xnOrZR, uint32(b), 64))
 	case 32:
-		e.line("smull X%d, W%d, W%d", d, a, b)
-		e.line("lsr X%d, X%d, #32", d, d)
+		e.line("smull %s, %s, %s", registerName(xnOrZR, uint32(d), 64), registerName(xnOrZR, uint32(a), 32), registerName(xnOrZR, uint32(b), 32))
+		e.line("lsr %s, %s, #32", registerName(xnOrZR, uint32(d), 64), registerName(xnOrZR, uint32(d), 64))
 	default:
-		e.line("sxt%s W16, W%d", narrowSuffix(w), a)
-		e.line("sxt%s W17, W%d", narrowSuffix(w), b)
-		e.line("mul W%d, W16, W17", d)
-		e.line("ubfx W%d, W%d, #%d, #%d", d, d, w, w)
+		e.line("sxt%s W16, %s", narrowSuffix(w), registerName(xnOrZR, uint32(a), 32))
+		e.line("sxt%s W17, %s", narrowSuffix(w), registerName(xnOrZR, uint32(b), 32))
+		e.line("mul %s, W16, W17", registerName(xnOrZR, uint32(d), 32))
+		e.line("ubfx %s, %s, #%d, #%d", registerName(xnOrZR, uint32(d), 32), registerName(xnOrZR, uint32(d), 32), w, w)
 	}
 }
 
@@ -143,7 +143,7 @@ func (e *TextAssembler) WordCarry(ins machine.Instruction) {
 		if sub {
 			op = "subs"
 		}
-		e.line("%s %s16, %s%d, %s%d", op, r, r, a, r, b)
+		e.line("%s %s, %s, %s", op, registerNameFor(r, 16), registerNameFor(r, uint32(a)), registerNameFor(r, uint32(b)))
 	}
 	if ins.Op == machine.OpCarryBit {
 		if ins.CarryMode != machine.CarryFlags {
@@ -153,7 +153,7 @@ func (e *TextAssembler) WordCarry(ins machine.Instruction) {
 		if sub {
 			cond = "lo"
 		}
-		e.line("cset X%d, %s", ins.A, cond)
+		e.line("cset %s, %s", registerName(xnOrZR, uint32(ins.A), 64), cond)
 		return
 	}
 	switch ins.CarryMode {
@@ -171,7 +171,7 @@ func (e *TextAssembler) WordCarry(ins machine.Instruction) {
 	if sub {
 		op = "sbcs"
 	}
-	e.line("%s %s%d, %s%d, %s%d", op, r, ins.A, r, ins.B, r, ins.C)
+	e.line("%s %s, %s, %s", op, registerNameFor(r, uint32(ins.A)), registerNameFor(r, uint32(ins.B)), registerNameFor(r, uint32(ins.C)))
 }
 func wordCarrySize(ins machine.Instruction) int {
 	n := 1

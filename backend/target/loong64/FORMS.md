@@ -32,6 +32,14 @@ call target. f0..f2 / vr0..vr2 are FP/vector expansion temporaries. r18 is
 
 For forms not listed here, `PhysicalSize` is the authority on size.
 
+## Register views and overlays
+
+Scalar f, LSX vr and LASX xr views are aliased register files: f n is
+the low part of vr n and xr n. A private field table records their shared
+storage and preserves each instruction's listing spelling. GP r0 is a
+fixed zero register in every field, not an overlaid register. Validation
+and size queries use the table without formatting or allocating names.
+
 ## Constants and moves
 
 | Opcode | Example | Bytes | Constraints |

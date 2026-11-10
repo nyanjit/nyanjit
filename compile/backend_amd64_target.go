@@ -50,21 +50,18 @@ func initAMD64MachineEmitter(e *physicalEmitter, options compileOptions) {
 		size: func(ins physicalInsn) int {
 			return targetamd64.PhysicalSizeWithCPU(ins, options.Stack, profile, homes)
 		},
-		flagEffect: func(ins physicalInsn) bool {
-			return targetamd64.FlagFactsWithCPU(ins, profile).Modified != 0
-		},
-		flagFacts:  func(ins physicalInsn) flagState { return targetamd64.FlagFactsWithCPU(ins, profile) },
-		frameBytes: frameBytes,
+		modifiedFlags: amd64FlagMask(profile.Has("bmi2")),
+		flagFacts:     func(ins physicalInsn) flagState { return targetamd64.FlagFactsWithCPU(ins, profile) },
+		frameBytes:    frameBytes,
 		callBytes: func(calls bool) int {
 			if calls {
 				return 8
 			}
 			return 0
 		},
-		stack:           options.Stack,
-		budget:          options.StackBytesAvailable,
-		resultReg:       0,
-		binarySetsFlags: true,
+		stack:     options.Stack,
+		budget:    options.StackBytesAvailable,
+		resultReg: 0,
 		entrySaves: func() []physReg {
 			if options.ManagedCalls && options.ABI == abi.C {
 				return []physReg{3, 5, 12, 13, 14, 15}
@@ -72,6 +69,7 @@ func initAMD64MachineEmitter(e *physicalEmitter, options compileOptions) {
 			return nil
 		}(),
 	}
+	e.zeroExtended = amd64ZeroExtended
 }
 
 func newAMD64MachineAssembler(options compileOptions, kind emissionKind) machineAssembler {
@@ -189,4 +187,32 @@ func amd64MulHighSignedClobbers(bits uint8) []physReg {
 		return []physReg{0, 2}
 	}
 	return []physReg{11}
+}
+
+// The mask does not need arithmetic provenance or another profile lookup.
+func amd64FlagMask(bmi2 bool) func(physicalInsn) machine.FlagMask {
+	return func(ins physicalInsn) machine.FlagMask {
+		switch ins.Op {
+		case machine.OpBinary, machine.OpBinaryImmediate:
+			if ins.PreserveFlags {
+				return 0
+			}
+			return machine.FlagSign | machine.FlagZero | machine.FlagCarry
+		case machine.OpMulHigh:
+			if bmi2 && ins.Bits == 64 {
+				return 0
+			}
+		case machine.OpShift, machine.OpShiftBy:
+			if ins.Op == machine.OpShift && ins.Imm == 0 {
+				return 0
+			}
+			if ins.Arithmetic == ir.OpRotateLeft || ins.Arithmetic == ir.OpRotateRight {
+				if ins.Op == machine.OpShift && bmi2 && (ins.Bits == 32 || ins.Bits == 64) {
+					return 0
+				}
+				return machine.FlagCarry
+			}
+		}
+		return targetamd64.ModifiedFlags(ins)
+	}
 }

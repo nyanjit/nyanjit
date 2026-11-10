@@ -90,8 +90,9 @@ func TestAtomicExpansions(t *testing.T) {
 						t.Errorf("%v/%d: writes %v", o, w, writes)
 					}
 				}
-				if e.FlagEffect(ins) != (o != op.OpAtomicStore) {
-					t.Errorf("%v/%d: flag effect %v", o, w, e.FlagEffect(ins))
+				if e.ModifiedFlags(ins) != 0 !=
+					(o != op.OpAtomicStore) {
+					t.Errorf("%v/%d: flag effect %v", o, w, e.ModifiedFlags(ins) != 0)
 				}
 			}
 		}

@@ -22,10 +22,6 @@ func FrameBytesForCallArea(slots int, hasCall bool, callArea int) int {
 	return (slots*4 + 16 + 15) &^ 15
 }
 
-// FlagEffect reports whether ins overwrites any arithmetic flag, as
-// FlagFacts does.
-func FlagEffect(ins machine.Instruction) bool { return FlagFacts(ins).Modified != 0 }
-
 // PhysicalSize measures the same encoding used by both output assemblers.
 // goHomes is the number of Go argument homes; 386 passes Go arguments on the
 // stack and does not reserve separate register homes, so this count is ignored.

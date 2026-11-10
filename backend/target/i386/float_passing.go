@@ -10,6 +10,7 @@ import (
 
 // validX87Result checks an OpX87Result: an XMM register A, a 32- or 64-bit
 // width, a direction in Imm and a non-negative spill slot.
+// ST(0) at depth one is the only x87 stack form this operation uses.
 func validX87Result(i machine.Instruction) bool {
 	return backend.IsVectorRegister(i.A) && backend.VectorNumber(i.A) < 8 &&
 		(i.Bits == 32 || i.Bits == 64) && i.Imm <= 1 && i.Slot >= 0
@@ -57,7 +58,7 @@ func (e *TextAssembler) X87Result(i machine.Instruction) error {
 	if i.Bits == 32 {
 		move, size = "movss", "dword"
 	}
-	xmm := fmt.Sprintf("xmm%d", backend.VectorNumber(i.A))
+	xmm := registerName(xmmField, uint32(backend.VectorNumber(i.A)))
 	if i.Imm == 0 {
 		e.record("%s %s, %s", move, slot, xmm)
 		e.record("fld %s %s", size, slot)

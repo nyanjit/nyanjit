@@ -105,7 +105,7 @@ func newMachineEmitterIn(e *physicalEmitter, options compileOptions, scratch ...
 	e.harden = options.Harden
 	e.withholdPreserved = options.withholdPreserved
 	if len(scratch) > 0 && scratch[0] != nil {
-		options := machine.StreamOptions{Size: e.size, FlagEffect: e.flagEffect, FlagFacts: e.flagFacts, ExactFlagFacts: e.binarySetsFlags || e.decSetsCarry, BinarySetsFlags: e.binarySetsFlags, DecSetsCarry: e.decSetsCarry}
+		options := machine.StreamOptions{Size: e.size, ModifiedFlags: e.modifiedFlags, FlagFacts: e.flagFacts}
 		e.stream = scratch[0].machine.Stream(options)
 	}
 	return e
@@ -131,6 +131,9 @@ func newMachineAssembler(options compileOptions, kind emissionKind) machineAssem
 }
 
 func resolveCPUProfile(options compileOptions) (abi.ResolvedCPU, error) {
+	if options.cpuBound {
+		return options.target.cpu, nil
+	}
 	if t := options.target; t != nil && t.resolvedFor(options) {
 		return t.cpu, nil
 	}
@@ -182,6 +185,9 @@ func resolveCPU(options compileOptions) (abi.CPUProfile, error) {
 	return p.Profile(), err
 }
 func resolvedFeatures(options compileOptions) abi.ResolvedCPU {
+	if options.cpuBound {
+		return options.target.cpu
+	}
 	p, _ := resolveCPUProfile(options)
 	return p
 }

@@ -44,7 +44,7 @@ func TestFloatMemory(t *testing.T) {
 				if !strings.Contains(x.Text(), mnemonic) || !strings.Contains(x.Text(), "["+base+" + 4]") {
 					t.Fatal(x.Text())
 				}
-				if i386.FlagEffect(i) {
+				if i386.ModifiedFlags(i) != 0 {
 					t.Fatal("SSE spill/reload clobbers integer flags")
 				}
 			}

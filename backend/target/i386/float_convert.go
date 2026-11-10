@@ -53,12 +53,18 @@ func intToFloat(x *expansion, ins machine.Instruction) {
 	}
 	narrow := func() {
 		if ins.Bits == 32 {
-			x.sse(0xf2, 0x5a, a, a, "cvtsd2ss xmm%d, xmm%d", a, a)
+			x.sse(0xf2, 0x5a, a, a)
+			if x.text {
+				x.describe("cvtsd2ss %s, %s", registerName(xmmField, uint32(a)), registerName(xmmField, uint32(a)))
+			}
 		}
 	}
 	if ins.Imm == 32 {
 		if signed {
-			x.sse(prefix, 0x2a, a, byte(b), "cvtsi2%s xmm%d, %s", suffix, a, name(b))
+			x.sse(prefix, 0x2a, a, byte(b))
+			if x.text {
+				x.describe("cvtsi2%s %s, %s", suffix, registerName(xmmField, uint32(a)), name(b))
+			}
 			return
 		}
 		// CVTSI2SD reads a signed word. Of 2^31 and more, B << 21 is the
@@ -68,14 +74,29 @@ func intToFloat(x *expansion, ins machine.Instruction) {
 		big, end := x.label(), x.label()
 		x.alu(aluTest, b, b)
 		x.branch(ccSign, big)
-		x.sse(prefix, 0x2a, a, byte(b), "cvtsi2%s xmm%d, %s", suffix, a, name(b))
+		x.sse(prefix, 0x2a, a, byte(b))
+		if x.text {
+			x.describe("cvtsi2%s %s, %s", suffix, registerName(xmmField, uint32(a)), name(b))
+		}
 		x.branch(ccAlways, end)
 		x.bind(big)
-		x.sse(0x66, 0x6e, a, byte(b), "movd xmm%d, %s", a, name(b))
-		x.emit([]byte{0x66, 0x0f, 0x73, modRM(3, 6, a), 21}, "psllq xmm%d, 21", a)
-		x.emit([]byte{0x66, 0x0f, 0xc5, modRM(3, 0, a), 3}, "pextrw EAX, xmm%d, 3", a)
+		x.sse(0x66, 0x6e, a, byte(b))
+		if x.text {
+			x.describe("movd %s, %s", registerName(xmmField, uint32(a)), name(b))
+		}
+		x.emit([]byte{0x66, 0x0f, 0x73, modRM(3, 6, a), 21})
+		if x.text {
+			x.describe("psllq %s, 21", registerName(xmmField, uint32(a)))
+		}
+		x.emit([]byte{0x66, 0x0f, 0xc5, modRM(3, 0, a), 3})
+		if x.text {
+			x.describe("pextrw EAX, %s, 3", registerName(xmmField, uint32(a)))
+		}
 		x.immediate(groupAdd, 0, 0x41d0)
-		x.emit([]byte{0x66, 0x0f, 0xc4, modRM(3, a, 0), 3}, "pinsrw xmm%d, EAX, 3", a)
+		x.emit([]byte{0x66, 0x0f, 0xc4, modRM(3, a, 0), 3})
+		if x.text {
+			x.describe("pinsrw %s, EAX, 3", registerName(xmmField, uint32(a)))
+		}
 		narrow()
 		x.bind(end)
 		return
@@ -132,16 +153,25 @@ func floatToInt32(x *expansion, ins machine.Instruction) {
 	if ins.Disp == 64 {
 		prefix, suffix, packed = 0xf2, "sd", 0x66
 	}
-	x.sse(prefix, 0x2c, byte(a), b, "cvtt%s2si %s, xmm%d", suffix, name(a), b)
+	x.sse(prefix, 0x2c, byte(a), b)
+	if x.text {
+		x.describe("cvtt%s2si %s, %s", suffix, name(a), registerName(xmmField, uint32(b)))
+	}
 	if op.ConversionSemantics(ins.Imm) != op.ConversionSaturate {
 		return
 	}
 	nan, end := x.label(), x.label()
 	x.immediate(groupCmp, a, 0x80000000)
 	x.branch(ccNotEqual, end)
-	x.sse(packed, 0x2e, b, b, "ucomi%s xmm%d, xmm%d", suffix, b, b)
+	x.sse(packed, 0x2e, b, b)
+	if x.text {
+		x.describe("ucomi%s %s, %s", suffix, registerName(xmmField, uint32(b)), registerName(xmmField, uint32(b)))
+	}
 	x.branch(ccParity, nan)
-	x.sse(packed, 0x50, byte(a), b, "movmskp%c %s, xmm%d", suffix[1], name(a), b)
+	x.sse(packed, 0x50, byte(a), b)
+	if x.text {
+		x.describe("movmskp%c %s, %s", suffix[1], name(a), registerName(xmmField, uint32(b)))
+	}
 	x.immediate(groupAnd, a, 1)
 	x.immediate(groupAdd, a, 0x7fffffff)
 	x.branch(ccAlways, end)
@@ -170,17 +200,32 @@ func floatToInt(x *expansion, ins machine.Instruction) {
 		limit--
 	}
 	zero, saturate, end := x.label(), x.label(), x.label()
-	x.sse(packed, 0x2e, b, b, "ucomi%s xmm%d, xmm%d", suffix, b, b)
+	x.sse(packed, 0x2e, b, b)
+	if x.text {
+		x.describe("ucomi%s %s, %s", suffix, registerName(xmmField, uint32(b)), registerName(xmmField, uint32(b)))
+	}
 	x.branch(ccParity, zero)
 	if wide {
 		// PEXTRW reads the high word without writing an FP register.
-		x.sse(0x66, 0x7e, b, byte(eax), "movd EAX, xmm%d", b)
-		x.emit([]byte{0x66, 0x0f, 0xc5, modRM(3, byte(edx), b), 3}, "pextrw EDX, xmm%d, 3", b)
+		x.sse(0x66, 0x7e, b, byte(eax))
+		if x.text {
+			x.describe("movd EAX, %s", registerName(xmmField, uint32(b)))
+		}
+		x.emit([]byte{0x66, 0x0f, 0xc5, modRM(3, byte(edx), b), 3})
+		if x.text {
+			x.describe("pextrw EDX, %s, 3", registerName(xmmField, uint32(b)))
+		}
 		x.shift(shiftLeft, edx, 16)
-		x.emit([]byte{0x66, 0x0f, 0xc5, modRM(3, byte(ecx), b), 2}, "pextrw ECX, xmm%d, 2", b)
+		x.emit([]byte{0x66, 0x0f, 0xc5, modRM(3, byte(ecx), b), 2})
+		if x.text {
+			x.describe("pextrw ECX, %s, 2", registerName(xmmField, uint32(b)))
+		}
 		x.alu(aluOr, edx, ecx)
 	} else {
-		x.sse(0x66, 0x7e, b, byte(edx), "movd EDX, xmm%d", b)
+		x.sse(0x66, 0x7e, b, byte(edx))
+		if x.text {
+			x.describe("movd EDX, %s", registerName(xmmField, uint32(b)))
+		}
 	}
 	if !signed {
 		x.alu(aluTest, edx, edx)
@@ -210,14 +255,23 @@ func floatToInt(x *expansion, ins machine.Instruction) {
 		x.double(false, eax, edx, -1)
 		x.shiftCL(shiftRight, edx)
 		small := x.label()
-		x.emit([]byte{0xf6, modRM(3, 0, byte(ecx)), 32}, "test CL, 32")
+		x.emit([]byte{0xf6, modRM(3, 0, byte(ecx)), 32})
+		if x.text {
+			x.describe("test CL, 32")
+		}
 		x.branch(ccEqual, small)
 		x.mov(eax, edx)
 		x.alu(aluXor, edx, edx)
 		x.bind(small)
 		if signed {
-			x.sse(packed, 0x50, byte(ecx), b, "movmskp%c ECX, xmm%d", suffix[1], b)
-			x.emit([]byte{0xf6, modRM(3, 0, byte(ecx)), 1}, "test CL, 1")
+			x.sse(packed, 0x50, byte(ecx), b)
+			if x.text {
+				x.describe("movmskp%c ECX, %s", suffix[1], registerName(xmmField, uint32(b)))
+			}
+			x.emit([]byte{0xf6, modRM(3, 0, byte(ecx)), 1})
+			if x.text {
+				x.describe("test CL, 1")
+			}
 			x.branch(ccEqual, end)
 			x.negate64(eax, edx)
 		}
@@ -230,10 +284,16 @@ func floatToInt(x *expansion, ins machine.Instruction) {
 	x.bind(saturate)
 	if signed {
 		// MAX plus the sign bit is MIN.
-		x.sse(packed, 0x50, byte(ecx), b, "movmskp%c ECX, xmm%d", suffix[1], b)
+		x.sse(packed, 0x50, byte(ecx), b)
+		if x.text {
+			x.describe("movmskp%c ECX, %s", suffix[1], registerName(xmmField, uint32(b)))
+		}
 		x.immediate(groupAnd, ecx, 1)
 		x.immediate(groupOr, eax, 0xffffffff)
-		x.emit(append32([]byte{0xb8 | byte(edx)}, 0x7fffffff), "mov EDX, 0x7fffffff")
+		x.emit(append32([]byte{0xb8 | byte(edx)}, 0x7fffffff))
+		if x.text {
+			x.describe("mov EDX, 0x7fffffff")
+		}
 		x.alu(aluAdd, eax, ecx)
 		x.immediate(groupAdc, edx, 0)
 	} else {

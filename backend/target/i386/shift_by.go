@@ -17,27 +17,43 @@ type shiftByInstruction struct {
 
 // Fixed inputs: EAX:EDX = value, EBX:ECX = unsigned count. Outputs EAX:EDX.
 // Private local branches implement >=width saturation and the 32-bit crossing.
-func shiftByPlan(ins machine.Instruction) []shiftByInstruction {
+func shiftByPlan(ins machine.Instruction, text bool) []shiftByInstruction {
 	width, operation := ins.Bits, ins.Arithmetic
 	var out []shiftByInstruction
 	label := func(s string) { out = append(out, shiftByInstruction{text: s + ":"}) }
-	emit := func(code []byte, format string, args ...any) {
-		out = append(out, shiftByInstruction{code: code, text: fmt.Sprintf(format, args...)})
-	}
+	emit := func(code []byte) { out = append(out, shiftByInstruction{code: code}) }
+	describe := func(format string, args ...any) { out[len(out)-1].text = fmt.Sprintf(format, args...) }
 	branch := func(cc byte, target string) {
-		out = append(out, shiftByInstruction{code: []byte{0x0f, cc, 0, 0, 0, 0}, text: fmt.Sprintf("j%s .shift_%s", branchSuffix(cc), target), target: target})
+		out = append(out, shiftByInstruction{code: []byte{0x0f, cc, 0, 0, 0, 0}, target: target})
+		if text {
+			describe("j%s .shift_%s", branchSuffix(cc), target)
+		}
 	}
 	jump := func(target string) {
-		out = append(out, shiftByInstruction{code: []byte{0xe9, 0, 0, 0, 0}, text: "jmp .shift_" + target, target: target})
+		out = append(out, shiftByInstruction{code: []byte{0xe9, 0, 0, 0, 0}, target: target})
+		if text {
+			describe("jmp .shift_%s", target)
+		}
 	}
 	mov := func(d, s backend.Register) {
 		if d != s {
-			emit([]byte{0x89, modRM(3, byte(s), byte(d))}, "mov %s, %s", name(d), name(s))
+			emit([]byte{0x89, modRM(3, byte(s), byte(d))})
+			if text {
+				describe("mov %s, %s", name(d), name(s))
+			}
 		}
 	}
-	zero := func(d backend.Register) { emit([]byte{0xb8 | byte(d), 0, 0, 0, 0}, "mov %s, 0", name(d)) }
+	zero := func(d backend.Register) {
+		emit([]byte{0xb8 | byte(d), 0, 0, 0, 0})
+		if text {
+			describe("mov %s, 0", name(d))
+		}
+	}
 	immshift := func(d backend.Register, operation op.Opcode, c byte) {
-		emit([]byte{0xc1, modRM(3, shiftGroup(operation), byte(d)), c}, "%s %s, %d", shiftName(operation), name(d), c)
+		emit([]byte{0xc1, modRM(3, shiftGroup(operation), byte(d)), c})
+		if text {
+			describe("%s %s, %d", shiftName(operation), name(d), c)
+		}
 	}
 	shift := func(d backend.Register, operation op.Opcode, w uint8) {
 		code := []byte{}
@@ -56,7 +72,10 @@ func shiftByPlan(ins machine.Instruction) []shiftByInstruction {
 		if w == 16 {
 			n = "AX"
 		}
-		emit(code, "%s %s, CL", shiftName(operation), n)
+		emit(code)
+		if text {
+			describe("%s %s, CL", shiftName(operation), n)
+		}
 	}
 	double := func(d, s backend.Register, left bool) {
 		opcode := byte(0xad)
@@ -65,9 +84,17 @@ func shiftByPlan(ins machine.Instruction) []shiftByInstruction {
 			opcode = 0xa5
 			mnemonic = "shld"
 		}
-		emit([]byte{0x0f, opcode, modRM(3, byte(s), byte(d))}, "%s %s, %s, CL", mnemonic, name(d), name(s))
+		emit([]byte{0x0f, opcode, modRM(3, byte(s), byte(d))})
+		if text {
+			describe("%s %s, %s, CL", mnemonic, name(d), name(s))
+		}
 	}
-	compare := func(w uint8) { emit([]byte{0x83, 0xf9, w}, "cmp ECX, %d", w) }
+	compare := func(w uint8) {
+		emit([]byte{0x83, 0xf9, w})
+		if text {
+			describe("cmp ECX, %d", w)
+		}
+	}
 	rotate := operation == op.OpRotateLeft || operation == op.OpRotateRight
 	// The mask zero-extends EAX. Every path that shifts first writes the
 	// flags with TEST and CMP, so MOVZX keeps them all written; only a
@@ -77,10 +104,16 @@ func shiftByPlan(ins machine.Instruction) []shiftByInstruction {
 		case width >= 32:
 		case rotate:
 			v := uint32(1<<width) - 1
-			emit(append32([]byte{0x25}, v), "and EAX, 0x%x", v)
+			emit(append32([]byte{0x25}, v))
+			if text {
+				describe("and EAX, 0x%x", v)
+			}
 		default:
 			z := zeroExtension{0, 0, width}
-			emit(z.append(nil), "%s", z.text())
+			emit(z.append(nil))
+			if text {
+				describe("%s", z.text())
+			}
 		}
 	}
 	if rotate && width <= 32 {
@@ -88,7 +121,10 @@ func shiftByPlan(ins machine.Instruction) []shiftByInstruction {
 		mask()
 	} else {
 		if !rotate {
-			emit([]byte{0x85, 0xdb}, "test EBX, EBX")
+			emit([]byte{0x85, 0xdb})
+			if text {
+				describe("test EBX, EBX")
+			}
 			branch(0x85, "overflow")
 			compare(width)
 			branch(0x83, "overflow")
@@ -103,7 +139,10 @@ func shiftByPlan(ins machine.Instruction) []shiftByInstruction {
 			jump("end")
 		} else {
 			if rotate {
-				emit([]byte{0x83, 0xe1, 63}, "and ECX, 63")
+				emit([]byte{0x83, 0xe1, 63})
+				if text {
+					describe("and ECX, 63")
+				}
 			}
 			compare(32)
 			branch(0x83, "large")
@@ -126,7 +165,10 @@ func shiftByPlan(ins machine.Instruction) []shiftByInstruction {
 			jump("end")
 			label("large")
 			if rotate {
-				emit([]byte{0x92}, "xchg EAX, EDX")
+				emit([]byte{0x92})
+				if text {
+					describe("xchg EAX, EDX")
+				}
 				mov(3, 0)
 				if operation == op.OpRotateLeft {
 					double(0, 2, true)
@@ -197,7 +239,7 @@ func (e *ByteAssembler) ShiftByInstruction(ins machine.Instruction) {
 		return
 	}
 
-	for _, i := range shiftByPlan(ins) {
+	for _, i := range shiftByPlan(ins, false) {
 		e.code = append(e.code, i.code...)
 	}
 }
@@ -207,7 +249,7 @@ func (e *TextAssembler) ShiftByInstruction(ins machine.Instruction) {
 	}
 
 	start := e.AssembledSize()
-	for _, i := range shiftByPlan(ins) {
+	for _, i := range shiftByPlan(ins, true) {
 		if len(i.code) > 0 {
 			if i.target != "" {
 				e.record("%s_%x", i.text, start)

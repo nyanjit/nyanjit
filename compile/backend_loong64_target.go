@@ -55,7 +55,7 @@ func loong64SizeFunc(stack abi.StackPractice, homes int) func(physicalInsn) int 
 }
 
 func initLoong64MachineEmitter(e *physicalEmitter, o compileOptions) {
-	*e = physicalEmitter{size: loong64SizeFunc(o.Stack, loong64GoHomes(o)), flagEffect: targetloong64.FlagEffect,
+	*e = physicalEmitter{size: loong64SizeFunc(o.Stack, loong64GoHomes(o)), modifiedFlags: targetloong64.ModifiedFlags,
 		frameBytes: func(slots int, call bool) int {
 			if slots == 0 && !call {
 				return 0
@@ -80,6 +80,7 @@ func initLoong64MachineEmitter(e *physicalEmitter, o compileOptions) {
 			return nil
 		}(),
 	}
+	e.zeroExtended = zeroExtended64
 }
 func newLoong64MachineAssembler(o compileOptions, k emissionKind) machineAssembler {
 	if k == emitText {

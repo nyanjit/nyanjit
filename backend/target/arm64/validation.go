@@ -22,21 +22,22 @@ func (e *ByteAssembler) displacement(from, to, bits, alignment int) bool {
 	return e.require(delta%int64(alignment) == 0 && delta >= -(int64(1)<<(bits-1)) && delta < int64(1)<<(bits-1))
 }
 
+// Complete GP views use the table extent as their domain. This folds to the
+// ISA bound without loading spelling/storage records on byte and size paths.
 func validGeneralRegisters(regs ...backend.Register) bool {
 	for _, r := range regs {
-		if r >= 32 {
+		if r >= backend.Register(len(registerViews[xnOrZR][0])) {
 			return false
 		}
 	}
 	return true
 }
 func validVectorRegister(r backend.Register) bool {
-	return backend.IsVectorRegister(r) && backend.VectorNumber(r) < 32
+	return backend.IsVectorRegister(r) && backend.VectorNumber(r) < uint8(len(registerViews[vq][0]))
 }
 func validFloatRegisters(regs ...backend.Register) bool {
 	for _, r := range regs {
-		// GP registers occupy 0..31; FP/vector registers occupy 64..95.
-		if r&^64 >= 32 {
+		if r&^64 >= backend.Register(len(registerViews[xnOrZR][0])) {
 			return false
 		}
 	}
@@ -94,9 +95,9 @@ func validInstructionRegisters(i *machine.Instruction) bool {
 	case machine.OpAtomic:
 		return validAtomic(i)
 	case machine.OpCarryBit, machine.OpWordCarry:
-		return i.A|i.B|i.C|i.D|i.E < 32 && i.CarryMode <= machine.CarryFlags && (i.Arithmetic == op.OpAdd || i.Arithmetic == op.OpSub) && (i.Bits == 32 || i.Bits == 64)
+		return validGeneralRegisters(i.A, i.B, i.C, i.D, i.E) && i.CarryMode <= machine.CarryFlags && (i.Arithmetic == op.OpAdd || i.Arithmetic == op.OpSub) && (i.Bits == 32 || i.Bits == 64)
 	}
-	return i.A|i.B|i.C|i.D|i.E < 32
+	return validGeneralRegisters(i.A, i.B, i.C, i.D, i.E)
 }
 func validVectorOperands(i *machine.Instruction) bool {
 	gp, vec := validGeneralRegisters, validVectorRegister

@@ -87,7 +87,7 @@ func TestFloatingVisitorsAgreeOnExpansionAndResources(t *testing.T) {
 				if strings.Contains(text.Text(), "stfd") || strings.Contains(text.Text(), "ld ") {
 					t.Fatalf("FP expansion uses memory:\n%s", text.Text())
 				}
-				if emitter.FlagEffect(ins) {
+				if emitter.ModifiedFlags(ins) != 0 {
 					t.Fatal("non-record FP arithmetic must preserve CR/XER facts")
 				}
 				if got := emitter.SpecialWrites(ins); !slices.Equal(got, []machine.Resource{{Class: machine.ResourceFloatingStatus}}) {

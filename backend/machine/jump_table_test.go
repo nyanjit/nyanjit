@@ -16,7 +16,7 @@ func TestJumpTableBranchLayout(t *testing.T) {
 			}
 			return 4
 		},
-		FlagEffect: func(Instruction) bool { return false },
+		ModifiedFlags: func(Instruction) FlagMask { return 0 },
 	})
 	// 0: table over labels 0 (a jump on to label 2), 1 and 1 again; 20: never
 	// reached; 24: label 0; 28: label 1; 32: label 2.

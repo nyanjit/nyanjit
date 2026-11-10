@@ -17,28 +17,6 @@ func FrameBytes(slots int, hasCall bool) int {
 	return (slots*8 + 15) &^ 15
 }
 
-func FlagEffect(ins machine.Instruction) bool {
-	switch ins.Op {
-	case machine.OpVector:
-		return false // integer SIMD and MOVZX preserve scalar arithmetic flags
-	case machine.OpBinary, machine.OpBinaryImmediate, machine.OpInc, machine.OpDec:
-		return !ins.PreserveFlags // LEA
-	case machine.OpCarryBit, machine.OpWordCarry, machine.OpMulHigh, machine.OpMulHighSigned, machine.OpDivide, machine.OpShiftBy, machine.OpShift, machine.OpSelect, machine.OpSyscall, machine.OpCallC, machine.OpCallGo, machine.OpFrameEnter, machine.OpFrameLeave, machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpFloatCompare,
-		machine.OpJumpTable, machine.OpCompareSet:
-		return true
-	case machine.OpTailCall:
-		return true
-	case machine.OpIntToFloat, machine.OpFloatToInt:
-		return convertWritesFlags(ins)
-	case machine.OpReverseBytes:
-		return reverseBytesWritesFlags(ins)
-	case machine.OpAtomic:
-		return atomicWritesFlags(ins)
-	default:
-		return false
-	}
-}
-
 func MemorySize(base backend.Register) int {
 	if !validGeneralRegisters(base) {
 		return 0
@@ -136,19 +114,19 @@ func PhysicalSizeWithCPU(ins machine.Instruction, stack abi.StackPractice, profi
 		return size
 	case machine.OpCarryBit, machine.OpWordCarry:
 		n := 0
-		for _, i := range wordCarryPlan(ins) {
+		for _, i := range wordCarryPlan(ins, false) {
 			n += len(i.code)
 		}
 		return n
 	case machine.OpMulHigh:
 		n := 0
-		for _, i := range mulHighCPUPlan(ins.Bits, ins.A, ins.B, ins.C, profile) {
+		for _, i := range mulHighCPUPlan(ins.Bits, ins.A, ins.B, ins.C, profile, false) {
 			n += len(i.code)
 		}
 		return n
 	case machine.OpMulHighSigned:
 		n := 0
-		for _, i := range mulHighSignedPlan(ins.Bits, ins.A, ins.B, ins.C) {
+		for _, i := range mulHighSignedPlan(ins.Bits, ins.A, ins.B, ins.C, false) {
 			n += len(i.code)
 		}
 		return n
@@ -157,22 +135,22 @@ func PhysicalSizeWithCPU(ins machine.Instruction, stack abi.StackPractice, profi
 	case machine.OpAtomic:
 		return expansionSize(atomicPlan(ins))
 	case machine.OpIntToFloat, machine.OpFloatToInt:
-		return expansionSize(floatConvertPlan(ins))
+		return expansionSize(floatConvertPlan(ins, false))
 	case machine.OpFloatCompare:
-		return expansionSize(floatComparePlan(op.FloatCondition(ins.Imm), ins.Bits, ins.A, ins.B, ins.C))
+		return expansionSize(floatComparePlan(op.FloatCondition(ins.Imm), ins.Bits, ins.A, ins.B, ins.C, false))
 	case machine.OpSlotAddress:
 		return slotAddressSize(ins.A, ins.Slot, stack, homes)
 	case machine.OpJumpTable:
 		return jumpTableSize(&ins)
 	case machine.OpCompareSet:
-		return expansionSize(compareSetPlan(ins.Condition, ins.Bits, ins.A, ins.B, ins.C))
+		return expansionSize(compareSetPlan(ins.Condition, ins.Bits, ins.A, ins.B, ins.C, false))
 	case machine.OpSelectFlags:
-		return expansionSize(selectFlagsPlan(ins.A, ins.C, ins.D, ins.Condition))
+		return expansionSize(selectFlagsPlan(ins.A, ins.C, ins.D, ins.Condition, false))
 	case machine.OpReverseBytes:
-		return expansionSize(reverseBytesPlan(ins.Bits, ins.A, ins.B))
+		return expansionSize(reverseBytesPlan(ins.Bits, ins.A, ins.B, false))
 	case machine.OpShiftBy:
 		size := 0
-		for _, i := range shiftByCPUPlan(ins.Arithmetic, ins.Bits, ins.A, ins.B, ins.C, profile) {
+		for _, i := range shiftByCPUPlan(ins.Arithmetic, ins.Bits, ins.A, ins.B, ins.C, profile, false) {
 			size += len(i.code)
 		}
 		return size

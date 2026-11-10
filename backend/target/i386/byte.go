@@ -205,7 +205,7 @@ func (e *ByteAssembler) Load8(dst, address backend.Register) {
 func (e *ByteAssembler) Store8(address, value backend.Register) {
 	// Only AL, CL, DL and BL name the low byte of a general register. Codes
 	// 4-7 would select AH, CH, DH and BH instead of ESP, EBP, ESI and EDI.
-	if !e.require(validGeneralRegisters(address) && validGeneralRegisters(value) && value < 4) {
+	if !e.require(validGeneralRegisters(address) && e.requireByte(uint32(value))) {
 		return
 	}
 

@@ -31,6 +31,24 @@ Check output differences per function as well as in aggregate. A reviewed 61 KB 
 
 Use [optional-hardening-and-barrier-contracts.md](optional-hardening-and-barrier-contracts.md) for speculation guarantees and [operation-semantics-and-reference-oracles.md](operation-semantics-and-reference-oracles.md) for arithmetic reference behavior. Hardware-cache publication and remaining raw register-31/R0 questions belong to TODO.md; QEMU cannot establish hardware coherence.
 
+## arm64 profile selection (2026-11-06)
+
+Byte/text WithCPU and PhysicalSizeWithCPU now expose LSE after explicit user
+approval. Zero contracts retain ARMv8.0, foreign architecture tokens panic
+before mutation, Reset retains the profile and text validation follows profile
+switches. Both tiers bind sizing and emission consistently, including reused
+baseline sizers. No instruction metadata fields are reused for CPU state.
+CAS size also matters to flag passes because its LSE form preserves NZCV.
+See [the completion report](../JOURNAL.md#arm64-lse-cpu-profiles-and-flag-liveness-2026-11-06).
+
+## POWER10 lane semantics (2026-11-06)
+
+Approved Brd/Brw/Brh opcodes are selected through the existing CPU-aware
+emitter in both tiers. Brw/Brh preserve reversed upper lanes; a following
+non-record mask is necessary for portable zero extension. Raw instructions
+and portable operations have separate execution tests with dirty upper bits.
+See [the completion report](../JOURNAL.md#power10-byte-reversal-completion-2026-11-06).
+
 ## Files
 
 - `backend/target/*/FORMS.md`: legal forms and sizes, checked row by row.

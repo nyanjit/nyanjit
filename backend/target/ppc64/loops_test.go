@@ -16,7 +16,7 @@ func flagStream(t *testing.T) *machine.Stream {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return machine.NewStream(machine.StreamOptions{Size: emitter.Size, FlagEffect: emitter.FlagEffect, FlagFacts: emitter.FlagFacts})
+	return machine.NewStream(machine.StreamOptions{Size: emitter.Size, ModifiedFlags: emitter.ModifiedFlags, FlagFacts: emitter.FlagFacts})
 }
 
 func TestPPC64CTRLoopSplitsEntryAndBackedge(t *testing.T) {

@@ -11,6 +11,9 @@ import (
 // platform stack), with addi, or addis then addi for an offset beyond 16
 // bits. It writes only A.
 func (p *expansion) slotAddress(ins machine.Instruction) error {
+	if err := requireRA(uint32(ins.A)); err != nil {
+		return err
+	}
 	if ins.Slot < 0 || ins.Slot > (1<<31-1-0x8000-p.emitter.SpillOffset())/8 {
 		return machine.ErrUnsupportedOperation
 	}

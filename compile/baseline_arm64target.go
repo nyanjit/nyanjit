@@ -334,8 +334,11 @@ func (arm64BaselineArch) frame(e *baselineEngine, slots int, hasCall bool) (int,
 
 func (arm64BaselineArch) encoder(e *baselineEngine, text bool) baselineEncoder {
 	homes := e.m.goHomes
+	if !e.emit.armCPUReady || e.options.target == nil {
+		e.emit.bindARM64CPU(e)
+	}
 	if text {
-		return targetarm64.NewTextAssembler(e.options.Stack, homes)
+		return targetarm64.NewTextAssembler(e.options.Stack, homes).WithCPU(e.emit.armCPU)
 	}
 	if e.emit.asm == nil || e.emit.asmStack != e.options.Stack || e.emit.asmHomes != homes {
 		e.emit.asm = targetarm64.NewByteAssembler(e.options.Stack, homes)
@@ -343,13 +346,29 @@ func (arm64BaselineArch) encoder(e *baselineEngine, text bool) baselineEncoder {
 	} else {
 		e.emit.asm.Reset()
 	}
-	return e.emit.asm
+	return e.emit.asm.WithCPU(e.emit.armCPU)
+}
+
+func (s *baselineEmitState) bindARM64CPU(e *baselineEngine) {
+	if e.options.cpuBound {
+		s.armCPU = e.options.target.cpu
+	} else {
+		e.options.cpuBound = e.options.target != nil && e.options.target.resolvedFor(e.options)
+		s.armCPU = resolvedFeatures(e.options)
+	}
+	s.armCPUReady = true
+	if s.sizer != nil {
+		s.sizer.WithCPU(s.armCPU)
+	}
 }
 
 func (s *baselineEmitState) scratch(e *baselineEngine) *targetarm64.ByteAssembler {
 	homes := e.m.goHomes
 	if s.sizer == nil || s.sizerStack != e.options.Stack || s.sizerHomes != homes {
-		s.sizer = targetarm64.NewByteAssembler(e.options.Stack, homes)
+		if !s.armCPUReady {
+			s.bindARM64CPU(e)
+		}
+		s.sizer = targetarm64.NewByteAssembler(e.options.Stack, homes).WithCPU(s.armCPU)
 		s.sizerStack, s.sizerHomes = e.options.Stack, homes
 	}
 	return s.sizer
@@ -357,9 +376,9 @@ func (s *baselineEmitState) scratch(e *baselineEngine) *targetarm64.ByteAssemble
 
 func (arm64BaselineArch) registerName(r int8) string {
 	if r >= fpBase {
-		return "V" + strconv.Itoa(int(r-fpBase))
+		return baselineVNames[r-fpBase]
 	}
-	return "X" + strconv.Itoa(int(r))
+	return baselineXNames[r]
 }
 
 func (arm64BaselineArch) register(name string) (int8, bool) {

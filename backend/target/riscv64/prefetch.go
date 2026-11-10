@@ -36,5 +36,5 @@ func prefetchText(word uint32) (string, bool) {
 	if word>>20&31 == 3 {
 		name = "prefetch.w"
 	}
-	return fmt.Sprintf("%s %d(x%d)", name, signBits(word>>25, 7)<<5, word>>15&31), true
+	return fmt.Sprintf("%s %d(%s)", name, signBits(word>>25, 7)<<5, registerName(gp, uint32(word>>15&31))), true
 }

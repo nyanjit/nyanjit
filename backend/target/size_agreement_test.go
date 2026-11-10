@@ -195,6 +195,7 @@ func agreementTargets(t *testing.T) []agreementTarget {
 	}
 	amd64CPU := resolve("amd64", abi.CPUProfile{Level: "x86-64-v4", Extensions: []string{"pclmulqdq"}})
 	riscv64CPU := resolve("riscv64", abi.CPUProfile{Level: "rva23u64"})
+	arm64LSE := resolve("arm64", abi.CPUProfile{Extensions: []string{"lse"}})
 	var targets []agreementTarget
 	for _, target := range formTargets(t) {
 		targets = append(targets, agreementTarget{target.dir, target})
@@ -209,6 +210,9 @@ func agreementTargets(t *testing.T) []agreementTarget {
 				agreementTarget{"arm64" + name, formTarget{"arm64",
 					visitTarget(func() assembler { return arm64.NewByteAssembler(stack, homes) }),
 					func(i machine.Instruction) int { return arm64.PhysicalSize(i, stack, homes) }}},
+				agreementTarget{"arm64" + name + "-lse", formTarget{"arm64",
+					visitTarget(func() assembler { return arm64.NewByteAssembler(stack, homes).WithCPU(arm64LSE) }),
+					func(i machine.Instruction) int { return arm64.PhysicalSizeWithCPU(i, stack, arm64LSE, homes) }}},
 				agreementTarget{"loong64" + name, formTarget{"loong64",
 					visitTarget(func() assembler { return loong64.NewByteAssembler(stack, homes) }),
 					func(i machine.Instruction) int { return loong64.PhysicalSize(i, stack, homes) }}},

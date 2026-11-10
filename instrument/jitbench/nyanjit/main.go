@@ -26,29 +26,55 @@ type kernel struct {
 	arg   uint64
 }
 
-func tiny(b *nyanjit.Builder) { b.Return(b.Add(b.Param(), b.Const(4))) }
+// BITS selects integer widths consistently across all four harnesses. The
+// polynomial keeps binary64 arithmetic; only its loop state changes width.
+var wordBits = selectedWordBits()
+
+func selectedWordBits() uint8 {
+	switch os.Getenv("BITS") {
+	case "", "64":
+		return 64
+	case "32":
+		return 32
+	default:
+		fmt.Fprintln(os.Stderr, "BITS must be 32 or 64")
+		os.Exit(2)
+		return 0
+	}
+}
+
+func wordParam(b *nyanjit.Builder) nyanjit.Value           { return b.ParamBits(wordBits) }
+func wordConst(b *nyanjit.Builder, v uint64) nyanjit.Value { return b.ConstBits(wordBits, v) }
+func kernelName(name string) string {
+	if wordBits == 32 {
+		return name + ".i32"
+	}
+	return name
+}
+
+func tiny(b *nyanjit.Builder) { b.Return(b.Add(wordParam(b), wordConst(b, 4))) }
 
 func chain(n int) func(*nyanjit.Builder) {
 	return func(b *nyanjit.Builder) {
-		x := b.Param()
+		x := wordParam(b)
 		for i := 0; i < n; i++ {
-			x = b.Mul(x, b.Const(3))
+			x = b.Mul(x, wordConst(b, 3))
 			x = b.Xor(x, b.ShiftRight(x, 5))
-			x = b.Add(x, b.Const(uint64(i)))
+			x = b.Add(x, wordConst(b, uint64(i)))
 		}
 		b.Return(x)
 	}
 }
 
 func loop(b *nyanjit.Builder) {
-	n := b.Param()
-	i, acc := b.Var(b.Const(0)), b.Var(b.Const(0))
+	n := wordParam(b)
+	i, acc := b.Var(wordConst(b, 0)), b.Var(wordConst(b, 0))
 	l, done := b.NewLabel(), b.NewLabel()
 	b.Bind(l)
 	b.Branch(b.Compare(b.Get(i), ir.BranchAboveEqual, n), done)
 	x := b.Get(i)
 	b.Set(acc, b.Add(b.Get(acc), b.Xor(b.Mul(x, x), b.ShiftRight(x, 3))))
-	b.Set(i, b.Add(x, b.Const(1)))
+	b.Set(i, b.Add(x, wordConst(b, 1)))
 	b.Jump(l)
 	b.Bind(done)
 	b.Return(b.Get(acc))
@@ -56,11 +82,11 @@ func loop(b *nyanjit.Builder) {
 
 func pressure(b *nyanjit.Builder) {
 	const vars = 16
-	n := b.Param()
-	i := b.Var(b.Const(0))
+	n := wordParam(b)
+	i := b.Var(wordConst(b, 0))
 	a := make([]nyanjit.Var, vars)
 	for k := range a {
-		a[k] = b.Var(b.Const(uint64(k + 1)))
+		a[k] = b.Var(wordConst(b, uint64(k+1)))
 	}
 	l, done := b.NewLabel(), b.NewLabel()
 	b.Bind(l)
@@ -68,7 +94,7 @@ func pressure(b *nyanjit.Builder) {
 	for k := range a {
 		b.Set(a[k], b.Add(b.Get(a[k]), b.Xor(b.Get(a[(k+1)%vars]), b.Get(i))))
 	}
-	b.Set(i, b.Add(b.Get(i), b.Const(1)))
+	b.Set(i, b.Add(b.Get(i), wordConst(b, 1)))
 	b.Jump(l)
 	b.Bind(done)
 	x := b.Get(a[0])
@@ -79,23 +105,23 @@ func pressure(b *nyanjit.Builder) {
 }
 
 func collatz(b *nyanjit.Builder) {
-	n := b.Param()
-	x, y, total := b.Var(b.Const(1)), b.Var(b.Const(0)), b.Var(b.Const(0))
+	n := wordParam(b)
+	x, y, total := b.Var(wordConst(b, 1)), b.Var(wordConst(b, 0)), b.Var(wordConst(b, 0))
 	outer, inner, odd, next, done := b.NewLabel(), b.NewLabel(), b.NewLabel(), b.NewLabel(), b.NewLabel()
 	b.Bind(outer)
 	b.Branch(b.Compare(b.Get(x), ir.BranchAbove, n), done)
 	b.Set(y, b.Get(x))
 	b.Bind(inner)
 	b.Branch(b.CompareImmediate(b.Get(y), ir.BranchEqual, 1), next)
-	b.Set(total, b.Add(b.Get(total), b.Const(1)))
-	b.Branch(b.IsZero(b.And(b.Get(y), b.Const(1))).Not(), odd)
+	b.Set(total, b.Add(b.Get(total), wordConst(b, 1)))
+	b.Branch(b.IsZero(b.And(b.Get(y), wordConst(b, 1))).Not(), odd)
 	b.Set(y, b.ShiftRight(b.Get(y), 1))
 	b.Jump(inner)
 	b.Bind(odd)
-	b.Set(y, b.Add(b.Mul(b.Get(y), b.Const(3)), b.Const(1)))
+	b.Set(y, b.Add(b.Mul(b.Get(y), wordConst(b, 3)), wordConst(b, 1)))
 	b.Jump(inner)
 	b.Bind(next)
-	b.Set(x, b.Add(b.Get(x), b.Const(1)))
+	b.Set(x, b.Add(b.Get(x), wordConst(b, 1)))
 	b.Jump(outer)
 	b.Bind(done)
 	b.Return(b.Get(total))
@@ -104,8 +130,8 @@ func collatz(b *nyanjit.Builder) {
 var coefficients = []float64{0.1, -0.2, 0.3, -0.4, 0.5, -0.6, 0.7, -0.8, 0.9}
 
 func fp(b *nyanjit.Builder) {
-	n := b.Param()
-	i, count := b.Var(b.Const(0)), b.Var(b.Const(0))
+	n := wordParam(b)
+	i, count := b.Var(wordConst(b, 0)), b.Var(wordConst(b, 0))
 	l, miss, done := b.NewLabel(), b.NewLabel(), b.NewLabel()
 	b.Bind(l)
 	b.Branch(b.Compare(b.Get(i), ir.BranchAboveEqual, n), done)
@@ -115,9 +141,9 @@ func fp(b *nyanjit.Builder) {
 		y = b.FAdd(b.FMul(y, x), b.Float64(c))
 	}
 	b.Branch(b.FComparePredicate(y, ir.FloatUnorderedLessEqual, b.Float64(0.5)), miss)
-	b.Set(count, b.Add(b.Get(count), b.Const(1)))
+	b.Set(count, b.Add(b.Get(count), wordConst(b, 1)))
 	b.Bind(miss)
-	b.Set(i, b.Add(b.Get(i), b.Const(1)))
+	b.Set(i, b.Add(b.Get(i), wordConst(b, 1)))
 	b.Jump(l)
 	b.Bind(done)
 	b.Return(b.Get(count))
@@ -221,16 +247,29 @@ func main() {
 		code, err := tmpl.Bind(nil)
 		check(err)
 		best := time.Duration(math.MaxInt64)
-		var result uintptr
+		var result uint64
+		arg := k.arg
+		if wordBits == 32 && k.name == "collatz" {
+			arg = 10_000
+		}
+		args := execution.Words(arg)
+		if wordBits == 32 {
+			args = execution.Words(uint32(arg))
+		}
 		for r := 0; r < 5; r++ {
 			t0 := time.Now()
-			result, err = code.Call(uintptr(k.arg))
+			lo, hi, callErr := code.CallPair(args...)
+			err = callErr
+			result = uint64(lo)
+			if wordBits == 64 {
+				result = execution.Wide(lo, hi)
+			}
 			check(err)
 			best = min(best, time.Since(t0))
 		}
 		check(code.Close())
 		c := median(cs)
-		fmt.Printf("%-10s %-9s %11v %9.1f %10v %10v %12v %d\n", k.name, *mode, c, float64(c.Nanoseconds())/float64(k.ops), median(ts), median(bs), best, result)
+		fmt.Printf("%-10s %-9s %11v %9.1f %10v %10v %12v %d\n", kernelName(k.name), *mode, c, float64(c.Nanoseconds())/float64(k.ops), median(ts), median(bs), best, result)
 	}
 }
 
@@ -254,6 +293,6 @@ func crossCompile(kernels []kernel, only, mode string, budget time.Duration, rou
 			cs = append(cs, c/time.Duration(n))
 		}
 		c := median(cs)
-		fmt.Printf("%-10s %-9s %11v %9.1f %8d\n", k.name, mode, c, float64(c.Nanoseconds())/float64(k.ops), compileOne(k).Report().CodeBytes())
+		fmt.Printf("%-10s %-9s %11v %9.1f %8d\n", kernelName(k.name), mode, c, float64(c.Nanoseconds())/float64(k.ops), compileOne(k).Report().CodeBytes())
 	}
 }

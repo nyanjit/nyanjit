@@ -438,9 +438,9 @@ func (c *loong64EmitState) scratch(e *baselineEngine) *targetloong64.ByteAssembl
 
 func (loong64BaselineArch) registerName(r int8) string {
 	if r >= fpBase {
-		return "F" + strconv.Itoa(int(r-fpBase))
+		return baselineFNames[r-fpBase]
 	}
-	return "R" + strconv.Itoa(int(r))
+	return baselineRNames[r]
 }
 
 func (loong64BaselineArch) register(name string) (int8, bool) {

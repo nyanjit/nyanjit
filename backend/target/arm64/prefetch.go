@@ -28,6 +28,6 @@ func (e *TextAssembler) Prefetch(i machine.Instruction) error {
 	if err := e.validErr(func(enc *ByteAssembler) error { return enc.Prefetch(i) }); err != nil {
 		return err
 	}
-	e.line("prfm %s, [X%d]", prefetchOperations[i.Imm].text, i.A)
+	e.line("prfm %s, [%s]", prefetchOperations[i.Imm].text, registerName(xnOrSP, uint32(i.A), 64))
 	return nil
 }

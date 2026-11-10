@@ -122,19 +122,25 @@ func (e *ByteAssembler) SignExtend(dst, src backend.Register, width uint8) {
 		return
 	}
 
+	e.code = appendSignExtend(e.code, dst, src, width)
+}
+
+func appendSignExtend(code []byte, dst, src backend.Register, width uint8) []byte {
 	rex := byte(0x48) | byte(dst>>3)<<2 | byte(src>>3)
 	registers := byte(0xC0) | byte(dst&7)<<3 | byte(src&7)
 	switch width {
 	case 64:
-		e.Move(dst, src)
+		code = appendMovReg(code, uint8(dst), uint8(src))
 	case 8:
-		e.code = append(e.code, rex, 0x0F, 0xBE, registers)
+		code = append(code, rex, 0x0F, 0xBE, registers)
 	case 16:
-		e.code = append(e.code, rex, 0x0F, 0xBF, registers)
+		code = append(code, rex, 0x0F, 0xBF, registers)
 	case 32:
-		e.code = append(e.code, rex, 0x63, registers)
+		code = append(code, rex, 0x63, registers)
 	}
+	return code
 }
+
 func (e *ByteAssembler) Decrement(dst, src backend.Register) {
 	if !e.require((validGeneralRegisters(dst, src))) {
 		return
@@ -160,9 +166,13 @@ func (e *ByteAssembler) Shift(operation op.Opcode, width uint8, dst, src backend
 		e.code = append(e.code, code...)
 		return
 	}
-	e.code = appendMovReg(e.code, uint8(dst), uint8(src))
+	e.code = appendShift(e.code, operation, width, dst, src, count)
+}
+
+func appendShift(code []byte, operation op.Opcode, width uint8, dst, src backend.Register, count uint8) []byte {
+	code = appendMovReg(code, uint8(dst), uint8(src))
 	if width == 16 {
-		e.code = append(e.code, 0x66)
+		code = append(code, 0x66)
 	}
 	rex := byte(0x40) | byte(dst>>3)
 	if width == 64 {
@@ -185,7 +195,8 @@ func (e *ByteAssembler) Shift(operation op.Opcode, width uint8, dst, src backend
 	if width == 8 {
 		opcode = 0xC0
 	}
-	e.code = append(e.code, rex, opcode, 0xC0|group<<3|byte(dst&7), count)
+	code = append(code, rex, opcode, 0xC0|group<<3|byte(dst&7), count)
+	return code
 }
 
 func (e *ByteAssembler) Scaled(dst, base, index backend.Register, scale, disp uint64) {

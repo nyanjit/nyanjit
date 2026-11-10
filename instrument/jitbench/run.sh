@@ -9,6 +9,10 @@
 # cpu_capacity, so a big core on a heterogeneous host. DIR defaults to
 # .build/results/<UTC timestamp>.
 set -e
+case ${BITS:-64} in
+32|64) ;;
+*) echo "BITS must be 32 or 64" >&2; exit 2 ;;
+esac
 D=$(cd "$(dirname "$0")" && pwd)
 cpu= out=
 while getopts c:o: opt; do

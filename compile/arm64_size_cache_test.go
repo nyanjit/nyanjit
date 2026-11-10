@@ -33,7 +33,7 @@ func TestARM64LiteralRelaxationReusesMeasuredSizes(t *testing.T) {
 				t.Fatalf("function layout bytes = %d", p.codeBytes)
 			}
 		} else {
-			s := machine.NewStream(machine.StreamOptions{Size: size, FlagEffect: func(machine.Instruction) bool { return false }})
+			s := machine.NewStream(machine.StreamOptions{Size: size, ModifiedFlags: func(machine.Instruction) machine.FlagMask { return 0 }})
 			for _, i := range instructions {
 				s.Append(i)
 			}

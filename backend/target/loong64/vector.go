@@ -59,11 +59,17 @@ func vectorPlan(i machine.Instruction, stack abi.StackPractice, homes int, sizeO
 		writes = append(writes, r)
 	}
 	rr := func(op uint32, name string, d, a uint32) {
-		e.emit(op|a<<5|d, "%s vr%d, vr%d", name, d, a)
+		e.emit(op | a<<5 | d)
+		if !e.sizeOnly {
+			e.describe("%s %s, %s", name, registerSpelling(uint32(fieldVR)<<5|d), registerSpelling(uint32(fieldVR)<<5|a))
+		}
 		write(d)
 	}
 	rrr := func(op uint32, name string, d, a, b uint32) {
-		e.emit(op|b<<10|a<<5|d, "%s vr%d, vr%d, vr%d", name, d, a, b)
+		e.emit(op | b<<10 | a<<5 | d)
+		if !e.sizeOnly {
+			e.describe("%s %s, %s, %s", name, registerSpelling(uint32(fieldVR)<<5|d), registerSpelling(uint32(fieldVR)<<5|a), registerSpelling(uint32(fieldVR)<<5|b))
+		}
 		write(d)
 	}
 	copyVector := func(d, a uint32) {
@@ -83,14 +89,20 @@ func vectorPlan(i machine.Instruction, stack abi.StackPractice, homes int, sizeO
 			if !load {
 				op, name = 0x38440000, "vstx"
 			}
-			e.emit(op|uint32(index)<<10|uint32(base)<<5|v, "%s vr%d, r%d, r%d", name, v, base, index)
+			e.emit(op | uint32(index)<<10 | uint32(base)<<5 | v)
+			if !e.sizeOnly {
+				e.describe("%s %s, %s, %s", name, registerSpelling(uint32(fieldVR)<<5|v), registerSpelling(base), registerSpelling(index))
+			}
 		} else {
 			base, offset = e.memoryBase(base, offset)
 			op, name := uint32(0x2c000000), "vld"
 			if !load {
 				op, name = 0x2c400000, "vst"
 			}
-			e.emit(op|(uint32(offset)&4095)<<10|uint32(base)<<5|v, "%s vr%d, %d(r%d)", name, v, offset, base)
+			e.emit(op | (uint32(offset)&4095)<<10 | uint32(base)<<5 | v)
+			if !e.sizeOnly {
+				e.describe("%s %s, %d(%s)", name, registerSpelling(uint32(fieldVR)<<5|v), offset, registerSpelling(base))
+			}
 		}
 		if load {
 			write(v)
@@ -117,7 +129,10 @@ func vectorPlan(i machine.Instruction, stack abi.StackPractice, homes int, sizeO
 		return nil, nil, machine.ErrUnsupportedOperation
 	}
 	splat := func(d uint32, r backend.Register) {
-		e.emit((0x1ca7c0+size)<<10|uint32(r)<<5|d, "vreplgr2vr.%s vr%d, r%d", suffix, d, r)
+		e.emit((0x1ca7c0+size)<<10 | uint32(r)<<5 | d)
+		if !e.sizeOnly {
+			e.describe("vreplgr2vr.%s %s, %s", suffix, registerSpelling(uint32(fieldVR)<<5|d), registerSpelling(r))
+		}
 		write(d)
 	}
 	shiftImmediate := func(operation op.Opcode, d, src uint32, count uint64) {
@@ -130,7 +145,10 @@ func vectorPlan(i machine.Instruction, stack abi.StackPractice, homes int, sizeO
 		case op.OpRotateRight:
 			base, name = 0x1ca8<<18, "vrotri."
 		}
-		e.emit(base|uint32(i.Bits)<<10|uint32(count)<<10|src<<5|d, "%s%s vr%d, vr%d, %d", name, suffix, d, src, count)
+		e.emit(base | uint32(i.Bits)<<10 | uint32(count)<<10 | src<<5 | d)
+		if !e.sizeOnly {
+			e.describe("%s%s %s, %s, %d", name, suffix, registerSpelling(uint32(fieldVR)<<5|d), registerSpelling(uint32(fieldVR)<<5|src), count)
+		}
 		write(d)
 	}
 	switch i.Arithmetic {
@@ -147,14 +165,20 @@ func vectorPlan(i machine.Instruction, stack abi.StackPractice, homes int, sizeO
 			return nil, nil, machine.ErrUnsupportedOperation
 		}
 		op := []uint32{0x01cbce << 14, 0x03979e << 13, 0x072f3e << 12, 0x0e5e7e << 11}[size]
-		e.emit(op|uint32(i.Imm)<<10|b<<5|uint32(i.A), "vpickve2gr.%su r%d, vr%d, %d", suffix, i.A, b, i.Imm)
+		e.emit(op | uint32(i.Imm)<<10 | b<<5 | uint32(i.A))
+		if !e.sizeOnly {
+			e.describe("vpickve2gr.%su %s, %s, %d", suffix, registerSpelling(i.A), registerSpelling(uint32(fieldVR)<<5|b), i.Imm)
+		}
 	case op.OpVInsert, op.OpVInsertZero:
 		if i.Imm >= 128/uint64(i.Bits) {
 			return nil, nil, machine.ErrUnsupportedOperation
 		}
 		copyVector(a, b)
 		op := []uint32{0x01cbae << 14, 0x03975e << 13, 0x072ebe << 12, 0x0e5d7e << 11}[size]
-		e.emit(op|uint32(i.Imm)<<10|uint32(i.C)<<5|a, "vinsgr2vr.%s vr%d, r%d, %d", suffix, a, i.C, i.Imm)
+		e.emit(op | uint32(i.Imm)<<10 | uint32(i.C)<<5 | a)
+		if !e.sizeOnly {
+			e.describe("vinsgr2vr.%s %s, %s, %d", suffix, registerSpelling(uint32(fieldVR)<<5|a), registerSpelling(i.C), i.Imm)
+		}
 		write(a)
 	case op.OpAdd, op.OpSub, op.OpMul:
 		operation, name := uint32(0xe014), "vadd."
@@ -181,7 +205,10 @@ func vectorPlan(i machine.Instruction, stack abi.StackPractice, homes int, sizeO
 		rrr(0xe000<<15, "vseq.b", a, b, c)
 	case op.OpVMaskBits:
 		rr(0x1ca710<<10, "vmskltz.b", 0, b)
-		e.emit(0x072f3e<<12|uint32(i.A), "vpickve2gr.wu r%d, vr0, 0", i.A)
+		e.emit(0x072f3e<<12 | uint32(i.A))
+		if !e.sizeOnly {
+			e.describe("vpickve2gr.wu %s, vr0, 0", registerSpelling(i.A))
+		}
 	case op.OpShiftLeft, op.OpShiftRight, op.OpShiftRightArithmetic, op.OpRotateLeft, op.OpRotateRight:
 		count, operation := i.Imm, i.Arithmetic
 		if operation == op.OpRotateLeft || operation == op.OpRotateRight {

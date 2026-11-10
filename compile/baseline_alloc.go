@@ -72,6 +72,7 @@ type baselineAllocState struct {
 	argNu   []uint32 // parallel to engine args
 
 	rpo, order, predStart, preds, children, cursor, depth, stack []int32
+	predStack                                                    []int32 // predicate callbacks may build dominators using stack
 	// dominators means the blocks' idom, pre and post are computed.
 	dominators bool
 	crossUses  []uint64
@@ -274,6 +275,7 @@ func (e *baselineEngine) pinVars() {
 	if len(e.partVar) == 0 || e.hasGoCall {
 		return
 	}
+	architecture := targetArchitecture(e.options)
 	for b := range e.blocks {
 		blk := &e.blocks[b]
 		if !blk.reach {
@@ -282,6 +284,12 @@ func (e *baselineEngine) pinVars() {
 		w := uint32(1) << (3 * min(uint32(blk.depth), 5))
 		for i := blk.first; i < blk.end; i++ {
 			r := &e.recs[i]
+			// Fixed atomic temporaries cannot hold a Var across an expansion.
+			if (architecture == "riscv64" || architecture == "loong64") && isAtomic(r.op) {
+				for _, reg := range atomicFixedRegisters(architecture, r.op, r.bits) {
+					e.m.pinAvoid |= regBit(int8(reg))
+				}
+			}
 			if r.op != ir.OpGet && r.op != ir.OpSet {
 				continue
 			}

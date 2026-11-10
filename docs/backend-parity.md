@@ -10,6 +10,20 @@ rejects extensions not verified for the executing process. `EmissionReport.CPU`
 records the resolved profile. `TargetSpec.Vectors` controls vector
 legalization independently.
 
+## Register views and overlays
+
+Aliased register files provide different views of the same storage: arm64
+S/D/Q views share V storage, LoongArch f/vr/xr share an ordinal, and POWER
+FPR n aliases VSR n while VR n aliases VSR n+32. Policy register names
+identify canonical storage; instruction listings select the operand view.
+
+Overlaid registers change meaning with a field or prefix: arm64 number 31
+means SP/WSP or XZR/WZR, POWER r0 in an RA-zero field means literal zero, and
+x86 byte codes 4-7 select high bytes or the REX low-byte registers. The
+assembler's field view controls validation and spelling together. RISC-V x0
+and LoongArch r0 are fixed zero registers, rather than overlays. Per-target
+[form references](../backend/target/) document the accepted views.
+
 ## Native operations
 
 | Operation | amd64 | arm64 | riscv64 | 386 |
@@ -271,7 +285,7 @@ fixed registers below, which the allocators keep free (`FixedClobbers` and
 | amd64 | MOV/MOVZX; XCHG | LOCK XADD, XCHG; LOCK CMPXCHG loop for and/or/xor | LOCK CMPXCHG | R11 (store, add, swap); RAX, R11 (and/or/xor); RAX (CAS) |
 | 386, 8–32 bits | as amd64 | as amd64, through DL/DX/EDX | LOCK CMPXCHG | EDX; EAX and EDX for and/or/xor and CAS |
 | 386, 64 bits | SSE2 MOVQ; MOVQ + MFENCE | LOCK CMPXCHG8B loop | LOCK CMPXCHG8B | operands in scratch slots; EAX, ECX, EDX, EBX, ESI |
-| arm64 | LDAR; STLR | LDAXR/op/STLXR loop (v8.0) | LDAXR/CMP/STLXR loop | none (X16, X17) |
+| arm64 | LDAR; STLR | LDAXR/op/STLXR loop (v8.0); LSE LDADDAL/LDCLRAL/LDSETAL/LDEORAL/SWPAL | LDAXR/CMP/STLXR loop; LSE CASAL | none (reserved X16, X17; LSE uses X16 for AND only) |
 | riscv64 | fence; lbu/lhu/lwu/ld; fence; fence; sb–sd | amo*.{w,d}.aqrl; aligned-word AMO (8/16 and/or/xor); masked lr.w/sc.w (8/16 add, swap) | lr/sc loop; masked for 8/16 | x5–x7 (8/16 add, swap); x5–x7, x28 (8/16 CAS) |
 | ppc64le | sync; l*z; cmp; bne; isync; sync; st* | l*arx/op/st*cx. loop (lbarx/lharx, ISA 2.06) | l*arx/cmp/st*cx. loop | none (r11, r12) |
 | loong64 | dbar; ld.*u/ld.d; dbar; dbar; st.*; dbar | am*_db.{w,d}; aligned-word AM (8/16 and/or/xor); masked ll.w/sc.w (8/16 add, swap) | ll/sc loop; masked for 8/16 | r13 (8/16 add, swap); r13, r14 (8/16 CAS) |
@@ -279,9 +293,10 @@ fixed registers below, which the allocators keep free (`FixedClobbers` and
 Results are zero-extended: the 32-bit forms of riscv64 and loong64, which
 sign-extend, zero-extend afterwards, and their 32-bit compare-and-swap compares
 with a sign-extended copy of the expected value. The RISC-V reservation loops
-are constrained LR/SC loops. arm64 LSE (`LDADDAL`, `CASAL`, …) and RISC-V
-Zabha/Zacas are not selected: the arm64 encoders hold the LSE forms, but the
-assemblers take no CPU profile yet.
+are constrained LR/SC loops. Both tiers select arm64 LSE when the resolved
+CPU profile enables `lse`; explicit ARMv8.0 baseline profiles retain exclusive
+loops. LSE CAS preserves NZCV, and the optimized tier can retain earlier
+arithmetic facts across it. RISC-V Zabha/Zacas are not selected.
 
 ## System calls
 

@@ -105,9 +105,8 @@ func TestFlagFreeArithmeticEncodings(t *testing.T) {
 
 func deadFlagStream(code ...machine.Instruction) *machine.Stream {
 	s := machine.NewStream(machine.StreamOptions{
-		Size:           func(i machine.Instruction) int { return PhysicalSize(i, abi.StackNoUse, 0) },
-		FlagFacts:      FlagFacts,
-		ExactFlagFacts: true,
+		Size:          func(i machine.Instruction) int { return PhysicalSize(i, abi.StackNoUse, 0) },
+		ModifiedFlags: ModifiedFlags, FlagFacts: FlagFacts,
 	})
 	for _, i := range code {
 		s.Append(i)

@@ -33,6 +33,15 @@ The comparison mode does not matter, because the branch condition chooses
 signed or unsigned. `PhysicalSize` is the authority for the sizes of forms that
 are not listed here.
 
+## Register views and overlays
+
+GP x and floating-point f views refer to separate register files; scalar
+floating-point widths share the same f-register storage. A private field
+table supplies validity, storage identity and listing names. x0 is a fixed
+zero register in every field, not an overlaid register. It does not change
+meaning with its operand field. This target has no aliased vector register
+view or native vector register class.
+
 ## Constants, symbols and moves
 
 | Opcode | Example | Bytes | Constraints |

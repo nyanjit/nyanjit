@@ -8,6 +8,8 @@ import (
 // FlagFacts records S/Z/C from S-form arithmetic. Subtraction's C means no
 // borrow, while addition's C means carry. Ordinary moves and truncations
 // preserve NZCV, and are aliased only when the proven widths agree.
+// This is the ARMv8.0 baseline model: CAS conservatively invalidates NZCV
+// even when an LSE encoder's shorter CAS sequence preserves it.
 func FlagFacts(ins machine.Instruction) machine.FlagState {
 	var s machine.FlagState
 	all := machine.FlagSign | machine.FlagZero | machine.FlagCarry

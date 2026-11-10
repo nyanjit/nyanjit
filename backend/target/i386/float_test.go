@@ -86,7 +86,7 @@ func checkFloat(t *testing.T, ins machine.Instruction, wantHex, mnemonic string)
 	if !strings.Contains(text.Text(), mnemonic) {
 		t.Fatalf("missing %s in %s", mnemonic, text.Text())
 	}
-	if i386.FlagEffect(ins) {
+	if i386.ModifiedFlags(ins) != 0 {
 		t.Fatal("SSE2 operation changes integer flags")
 	}
 }
