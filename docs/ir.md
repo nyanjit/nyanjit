@@ -57,7 +57,7 @@ A straight-line program (`Control == nil`) is one block. It returns the scalar v
 - `Param(entry, type)` declares a scalar function parameter in the entry block.
 - `NewBlock(paramTypes...)` creates a block with parameters, and `BlockParam(block, i)` returns the ID of parameter `i`.
 - `Append(block, instruction)` adds an instruction to any open block and returns its ID. Operands are earlier IDs. Vars and scopes are not available.
-- `Jump`, `Branch` (with a `PredicateExpr` over IDs), `Switch` and `Return` (one value, or a 128-bit low/high pair) terminate a block.
+- `Jump`, `Branch` (with a `PredicateExpr` over IDs), `Switch`, `Return` (one value, or a 128-bit low/high pair) and `TailCall` (a `TermTailCall` of a target and its arguments) terminate a block.
 - `Seal()` drops the blocks unreachable from the entry, lays the rest out in reverse postorder so dominators come first, numbers the instructions in that order and seals the program. A `*ValidationError` from it carries the builder's ID in `Index`.
 
 The builder checks operand IDs and edge argument counts as it goes; `Seal` returns the first error.

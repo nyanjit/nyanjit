@@ -110,6 +110,63 @@ func TestTailCallMutualRecursion(t *testing.T) {
 	}
 }
 
+// buildTailStepIR builds buildTailStep's function with ir.ProgramBuilder.
+func buildTailStepIR(t *testing.T, tag uint64) *ir.SealedProgram {
+	t.Helper()
+	native := ir.Scalar(tailNativeBits)
+	pb := ir.NewProgramBuilder()
+	entry := pb.Entry()
+	n, acc, self, other := pb.Param(entry, native), pb.Param(entry, native), pb.Param(entry, native), pb.Param(entry, native)
+	tail, done := pb.NewBlock(), pb.NewBlock()
+	pb.Branch(entry, &ir.PredicateExpr{Kind: ir.PredicateCompare, Condition: ir.BranchEqual, Value: n}, done, nil, tail, nil)
+	constant := func(b ir.Block, v uint64) int {
+		return pb.Append(b, ir.Instruction{Op: ir.OpConst, Imm: v, Bits: tailNativeBits})
+	}
+	binary := func(b ir.Block, o ir.Opcode, x, y int) int {
+		return pb.Append(b, ir.Instruction{Op: o, A: x, B: y, Bits: tailNativeBits})
+	}
+	next := binary(tail, ir.OpAdd, binary(tail, ir.OpMul, acc, constant(tail, 3)), constant(tail, tag))
+	pb.TailCall(tail, other, binary(tail, ir.OpSub, n, constant(tail, 1)), next, other, self)
+	result := pb.Append(done, ir.Instruction{Op: ir.OpCastUnsigned, A: binary(done, ir.OpXor, acc, constant(done, tag)), Bits: 64})
+	pb.Return(done, result)
+	sealed, err := pb.Seal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sealed
+}
+
+// TestProgramBuilderTailCallMutualRecursion runs TestTailCallMutualRecursion's
+// pair built with ir.ProgramBuilder.TailCall, in both tiers.
+func TestProgramBuilderTailCallMutualRecursion(t *testing.T) {
+	tags := [2]uint64{0x1234, 0x5a5a}
+	for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
+		target, err := compile.NewTarget(compile.TargetSpec{Tier: tier})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var codes [2]*execution.Code
+		var addresses [2]uintptr
+		for side, tag := range tags {
+			unit, err := compile.Lower(target, buildTailStepIR(t, tag), tailForeign)
+			if err != nil {
+				t.Fatalf("tier %d: %v", tier, err)
+			}
+			codes[side] = bindTail(t, unit)
+			defer codes[side].Close()
+			if addresses[side], err = codes[side].EntryAddress(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, n := range []uint64{0, 1, 2, 7, 1_000_000} {
+			got, err := codes[0].Call(uintptr(n), 0, addresses[0], addresses[1])
+			if want := tailStepWant(n, tags); err != nil || uint64(got) != want {
+				t.Errorf("tier %d n=%d: got %#x, %v; want %#x", tier, n, got, err, want)
+			}
+		}
+	}
+}
+
 // TestTailCallStraight tail-calls without control flow, into a C ABI
 // function with fewer parameters, and is an exact call plus return for the
 // interpreter.

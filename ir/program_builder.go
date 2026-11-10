@@ -194,6 +194,9 @@ func (pb *ProgramBuilder) terminate(from Block, term ControlTerm, edges [2]Block
 	case TermBranch:
 		targets = 2
 	}
+	if term == TermTailCall && !pb.checkValues("tail call operand", args[0]) {
+		return
+	}
 	for i := range targets {
 		to := edges[i]
 		if to < 0 || int(to) >= len(pb.blocks) {
@@ -270,6 +273,13 @@ func (pb *ProgramBuilder) Return(from Block, values ...int) {
 		return
 	}
 	pb.terminate(from, TermReturn, [2]Block{}, [2][]int{}, nil, values)
+}
+
+// TailCall ends block from with a TermTailCall: it calls the native address
+// target through the C ABI with args, and the callee's result becomes the
+// function's own. The callee reuses the caller's frame.
+func (pb *ProgramBuilder) TailCall(from Block, target int, args ...int) {
+	pb.terminate(from, TermTailCall, [2]Block{}, [2][]int{append([]int{target}, args...)}, nil, nil)
 }
 
 // predicateValues returns the operands of predicate in first-use order,
@@ -473,6 +483,8 @@ func (pb *ProgramBuilder) Seal() (*SealedProgram, error) {
 			for i, to := range block.cases {
 				step.Cases[i] = label[to]
 			}
+		case TermTailCall:
+			step.Args = remapAll(block.args[0])
 		case TermReturn:
 			step.Result = remap(block.result[0])
 			if len(block.result) == 2 {

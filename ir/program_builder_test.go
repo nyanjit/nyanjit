@@ -98,6 +98,10 @@ func TestProgramBuilderErrors(t *testing.T) {
 			pb.Return(dead, v)
 			pb.Return(pb.Entry(), v)
 		},
+		"tail call of a non-value": func(pb *ir.ProgramBuilder) {
+			x := pb.Param(pb.Entry(), ir.Scalar(64))
+			pb.TailCall(pb.Entry(), x, 99)
+		},
 		"Append of a parameter": func(pb *ir.ProgramBuilder) {
 			pb.Append(pb.Entry(), ir.Instruction{Op: ir.OpParam})
 		},
@@ -165,5 +169,59 @@ func TestProgramBuilderSealCopiesData(t *testing.T) {
 		if ins.Op == ir.OpVConst && ins.Data[0] != 1 {
 			t.Fatalf("sealed VConst changed with the caller's buffer: %#x", ins.Data[0])
 		}
+	}
+}
+
+// TailCall seals to a TermTailCall whose Args are the target and then the
+// arguments, in the sealed numbering.
+func TestProgramBuilderTailCall(t *testing.T) {
+	pb := ir.NewProgramBuilder()
+	entry := pb.Entry()
+	target := pb.Param(entry, ir.Scalar(64))
+	x := pb.Param(entry, ir.Scalar(32))
+	tail, done := pb.NewBlock(), pb.NewBlock()
+	pb.Branch(entry, &ir.PredicateExpr{Kind: ir.PredicateCompare, Condition: ir.BranchEqual, Value: x}, done, nil, tail, nil)
+	pb.Return(done, target)
+	one := pb.Append(tail, ir.Instruction{Op: ir.OpConst, Imm: 1, Bits: 32})
+	y := pb.Append(tail, ir.Instruction{Op: ir.OpAdd, A: x, B: one, Bits: 32})
+	args := []int{y, x}
+	pb.TailCall(tail, target, args...)
+	args[0] = target // the builder must not keep the caller's slice
+	sealed, err := pb.Seal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := sealed.Clone()
+	var steps []ir.ControlStep
+	for _, step := range p.Control.Steps {
+		if !step.IsLabel && step.Term == ir.TermTailCall {
+			steps = append(steps, step)
+		}
+	}
+	if len(steps) != 1 || len(steps[0].Args) != 3 {
+		t.Fatalf("tail call steps: %+v", steps)
+	}
+	ops := []ir.Opcode{ir.OpParam, ir.OpAdd, ir.OpParam}
+	for i, id := range steps[0].Args {
+		if p.Instructions[id].Op != ops[i] {
+			t.Errorf("Args[%d] = %d is %v, want %v", i, id, p.Instructions[id].Op, ops[i])
+		}
+	}
+	if p.Instructions[steps[0].Args[0]].Bits == 32 || p.Instructions[steps[0].Args[2]].Bits != 32 {
+		t.Errorf("Args %v: target and argument swapped", steps[0].Args)
+	}
+}
+
+// Seal validates a tail call like any other step, and reports the builder's
+// ID of the offending operand.
+func TestProgramBuilderTailCallValidation(t *testing.T) {
+	pb := ir.NewProgramBuilder()
+	entry := pb.Entry()
+	narrow := pb.Param(entry, ir.Scalar(16))
+	pb.TailCall(entry, narrow)
+	_, err := pb.Seal()
+	var invalid *ir.ValidationError
+	if !errors.Is(err, ir.ErrInvalidProgram) || !errors.As(err, &invalid) {
+		t.Fatalf("Seal of a 16-bit tail call target: %v, want a ValidationError", err)
 	}
 }
