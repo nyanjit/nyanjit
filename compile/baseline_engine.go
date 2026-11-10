@@ -317,7 +317,7 @@ var baselineShapes = func() (s [256]opShape) {
 		ir.OpMulHigh, ir.OpMulHighSigned, ir.OpCarryAdd, ir.OpBorrowSub, ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned)
 	set(3, 0, false, true, ir.OpSelect, ir.OpAddWithCarry, ir.OpSubWithBorrow)
 	set(1, 0, false, true, ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight,
-		ir.OpCastUnsigned, ir.OpSignExtend, ir.OpLeadingZeros, ir.OpTrailingZeros)
+		ir.OpCastUnsigned, ir.OpSignExtend, ir.OpLeadingZeros, ir.OpTrailingZeros, ir.OpOnesCount)
 	set(1, 0, false, false, ir.OpLoad8, ir.OpLoad16, ir.OpLoad32, ir.OpLoad64, ir.OpSet)
 	set(2, 0, false, false, ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpStore64)
 	set(2, 3, true, true, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv)

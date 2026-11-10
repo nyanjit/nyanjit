@@ -17,6 +17,8 @@ func legacyWritesFlags(ins machine.Instruction) bool {
 	case machine.OpCarryBit, machine.OpWordCarry, machine.OpMulHigh, machine.OpMulHighSigned, machine.OpDivide, machine.OpShiftBy, machine.OpShift, machine.OpSelect, machine.OpSyscall, machine.OpCallC, machine.OpCallGo, machine.OpFrameEnter, machine.OpFrameLeave, machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpFloatCompare,
 		machine.OpJumpTable, machine.OpCompareSet:
 		return true
+	case machine.OpOnesCount:
+		return true // POPCNT writes all six arithmetic flags
 	case machine.OpTailCall:
 		return true
 	case machine.OpIntToFloat, machine.OpFloatToInt:

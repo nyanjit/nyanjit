@@ -106,6 +106,11 @@ func PhysicalSizeWithCPU(ins machine.Instruction, stack abi.StackPractice, profi
 	switch ins.Op {
 	case machine.OpVector, machine.OpVectorMove, machine.OpVectorSpill, machine.OpVectorReload:
 		return VectorSize(ins, stack, homes)
+	case machine.OpOnesCount:
+		if !profile.Has("popcnt") {
+			return 0
+		}
+		return len(onesCountCode(ins.Bits, ins.A, ins.B))
 	case machine.OpCountZeros:
 		size := 0
 		for _, i := range countZerosPlan(ins.Arithmetic, ins.Bits, ins.A, ins.B, profile) {

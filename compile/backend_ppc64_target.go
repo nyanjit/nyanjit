@@ -17,6 +17,9 @@ type ppc64Target struct {
 	managed bool
 }
 
+// onesCountNative reports POPCNTD and POPCNTW, in the POWER8 floor.
+func (*ppc64Target) onesCountNative(uint8) bool { return true }
+
 func (target *ppc64Target) ImplicitWrites(ins machine.Instruction) []backend.Register {
 	return target.emitter.ImplicitWrites(ins)
 }

@@ -512,6 +512,13 @@ func (p *expansion) operation(ins machine.Instruction, pc int) error {
 		return p.compareSet(ins)
 	case machine.OpReverseBytes:
 		return p.reverseBytes(ins)
+	case machine.OpOnesCount:
+		native, ok := onesCountInstruction(ins.Bits, ins.A, ins.B)
+		if !ok {
+			return machine.ErrUnsupportedOperation
+		}
+		p.emit(native)
+		return nil
 	case machine.OpAtomic:
 		return p.atomic(ins)
 	case machine.OpScaled:

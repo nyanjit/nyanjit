@@ -137,6 +137,11 @@ func (x riscv64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]
 		}
 		p.sz = uint8(rvFastOpSize(p))
 		return nil
+	case ir.OpOnesCount:
+		if !rvState(e).zbb {
+			e.lowerOnesCount(r.bits, dst, src[0])
+			return nil
+		}
 	}
 	if r.op >= ir.OpAtomicLoad && r.op <= ir.OpFence {
 		e.lowerAtomic(r, dst, src, atomicFixedMask("riscv64", r.op, r.bits), false)
@@ -679,6 +684,8 @@ func rvEncodeOp(st *riscv64EmitState, a *targetriscv64.ByteAssembler, p *bPhys, 
 		} else {
 			rvCountZeros(a, o == ir.OpLeadingZeros, w, d, s0, pc)
 		}
+	case ir.OpOnesCount:
+		a.OnesCount(w, d, s0) // Zbb CPOP or CPOPW; lower expands the rest
 	case ir.OpMulHigh:
 		a.MulHigh(w, d, s0, s1)
 	case ir.OpMulHighSigned:

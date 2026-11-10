@@ -1187,13 +1187,34 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
   (calls, tail calls, address-taken functions). Design and open questions:
   [apartments-design.md](.agents/docs/apartments-design.md). Section 3's API is
   approved; order is slot-layout round 6, cross-emission, then step 1.
-- [ ] Add `OpOnesCount` after slot-layout round 6. Approved API (2026-11-09):
-  `op.OpOnesCount`, `ir.OpOnesCount`, `(*nyanjit.Builder).OnesCount(v Value) Value`
-  and `(*builder.Builder).OnesCount(v Value) (Value, error)`. `A` has the result's
-  width, `w <= 64`, pure and defined for every input, as `OpLeadingZeros`. Native
-  forms where the CPU profile allows (POPCNT, CNT + ADDV, CPOP, POPCNTD), inline
-  otherwise, so it never returns `ErrBackendLimit`; check loong64. Both tiers and
-  `instrument/irinterp`.
+- [x] Add `OpOnesCount`: inline lowering (phase 1) and native forms (phase 2,
+  option B, 13 more identifiers) in both tiers on all six targets; verified
+  2026-11-10 (12.6M inputs against `irinterp` on ba510e5, 7.0M on the port onto
+  c166eda; API exactly 4 + 13).
+- [ ] OnesCount follow-ups:
+  - 386: `i386.PhysicalSize` has no CPU input. It reports 0 for CPU-gated forms
+    (now POPCNT); compile sizes them with a constant checked against a profiled
+    assembler. Consider a CPU-aware size function (needs API approval) if more 386
+    forms become CPU-gated.
+  - Native OnesCount on amd64, 386, riscv64 and ppc64 does not let the destination
+    reuse the source (`CanReuse`), so one MOV may follow the count (amd64 baseline:
+    `popcnt RCX, RDI; mov RAX, RCX`). `amd64Target.CanReuse` and
+    `i386Target.CanReuse` are compile-side wrappers and can allow reuse for
+    `Arithmetic == OpOnesCount` without an exported change; riscv64 and ppc64 can get
+    the same kind of wrapper.
+  - POPCNT's false output dependency (Intel Sandy Bridge to Coffee Lake): consider
+    `xor d, d` when d != s if profiling shows it matters.
+  - arm64 FEAT_CSSC scalar CNT needs a "cssc" CPU extension name (API/profile
+    decision).
+  - The optimized 386 64-bit count with popcnt reloads its parameters and keeps a
+    dead `mov ECX, 0` before the two POPCNTs (pair-splitting code; correct).
+  - The 386 baseline lists XMM0-XMM3 (XMM4 for a 64-bit LeadingZeros) in
+    `ClobberedFPRegisters` for every function, more than its code writes;
+    `TestOnesCountFPClobbersAgreeAcrossTiers` drops them before comparing.
+  - The out-of-tree frozen listing corpus needs an Op >= 54 remap before replay.
+  - `TestVariableSlotsSortScaling` (wall-clock) failed once in the poison build
+    while sharing cores with other tests; passed three times alone. Make it robust
+    to load (for example compare allocation or operation counts, or retry).
 - [x] Fix a compare-fused select with FP-resident operands in the optimized tier:
   `Lower` succeeds, then `Listing` and `Template` fail on arm64, amd64, ppc64le and
   32-bit 386 selects. `assignFloatResidency` (`compile/fp_residency.go`) rewrites a
@@ -1308,6 +1329,23 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
   address for its limit compare, and every such function zeroes the area at entry
   (one add and one store per call). An operation that yields the stack pointer
   without an area would remove both; it would be new API.
+- [ ] Native vectors for Wasm SIMD (planning input from wao, 2026-11-10; not started).
+  wao lowers each v128 to two i64 words: correct (50,028 v2 spec assertions incl. all
+  simd_* scripts, both tiers), but 8-15x slower than wazero/wasmtime on vectorized
+  loops (three loops of 4096 elements x 20,000 steps: 318 ms vs 40 / 21; the same
+  loops as scalar wasm take 278). nyanjit today lowers vectors natively only in
+  straight-line programs without Vars (`docs/ir.md` §vectors), has no float lanes,
+  no reinterpret between vector shapes, and no vector Param/Return/call ABI. wao's
+  priorities: (a) native vectors in control programs: vector Vars, vector label
+  parameters, vectors crossing blocks in registers; (b) a reinterpret between
+  vector types of equal width; (c) float lane ops (add, sub, mul, div, sqrt, min/max
+  with Wasm NaN rules or raw plus fixup, compare to mask, int<->float, f32<->f64 low
+  half); (d) mask to vector and select/bitselect; (e) more integer lane ops
+  (saturating add/sub, min/max, avgr_u, saturating narrow, abs, 8-bit popcnt,
+  q15mulr, i16->i32 dot, swizzle, any_true/all_true); (f) a vector ABI for
+  OpCallC/TailCall/Return, or a cheap vector <-> scalar-pair move. Reproducer on
+  request: wao/bench/guest/bench.c, lowering in wao/lower/simd.go. Every item is
+  new API and needs a design and the user's approval.
 - [ ] Binaries importing nyanjit are dynamically linked even with `CGO_ENABLED=0`:
   `backend/execution` imports `purego` (foreign callbacks), which pulls in
   `ld-linux` (confirmed 2026-11-10 with an example built on arm64). Decide whether

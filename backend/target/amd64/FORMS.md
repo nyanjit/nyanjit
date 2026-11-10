@@ -127,6 +127,11 @@ without constructing names.
 | `OpCountZeros` | `A=8 B=9 Bits=16 Arith=OpTrailingZeros` | 14 | Extended registers use the REX byte that is already present. |
 | `OpCountZeros` | `A=0 B=1 Bits=12 Arith=OpLeadingZeros` | rejected | Bits must be 8, 16, 32 or 64. |
 | `OpCountZeros` | `A=0 B=1 Bits=64 Arith=OpAdd` | rejected | Arith must be OpLeadingZeros or OpTrailingZeros. |
+| `OpOnesCount` | `CPU=popcnt A=0 B=1 Bits=64` | 5 | `POPCNT RAX, RCX` (F3 REX.W 0F B8 /r). Needs `popcnt` in the `WithCPU` profile. Writes ZF (set when B is zero) and clears CF, OF, SF, AF and PF. |
+| `OpOnesCount` | `CPU=popcnt A=0 B=1 Bits=32` | 4 | `POPCNT EAX, ECX`. Bits 8 and 16 use the same 32-bit form, so B must be zero-extended from Bits. |
+| `OpOnesCount` | `CPU=popcnt A=8 B=9 Bits=16` | 5 | R8–R15 add REX. |
+| `OpOnesCount` | `A=0 B=1 Bits=64` | rejected | Without `popcnt` (x86-64-v1); compile counts inline instead. |
+| `OpOnesCount` | `CPU=popcnt A=0 B=1 Bits=12` | rejected | Bits must be 8, 16, 32 or 64. |
 | `OpDivide` | `A=1 B=6 C=7 Bits=64 Arith=OpDiv Imm=0` | 20 | `A = B / C`. Arith is OpDiv, OpDivSigned, OpRem or OpRemSigned; Imm is the `op.DivisionSemantics`. `DIV C` with B in RAX and RDX cleared; the quotient comes from RAX and the remainder from RDX. RAX and RDX are clobbered, and C must be neither. A checked semantics (Imm 0 or 1) first tests C and branches to the zero-divisor result: 0 for DivisionZero, all ones for DivisionAllOnes, B for a remainder. A may alias B or C. |
 | `OpDivide` | `A=1 B=6 C=7 Bits=64 Arith=OpDivSigned Imm=1` | 39 | Signed 32- and 64-bit forms also branch on C = -1, where `IDIV` would trap on MIN: the quotient is `NEG B` (MIN stays MIN) and the remainder is 0. `CQO` sign-extends RAX into RDX. |
 | `OpDivide` | `A=6 B=6 C=7 Bits=32 Arith=OpRemSigned Imm=0` | 20 | 32-bit form with `CDQ`; the result is zero-extended. A zero divisor leaves A = B in place. |

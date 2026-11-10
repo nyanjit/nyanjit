@@ -52,6 +52,14 @@ var baseline386Extra = []struct {
 		r = b.Add(r, b.LeadingZeros(y))
 		b.Return(b.CastUnsigned(r, 64))
 	}, [][]uint64{{0, 0}, {0xffff, 0xffff}, {0x8000, 3}, {1234, 5678}}},
+	{"ones-count", func(b *nyanjit.Builder) {
+		x, y := b.Param(), b.Param()
+		r := b.Add(b.OnesCount(x), b.Mul(b.OnesCount(y), b.Const(1<<32)))
+		r = b.Xor(r, b.CastUnsigned(b.OnesCount(b.CastUnsigned(x, 32)), 64))
+		r = b.Add(r, b.CastUnsigned(b.OnesCount(b.CastUnsigned(y, 16)), 64))
+		r = b.Xor(r, b.ShiftLeft(b.CastUnsigned(b.OnesCount(b.CastUnsigned(b.Xor(x, y), 8)), 64), 40))
+		b.Return(r)
+	}, [][]uint64{{0, 0}, {^uint64(0), ^uint64(0)}, {1 << 63, 1}, {0x5555555555555555, 0xaaaaaaaaaaaaaaaa}, {0x123456789abcdef0, 0xfedcba9876543210}, {0xffffffff, 0xffffffff00000000}}},
 	{"float", func(b *nyanjit.Builder) {
 		x := b.FFromSigned(b.Param(), 64)
 		y := b.FFromUnsigned(b.Param(), 64)

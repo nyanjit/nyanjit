@@ -95,6 +95,8 @@ func validInstructionRegisters(i *machine.Instruction) bool {
 		return validCompareSet(i.Condition, i.Bits, i.A, i.B, i.C)
 	case machine.OpReverseBytes:
 		return validReverseBytes(i.Bits, i.A, i.B)
+	case machine.OpOnesCount:
+		return validOnesCount(i.Bits, i.A, i.B)
 	case machine.OpAtomic:
 		return validAtomic(i)
 	case machine.OpCarryBit, machine.OpWordCarry:

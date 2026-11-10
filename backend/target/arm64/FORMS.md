@@ -628,6 +628,10 @@ consistent ZR fields.
 | --- | --- | --- | --- |
 | `OpCountZeros` | `A=31 B=1 Bits=16 Arith=OpLeadingZeros` | rejected | Narrow destination A must be xn. |
 | `OpCountZeros` | `A=31 B=1 Bits=8 Arith=OpTrailingZeros` | rejected | Narrow destination A must be xn. |
+| `OpOnesCount` | `A=0 B=1 Bits=64` | 16 | `FMOV D31, X1`, `CNT V31.8B, V31.8B`, `ADDV B31, V31.8B` and `FMOV W0, S31`: AdvSIMD, in every profile. Writes V31 (reported by `ImplicitWrites`), not NZCV. |
+| `OpOnesCount` | `A=0 B=1 Bits=32` | 16 | Below 64 bits `FMOV S31, W1` starts it, so B must be zero-extended from Bits. |
+| `OpOnesCount` | `A=0 B=1 Bits=12` | rejected | Bits must be 8, 16, 32 or 64. |
+| `OpOnesCount` | `A=0 B=32 Bits=64` | rejected | GP only. |
 | `OpSelect` | `A=0 B=31 C=2 D=3` | rejected | Condition B must be xn. |
 | `OpShiftBy` | `A=0 B=1 C=31 Bits=32 Arith=OpShiftRightArithmetic` | rejected | Saturating count C must be xn. |
 | `OpDivide` | `A=0 B=1 C=31 Bits=64 Arith=OpDivSigned Imm=1` | rejected | DivisionAllOnes quotient divisor C must be xn. |

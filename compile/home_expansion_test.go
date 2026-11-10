@@ -26,7 +26,7 @@ func TestHomeExpansionCoversSelection(t *testing.T) {
 			ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy} {
 			add(fmt.Sprintf("%s/%d", op, w), param(w), param(w), ir.Instruction{Op: op, Bits: w, A: 0, B: 1})
 		}
-		for _, op := range []ir.Opcode{ir.OpLeadingZeros, ir.OpTrailingZeros} {
+		for _, op := range []ir.Opcode{ir.OpLeadingZeros, ir.OpTrailingZeros, ir.OpOnesCount} {
 			add(fmt.Sprintf("%s/%d", op, w), param(w), ir.Instruction{Op: op, Bits: w, A: 0})
 		}
 		for _, op := range []ir.Opcode{ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight} {

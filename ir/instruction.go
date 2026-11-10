@@ -65,6 +65,7 @@ const (
 	OpVInsertZero            = op.OpVInsertZero
 	OpLeadingZeros           = op.OpLeadingZeros
 	OpTrailingZeros          = op.OpTrailingZeros
+	OpOnesCount              = op.OpOnesCount
 	OpFProductError          = op.OpFProductError
 	OpGet                    = op.OpGet
 	OpSet                    = op.OpSet

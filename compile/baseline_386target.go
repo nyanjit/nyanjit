@@ -521,10 +521,20 @@ func i386State(e *baselineEngine) *i386EmitState {
 	return e.emit.i386
 }
 
+// i386BaselineCPU returns e's 386 CPU profile, or the zero profile for an
+// engine built without a 386 target (as size tests build one).
+func i386BaselineCPU(e *baselineEngine) abi.ResolvedCPU {
+	if cpu := resolvedFeatures(e.options); cpu.Architecture() == "386" {
+		return cpu
+	}
+	return abi.ResolvedCPU{}
+}
+
 // newI386Enc returns a byte encoder for stack practice stack.
 func newI386Enc(e *baselineEngine) *i386Enc {
-	b := target386.NewByteAssembler(e.options.Stack)
-	return &i386Enc{a: b, b: b, stack: e.options.Stack, flavor: e.options.ABI}
+	cpu := i386BaselineCPU(e)
+	b := target386.NewByteAssembler(e.options.Stack).WithCPU(cpu)
+	return &i386Enc{a: b, b: b, stack: e.options.Stack, flavor: e.options.ABI, popcnt: cpu.Has("popcnt")}
 }
 
 // tableLong: the table's absolute address has one form.
@@ -536,8 +546,9 @@ func (i386BaselineArch) encodeTable(e *baselineEngine, enc baselineEncoder, pc, 
 
 func (i386BaselineArch) encoder(e *baselineEngine, text bool) baselineEncoder {
 	if text {
-		t := target386.NewTextAssembler(e.options.Stack)
-		return &i386Enc{a: t, t: t, stack: e.options.Stack, flavor: e.options.ABI}
+		cpu := i386BaselineCPU(e)
+		t := target386.NewTextAssembler(e.options.Stack).WithCPU(cpu)
+		return &i386Enc{a: t, t: t, stack: e.options.Stack, flavor: e.options.ABI, popcnt: cpu.Has("popcnt")}
 	}
 	s := i386State(e)
 	if s.enc == nil || s.enc.stack != e.options.Stack {
@@ -736,6 +747,7 @@ type i386Asm interface {
 	SymbolInstruction(machine.Instruction)
 	Literal(machine.Instruction) error
 	Move(backend.Register, backend.Register)
+	OnesCount(uint8, backend.Register, backend.Register)
 	Binary(op.Opcode, uint8, backend.Register, backend.Register, backend.Register)
 	BinaryNoFlags(op.Opcode, uint8, backend.Register, backend.Register, backend.Register)
 	BinaryImmediate(op.Opcode, uint8, backend.Register, backend.Register, uint64)
@@ -811,6 +823,8 @@ type i386Enc struct {
 	base   int // the expansion's PC
 	start  int // AssembledSize at the expansion's start
 	inner  *i386Enc
+	// popcnt: the CPU profile has POPCNT, which the assembler then accepts.
+	popcnt bool
 }
 
 func (x *i386Enc) reset(flavor abi.Flavor) {
@@ -1333,6 +1347,8 @@ func (x *i386Enc) op(e *baselineEngine, p *bPhys, pc int) error {
 		}
 	case ir.OpLeadingZeros, ir.OpTrailingZeros:
 		return x.expand(pc, func(x *i386Enc) error { x.countZeros(o, w, p.a, p.b); return nil })
+	case ir.OpOnesCount:
+		x.onesCount(w, p.a, p.b)
 	case ir.OpCompare:
 		x.compareSet(p)
 	case ir.OpSelect:
@@ -1820,6 +1836,66 @@ func (x *i386Enc) countZeros(o ir.Opcode, w uint8, dst, src int8) {
 		x.fmove(32, rx(dst), gECX)
 	} else {
 		a.Move(rx(dst), gECX)
+	}
+}
+
+// onesCount counts the set bits of w-bit src into dst: with POPCNT when the
+// profile has it, otherwise by the SWAR population count, in EAX with ECX as
+// the temporary. A 64-bit value is counted in its two halves, EAX and EDX, up
+// to their byte counts, which are then added.
+func (x *i386Enc) onesCount(w uint8, dst, src int8) {
+	a := x.a
+	if x.popcnt {
+		// POPCNT counts a word; a 64-bit value word by word in EDX:EAX.
+		if w == 64 {
+			x.toPair(rx(src))
+			a.OnesCount(32, gEAX, gEAX)
+			a.OnesCount(32, gEDX, gEDX)
+			a.Binary(op.OpAdd, 32, gEAX, gEAX, gEDX)
+			x.fmove(32, rx(dst), gEAX)
+			return
+		}
+		a.OnesCount(w, rx(dst), x.gp(src, gEAX))
+		return
+	}
+	half := w
+	if w == 64 {
+		x.toPair(rx(src))
+		half = 32
+	} else if g := x.gp(src, gEAX); g != gEAX {
+		a.Move(gEAX, g)
+	}
+	limit := uint64(1)<<half - 1
+	bytes := func(r backend.Register) {
+		// 2-bit fields, 4-bit fields, then bytes.
+		a.Shift(op.OpShiftRight, 32, gECX, r, 1)
+		a.BinaryImmediate(op.OpAnd, 32, gECX, gECX, 0x55555555&limit)
+		a.Binary(op.OpSub, 32, r, r, gECX)
+		a.Shift(op.OpShiftRight, 32, gECX, r, 2)
+		a.BinaryImmediate(op.OpAnd, 32, gECX, gECX, 0x33333333&limit)
+		a.BinaryImmediate(op.OpAnd, 32, r, r, 0x33333333&limit)
+		a.Binary(op.OpAdd, 32, r, r, gECX)
+		a.Shift(op.OpShiftRight, 32, gECX, r, 4)
+		a.Binary(op.OpAdd, 32, r, r, gECX)
+		a.BinaryImmediate(op.OpAnd, 32, r, r, 0x0f0f0f0f&limit)
+	}
+	bytes(gEAX)
+	if w == 64 {
+		bytes(gEDX)
+		a.Binary(op.OpAdd, 32, gEAX, gEAX, gEDX)
+	}
+	if half > 8 {
+		// The low byte accumulates every byte; the count needs 7 bits.
+		for step := uint8(8); step < half; step *= 2 {
+			a.Shift(op.OpShiftRight, 32, gECX, gEAX, step)
+			a.Binary(op.OpAdd, 32, gEAX, gEAX, gECX)
+		}
+		a.BinaryImmediate(op.OpAnd, 32, gEAX, gEAX, 0x7f)
+	}
+	if w == 64 {
+		x.fmove(32, rx(dst), gEAX)
+	} else {
+		a.Move(rx(dst), gEAX)
 	}
 }
 

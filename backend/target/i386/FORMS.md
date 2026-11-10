@@ -115,6 +115,10 @@ This does not introduce an allocatable x87 or MMX register class.
 | `OpScaled` | `A=0 B=1 C=4 Imm=1` | rejected | |
 | `OpAndNot` | `A=0 B=1 C=2 Bits=32` | unsupported | |
 | `OpCountZeros` | `A=0 B=1 Bits=32` | unsupported | |
+| `OpOnesCount` | `CPU=popcnt A=0 B=1 Bits=32` | 4 | `POPCNT EAX, ECX` (F3 0F B8 /r). Needs `popcnt` in the `WithCPU` profile. Writes ZF (set when B is zero) and clears CF, OF, SF, AF and PF. `PhysicalSize` measures with the zero profile, so it reports 0 for this form; measure with a `WithCPU` assembler instead. |
+| `OpOnesCount` | `CPU=popcnt A=3 B=3 Bits=8` | 4 | Bits 8 and 16 use the 32-bit form, so B must be zero-extended from Bits. |
+| `OpOnesCount` | `A=0 B=1 Bits=32` | rejected | Without `popcnt` (i686); compile counts inline instead. |
+| `OpOnesCount` | `CPU=popcnt A=0 B=1 Bits=64` | rejected | Bits must be 8, 16 or 32; selection counts a 64-bit pair word by word. |
 | `OpMulAdd` | `A=0 B=1 C=2 D=3` | unsupported | `Policy.CanMulAdd` is false. |
 
 ## Shifts

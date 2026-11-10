@@ -139,6 +139,9 @@ const (
 	OpLeadingZeros
 	// OpTrailingZeros counts the zero bits below A's lowest set bit.
 	OpTrailingZeros
+	// OpOnesCount counts the set bits of A, the same-width scalar input. It
+	// returns zero for a zero operand.
+	OpOnesCount
 	// OpFProductError returns the binary64 residual A*B-C of an exact product.
 	// C must be A*B rounded to binary64, and A/B must be finite and well scaled:
 	// multiplication by 2^27+1 and all Dekker intermediate products/subtractions
@@ -340,6 +343,7 @@ func (op Opcode) String() string {
 		OpVInsertZero:            "OpVInsertZero",
 		OpLeadingZeros:           "OpLeadingZeros",
 		OpTrailingZeros:          "OpTrailingZeros",
+		OpOnesCount:              "OpOnesCount",
 		OpFProductError:          "OpFProductError",
 		OpGet:                    "OpGet",
 		OpSet:                    "OpSet",

@@ -106,6 +106,9 @@ and size queries use the table without formatting or allocating names.
 | `OpCountZeros` | `A=4 B=5 Bits=8 Arith=OpTrailingZeros` | 8 | Narrow CTZ ORs in bit Bits through r19 (`ori` for Bits=8) |
 | `OpCountZeros` | `A=4 B=5 Bits=16 Arith=OpTrailingZeros` | 12 | Bits=16 needs a `lu12i.w` constant |
 | `OpCountZeros` | `A=4 B=5 Bits=64 Arith=OpAdd` | rejected | Arith is OpLeadingZeros or OpTrailingZeros |
+| `OpOnesCount` | `A=4 B=5 Bits=64` | 12 | LSX: `movgr2fr.d f0, r5`, `vpcnt.d vr0, vr0` and `movfr2gr.d r4, f0`. LA64 has no scalar population count; compile selects this only when the Target's vector lowering uses LSX (a profile with `lsx`, and not `VectorsOff()`). Writes f0/vr0, an expansion temporary. |
+| `OpOnesCount` | `A=4 B=5 Bits=16` | 12 | The same words at every width; B must be zero-extended from Bits. |
+| `OpOnesCount` | `A=4 B=5 Bits=12` | rejected | Bits must be 8, 16, 32 or 64. |
 | `OpDivide` | `A=4 B=5 C=6 Bits=64 Imm=2 Arith=OpDivSigned` | 4 | DivisionUnchecked (Imm=2): bare `div.d`/`div.du`/`mod.d`/`mod.du` |
 | `OpDivide` | `A=4 B=5 C=6 Bits=32 Imm=2 Arith=OpRem` | 4 | Unsigned inputs arrive zero-extended, so the 64-bit forms serve every Bits |
 | `OpDivide` | `A=4 B=5 C=6 Bits=64 Imm=0 Arith=OpDiv` | 8 | DivisionZero (Imm=0): quotient in r19, `maskeqz` gives x/0 = 0 |

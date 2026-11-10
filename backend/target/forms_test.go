@@ -135,13 +135,14 @@ var opcodeNames = []string{
 	"OpCompareSet", "OpReverseBytes",
 	"OpAtomic",
 	"OpLiteralAddress",
+	"OpOnesCount",
 }
 
 func TestOpcodeNamesCoverMachine(t *testing.T) {
 	if !machine.Opcode(len(opcodeNames)-1).Valid() || machine.Opcode(len(opcodeNames)).Valid() {
 		t.Fatalf("opcodeNames has %d entries; update it with machine.Opcode", len(opcodeNames))
 	}
-	if machine.OpLiteralAddress != machine.Opcode(len(opcodeNames)-1) || machine.OpFrameEnter != 31 {
+	if machine.OpOnesCount != machine.Opcode(len(opcodeNames)-1) || machine.OpFrameEnter != 31 {
 		t.Fatal("opcodeNames order differs from machine.Opcode")
 	}
 }
@@ -353,6 +354,9 @@ type formRow struct {
 	bytes   string // a decimal size, "rejected" or "unsupported"
 	lse     bool
 	power10 bool
+	// cpu holds the extensions of a "CPU=ext[,ext] " prefix other than
+	// lse and power10, for amd64, i386 and riscv64.
+	cpu []string
 }
 
 func readForms(path string) ([]formRow, error) {
@@ -394,7 +398,12 @@ func readForms(path string) ([]formRow, error) {
 		if power10 {
 			example = rest
 		}
-		rows = append(rows, formRow{line: line, opcode: opcode, example: example, bytes: strings.TrimSpace(cells[3]), lse: lse, power10: power10})
+		var cpu []string
+		if rest, ok := strings.CutPrefix(example, "CPU="); ok {
+			extensions, tail, _ := strings.Cut(rest, " ")
+			cpu, example = strings.Split(extensions, ","), tail
+		}
+		rows = append(rows, formRow{line: line, opcode: opcode, example: example, bytes: strings.TrimSpace(cells[3]), lse: lse, power10: power10, cpu: cpu})
 	}
 	return rows, scanner.Err()
 }
@@ -430,6 +439,45 @@ func TestDocumentedForms(t *testing.T) {
 					})
 					configured.size = func(ins machine.Instruction) int {
 						return arm64.PhysicalSizeWithCPU(ins, abi.StackPlatform, profile, 0)
+					}
+				}
+				if row.cpu != nil {
+					arch := map[string]string{"amd64": "amd64", "i386": "386", "riscv64": "riscv64"}[target.dir]
+					if arch == "" {
+						t.Errorf("%s: CPU extensions need amd64, i386 or riscv64", where)
+						continue
+					}
+					profile, err := (abi.CPUProfile{Extensions: row.cpu}).Resolved(arch)
+					if err != nil {
+						t.Fatalf("%s: %v", where, err)
+					}
+					type assembler = interface {
+						machine.Assembler
+						Bytes() []byte
+						Err() error
+					}
+					switch target.dir {
+					case "amd64":
+						configured.assemble = visitTarget(func() assembler { return amd64.NewByteAssembler(abi.StackPlatform, 0).WithCPU(profile) })
+						configured.size = func(ins machine.Instruction) int {
+							return amd64.PhysicalSizeWithCPU(ins, abi.StackPlatform, profile, 0)
+						}
+					case "i386":
+						configured.assemble = visitTarget(func() assembler { return i386.NewByteAssembler(abi.StackPlatform).WithCPU(profile) })
+						// PhysicalSize measures with the zero profile; a
+						// profiled assembler is the size authority here.
+						configured.size = func(ins machine.Instruction) int {
+							a := i386.NewByteAssembler(abi.StackPlatform).WithCPU(profile)
+							if machine.Visit(ins, a) != nil || a.Err() != nil {
+								return 0
+							}
+							return a.AssembledSize()
+						}
+					case "riscv64":
+						configured.assemble = visitTarget(func() assembler { return riscv64.NewByteAssembler(abi.StackPlatform, 0).WithCPU(profile) })
+						configured.size = func(ins machine.Instruction) int {
+							return riscv64.PhysicalSizeWithCPU(ins, abi.StackPlatform, profile, 0)
+						}
 					}
 				}
 				if row.power10 {

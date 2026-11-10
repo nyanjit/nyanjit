@@ -129,6 +129,7 @@ The opcodes, branch conditions and byte orders are defined in package `op`, whic
 | `OpAddWithCarry` | `A`, `B`, `C` same width | `A + B + (C & 1)` modulo 2^w. Only the low bit of `C` is used. |
 | `OpSubWithBorrow` | `A`, `B`, `C` same width | `A − B − (C & 1)` modulo 2^w. |
 | `OpLeadingZeros`, `OpTrailingZeros` | `A` same width, `w <= 64` | The number of zero bits above the highest set bit, or below the lowest set bit. A zero operand gives `w`. |
+| `OpOnesCount` | `A` same width, `w <= 64` | The number of set bits of `A` (population count). A zero operand gives 0. Pure; defined for every input. |
 | `OpSelect` | `A` any scalar; `B`, `C` same width | `B` if `A != 0`, else `C`. All three operands are evaluated. |
 | `OpDiv`, `OpDivSigned` | `A`, `B` same width, `Imm` = `DivisionSemantics` | `A÷B`, unsigned or signed, truncated toward zero. |
 | `OpRem`, `OpRemSigned` | `A`, `B` same width, `Imm` = `DivisionSemantics` | The remainder of `A÷B`, unsigned or signed; a signed remainder has `A`'s sign. |

@@ -276,6 +276,13 @@ func (t *resolvedTarget) Vectors() VectorInfo {
 	return info
 }
 
+// vectorLSX reports whether the target's vector lowering uses LSX, which
+// gates loong64's LSX population count.
+func (t *resolvedTarget) vectorLSX() bool {
+	t.vectorsOnce.Do(func() { t.vectors = vectorInfo(t.options(Func{})) })
+	return t.vectors.PreferredBits != 0 && slices.Contains(t.vectors.Features, "lsx")
+}
+
 // resolvedFor reports whether options still carry this target's own
 // architecture, CPU profile and vector features, so t.cpu is their
 // resolution. Lowering replaces CPU with a report's copy, which resolves anew.

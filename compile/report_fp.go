@@ -36,7 +36,7 @@ type floatWriteKey struct {
 func cachesFloatWrites(op machine.Opcode) bool {
 	switch op {
 	case machine.OpLiteralLoad, machine.OpFloatReload, machine.OpFloatMove,
-		machine.OpFloatBinary, machine.OpFloatUnary, machine.OpFloatFMA, machine.OpFloatBits:
+		machine.OpFloatBinary, machine.OpFloatUnary, machine.OpFloatFMA, machine.OpFloatBits, machine.OpOnesCount:
 		return true
 	}
 	return false

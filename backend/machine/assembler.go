@@ -326,6 +326,14 @@ func Visit(ins Instruction, assembler Assembler) error {
 			return ErrUnsupportedOperation
 		}
 		target.CountZeros(ins.Arithmetic, ins.Bits, ins.A, ins.B)
+	case OpOnesCount:
+		target, ok := assembler.(interface {
+			OnesCount(uint8, backend.Register, backend.Register)
+		})
+		if !ok {
+			return ErrUnsupportedOperation
+		}
+		target.OnesCount(ins.Bits, ins.A, ins.B)
 	case OpShiftBy:
 		if target, ok := assembler.(interface{ ShiftByInstruction(Instruction) }); ok {
 			target.ShiftByInstruction(ins)

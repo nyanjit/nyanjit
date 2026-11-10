@@ -233,6 +233,11 @@ func (*i386Target) validateProgram(program machineProgram) error {
 					return limit(ins)
 				}
 			}
+		case mCountZeros:
+			// Only the native population count of one word reaches here.
+			if ins.Arithmetic != ir.OpOnesCount || words(ins.Dst) != 1 || words(ins.A) != 1 || ins.Bits > 32 {
+				return limit(ins)
+			}
 		default:
 			return limit(ins)
 		}

@@ -136,6 +136,9 @@ arithmetic with an r0 source continues to use `addic` instead of `addi`.
 | `OpWordCarry` | `A=3 B=4 C=5 Arith=OpAdd Carry=4` | rejected | Unknown CarryMode. |
 | `OpAndNot` | — | unsupported | Not implemented. |
 | `OpCountZeros` | — | unsupported | Not implemented. |
+| `OpOnesCount` | `A=3 B=4 Bits=64` | 4 | `popcntd r3, r4` (ISA 2.06, in the POWER8 floor). Writes no CR or XER field. |
+| `OpOnesCount` | `A=3 B=4 Bits=32` | 4 | Below 64 bits `popcntw`; B must be zero-extended from Bits. |
+| `OpOnesCount` | `A=3 B=4 Bits=12` | rejected | Bits must be 8, 16, 32 or 64. |
 
 ## Extension and shifts
 

@@ -214,6 +214,11 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 			return 0
 		}
 		return 4
+	case machine.OpOnesCount:
+		if !validOnesCount(ins.Bits, ins.A, ins.B) {
+			return 0
+		}
+		return 16
 	case machine.OpAtomic:
 		return atomicSize(ins, false)
 	}
@@ -437,6 +442,12 @@ func ImplicitWrites(ins machine.Instruction) []backend.Register {
 		return nil
 	case machine.OpJumpTable:
 		return []backend.Register{16, 17}
+	case machine.OpOnesCount:
+		// The AdvSIMD count works in V31.
+		if PhysicalSize(ins, abi.StackNoUse, 0) == 0 {
+			return nil
+		}
+		return []backend.Register{backend.VectorRegister(onesCountScratch)}
 	default:
 		return nil
 	}

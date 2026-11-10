@@ -98,6 +98,9 @@ func (t *riscv64Target) CanCountZeros(op ir.Opcode, w uint8) bool {
 
 func (t *riscv64Target) CanAndNot(w uint8) bool { return t.profile.Has("zbb") && w == 64 }
 
+// onesCountNative reports Zbb CPOP and CPOPW.
+func (t *riscv64Target) onesCountNative(uint8) bool { return t.profile.Has("zbb") }
+
 // CanReverseBytes reports Zbb REV8; the baseline profile uses shifts and masks.
 func (t *riscv64Target) CanReverseBytes(w uint8) bool {
 	return t.profile.Has("zbb") && (w == 16 || w == 32 || w == 64)

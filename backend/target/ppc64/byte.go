@@ -10,11 +10,15 @@ import (
 type ByteAssembler struct {
 	words       []uint32
 	relocations []machine.Relocation
+	err         error // from OnesCount, which returns none
 }
 
 func NewByteAssembler() *ByteAssembler { return &ByteAssembler{} }
 
 func (e *ByteAssembler) Visit(ins Instruction) error {
+	if e.err != nil {
+		return e.err
+	}
 	word, err := Encode(ins)
 	if err != nil {
 		return err
@@ -38,8 +42,12 @@ func (e *ByteAssembler) Relocations() []machine.Relocation {
 }
 
 // Bytes returns encoded bytes, valid until the next assembler mutation.
-// Treat the result as read-only; copy it to retain or modify it.
+// Treat the result as read-only; copy it to retain or modify it. It returns
+// nil after OnesCount recorded an error, until Reset.
 func (e *ByteAssembler) Bytes() []byte {
+	if e.err != nil {
+		return nil
+	}
 	code := make([]byte, e.AssembledSize())
 	for i, word := range e.words {
 		binary.LittleEndian.PutUint32(code[i*4:], word)
@@ -48,6 +56,9 @@ func (e *ByteAssembler) Bytes() []byte {
 }
 
 func (e *ByteAssembler) Data(data []byte) error {
+	if e.err != nil {
+		return e.err
+	}
 	if len(data)%4 != 0 {
 		return machine.ErrUnsupportedOperation
 	}

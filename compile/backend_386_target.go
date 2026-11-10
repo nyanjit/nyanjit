@@ -11,7 +11,16 @@ import (
 type i386Target struct {
 	target386.Policy
 	managedCalls bool
+	// target is the Target whose CPU the options carry, or nil.
+	target *resolvedTarget
 }
+
+// onesCountNative reports POPCNT on one word, which needs "popcnt". Without
+// the options' Target, it reports none: the inline count is always correct.
+func (t *i386Target) onesCountNative(w uint8) bool {
+	return w <= 32 && t.target != nil && t.target.cpu.Has("popcnt")
+}
+
 type i386ByteAdapter struct{ *target386.ByteAssembler }
 type i386TextAdapter struct{ *target386.TextAssembler }
 
@@ -22,7 +31,11 @@ func (e *i386TextAdapter) artifact() emissionArtifact {
 	return emissionArtifact{assembly: e.Text()}
 }
 func newI386MachineTarget(options compileOptions) machineTarget {
-	return &i386Target{Policy: target386.NewPolicy(options.ABI, options.Stack), managedCalls: options.ManagedCalls}
+	t := &i386Target{Policy: target386.NewPolicy(options.ABI, options.Stack), managedCalls: options.ManagedCalls}
+	if options.cpuBound {
+		t.target = options.target
+	}
+	return t
 }
 
 // i386SizeFuncs avoids a sizing closure per emitter.
@@ -36,6 +49,31 @@ func i386SizeFunc(stack abi.StackPractice) func(physicalInsn) int {
 		return i386SizeFuncs[stack]
 	}
 	return func(ins physicalInsn) int { return target386.PhysicalSize(ins, stack, 0) }
+}
+
+// i386OnesCountSize is the size of POPCNT r32, r32 (F3 0F B8 /r), which
+// target386.PhysicalSize, measuring with the zero CPU profile, reports as 0.
+// Selection emits OpOnesCount only for a profile with "popcnt".
+// TestI386OnesCountSize checks it against that assembler.
+const i386OnesCountSize = 4
+
+// i386PopcntSizeFuncs are i386SizeFuncs for a profile with "popcnt", which
+// also size OpOnesCount; like them, they avoid a closure per emitter.
+var i386PopcntSizeFuncs = [2]func(physicalInsn) int{
+	func(ins physicalInsn) int { return i386PopcntSize(ins, abi.StackNoUse) },
+	func(ins physicalInsn) int { return i386PopcntSize(ins, abi.StackPlatform) },
+}
+
+// i386PopcntSize sizes ins for stack practice stack and a profile with
+// "popcnt".
+func i386PopcntSize(ins physicalInsn, stack abi.StackPractice) int {
+	if ins.Op == machine.OpOnesCount {
+		if ins.Bits != 8 && ins.Bits != 16 && ins.Bits != 32 || ins.A > 7 || ins.B > 7 {
+			return 0
+		}
+		return i386OnesCountSize
+	}
+	return target386.PhysicalSize(ins, stack, 0)
 }
 
 func initI386MachineEmitter(e *physicalEmitter, options compileOptions) {
@@ -57,6 +95,13 @@ func initI386MachineEmitter(e *physicalEmitter, options compileOptions) {
 		return target386.FrameBytesForCallArea(slots, calls, e.callAreaBytes)
 	}
 	e.zeroExtended = i386ZeroExtended
+	if resolvedFeatures(options).Has("popcnt") {
+		if stack := options.Stack; stack <= abi.StackPlatform {
+			e.size = i386PopcntSizeFuncs[stack]
+		} else {
+			e.size = func(ins physicalInsn) int { return i386PopcntSize(ins, stack) }
+		}
+	}
 }
 
 // i386ZeroExtended reports the width an instruction leaves A zero-extended
@@ -84,10 +129,10 @@ func i386ZeroExtended(ins physicalInsn) uint8 {
 
 func newI386MachineAssembler(options compileOptions, kind emissionKind) machineAssembler {
 	if kind == emitText {
-		return &i386TextAdapter{TextAssembler: target386.NewTextAssembler(options.Stack)}
+		return &i386TextAdapter{TextAssembler: target386.NewTextAssembler(options.Stack).WithCPU(resolvedFeatures(options))}
 	}
 	if kind == emitNative {
-		return &i386ByteAdapter{ByteAssembler: target386.NewByteAssembler(options.Stack)}
+		return &i386ByteAdapter{ByteAssembler: target386.NewByteAssembler(options.Stack).WithCPU(resolvedFeatures(options))}
 	}
 	return nil
 }

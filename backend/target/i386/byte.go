@@ -18,6 +18,7 @@ type ByteAssembler struct {
 	frame       int
 	callArea    int
 	pc          int
+	profile     abi.ResolvedCPU
 }
 
 func NewByteAssembler(stack abi.StackPractice) *ByteAssembler { return &ByteAssembler{stack: stack} }

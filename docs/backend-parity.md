@@ -34,6 +34,7 @@ and LoongArch r0 are fixed zero registers, rather than overlays. Per-target
 | Unsigned high multiply | MUL; BMI2 MULX | UMULH | MULHU | MUL for 32-bit words |
 | Carry/borrow | ADC/SBB | ADCS/SBCS | add, SLTU, add | ADC/SBB |
 | Leading/trailing zeros | BSR/BSF; LZCNT/TZCNT | CLZ/RBIT | portable fallback; Zbb CLZ/CTZ | portable fallback |
+| Population count (`OpOnesCount`) | POPCNT with `popcnt`; SWAR shifts and masks | FMOV, CNT.8B, ADDV, FMOV (V31) | Zbb CPOP/CPOPW; SWAR shifts and masks | POPCNT per word with `popcnt`; SWAR per word; word counts added |
 | Address folding | indexed memory / LEA | existing indexed loads/stores | Zba SH1ADD/SH2ADD/SH3ADD | existing LEA |
 | Vector shuffle (128-bit chunk) | PSHUFD/SHUFPS/SHUFPD; PSHUFLW/PSHUFHW and PUNPCK* for 8/16-bit lanes, else lanes | DUP, ZIP/UZP/TRN, EXT, TBL/TBX | scalar lanes | as amd64 |
 | Vector widening extend | PUNPCKL/H with zero or a PCMPGT sign mask | UXTL/SXTL (USHLL/SSHLL), the `2` forms | scalar lanes | as amd64 |
@@ -64,6 +65,13 @@ result bound for ESI, EDI or EBP in EAX and moves it there with MOVZX.
 
 `Builder.LeadingZeros` and `Builder.TrailingZeros` accept scalar widths 8, 16,
 32 and 64. They retain the input width, and return that width for a zero input.
+`Builder.OnesCount` accepts the same widths and retains the input width. Both
+tiers use the target's population-count instruction where the profile has
+one (POPCNT, AdvSIMD CNT+ADDV, Zbb CPOP, POPCNTD/POPCNTW, LSX VPCNT.D; see
+`docs/cpu-profiles.md`) and otherwise count inline with the SWAR population
+count (shifts, AND, SUB and ADD; no multiply). 386 counts a 64-bit value word
+by word. x86 POPCNT writes the arithmetic flags; arm64 writes V31 and loong64
+f0/vr0, expansion registers no value lives in.
 `x & (y ^ all_ones)` contracts to RISC-V ANDN when Zbb is enabled and the
 complement has one use. Immediate rotations can use amd64 RORX.
 

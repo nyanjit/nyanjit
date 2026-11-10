@@ -1365,6 +1365,8 @@ func ppc64EncodeOp(e *baselineEngine, o *ppcOut, p *bPhys) error {
 		emit(ppcI{Op: targetppc64.Std, A: s1, B: s0})
 	case ir.OpReverseBytes:
 		o.expand(e, machine.Instruction{Op: machine.OpReverseBytes, Bits: w, A: d, B: s0})
+	case ir.OpOnesCount:
+		o.expand(e, machine.Instruction{Op: machine.OpOnesCount, Bits: w, A: d, B: s0}) // POPCNTD or POPCNTW
 	case ir.OpStore8:
 		emit(ppcI{Op: targetppc64.Stb, A: s1, B: s0})
 	case ir.OpPrefetch:

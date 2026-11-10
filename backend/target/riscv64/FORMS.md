@@ -102,6 +102,10 @@ view or native vector register class.
 | `OpCountZeros` | `A=10 B=11 Bits=32 Arith=OpTrailingZeros` | 4 | Bits ≤ 32 uses `clzw`/`ctzw` |
 | `OpCountZeros` | `A=10 B=11 Bits=16 Arith=OpLeadingZeros` | 8 | narrower leading counts subtract the excess with `addi` |
 | `OpCountZeros` | `A=10 B=11 Bits=64 Arith=OpShiftLeft` | rejected | Arith is OpLeadingZeros or OpTrailingZeros |
+| `OpOnesCount` | `CPU=zbb A=10 B=11 Bits=64` | 4 | Zbb `cpop`. Unlike `OpCountZeros` and `OpAndNot`, the assembler itself requires `zbb` in the `WithCPU` profile. |
+| `OpOnesCount` | `CPU=zbb A=10 B=11 Bits=32` | 4 | Bits ≤ 32 uses `cpopw`; B must be zero-extended from Bits. |
+| `OpOnesCount` | `A=10 B=11 Bits=64` | rejected | Without `zbb` (rv64gc); compile counts inline instead. |
+| `OpOnesCount` | `CPU=zbb A=10 B=11 Bits=12` | rejected | Bits must be 8, 16, 32 or 64. |
 | `OpDivide` | `A=10 B=11 C=12 Bits=64 Arith=OpDiv Imm=1` | 4 | A = B / C; Imm=1 (DivisionAllOnes) is what `div`/`divu`/`rem`/`remu` compute natively |
 | `OpDivide` | `A=10 B=11 C=12 Bits=64 Arith=OpDivSigned Imm=2` | 4 | Imm=2 (DivisionUnchecked) is the same bare instruction |
 | `OpDivide` | `A=10 B=11 C=12 Bits=64 Arith=OpDivSigned Imm=0` | 12 | Imm=0 (DivisionZero): `seqz x31, C`, `div`, `add x31` turns the all-ones x/0 into 0 |

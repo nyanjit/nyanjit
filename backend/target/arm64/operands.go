@@ -108,6 +108,7 @@ var operandFields = [...]operandField{
 	machine.OpVectorSpill:      fieldA | fieldSlot,
 	machine.OpVectorReload:     fieldA | fieldSlot,
 	machine.OpCountZeros:       fieldsAB | fieldBits | fieldArithmetic,
+	machine.OpOnesCount:        fieldsAB | fieldBits,
 	machine.OpAndNot:           fieldsABC | fieldBits,
 	machine.OpFloatMove:        fieldsAB | fieldBits,
 	machine.OpLiteralLoad:      fieldA | fieldBits | fieldDisp | fieldLong,

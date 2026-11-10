@@ -11,7 +11,15 @@ type loong64Target struct {
 	targetloong64.Policy
 	stack   abi.StackPractice
 	goHomes int
+	// target is the Target whose CPU and features the options carry, or nil.
+	target *resolvedTarget
 }
+
+// onesCountNative reports the LSX count, gated as LSX vector code is: the
+// Target's vector lowering must use LSX. Without the options' Target, it
+// reports none: the inline count is always correct.
+func (t *loong64Target) onesCountNative(uint8) bool { return t.target != nil && t.target.vectorLSX() }
+
 type loong64ByteAdapter struct{ *targetloong64.ByteAssembler }
 type loong64TextAdapter struct{ *targetloong64.TextAssembler }
 
@@ -26,7 +34,11 @@ func (t *loong64Target) ImplicitWrites(i machine.Instruction) []backend.Register
 	return targetloong64.ImplicitWrites(i, t.stack, t.goHomes)
 }
 func newLoong64MachineTarget(o compileOptions) machineTarget {
-	return &loong64Target{targetloong64.NewPolicy(o.ABI, o.Stack), o.Stack, loong64GoHomes(o)}
+	t := &loong64Target{Policy: targetloong64.NewPolicy(o.ABI, o.Stack), stack: o.Stack, goHomes: loong64GoHomes(o)}
+	if o.cpuBound {
+		t.target = o.target
+	}
+	return t
 }
 func loong64GoHomes(o compileOptions) int {
 	if (o.ABI == abi.Go || o.ManagedCalls) && o.Stack == abi.StackPlatform {

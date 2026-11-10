@@ -23,6 +23,9 @@ type arm64Target struct {
 
 func (t *arm64Target) SupportsFloatFMA() bool { return t.profile.Has("fp") }
 
+// onesCountNative reports the AdvSIMD count, which every profile has.
+func (*arm64Target) onesCountNative(uint8) bool { return true }
+
 func newARM64MachineTarget(options compileOptions) machineTarget {
 	homes := 0
 	if options.Stack == abi.StackPlatform && (options.ABI == abi.Go || options.ManagedCalls) {

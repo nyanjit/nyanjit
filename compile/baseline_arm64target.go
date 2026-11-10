@@ -62,6 +62,7 @@ type arm64Encoder interface {
 	WordCarry(machine.Instruction)
 	ShiftBy(op.Opcode, uint8, backend.Register, backend.Register, backend.Register)
 	CountZeros(op.Opcode, uint8, backend.Register, backend.Register)
+	OnesCount(uint8, backend.Register, backend.Register)
 	CompareImmediate(backend.Register, int64)
 	CompareRegister(backend.Register, backend.Register)
 	Literal(machine.Instruction) error
@@ -175,6 +176,9 @@ func (x arm64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]in
 		}
 		p.sz = uint8(arm64FastOpSize(p))
 		return nil
+	case ir.OpOnesCount:
+		// The AdvSIMD count writes V31, the floating-point scratch.
+		e.alloc.used |= regBit(e.m.scratchFP)
 	}
 	if r.op >= ir.OpAtomicLoad && r.op <= ir.OpFence {
 		e.lowerAtomic(r, dst, src, 0, false)
@@ -669,6 +673,8 @@ func arm64EncodeOp(a arm64Encoder, p *bPhys) error {
 		}
 	case ir.OpLeadingZeros, ir.OpTrailingZeros:
 		a.CountZeros(o, w, d, s0)
+	case ir.OpOnesCount:
+		a.OnesCount(w, d, s0)
 	case ir.OpMulHigh:
 		a.MulHigh(w, d, s0, s1)
 	case ir.OpMulHighSigned:

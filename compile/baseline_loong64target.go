@@ -144,6 +144,14 @@ func (loong64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]in
 		}
 		p.sz = uint8(loong64OpSize(p))
 		return nil
+	case ir.OpOnesCount:
+		// e.options come from e.target, whose vector lowering decides.
+		if e.target == nil || !e.target.vectorLSX() {
+			e.lowerOnesCount(r.bits, dst, src[0])
+			return nil
+		}
+		// movgr2fr.d, vpcnt.d and movfr2gr.d work in F0, as ftintrz does.
+		e.alloc.used |= regBit(loong64F0)
 	}
 	if r.op >= ir.OpAtomicLoad && r.op <= ir.OpFence {
 		e.lowerAtomic(r, dst, src, atomicFixedMask("loong64", r.op, r.bits), false)
@@ -814,6 +822,8 @@ func loong64EncodeOp(a *targetloong64.ByteAssembler, p *bPhys) error {
 		a.Store64(s0, s1)
 	case ir.OpReverseBytes:
 		a.ReverseBytes(w, d, s0)
+	case ir.OpOnesCount:
+		a.OnesCount(w, d, s0) // LSX; lower expands the rest
 	case ir.OpStore8:
 		a.Store8(s0, s1)
 	case ir.OpPrefetch:

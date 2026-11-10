@@ -59,10 +59,12 @@ func decodeWord(word uint32, pc int) string {
 	case 0x17:
 		return fmt.Sprintf("auipc %s, 0x%x", registerName(gp, uint32(rd)), word>>12)
 	case 0x1b:
-		if funct3 == 1 && (word>>20 == 0x600 || word>>20 == 0x601) {
+		if funct3 == 1 && (word>>20 == 0x600 || word>>20 == 0x601 || word>>20 == 0x602) {
 			op := "clzw"
 			if word>>20 == 0x601 {
 				op = "ctzw"
+			} else if word>>20 == 0x602 {
+				op = "cpopw"
 			}
 			return fmt.Sprintf("%s %s, %s", op, registerName(gp, uint32(rd)), registerName(gp, uint32(rs1)))
 		}
@@ -91,10 +93,12 @@ func decodeWord(word uint32, pc int) string {
 		case 4:
 			return fmt.Sprintf("xori %s, %s, %d", registerName(gp, uint32(rd)), registerName(gp, uint32(rs1)), immI)
 		case 1:
-			if word>>20 == 0x600 || word>>20 == 0x601 {
+			if word>>20 == 0x600 || word>>20 == 0x601 || word>>20 == 0x602 {
 				op := "clz"
 				if word>>20 == 0x601 {
 					op = "ctz"
+				} else if word>>20 == 0x602 {
+					op = "cpop"
 				}
 				return fmt.Sprintf("%s %s, %s", op, registerName(gp, uint32(rd)), registerName(gp, uint32(rs1)))
 			}

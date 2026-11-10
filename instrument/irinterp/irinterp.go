@@ -582,6 +582,8 @@ func (m *machine) scalar(i int, ins *ir.Instruction) error {
 			count = uint64(bits.TrailingZeros64(a().x))
 		}
 		set(count, merge(a()))
+	case ir.OpOnesCount:
+		set(uint64(bits.OnesCount64(a().x&mask)), merge(a()))
 	case ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv:
 		if ins.Op == ir.OpFAdd && ins.Contract && m.opts.Contract {
 			for _, pair := range [2][2]int{{ins.A, ins.B}, {ins.B, ins.A}} {

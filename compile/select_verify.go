@@ -92,6 +92,8 @@ func verifySelectedProgram(source []ir.Instruction, selected machine.SelectedPro
 				original[id] = verifyWordCarry(ins.Op, selectedInstructionBits(ins), original[ins.A], original[ins.B], carry)
 			case ir.OpLeadingZeros, ir.OpTrailingZeros:
 				original[id] = verifyCountZeros(ins.Op, selectedInstructionBits(ins), original[ins.A])
+			case ir.OpOnesCount:
+				original[id] = uint64(bits.OnesCount64(original[ins.A] & verifyIntegerMask(selectedInstructionBits(ins))))
 			case ir.OpMulHigh:
 				original[id] = verifyMulHigh(selectedInstructionBits(ins), original[ins.A], original[ins.B])
 			case ir.OpMulHighSigned:
@@ -197,7 +199,11 @@ func verifySelectedProgram(source []ir.Instruction, selected machine.SelectedPro
 			case machine.SelectedAndNot:
 				lowered[ins.Dst] = (lowered[ins.A] &^ lowered[ins.B]) & verifyIntegerMask(ins.Bits)
 			case machine.SelectedCountZeros:
-				lowered[ins.Dst] = verifyCountZeros(ins.Arithmetic, ins.Bits, lowered[ins.A])
+				if ins.Arithmetic == ir.OpOnesCount {
+					lowered[ins.Dst] = uint64(bits.OnesCount64(lowered[ins.A] & verifyIntegerMask(ins.Bits)))
+				} else {
+					lowered[ins.Dst] = verifyCountZeros(ins.Arithmetic, ins.Bits, lowered[ins.A])
+				}
 			case machine.SelectedFloatUnary:
 				lowered[ins.Dst] = verifyFloatUnary(ins.Arithmetic, ins.Bits, lowered[ins.A])
 			case machine.SelectedDivide:

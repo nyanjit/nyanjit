@@ -388,7 +388,7 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 				return invalidAt(spec.Instructions, index, "word carry operation needs matching %d-bit inputs", width)
 			}
 		}
-		if ins.Op == OpLeadingZeros || ins.Op == OpTrailingZeros {
+		if ins.Op == OpLeadingZeros || ins.Op == OpTrailingZeros || ins.Op == OpOnesCount {
 			if ins.A < 0 || ins.A >= index || instructionWidth(&spec.Instructions[ins.A]) != width || width > 64 {
 				return invalidAt(spec.Instructions, index, "bit count needs a matching scalar width")
 			}
@@ -421,7 +421,7 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 			if !validInput(ins.A) || !validInput(ins.B) || !validInput(ins.C) {
 				return invalidAt(spec.Instructions, index, "needs three preceding inputs")
 			}
-		case OpSet, OpLeadingZeros, OpTrailingZeros, OpReverseBytes, OpFConvert, OpFSqrt, OpFFromSigned, OpFFromUnsigned, OpFToSigned, OpFToUnsigned, OpLoad64, OpLoad8, OpLoad16, OpLoad32, OpShiftRight, OpCastUnsigned, OpSignExtend,
+		case OpSet, OpLeadingZeros, OpTrailingZeros, OpOnesCount, OpReverseBytes, OpFConvert, OpFSqrt, OpFFromSigned, OpFFromUnsigned, OpFToSigned, OpFToUnsigned, OpLoad64, OpLoad8, OpLoad16, OpLoad32, OpShiftRight, OpCastUnsigned, OpSignExtend,
 			OpShiftLeft, OpShiftRightArithmetic, OpRotateLeft, OpRotateRight:
 			if !validInput(ins.A) {
 				return invalidAt(spec.Instructions, index, "needs a preceding input")

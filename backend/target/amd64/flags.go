@@ -73,7 +73,7 @@ func flagFacts(ins *machine.Instruction) (s machine.FlagState) {
 		if reverseBytesWritesFlags(*ins) {
 			s.Modified = all
 		}
-	case machine.OpCountZeros, machine.OpShiftBy, machine.OpMulHigh, machine.OpMulHighSigned, machine.OpDivide, machine.OpSelect, machine.OpCallC, machine.OpCallGo, machine.OpSyscall, machine.OpFrameEnter, machine.OpFrameLeave, machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpFloatCompare,
+	case machine.OpCountZeros, machine.OpOnesCount, machine.OpShiftBy, machine.OpMulHigh, machine.OpMulHighSigned, machine.OpDivide, machine.OpSelect, machine.OpCallC, machine.OpCallGo, machine.OpSyscall, machine.OpFrameEnter, machine.OpFrameLeave, machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpFloatCompare,
 		machine.OpJumpTable, machine.OpCompareSet:
 		s.Modified = all
 	case machine.OpTailCall:
@@ -88,7 +88,7 @@ var flagForms = [256]bool{
 	machine.OpBinary: true, machine.OpBinaryImmediate: true, machine.OpInc: true, machine.OpDec: true,
 	machine.OpWordCarry: true, machine.OpCarryBit: true, machine.OpShift: true, machine.OpIntToFloat: true, machine.OpFloatToInt: true,
 	machine.OpAtomic: true, machine.OpReverseBytes: true,
-	machine.OpCountZeros: true, machine.OpShiftBy: true, machine.OpMulHigh: true, machine.OpMulHighSigned: true, machine.OpDivide: true, machine.OpSelect: true,
+	machine.OpCountZeros: true, machine.OpOnesCount: true, machine.OpShiftBy: true, machine.OpMulHigh: true, machine.OpMulHighSigned: true, machine.OpDivide: true, machine.OpSelect: true,
 	machine.OpCallC: true, machine.OpCallGo: true, machine.OpSyscall: true, machine.OpFrameEnter: true, machine.OpFrameLeave: true,
 	machine.OpCompareImmediate: true, machine.OpCompareRegister: true, machine.OpFloatCompare: true, machine.OpJumpTable: true, machine.OpCompareSet: true,
 	machine.OpTailCall: true,

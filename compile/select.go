@@ -158,7 +158,7 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 				return machine.SelectedProgram{}, backend.ErrInvalidFunction
 			}
 		}
-		if ins.Op == ir.OpLeadingZeros || ins.Op == ir.OpTrailingZeros {
+		if ins.Op == ir.OpLeadingZeros || ins.Op == ir.OpTrailingZeros || ins.Op == ir.OpOnesCount {
 			if ins.A < 0 || ins.A >= id || selectedInstructionBits(ops[ins.A]) != selectedInstructionBits(ins) {
 				return machine.SelectedProgram{}, backend.ErrInvalidFunction
 			}
@@ -256,7 +256,7 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 			inputs = append(inputBuffer[:0], ins.A, ins.B)
 		case ir.OpAddWithCarry, ir.OpSubWithBorrow, ir.OpFMA, ir.OpFProductError:
 			inputs = append(inputBuffer[:0], ins.A, ins.B, ins.C)
-		case ir.OpLeadingZeros, ir.OpTrailingZeros, ir.OpFConvert, ir.OpFSqrt, ir.OpCastUnsigned, ir.OpSignExtend, ir.OpReverseBytes,
+		case ir.OpLeadingZeros, ir.OpTrailingZeros, ir.OpOnesCount, ir.OpFConvert, ir.OpFSqrt, ir.OpCastUnsigned, ir.OpSignExtend, ir.OpReverseBytes,
 			ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned:
 			inputs = append(inputBuffer[:0], ins.A)
 		case ir.OpLoad64, ir.OpLoad8, ir.OpLoad16, ir.OpLoad32:
@@ -876,6 +876,16 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 			} else {
 				appendCountZerosFallback(&program, id, ins.A, ins.Op, width, target.RegisterBits())
 			}
+		case ir.OpOnesCount:
+			if !scheduled[ins.A] {
+				return ins.A
+			}
+			width := selectedInstructionBits(ins)
+			native := false
+			if capability, ok := target.(interface{ onesCountNative(uint8) bool }); ok {
+				native = capability.onesCountNative(min(width, target.RegisterBits()))
+			}
+			appendOnesCount(&program, id, ins.A, width, target.RegisterBits(), native, canBinaryImmediate)
 
 		case ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned:
 			if !scheduled[ins.A] {

@@ -125,7 +125,7 @@ func FlagFacts(ins machine.Instruction) (s machine.FlagState) {
 		if ins.Bits == 16 {
 			s.Modified = machine.FlagCarry // ROL r16, 8 writes CF and OF only.
 		}
-	case machine.OpMulWide, machine.OpMulHigh, machine.OpMulHighSigned, machine.OpDivide, machine.OpSelect,
+	case machine.OpMulWide, machine.OpMulHigh, machine.OpMulHighSigned, machine.OpDivide, machine.OpSelect, machine.OpOnesCount,
 		machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpFloatCompare, machine.OpCompareSet, machine.OpJumpTable,
 		machine.OpFrameEnter, machine.OpFrameLeave, machine.OpCallC, machine.OpCallGo, machine.OpSyscall, machine.OpTailCall:
 		s.Modified = all
@@ -140,7 +140,7 @@ var flagForms = [256]bool{
 	machine.OpNarrow: true, machine.OpSignExtend: true, machine.OpBinaryCarry: true, machine.OpWordCarry: true,
 	machine.OpCarryBit: true, machine.OpShift: true, machine.OpIntToFloat: true, machine.OpFloatToInt: true,
 	machine.OpShiftBy: true, machine.OpAtomic: true, machine.OpReverseBytes: true,
-	machine.OpMulWide: true, machine.OpMulHigh: true, machine.OpMulHighSigned: true, machine.OpDivide: true, machine.OpSelect: true,
+	machine.OpOnesCount: true, machine.OpMulWide: true, machine.OpMulHigh: true, machine.OpMulHighSigned: true, machine.OpDivide: true, machine.OpSelect: true,
 	machine.OpCompareImmediate: true, machine.OpCompareRegister: true, machine.OpFloatCompare: true, machine.OpCompareSet: true, machine.OpJumpTable: true,
 	machine.OpFrameEnter: true, machine.OpFrameLeave: true, machine.OpCallC: true, machine.OpCallGo: true, machine.OpSyscall: true, machine.OpTailCall: true,
 }

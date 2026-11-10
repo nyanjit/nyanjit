@@ -9,12 +9,16 @@ import (
 type TextAssembler struct {
 	text strings.Builder
 	size int
+	err  error // from OnesCount, which returns none
 }
 
 func NewTextAssembler() *TextAssembler      { return &TextAssembler{} }
 func (e *TextAssembler) AssembledSize() int { return e.size }
 func (e *TextAssembler) Text() string       { return e.text.String() }
 func (e *TextAssembler) Visit(ins Instruction) error {
+	if e.err != nil {
+		return e.err
+	}
 	if _, err := Encode(ins); err != nil {
 		return err
 	}
@@ -311,6 +315,10 @@ func instructionText(ins Instruction) string {
 		return "blr"
 	case dcbt:
 		return fmt.Sprintf("dcbt 0, %s", registerName(gpr, uint32(ins.B)))
+	case popcntd:
+		return fmt.Sprintf("popcntd %s, %s", a, b)
+	case popcntw:
+		return fmt.Sprintf("popcntw %s, %s", a, b)
 	case dcbtst:
 		return fmt.Sprintf("dcbtst 0, %s", registerName(gpr, uint32(ins.B)))
 	case Sync:
@@ -325,6 +333,9 @@ func instructionText(ins Instruction) string {
 }
 
 func (e *TextAssembler) Data(data []byte) error {
+	if e.err != nil {
+		return e.err
+	}
 	fmt.Fprintf(&e.text, "%04x  .byte % x\n", e.size, data)
 	e.size += len(data)
 	return nil

@@ -447,7 +447,7 @@ func hardenedHomeExpansion(t machineTarget) []machine.Instruction {
 func homeExpansion(t machineTarget, p *ir.Program, i *ir.Instruction, out *[2]machine.Instruction) int {
 	switch i.Op {
 	case ir.OpSelect, ir.OpMul, ir.OpAddScaled, ir.OpMulHigh, ir.OpMulHighSigned, ir.OpCarryAdd, ir.OpBorrowSub, ir.OpAddWithCarry, ir.OpSubWithBorrow,
-		ir.OpLeadingZeros, ir.OpTrailingZeros, ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy,
+		ir.OpLeadingZeros, ir.OpTrailingZeros, ir.OpOnesCount, ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy,
 		ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned, ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned, ir.OpFCompare:
 	case ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap:
 		out[0] = homeAtomicExpansion(i)
@@ -518,6 +518,15 @@ func homeExpansion(t machineTarget, p *ir.Program, i *ir.Instruction, out *[2]ma
 		return 1
 	case ir.OpAddWithCarry, ir.OpSubWithBorrow:
 		out[0].Op = machine.OpWordCarry
+		return 1
+	case ir.OpOnesCount:
+		// The inline SWAR count writes no fixed register; the native one
+		// may (arm64 V31).
+		can, ok := t.(interface{ onesCountNative(uint8) bool })
+		if !ok || !can.onesCountNative(min(bits, t.RegisterBits())) {
+			return 0
+		}
+		out[0] = machine.Instruction{Op: machine.OpOnesCount, Bits: min(bits, t.RegisterBits())}
 		return 1
 	case ir.OpLeadingZeros, ir.OpTrailingZeros:
 		out[0].Op = machine.OpCountZeros

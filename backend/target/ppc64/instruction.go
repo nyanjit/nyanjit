@@ -160,6 +160,12 @@ const (
 	Brd
 	Brw
 	Brh
+	// popcntd and popcntw count the set bits of GPR B into A, in the
+	// doubleword or in each word (ISA 2.06, in the POWER8 floor). They write
+	// no CR or XER field and do not accept Record. They stay unexported;
+	// ByteAssembler.OnesCount and TextAssembler.OnesCount name them.
+	popcntd
+	popcntw
 )
 
 // Instruction is a concrete instruction selected by Emitter. A is the

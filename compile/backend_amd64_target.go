@@ -21,6 +21,9 @@ type amd64Target struct {
 
 func (target *amd64Target) SupportsFloatFMA() bool { return target.fma }
 
+// onesCountNative reports POPCNT, which needs "popcnt".
+func (target *amd64Target) onesCountNative(uint8) bool { return target.profile.Has("popcnt") }
+
 func newAMD64MachineTarget(options compileOptions) machineTarget {
 	policy := targetamd64.NewPolicy(options.ABI, options.Stack).WithManagedCalls(options.ManagedCalls)
 	profile := resolvedFeatures(options)
@@ -110,6 +113,9 @@ func (t *amd64Target) FixedClobbers(ins machineInstruction) []physReg {
 		return atomicFixedRegisters("amd64", ins.Arithmetic, ins.Bits)
 	}
 	if ins.Op == mCountZeros {
+		if ins.Arithmetic == ir.OpOnesCount {
+			return nil // POPCNT
+		}
 		if ins.Arithmetic == ir.OpLeadingZeros && t.profile.Has("lzcnt") || ins.Arithmetic == ir.OpTrailingZeros && ins.Bits >= 32 && t.profile.Has("bmi1") {
 			return nil
 		}

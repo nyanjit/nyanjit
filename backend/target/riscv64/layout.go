@@ -54,6 +54,11 @@ func PhysicalSizeWithCPU(ins machine.Instruction, stack abi.StackPractice, profi
 		panic("riscv64: foreign CPU architecture")
 	}
 	switch ins.Op {
+	case machine.OpOnesCount:
+		if !profile.Has("zbb") || !validOnesCount(ins.Bits, ins.A, ins.B) {
+			return 0
+		}
+		return 4
 	case machine.OpCountZeros:
 		return len(countZerosWords(ins.Arithmetic, ins.Bits, ins.A, ins.B)) * 4
 	case machine.OpCarryBit, machine.OpWordCarry:

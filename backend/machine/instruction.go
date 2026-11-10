@@ -177,6 +177,12 @@ const (
 	// more than A: ppc64le also writes R12; each target's FORMS.md lists the
 	// forms, their reach and their registers.
 	OpLiteralAddress
+	// OpOnesCount writes to general register A the number of set bits of the
+	// Bits-wide value in general register B (Bits 8, 16, 32 or 64; B is
+	// zero-extended from Bits). It writes the flags as the target documents.
+	// Targets encode it only where the CPU profile has a population-count
+	// instruction; compile lowers OnesCount inline elsewhere.
+	OpOnesCount
 	opcodeEnd // Keep last: the exclusive upper bound of recognized opcodes.
 )
 

@@ -81,6 +81,7 @@ type amd64Encoder interface {
 	WordCarry(machine.Instruction)
 	ShiftBy(op.Opcode, uint8, backend.Register, backend.Register, backend.Register)
 	CountZeros(op.Opcode, uint8, backend.Register, backend.Register)
+	OnesCount(uint8, backend.Register, backend.Register)
 	CompareImmediate(backend.Register, int64)
 	CompareRegister(backend.Register, backend.Register)
 	Literal(machine.Instruction) error
@@ -148,6 +149,7 @@ type amd64BaselineEmit struct {
 	cpuOK                  bool
 	cpu                    abi.ResolvedCPU
 	fma, bmi2, lzcnt, bmi1 bool
+	popcnt                 bool
 }
 
 // features returns the state with the CPU features of e's Target.
@@ -156,6 +158,7 @@ func (s *amd64BaselineEmit) features(e *baselineEngine) *amd64BaselineEmit {
 		s.cpu = resolvedFeatures(e.options)
 		s.cpuFor, s.cpuOK = e.options.target, true
 		s.fma, s.bmi2, s.lzcnt, s.bmi1 = s.cpu.Has("fma"), s.cpu.Has("bmi2"), s.cpu.Has("lzcnt"), s.cpu.Has("bmi1")
+		s.popcnt = s.cpu.Has("popcnt")
 	}
 	return s
 }
@@ -274,6 +277,11 @@ func (x amd64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]in
 		}
 		p.sz = uint8(x.size(e, p))
 		return nil
+	case ir.OpOnesCount:
+		if !e.emit.amd64.features(e).popcnt {
+			e.lowerOnesCount(r.bits, dst, src[0])
+			return nil
+		}
 	}
 	if r.op >= ir.OpAtomicLoad && r.op <= ir.OpFence {
 		e.lowerAtomic(r, dst, src, atomicFixedMask("amd64", r.op, r.bits), true)
@@ -1020,6 +1028,8 @@ func amd64EncodeOp(e *baselineEngine, a amd64Encoder, p *bPhys) error {
 			s0 = cyc
 		}
 		a.CountZeros(o, w, d, s0)
+	case ir.OpOnesCount:
+		a.OnesCount(w, d, s0) // POPCNT; lower expands the rest
 	case ir.OpMulHigh:
 		switch {
 		case w < 64:

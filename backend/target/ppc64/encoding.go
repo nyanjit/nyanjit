@@ -375,6 +375,15 @@ func Encode(ins Instruction) (word uint32, err error) {
 		return 0x4e800020, nil
 	case dcbt:
 		return x(278, 0, 0, b), nil
+	case popcntd, popcntw:
+		if ins.Record {
+			return 0, invalidInstruction(ins)
+		}
+		xo := uint32(506)
+		if ins.Op == popcntw {
+			xo = 378
+		}
+		return x(xo, b, a, 0), nil // RS, RA
 	case dcbtst:
 		return x(246, 0, 0, b), nil
 	case Sync:

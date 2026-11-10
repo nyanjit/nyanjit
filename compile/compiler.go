@@ -3288,6 +3288,10 @@ func emitSelectedOperation(emitter machineEmitter, target machineTarget, values 
 	case mAndNot:
 		emitter.(*physicalEmitter).append(physicalInsn{Op: machine.OpAndNot, Bits: ins.Bits, A: dst, B: inputRegs[0], C: inputRegs[1]})
 	case mCountZeros:
+		if ins.Arithmetic == ir.OpOnesCount {
+			emitter.(*physicalEmitter).append(physicalInsn{Op: machine.OpOnesCount, Bits: ins.Bits, A: dst, B: inputRegs[0]})
+			break
+		}
 		emitter.(*physicalEmitter).append(physicalInsn{Op: machine.OpCountZeros, Arithmetic: ins.Arithmetic, Bits: ins.Bits, A: dst, B: inputRegs[0]})
 	case mFloatUnary:
 		emitter.floatUnary(ins.Arithmetic, ins.Bits, dst, floatOperand(ins.A, 0))

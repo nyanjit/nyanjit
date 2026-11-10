@@ -32,6 +32,19 @@ func FloatWrites(i Instruction, arch string) []backend.Register {
 		add(backend.VectorNumber(i.A))
 		return cloneRegisters(out)
 	}
+	// A native population count works in an FP/vector temporary: arm64
+	// counts in V31, loong64 in f0/vr0. Elsewhere it writes no FP register.
+	if i.Op == OpOnesCount {
+		switch arch {
+		case "arm64":
+			add(31)
+		case "loong64":
+			add(0)
+		default:
+			return nil
+		}
+		return cloneRegisters(out)
+	}
 	if i.Op == OpFloatToInt {
 		if arch == "loong64" || arch == "ppc64le" {
 			add(0)

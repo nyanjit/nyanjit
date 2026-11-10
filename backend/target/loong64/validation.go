@@ -176,7 +176,7 @@ func validSizeFields(i machine.Instruction) bool {
 		return i.Imm >= 1 && i.Imm <= 64
 	case machine.OpCountZeros:
 		return validWidth(i.Bits) && (i.Arithmetic == op.OpLeadingZeros || i.Arithmetic == op.OpTrailingZeros)
-	case machine.OpMulHigh, machine.OpMulHighSigned, machine.OpAndNot:
+	case machine.OpMulHigh, machine.OpMulHighSigned, machine.OpAndNot, machine.OpOnesCount:
 		return validWidth(i.Bits)
 	case machine.OpDivide:
 		return validDivide(i)

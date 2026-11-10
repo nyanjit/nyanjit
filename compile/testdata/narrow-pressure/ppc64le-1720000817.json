@@ -93,7 +93,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 56,
+      "Op": 57,
       "Bits": 64,
       "Symbol": "",
       "A": 2
@@ -126,7 +126,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 56,
+      "Op": 57,
       "Bits": 64,
       "Symbol": ""
     },
@@ -137,7 +137,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 56,
+      "Op": 57,
       "Bits": 64,
       "Symbol": ""
     },
@@ -148,7 +148,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 56,
+      "Op": 57,
       "Bits": 64,
       "Symbol": ""
     },
@@ -193,7 +193,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -204,7 +204,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -215,7 +215,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -246,13 +246,13 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
     {
       "Type": {},
-      "Op": 63,
+      "Op": 64,
       "Bits": 32,
       "Symbol": "",
       "A": 21,
@@ -273,7 +273,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 56,
+      "Op": 57,
       "Bits": 64,
       "Symbol": "",
       "A": 17
@@ -285,7 +285,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -296,7 +296,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -307,7 +307,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -318,7 +318,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -349,7 +349,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -388,7 +388,7 @@
     },
     {
       "Type": {},
-      "Op": 63,
+      "Op": 64,
       "Bits": 32,
       "Symbol": "",
       "A": 32,
@@ -411,7 +411,7 @@
     },
     {
       "Type": {},
-      "Op": 63,
+      "Op": 64,
       "Bits": 32,
       "Symbol": "",
       "A": 32,
@@ -428,7 +428,7 @@
     },
     {
       "Type": {},
-      "Op": 63,
+      "Op": 64,
       "Bits": 32,
       "Symbol": "",
       "A": 32,
@@ -437,7 +437,7 @@
     },
     {
       "Type": {},
-      "Op": 57,
+      "Op": 58,
       "Symbol": "",
       "Imm": 1
     },
@@ -448,7 +448,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 56,
+      "Op": 57,
       "Bits": 64,
       "Symbol": "",
       "A": 26
@@ -469,7 +469,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 56,
+      "Op": 57,
       "Bits": 64,
       "Symbol": "",
       "A": 28
@@ -481,13 +481,13 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
     {
       "Type": {},
-      "Op": 58,
+      "Op": 59,
       "Symbol": "",
       "Imm": 1
     },
@@ -498,7 +498,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -509,7 +509,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -520,7 +520,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -551,7 +551,30 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
+      "Bits": 64,
+      "Symbol": ""
+    },
+    {
+      "Variable": 2,
+      "Type": {
+        "Kind": 1,
+        "Lanes": 1,
+        "LaneBits": 64
+      },
+      "Op": 57,
+      "Bits": 64,
+      "Symbol": "",
+      "A": 52
+    },
+    {
+      "Variable": 1,
+      "Type": {
+        "Kind": 1,
+        "Lanes": 1,
+        "LaneBits": 64
+      },
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -564,29 +587,6 @@
       },
       "Op": 56,
       "Bits": 64,
-      "Symbol": "",
-      "A": 52
-    },
-    {
-      "Variable": 1,
-      "Type": {
-        "Kind": 1,
-        "Lanes": 1,
-        "LaneBits": 64
-      },
-      "Op": 55,
-      "Bits": 64,
-      "Symbol": ""
-    },
-    {
-      "Variable": 2,
-      "Type": {
-        "Kind": 1,
-        "Lanes": 1,
-        "LaneBits": 64
-      },
-      "Op": 55,
-      "Bits": 64,
       "Symbol": ""
     },
     {
@@ -596,7 +596,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -627,7 +627,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -641,7 +641,7 @@
     },
     {
       "Type": {},
-      "Op": 57,
+      "Op": 58,
       "Symbol": "",
       "Imm": 2
     },
@@ -659,7 +659,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 56,
+      "Op": 57,
       "Bits": 64,
       "Symbol": "",
       "A": 66
@@ -671,7 +671,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -682,7 +682,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -693,7 +693,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -724,7 +724,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -735,7 +735,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -746,7 +746,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -757,7 +757,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -768,7 +768,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -799,7 +799,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -862,7 +862,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -881,7 +881,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 56,
+      "Op": 57,
       "Bits": 64,
       "Symbol": "",
       "A": 91
@@ -893,7 +893,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -919,14 +919,14 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 56,
+      "Op": 57,
       "Bits": 64,
       "Symbol": "",
       "A": 95
     },
     {
       "Type": {},
-      "Op": 58,
+      "Op": 59,
       "Symbol": "",
       "Imm": 2
     },
@@ -937,7 +937,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -948,7 +948,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -959,7 +959,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -990,7 +990,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -1001,7 +1001,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 56,
+      "Op": 57,
       "Bits": 64,
       "Symbol": "",
       "A": 100
@@ -1013,7 +1013,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -1024,7 +1024,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -1035,7 +1035,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -1066,7 +1066,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -1077,7 +1077,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 56,
+      "Op": 57,
       "Bits": 64,
       "Symbol": "",
       "A": 109
@@ -1089,7 +1089,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -1100,7 +1100,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -1111,7 +1111,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -1142,7 +1142,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -1167,7 +1167,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 56,
+      "Op": 57,
       "Bits": 64,
       "Symbol": "",
       "A": 117
@@ -1179,7 +1179,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -1190,7 +1190,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -1201,7 +1201,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -1232,7 +1232,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -1262,7 +1262,7 @@
     },
     {
       "Type": {},
-      "Op": 63,
+      "Op": 64,
       "Bits": 32,
       "Symbol": "",
       "A": 130,
@@ -1292,7 +1292,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -1311,7 +1311,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },
@@ -1330,7 +1330,7 @@
         "Lanes": 1,
         "LaneBits": 64
       },
-      "Op": 55,
+      "Op": 56,
       "Bits": 64,
       "Symbol": ""
     },

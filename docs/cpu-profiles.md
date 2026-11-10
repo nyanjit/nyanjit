@@ -6,7 +6,7 @@ it in `EmissionReport.CPU`.
 
 | Architecture | Baseline | Other levels | Optional extensions used or recognized |
 | --- | --- | --- | --- |
-| amd64 | x86-64-v1 | x86-64-v2, x86-64-v3, x86-64-v4 | bmi1, bmi2, lzcnt, fma, pclmulqdq, AVX families |
+| amd64 | x86-64-v1 | x86-64-v2, x86-64-v3, x86-64-v4 | bmi1, bmi2, lzcnt, popcnt, fma, pclmulqdq, AVX families |
 | 386 | i686 + SSE2 | — | bmi1, bmi2, lzcnt, popcnt, pclmulqdq; explicit sse2 accepted |
 | arm64 | armv8.0-a | — | lse, pmull, sve, sve2 |
 | riscv64 | rv64gc | rva20u64, rva22u64, rva23u64 | zba, zbb, zbs, v and profile mandates |
@@ -55,6 +55,14 @@ created, and size/flag queries reuse that detached profile.
 
 Request FMA on amd64 with `CPU.Extensions: []string{"fma"}`; native compilation
 checks it against the host like any other extension.
+
+Population count (`OpOnesCount`) uses the target's native sequence where the
+profile allows:
+POPCNT with `popcnt` on amd64 (x86-64-v2 and up) and 386, Zbb `cpop`/`cpopw`
+with `zbb` on riscv64, `popcntd`/`popcntw` on every ppc64le level, and the
+AdvSIMD `cnt`+`addv` on every arm64 profile. On loong64, which has no scalar
+population count, it uses LSX `vpcnt.d` when vector lowering uses LSX (as for
+LSX vector code, `VectorsOff()` disables it). Other profiles count inline.
 
 Profile definitions follow the [x86-64 psABI](https://gitlab.com/x86-psABIs/x86-64-ABI)
 and the ratified RISC-V [RVA20/22](https://github.com/riscv/riscv-profiles/blob/main/src/profiles.adoc)
