@@ -3722,3 +3722,39 @@ document the limit in README.md ("Calling Go code from within") and drop the in-
 the review execution harness. Not taken: making `Lower` refuse Go calls in external units (an exported behaviour change
 that would remove the encoding without fixing anything supported; recommended against, not requested). Test layer: none of the shipped tests runs external Go calls in process;
 only the review harness did, and wrongly.
+
+## 2026-11-13 — Call-argument cycles must not use a preserved Var home as the temporary
+
+Bug: wao's TestSQLite failed on amd64 after 4145d92 with SQLITE_TOOBIG from a GROUP BY query. In function 818 (3,197 IR
+instructions, 21 Vars) the first C call's argument moves form a cycle, broken with `mov R12, R8; mov R8, RCX; mov RCX, R12`.
+R12 was Var 1's home (parameter 2, 0x22fa0); after the move it held 0x10, and later reads of Var 1 corrupted SQLite's state.
+
+Cause: the optimized tier's call and syscall parallel-move code (`compile/compiler.go`, the cycle scratch scan about line 1644)
+took any register without an SSA owner as the temporary. A Var home has no SSA owner while it holds the Var, so the scan
+ignored the home reservation (`homeReserved`) that the other scans in that path check. The omission is older than 4145d92:
+P2 (preserved homes first when a preserving call sits in a loop) put Vars 0-3 in RBX, R12, R13 and R15 and so made the case
+common. Only homes in registers the call preserves are at risk: homes in clobbered registers are saved before the argument
+moves and reloaded after the call (`beforeHomeCall`/`afterHomeCall`), so riscv64 and loong64, which also chose such
+temporaries in f818, were correct. Affected: amd64 and ppc64le (r15 in an eight-argument reduction); arm64 and 386 had no
+such choice. The baseline tier keeps Vars on the stack and is not affected.
+
+Fix: the scan also skips reserved homes; when no register is left, the existing temporary-slot fallback breaks the cycle
+(f818 now uses `[RSP + 240]`). Rejected: changing home order or P2 (hides the omission, loses the optimization), and changing
+the Online scope planning (not the executing path; the reservation already existed). Localization: switch-off copies of P1,
+P2 and P3, P2 limited to one function, a listing scan of all 4,114 wao functions for callee-saved restores (clean), and QEMU
+instruction traces of the two builds compared store by store.
+
+Tests: `compile/call_cycle_homes_linux_test.go` (Codex's reduction: 10-21 loop-carried Vars, a dynamic target, Select and
+mixed-width arguments, six and eight arguments, both tiers, plain and hardened, compared with irinterp). On unfixed code it
+fails on amd64 and ppc64le and passes elsewhere. Seeds were raised to 32 and 24 (Var counts 10-21 for both), because the
+original 4 and 8 caught the bug with one program per target; unfixed amd64 now fails 21 of 32 seeds (63 rows), ppc64le still
+one (seed 7). Test layers that missed it: irconform has no calls; the execution generator's C callees take at
+most four arguments and its programs are small (at most 34 slots); the callee-saved check sees only entry and exit, not a
+Var inside the function after its own argument moves.
+
+Verification: Codex's paired differential (4145d92 vs fix, six targets, both tiers): 1,270,340 rows, 6,856 changed, all
+optimized and each with a logged reserved-home temporary in the unfixed compiler; baseline bytes identical. An independent
+verifier reproduced this on 400,608 rows (462 changed: amd64 122, riscv64 232, loong64 104, ppc64le 4; three corrupted rows
+caught), wao's amd64 TestSQLite (unfixed 2/2 fail, fixed 2/2 pass), the gates and an empty API diff. BenchmarkZZX never
+reaches the changed scan, so compile time was not timed. Cost: on riscv64 and loong64 the fix replaces some correct register
+cycles with a slot store and load (TODO).

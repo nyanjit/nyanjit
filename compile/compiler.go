@@ -1639,8 +1639,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 				src := moves[0].src
 				temporary := physReg(0)
 				hasTemporary := false
+				// Var homes can have no SSA owner and still hold live state.
 				for _, candidate := range registers {
-					if backend.IsVectorRegister(candidate) || alloc.Owner(candidate) != -1 {
+					if backend.IsVectorRegister(candidate) || homeReserved(candidate) || alloc.Owner(candidate) != -1 {
 						continue
 					}
 					used := false

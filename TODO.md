@@ -1404,3 +1404,13 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
   the repeat pass, so no test pins it.
 - [ ] wao's JSON dumps taken before OnesCount need `Op >= OpOnesCount` shifted by
   one (or regenerating) to load on 785a6e4 and later.
+- [x] wao's amd64 SQLite miscompile (function 818): the call-argument cycle scan used a
+  preserved Var home as its temporary; fixed 2026-11-13 (JOURNAL).
+- [ ] The call-argument cycle scan now skips every reserved home, including homes in
+  registers the call clobbers, which `beforeHomeCall` has already saved. Allowing those
+  (`callHomeSaved`) would restore a register cycle in place of a slot store and load
+  (336 riscv64/loong64 rows in the verifier's differential). Changes listings: needs its
+  own differential.
+- [ ] Bring the call-cycle execution generator (six and eight arguments, mixed widths,
+  Select, dynamic targets; `.agents-workspace/tmp/amd64-f818-20261112/study/h-fix/zzverify/`)
+  into a maintained in-tree corpus, as part of `.agents/docs/test-scenarios-plan.md`.
