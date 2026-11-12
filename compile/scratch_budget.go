@@ -51,6 +51,7 @@ func (s *compileScratch) trimTotalBudget(total, machineBytes int) {
 	discardSlice(&choices, &s.control.labelSlots)
 	discardSlice(&choices, &s.control.labelRegisters)
 	discardSlice(&choices, &s.control.labelWords)
+	discardSlice(&choices, &s.control.labelClasses)
 	discardSlice(&choices, &s.control.arenas.ops)
 	discardSlice(&choices, &s.control.arenas.segments)
 	discardSlice(&choices, &s.control.arenas.fragments)

@@ -34,14 +34,20 @@ func lowerUnitPlan(input *loweringInput, options compileOptions, kind emissionKi
 	}
 	// Saving preserved registers can need more frame than the spills they
 	// replace, since save slots are never reused. When a small frame budget
-	// or the managed-frame limit is exceeded, allocate volatile registers only.
+	// or the managed-frame limit is exceeded, first drop the preserved homes
+	// that only save time (plainHomes), then allocate volatile registers only.
 	if errors.Is(err, ErrStackRequired) || err == nil && managedLimit > 0 && unit.report.StackBytes > managedLimit {
-		withheld := options
+		plain := options
+		plain.plainHomes = true
+		withheld := plain
 		withheld.withholdPreserved = true
-		if retried, retryErr := lowerUnitInputOnce(input, withheld, kind, boundary); retryErr == nil &&
-			!(managedLimit > 0 && retried.report.StackBytes > managedLimit) {
-			unit, err = retried, nil
-			options = withheld
+		for _, retry := range [2]compileOptions{plain, withheld} {
+			if retried, retryErr := lowerUnitInputOnce(input, retry, kind, boundary); retryErr == nil &&
+				!(managedLimit > 0 && retried.report.StackBytes > managedLimit) {
+				unit, err = retried, nil
+				options = retry
+				break
+			}
 		}
 	}
 	source := input.fallbackSource

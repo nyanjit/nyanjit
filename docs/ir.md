@@ -404,7 +404,7 @@ Two rules apply:
 
 **Comparison width.** Comparisons read the operands' register image: narrow values zero-extended, compared at the target's register width (64 bits, or 32 on 386, where 64-bit values are compared as pairs). A signed condition on an operand narrower than 64 bits therefore depends on the target. Sign-extend such operands to 64 bits first (`OpSignExtend` with `Bits == 0`), as `Builder.Compare` does. Unsigned and equality conditions on zero-extended narrow values agree everywhere.
 
-**Immediates.** `Immediate` is used as its 64-bit two's-complement pattern. Keep immediates within the operand's range: for equality and unsigned conditions on an operand narrower than 64 bits, validation rejects an immediate outside `[0, 2^w−1]`; the Builder turns unsigned immediates above 4095 on narrow operands into constants. Some targets can't compare an immediate outside ±4095 when the operand is in a register home, and return `ErrBackendLimit`. Use a constant operand (`WithValue`) to avoid that.
+**Immediates.** `Immediate` is used as its 64-bit two's-complement pattern. Keep immediates within the operand's range: for equality and unsigned conditions on an operand narrower than 64 bits, validation rejects an immediate outside `[0, 2^w−1]`; the Builder turns unsigned immediates above 4095 on narrow operands into constants. Any immediate is accepted: when a target cannot encode it in a compare, lowering loads it into a free register (or, if none is free, stages the comparison's operands through the stack).
 
 **Values.** `Builder.PredicateValue(p, w)` turns a predicate into a 0/1 value of `w` bits: each comparison node becomes an `OpCompare` at its operands' width, `And`/`Or` become `OpAnd`/`OpOr` and `Not` an `OpXor` with 1. Both sides of a short circuit are evaluated, which is unobservable because comparison leaves are pure (§8). `Builder.CompareValue` emits one `OpCompare`. Selection fuses an `OpSelect` whose condition is a single-use `OpCompare` into the comparison and a flag-reading select (`CMOVcc`, `CSEL`, `isel`) on the targets that have one.
 
@@ -537,7 +537,8 @@ Lowering reports numeric limits as `*compile.LimitError{Kind, Needed, Limit, Arc
 | `LimitFrameBytes` | A stack frame's bytes, for example a Go-managed frame above the managed-frame limit (640 bytes, 240 on 386), stack areas included. | Reduce spills, outgoing call space and stack areas, or use another context. |
 | `LimitPredicateNodes` | A branch predicate's expanded nodes, and a switch's cases (`MaxPredicateNodes`, 16,384 per predicate or switch and per program). | Split the condition across several branches, or compute part of it as a value. Split a large switch into a switch on the high part of the selector and switches on the low part. |
 | `LimitBranchRange` | A branch or literal-pool displacement beyond the instruction's reach (arm64 literals; control branches on some targets). | Split the function into smaller ones. |
-| `LimitArguments` | Entry parameters, raw-IR label parameters, or an outbound call's arguments. | Pass extra values through memory, or split the call. |
+| `LimitArguments` | Entry parameters, raw-IR label parameters, or an outbound call's arguments. Both tiers report the same counts. | Pass extra values through memory, or split the call. |
+| `LimitCrossBlockValues` | The work of carrying values across blocks (§6): one unit per block a value is live into, plus one per edge into that block (a value a switch passes to a successor only because another successor needs it counts one unit). The limit is 8 per instruction of the lowered program plus 65,536. | Keep long-lived state in a Var, or pass fewer values through long chains of blocks. |
 
 The argument counts are:
 
@@ -547,6 +548,7 @@ The argument counts are:
 - **Go calls:** `abi.MaxGoCallArgumentsFor(arch)`, which is 7 on amd64, 9 on 386, arm64 and riscv64, 12 on ppc64le, and 16 on loong64.
 - **System calls:** 6 arguments.
 - **Label parameters:** up to 4,096 words.
-- **Cross-block values:** the label parameters and edge arguments that lowering adds to carry them (§6) may total at most 8 × the instruction count + 65,536. A value live through many blocks costs one parameter per block and one argument per edge into it. Past the budget, keep long-lived state in a Var, or pass fewer values through long chains of blocks.
+
+The cross-block values that lowering carries in label parameters and edge arguments (§6) may total at most 8 units per instruction of the lowered program (after Var promotion and switch lowering, which can add instructions) plus 65,536, reported as `LimitCrossBlockValues`. A value live through many blocks costs one unit per block and one per edge into it; a value a switch passes to a successor only because another successor needs it costs one unit.
 
 Limits without a number return `ErrBackendLimit` itself, for example an operation a target can't lower.

@@ -3641,3 +3641,84 @@ wao, on c166eda, builds amd64 `.syso` files from an arm64 wao. All 1,193 v2 spec
   template bytes identical; 7,024,600 inputs against irinterp on six targets; 39,580 cross-emitted rows equal
   each target's own output and 8,063,280 inputs of arm64-emitted code ran correctly under QEMU; full compile
   suites under QEMU for amd64, riscv64 and loong64 pass.
+
+## 2026-11-12 — Codegen fixes for wao: label homes, Var homes around calls, large-constant branches, ordered edges
+
+Three rounds, approved 2026-11-10 and 2026-11-11 (implementer: subagents, then Codex for round 3), from the diagnosis of
+wao's priorities. Work dirs: `.agents-workspace/tmp/codegen-fix-20261110/` (reports `report.txt`,
+`report-followup.txt`, `report-followup2.txt`) and the reviews `codegen-fix-review-20261110/`,
+`codegen-fix-review3-20261112/`.
+
+- **P3, large constants in two-part branches.** A compound predicate with a constant outside the immediate range now
+  stays on the register path when the target compares directly or a free register that is no Var home can hold the
+  constant; hardening keeps blinding. Particle loop 122 -> 107 instructions, stack accesses 15 -> 2. Test gap found by
+  review (F3): removing the Var-home exclusion passed every test; irconform `control/var-two-part-bound-*` now catches it.
+- **P2, preserved Var homes around calls.** Var homes prefer preserved registers when a preserving call (a syscall or a
+  C call not bridged) sits in a layout loop span; Go and bridged calls do not qualify. Rejected: preserved homes around
+  calls outside loops (per-entry saves without a loop benefit; the diagnosis prototype grew a riscv64 managed frame past
+  its test's limit) and adding `PreservesRegister` to the arm64 and amd64 policies (new API). Effect relative to the
+  post-P3 stage: start -25% code.
+- **Bug class F1 (found by review, not by tests):** with P2, the `withholdPreserved` frame retry replanned the same
+  homes, so programs that fit a tight `StackPolicy.BytesAvailable` on 785a6e4 failed with `ErrStackRequired` (arm64,
+  12 Vars, 128 bytes). No test used a tight budget with calls in loops. Fix: an internal `plainHomes` retry with
+  785a6e4's home rule before withholding preserved registers; an 840-row minimum-budget sweep has 690 equal, 150 smaller
+  and 0 larger budgets than 785a6e4, and `TestVarHomesAroundCallsFitSmallFrames` fails on the first round.
+- **P1, value-based label-parameter homes.** Each parameter joins a union-find class with its incoming values
+  (constants excluded); labels are assigned in layout order, a class keeps one register or slot where it can, preserved
+  registers for overflow in loops and for classes crossing preserving calls. Rejected: largest-label-first order and
+  claimed preserved crossing homes (larger code). rotation-ssa 1,504 -> 904 bytes, hot loop 92 -> 37 instructions
+  without stack accesses; fib loop 20 -> 16; balance-ssa compiles (183,672 bytes arm64) where 785a6e4 hit
+  `LimitSpillWords`. The pass skips programs without label parameters; its cost on the `loops` rows dropped 1.57M ->
+  26K instructions per lowering in round 2.
+- **Crowded labels** (one class holds more parameters than the general registers; every value rotating through every
+  position merges all values into one class, +12-15% compile instructions in round 1) take positional registers.
+  Their slots: fresh slots (round 2) left 2,572 386 generated programs over `LimitSpillWords` (4,000 on 785a6e4) and
+  made synthetic shapes fail again, which sends wao to its all-locals-in-memory retry, a second full compile with much
+  slower code. The user chose class slots on 2026-11-11 (128 programs over the limit). Slots shared by position were
+  rejected (+31% compile instructions on the shape).
+- **Ordered edge transfers** (round 3, user-approved change in what `regalloc.PlanEdgeTransfer` returns; signature,
+  `EdgePlan` and `Home` unchanged): slot destinations are written after their readers, and only a real cycle (or a source
+  a later register destination needs) gets a temporary; slot stores stay before register moves. A chain needs no
+  temporary, a swap one. On the all-rotating shape the maximum edge temporaries drop 7 -> 1 (amd64 16x64) and 16 -> 1
+  (arm64 32x64); edge loads/stores vs 785a6e4 are 905/973 -> 963/1,031 and 2,070/2,143 -> 2,119/2,192 (class slots
+  alone: 1,032/1,100 and 2,197/2,270). Per-edge maps were replaced by slices and stack buffers: Go map work on that shape
+  28% -> 19% (amd64) and 31% -> 19% (arm64) of compile instructions, loong64/opt/outer-values 9.4% -> 4.7%.
+  Forward-only conformance cases missed an ordering mutant; backward rotations now catch it.
+- **The optimized-tier call-arity error** (amd64 C call with 7 arguments) is now a `LimitArguments` `*LimitError` in both
+  tiers, for every target and call kind, matching the baseline.
+- **`compile.LimitCrossBlockValues`** (approved API) reports the cross-block threading budget, previously reported as
+  `LimitArguments`. The doc comment was amended to what the code counts (one unit per block a value is live into, plus
+  one per edge into it; a value a switch passes to a successor only because another needs it counts one unit; limit 8
+  per lowered instruction plus 65,536), and the user approved the amended text on 2026-11-11. sqlite3_step-ssa still
+  exceeds the budget (398,113 > 398,112).
+- **Results vs 785a6e4.** Compile time: no optimized row over 2% averaged over four padded layouts (largest
+  loong64/opt/pressure +1.75%); against round 2, no optimized row over 1%; the baseline engine is unchanged and no
+  baseline row shows a reproducible instruction increase. No `BenchmarkZZX` row has a crowded label. The all-rotating
+  shape costs +3.0% compile instructions (amd64 16x64; round 1 had +12%). amd64 16 x 1,024 and 32 x 256 still refuse with
+  `LimitSpillWords` (4,097 > 4,096), as on 785a6e4; arm64 32 x 256 compiles again.
+- **Verification.** Round 1 (independent): 1,401,260 differential rows, 7,819,200 execution runs, 122,480 callee-saved
+  runs. Round 3 (Codex): baseline tier byte-identical over 711,020 rows; 52,511 changed optimized listings, all with a
+  slot destination on an edge or a crowded label; 1,518 more optimized programs compile; 5,141,800 comparisons against
+  irinterp on six targets, 0 mismatches, run with `GODEBUG=asyncpreemptoff=1` (see the next entry); 139,880
+  callee-saved runs, 0 clobbers. Independent round-3 review: no required fix; 200,000 random and 93,312 exhaustive edges
+  replayed on a simulated machine, three ordering mutants caught; 47,756,400 comparisons with async preemption on
+  (arm64 native, riscv64 and 386 under QEMU), 0 mismatches; Codex's compile-instruction, timing, spill-limit and wao
+  static counts reproduced.
+
+## 2026-11-12 — Go calls from unregistered generated code crash the runtime (harness misuse, not a compiler bug)
+
+The execution checks of the codegen rounds crashed twice on riscv64 under QEMU ("unknown caller pc" in a GC stack scan;
+"unexpected return pc" in a Go callee) in the harness configuration `Go/Plat/Ext`: a Go-ABI function lowered in
+`ContextExternal`, mapped in this process through `execution.NewCode` with no registrar, calling Go. Codex investigated
+(`.agents-workspace/tmp/rvcrash-20261112/report.txt`). All 104 failures it collected have an unregistered generated
+return address as the caller of the Go callee: when the callee is preempted, or runs a GC or grows the stack, the
+runtime cannot unwind through the generated frame. It reproduces on riscv64, arm64 (natively too), amd64 and loong64,
+equally on 785a6e4 and the codegen-fix tree (registration, execution and frame encoders are byte-identical between
+them). With async preemption off, forced-GC and stack-growth controls still crash, so `asyncpreemptoff=1` only hides it.
+The supported form (`ContextGoManaged`, `AssumePointerFree`, `Bind`) passed all 212 stressed process runs, half with
+async preemption on, 2,026,800 comparisons against irinterp. `Lower` accepting Go calls in external units is
+intentional (external Go-ABI encoding; `compile/call_go_target_pin_test.go` uses it). Decisions (user, 2026-11-12):
+document the limit in README.md ("Calling Go code from within") and drop the in-process `Go/Plat/Ext` configuration from
+the review execution harness. Not taken: making `Lower` refuse Go calls in external units (an exported behaviour change
+that would remove the encoding without fixing anything supported; recommended against, not requested). Test layer: none of the shipped tests runs external Go calls in process;
+only the review harness did, and wrongly.

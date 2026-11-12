@@ -6,7 +6,7 @@ import (
 
 // No control buffer escapes into the final physical program.
 type controlBuffers struct {
-	history                      struct{ fragments, fragmentMeasures, exportSlots, exportHomes, results, positions, incoming, resultRegisters, resultWords, resultWordCounts, flagReports, bound, labels, steps, labelSlots, labelRegisters, labelWords machine.BufferHistory }
+	history                      struct{ fragments, fragmentMeasures, exportSlots, exportHomes, results, positions, incoming, resultRegisters, resultWords, resultWordCounts, flagReports, bound, labels, steps, labelSlots, labelRegisters, labelWords, labelClasses machine.BufferHistory }
 	fragments                    [][]physicalInsn
 	fragmentMeasures             [][]fragmentMeasure
 	exportSlots                  []map[int]int
@@ -20,6 +20,7 @@ type controlBuffers struct {
 	steps                        []emissionStep
 	labelSlots, labelRegisters   [][]int
 	labelWords                   [][]uint8
+	labelClasses                 []int32 // see labelClasses
 	// A pass's segment ops and segments, its fragment copies, the fragment
 	// bodies they are copied from and its fragment emitters. They live
 	// until the pass ends; the arenas keep their last chunk.
@@ -67,7 +68,7 @@ func (b *controlBuffers) mapBytes() int {
 func (b *controlBuffers) retained(arenaLimit int) (int, bool) {
 	total := b.mapBytes()
 	big := false
-	for _, n := range []int{bufferBytes(b.fragments), bufferBytes(b.fragmentMeasures), bufferBytes(b.exportSlots), bufferBytes(b.exportHomes), bufferBytes(b.results), bufferBytes(b.positions), bufferBytes(b.incoming), bufferBytes(b.resultRegisters), bufferBytes(b.resultWords), bufferBytes(b.resultWordCounts), bufferBytes(b.flagReports), bufferBytes(b.bound), bufferBytes(b.labels), bufferBytes(b.steps), bufferBytes(b.labelSlots), bufferBytes(b.labelRegisters), bufferBytes(b.labelWords), bufferBytes(b.arenas.ops), bufferBytes(b.arenas.segments), bufferBytes(b.arenas.emitters)} {
+	for _, n := range []int{bufferBytes(b.fragments), bufferBytes(b.fragmentMeasures), bufferBytes(b.exportSlots), bufferBytes(b.exportHomes), bufferBytes(b.results), bufferBytes(b.positions), bufferBytes(b.incoming), bufferBytes(b.resultRegisters), bufferBytes(b.resultWords), bufferBytes(b.resultWordCounts), bufferBytes(b.flagReports), bufferBytes(b.bound), bufferBytes(b.labels), bufferBytes(b.steps), bufferBytes(b.labelSlots), bufferBytes(b.labelRegisters), bufferBytes(b.labelWords), bufferBytes(b.labelClasses), bufferBytes(b.arenas.ops), bufferBytes(b.arenas.segments), bufferBytes(b.arenas.emitters)} {
 		total += n
 		big = big || n > scratchBufferLimit
 	}
@@ -107,6 +108,9 @@ func (b *controlBuffers) release(poison bool) {
 			for i := range row[:cap(row)] {
 				row[:cap(row)][i] = 255
 			}
+		}
+		for i := range b.labelClasses[:cap(b.labelClasses)] {
+			b.labelClasses[:cap(b.labelClasses)][i] = -0x5a5a
 		}
 		for i := range b.resultRegisters[:cap(b.resultRegisters)] {
 			b.resultRegisters[:cap(b.resultRegisters)][i] = 255
@@ -197,6 +201,7 @@ func (b *controlBuffers) decay(arenaLimit int) {
 	decayBuffer(&b.labelSlots, &b.history.labelSlots)
 	decayBuffer(&b.labelRegisters, &b.history.labelRegisters)
 	decayBuffer(&b.labelWords, &b.history.labelWords)
+	decayBuffer(&b.labelClasses, &b.history.labelClasses)
 	decayBuffer(&b.arenas.ops, &b.arenas.history.ops)
 	decayBuffer(&b.arenas.segments, &b.arenas.history.segments)
 	decayBufferWithin(&b.arenas.fragments, &b.arenas.history.fragments, arenaLimit)

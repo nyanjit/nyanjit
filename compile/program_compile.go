@@ -69,7 +69,7 @@ func makeLoweringInput(program ir.Input, deferHomes, promote bool, options ...co
 	}
 	var homes *machine.HomePlan
 	if !deferHomes {
-		homes = planVariableHomesWithCalls(snapshot, newMachineTarget(selectedOptions), facts, nil, selectedOptions.Harden, selectedOptions.ManagedCalls, selectedOptions.Stack)
+		homes = planVariableHomesWithCalls(snapshot, newMachineTarget(selectedOptions), facts, nil, selectedOptions.Harden, selectedOptions.ManagedCalls, selectedOptions.plainHomes || selectedOptions.withholdPreserved, selectedOptions.Stack)
 	}
 	*input = loweringInput{
 		view:   input.view,

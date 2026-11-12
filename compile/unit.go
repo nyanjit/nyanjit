@@ -66,11 +66,12 @@ const (
 // *ir.ValidationError that locates a validation failure.
 //
 // Programs that do not fit the target return ErrBackendLimit. When the limit
-// is a number, the error is a *LimitError: LimitArguments for too many entry
-// parameters or for too many values carried across blocks (see docs/ir.md),
-// LimitSpillWords for spill storage, LimitPredicateNodes for an
-// oversized predicate in a raw program, and LimitBranchRange for an arm64
-// branch or literal load beyond its reach.
+// is a number, the error is a *LimitError (see docs/ir.md): LimitArguments for
+// too many entry parameters or outbound call arguments, LimitSpillWords for
+// spill storage, LimitFrameBytes for a Go-managed frame above the target's
+// limit, LimitPredicateNodes for an oversized predicate in a raw program,
+// LimitBranchRange for an arm64 branch or literal load beyond its reach, and
+// LimitCrossBlockValues for too many values carried across blocks.
 //
 // Units for a target this host cannot run (another architecture, or a CPU
 // profile the host lacks) give exact reports and listings; their Template
@@ -157,7 +158,7 @@ func lowerUnitInputOnce(input *loweringInput, options compileOptions, kind emiss
 	input.scratch = scratch
 	defer func() { input.scratch = nil; input.homes = nil; putCompileScratch(scratch) }()
 	if input.homes == nil && (len(input.source.Variables) != 0 || len(input.source.StackAreas) != 0) {
-		input.homes = planVariableHomesWithCalls(input.source, newMachineTarget(options), input.facts, &scratch.homes, options.Harden, options.ManagedCalls, options.Stack)
+		input.homes = planVariableHomesWithCalls(input.source, newMachineTarget(options), input.facts, &scratch.homes, options.Harden, options.ManagedCalls, options.plainHomes || options.withholdPreserved, options.Stack)
 	}
 	options.Features = slices.Clone(options.Features)
 	var physical *physicalProgram

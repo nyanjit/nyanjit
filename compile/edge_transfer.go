@@ -1,16 +1,19 @@
 package compile
 
-import "github.com/moriyoshi/nyanjit/backend/regalloc"
+import (
+	"cmp"
+	"github.com/moriyoshi/nyanjit/backend/regalloc"
+	"slices"
+)
 
 // edgeTransferPlan keeps the emitter's physical-register view of an
 // architecture-independent transfer plan.
 type edgeTransferPlan struct {
-	scratch         physReg
-	scratchSave     int
-	snapshots       map[int]int
-	snapshotSources []int
-	registerCycle   int
-	slots           int
+	scratch       physReg
+	scratchSave   int
+	snapshots     map[int]int
+	registerCycle int
+	slots         int
 }
 
 func planEdgeTransfer(ids []int, destinationRegisters, destinationSlots []int,
@@ -22,13 +25,69 @@ func planEdgeTransfer(ids []int, destinationRegisters, destinationSlots []int,
 	}
 	plan, err := regalloc.PlanEdgeTransfer(ids, destinationRegisters, destinationSlots,
 		homes, available, int(preferredScratch))
-	snapshotSources := make([]int, len(plan.Snapshots))
-	for source, relative := range plan.Snapshots {
-		snapshotSources[relative] = source
-	}
 	return edgeTransferPlan{
 		scratch: physReg(plan.Scratch), scratchSave: plan.ScratchSave,
-		snapshots: plan.Snapshots, snapshotSources: snapshotSources, registerCycle: plan.RegisterCycle,
+		snapshots: plan.Snapshots, registerCycle: plan.RegisterCycle,
 		slots: plan.Slots,
 	}, err
+}
+
+// orderEdgeSlots appends the indices of slot writes in reader-before-writer
+// order. sources already refer to snapshot temporaries, so cycles are broken.
+// Slot writes precede register destinations; the planner snapshots any source
+// a deferred register load would otherwise lose.
+func orderEdgeSlots(order []int, sources []exportLocation, registers, slots []int) ([]int, error) {
+	type slotMove struct {
+		index, dst, writer, readers int
+	}
+	var moveBuffer [16]slotMove
+	moves := moveBuffer[:0]
+	for i, home := range sources {
+		if registers[i] < 0 && !(home.Register < 0 && home.Slot == slots[i]) {
+			moves = append(moves, slotMove{index: i, dst: slots[i], writer: -1})
+		}
+	}
+	if len(moves) == 0 {
+		return order, nil
+	}
+	if len(moves) == 1 {
+		return append(order, moves[0].index), nil
+	}
+	var indexBuffer [16]int
+	ordered := indexBuffer[:0]
+	for i := range moves {
+		ordered = append(ordered, i)
+	}
+	slices.SortFunc(ordered, func(a, b int) int { return cmp.Compare(moves[a].dst, moves[b].dst) })
+	for i := range moves {
+		home := sources[moves[i].index]
+		if home.Register >= 0 || home.Slot < 0 {
+			continue
+		}
+		if w, ok := slices.BinarySearchFunc(ordered, home.Slot, func(i, s int) int { return cmp.Compare(moves[i].dst, s) }); ok {
+			w = ordered[w]
+			moves[i].writer = w
+			moves[w].readers++
+		}
+	}
+	ready := ordered[:0]
+	for _, i := range ordered {
+		if moves[i].readers == 0 {
+			ready = append(ready, i)
+		}
+	}
+	for cursor := 0; cursor < len(ready); cursor++ {
+		i := ready[cursor]
+		order = append(order, moves[i].index)
+		if w := moves[i].writer; w >= 0 {
+			moves[w].readers--
+			if moves[w].readers == 0 {
+				ready = append(ready, w)
+			}
+		}
+	}
+	if len(ready) != len(moves) {
+		return nil, ErrInvalidFunction
+	}
+	return order, nil
 }

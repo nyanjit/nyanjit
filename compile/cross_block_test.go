@@ -45,7 +45,7 @@ func TestCrossBlockThreadingBudget(t *testing.T) {
 	}
 	_, err = compile.Lower(target, outerChain(400, 400), compile.Func{ABI: abi.C})
 	var limit *compile.LimitError
-	if !errors.As(err, &limit) || limit.Kind != compile.LimitArguments || limit.Needed <= limit.Limit {
+	if !errors.As(err, &limit) || limit.Kind != compile.LimitCrossBlockValues || limit.Needed <= limit.Limit {
 		t.Fatalf("Lower = %v, want a LimitError for threaded values", err)
 	}
 	// Four 64-bit values fit 386's spill budget, where every 64-bit label

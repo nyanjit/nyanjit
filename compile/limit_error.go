@@ -27,14 +27,21 @@ const (
 	// LimitArguments is an argument or parameter count: an entry's arity, a
 	// label's parameters, or an outbound call's arguments.
 	LimitArguments
+	// LimitCrossBlockValues is the work of carrying values across blocks:
+	// one unit per block a value is live into, plus one per edge into that
+	// block (a value a switch passes to a successor only because another
+	// successor needs it counts one unit). The limit is 8 per instruction
+	// of the lowered program plus 65,536.
+	LimitCrossBlockValues
 )
 
 var limitKindNames = [...]string{
-	LimitSpillWords:     "spill words",
-	LimitFrameBytes:     "frame bytes",
-	LimitPredicateNodes: "predicate nodes",
-	LimitBranchRange:    "branch range",
-	LimitArguments:      "arguments",
+	LimitSpillWords:       "spill words",
+	LimitFrameBytes:       "frame bytes",
+	LimitPredicateNodes:   "predicate nodes",
+	LimitBranchRange:      "branch range",
+	LimitArguments:        "arguments",
+	LimitCrossBlockValues: "cross-block values",
 }
 
 // String returns the kind's name, for example "spill words".
@@ -92,6 +99,8 @@ func (e *LimitError) Error() string {
 		b.WriteString("displacement of " + needed + " bytes is out of range")
 	case e.Kind == LimitArguments:
 		b.WriteString(needed + " arguments")
+	case e.Kind == LimitCrossBlockValues:
+		b.WriteString("carrying values across blocks needs " + needed + " units")
 	default:
 		b.WriteString(e.Kind.String() + " needs " + needed)
 	}
@@ -124,6 +133,20 @@ func distance(from, to int) int {
 		return from - to
 	}
 	return to - from
+}
+
+// callArgumentsError reports a call with count arguments where the target
+// takes limit, as PreflightCall reports it, so both tiers return the same
+// *LimitError.
+func callArgumentsError(op ir.Opcode, count, limit int, architecture string) error {
+	detail := "C call"
+	switch op {
+	case ir.OpSyscall:
+		detail = "system call"
+	case ir.OpCallGo:
+		detail = "Go call"
+	}
+	return &LimitError{Kind: LimitArguments, Needed: count, Limit: limit, Arch: architecture, Detail: detail}
 }
 
 // callArgumentLimit mirrors abi.PreflightCall's argument-count limit.

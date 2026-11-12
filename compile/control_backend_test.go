@@ -27,8 +27,8 @@ func TestPlanEdgeTransferSnapshotsStackSwap(t *testing.T) {
 	plan, err := planEdgeTransfer([]int{0, 1}, []int{-1, -1}, []int{1, 0},
 		homes, registers, newMachineTarget(controlOptions).ScratchRegister())
 	requireControlOK(t, err)
-	if len(plan.snapshots) != 2 || plan.slots != 2 || len(plan.snapshotSources) != 2 || plan.snapshotSources[0] != 0 || plan.snapshotSources[1] != 1 {
-		t.Fatalf("stack swap plan = %+v, want two source snapshots", plan)
+	if len(plan.snapshots) != 1 || plan.slots != 1 {
+		t.Fatalf("stack swap plan = %+v, want one cycle-breaking snapshot", plan)
 	}
 	if !edgeCanUseHomes([]int{0, 1}, []int{-1, -1}, []int{1, 0},
 		[]int{0, 1}, []exportLocation{homes[0], homes[1]}, registers,

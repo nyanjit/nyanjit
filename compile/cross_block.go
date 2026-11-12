@@ -234,7 +234,7 @@ func threadCrossBlockValues(p *ir.Program) (*ir.Program, error) {
 			marked[b] = value
 			blocks[b].live = append(blocks[b].live, value)
 			if threaded += 1 + len(preds[b]); threaded > budget {
-				return &LimitError{Kind: LimitArguments, Needed: threaded, Limit: budget, Detail: "label parameters and arguments that carry values across blocks"}
+				return &LimitError{Kind: LimitCrossBlockValues, Needed: threaded, Limit: budget, Detail: "label parameters and arguments that carry values across blocks"}
 			}
 			work = append(work, b)
 			return nil
@@ -273,7 +273,7 @@ func threadCrossBlockValues(p *ir.Program) (*ir.Program, error) {
 		union = slices.Compact(union)
 		for _, s := range blocks[b].succ {
 			if threaded += len(union) - len(blocks[s].live); threaded > budget {
-				return nil, &LimitError{Kind: LimitArguments, Needed: threaded, Limit: budget, Detail: "label parameters and arguments that carry values across blocks"}
+				return nil, &LimitError{Kind: LimitCrossBlockValues, Needed: threaded, Limit: budget, Detail: "label parameters and arguments that carry values across blocks"}
 			}
 			blocks[s].live = append(blocks[s].live[:0:0], union...)
 		}

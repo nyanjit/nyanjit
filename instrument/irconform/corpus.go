@@ -126,6 +126,7 @@ func Cases() []Case {
 	cases = append(cases, overflowCases()...) // w7 cmp
 	cases = append(cases, syscallCases()...)  // w8 sys386
 	cases = append(cases, flagCases()...)     // w8 flag386
+	cases = append(cases, homeCases()...)
 	return cases
 }
 

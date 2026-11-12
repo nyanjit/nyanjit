@@ -285,8 +285,11 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 				}
 				limit = goArgs + 1
 			}
-			if len(inputs) < 1 || len(inputs) > limit {
+			if len(inputs) < 1 {
 				return machine.SelectedProgram{}, backend.ErrInvalidFunction
+			}
+			if len(inputs) > limit {
+				return machine.SelectedProgram{}, callArgumentsError(ins.Op, len(inputs)-1, limit-1, target.Architecture())
 			}
 		case ir.OpSelect:
 			inputs = append(inputBuffer[:0], ins.A, ins.B, ins.C)

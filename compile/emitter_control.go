@@ -321,6 +321,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	if options.ManagedCalls && target.ManagedFrameLimit() == 0 {
 		return emissionArtifact{}, abi.EmissionReport{}, ErrUnsupported
 	}
+	immediates := predicateImmediates{target: target, size: emitter.(*physicalEmitter).size, homes: e.homePlan, stack: options.Stack, harden: options.Harden}
 	wideReturn, scalarReturn := false, false
 	maxLogicalSlots := 0
 	// Label slots are written by edges even when the destination fragment never
@@ -741,7 +742,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		}
 		if directBranch && (err != nil ||
 			(options.Harden || !predicateFullyDecidedByFlags(e.steps[id+1].predicate, stepOps(step), physical.flags, target.Architecture())) &&
-				!predicateCanUseRegisterHomes(e.steps[id+1].predicate, program.Exports, physical.exportHomes) ||
+				!predicateCanUseRegisterHomes(e.steps[id+1].predicate, program.Exports, physical.exportHomes, immediates) ||
 			!edgeCanUseHomes(e.steps[id+1].args, e.labelRegisters[e.steps[id+1].label], e.labelSlots[e.steps[id+1].label],
 				program.Exports, physical.exportHomes, target.Registers().AppendTo(edgeRegisterBuffer[:0]), target.ScratchRegister()) ||
 			!edgeCanUseHomes(e.steps[id+1].otherArgs, e.labelRegisters[e.steps[id+1].other], e.labelSlots[e.steps[id+1].other],
@@ -805,6 +806,9 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			if modified {
 				written[reg] = true
 			}
+		}
+		if directBranch && program.DirectExports && !predicateFullyDecidedByFlags(e.steps[id+1].predicate, stepOps(step), physical.flags, target.Architecture()) {
+			immediates.reserve(e.steps[id+1].predicate, physical.exportHomes, &written)
 		}
 		emitter.(*physicalEmitter).callAreaBytes = max(emitter.(*physicalEmitter).callAreaBytes, physical.callAreaBytes)
 		fragmentInsns += physical.code.count()
@@ -1086,11 +1090,12 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			var moveBuffer [16]edgeMove
 			var deferredBuffer [16]deferredMove
 			moves, deferred := moveBuffer[:0], deferredBuffer[:0]
-			var sources map[int]exportLocation
-			if len(ids) <= 8 {
-				sources = make(map[int]exportLocation)
-			} else {
-				sources = make(map[int]exportLocation, len(ids))
+			var sourceBuffer [16]exportLocation
+			var snapshotBuffer [16]int
+			sources := sourceBuffer[:0]
+			snapshotSources := snapshotBuffer[:0]
+			for range len(plan.snapshots) {
+				snapshotSources = append(snapshotSources, 0)
 			}
 			for _, id := range ids {
 				home, ok := currentHomes[id]
@@ -1099,30 +1104,34 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				}
 				if plan.scratchSave >= 0 && home.Register == int(plan.scratch) {
 					home.Register, home.Slot = -1, edgeTempBase+plan.scratchSave
+				} else if home.Register < 0 && home.Slot >= 0 && len(plan.snapshots) != 0 {
+					if relative, saved := plan.snapshots[home.Slot]; saved {
+						snapshotSources[relative] = home.Slot
+						home.Slot = edgeTempBase + relative
+					}
 				}
-				sources[id] = home
+				sources = append(sources, home)
 			}
 			if plan.scratchSave >= 0 {
 				emitHomeSpill(stream, plan.scratch, edgeTempBase+plan.scratchSave)
 			}
-			for relative, sourceSlot := range plan.snapshotSources {
+			for relative, sourceSlot := range snapshotSources {
 				emitHomeReload(stream, plan.scratch, sourceSlot)
 				emitHomeSpill(stream, plan.scratch, edgeTempBase+relative)
 				written[plan.scratch] = true
-				for id, home := range sources {
-					if home.Register < 0 && home.Slot == sourceSlot {
-						home.Slot = edgeTempBase + relative
-						sources[id] = home
-					}
-				}
 			}
 			// Store overflow parameters before moving register destinations so
 			// every register source still contains its outgoing value.
-			for i, id := range ids {
+			var orderBuffer [16]int
+			order, err := orderEdgeSlots(orderBuffer[:0], sources, e.labelRegisters[label], e.labelSlots[label])
+			if err != nil {
+				return err
+			}
+			for _, i := range order {
 				if e.labelRegisters[label][i] >= 0 {
 					continue
 				}
-				home := sources[id]
+				home := sources[i]
 				destination := e.labelSlots[label][i]
 				if home.Register >= 0 {
 					emitHomeSpill(stream, physReg(home.Register), destination, home.Bits)
@@ -1137,14 +1146,10 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 					emitHomeSpill(stream, plan.scratch, destination)
 					written[plan.scratch] = true
 				} else {
-					return fmt.Errorf("edge to label %d has no source for value %d: %w", label, id, ErrBackendLimit)
+					return fmt.Errorf("edge to label %d has no source for value %d: %w", label, ids[i], ErrBackendLimit)
 				}
 			}
-			for i, id := range ids {
-				home, ok := sources[id]
-				if !ok {
-					return ErrInvalidFunction
-				}
+			for i, home := range sources {
 				if e.labelRegisters[label][i] < 0 {
 					continue
 				}
@@ -1453,15 +1458,24 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 					}
 					stream.append(physicalInsn{Op: pCompareRegister, Bits: target.RegisterBits(), Comparison: machine.ComparisonFor(node.Condition), A: physReg(left.Register), B: physReg(right.Register)})
 				} else {
-					if node.Immediate < -4095 || node.Immediate > 4095 {
-						capability, ok := target.(interface {
-							CanCompareImmediate(uint8, machine.ComparisonMode, uint64) bool
+					if immediates.direct(node.Condition, node.Immediate) {
+						stream.append(physicalInsn{Op: pCompareImmediate, Bits: target.RegisterBits(), Comparison: machine.ComparisonFor(node.Condition), A: physReg(left.Register), Imm: uint64(node.Immediate)})
+					} else {
+						right, ok := immediates.register(func(r physReg) bool {
+							for _, h := range currentHomes {
+								if h.Register == int(r) {
+									return true
+								}
+							}
+							return false
 						})
-						if !ok || !capability.CanCompareImmediate(target.RegisterBits(), machine.ComparisonFor(node.Condition), uint64(node.Immediate)) {
+						if !ok {
 							return fmt.Errorf("%s predicate cannot compare immediate %d in its register home: %w", target.Architecture(), node.Immediate, ErrBackendLimit)
 						}
+						stream.append(physicalInsn{Op: pConst, A: right, Imm: uint64(node.Immediate)})
+						written[right] = true
+						stream.append(physicalInsn{Op: pCompareRegister, Bits: target.RegisterBits(), Comparison: machine.ComparisonFor(node.Condition), A: physReg(left.Register), B: right})
 					}
-					stream.append(physicalInsn{Op: pCompareImmediate, Bits: target.RegisterBits(), Comparison: machine.ComparisonFor(node.Condition), A: physReg(left.Register), Imm: uint64(node.Immediate)})
 				}
 				stream.append(physicalInsn{Op: pJumpIf, Condition: node.Condition, Imm: uint64(yes)})
 				if no != fallthroughLabel {
@@ -1951,8 +1965,9 @@ func compactControlStream(stream *physicalEmitter, labels []int, bound []bool) (
 // remain in their allocator homes until the selected edge starts moving them.
 // The comparisons are integer instructions, so a value whose home is in the
 // FP/vector bank (one a destination block reads as a float) must be staged
-// as integer bits instead.
-func predicateCanUseRegisterHomes(node *ir.PredicateExpr, exports []int, homes []exportLocation) bool {
+// as integer bits instead. An immediate the target cannot compare directly
+// needs a free register (see predicateImmediates).
+func predicateCanUseRegisterHomes(node *ir.PredicateExpr, exports []int, homes []exportLocation, immediates predicateImmediates) bool {
 	if node == nil || len(exports) != len(homes) {
 		return false
 	}
@@ -1964,6 +1979,7 @@ func predicateCanUseRegisterHomes(node *ir.PredicateExpr, exports []int, homes [
 		}
 		return false
 	}
+	free := -1 // unknown; then 0 or 1
 	for current, err := range predicateComparisons(node) {
 		if err != nil {
 			return false
@@ -1975,11 +1991,99 @@ func predicateCanUseRegisterHomes(node *ir.PredicateExpr, exports []int, homes [
 			if !home(current.Other) {
 				return false
 			}
-		} else if current.Immediate < -4095 || current.Immediate > 4095 {
-			return false
+		} else if !immediates.direct(current.Condition, current.Immediate) {
+			if free < 0 {
+				free = 0
+				if _, ok := immediates.register(func(r physReg) bool {
+					for _, h := range homes {
+						if h.Register == int(r) {
+							return true
+						}
+					}
+					return false
+				}); ok {
+					free = 1
+				}
+			}
+			if free == 0 {
+				return false
+			}
 		}
 	}
 	return true
+}
+
+// predicateImmediates says how a predicate over register homes compares a
+// value with an immediate. An immediate in -4095..4095, one the target
+// encodes in a compare, and every immediate under hardening (whose blinding
+// compares two registers) take one OpCompareImmediate. Any other immediate is
+// loaded into a register that holds neither an export nor a variable home;
+// the edges that follow copy only exports, so that register is free. A
+// preserved register the variable homes added (HomePlan.AdditionalRegisters)
+// qualifies too: the block that chooses it records the write before the
+// entry's saves are planned (see predicateImmediates.reserve).
+type predicateImmediates struct {
+	target machineTarget
+	size   func(physicalInsn) int
+	homes  *machine.HomePlan
+	stack  abi.StackPractice
+	harden bool
+}
+
+func (p predicateImmediates) direct(condition ir.BranchCondition, immediate int64) bool {
+	if immediate >= -4095 && immediate <= 4095 || p.harden {
+		return true
+	}
+	comparison := machine.ComparisonFor(condition)
+	if capability, ok := p.target.(interface {
+		CanCompareImmediate(uint8, machine.ComparisonMode, uint64) bool
+	}); ok && capability.CanCompareImmediate(p.target.RegisterBits(), comparison, uint64(immediate)) {
+		return true
+	}
+	return p.size != nil && p.size(physicalInsn{Op: pCompareImmediate, Bits: p.target.RegisterBits(), Comparison: comparison,
+		A: p.target.ResultRegister(), Imm: uint64(immediate)}) > 0
+}
+
+// register returns the first allocatable register, volatile ones first,
+// that is not the scratch register, not a variable home, not the StackNoUse
+// workspace base and not inUse (an export's home).
+func (p predicateImmediates) register(inUse func(physReg) bool) (physReg, bool) {
+	var buffer [64]physReg
+	candidates := p.target.Registers().AppendTo(buffer[:0])
+	if p.homes != nil {
+		candidates = append(candidates, p.homes.AdditionalRegisters...)
+	}
+	for _, r := range candidates {
+		if r == p.target.ScratchRegister() || p.homes != nil && p.homes.Reserved[r] ||
+			p.stack == abi.StackNoUse && r == p.target.WorkspaceRegister() || inUse(r) {
+			continue
+		}
+		return r, true
+	}
+	return 0, false
+}
+
+// reserve records in written the register a block's predicate over register
+// homes loads an immediate into, if it needs one, so that the entry saves it
+// when it is a preserved register. Emission picks the same register from the
+// same export homes.
+func (p predicateImmediates) reserve(node *ir.PredicateExpr, homes []exportLocation, written *registerWrites) {
+	for current, err := range predicateComparisons(node) {
+		if err != nil || current.WithValue || p.direct(current.Condition, current.Immediate) {
+			continue
+		}
+		if r, ok := p.register(func(r physReg) bool {
+			for _, h := range homes {
+				if h.Register == int(r) {
+					return true
+				}
+			}
+			return false
+		}); ok {
+			written[r] = true
+		}
+		return
+	}
 }
 
 // Keep the direct path when its parallel copies require no more temporary

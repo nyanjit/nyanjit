@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"slices"
 	"sort"
 
 	"github.com/moriyoshi/nyanjit/backend/abi"
@@ -20,10 +21,15 @@ func planVariableHomesWithFacts(p *ir.Program, t machineTarget, facts *programFa
 // that lowering of p can write. With harden, blinding later rewrites selected
 // immediates, so those rewrites' registers are excluded too.
 func planVariableHomesInto(p *ir.Program, t machineTarget, facts *programFacts, buffers *homeBuffers, harden bool, stack ...abi.StackPractice) *machine.HomePlan {
-	return planVariableHomesWithCalls(p, t, facts, buffers, harden, false, stack...)
+	return planVariableHomesWithCalls(p, t, facts, buffers, harden, false, false, stack...)
 }
 
-func planVariableHomesWithCalls(p *ir.Program, t machineTarget, facts *programFacts, buffers *homeBuffers, harden, managedCalls bool, stack ...abi.StackPractice) *machine.HomePlan {
+// planVariableHomesWithCalls is planVariableHomesInto for a function whose
+// calls are bridged through Go when managedCalls is set. plainHomes is
+// compileOptions.plainHomes (or withholdPreserved): the retry for a small
+// frame budget plans without the preserved Var homes around calls in loops,
+// whose saves would need the same frame as the plan it retries.
+func planVariableHomesWithCalls(p *ir.Program, t machineTarget, facts *programFacts, buffers *homeBuffers, harden, managedCalls, plainHomes bool, stack ...abi.StackPractice) *machine.HomePlan {
 	if t == nil || len(p.Variables) == 0 && len(p.StackAreas) == 0 {
 		return nil
 	}
@@ -161,8 +167,24 @@ func planVariableHomesWithCalls(p *ir.Program, t machineTarget, facts *programFa
 			needed = true
 		}
 	}
+	hasCalls := false
+	for _, i := range p.Instructions {
+		hasCalls = hasCalls || i.Op == ir.OpCallC || i.Op == ir.OpCallGo || i.Op == ir.OpSyscall
+	}
+	// A call in a loop runs many times per entry. There a Var in a preserved
+	// register saves a spill and a reload per call for one save and restore
+	// per entry, so such functions offer the preserved registers and prefer
+	// them (see preservingCallInLoop).
+	hotCalls := hasCalls && !plainHomes && preservingCallInLoop(p, managedCalls)
 	if needed {
 		plan.AdditionalRegisters = preservedAllocatable(t)
+		registers = append(append([]physReg(nil), registers...), plan.AdditionalRegisters...)
+	} else if hotCalls {
+		for _, r := range preservedAllocatable(t) {
+			if !slices.Contains(registers, r) {
+				plan.AdditionalRegisters = append(plan.AdditionalRegisters, r)
+			}
+		}
 		registers = append(append([]physReg(nil), registers...), plan.AdditionalRegisters...)
 	}
 	candidates := appendBufferTracked(&buffers.candidates, &buffers.history.candidates, len(registers))
@@ -188,13 +210,16 @@ func planVariableHomesWithCalls(p *ir.Program, t machineTarget, facts *programFa
 	if p.Control == nil && p.Result >= 0 && p.Instructions[p.Result].Op == ir.OpGet {
 		returned = p.Instructions[p.Result].Variable
 	}
-	hasCalls := false
-	for _, i := range p.Instructions {
-		hasCalls = hasCalls || i.Op == ir.OpCallC || i.Op == ir.OpCallGo || i.Op == ir.OpSyscall
-	}
 	if preserved, ok := t.(interface{ PreservesRegister(physReg) bool }); ok && hasCalls {
 		sort.SliceStable(candidates, func(i, j int) bool {
 			return preserved.PreservesRegister(candidates[i]) && !preserved.PreservesRegister(candidates[j])
+		})
+	} else if hotCalls {
+		// arm64 and amd64 have no PreservesRegister; the preserved
+		// allocatable registers are the same set.
+		preserved := preservedAllocatable(t)
+		sort.SliceStable(candidates, func(i, j int) bool {
+			return slices.Contains(preserved, candidates[i]) && !slices.Contains(preserved, candidates[j])
 		})
 	}
 	queues := [2]*homeCandidates{&buffers.queues[0], &buffers.queues[1]}
@@ -271,7 +296,10 @@ func planVariableHomesWithCalls(p *ir.Program, t machineTarget, facts *programFa
 				if !floating {
 					for _, id := range locals {
 						x := p.Variables[id].Initial[0]
-						if p.Instructions[x].Op != ir.OpParam {
+						// A parameter's register is volatile, so a Var
+						// initialized from it would be saved around every
+						// call in a loop.
+						if p.Instructions[x].Op != ir.OpParam || hotCalls {
 							continue
 						}
 						reg, ok := t.ParamRegister(facts.ParamIndex(x))
@@ -545,4 +573,80 @@ func homeExpansion(t machineTarget, p *ir.Program, i *ir.Instruction, out *[2]ma
 		}
 		return 1
 	}
+}
+
+// preservingCallInLoop reports whether p has a call that keeps the preserved
+// registers (a C call, unless managed calls bridge it through Go, or a system
+// call) in a loop: in a block laid out from a loop header to a block that
+// jumps back to it. Go calls clobber the preserved registers too. Layout
+// spans can hold cold blocks placed inside a loop, such as a poll's yield;
+// those count as in the loop. The work is linear in steps and instructions.
+func preservingCallInLoop(p *ir.Program, managedCalls bool) bool {
+	c := p.Control
+	if c == nil {
+		return false
+	}
+	var stepBuffer [64]int
+	depth := stepBuffer[:0]
+	if len(c.Steps)+1 <= len(stepBuffer) {
+		depth = stepBuffer[:len(c.Steps)+1]
+	} else {
+		depth = make([]int, len(c.Steps)+1)
+	}
+	var labelBuffer [64]int
+	at := labelBuffer[:0]
+	if len(c.Labels) <= len(labelBuffer) {
+		at = labelBuffer[:len(c.Labels)]
+	} else {
+		at = make([]int, len(c.Labels))
+	}
+	for i := range at {
+		at[i] = -1
+	}
+	for n, step := range c.Steps {
+		if step.IsLabel && step.Label >= 0 && step.Label < len(at) {
+			at[step.Label] = n
+		}
+	}
+	loops := false
+	back := func(label, from int) {
+		if label >= 0 && label < len(at) && at[label] >= 0 && at[label] <= from {
+			depth[at[label]]++
+			depth[from+1]--
+			loops = true
+		}
+	}
+	for n, step := range c.Steps {
+		if step.IsLabel {
+			continue
+		}
+		switch step.Term {
+		case ir.TermJump:
+			back(step.To, n)
+		case ir.TermBranch:
+			back(step.To, n)
+			back(step.Other, n)
+		case ir.TermSwitch:
+			back(step.To, n)
+			for _, label := range step.Cases {
+				back(label, n)
+			}
+		}
+	}
+	if !loops {
+		return false
+	}
+	open := 0
+	for n, step := range c.Steps {
+		open += depth[n]
+		if open == 0 || step.IsLabel {
+			continue
+		}
+		for _, ins := range p.Instructions[step.Start:step.End] {
+			if ins.Op == ir.OpSyscall || ins.Op == ir.OpCallC && !managedCalls {
+				return true
+			}
+		}
+	}
+	return false
 }

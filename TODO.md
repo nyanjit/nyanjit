@@ -1244,7 +1244,11 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
      leaves the loop gets a one-step rotation of 14 registers on both edges (a cycle
      through a scratch register), plus a reverse rotation before the compare: about
      30 moves per iteration. The block-parameter homes are assigned rotated against
-     their incoming values. No plan covers this yet.
+     their incoming values. Mostly fixed 2026-11-12 by value-based label homes
+     (rotation-ssa hot loop 92 -> 37 instructions, no stack accesses). Left: the
+     back edge's in-order rotation (13-14 moves in rotation-ssa, the floor of this
+     approach) and Var-form loops (vars/rotation: 48 instructions, 26 moves), which
+     need loop-carried Var promotion under the per-block allocator.
   2. Float loads and stores go through GPRs: `ldr w15; fmov s0, w15` and
      `fmov w19, s0; str w19` for `OpLoad32`/`OpStore32` feeding or fed by FP ops.
   3. Address arithmetic is not folded: `OpAdd(base, index)` then a load gives
@@ -1258,7 +1262,9 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
   lose against wazero"; scheduling is the user's call). Even with no bounds checks,
   wao trails wazero 1.5x on memory-heavy and 1.26x on SQLite, so the gap is code
   generation. In order:
-  1. Value threading and block-parameter homes: the loop-head rotation above, and in
+  1. (Mostly fixed 2026-11-12; see finding 1 above. fib's loop: 20 -> 16
+     instructions, 6 -> 3 moves.) Value threading and block-parameter homes: the
+     loop-head rotation above, and in
      fib's loop (`bench_named.wasm` function 24) 5 moves between caller-saved
      (x0-x4) and callee-saved (x19-x23) homes before and after every call, plus the
      head shuffle. wao measured rematerializing its context loads at each use instead
@@ -1268,7 +1274,7 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
   3. A conditional trap or exit that does not end the block, so bounds checks stop
      splitting blocks. New IR, so new API. Upper bound from wao's no-check run:
      -6% memory-heavy, -9% SQLite.
-- [ ] Diagnosis of wao's priorities (2026-11-10, report and prototype diff in
+- [x] Diagnosis of wao's priorities (2026-11-10, report and prototype diff in
   `.agents-workspace/tmp/codegen-diag-20261110/`; static arm64 counts only, nothing
   executed or timed). No-API fixes, ranked:
   1. Preserved Var homes when the function calls (prototype P2): `compile/scoped_variables.go`
@@ -1290,16 +1296,18 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
      `Branch(cond)`, then a separate `guard == StackPreempt` branch; calls 426 -> 422
      ms, memory-heavy 337 -> 332), so its loops no longer produce this case. The fix
      still matters for two-part conditions with large constants in general.
-  Fixes that need API (signatures in the report): FP loads and stores in FP registers
+  Done 2026-11-12: P1, P2 and P3 in production code, with `LimitCrossBlockValues`
+  (JOURNAL 2026-11-12). Still open, and still needing API (signatures in the
+  report): FP loads and stores in FP registers
   (`compile/fp_residency.go` never places a load there; no machine FP load/store with
   an arbitrary address); address folding for 8/16/32-bit accesses
-  (`compile/select.go:1240`); masked shift counts; `LimitCrossBlockValues` for the
-  threading budget.
-- [ ] The optimized tier returns a bare `ErrInvalidFunction` for an amd64 C call with 7
+  (`compile/select.go:1240`); masked shift counts.
+- [x] The optimized tier returns a bare `ErrInvalidFunction` for an amd64 C call with 7
   arguments, where the baseline tier returns `ErrBackendLimit` ("amd64 7 arguments (C
   call), limit 6"). Reproduced on wao's arm64 Var-form `start.json` and `balance.json`
   lowered for amd64 (`.agents-workspace/tmp/wao-perf-20261110/zz_waodump_test.go`).
-  Validated IR rejected as invalid function is a required fix.
+  Validated IR rejected as invalid function is a required fix. Fixed 2026-11-12: both
+  tiers return a `LimitArguments` `*LimitError` for every target and call kind.
 - [ ] Spill quality on very large functions: on SQLite's largest functions (arm64,
   optimized tier) wao measured all locals in stack memory 8% faster than keeping
   only the most-merged locals in memory and the rest SSA, which still needed 56 of
@@ -1310,9 +1318,11 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
   the most-merged locals in memory against all locals in memory, over 14 functions;
   `sqlite3_step` compiles only with 56 or more of its 57 locals in memory. Its
   `LimitArguments` is not an argument count but the cross-block threading budget,
-  `8 * len(Instructions) + 1<<16` (`compile/cross_block.go:211`; 398,113 > 398,112),
-  which counts each block a value is threaded through plus its predecessors. The
-  error kind misleads front ends; consider a clearer kind or detail. The loop-head
+  `8 * len(Instructions) + 1<<16` (398,113 > 398,112), which counts each block a
+  value is threaded through plus its predecessors. Update 2026-11-12: the budget is
+  now reported as `LimitCrossBlockValues` (docs/ir.md §10), and all-SSA balance
+  compiles (183,672 bytes on arm64, against 145,124 with 20 locals in memory);
+  `sqlite3_step`-ssa still exceeds the budget. The loop-head
   rotation above probably comes from the same mechanism: values threaded through
   label parameters whose homes differ from their sources.
   Reproducers (from wao; read `README.txt` first, the dumps need the
@@ -1357,3 +1367,40 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
   do not average it out (+0.4% to +1.7%). Needs hardware counters (`perf` is
   unavailable on this host) or another host to name the mechanism. Evidence:
   `.agents-workspace/tmp/onescount2-review-20261110/timing/report.txt`.
+
+## Codegen fixes for wao: follow-ups (2026-11-12)
+
+- [ ] Large functions still trail the diagnosis prototype: balance-ssa and
+  balance-partial20 are 15-20% larger on arm64. A cheap global order for label
+  classes (interference across labels) could close it.
+- [ ] The synthetic all-rotating shapes amd64 16 values x 1,024 labels and 32 x 256
+  still fail with `LimitSpillWords` (4,097 > 4,096), on 785a6e4 and now; arm64
+  32 x 256 compiles again. Crowded labels (one class with more parameters than the
+  general registers) take positional registers plus class slots; why these two
+  shapes still need one word too many has not been analysed.
+- [ ] 386 label-parameter pairs copy slot to slot on every edge even when a pair
+  keeps its slot (about 3.4 KB per block on a 40-value chain): wide edges take the
+  staging path, not the ordered single-word transfers. Edges whose source and
+  destination slots are equal could skip the copy. The execution generator rarely
+  reaches the ordered path on 386; irconform's slot-permutation cases cover it.
+- [ ] Compile time: Go maps are still 19% of compile instructions on the
+  all-rotating shape and about 7.6% on the `loops` rows. Largest users:
+  `regalloc.PlanEdgeTransfer` reading its `homes map[int]Home`;
+  `edgeCanUseHomes` building `byValue`; `Emitter.lowerPass` (`exportHomes`,
+  `currentHomes`; `compile/emitter_control.go`); `loweringInput.controlSegment`
+  deduplicating exports and `lowerControlProgram`'s used-value map
+  (`compile/program_control.go`); smaller: `verifySelectedProgram`,
+  `memoAllocationRegisters`. Replacing the exported map parameter or
+  `EdgePlan.Snapshots map[int]int` needs API approval.
+- [ ] `TestCrowdedLabelClassSlots` does not cover two parameters of the same class
+  in one crowded label.
+- [ ] `.agents/docs/ARCHITECTURE.md` (about line 30) says the baseline tier uses
+  `PlanEdgeTransfer`; the baseline branch returns before the optimized edge
+  planner. Check and correct.
+- [ ] Pre-existing, found by the verification: (N1) an invalid Go call with the C ABI
+  in an external unit reports different errors per tier; (N2) the ppc64le baseline
+  lists R2 as clobbered (596 over-reports in the callee-saved check, no actual
+  clobber); (N4) the up-front preserved-register save bookkeeping is redundant with
+  the repeat pass, so no test pins it.
+- [ ] wao's JSON dumps taken before OnesCount need `Op >= OpOnesCount` shifted by
+  one (or regenerating) to load on 785a6e4 and later.

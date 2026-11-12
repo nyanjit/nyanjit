@@ -148,7 +148,7 @@ func limitError(err error) error {
 		return err
 	}
 	name, needed, max, detail := limit.BackendLimit()
-	for kind := compile.LimitSpillWords; kind <= compile.LimitArguments; kind++ {
+	for kind := compile.LimitSpillWords; kind <= compile.LimitCrossBlockValues; kind++ {
 		if kind.String() == name {
 			return &compile.LimitError{Kind: kind, Needed: needed, Limit: max, Detail: detail}
 		}

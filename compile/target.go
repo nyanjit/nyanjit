@@ -337,6 +337,13 @@ type compileOptions struct {
 	// lowering whose preserved-register saves outgrow a small frame budget
 	// retries with it.
 	withholdPreserved bool
+	// plainHomes keeps Var and label-parameter homes off the preserved
+	// registers that only save time (preserved Var homes around calls in
+	// loops, preserved label homes for overflow and for values live across
+	// calls), so their save slots stay out of the frame. A lowering that
+	// outgrows a small frame budget retries with it before withholdPreserved;
+	// withholdPreserved implies it.
+	plainHomes bool
 	// cpuBound keeps the target's validated CPU contract after lowering
 	// detaches its feature list and stores the report's CPU copy.
 	cpuBound bool

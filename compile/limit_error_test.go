@@ -113,6 +113,9 @@ func TestLimitErrorText(t *testing.T) {
 		{compile.LimitError{Kind: compile.LimitFrameBytes, Needed: 528, Limit: 240, Arch: "386", Detail: "managed frame"},
 			"386 frame needs 528 bytes (managed frame), limit 240"},
 		{compile.LimitError{Kind: compile.LimitBranchRange, Arch: "arm64"}, "arm64 branch range over the limit"},
+		{compile.LimitError{Kind: compile.LimitCrossBlockValues, Needed: 398113, Limit: 398112, Detail: "label parameters and arguments that carry values across blocks"},
+			"carrying values across blocks needs 398113 units (label parameters and arguments that carry values across blocks), limit 398112"},
+		{compile.LimitError{Kind: compile.LimitCrossBlockValues}, "cross-block values over the limit"},
 		{compile.LimitError{Kind: 99, Needed: 3, Limit: 2}, "LimitKind(99) needs 3, limit 2"},
 	} {
 		if got, want := c.err.Error(), c.want+": "+compile.ErrBackendLimit.Error(); got != want {

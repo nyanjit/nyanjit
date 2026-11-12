@@ -246,38 +246,8 @@ func lowerControlProgram(b *loweringInput, options compileOptions, kind emission
 		paramCount += count
 	}
 	labelInts, labelBytes := make([]int, 0, 2*paramCount), make([]uint8, 0, paramCount)
-	for label, count := range b.control.Params {
-		if alias := aliasOf[label]; alias != label {
-			continue
-		}
-		if count > 0 {
-			e.labelWords[label] = carve(&labelBytes, count)
-			e.labelRegisters[label] = carve(&labelInts, count)
-			e.labelSlots[label] = carve(&labelInts, count)
-		}
-		registerIndex := 0
-		fpIndex := 0
-		for i := 0; i < count; i++ {
-			width := b.control.ParamBits[label][i]
-			words := uint8((int(width) + int(target.RegisterBits()) - 1) / int(target.RegisterBits()))
-			e.labelWords[label] = append(e.labelWords[label], words)
-			if floating := fpLabels.LabelFloating(int(label)); i < len(floating) && floating[i] && fpIndex < len(fpRegisters) {
-				e.labelRegisters[label] = append(e.labelRegisters[label], int(fpRegisters[fpIndex]))
-				e.labelSlots[label] = append(e.labelSlots[label], -1)
-				fpIndex++
-			} else if words == 1 && registerIndex < len(registers) {
-				e.labelRegisters[label] = append(e.labelRegisters[label], int(registers[registerIndex]))
-				e.labelSlots[label] = append(e.labelSlots[label], -1)
-				registerIndex++
-			} else {
-				if e.reservedSlots+int(words) > maxSpillSlots {
-					return emissionArtifact{}, abi.EmissionReport{}, spillStorageLimitError(e.reservedSlots+int(words), e.reservedSlots, maxSpillSlots)
-				}
-				e.labelRegisters[label] = append(e.labelRegisters[label], -1)
-				e.labelSlots[label] = append(e.labelSlots[label], e.reservedSlots)
-				e.reservedSlots += int(words)
-			}
-		}
+	if err := assignLabelHomes(e, b, options, target, registers, fpRegisters, fpLabels.LabelFloating, aliasOf, buffers, &labelInts, &labelBytes); err != nil {
+		return emissionArtifact{}, abi.EmissionReport{}, err
 	}
 	if options.PreferCompactLoops && target.Architecture() == "amd64" && (b.homes == nil || !b.homes.Reserved[1]) {
 		labelOrder := make(map[int]int)
