@@ -390,6 +390,11 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		buffers = new(controlBuffers)
 	}
 	fragments := resetBufferTracked(&buffers.fragments, &buffers.history.fragments, len(e.steps))
+	var allocationSnapshots map[int]*allocationSnapshot
+	var allocationFinalCalls []allocationCallSummary
+	if allocationCheckEnabled {
+		allocationSnapshots = make(map[int]*allocationSnapshot)
+	}
 	var fragmentMeasures [][]fragmentMeasure
 	// Single-fragment programs spend more copying metadata than they save
 	// in callbacks. Online records bodies after their source streams expire.
@@ -497,6 +502,9 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				}
 				report.LoweringStats.Blocks++
 				report.LoweringStats.Allocations++
+				if allocationCheckEnabled {
+					allocationSnapshots[id] = physical.allocationSnapshot()
+				}
 				results[id] = program.Result
 				resultRegisters[id] = physical.resultPhysical
 				resultWords[id] = physical.resultWords
@@ -701,6 +709,9 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				fastEmitter := leaseFragmentEmitter()
 				allocations++
 				fastPhysical, fastWorkspace, fastWritten, allocErr := allocateBranchBlock(fastProgram, target, fastEmitter, allocationBuffers)
+				if allocationCheckEnabled && allocationCheckFailure(allocErr) {
+					return emissionArtifact{}, abi.EmissionReport{}, allocErr
+				}
 				// A 386 pair may spill to workspace even when its predicate
 				// consumes only flags. The ordinary fragment path already
 				// accounts for that workspace and its slot references.
@@ -723,6 +734,9 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				physical, workspace, fragmentWritten, err = allocateBlock(program, target, fragmentEmitter, allocationBuffers)
 			}
 		}
+		if allocationCheckEnabled && allocationCheckFailure(err) {
+			return emissionArtifact{}, abi.EmissionReport{}, err
+		}
 		if directJump && (err != nil ||
 			!edgeCanUseHomes(e.steps[id+1].args, e.labelRegisters[e.steps[id+1].label], e.labelSlots[e.steps[id+1].label],
 				program.Exports, physical.exportHomes, target.Registers().AppendTo(edgeRegisterBuffer[:0]), target.ScratchRegister())) {
@@ -739,6 +753,9 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			fragmentEmitter := leaseFragmentEmitter()
 			allocations++
 			physical, workspace, fragmentWritten, err = allocateBranchBlock(program, target, fragmentEmitter, allocationBuffers)
+		}
+		if allocationCheckEnabled && allocationCheckFailure(err) {
+			return emissionArtifact{}, abi.EmissionReport{}, err
 		}
 		if directBranch && (err != nil ||
 			(options.Harden || !predicateFullyDecidedByFlags(e.steps[id+1].predicate, stepOps(step), physical.flags, target.Architecture())) &&
@@ -771,6 +788,9 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				return emissionArtifact{}, abi.EmissionReport{}, fmt.Errorf("control fragment %d needs %d workspace bytes with platform stack storage: %w", id, workspace, ErrBackendLimit)
 			}
 			report.WorkspaceBytes = max(report.WorkspaceBytes, workspace)
+		}
+		if allocationCheckEnabled {
+			allocationSnapshots[id] = physical.allocationSnapshot()
 		}
 		results[id] = program.Result
 		resultRegisters[id] = physical.resultPhysical
@@ -1053,6 +1073,25 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			stream.append(barrier)
 		}
 	}
+	var allocationLabelEntries map[ir.Label]*allocationSnapshot
+	if allocationCheckEnabled {
+		allocationLabelEntries = make(map[ir.Label]*allocationSnapshot)
+		var pending []ir.Label
+		for id, step := range e.steps {
+			if step.kind == stepLabel {
+				pending = append(pending, step.label)
+			}
+			if step.kind == stepBuilder {
+				if snapshot := allocationSnapshots[id]; snapshot != nil {
+					for _, label := range pending {
+						allocationLabelEntries[label] = snapshot
+					}
+					pending = nil
+				}
+			}
+		}
+	}
+	var currentAllocationSnapshot *allocationSnapshot
 	currentSlots := map[int]int(nil)
 	currentHomes := map[int]exportLocation(nil)
 	currentPairs := map[int][2]physReg(nil)
@@ -1063,12 +1102,21 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	var floatBranchCondition ir.BranchCondition
 	floatBranchValid := false
 	floatBranchDiscard := false
-	emitEdgeArgs := func(label ir.Label, ids []int) error {
+	emitEdgeArgs := func(label ir.Label, ids []int) (edgeErr error) {
 		if len(ids) == 0 {
 			return nil
 		}
 		if label < 0 || int(label) >= len(e.labelSlots) || len(ids) != len(e.labelSlots[label]) {
 			return ErrInvalidFunction
+		}
+		if allocationCheckEnabled {
+			edgeCheck := newAllocationEdgeCheckerFromSnapshot(target, stream, ids, currentHomes, currentSlots, e.labelRegisters[label], e.labelSlots[label], e.labelWords[label], currentAllocationSnapshot)
+			edgeCheck.checkEntry(allocationLabelEntries[label])
+			defer func() {
+				if edgeErr == nil {
+					edgeErr = edgeCheck.end()
+				}
+			}()
 		}
 		if currentHomes != nil {
 			plan, err := planEdgeTransfer(ids, e.labelRegisters[label], e.labelSlots[label],
@@ -1616,6 +1664,9 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			} else {
 				currentOps = step.fragment.Instructions
 			}
+			if allocationCheckEnabled {
+				currentAllocationSnapshot = allocationSnapshots[id]
+			}
 			currentSlots, currentResult = exportSlots[id], results[id]
 			currentHomes = exportHomes[id]
 			currentPairs = nil
@@ -1630,6 +1681,19 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			}
 			if id+1 < len(e.steps) && e.steps[id+1].tail {
 				fragment = fragment[:tailCallCut(fragment)]
+			}
+			if allocationCheckEnabled {
+				count := 0
+				for _, ins := range fragment {
+					if allocationCallOp(ins) {
+						count++
+					}
+				}
+				calls := currentAllocationSnapshot.calls()
+				if len(calls) < count {
+					return emissionArtifact{}, abi.EmissionReport{}, fmt.Errorf("allocation checker: missing call-summary witnesses in fragment %d", id)
+				}
+				allocationFinalCalls = append(allocationFinalCalls, calls[:count]...)
 			}
 			for n, ins := range fragment {
 				if floatBranchValid && floatBranchDiscard && n == len(fragment)-1 {
@@ -1854,6 +1918,9 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	// check after the pool has its final offsets as well.
 	unchanged := pool == 0 || kind.layout()
 	physical := physicalProgram{code: newPhysicalCode(len(resolved)+pool, extras+pool), codeBytes: stream.machineStream().PC(), stackBytes: frame}
+	if allocationCheckEnabled {
+		physical.setAllocationCalls(allocationFinalCalls)
+	}
 	for n := range resolved {
 		physical.code.add(&resolved[n].Instruction, resolved[n].PC)
 	}

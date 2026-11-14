@@ -1,0 +1,121 @@
+package compile
+
+import (
+	"reflect"
+	"testing"
+	"unsafe"
+
+	"github.com/moriyoshi/nyanjit/backend"
+	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/moriyoshi/nyanjit/ir"
+)
+
+func TestAllocationCheckerDisabledMoverLayout(t *testing.T) {
+	if allocationCheckEnabled {
+		t.Skip("enabled checker deliberately carries state")
+	}
+	type originalMover struct {
+		values                   []machine.SelectedValue
+		emitter                  machineEmitter
+		registerBits             uint8
+		written                  registerWrites
+		reservedSlots, slotLimit int
+		limit                    func(int) error
+	}
+	if unsafe.Sizeof(allocationMover{}) != unsafe.Sizeof(originalMover{}) {
+		t.Fatalf("disabled checker mover size %d, original %d", unsafe.Sizeof(allocationMover{}), unsafe.Sizeof(originalMover{}))
+	}
+}
+
+type originalPhysicalProgram struct {
+	code      physicalCode // packed, except for a body built into a bodyBuffer
+	codeBytes int
+	// fragmentStream supplies cached measurements for a body until its
+	// workspace is rewound. Finished programs never retain this stream.
+	fragmentStream *machine.Stream
+	// literalsPending defers the literal pool until a unit is listed or
+	// encoded; reportBytes then already counts the finished pool.
+	literalsPending bool
+	stackBytes      int
+	callAreaBytes   int
+	exportSlots     []int
+	exportHomes     []exportLocation
+	resultPhysical  physReg
+	resultWords     [2]physReg // low word first; resultWordCount is one or two
+	resultWordCount uint8
+	flags           flagState
+}
+
+type originalBaselineEngine struct {
+	target  *resolvedTarget
+	options compileOptions
+	f       Func
+	arch    baselineArch
+	m       baselineModel
+
+	recs        []bRec
+	vblock      []uint32
+	blocks      []bBlock
+	args        []uint32
+	cases       []int32 // switch cases and successors; see bBlock
+	caseDest    []int32 // terminateSwitch: the edge label of each successor block
+	ranges      []switchRange
+	preds       []bPred
+	vars        []bVar
+	partVar     []int32
+	scopes      []bScope
+	scopeIndex  map[int]int32
+	scopeStack  []int32
+	labelBlock  []int32
+	symbols     []string
+	effects     []abi.CallEffect
+	params      []uint32 // OpParam IDs in order
+	paramTypes  []reflect.Type
+	finalizers  backend.Finalizers
+	predMemo    map[*ir.PredicateExpr]int32
+	predSmall   []predMemoEntry // predicate's memo while it is short
+	predWork    []predFrame
+	usedSymbols map[string]bool
+
+	returns         int
+	partsReturns    int
+	hasVector       bool
+	hasGoCall       bool
+	hasCall         bool
+	hasSyscall      bool
+	hasTable        bool // a pkTable was emitted
+	memRead         bool
+	memWrite        bool
+	loads           bool
+	stores          bool
+	branches        bool // a conditional branch was emitted
+	hasFunctionCall bool
+	fpArith         bool
+	literals        bool // the architecture loads FP constants from a literal pool
+	archID          uint8
+
+	alloc   baselineAllocState
+	emit    baselineEmitState
+	managed baselineGoTargets
+	// vectors scalarizes the segments from the first vector on, unless
+	// wholeProgram: lowerBaseline then scalarizes the program instead.
+	vectors      *baselineVectors
+	wholeProgram bool
+	// stack holds the stack areas (baseline_stack.go).
+	stack baselineStack
+	// floatEntry is the entry's float passing, set by checkFloats.
+	floatEntry baselineFloatEntry
+}
+
+func TestAllocationCheckerDisabledProgramLayout(t *testing.T) {
+	if allocationCheckEnabled {
+		t.Skip("enabled checker deliberately carries state")
+	}
+	if unsafe.Sizeof(physicalProgram{}) != unsafe.Sizeof(originalPhysicalProgram{}) {
+		t.Fatalf("disabled physicalProgram size%d original%d", unsafe.Sizeof(physicalProgram{}), unsafe.Sizeof(originalPhysicalProgram{}))
+	}
+	if unsafe.Sizeof(baselineEngine{}) != unsafe.Sizeof(originalBaselineEngine{}) {
+		t.Fatalf("disabled baselineEngine size%d original%d", unsafe.Sizeof(baselineEngine{}), unsafe.Sizeof(originalBaselineEngine{}))
+	}
+}

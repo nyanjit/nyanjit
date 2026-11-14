@@ -225,6 +225,11 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	if e.options.Harden {
 		pro = e.insertBarriers(pro, a.epilogue)
 	}
+	if allocationCheckEnabled {
+		if checkErr := checkBaselineAllocationFrame(e, pro, slots); checkErr != nil {
+			return nil, checkErr
+		}
+	}
 	s.phys = pro
 	// Literal pool entries, deduplicated.
 	s.pool = s.pool[:0]

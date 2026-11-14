@@ -1150,9 +1150,19 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 		callHomeSaved = callHomeSaved[:0]
 		return nil
 	}
+	var allocationCheck *allocationChecker
+	if allocationCheckEnabled {
+		allocationCheck = newAllocationChecker(program, target, emitter.(*physicalEmitter), alloc)
+		mover.bindChecker(allocationCheck)
+	}
 	liveFP := appendBufferTracked(&allocState.liveFP, &allocState.history.liveFP, len(registers))
 	defer func() { allocState.liveFP = liveFP }()
 	for position, ins := range program.Instructions {
+		if allocationCheckEnabled {
+			if checkErr := allocationCheck.step(position, ins, activeHomeRegion, allowedHome); checkErr != nil {
+				return physicalProgram{}, 0, registerWrites{}, checkErr
+			}
+		}
 		allowedHome, allowedIndex = -1, -1
 		if ins.Dst >= 0 && program.HomePlan != nil && position+1 < len(program.Instructions) {
 			next := program.Instructions[position+1]
@@ -1275,6 +1285,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 				}
 				if err := alloc.Claim(ins.Dst, g); err != nil {
 					return physicalProgram{}, 0, registerWrites{}, err
+				}
+				if allocationCheckEnabled {
+					allocationCheck.defined(ins.Dst, g)
 				}
 				if alloc.Remaining(ins.Dst) == 0 {
 					alloc.Release(ins.Dst)
@@ -1409,6 +1422,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			}
 			if err := alloc.Claim(ins.Dst, result); err != nil {
 				return physicalProgram{}, 0, registerWrites{}, err
+			}
+			if allocationCheckEnabled {
+				allocationCheck.defined(ins.Dst, result)
 			}
 			if err := afterHomeCall(); err != nil {
 				return physicalProgram{}, 0, registerWrites{}, err
@@ -1656,6 +1672,40 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 						break
 					}
 				}
+				if allocationCheckEnabled {
+					available, live, keepers := 0, 0, 0
+					for _, r := range registers {
+						if backend.IsVectorRegister(r) || homeReserved(r) {
+							continue
+						}
+						fixed := false
+						for _, f := range fixedRegs {
+							fixed = fixed || r == f
+						}
+						for _, m := range moves {
+							fixed = fixed || m.slot < 0 && m.src == r
+						}
+						if fixed {
+							continue
+						}
+						available++
+						owner := alloc.Owner(r)
+						uses := 0
+						for _, id := range ins.Args {
+							if id == owner {
+								uses++
+							}
+						}
+						if owner >= 0 && alloc.Remaining(owner) > uses {
+							live++
+							if !overwritten[r] {
+								keepers++
+							}
+						}
+						allocationCheck.cycleCandidate(r, owner, homeReserved(r), overwritten[r])
+					}
+					allocationCheck.cycle(available, live, keepers, hasTemporary)
+				}
 				if hasTemporary {
 					emitter.move(temporary, src)
 					written[temporary] = true
@@ -1746,6 +1796,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 				if err := alloc.Claim(ins.Dst, result); err != nil {
 					return physicalProgram{}, 0, registerWrites{}, err
 				}
+				if allocationCheckEnabled {
+					allocationCheck.defined(ins.Dst, result)
+				}
 			} else {
 				resultReg, ok := physicalByName(effect.ResultRegister)
 				if !ok {
@@ -1756,6 +1809,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 				}
 				if err := alloc.Claim(ins.Dst, regalloc.SingleRegister(resultReg)); err != nil {
 					return physicalProgram{}, 0, registerWrites{}, err
+				}
+				if allocationCheckEnabled {
+					allocationCheck.defined(ins.Dst, regalloc.SingleRegister(resultReg))
 				}
 			}
 			if err := afterHomeCall(); err != nil {
@@ -1804,6 +1860,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			if err := alloc.Claim(ins.Dst, dst); err != nil {
 				return physicalProgram{}, 0, registerWrites{}, err
 			}
+			if allocationCheckEnabled {
+				allocationCheck.defined(ins.Dst, dst)
+			}
 			alloc.Consume(inputs)
 			if alloc.Remaining(ins.Dst) == 0 {
 				alloc.Release(ins.Dst)
@@ -1837,6 +1896,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			if err := alloc.Claim(ins.Dst, dst); err != nil {
 				return physicalProgram{}, 0, registerWrites{}, err
 			}
+			if allocationCheckEnabled {
+				allocationCheck.defined(ins.Dst, dst)
+			}
 			alloc.Consume(inputs)
 			if alloc.Remaining(ins.Dst) == 0 {
 				alloc.Release(ins.Dst)
@@ -1853,6 +1915,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			written[lo], written[hi] = true, true
 			if err := alloc.Claim(ins.Dst, g); err != nil {
 				return physicalProgram{}, 0, registerWrites{}, err
+			}
+			if allocationCheckEnabled {
+				allocationCheck.defined(ins.Dst, g)
 			}
 			if alloc.Remaining(ins.Dst) == 0 {
 				alloc.Release(ins.Dst)
@@ -1907,6 +1972,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 				g := regalloc.Group{Registers: [2]physReg{0, 2}, Words: 2}
 				if err := alloc.Claim(ins.Dst, g); err != nil {
 					return physicalProgram{}, 0, registerWrites{}, err
+				}
+				if allocationCheckEnabled {
+					allocationCheck.defined(ins.Dst, g)
 				}
 			} else {
 				words := 2
@@ -1986,6 +2054,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 					if err := alloc.Claim(ins.Dst, g); err != nil {
 						return physicalProgram{}, 0, registerWrites{}, err
 					}
+					if allocationCheckEnabled {
+						allocationCheck.defined(ins.Dst, g)
+					}
 				}
 			}
 			emitter.forgetFlags()
@@ -2003,6 +2074,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			source, err := alloc.Ensure(ins.A, pinned)
 			if err != nil {
 				return physicalProgram{}, 0, registerWrites{}, err
+			}
+			if allocationCheckEnabled {
+				allocationCheck.aliasSource(ins.A, source)
 			}
 			if source.Words != 2 {
 				return physicalProgram{}, 0, registerWrites{}, ErrBackendLimit
@@ -2102,6 +2176,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			if err := alloc.Claim(ins.Dst, dst); err != nil {
 				return physicalProgram{}, 0, registerWrites{}, err
 			}
+			if allocationCheckEnabled {
+				allocationCheck.defined(ins.Dst, dst)
+			}
 			alloc.Consume(inputs)
 			if alloc.Remaining(ins.Dst) == 0 {
 				alloc.Release(ins.Dst)
@@ -2145,6 +2222,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			written[low], written[high] = true, true
 			if err := alloc.Claim(ins.Dst, dst); err != nil {
 				return physicalProgram{}, 0, registerWrites{}, err
+			}
+			if allocationCheckEnabled {
+				allocationCheck.defined(ins.Dst, dst)
 			}
 			alloc.Consume(inputs)
 			if alloc.Remaining(ins.Dst) == 0 {
@@ -2254,6 +2334,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 						if err := alloc.Claim(ins.Dst, dst); err != nil {
 							return physicalProgram{}, 0, registerWrites{}, err
 						}
+						if allocationCheckEnabled {
+							allocationCheck.defined(ins.Dst, dst)
+						}
 					}
 				}
 				alloc.Consume(inputs)
@@ -2357,6 +2440,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 				if err := alloc.Claim(ins.Dst, dst); err != nil {
 					return physicalProgram{}, 0, registerWrites{}, err
 				}
+				if allocationCheckEnabled {
+					allocationCheck.defined(ins.Dst, dst)
+				}
 			} else {
 				dst, err := alloc.Choose(ins.Dst, pinned)
 				if err != nil {
@@ -2375,6 +2461,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 				}
 				if err := alloc.Claim(ins.Dst, dst); err != nil {
 					return physicalProgram{}, 0, registerWrites{}, err
+				}
+				if allocationCheckEnabled {
+					allocationCheck.defined(ins.Dst, dst)
 				}
 			}
 			alloc.Consume(inputs)
@@ -2448,6 +2537,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			if err := alloc.Claim(ins.Dst, result); err != nil {
 				return physicalProgram{}, 0, registerWrites{}, err
 			}
+			if allocationCheckEnabled {
+				allocationCheck.defined(ins.Dst, result)
+			}
 			alloc.Consume(inputs)
 			if alloc.Remaining(ins.Dst) == 0 {
 				alloc.Release(ins.Dst)
@@ -2514,6 +2606,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			}
 			if err := alloc.Claim(ins.Dst, result); err != nil {
 				return physicalProgram{}, 0, registerWrites{}, err
+			}
+			if allocationCheckEnabled {
+				allocationCheck.defined(ins.Dst, result)
 			}
 			alloc.Consume(inputs)
 			if alloc.Remaining(ins.Dst) == 0 {
@@ -2592,6 +2687,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			if err := alloc.Claim(ins.Dst, result); err != nil {
 				return physicalProgram{}, 0, registerWrites{}, err
 			}
+			if allocationCheckEnabled {
+				allocationCheck.defined(ins.Dst, result)
+			}
 			alloc.Consume(inputs)
 			if alloc.Remaining(ins.Dst) == 0 {
 				alloc.Release(ins.Dst)
@@ -2603,6 +2701,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			source, err := alloc.Ensure(ins.A, regalloc.Pins{})
 			if err != nil {
 				return physicalProgram{}, 0, registerWrites{}, err
+			}
+			if allocationCheckEnabled {
+				allocationCheck.aliasSource(ins.A, source)
 			}
 			dst := source
 			if alloc.Remaining(ins.A) > 1 {
@@ -2634,6 +2735,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			if err := alloc.Claim(ins.Dst, dst); err != nil {
 				return physicalProgram{}, 0, registerWrites{}, err
 			}
+			if allocationCheckEnabled {
+				allocationCheck.defined(ins.Dst, dst)
+			}
 			alloc.Consume(inputs)
 			if alloc.Remaining(ins.Dst) == 0 {
 				alloc.Release(ins.Dst)
@@ -2646,6 +2750,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			source, err := alloc.Ensure(ins.A, pinned)
 			if err != nil {
 				return physicalProgram{}, 0, registerWrites{}, err
+			}
+			if allocationCheckEnabled {
+				allocationCheck.aliasSource(ins.A, source)
 			}
 			for word := 0; word < int(source.Words); word++ {
 				pinned.AddRegister(source.Registers[word])
@@ -2693,6 +2800,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			}
 			if err := alloc.Claim(ins.Dst, dst); err != nil {
 				return physicalProgram{}, 0, registerWrites{}, err
+			}
+			if allocationCheckEnabled {
+				allocationCheck.defined(ins.Dst, dst)
 			}
 			alloc.Consume(inputs)
 			if alloc.Remaining(ins.Dst) == 0 {
@@ -2755,6 +2865,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			bindPairFlags386(emitter, &ins)
 			if err := alloc.Claim(ins.Dst, dst); err != nil {
 				return physicalProgram{}, 0, registerWrites{}, err
+			}
+			if allocationCheckEnabled {
+				allocationCheck.defined(ins.Dst, dst)
 			}
 			alloc.Consume(inputs)
 			if alloc.Remaining(ins.Dst) == 0 {
@@ -2835,6 +2948,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			if err := alloc.Claim(ins.Dst, dstGroup); err != nil {
 				return physicalProgram{}, 0, registerWrites{}, err
 			}
+			if allocationCheckEnabled {
+				allocationCheck.defined(ins.Dst, dstGroup)
+			}
 			alloc.Consume(inputs)
 			if alloc.Remaining(ins.Dst) == 0 {
 				alloc.Release(ins.Dst)
@@ -2898,6 +3014,11 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 				pinned.AddRegister(group.Registers[word])
 			}
 			inputRegs[i] = group.Registers[0]
+		}
+		if allocationCheckEnabled {
+			if checkErr := allocationCheck.operands(inputs, inputRegs, selectFromFlags); checkErr != nil {
+				return physicalProgram{}, 0, registerWrites{}, checkErr
+			}
 		}
 		if ins.Op == mVector && ins.Arithmetic == ir.OpVStore {
 			physical := machine.Instruction{Op: machine.OpVector, Arithmetic: ins.Arithmetic, Bits: ins.Bits, VectorType: ins.Type, A: inputRegs[0], B: inputRegs[1], Disp: ins.Disp, Indexed: ins.Indexed}
@@ -3027,6 +3148,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			emitter.(*physicalEmitter).literalValue(reg, width, program.Values[id].Imm)
 			return reg
 		}
+		if allocationCheckEnabled {
+			allocationCheck.beginResult()
+		}
 		if err := emitSelectedOperation(emitter, target, program.Values, &ins, dst, inputRegs, selectFromFlags, written, floatOperand); err != nil {
 			return physicalProgram{}, 0, registerWrites{}, err
 		}
@@ -3039,9 +3163,17 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 		if err := alloc.Claim(ins.Dst, regalloc.SingleRegister(dst)); err != nil {
 			return physicalProgram{}, 0, registerWrites{}, err
 		}
+		if allocationCheckEnabled {
+			allocationCheck.defined(ins.Dst, regalloc.SingleRegister(dst))
+		}
 		alloc.Consume(inputs)
 		if alloc.Remaining(ins.Dst) == 0 {
 			alloc.Release(ins.Dst)
+		}
+	}
+	if allocationCheckEnabled {
+		if checkErr := allocationCheck.end(activeHomeRegion, allowedHome); checkErr != nil {
+			return physicalProgram{}, 0, registerWrites{}, checkErr
 		}
 	}
 	var exportSlots []int
@@ -3067,6 +3199,10 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 	if program.DiscardResult {
 		slots := referencedSpillSlots(emitter.(*physicalEmitter).machineStream().Instructions(), target.RegisterBits())
 		output, err := emitter.bodyBare(target.ResultRegister(), slots)
+		if allocationCheckEnabled && err == nil {
+			output.attachAllocationSnapshot(allocationCheck)
+			err = allocationCheck.allocationResult(nil)
+		}
 		return output, workspaceBytesForSlots(target, emitter, slots), *written, err
 	}
 	resultGroup, err := alloc.Ensure(program.Result, regalloc.Pins{})
@@ -3213,6 +3349,12 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 		// finishRegisters can append ABI preservation and entry-resource slots.
 		finalSlots := max(slots, output.code.spillSlots(target.RegisterBits()))
 		workspaceBytes = finalSlots * int(target.RegisterBits()/8)
+	}
+	if allocationCheckEnabled {
+		output.attachAllocationSnapshot(allocationCheck)
+		if err := allocationCheck.allocationResult(nil); err != nil {
+			return physicalProgram{}, 0, registerWrites{}, err
+		}
 	}
 	return output, workspaceBytes, *written, nil
 }

@@ -9,6 +9,7 @@ import (
 // allocationMover emits the moves regalloc.Residency chooses for one
 // selected program, and records the registers they write.
 type allocationMover struct {
+	allocationMoverCheck
 	values       []machine.SelectedValue
 	emitter      machineEmitter
 	registerBits uint8
@@ -19,7 +20,12 @@ type allocationMover struct {
 	limit                    func(int) error
 }
 
-func (m *allocationMover) release() { m.values, m.emitter = nil, nil }
+func (m *allocationMover) release() {
+	m.values, m.emitter = nil, nil
+	if allocationCheckEnabled {
+		m.bindChecker(nil)
+	}
+}
 
 func (m *allocationMover) limitError(reservedSlots, slotLimit int) func(int) error {
 	m.reservedSlots, m.slotLimit = reservedSlots, slotLimit
@@ -32,6 +38,10 @@ func (m *allocationMover) limitError(reservedSlots, slotLimit int) func(int) err
 }
 
 func (m *allocationMover) Move(id int, to, from regalloc.Group) {
+	if allocationCheckEnabled {
+		m.checkGroup(id, from)
+		defer m.checkTransfer(id, to, m.beginTransfer())
+	}
 	for word := 0; word < int(to.Words); word++ {
 		target := to.Registers[word]
 		emitHomeMove(m.emitter, m.values[id].Bits, target, from.Registers[word])
@@ -40,6 +50,10 @@ func (m *allocationMover) Move(id int, to, from regalloc.Group) {
 }
 
 func (m *allocationMover) Spill(id int, slot int, from regalloc.Group) {
+	if allocationCheckEnabled {
+		m.checkGroup(id, from)
+		defer m.checkSpill(id, slot, m.beginTransfer())
+	}
 	value := m.values[id]
 	switch value.Class {
 	case backend.Float:
@@ -54,6 +68,9 @@ func (m *allocationMover) Spill(id int, slot int, from regalloc.Group) {
 }
 
 func (m *allocationMover) Reload(id int, to regalloc.Group, slot int) {
+	if allocationCheckEnabled {
+		defer m.checkTransfer(id, to, m.beginTransfer())
+	}
 	value := m.values[id]
 	switch value.Class {
 	case backend.Float:
@@ -70,6 +87,9 @@ func (m *allocationMover) Reload(id int, to regalloc.Group, slot int) {
 }
 
 func (m *allocationMover) LoadIncoming(id int, to regalloc.Group, offsets [2]int) {
+	if allocationCheckEnabled {
+		defer m.checkTransfer(id, to, m.beginTransfer())
+	}
 	for word := 0; word < int(to.Words); word++ {
 		reg := to.Registers[word]
 		m.emitter.incomingWord(reg, offsets[word])
@@ -78,6 +98,9 @@ func (m *allocationMover) LoadIncoming(id int, to regalloc.Group, offsets [2]int
 }
 
 func (m *allocationMover) Rematerialize(id int, to regalloc.Group) error {
+	if allocationCheckEnabled {
+		defer m.checkTransfer(id, to, m.beginTransfer())
+	}
 	value := m.values[id]
 	switch {
 	case value.Symbol != "":

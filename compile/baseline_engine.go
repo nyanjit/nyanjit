@@ -123,6 +123,7 @@ type bScope struct {
 // baselineEngine holds one function's records and the reusable state of the
 // baseline tier. Engines are pooled per Target.
 type baselineEngine struct {
+	allocationBaselineCheck
 	target  *resolvedTarget
 	options compileOptions
 	f       Func

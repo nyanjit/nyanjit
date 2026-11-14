@@ -151,6 +151,9 @@ func (e *baselineEngine) slot() *bPhys {
 }
 
 func (e *baselineEngine) put(p bPhys) {
+	if allocationCheckEnabled {
+		e.recordAllocationContract(p)
+	}
 	// Field by field: copying the temporary whole would load words its
 	// byte stores have not yet retired, which stalls store forwarding.
 	q := e.slot()
@@ -180,6 +183,9 @@ func (e *baselineEngine) newLabel() int32 {
 
 // allocate runs the allocation pass over every reachable block.
 func (e *baselineEngine) allocate() error {
+	if allocationCheckEnabled {
+		e.resetAllocationContracts()
+	}
 	a := &e.alloc
 	nrec := uint32(len(e.recs))
 	parts := len(e.partVar)
@@ -459,6 +465,9 @@ func (e *baselineEngine) allocBlock(b int32) error {
 	e.nextUses(b)
 	e.enterBlock(b)
 	for i := blk.first; i < blk.end; i++ {
+		if allocationCheckEnabled {
+			e.allocationRecord(i)
+		}
 		if err := e.lowerRecord(i); err != nil {
 			return err
 		}

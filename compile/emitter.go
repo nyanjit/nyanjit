@@ -79,6 +79,7 @@ type locatedInsn struct {
 // physicalProgram is the finalized, allocated instruction stream. Its PCs
 // are assigned by the emitter, before any assembler sees an instruction.
 type physicalProgram struct {
+	allocationProgramCheck
 	code      physicalCode // packed, except for a body built into a bodyBuffer
 	codeBytes int
 	// fragmentStream supplies cached measurements for a body until its

@@ -1,0 +1,424 @@
+//go:build nyanjit_alloc_check
+
+package compile
+
+import (
+	"fmt"
+	"math/bits"
+	"os"
+	"slices"
+
+	"github.com/moriyoshi/nyanjit/backend"
+	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/moriyoshi/nyanjit/ir"
+)
+
+// The finalized stream has labels and prologue/epilogue saves that are absent
+// from a local allocation walk. This second abstract interpretation checks
+// definite spill initialization and preservation of entry register contents.
+// Joins retain a known entry token only when every predecessor agrees.
+// Baseline has no direct Residency walk: it participates in this storage/frame
+// pass, while optimized lowering additionally has SSA/home identity checks.
+type allocationFrameOp struct {
+	call       *allocationCallSummary
+	ins        machine.Instruction
+	targets    []int
+	terminal   bool
+	incoming   bool
+	rawStorage bool // Widthless baseline transit copies preserve undefined high halves.
+	words      int
+}
+type allocationFrameState struct {
+	regs  [256]int16
+	highs [256]int16
+	slots []int16
+}
+type allocationFrameBlock struct {
+	first, end int
+	succ       []int
+}
+
+func checkAllocationUnit(u *Unit) error {
+	if u == nil || u.optimizedUnit == nil {
+		return nil
+	}
+	target := newMachineTarget(u.options)
+	code := u.physical.code
+	ops := make([]allocationFrameOp, code.count())
+	pcs := map[int]int{}
+	var batch [decodeBatch]machine.Instruction
+	for n := 0; n < code.count(); {
+		xs := code.decodeFrom(n, batch[:])
+		for j, p := range xs {
+			ops[n+j].ins = p
+			pcs[code.pcAt(n+j)] = n + j
+		}
+		n += len(xs)
+	}
+	protected := map[physReg]bool{}
+	if u.options.ABI == abi.C {
+		for _, r := range preservedAllocatable(target) {
+			protected[r] = true
+		}
+	}
+	callSummaries := u.physical.allocationCalls()
+	callIndex := 0
+	slots := 0
+	for i := range ops {
+		p := ops[i].ins
+		if allocationCallOp(p) {
+			if callIndex < len(callSummaries) {
+				ops[i].call = &callSummaries[callIndex]
+			}
+			callIndex++
+		}
+		ops[i].words = spillSlotWords(p.Op, p.Bits, int(target.RegisterBits()))
+		if ops[i].words > 0 {
+			slots = max(slots, p.Slot+ops[i].words)
+		}
+		switch p.Op {
+		case pJump:
+			if n, ok := pcs[int(p.Imm)]; ok {
+				ops[i].targets = []int{n}
+			}
+			ops[i].terminal = true
+		case pJumpIf, pBranchZero, pBranchBit, pLoop:
+			if n, ok := pcs[int(p.Imm)]; ok {
+				ops[i].targets = []int{n}
+			}
+		case pJumpTable:
+			for _, pc := range p.Table {
+				if n, ok := pcs[pc]; ok {
+					ops[i].targets = append(ops[i].targets, n)
+				}
+			}
+			ops[i].terminal = true
+		case pReturn, machine.OpTailCall:
+			ops[i].terminal = true
+		case pSaveCFloat, machine.OpSaveCVector:
+			protected[p.A] = true
+		}
+	}
+	allocationCheckTotals.optimizedFrames.Add(1)
+	return checkAllocationFrame(target, ops, slots, protected)
+}
+
+func checkBaselineAllocationFrame(e *baselineEngine, code []bPhys, slots int) error {
+	target := newMachineTarget(e.options)
+	ops := make([]allocationFrameOp, len(code))
+	labels := map[uint64]int{}
+	reg := func(r int8) physReg {
+		if r >= fpBase {
+			return backend.VectorRegister(uint8(r - fpBase))
+		}
+		return physReg(r)
+	}
+	protected := map[physReg]bool{}
+	if e.options.ABI == abi.C {
+		for m := e.m.saved; m != 0; m &= m - 1 {
+			protected[reg(int8(bits.TrailingZeros64(m)))] = true
+		}
+	}
+	for i, p := range code {
+		if p.k == pkLabel {
+			labels[p.imm] = i
+		}
+	}
+	callIndex := 0
+	for i, p := range code {
+		if os.Getenv("NYANJIT_ALLOC_CHECK_BASELINE_TRACE") != "" {
+			fmt.Fprintf(os.Stderr, "CHECK baseline %d %+v\n", i, p)
+		}
+		o := &ops[i]
+		o.ins = machine.Instruction{Op: machine.OpBarrier, A: reg(p.a), B: reg(p.b), C: reg(p.c), D: reg(p.d), Bits: p.w, Imm: p.imm, Arithmetic: ir.Opcode(p.sub)}
+		switch p.k {
+		case pkMove, pkFloatABI:
+			o.ins.Op = machine.OpMove
+		case pkConst, pkLiteral, pkSymbol, pkSlotAddress, pkTable:
+			o.ins.Op = machine.OpConst
+		case pkSpill:
+			o.rawStorage = e.target.architecture == "386" && p.w == 0 && p.a >= fpBase
+			o.ins.Op = machine.OpSpill
+			o.ins.Slot = int(p.imm) * 2
+			o.words = 2
+			if e.target.architecture == "386" && (p.a < fpBase || p.w > 0 && p.w <= 32) {
+				o.words = 1
+			}
+		case pkReload:
+			o.rawStorage = e.target.architecture == "386" && p.w == 0 && p.a >= fpBase
+			o.ins.Op = machine.OpReload
+			o.ins.Slot = int(p.imm) * 2
+			o.words = 2
+			if e.target.architecture == "386" && (p.a < fpBase || p.w > 0 && p.w <= 32) {
+				o.words = 1
+			}
+			o.incoming = e.target.architecture == "386" && p.imm >= i386Incoming
+		case pkOp, pkOpImm:
+			if ir.Opcode(p.sub).ProducesValue() {
+				o.ins.Op = machine.OpBinary
+			}
+			if p.sub == uint8(ir.OpStore8) || p.sub == uint8(ir.OpStore16) || p.sub == uint8(ir.OpStore32) || p.sub == uint8(ir.OpStore64) {
+				o.ins.Op = machine.OpBarrier
+			}
+		case pkCall:
+			if callIndex < len(e.checkCalls) {
+				o.call = &e.checkCalls[callIndex]
+			}
+			callIndex++
+			o.ins.Op = machine.OpCallC
+			if ir.Opcode(p.sub) == ir.OpCallGo {
+				o.ins.Op = machine.OpCallGo
+			}
+		case pkSyscall:
+			if callIndex < len(e.checkCalls) {
+				o.call = &e.checkCalls[callIndex]
+			}
+			callIndex++
+			o.ins.Op = machine.OpSyscall
+		case pkFrameEnter:
+			o.ins.Op = machine.OpFrameEnter
+		case pkFrameLeave:
+			o.ins.Op = machine.OpFrameLeave
+		case pkRet:
+			o.ins.Op = machine.OpReturn
+			o.terminal = true
+		case pkTailCall:
+			o.ins.Op = machine.OpTailCall
+			o.terminal = true
+		case pkJump:
+			o.ins.Op = machine.OpJump
+			o.targets = []int{labels[p.imm]}
+			o.terminal = true
+		case pkJumpIf, pkJumpIfLong:
+			o.ins.Op = machine.OpJumpIf
+			o.targets = []int{labels[p.imm]}
+		}
+	}
+	allocationCheckTotals.baselineFrames.Add(1)
+	allocationCheckTotals.baselinePhysical.Add(uint64(len(code)))
+	// Baseline engine slots are always eight bytes, also on the 386 target.
+	return checkAllocationFrame(target, ops, slots*2, protected)
+}
+
+func checkAllocationFrame(target machineTarget, ops []allocationFrameOp, slots int, protected map[physReg]bool) error {
+	if len(ops) == 0 {
+		return nil
+	}
+	if protected == nil {
+		protected = map[physReg]bool{}
+	}
+	if target.ReturnAddress().InRegister() {
+		protected[255] = true
+	}
+	starts := map[int]bool{0: true}
+	for i, o := range ops {
+		for _, n := range o.targets {
+			if n >= 0 && n < len(ops) {
+				starts[n] = true
+			}
+		}
+		if o.terminal || len(o.targets) > 0 {
+			if i+1 < len(ops) {
+				starts[i+1] = true
+			}
+		}
+	}
+	order := make([]int, 0, len(starts))
+	for n := range starts {
+		order = append(order, n)
+	}
+	slices.Sort(order)
+	blocks := make([]allocationFrameBlock, len(order))
+	byStart := map[int]int{}
+	for i, n := range order {
+		end := len(ops)
+		if i+1 < len(order) {
+			end = order[i+1]
+		}
+		blocks[i] = allocationFrameBlock{first: n, end: end}
+		byStart[n] = i
+	}
+	for i := range blocks {
+		b := &blocks[i]
+		last := ops[b.end-1]
+		for _, n := range last.targets {
+			if j, ok := byStart[n]; ok {
+				b.succ = append(b.succ, j)
+			}
+		}
+		if !last.terminal && i+1 < len(blocks) {
+			b.succ = append(b.succ, i+1)
+		}
+	}
+	states := make([]*allocationFrameState, len(blocks))
+	entry := &allocationFrameState{slots: make([]int16, slots)}
+	for i := range entry.slots {
+		entry.slots[i] = -1
+	}
+	for i := range entry.regs {
+		entry.regs[i] = int16(i + 1)
+		entry.highs[i] = int16(i + 1)
+	}
+	states[0] = entry
+	queue := []int{0}
+	queued := make([]bool, len(blocks))
+	queued[0] = true
+	fail := func(pos int, where, what string) error {
+		allocationCheckTotals.findings.Add(1)
+		if os.Getenv("NYANJIT_ALLOC_CHECK_TRACE") != "" {
+			for j := max(0, pos-12); j <= pos; j++ {
+				fmt.Fprintf(os.Stderr, "CHECK frame %d %+v words=%d incoming=%v\n", j, ops[j].ins, ops[j].words, ops[j].incoming)
+			}
+		}
+		return fmt.Errorf("%w: %s finalized position %d: %s lost %s", errAllocationCheck, target.Architecture(), pos, where, what)
+	}
+	for len(queue) > 0 {
+		n := queue[0]
+		queue = queue[1:]
+		queued[n] = false
+		in := states[n]
+		st := &allocationFrameState{regs: in.regs, highs: in.highs, slots: slices.Clone(in.slots)}
+		b := blocks[n]
+		for i := b.first; i < b.end; i++ {
+			o := ops[i]
+			p := o.ins
+			switch p.Op {
+			case machine.OpMove, machine.OpFloatMove, machine.OpVectorMove:
+				st.regs[p.A] = st.regs[p.B]
+				st.highs[p.A] = st.highs[p.B]
+			case machine.OpSpill, machine.OpFloatSpill, machine.OpVectorSpill, machine.OpSaveCFloat, machine.OpSaveCVector:
+				for k := range o.words {
+					j := p.Slot + k
+					if j >= 0 && j < len(st.slots) {
+						st.slots[j] = st.regs[p.A]
+						if o.rawStorage && k > 0 {
+							st.slots[j] = st.highs[p.A]
+						}
+					}
+				}
+			case machine.OpReload, machine.OpFloatReload, machine.OpVectorReload, machine.OpRestoreCFloat, machine.OpRestoreCVector:
+				if o.incoming {
+					st.regs[p.A] = 0
+					st.highs[p.A] = 0
+					break
+				}
+				tok := int16(0)
+				for k := range o.words {
+					j := p.Slot + k
+					if j < 0 || j >= len(st.slots) || (st.slots[j] < 0 && (!o.rawStorage || k == 0)) {
+						return fail(i, fmt.Sprintf("slot %d", j), "definitely initialized spill contents")
+					}
+					if k == 0 {
+						tok = st.slots[j]
+					} else if st.slots[j] != tok {
+						tok = 0
+					}
+				}
+				st.regs[p.A] = tok
+				st.highs[p.A] = 0
+				if o.rawStorage && o.words > 1 {
+					st.highs[p.A] = st.slots[p.Slot+1]
+				}
+			case machine.OpSaveLink:
+				if p.Slot >= 0 && p.Slot < len(st.slots) {
+					st.slots[p.Slot] = st.regs[255]
+				}
+			case machine.OpRestoreLink:
+				if p.Slot < 0 || p.Slot >= len(st.slots) || st.slots[p.Slot] < 0 {
+					return fail(i, fmt.Sprintf("slot %d", p.Slot), "saved link-register contents")
+				}
+				st.regs[255] = st.slots[p.Slot]
+			case machine.OpFrameEnter:
+				if p.Imm > 0 {
+					st.regs[254] = st.regs[255]
+				}
+			case machine.OpFrameLeave:
+				st.regs[255] = st.regs[254]
+			case machine.OpCallC, machine.OpCallGo, machine.OpSyscall:
+				if p.Op != machine.OpSyscall && target.ReturnAddress().InRegister() {
+					st.regs[255] = 0
+				}
+				clobbers := allocationIndependentClobbers(target, p)
+				if o.call != nil {
+					clobbers = o.call.clobbers
+				}
+				for _, r := range clobbers {
+					st.regs[r] = 0
+				}
+
+			case machine.OpReturn, machine.OpTailCall:
+				// All link-register targets expand a framed tail call into
+				// FrameLeave followed by the indirect branch. There is no
+				// separate FrameLeave instruction in the physical stream.
+				if p.Op == machine.OpTailCall && p.Imm != 0 && target.ReturnAddress().InRegister() {
+					st.regs[255] = st.regs[254]
+				}
+				for r := range protected {
+					if st.regs[r] != int16(int(r)+1) {
+						name := target.RegisterName(r)
+						if r == 255 {
+							name = "link register"
+						}
+						return fail(i, name, "entry callee-saved register contents")
+					}
+				}
+			case machine.OpConst, machine.OpSymbol, machine.OpLiteralLoad, machine.OpSlotAddress, machine.OpLiteralAddress, machine.OpLoadIncoming:
+				st.regs[p.A] = 0
+				st.highs[p.A] = 0
+			case machine.OpBarrier, machine.OpLiteralData, machine.OpJump, machine.OpJumpIf, machine.OpBranchZero, machine.OpBranchBit, machine.OpLoop, machine.OpJumpTable, machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpStore64, machine.OpStore8, machine.OpStore16, machine.OpStore32, machine.OpStoreAddress, machine.OpStoreOffset, machine.OpPrefetch, machine.OpSaveCondition, machine.OpRestoreCondition, machine.OpSetCount:
+			default:
+				if (p.Op != machine.OpVector || p.Arithmetic != ir.OpVStore) && (p.Op != machine.OpAtomic || p.Arithmetic != ir.OpAtomicStore) {
+					st.regs[p.A] = 0
+					st.highs[p.A] = 0
+				}
+			}
+		}
+		for _, next := range b.succ {
+			changed := false
+			if states[next] == nil {
+				states[next] = &allocationFrameState{regs: st.regs, highs: st.highs, slots: slices.Clone(st.slots)}
+				changed = true
+			} else {
+				dst := states[next]
+				for r, v := range st.regs {
+					if dst.regs[r] != v && dst.regs[r] != 0 {
+						dst.regs[r] = 0
+						changed = true
+					}
+				}
+				for r, v := range st.highs {
+					old := dst.highs[r]
+					merged := old
+					if old < 0 || v < 0 {
+						merged = -1
+					} else if old != v {
+						merged = 0
+					}
+					if merged != old {
+						dst.highs[r] = merged
+						changed = true
+					}
+				}
+				for j, v := range st.slots {
+					old := dst.slots[j]
+					merged := old
+					if old < 0 || v < 0 {
+						merged = -1
+					} else if old != v {
+						merged = 0
+					}
+					if merged != old {
+						dst.slots[j] = merged
+						changed = true
+					}
+				}
+			}
+			if changed && !queued[next] {
+				queue = append(queue, next)
+				queued[next] = true
+			}
+		}
+	}
+	return nil
+}

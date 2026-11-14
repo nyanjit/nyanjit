@@ -121,6 +121,9 @@ func Lower(t Target, program ir.Input, f Func) (*Unit, error) {
 		}
 	}
 	u, err := lowerUnitInput(input, options, kind, boundary)
+	if allocationCheckEnabled && allocationCheckFailure(err) {
+		return nil, err
+	}
 	if err != nil && input.promoted && promotionRetry(err) {
 		// Promotion changes code quality, never what Lower accepts: a
 		// promoted program that exceeds a limit, for example the frame of
@@ -137,6 +140,11 @@ func Lower(t Target, program ir.Input, f Func) (*Unit, error) {
 	if kind == emitLayoutText && options.ManagedCalls {
 		for _, ins := range input.code {
 			u.hostGateways = u.hostGateways || ins.Op == opCallC
+		}
+	}
+	if allocationCheckEnabled {
+		if checkErr := checkAllocationUnit(u); checkErr != nil {
+			return nil, checkErr
 		}
 	}
 	return u, nil
