@@ -113,7 +113,9 @@ They are independent, so start them in one message. Give each:
 - Concurrency determinism, including `-race`.
 - IR mutation pre vs post, extended to whatever fields the round touched.
 
-Start from `assets/harness/` + `assets/scripts/`.
+Start from `assets/harness/` + `assets/scripts/`. For listing equivalence
+over all six targets, including the scenario shapes and the external wao
+corpus, use `assets/listing/` with `compile/scenariofuzz`.
 
 **b. Fixes review** (CPUs 10–13):
 - give a per-item verdict for the handoff;
@@ -137,6 +139,10 @@ time/allocs.
   required fix.
 - So is anything that validation accepts and lowering then rejects with
   `invalid function` / "no materializable source".
+- When a round adds a regression test or claims a suite covers a bug class,
+  check it with planted faults: revert the fix, plant a neighbouring fault,
+  and count failing seeds (`references/planted-faults.md`). Run non-host
+  targets with the `nyanjit-qemu` skill.
 
 ### 5. Write the handoff
 

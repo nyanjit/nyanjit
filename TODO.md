@@ -1411,6 +1411,42 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
   (`callHomeSaved`) would restore a register cycle in place of a slot store and load
   (336 riscv64/loong64 rows in the verifier's differential). Changes listings: needs its
   own differential.
-- [ ] Bring the call-cycle execution generator (six and eight arguments, mixed widths,
-  Select, dynamic targets; `.agents-workspace/tmp/amd64-f818-20261112/study/h-fix/zzverify/`)
-  into a maintained in-tree corpus, as part of `.agents/docs/test-scenarios-plan.md`.
+- [x] Bring the call-cycle execution generator in-tree: `compile/scenariofuzz`
+  (test-only), landed 2026-11-14 (JOURNAL).
+- [x] Test gaps from the 2026-11-13 baseline: the default `compile/scenariofuzz`
+  run on arm64 now fails on M03 (a call-cycle temporary holding a live SSA value)
+  and M09 (a modified Var home not stored on scope exit), and the allocation
+  checker flags both (JOURNAL 2026-11-14).
+- [ ] Still unreached by the shipped suites: the per-call link-register save
+  (`compile/compiler.go:1759`, `!emitter.linkSavedInFrame()`; the review listing
+  harness reaches it only on riscv64) and the edge move from an integer slot into
+  an FP register (`compile/emitter_control.go:1278`).
+
+## Broader compiler checks: follow-ups (2026-11-14)
+
+Context: [JOURNAL.md](.agents/docs/JOURNAL.md) "Allocation checker and test-only
+scenario package" and `.agents/docs/test-scenarios-plan.md`.
+
+- [ ] Allocation checker gaps shown by fresh planted faults it missed (each one a
+  real miscompile class that only `instrument/irconform` caught):
+  - the moves of two-word results into their ABI registers in `finishPair`,
+    after the allocation walk;
+  - the x86 two-address expansion `MOV A,B; OP A,C`, which destroys C when
+    A == C (386 OpBinary; only amd64 Select is modelled);
+  - binary32 values in 64-bit FP registers (riscv64 NaN-boxing, the ppc64le
+    single format).
+- [ ] New `compile/scenariofuzz` shapes. A 33-fold seed range added no kill, so
+  shapes are the limit, not seeds:
+  - an entry canary that checks callee-saved GPRs and FPRs survive;
+  - two-word results on 64-bit targets;
+  - 8- and 16-bit arithmetic followed by a narrowing on amd64;
+  - a constant Var set while its old value is still live;
+  - binary32 constants under register pressure.
+- [ ] The checker's cost when enabled: 2.4x median, 311x worst
+  (amd64 `many-vars-loop`, 8.9 ms to 2.8 s, 60 M allocations).
+- [ ] Outside the checker's model: flags, store effects, slot aliasing after
+  encoding, encoders and `Stream` rewrites, the Online allocator, 386 paired and
+  vector operand reads, baseline SSA/Var identity, and the obligations it still
+  takes from `regalloc.Residency` and the home plan.
+- [ ] A new held-out fault set before the next review. M01-M17, H01-H13 and
+  G01-G13 are all development faults now; keep G01-G13 unread by implementers.

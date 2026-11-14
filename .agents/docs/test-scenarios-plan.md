@@ -2,7 +2,9 @@
 
 Status: proposed by the main session, agreed by the user on 2026-11-12 as the
 step before any redesign of the register home and allocation layer. Step 1
-(the baseline) is running; nothing below has landed.
+(the baseline) is done, see "Baseline results"; the f818 fix landed in
+9e941d8 with its regression test. Step 2 landed on 2026-11-14 within the
+limits in "Step 2 results". Step 3 and a new held-out review remain.
 
 ## Why
 
@@ -63,13 +65,24 @@ measured bar for "broad enough" before the allocation layer is redesigned.
     - Plain and hardened.
     - Every context.
     - Small `BytesAvailable`.
+    - The Online allocator switch (`NYANJIT_INTERNAL_ONLINE_ALLOCATION=1`),
+      if Online is to become the default.
+15. **Nested-scope Vars.** Vars declared in inner scopes, given a different
+    home there, modified, then read in the parent after the scope exits. The
+    generator declares every Var in the entry block (`gen.go:735-738`).
+16. **Live values at call cycles.** Call-argument cycles where every free
+    register outside the call's fixed set holds an SSA value live past the
+    call, not only a Var home.
 
 ## Corpus
 
-11. wao's lowered IR for `sql.wasm` (4,114 functions; SQLite is public
-    domain), frozen in-tree and run through oracles 1 and 2 on every target.
-    It is refreshed only by a deliberate step, because the opcode numbering
-    moves.
+11. wao's lowered IR for `sql.wasm` (1,403 functions; 4,114 is all 17 of
+    wao's test modules), run through oracles 1 and 2 on every target. It stays
+    out of git (the user's decision, 2026-11-13): `NYANJIT_CORPUS` names the
+    file and `NYANJIT_CORPUS_WORLD` the synthetic memory and imports, and the
+    tests skip without them. Records name opcodes symbolically, so renumbering
+    does not break them. Regeneration steps and provenance are in
+    `.agents-workspace/tmp/test-scenarios-r2-20261113/report.txt`.
 
 ## Tooling
 
@@ -88,17 +101,83 @@ measured bar for "broad enough" before the allocation layer is redesigned.
 
 ## API
 
-Moving the generator, the recorder or the reducer into the repository means
-new packages under `instrument/`, so new exported identifiers. Exact
-signatures go to the user before anything lands. Coverage and mutants need no
-API.
+The generator, recorder, corpus loader, memory guard and checker sweep live in
+`compile/scenariofuzz`, which has only `_test.go` files, so they export
+nothing. The checker is unexported code behind a build tag. A reducer or other
+tooling with exported API needs the user's approval of its exact signatures.
+
+## Baseline results (2026-11-13)
+
+Measured on `4145d92`, work dir `.agents-workspace/tmp/test-baseline-20261112/`
+(`state-notes.txt`, `logs/results.txt`, `logs/covtable.md`, `patches/`).
+
+Suites:
+- S1, native `go test` over the module;
+- S2, the compile and irconform test binaries for amd64 under QEMU;
+- S3, the execution generator (seeds 0:40, every preset), on arm64 and on
+  amd64 under QEMU;
+- S4, the preserved-register check.
+
+- **The default path is the direct walk.** Default compiles use the walk
+  in `compile/compiler.go` with `regalloc.Residency`. `regalloc.Online` and
+  `compile/allocation_online*.go` run only with
+  `NYANJIT_INTERNAL_ONLINE_ALLOCATION=1`. Their files are at 0% in every
+  suite, and `online.go` is reached only by `backend/regalloc`'s own tests.
+- **Coverage of the default path:**
+  - S1 reaches `compiler.go` 79.9% (S3 36.3%). Label homes, edge transfers
+    and scoped Vars are at 95-98%.
+  - The register-pressure (`needed`) branch and P2's `hotCalls` are
+    reached, but only with at most 9 Vars; f818 has 20.
+  - Never reached:
+    - the call-cycle slot fallback (`compiler.go:1667-1682`), which the f818
+      fix relies on;
+    - the link-register save around a call (`compiler.go:1709-1731`);
+    - the edge move from an integer slot into an FP register
+      (`emitter_control.go:1230`).
+  - S3 never reaches 386 paths, multi-word slot reuse, `LoadIncoming` or
+    the Var slot layout.
+- **The f818 bug passes every suite.** `4145d92` passes:
+  - S1: 1,419 tests and 30,302 subtests;
+  - S2: 7 binaries;
+  - S3: 2,036,400 runs;
+  - S4.
+  `785a6e4` passes them too, although 3,083 listing rows differ.
+- **Planted faults:** 13 on the default path. Caught by S1 12, S2 12, S3 11,
+  any suite 12. Survivors:
+  - M03: the call-cycle temporary may hold a live value. It survives every
+    suite and also the new f818 test on HEAD (arm64, amd64, ppc64le);
+    shape 16.
+  - M09: a modified Var home is not stored on scope exit. It survives S3;
+    shape 15.
+  - M14, in Online's `scratch()`, is caught only by `regalloc`'s unit
+    tests.
+- **The score flatters the suites:** most planted faults break every call
+  or edge of their kind and die on the first seed. Method:
+  `.agents/skills/nyanjit-review-rounds/references/planted-faults.md`.
+
+## Step 2 results (2026-11-14)
+
+See JOURNAL "Allocation checker and test-only scenario package".
+- **Delivered:** oracle 1 (call traces and `irinterp` results), oracle 2 (the
+  allocation checker, tag `nyanjit_alloc_check`), the external wao corpus, and
+  shapes 6, 7, 8, 15 and 16 in `compile/scenariofuzz`.
+- **Held-out score after round 2** (11 fresh faults): checker 8 with the corpus
+  and 6 without, default `scenariofuzz` 5, a 33-fold seed range 5, old native
+  suites 8. More seeds added nothing; new shapes are listed in TODO.md.
+- **Not covered by the checker:** two-word result moves after the walk, x86
+  two-address expansion, binary32 in 64-bit FP registers, flags, stores, slot
+  aliasing after encoding, the encoder, the Online allocator and baseline
+  identity. It still takes live values from `regalloc.Residency`.
+- **Open:** oracle 3 (metamorphic), oracle 4 across targets (needs logical
+  pointer identity for the corpus), shapes 9 and 10, the reducer and coverage
+  tooling.
 
 ## Order
 
-1. **Baseline** (running): coverage of the existing suites, the mutant matrix,
-   and whether any existing suite fails on `4145d92`. Work dir:
-   `.agents-workspace/tmp/test-baseline-20261112/`.
-2. Oracles 1 and 2 with the wao corpus, then shapes 6 to 8.
-3. The reducer, metamorphic transforms, then the rest.
-4. Re-run the mutant matrix after each step; the redesign decision uses its
-   result.
+1. **Baseline:** done (above).
+2. **Oracles 1 and 2 with the wao corpus, shapes 6 to 8, 15 and 16:** done
+   (above).
+3. The new shapes from TODO.md, the reducer, metamorphic transforms, then the
+   rest.
+4. Re-run the fault matrix after each step against a new held-out set; the
+   redesign decision uses that result, not development-set scores.

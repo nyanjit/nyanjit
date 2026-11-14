@@ -16,7 +16,9 @@
   * `deep-sleep` merges overlapping LTM documents into syntheses;
   * `reconcile-journal-ltm` audits that the journal's durable content is really in LTM, then removes consolidated entries;
   * `distill-memories` promotes durable LTM knowledge into `README.md`, `docs/`, `FORMS.md` and `.agents/docs/QUALITY_GATE.md`;
-  * `nyanjit-jit-bench`, `nyanjit-review-rounds` and `nyanjit-security-review` are the benchmark, review and security procedures.
+  * `nyanjit-jit-bench`, `nyanjit-review-rounds` and `nyanjit-security-review` are the benchmark, review and security procedures;
+  * `nyanjit-miscompile-hunt` traces wrong code in a downstream program to the instruction, the compiler rule and a regression test that is shown to fail without the fix;
+  * `nyanjit-qemu` runs test binaries for the other five targets under QEMU user mode (`run.sh`), with the sysroots, CPU models and bounds.
 
 # Rules and protocols
 

@@ -3758,3 +3758,72 @@ verifier reproduced this on 400,608 rows (462 changed: amd64 122, riscv64 232, l
 caught), wao's amd64 TestSQLite (unfixed 2/2 fail, fixed 2/2 pass), the gates and an empty API diff. BenchmarkZZX never
 reaches the changed scan, so compile time was not timed. Cost: on riscv64 and loong64 the fix replaces some correct register
 cycles with a slot store and load (TODO).
+
+## 2026-11-14 — Allocation checker and test-only scenario package
+
+Step 2 of `.agents/docs/test-scenarios-plan.md`, done by Codex in three rounds
+(work dirs `.agents-workspace/tmp/test-scenarios-20261113/`, `-r2-20261113/` and
+`-r3-20261114/`), each verified by an independent reviewer.
+
+What landed:
+- **Allocation checker** (`compile/allocation_check_*.go`, build tag
+  `nyanjit_alloc_check`, off by default). It interprets the allocated machine
+  stream of the optimized direct walk before encoding, with one token per value
+  part, and reports the position, the register or slot and the value lost. It
+  requires that a definition physically writes its result, keeps widths through
+  moves, spills and reloads, checks physical operand reads for integer, load,
+  store, select and atomic forms, and starts each edge from the predecessor's
+  state. Call and syscall clobbers come from hand-written tables that cite the
+  psABI, Go's internal ABI and the kernel's vDSO syscall wrappers, not from
+  `backend/abi`. The baseline tier gets frame and storage checks only.
+- **`compile/scenariofuzz`**, all `_test.go`: generator shapes 6, 7, 8, 15 and
+  16, a call recorder compared against `irinterp` (call trace and results), the
+  managed context with `Bind`, an arm64 known-callee fixture, the tagged checker
+  sweep and the external corpus runner. The default `go test` takes 0.3 s on
+  arm64 and under 10 s per target under QEMU; larger ranges are opt-in.
+- With the tag off, every compile-package text symbol keeps its name and size on
+  arm64, amd64 and 386, and 207,751 deterministic listing rows match `9e941d8`.
+  No exported API changed.
+
+Decisions (the user's, 2026-11-13):
+- **The wao SQLite corpus stays out of git.** Rejected: a reduced subset under
+  2 MB in `compile/testdata`, which would need NOTICE entries for its MIT and
+  NCSA parts; the full 12.5 MB file would have doubled the repository. Tests
+  read `NYANJIT_CORPUS` (and `NYANJIT_CORPUS_WORLD` to execute) and skip
+  without it. The regeneration steps are in the round 2 report; the wao tree
+  it was captured from had local changes, saved there as a patch.
+- **The corpus memory guard lives in the test.** Rejected: an `Options` hook in
+  `instrument/irinterp` (new API) and Codex's first version, a build tag with a
+  process-global lock in `irinterp` that deadlocked when `Options.Call`
+  re-entered `Run`. The test now inserts checks into a copy of the IR, and
+  `irinterp` is unchanged.
+- **The harness is a test-only package under `compile/`,** like
+  `compile/varfuzz`, rather than an `instrument/` package with exported API.
+  The listing and equivalence driver went to the review-rounds skill assets.
+
+Bug classes and which layer caught them:
+- Round 1's checker caught 15 of its 16 development faults but only 1 of 6
+  faults the reviewer held out. It adopted whatever value sat in the result
+  register, ignored move widths and read clobbers from `backend/abi`, so a
+  missing move, a 32-bit copy of a 64-bit value and a missing R11 clobber all
+  passed.
+- After round 2, 11 fresh held-out faults: the checker caught 8 with the wao
+  corpus and 6 without it, the default `scenariofuzz` run 5, a 33-fold seed range
+  still 5, and the old native suites 8 (6 by wrong results). The checker's three
+  misses are real miscompile classes that only `instrument/irconform` caught:
+  two-word result moves in `finishPair` after the walk, x86 two-address
+  expansion destroying an operand on 386, and binary32 values in 64-bit FP
+  registers (TODO).
+- The default `scenariofuzz` run on arm64 fails on M03 (a call-cycle temporary
+  holding a live SSA value), M09 (a Var home not stored on scope exit) and the
+  f818 revert, which no suite caught at the 2026-11-13 baseline. M03 and the
+  f818 revert show up as wrong results through the known-callee fixture; the
+  call trace alone misses them.
+- The checker flags f818 on a literal `4145d92` archive ("R12 lost Var 1"), and
+  the review's loong64 finding (the syscall witness listed only R4) is fixed: the
+  sweep now catches R13 dropped from the compiler's loong64 syscall clobbers.
+
+Measurements: the opt-in six-configuration sweep compiled 293,208 rows on all
+six targets and both tiers with 0 findings. The checker's cost when enabled is
+2.4x median and 311x worst (amd64 `many-vars-loop`, 8.9 ms to 2.8 s); off, it
+costs nothing.
