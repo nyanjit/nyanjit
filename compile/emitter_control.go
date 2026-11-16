@@ -889,6 +889,11 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	}
 	edgeTempBase := maxLogicalSlots
 	edgeTempSlots := 0
+	// convertBinary32 converts binary32 values leaving an FP home for an
+	// integer one; scratchHeld records an edge that does so over a source in
+	// the edge scratch register, which then needs the edge scratch slot.
+	convertBinary32 := binary32FloatHomesNotBits(target)
+	scratchHeld := false
 	if wideReturn {
 		edgeTempSlots = 1
 	}
@@ -951,10 +956,11 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			if plan.slots > edgeTempSlots {
 				edgeTempSlots = plan.slots
 			}
+			scratchHeld = scratchHeld || convertBinary32 && edgeConvertsOverScratch(edge.args, e.labelRegisters[edge.label], exportHomes[id-1], plan)
 		}
 	}
 	edgeScratchSlot := edgeTempBase + edgeTempSlots
-	needsEdgeScratchSave := onlineEdges == nil && (target.RegisterBits() == 32 || options.Stack == abi.StackNoUse)
+	needsEdgeScratchSave := onlineEdges == nil && (target.RegisterBits() == 32 || options.Stack == abi.StackNoUse || scratchHeld)
 	for _, regs := range e.labelRegisters {
 		for _, r := range regs {
 			needsEdgeScratchSave = needsEdgeScratchSave || onlineEdges == nil && r >= 0 && backend.IsVectorRegister(physReg(r))
@@ -1175,12 +1181,35 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			if err != nil {
 				return err
 			}
+			// A conversion for a slot may find the scratch holding a source.
+			saveScratch := convertBinary32 && edgeConvertsOverScratch(ids, e.labelRegisters[label], currentHomes, plan)
+			scratchSaved := false
 			for _, i := range order {
 				if e.labelRegisters[label][i] >= 0 {
 					continue
 				}
 				home := sources[i]
 				destination := e.labelSlots[label][i]
+				if convertBinary32 && home.Float && home.Bits == 32 && (home.Register >= 0 || home.Slot >= 0) {
+					// Overflow label slots hold integer bits, including when a
+					// different edge gives the same value an FP register home.
+					if saveScratch && !scratchSaved {
+						emitHomeSpill(stream, plan.scratch, edgeScratchSlot)
+						scratchSaved = true
+					}
+					if home.Register >= 0 {
+						emitHomeMove(stream, 32, plan.scratch, physReg(home.Register))
+					} else {
+						emitHomeReload(stream, backend.VectorRegister(0), home.Slot, 64)
+						emitHomeMove(stream, 32, plan.scratch, backend.VectorRegister(0))
+					}
+					emitHomeSpill(stream, plan.scratch, destination)
+					if scratchSaved {
+						emitHomeReload(stream, plan.scratch, edgeScratchSlot)
+					}
+					written[plan.scratch] = true
+					continue
+				}
 				if home.Register >= 0 {
 					emitHomeSpill(stream, physReg(home.Register), destination, home.Bits)
 				} else if home.Slot == destination {
@@ -1297,6 +1326,10 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 						emitHomeReload(stream, plan.scratch, move.home.Slot)
 						emitHomeMove(stream, move.home.Bits, move.dst, plan.scratch)
 						emitHomeReload(stream, plan.scratch, edgeScratchSlot)
+					} else if convertBinary32 && move.home.Float && move.home.Bits == 32 && !backend.IsVectorRegister(move.dst) {
+						// F0 is outside the FP pools; convert the spill to binary32 bits.
+						emitHomeReload(stream, backend.VectorRegister(0), move.home.Slot, 64)
+						emitHomeMove(stream, 32, move.dst, backend.VectorRegister(0))
 					} else {
 						emitHomeReload(stream, move.dst, move.home.Slot, move.home.Bits)
 					}

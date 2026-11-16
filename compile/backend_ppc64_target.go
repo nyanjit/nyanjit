@@ -17,6 +17,10 @@ type ppc64Target struct {
 	managed bool
 }
 
+// binary32FloatHomeNotBits reports that a binary32 value in an FP register
+// or FP spill slot is not its integer bits: both hold it in double format.
+func (*ppc64Target) binary32FloatHomeNotBits() bool { return true }
+
 // onesCountNative reports POPCNTD and POPCNTW, in the POWER8 floor.
 func (*ppc64Target) onesCountNative(uint8) bool { return true }
 

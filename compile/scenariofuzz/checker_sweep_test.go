@@ -204,7 +204,7 @@ func TestAllocationCheckerSweep(t *testing.T) {
 			}
 			if wantGroup("scenario") {
 				for seed := first; seed < last; seed++ {
-					for _, shape := range []int{6, 7, 8, 15, 16} {
+					for _, shape := range []int{6, 7, 8, 15, 16, 17, 18, 19, 20, 21} {
 						for _, arity := range []int{6, 8} {
 							widths := scenarioWidths(arity, shape == 7 && seed%2 == 0)
 							env := scenarioEnv{targets: [2]uint64{0x1000, 0x2000}, widths: [2][]uint8{scenarioWidths(6, false), widths}}
@@ -220,6 +220,9 @@ func TestAllocationCheckerSweep(t *testing.T) {
 							}
 							f := fn
 							f.Context = compile.ContextForeign
+							if shape == 18 {
+								f.Context = compile.ContextNative
+							}
 							checkConfigs("scenario", fmt.Sprintf("shape%d/seed%d/arity%d", shape, seed, arity), arch, tier, compile.TargetSpec{}, program, f)
 						}
 					}

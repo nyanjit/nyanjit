@@ -20,6 +20,11 @@ type loong64Target struct {
 // reports none: the inline count is always correct.
 func (t *loong64Target) onesCountNative(uint8) bool { return t.target != nil && t.target.vectorLSX() }
 
+// binary32FloatHomeNotBits reports that a binary32 value in an FP register
+// or FP spill slot is not its integer bits: the upper word of the register
+// is not specified, and fst.d spills keep it.
+func (*loong64Target) binary32FloatHomeNotBits() bool { return true }
+
 type loong64ByteAdapter struct{ *targetloong64.ByteAssembler }
 type loong64TextAdapter struct{ *targetloong64.TextAssembler }
 

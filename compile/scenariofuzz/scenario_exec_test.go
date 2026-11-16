@@ -24,6 +24,9 @@ import (
 type scenarioCounts struct {
 	Programs, Units, Inputs, Calls, TraceMismatches, ResultMismatches, Errors, Refused                        int
 	MaxInstructions, MaxVars, Scopes, InnerVars, LiveAcross, DuplicateArgs, MixedWidths, FloatArgs, StackArgs int
+	CanaryMismatches                                                                                          int
+	Reach                                                                                                     map[string]int
+	Refusals                                                                                                  map[string]int
 }
 
 func scenarioWidths(arity int, mixed bool) []uint8 {
@@ -58,12 +61,12 @@ func runScenarioTests(t *testing.T, goCall bool) {
 			t.Fatalf("invalid SCENARIO_SIZE %q", s)
 		}
 	}
-	shapes := []int{6, 7, 8, 15, 16}
+	shapes := []int{6, 7, 8, 15, 16, 17, 18, 19, 20, 21}
 	if s := os.Getenv("SCENARIO_SHAPES"); s != "" {
 		shapes = nil
 		for _, v := range strings.Split(s, ",") {
 			x, err := strconv.Atoi(v)
-			if err != nil || x != 6 && x != 7 && x != 8 && x != 15 && x != 16 {
+			if err != nil || x != 6 && x != 7 && x != 8 && x != 15 && x != 16 && (x < 17 || x > 21) {
 				t.Fatalf("invalid SCENARIO_SHAPES member %q", v)
 			}
 			shapes = append(shapes, x)
@@ -153,7 +156,7 @@ func runScenarioTests(t *testing.T, goCall bool) {
 					key := fmt.Sprintf("shape%d/tier%d/hard%v/go%v", shape, tier, hard, goCall)
 					c := totals[key]
 					if c == nil {
-						c = &scenarioCounts{}
+						c = &scenarioCounts{Reach: map[string]int{}, Refusals: map[string]int{}}
 						totals[key] = c
 					}
 					c.Programs++
@@ -174,6 +177,9 @@ func runScenarioTests(t *testing.T, goCall bool) {
 					c.FloatArgs += m.FloatArgs
 					c.StackArgs += m.StackArgs
 					ctx := compile.ContextForeign
+					if shape == 18 {
+						ctx = compile.ContextNative
+					}
 					if goCall {
 						ctx = compile.ContextGoManaged
 					}
@@ -189,8 +195,14 @@ func runScenarioTests(t *testing.T, goCall bool) {
 						t.Fatal(e)
 					}
 					u, e := compile.Lower(target, p, f)
+					if shape == 18 && (goCall || runtime.GOARCH == "386") && errors.Is(e, compile.ErrBackendLimit) {
+						c.Refused++
+						c.Refusals["wide-result-entry"]++
+						continue
+					}
 					if hard && (runtime.GOARCH == "riscv64" || runtime.GOARCH == "loong64") && errors.Is(e, compile.ErrUnsupported) && strings.Contains(e.Error(), "hardening control flow") {
 						c.Refused++
+						c.Refusals["hardening-control-flow"]++
 						continue
 					}
 					if e != nil {
@@ -203,6 +215,7 @@ func runScenarioTests(t *testing.T, goCall bool) {
 					var limit *compile.LimitError
 					if goCall && errors.As(e, &limit) && limit.Kind == compile.LimitFrameBytes {
 						c.Refused++
+						c.Refusals["managed-frame-limit"]++
 						continue
 					}
 					if e != nil {
@@ -217,9 +230,59 @@ func runScenarioTests(t *testing.T, goCall bool) {
 						continue
 					}
 					c.Units++
+					for key, count := range m.Reach {
+						c.Reach["ir/"+key] += count
+					}
+					observed := scenarioObserve1819(shape, runtime.GOARCH, u)
+					if observed == nil {
+						observed = map[string]int{}
+					}
+					if shape == 17 && !goCall {
+						entryReach, err := scenarioObserve17(runtime.GOARCH, u)
+						if err != nil {
+							code.Close()
+							t.Fatal(err)
+						}
+						for key, count := range entryReach {
+							observed[key] += count
+						}
+					}
+					for key, count := range scenarioObserve2021(shape, runtime.GOARCH, u) {
+						if observed == nil {
+							observed = map[string]int{}
+						}
+						observed[key] += count
+					}
+					for key, count := range observed {
+						c.Reach["physical/"+key] += count
+					}
+					var canary *scenarioCanary
+					if shape == 17 && !goCall {
+						canary, e = newScenarioCanary(t, code)
+						if e != nil {
+							code.Close()
+							t.Fatalf("shape17 canary: %v", e)
+						}
+					}
 					for i, in := range inputs {
 						buf.reset()
-						lo, hi, e := code.CallPair(execution.Words(uintptr(in[0]), uint32(in[1]), uint32(in[2]), uint32(in[3]), uint32(in[4]), uint32(in[5]))...)
+						args := execution.Words(uintptr(in[0]), uint32(in[1]), uint32(in[2]), uint32(in[3]), uint32(in[4]), uint32(in[5]))
+						var lo, hi uintptr
+						var e error
+						if canary == nil {
+							lo, hi, e = code.CallPair(args...)
+						} else {
+							lo, hi, e = canary.call(args)
+							gp, fp := canary.registerCounts()
+							c.Reach["canary/gpr-checks"] += gp
+							c.Reach["canary/fpr-checks"] += fp
+							if e != nil && strings.HasPrefix(e.Error(), "CANARY ") {
+								c.CanaryMismatches++
+								failedSeeds[fmt.Sprintf("%d/%d", shape, seed)] = true
+								t.Errorf("CANARY %s seed%d input%d: %v", key, seed, i, e)
+								e = nil // Retain the independent trace and result observations.
+							}
+						}
 						runtime.KeepAlive(buf)
 						c.Inputs++
 						c.Calls += len(traces[i])
@@ -243,13 +306,16 @@ func runScenarioTests(t *testing.T, goCall bool) {
 								}
 							}
 						}
-						if oracle != "trace" && !wants[i].Matches(uint64(lo), uint64(hi)) {
+						if oracle != "trace" && !scenarioResultMatches(wants[i], lo, hi) {
 							c.ResultMismatches++
 							failedSeeds[fmt.Sprintf("%d/%d", shape, seed)] = true
 							if c.ResultMismatches <= 3 {
 								t.Errorf("RESULT %s seed%d input%d got%x:%x want%v", key, seed, i, hi, lo, wants[i])
 							}
 						}
+					}
+					if canary != nil {
+						canary.close()
 					}
 					code.Close()
 				}
@@ -274,6 +340,13 @@ func runScenarioTests(t *testing.T, goCall bool) {
 		os.WriteFile(path, raw, 0600)
 	}
 	t.Logf("SCENARIO_SUMMARY %s", raw)
+}
+
+func scenarioResultMatches(want irinterp.Result, lo, hi uintptr) bool {
+	if unsafe.Sizeof(uintptr(0)) == 4 && want.Bits == 64 {
+		return want.Matches(execution.Wide(lo, hi), 0)
+	}
+	return want.Matches(uint64(lo), uint64(hi))
 }
 
 func scenarioOracle(t *testing.T) string {

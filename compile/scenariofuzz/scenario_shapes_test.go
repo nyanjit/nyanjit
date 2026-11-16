@@ -21,9 +21,22 @@ type scenarioMeta struct {
 	Shape                                                                                                             int
 	Seed                                                                                                              int64
 	Instructions, Vars, Calls, Loops, Scopes, InnerVars, LiveAcross, DuplicateArgs, MixedWidths, FloatArgs, StackArgs int
+	Reach                                                                                                             map[string]int
 }
 
 func scenarioProgram(shape int, seed int64, size int, env scenarioEnv) (*ir.SealedProgram, scenarioMeta, error) {
+	switch shape {
+	case 17:
+		return scenarioProgram17(seed, size, env)
+	case 18:
+		return scenarioProgram18(seed, size, env)
+	case 19:
+		return scenarioProgram19(seed, size, env)
+	case 20:
+		return scenarioProgram20(seed, size, env)
+	case 21:
+		return scenarioProgram21(seed, size, env)
+	}
 	meta := scenarioMeta{Shape: shape, Seed: seed, Loops: 1}
 	rng := rand.New(rand.NewSource(seed))
 	b := n.NewBuilder()

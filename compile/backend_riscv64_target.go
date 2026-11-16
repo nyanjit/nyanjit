@@ -98,6 +98,11 @@ func (t *riscv64Target) CanCountZeros(op ir.Opcode, w uint8) bool {
 
 func (t *riscv64Target) CanAndNot(w uint8) bool { return t.profile.Has("zbb") && w == 64 }
 
+// binary32FloatHomeNotBits reports that a binary32 value in an FP register
+// or FP spill slot is not its integer bits: registers hold it NaN-boxed,
+// and fsd spills keep the box in the upper word.
+func (*riscv64Target) binary32FloatHomeNotBits() bool { return true }
+
 // onesCountNative reports Zbb CPOP and CPOPW.
 func (t *riscv64Target) onesCountNative(uint8) bool { return t.profile.Has("zbb") }
 

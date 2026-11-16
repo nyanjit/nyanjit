@@ -32,6 +32,29 @@ func planEdgeTransfer(ids []int, destinationRegisters, destinationSlots []int,
 	}, err
 }
 
+// binary32FloatHomesNotBits reports the target's binary32FloatHomeNotBits:
+// edges then convert a binary32 value moving from an FP register or FP spill
+// slot to an integer home, which holds the zero-extended binary32 bits.
+func binary32FloatHomesNotBits(target machineTarget) bool {
+	format, ok := target.(interface{ binary32FloatHomeNotBits() bool })
+	return ok && format.binary32FloatHomeNotBits()
+}
+
+// edgeConvertsOverScratch reports whether an edge converts a binary32 FP
+// register source for an overflow label slot through plan.scratch while
+// plan.scratch holds a source of the same edge. The planner keeps the
+// scratch free only for slot and constant sources, so the emitter saves it
+// in the edge scratch slot around such conversions.
+func edgeConvertsOverScratch(ids, destinationRegisters []int, homes map[int]exportLocation, plan edgeTransferPlan) bool {
+	converts, held := false, false
+	for i, id := range ids {
+		home := homes[id]
+		held = held || plan.scratchSave < 0 && home.Register == int(plan.scratch)
+		converts = converts || destinationRegisters[i] < 0 && home.Float && home.Bits == 32 && home.Register >= 0
+	}
+	return converts && held
+}
+
 // orderEdgeSlots appends the indices of slot writes in reader-before-writer
 // order. sources already refer to snapshot temporaries, so cycles are broken.
 // Slot writes precede register destinations; the planner snapshots any source
