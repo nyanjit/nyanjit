@@ -3473,9 +3473,15 @@ func emitSelectedOperation(emitter machineEmitter, target machineTarget, values 
 		emitter.aliasCarryValue(ins.Dst, ins.A, uint8(ins.Imm))
 		emitter.aliasFlagValue(ins.Dst, ins.A, uint8(ins.Imm))
 	case mSignExtend:
-		emitter.signExtend(dst, inputRegs[0], uint8(ins.Imm))
+		width := uint8(64)
+		if target.Architecture() == "arm64" && ins.Bits == 32 {
+			width = 32
+			emitter.(*physicalEmitter).append(physicalInsn{Op: pSignExtend, Bits: 32, A: dst, B: inputRegs[0], Imm: ins.Imm, FlagRequest: machine.FlagSign | machine.FlagZero})
+		} else {
+			emitter.signExtend(dst, inputRegs[0], uint8(ins.Imm))
+		}
 		emitter.bindFlagValue(ins.Dst, ins.A, -1, ir.OpSignExtend, false)
-		emitter.(*physicalEmitter).machineStream().AliasSignExtendedValue(ins.Dst, ins.A, uint8(ins.Imm), 64)
+		emitter.(*physicalEmitter).machineStream().AliasSignExtendedValue(ins.Dst, ins.A, uint8(ins.Imm), width)
 	case mCarryBit:
 		mode := machine.CarryOperands
 		if reusableWordCarry(emitter.currentFlags().Carry, ins.Arithmetic, ins.Bits, ins.A, ins.B, values) {
@@ -3524,7 +3530,13 @@ func emitSelectedOperation(emitter machineEmitter, target machineTarget, values 
 	case mScaled:
 		emitter.scaled(dst, inputRegs[0], inputRegs[1], ins.Imm, ins.Disp)
 	case mMulAdd:
-		emitter.mulAdd(dst, inputRegs[0], inputRegs[1], inputRegs[2])
+		if target.Architecture() == "arm64" && ins.Bits == 32 {
+			// Bits is private compiler metadata here: the public machine
+			// MulAdd operation remains the full-register form.
+			emitter.(*physicalEmitter).append(physicalInsn{Op: pMulAdd, Bits: 32, A: dst, B: inputRegs[0], C: inputRegs[1], D: inputRegs[2]})
+		} else {
+			emitter.mulAdd(dst, inputRegs[0], inputRegs[1], inputRegs[2])
+		}
 	case mSelect:
 		if len(ins.Args) != 0 {
 			// A fused comparison: its operands are zero-extended or

@@ -83,3 +83,81 @@ func TestNarrowedExpansionsDoNotRepeatMasks(t *testing.T) {
 		}
 	}
 }
+
+func TestARM64ImmediateShiftZeroExtension(t *testing.T) {
+	for _, op := range []ir.Opcode{ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight} {
+		for _, width := range []uint8{8, 16, 32, 64} {
+			ins := physicalInsn{Op: pShift, Arithmetic: op, Bits: width, A: 1}
+			got := arm64ZeroExtended(ins)
+			want := uint8(0)
+			if width == 32 {
+				want = 32
+			}
+			if got != want {
+				t.Errorf("shift %v width %d: fact %d want %d", op, width, got, want)
+			}
+		}
+	}
+	if got := arm64ZeroExtended(physicalInsn{Op: machine.OpFloatCompare, A: 2}); got != 1 {
+		t.Errorf("floating compare fact %d, want 1", got)
+	}
+	if got := arm64ZeroExtended(physicalInsn{Op: machine.OpFloatCompare, A: 31}); got != 0 {
+		t.Errorf("discarded floating result fact %d, want 0", got)
+	}
+}
+
+func TestARM64ImmediateShiftMasks(t *testing.T) {
+	for _, op := range []ir.Opcode{ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight} {
+		p := &ir.Program{Arity: 1, Result: 2, Instructions: []ir.Instruction{
+			{Op: ir.OpParam, Bits: 32},
+			{Op: op, Bits: 32, A: 0, Imm: 3},
+			{Op: ir.OpCastUnsigned, Bits: 64, A: 1},
+		}}
+		u, err := lowerUnit(p, TargetSpec{Architecture: "arm64"}, Func{ABI: abi.C, Stack: StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 16384}})
+		if err != nil {
+			t.Fatalf("%v: %v", op, err)
+		}
+		masks := 0
+		for n := range u.physical.code.count() {
+			if u.physical.code.opAt(n) == machine.OpNarrow {
+				masks++
+			}
+		}
+		if masks != 1 {
+			listing, _ := u.Listing()
+			t.Errorf("%v: %d masks, want one parameter mask:\n%s", op, masks, listing)
+		}
+		if runtime.GOOS != "linux" || runtime.GOARCH != "arm64" {
+			continue
+		}
+		tmpl, err := u.Template()
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, err := tmpl.Bind(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range []uint64{0, 1, 0x80000000, 0xffffffff, 0x1234567887654321} {
+			v := uint32(x)
+			var want uint32
+			switch op {
+			case ir.OpShiftLeft:
+				want = v << 3
+			case ir.OpShiftRight:
+				want = v >> 3
+			case ir.OpShiftRightArithmetic:
+				want = uint32(int32(v) >> 3)
+			case ir.OpRotateLeft:
+				want = bits.RotateLeft32(v, 3)
+			case ir.OpRotateRight:
+				want = bits.RotateLeft32(v, -3)
+			}
+			got, err := code.Call(uintptr(x))
+			if err != nil || uint64(got) != uint64(want) {
+				t.Errorf("%v %x: got %x, %v want %x", op, x, got, err, want)
+			}
+		}
+		code.Close()
+	}
+}

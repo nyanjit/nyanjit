@@ -155,7 +155,7 @@ func registerImageFlags(flags flagState, program machineProgram, registerBits ui
 			continue
 		}
 		defined[value/64] |= 1 << (value % 64)
-		if ins.Op == machine.SelectedSignExtend {
+		if ins.Op == machine.SelectedSignExtend && !(ins.Bits == 32 && registerBits > 32) {
 			extended[value/64] |= 1 << (value % 64)
 		}
 	}

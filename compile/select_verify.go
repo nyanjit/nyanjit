@@ -235,6 +235,9 @@ func verifySelectedProgram(source []ir.Instruction, selected machine.SelectedPro
 				width := uint8(ins.Imm)
 				low := lowered[ins.A] & verifyIntegerMask(width)
 				lowered[ins.Dst] = uint64(int64(low<<(64-width)) >> (64 - width))
+				if ins.Bits == 32 {
+					lowered[ins.Dst] &= 0xffffffff
+				}
 			case machine.SelectedCarryBit:
 				op := ir.OpCarryAdd
 				if ins.Arithmetic == ir.OpSub {

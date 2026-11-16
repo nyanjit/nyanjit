@@ -21,6 +21,10 @@ func relaxControlLayout(stream *machine.Stream, labels []int, bound []bool, targ
 	if target.Architecture() != "arm64" {
 		return labels, nil
 	}
+	labels, err = foldARM64BranchOverJump(stream, labels, bound, target)
+	if err != nil {
+		return nil, err
+	}
 	for {
 		before := stream.PC()
 		labels, err = relaxLiteralStream(stream, labels, bound, "arm64")
@@ -35,6 +39,83 @@ func relaxControlLayout(stream *machine.Stream, labels []int, bound []bool, targ
 			return labels, nil
 		}
 	}
+}
+
+// foldARM64BranchOverJump folds a conditional branch over an unconditional
+// branch only when the unconditional branch is not independently labeled and
+// the final destination fits the conditional's short form. Later layout growth
+// may still promote the result to its long form.
+func foldARM64BranchOverJump(stream *machine.Stream, labels []int, bound []bool, target machineTarget) ([]int, error) {
+	code := stream.Instructions()
+	possible := false
+	for i := 0; i+1 < len(code); i++ {
+		if code[i+1].Op == machine.OpJump && (code[i].Op == machine.OpJumpIf || code[i].Op == machine.OpBranchZero || code[i].Op == machine.OpBranchBit) {
+			possible = true
+			break
+		}
+	}
+	if !possible {
+		return labels, nil
+	}
+	layout := stream.Layout()
+	labelIndices := make([]int, len(labels))
+	atLabel := make([]bool, len(code)+1)
+	for i, pc := range labels {
+		if !bound[i] {
+			continue
+		}
+		n, ok := layout.InstructionAt(pc)
+		if !ok {
+			return nil, machine.ErrInvalidBranch
+		}
+		labelIndices[i] = n
+		atLabel[n] = true
+	}
+	remove := make([]bool, len(code))
+	var replacements map[int]machine.Instruction
+	for i := 0; i+1 < len(code); i++ {
+		branch, jump := code[i], code[i+1]
+		if branch.Op != machine.OpJumpIf && branch.Op != machine.OpBranchZero && branch.Op != machine.OpBranchBit {
+			continue
+		}
+		if jump.Op != machine.OpJump || atLabel[i+1] || branch.Imm >= uint64(len(labels)) || jump.Imm >= uint64(len(labels)) || !bound[branch.Imm] || !bound[jump.Imm] || labelIndices[branch.Imm] != i+2 {
+			continue
+		}
+		branch.Condition ^= 1
+		branch.Imm, branch.Long, branch.Far = jump.Imm, false, false
+		if !target.BranchFits(branch, layout.PC(i), labels[branch.Imm], stream.Size(branch)) {
+			continue
+		}
+		if replacements == nil {
+			replacements = make(map[int]machine.Instruction)
+		}
+		replacements[i] = branch
+		remove[i+1] = true
+	}
+	if len(replacements) == 0 {
+		return labels, nil
+	}
+	newCode := make([]machine.Instruction, 0, len(code)-len(replacements))
+	newIndex := make([]int, len(code)+1)
+	for i, ins := range code {
+		newIndex[i] = len(newCode)
+		if remove[i] {
+			continue
+		}
+		if replacement, ok := replacements[i]; ok {
+			ins = replacement
+		}
+		newCode = append(newCode, ins)
+	}
+	newIndex[len(code)] = len(newCode)
+	stream.ReplaceKeepingFacts(newCode)
+	newLayout := stream.Layout()
+	for i := range labels {
+		if bound[i] {
+			labels[i] = newLayout.PC(newIndex[labelIndices[i]])
+		}
+	}
+	return labels, nil
 }
 
 // growControlBranches preserves label indices while promoting branches whose

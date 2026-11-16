@@ -1035,6 +1035,10 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 				return ins.A
 			}
 			if width := selectedInstructionBits(ins); width < 64 {
+				if target.Architecture() == "arm64" && width == 32 && (ins.Imm == 8 || ins.Imm == 16) {
+					program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedSignExtend, Bits: 32, Dst: id, A: ins.A, Imm: ins.Imm})
+					break
+				}
 				// Sign extension fills the register; a narrower result keeps
 				// only its width, zero-extended like every narrow value.
 				wide := newValueBits(64, false, 0)

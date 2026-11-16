@@ -31,8 +31,11 @@ func amd64ZeroExtended(ins physicalInsn) uint8 {
 }
 
 func arm64ZeroExtended(ins physicalInsn) uint8 {
-	if (ins.Op == pBinary || ins.Op == pBinaryImmediate) && ins.Bits == 32 {
-		return 32 // W-register arithmetic already defines the whole X register
+	if (ins.Op == pBinary || ins.Op == pBinaryImmediate || ins.Op == pShift || ins.Op == pMulAdd) && ins.Bits == 32 {
+		return 32 // W-register arithmetic and shifts define the whole X register
+	}
+	if ins.Op == machine.OpFloatCompare && ins.A != 31 {
+		return 1 // FCMP followed by CSET (and possibly CSINC) yields 0 or 1 in W
 	}
 	return zeroExtended64(ins)
 }
