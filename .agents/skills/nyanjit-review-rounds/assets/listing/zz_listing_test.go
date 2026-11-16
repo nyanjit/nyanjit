@@ -1,16 +1,24 @@
 package scenariofuzz
 
 // Mutant equivalence check: one row per (arch, tier, program, config) with
-// the listing hash or the error. ZZLISTOUT=file ZZLISTARCH=amd64,arm64 [ZZLISTGEN=a:b]
+// the listing hash or the error. ZZLISTOUT=file ZZLISTARCH=amd64,arm64
+// [ZZLISTGEN=a:b] [ZZLISTSHAPES=6,7,...]. Each row seeds the global random
+// source from its key, so hardened rows are repeatable too.
 
 import (
 	"bufio"
 	"crypto/sha256"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"hash/fnv"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+	"testing/cryptotest"
 
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/compile"
@@ -93,7 +101,7 @@ func listPrograms(t *testing.T) []listProgram {
 	}
 	// Both arities are frozen so native6/8argshape selections on each target are included.
 	for seed := int64(0); seed < 24; seed++ {
-		for _, shape := range []int{6, 7, 8, 15, 16} {
+		for _, shape := range listShapes() {
 			for _, arity := range []int{6, 8} {
 				widths := scenarioWidths(arity, shape == 7 && seed%2 == 0)
 				env := scenarioEnv{targets: [2]uint64{0x1000, 0x2000}, widths: [2][]uint8{scenarioWidths(6, false), widths}}
@@ -107,7 +115,11 @@ func listPrograms(t *testing.T) []listProgram {
 				if e != nil {
 					t.Fatal(e)
 				}
-				out = append(out, listProgram{name: fmt.Sprintf("scenario/%d/%d/arity%d", shape, seed, arity), p: p, context: compile.ContextForeign})
+				context := compile.ContextForeign
+				if shape == 18 {
+					context = compile.ContextNative // as its runtime check lowers it
+				}
+				out = append(out, listProgram{name: fmt.Sprintf("scenario/%d/%d/arity%d", shape, seed, arity), p: p, context: context})
 			}
 		}
 	}
@@ -216,6 +228,11 @@ func TestZZListing(t *testing.T) {
 					}
 					key := fmt.Sprintf("%s|%d|%s|%s", arch, tier, pr.name, cfg.name)
 					rows++
+					// Hardening draws its constants from crypto/rand; a per-row
+					// seed makes hardened rows comparable between trees.
+					seed := fnv.New64a()
+					seed.Write([]byte(key))
+					cryptotest.SetGlobalRandom(t, seed.Sum64())
 					listing, err := listOne(targets[pr.novec], pr.p, fn)
 					if err != nil {
 						if strings.Contains(err.Error(), "allocation checker") {
@@ -259,4 +276,70 @@ func listOne(tg compile.Target, p *ir.SealedProgram, fn compile.Func) (listing s
 		return "", err
 	}
 	return unit.Listing()
+}
+
+// listShapes reads the tree's scenario defaults so older trees cannot silently
+// label the generic fallback as a shape they do not implement.
+func listShapes() []int {
+	file, err := parser.ParseFile(token.NewFileSet(), "scenario_exec_test.go", nil, 0)
+	if err != nil {
+		panic(err)
+	}
+	var defaults []int
+	ast.Inspect(file, func(n ast.Node) bool {
+		fn, ok := n.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "runScenarioTests" {
+			return true
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			a, ok := n.(*ast.AssignStmt)
+			if !ok || len(a.Lhs) != 1 || len(a.Rhs) != 1 {
+				return true
+			}
+			id, ok := a.Lhs[0].(*ast.Ident)
+			if !ok || id.Name != "shapes" || a.Tok != token.DEFINE {
+				return true
+			}
+			lit, ok := a.Rhs[0].(*ast.CompositeLit)
+			if !ok {
+				panic("scenario default shapes is not a literal")
+			}
+			for _, e := range lit.Elts {
+				v, ok := e.(*ast.BasicLit)
+				if !ok || v.Kind != token.INT {
+					panic("non-integer default shape")
+				}
+				x, err := strconv.Atoi(v.Value)
+				if err != nil {
+					panic(err)
+				}
+				defaults = append(defaults, x)
+			}
+			return false
+		})
+		return false
+	})
+	if len(defaults) == 0 {
+		panic("scenario default shapes not found")
+	}
+	text := os.Getenv("ZZLISTSHAPES")
+	if text == "" {
+		return defaults
+	}
+	var out []int
+	for _, item := range strings.Split(text, ",") {
+		shape, err := strconv.Atoi(item)
+		if err != nil {
+			panic(err)
+		}
+		found := false
+		for _, supported := range defaults {
+			found = found || shape == supported
+		}
+		if !found {
+			panic(fmt.Sprintf("shape %d is not defined in this tree", shape))
+		}
+		out = append(out, shape)
+	}
+	return out
 }

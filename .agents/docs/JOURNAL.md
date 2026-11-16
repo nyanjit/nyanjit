@@ -3827,3 +3827,99 @@ Measurements: the opt-in six-configuration sweep compiled 293,208 rows on all
 six targets and both tiers with 0 findings. The checker's cost when enabled is
 2.4x median and 311x worst (amd64 `many-vars-loop`, 8.9 ms to 2.8 s); off, it
 costs nothing.
+
+## 2026-11-16 — binary32 edge transfers to integer homes; scenario shapes 17-21
+
+Round and review files: `.agents-workspace/tmp/scenario-shapes-20261114/`
+(shapes) and `.agents-workspace/tmp/ppc-edge-fix-20261115/` (fix, two
+follow-ups, `verify/verify.md` and `verify/verify2.md`). Codex wrote the shapes
+and the first fix. A Claude agent finished the shapes after Codex ran out of
+usage and its content filter blocked it, and wrote follow-up 1. Codex wrote
+follow-up 2.
+
+**Bug class.** At a label edge, a binary32 value in an FP register or FP spill
+slot moved to an integer home with no conversion. The IR keeps narrow values
+zero-extended in registers (`docs/ir.md` line 98).
+- **ppc64le:** wrong in every bit, because FPRs and `stfd` hold the double format.
+- **riscv64:** wrong in the upper word (NaN-boxed registers, `fsd` spills).
+- **loong64:** wrong in the upper word (unspecified upper word, `fst.d` spills).
+
+There were two sites in `emitEdgeArgs`:
+- the deferred reload of an FP slot into a GPR label home;
+- the store of an FP register or FP slot into an overflow label slot.
+
+On ppc64le the reload was present since a1fb01f.
+
+**Which layer caught what:**
+- **The ppc64le reload:** shape 21, in hardened rows: 6 call-trace and 6
+  result mismatches per POWER model. Hardening turns constants into integer
+  XORs, which gives a value both an FP spill slot and a GPR label home. The old
+  shapes and the tagged checker missed it; the checker does not model FP
+  formats.
+- **The ppc64le overflow-slot path:** the implementer, while checking the
+  neighbouring paths as the handoff asked. No suite had it.
+- **The first fix's own bug:** the overflow-slot conversion wrote the edge
+  scratch register (R10) while it held another source of the same edge. The
+  review's random multi-label programs caught it (14 of 78 units wrong), and
+  so did the tagged checker on those programs (46 findings). Shape 21, the
+  regressions and the listing corpus did not reach it.
+- **riscv64 and loong64:** the same random programs with a 64-bit fold (196 and
+  121 of 400 wrong). Every in-tree check missed them: the regressions read the
+  values only through FP operations, and the corpus does not reach those sites.
+- **Narrow C call results** were found while extending shape 19. Both tiers
+  return the callee's whole register for an 8-, 16- or 32-bit result. That is
+  filed in TODO.md for the user's decision, not fixed.
+
+**Decisions:**
+- **Which targets convert:** one unexported per-target property,
+  `binary32FloatHomeNotBits`, true on ppc64le, riscv64 and loong64, found by
+  interface assertion as `onesCountNative` is. Rejected:
+  - `Architecture() == "ppc64le"`;
+  - the first round's `binary32SpillIsFloat64`, which described ppc64le's
+    format rather than what the edge needs;
+  - a riscv64- and loong64-specific zero-extending 32-bit reload. The slot's
+    low word is the bits there but not on ppc64le, and one conversion through
+    F0 serves all three.
+- **The scratch register:** a conversion into an overflow slot saves the edge
+  scratch register in the edge scratch slot when it holds a source, and the
+  frame reserves that slot. Rejected:
+  - teaching `PlanEdgeTransfer`, which needs a new exported field or a change
+    to its documented behaviour;
+  - converting without a GPR, which needs new machine operations per target;
+  - borrowing another free register, which still needs the save when every
+    register is a source.
+- **Shape 17:** it does not reach the optimized tier's FP callee-saved
+  handling. The optimized FP pools hold no callee-saved FPR, so the class
+  does not arise there. Widening the pools for a test was rejected, because
+  it is a production allocator change.
+- **Shape 19:** the dropped 16-bit zero-extension after `imul` (S19ZE) is
+  invisible at run time for valid programs: 0 differences over 39 producers
+  and 4,992 inputs. Only the checker sees it. Shape 19 now feeds narrow
+  operations wide values, which kills the visible neighbour S19ZW on amd64.
+- **The listing harness** now seeds each row with `cryptotest.SetGlobalRandom`,
+  so hardened rows repeat and are compared. The first round's comparison
+  excluded them, and so missed the 48 hardened shape 21 rows that reach the
+  fix.
+
+**Results:**
+- **Held-out G01-G13** (11 change code), scored by the review:
+  - old shapes alone: 5;
+  - the default `scenariofuzz` run with shapes 17-21: 11 (G11 only by a 386
+    crash);
+  - the checker: 8, with or without the external corpus;
+  - the rest of `go test ./compile`: 9.
+  G01-G13 are development faults now.
+- **Regressions:**
+  - on 8b530db: 42/56 cases wrong for the label-home reload, 48/48 inputs for
+    the overflow slots, and 36/36 for the scratch source;
+  - on the first fix: 18/36 for the scratch source;
+  - on the final tree: 0 for all three.
+  - With the save removed, the scratch-source test fails on power8, power10,
+    riscv64 and loong64.
+- **Random programs on the final tree:** 0 wrong in 48,000 runs on the three
+  targets, and the checker found 0 problems in 4,800 units.
+- **Listings:** only shape 19 rows change on every target, plus 48 hardened
+  shape 21 rows on ppc64le, each the `ld` replaced by `lfd f0; xscvdpspn;
+  xxsldwi; mfvsrwz`. Frames are unchanged.
+- **Default `scenariofuzz` time:** under 15 s per target; 386 under QEMU on a
+  little core takes 14.1-14.4 s.

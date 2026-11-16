@@ -1434,14 +1434,20 @@ scenario package" and `.agents/docs/test-scenarios-plan.md`.
   - the x86 two-address expansion `MOV A,B; OP A,C`, which destroys C when
     A == C (386 OpBinary; only amd64 Select is modelled);
   - binary32 values in 64-bit FP registers (riscv64 NaN-boxing, the ppc64le
-    single format).
-- [ ] New `compile/scenariofuzz` shapes. A 33-fold seed range added no kill, so
-  shapes are the limit, not seeds:
-  - an entry canary that checks callee-saved GPRs and FPRs survive;
-  - two-word results on 64-bit targets;
-  - 8- and 16-bit arithmetic followed by a narrowing on amd64;
-  - a constant Var set while its old value is still live;
-  - binary32 constants under register pressure.
+    single format, the loong64 upper word). The checker missed the 2026-11-15
+    edge bug on all three targets (0 findings on the listing corpus) and
+    caught only the scratch clobber in the first fix (46 findings).
+- [x] New `compile/scenariofuzz` shapes 17-21: an entry canary for callee-saved
+  GPRs and FPRs, two-word results, 8- and 16-bit arithmetic fed by wide values,
+  a constant Var set while its old value is live, and binary32 values and
+  constants under FP register pressure. On the held-out faults G01-G13 the
+  default run went from 5 of 11 to 11 of 11. (2026-11-16)
+- [ ] Shape 17 cannot reach the optimized tier's FP callee-saved handling. The
+  optimized FP pools hold only volatile FPRs, and its only FP save and restore
+  (ABI C entries in `ContextGoManaged`) has no test caller that reads FPRs.
+- [ ] The 386 default `go test ./compile/scenariofuzz` is the slowest target
+  (14.1-14.4 s under QEMU on a little core, against a 15 s budget). Shape 8 is
+  where to trade seeds if the budget tightens.
 - [ ] The checker's cost when enabled: 2.4x median, 311x worst
   (amd64 `many-vars-loop`, 8.9 ms to 2.8 s, 60 M allocations).
 - [ ] Outside the checker's model: flags, store effects, slot aliasing after
@@ -1449,4 +1455,67 @@ scenario package" and `.agents/docs/test-scenarios-plan.md`.
   vector operand reads, baseline SSA/Var identity, and the obligations it still
   takes from `regalloc.Residency` and the home plan.
 - [ ] A new held-out fault set before the next review. M01-M17, H01-H13 and
-  G01-G13 are all development faults now; keep G01-G13 unread by implementers.
+  G01-G13 are all development faults now (G01-G13 were scored on 2026-11-16).
+
+## Requests from wao: arm64 peepholes (2026-11-14)
+
+Reported by wao on `8b530db`, optimized tier, over all 2,256 functions of
+`bench/guest/bench.wasm` (about 985k instructions). Function 1053 is wao's
+memory loop (328 ms against wazero 238 and wasmtime 172); its IR, code and
+objdump are in `.agents-workspace/tmp/wao-peephole-20261114/`.
+
+- [ ] Redundant `ubfx xN, xN, #0, #32` after an instruction that already
+  zeroes the upper half: `lsl w` 2,380, `lsr w` 540, `ror w` 334, `cset w` 222,
+  `asr w` 30 (f1053 at 0x6b40 and 0x6b58). Another 2,700 follow a 64-bit form
+  where the 32-bit form would do: `madd x` 1,685 (i32 mul then add, f1053 at
+  0x6a1c), `sxth x, w` 638, `sxtb x, w` 409. The 2026-11-01 fix for native
+  32-bit writes does not cover these. Changes listings.
+- [ ] A conditional branch over an unconditional one, `cbnz w4, .+8 ; b L`,
+  where one inverted branch (`cbz w4, L`) would do: 4,506 sites (f1053 at
+  0x6ad4 and 0x6b0c). Changes listings.
+- [ ] Float compares cannot feed a predicate (`BranchCondition` is integer
+  only), so a float compare that drives a branch becomes `fcmp ; cset ; ubfx ;
+  cbz` (97 sites in SQLite), and an `||` of two becomes `fcmp ; cset ; fcmp ;
+  cset ; orr ; cbnz ; b`. Float conditions in `PredicateCompare`, combinable
+  with `PredicateOr`, would give `fcmp ; b.mi ; fcmp ; b.ge`. New API: needs
+  the user's approval of exact signatures.
+
+## binary32 edge transfers to integer homes (2026-11-15)
+
+Context: [JOURNAL.md](.agents/docs/JOURNAL.md) "binary32 edge transfers to
+integer homes; scenario shapes 17-21". Round and review files are in
+`.agents-workspace/tmp/ppc-edge-fix-20261115/`.
+
+- [x] Optimized tier, ppc64le, riscv64 and loong64: a binary32 value moving at
+  a label edge from an FP register or FP spill slot to an integer home (a GPR
+  label home or an overflow label slot) is now converted to its zero-extended
+  binary32 bits. These targets keep binary32 in FP homes as something other
+  than its bits: ppc64le in double format, riscv64 NaN-boxed (and `fsd` keeps
+  the box), loong64 with an unspecified upper word (and `fst.d` keeps it). The
+  unexported `binary32FloatHomeNotBits` on each target selects the conversion
+  in `emitEdgeArgs`. A conversion into an overflow slot goes through the edge
+  scratch register, which is saved in the edge scratch slot when it still
+  holds a source of the same edge. Regressions: `TestFloat32SlotToGeneralLabelHome`,
+  `TestFloat32EdgeOverflowSlots` and `TestFloat32EdgeOverflowScratchSource`.
+  The ppc64le reload was present since a1fb01f. (2026-11-16)
+- [ ] The register-cycle path of `emitEdgeArgs` breaks a cycle at an FP source
+  by copying its 64-bit image. If the cycle's final destination were a GPR, a
+  binary32 value would reach it unconverted on ppc64le, riscv64 and loong64.
+  No program reaches it so far (0 of 24,036 FP-source cycles). A guard would
+  break the cycle at a GPR source, or convert with 32 bits.
+- [ ] Two parts of the scratch-save fix have no test, because no program
+  reaches them: the frame's reservation of the edge scratch slot for it (it
+  seems to need Var homes on every FP label register), and a conversion whose
+  source FP slot is also its destination slot (it would use the scratch
+  register without the save).
+- [ ] Raw-IR `OpCallC` and `OpCallGo` with an 8-, 16- or 32-bit integer result:
+  both tiers return the callee's whole register (27/54 wrong on arm64 and
+  amd64), while `irinterp` truncates. `docs/ir.md` line 98 says narrow values
+  in registers are kept zero-extended; line 268 says such results "are not
+  specified". Decide between rejecting them in validation and narrowing after
+  the call, then make `ir.md` and `irinterp` agree. Waiting on the user.
+- [ ] The tagged checker reports "V29 lost Var0" on arm64 for the Var-based
+  deferred-reload reproducer
+  (`.agents-workspace/tmp/ppc-edge-fix-20261115/original-var-regression.go.txt`),
+  on 8b530db too. Is it a compiler bug, or a gap in the checker's model of
+  homes at block entry?

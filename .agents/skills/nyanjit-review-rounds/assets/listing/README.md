@@ -12,8 +12,13 @@ They use that package's corpus loader and scenario shapes.
   - Configurations: six (`nat/C/Plat`, `nat/C/Plat/Harden`, `gm/Go/Plat`,
     `ext/C/Plat`, `ext/Go/Plat`, `ext/C/NoUse`).
   - Environment: `ZZLISTOUT` (output file), `ZZLISTARCH` (comma list of
-    targets), `ZZLISTGEN=a:b` (legacy seeds), `ZZLISTONLY` (name prefix), and
+    targets), `ZZLISTGEN=a:b` (legacy seeds), `ZZLISTSHAPES` (comma list of
+    scenario shapes; defaults are read from the tree's `runScenarioTests`
+    shape list, and explicit selections must be in that list), `ZZLISTONLY` (name prefix), and
     `ZZLISTDUMP`/`ZZLISTDUMPOUT` (write one row's listing).
+  - Hardened rows are repeatable: each row seeds the global random source
+    (`cryptotest.SetGlobalRandom`) from a hash of its key, so the hardening
+    constants are the same in every run and every tree.
 - `legacy_gen_test.go` is the seven-preset execution generator from the
   2026-11-10 review, and `exec_linux_test.go` its execution and ABI helpers
   (`ZZSEEDS`, `ZZINPUTS`, `ZZPRESETS`, `ZZLOG`, `ZZMANAGED`, `ZZBASE`,
@@ -23,8 +28,8 @@ They use that package's corpus loader and scenario shapes.
 
 1. Make the base tree and one tree per fault, all with these files copied in.
 2. Run `TestZZListing` twice on the base tree, so you can tell which rows vary
-   between runs. Drop those rows and every hardened row, whose constants are
-   random.
+   between runs, and drop those rows. Hardened rows are seeded per row and
+   stay in the comparison.
 3. A null fault (a patch that changes nothing) must change 0 rows. Corrupt one
    row on purpose to show the comparison can fail.
 4. A fault that changes no rows is equivalent in that scope: drop or replace

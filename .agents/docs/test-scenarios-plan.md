@@ -4,7 +4,8 @@ Status: proposed by the main session, agreed by the user on 2026-11-12 as the
 step before any redesign of the register home and allocation layer. Step 1
 (the baseline) is done, see "Baseline results"; the f818 fix landed in
 9e941d8 with its regression test. Step 2 landed on 2026-11-14 within the
-limits in "Step 2 results". Step 3 and a new held-out review remain.
+limits in "Step 2 results". Shapes 17-21 landed on 2026-11-16, see "Step 3
+results". The reducer, metamorphic transforms and a new held-out review remain.
 
 ## Why
 
@@ -73,6 +74,19 @@ measured bar for "broad enough" before the allocation layer is redesigned.
 16. **Live values at call cycles.** Call-argument cycles where every free
     register outside the call's fixed set holds an SSA value live past the
     call, not only a Var home.
+17. **Entry canary.** Callee-saved GPRs and FPRs hold distinct values on entry
+    and must hold them on return, across calls and spills. FPRs are reached in
+    the baseline tier only: the optimized tier keeps no value in a
+    callee-saved FPR.
+18. **Two-word results.** Results from SSA values and Vars, with the words in
+    each other's ABI registers before the return.
+19. **Narrow arithmetic.** 8- and 16-bit add, sub, mul, shifts and compares,
+    fed by wide values narrowed just before the operation, then extended and
+    used at 32 and 64 bits.
+20. **Constant Var sets.** A Var gets a constant in a branch, a loop or a
+    nested scope while a value read from its old contents is still live.
+21. **binary32 under pressure.** float32 constants and values held across
+    calls and spills, rematerialized and merged at labels.
 
 ## Corpus
 
@@ -172,12 +186,35 @@ See JOURNAL "Allocation checker and test-only scenario package".
   pointer identity for the corpus), shapes 9 and 10, the reducer and coverage
   tooling.
 
+## Step 3 results (2026-11-16)
+
+See JOURNAL "binary32 edge transfers to integer homes; scenario shapes 17-21".
+- **Delivered:** shapes 17-21 in `compile/scenariofuzz`, in the default run.
+  The default run stays under 15 s per target (386 under QEMU is the slowest,
+  at about 14.4 s).
+- **Held-out score** (G01-G13, 11 that change code):
+  - old shapes alone: 5;
+  - the default run with shapes 17-21: 11 (G11 only by a crash);
+  - the checker: 8, with or without the corpus;
+  - the rest of `go test ./compile`: 9.
+  Shapes 18, 19 and 21 kill the faults they were written for, and the checker
+  still misses those three classes. G01-G13 are development faults now.
+- **Bugs found:**
+  - Shape 21 found a ppc64le edge miscompile.
+  - The review's random multi-label programs found a register clobber in its
+    first fix, and the same class on riscv64 and loong64. Those programs are a
+    candidate for shape 9.
+- **Not covered by the checker:** binary32 FP formats at edges on ppc64le,
+  riscv64 and loong64.
+- **Tooling:** the listing harness now seeds each row, so hardened rows are
+  compared too.
+
 ## Order
 
 1. **Baseline:** done (above).
 2. **Oracles 1 and 2 with the wao corpus, shapes 6 to 8, 15 and 16:** done
    (above).
-3. The new shapes from TODO.md, the reducer, metamorphic transforms, then the
-   rest.
+3. The new shapes from TODO.md: done (above). Then the reducer, metamorphic
+   transforms and the rest.
 4. Re-run the fault matrix after each step against a new held-out set; the
    redesign decision uses that result, not development-set scores.
