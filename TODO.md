@@ -1464,15 +1464,25 @@ Reported by wao on `8b530db`, optimized tier, over all 2,256 functions of
 memory loop (328 ms against wazero 238 and wasmtime 172); its IR, code and
 objdump are in `.agents-workspace/tmp/wao-peephole-20261114/`.
 
-- [ ] Redundant `ubfx xN, xN, #0, #32` after an instruction that already
+- [x] Redundant `ubfx xN, xN, #0, #32` after an instruction that already
   zeroes the upper half: `lsl w` 2,380, `lsr w` 540, `ror w` 334, `cset w` 222,
   `asr w` 30 (f1053 at 0x6b40 and 0x6b58). Another 2,700 follow a 64-bit form
   where the 32-bit form would do: `madd x` 1,685 (i32 mul then add, f1053 at
   0x6a1c), `sxth x, w` 638, `sxtb x, w` 409. The 2026-11-01 fix for native
   32-bit writes does not cover these. Changes listings.
-- [ ] A conditional branch over an unconditional one, `cbnz w4, .+8 ; b L`,
+- [x] A conditional branch over an unconditional one, `cbnz w4, .+8 ; b L`,
   where one inverted branch (`cbz w4, L`) would do: 4,506 sites (f1053 at
   0x6ad4 and 0x6b0c). Changes listings.
+  Both landed on 2026-11-17 (JOURNAL "arm64: redundant zero-extensions and
+  branches over jumps"): the targeted mask pairs and 7,847 branch-over-jump
+  sites are gone from the optimized tier; f1053 goes from 7,416 to 7,353
+  instructions.
+- [ ] 146 `b.cond` over `b` sites remain on arm64: another edge also jumps to
+  the `b`, so it cannot go. A layout that gives that edge its own branch
+  would remove them.
+- [ ] Recheck the `sign-aliases` compile time on the landed arm64 peephole
+  commit: the review measured +1.5% to +2.7% against e079a27 with identical
+  output code, and the reverse under profiling, so it was inconclusive.
 - [ ] Float compares cannot feed a predicate (`BranchCondition` is integer
   only), so a float compare that drives a branch becomes `fcmp ; cset ; ubfx ;
   cbz` (97 sites in SQLite), and an `||` of two becomes `fcmp ; cset ; fcmp ;

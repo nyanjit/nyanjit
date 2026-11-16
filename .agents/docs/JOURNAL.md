@@ -3923,3 +3923,80 @@ On ppc64le the reload was present since a1fb01f.
   xxsldwi; mfvsrwz`. Frames are unchanged.
 - **Default `scenariofuzz` time:** under 15 s per target; 386 under QEMU on a
   little core takes 14.1-14.4 s.
+
+## 2026-11-17 — arm64: redundant zero-extensions and branches over jumps
+
+Requested by wao on 2026-11-14 (TODO.md "Requests from wao: arm64
+peepholes"); its memory loop, function 1053, is the reference. Codex
+implemented it and a follow-up; a Claude verifier reviewed it. Round files:
+`.agents-workspace/tmp/arm64-peephole-20261116/` (`report.txt`,
+`report2.txt`, `verify/verify.md`).
+
+**What changed (optimized tier, arm64 only):**
+- `arm64ZeroExtended` (`compile/zero_extended.go`) now trusts 32-bit
+  immediate shifts and FP-compare booleans. A following narrow is dropped
+  only when the instruction just before it writes the narrowed register with
+  a wide enough zero-extension. Each control block gets a fresh emitter, so
+  nothing is trusted across a label, a branch target or a call.
+- An i32 multiply-add and 8/16-to-32 sign extensions use compiler-private W
+  encodings, so their results need no mask. 64-bit results keep the X forms.
+- A conditional branch over an unlabelled unconditional jump becomes one
+  inverted branch when the target is in range. Later relaxation turns it
+  back into the pair if it no longer fits.
+- `registerImageFlags` no longer treats a 32-bit sign extension as
+  sign-extended to 64 bits, since the W form zero-extends it.
+
+**Decisions:**
+- **W forms:** compiler-private encodings. Rejected: changing what
+  `machine.OpMulAdd` and `OpSignExtend` mean, which is documented API.
+- **amd64:** a `pMulAdd` fact added to `amd64ZeroExtended` was removed in
+  review. amd64 never forms a multiply-add, and the round was arm64-only.
+- **The fold** runs inside arm64's control-flow layout (`relaxControlLayout`),
+  before relaxation, so relaxation can undo it.
+
+**Results:**
+- **Patterns, optimized tier, listing corpus:** these all go to 0:
+  - masks after `lsl` 18,568, `lsr` 8,203, `ror` 15,190, `asr` 349, `cset`
+    277, `madd` 33,867, `sxtb` 644 and `sxth` 775;
+  - branches over jumps: `cbnz` 4,590, `cbz` 2,868, `tbz` 386, `tbnz` 3.
+
+  146 `b.cond` over `b` sites stay, because another edge also jumps to the
+  `b`. Optimized arm64 instructions go from 9,443,570 to 9,361,155. The
+  baseline tier is unchanged.
+- **f1053:** 7,416 to 7,353 instructions. Its loop paths go from
+  107/104/99/96 to 105/101/96/92 per iteration.
+- **Listings:** the other five targets are identical, encoded bytes and
+  hardened rows included. All 4,614 changed arm64 rows are one of the
+  rewrites.
+- **Correctness:**
+  - the default `scenariofuzz` run, the checker sweep (51,748 rows),
+    `irconform` (2,652 cases in 7 configurations) and the wao corpus
+    against `irinterp` (5,506 runs) all give 0 mismatches and 0 findings;
+  - QEMU passes on the other five targets.
+- **Performance** (CPU 5, ABBA):
+  - `sha256-scalar` is the only benchmark workload whose code changes. It
+    runs 6.1% faster and compiles 6.1% faster.
+  - `tiny` compiles 0.55% slower (24 pairs). That is the compiler binary's
+    code layout: `tiny` never reaches the new pass, and removing the
+    never-executed call restores it.
+  - `sign-aliases` compile time was inconclusive (TODO.md).
+
+**Planted faults** (the review's; rows are changed arm64 listing rows):
+
+| Fault | Rows | Caught by |
+|---|---|---|
+| 8/16-bit shift trusted at its own width | 1,168 | scenariofuzz, checker, compile tests, irconform |
+| W-form MADD for address arithmetic | 30 | compile tests, irconform |
+| MADD W operands swapped | 1,038 | scenariofuzz, compile tests, irconform, corpus |
+| SBFM W imms off by one | 308 | the round's unit test, irconform, corpus |
+| W-form SBFM for 8/16-bit results | 36 | checker (selection verifier), irconform |
+| 64-bit shift trusted as zero-extended from 32 | 15 | checker, the round's unit test |
+| Fold target check weakened | 669 | irconform, corpus; the follow-up's unit test now too |
+
+Dropping the fold's label check or its range check changes no row: after
+compaction no `b` that follows a conditional branch is a label target, and
+relaxation regrows a folded branch that no longer fits. Only unit tests
+see them. In-tree end-to-end suites missed the weakened target check, and
+only `irconform` and the out-of-tree corpus caught it. That shows branch
+layout has thin coverage in `scenariofuzz` (shape 9, "Edges and labels",
+is still open).
