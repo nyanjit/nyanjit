@@ -81,6 +81,16 @@ func validInstructionRegisters(i *machine.Instruction) bool {
 	switch i.Op {
 	case machine.OpLiteralData:
 		return true
+	case machine.OpLoad32, machine.OpLoad64:
+		return validFloatRegisters(i.A) && validGeneralRegisters(i.B)
+	case machine.OpStore32, machine.OpStore64:
+		return validGeneralRegisters(i.A) && validFloatRegisters(i.B)
+	case machine.OpLoadOffset, machine.OpLoadAddress:
+		return (validGeneralRegisters(i.A) || (i.Bits == 32 || i.Bits == 64 || i.Bits == 0) && validVectorRegister(i.A)) && validGeneralRegisters(i.B, i.C)
+	case machine.OpStoreOffset:
+		return validGeneralRegisters(i.A) && (validGeneralRegisters(i.B) || (i.Bits == 32 || i.Bits == 64 || i.Bits == 0) && validVectorRegister(i.B))
+	case machine.OpStoreAddress:
+		return validGeneralRegisters(i.A, i.B) && (validGeneralRegisters(i.C) || (i.Bits == 32 || i.Bits == 64 || i.Bits == 0) && validVectorRegister(i.C))
 	case machine.OpVector, machine.OpVectorMove, machine.OpVectorSpill, machine.OpVectorReload:
 		return validVectorOperands(i)
 	case machine.OpFloatSpill, machine.OpFloatReload:

@@ -1,6 +1,7 @@
 package riscv64
 
 import (
+	"github.com/moriyoshi/nyanjit/backend"
 	"github.com/moriyoshi/nyanjit/backend/machine"
 	"github.com/moriyoshi/nyanjit/backend/op"
 )
@@ -31,6 +32,15 @@ func (e *ByteAssembler) NarrowMemory(i machine.Instruction) error {
 	d, a := i.A, i.B
 	if !load {
 		d, a = i.B, i.A
+	}
+	if backend.IsVectorRegister(d) {
+		r := uint32(backend.VectorNumber(d))
+		if load {
+			e.words = append(e.words, iWord(0, uint32(a), 2, r, 7))
+		} else {
+			e.words = append(e.words, sWord(0, r, uint32(a), 2)^4)
+		}
+		return nil
 	}
 	if load {
 		f := uint32(5)
@@ -79,6 +89,15 @@ func (e *ByteAssembler) foldedNarrowMemory(i machine.Instruction) error {
 		}
 		e.Scaled(30, base, index, i.Imm, 0)
 		base = 30
+	}
+	if backend.IsVectorRegister(data) {
+		r := uint32(backend.VectorNumber(data))
+		if load {
+			e.words = append(e.words, iWord(int64(i.Disp), uint32(base), 2, r, 7))
+		} else {
+			e.words = append(e.words, sWord(int64(i.Disp), r, uint32(base), 2)^4)
+		}
+		return nil
 	}
 	f := uint32(0)
 	if i.Bits == 16 {

@@ -97,6 +97,14 @@ func PhysicalSizeWithCPU(ins machine.Instruction, stack abi.StackPractice, profi
 	if profile.Architecture() != "" && profile.Architecture() != "amd64" {
 		panic("amd64: foreign CPU architecture")
 	}
+	if _, _, fp := fpMemoryData(ins); fp {
+		var buf [32]byte
+		code, ok := fpMemoryCode(buf[:0], ins)
+		if !ok {
+			return 0
+		}
+		return len(code)
+	}
 	homes := goHomes
 	if ins.PreserveFlags {
 		if f, ok := noFlagsForm(ins); ok {

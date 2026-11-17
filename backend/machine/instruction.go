@@ -35,14 +35,27 @@ const (
 	OpMulAdd
 	OpSelect
 	OpSelectFlags
+	// OpLoad32, OpLoad64, OpStore32, OpStore64 and the folded memory
+	// operations at Bits 32 or 64 (0 counts as 64) accept FP-class data
+	// registers. Addresses, bases and indexes remain general registers.
+	// A 64-bit access moves the binary64 bit pattern. A 32-bit load gives
+	// the target's FP representation: double format on ppc64le, NaN-boxed
+	// on riscv64, and an unspecified upper word on loong64. A 32-bit store
+	// stores the binary32 bits of a value held in that representation. FP
+	// accesses use native byte order only; byte-swapped FP accesses are
+	// rejected. Offset ranges and scales are those of integer forms unless
+	// the target's FORMS.md lists narrower FP forms; each target rejects
+	// what it cannot encode. Eight- and 16-bit accesses accept general data
+	// registers only.
 	OpLoad64
 	OpStore64
 	OpLoad8
 	OpStore8
 	// The folded memory operations use Bits as the access width: 0 or 64
-	// means 64 bits; 8, 16 and 32 load zero-extended and store low bits.
-	// For 8, 16 and 32 bits, address scales are 1 or the access size in
-	// bytes. Each target's FORMS.md lists offsets, 64-bit scales and byte orders.
+	// means 64 bits; 8, 16 and 32 load zero-extended and store low bits
+	// for general registers. For 8, 16 and 32 bits, address scales are 1
+	// or the access size in bytes. The FP contract is described at OpLoad64.
+	// Each target's FORMS.md lists offsets, scales and byte orders.
 	OpLoadAddress
 	OpStoreAddress
 	OpLoadOffset
@@ -103,7 +116,9 @@ const (
 	OpFloatReload
 	OpFloatBits
 	// Narrow memory: A/B are dst/address for loads and address/value for stores.
-	// The opcode fixes the access width; loads zero-extend and stores truncate.
+	// The opcode fixes the access width. General loads zero-extend and stores
+	// truncate. For the FP-class data contract of OpLoad32 and OpStore32, see
+	// OpLoad64.
 	OpLoad16
 	OpStore16
 	OpLoad32

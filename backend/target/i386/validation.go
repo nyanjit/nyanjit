@@ -45,6 +45,16 @@ func validInstructionRegisters(i machine.Instruction) bool {
 		return false
 	}
 	switch i.Op {
+	case machine.OpLoad32, machine.OpLoad64:
+		return validFloatRegisters(i.A) && validGeneralRegisters(i.B)
+	case machine.OpStore32, machine.OpStore64:
+		return validGeneralRegisters(i.A) && validFloatRegisters(i.B)
+	case machine.OpLoadOffset, machine.OpLoadAddress:
+		return (validGeneralRegisters(i.A) || (i.Bits == 32 || i.Bits == 64 || i.Bits == 0) && backend.IsVectorRegister(i.A) && validFloatRegisters(i.A)) && validGeneralRegisters(i.B, i.C)
+	case machine.OpStoreOffset:
+		return validGeneralRegisters(i.A) && (validGeneralRegisters(i.B) || (i.Bits == 32 || i.Bits == 64 || i.Bits == 0) && backend.IsVectorRegister(i.B) && validFloatRegisters(i.B))
+	case machine.OpStoreAddress:
+		return validGeneralRegisters(i.A, i.B) && (validGeneralRegisters(i.C) || (i.Bits == 32 || i.Bits == 64 || i.Bits == 0) && backend.IsVectorRegister(i.C) && validFloatRegisters(i.C))
 	case machine.OpFloatMove, machine.OpFloatBits, machine.OpFloatUnary, machine.OpFloatBinary, machine.OpFloatFMA, machine.OpFloatSpill, machine.OpFloatReload, machine.OpVector, machine.OpVectorMove, machine.OpVectorSpill, machine.OpVectorReload, machine.OpLiteralLoad,
 		machine.OpIntToFloat, machine.OpFloatToInt, machine.OpFloatCompare,
 		machine.OpX87Result:

@@ -21,6 +21,25 @@ func (e *ByteAssembler) memoryBase(a backend.Register, d int64) (backend.Registe
 }
 func (e *ByteAssembler) memory(load bool, w uint8, d, a backend.Register, disp uint64) {
 	a, v := e.memoryBase(a, int64(disp))
+	if backend.IsVectorRegister(d) {
+		code, name := uint32(0x2b800000), "fld.d"
+		if !load {
+			code, name = 0x2bc00000, "fst.d"
+		}
+		if w == 32 {
+			code -= 0x800000
+			if load {
+				name = "fld.s"
+			} else {
+				name = "fst.s"
+			}
+		}
+		e.emit(code | (uint32(v)&4095)<<10 | uint32(a)<<5 | uint32(backend.VectorNumber(d)))
+		if !e.sizeOnly {
+			e.describe("%s %s, %d(%s)", name, registerSpelling(uint32(fieldFP)<<5|uint32(backend.VectorNumber(d))), v, registerSpelling(a))
+		}
+		return
+	}
 	code, name := uint32(0x28c00000), "ld.d"
 	if load {
 		switch w {
@@ -49,13 +68,13 @@ func (e *ByteAssembler) memory(load bool, w uint8, d, a backend.Register, disp u
 	}
 }
 func (e *ByteAssembler) Load64(d, a backend.Register) {
-	if !e.require((validGeneralRegisters(d, a))) {
+	if !e.require((validFloatRegisters(d) && validGeneralRegisters(a))) {
 		return
 	}
 	e.memory(true, 64, d, a, 0)
 }
 func (e *ByteAssembler) Store64(a, v backend.Register) {
-	if !e.require((validGeneralRegisters(a, v))) {
+	if !e.require((validGeneralRegisters(a) && validFloatRegisters(v))) {
 		return
 	}
 	e.memory(false, 64, v, a, 0)
@@ -73,13 +92,13 @@ func (e *ByteAssembler) Store8(a, v backend.Register) {
 	e.memory(false, 8, v, a, 0)
 }
 func (e *ByteAssembler) LoadOffset(d, a backend.Register, v uint64) {
-	if !e.require((validGeneralRegisters(d, a))) {
+	if !e.require((validFloatRegisters(d) && validGeneralRegisters(a))) {
 		return
 	}
 	e.memory(true, 64, d, a, v)
 }
 func (e *ByteAssembler) StoreOffset(a, v backend.Register, o uint64) {
-	if !e.require((validGeneralRegisters(a, v))) {
+	if !e.require((validGeneralRegisters(a) && validFloatRegisters(v))) {
 		return
 	}
 	e.memory(false, 64, v, a, o)
@@ -94,6 +113,10 @@ func (e *ByteAssembler) indexed(load bool, d, a, b backend.Register, s, disp uin
 				e.Binary(op.OpMul, 64, 19, b, 19)
 			}
 			b = 19
+		}
+		if backend.IsVectorRegister(d) {
+			e.fpIndexed(load, 64, d, a, b)
+			return
 		}
 		code, name := uint32(0x380c0000), "ldx.d"
 		if !load {
@@ -114,14 +137,14 @@ func log2(s uint64) int {
 	return n
 }
 func (e *ByteAssembler) LoadAddress(d, a, b backend.Register, s, v uint64) {
-	if !e.require((validGeneralRegisters(d, a, b))) {
+	if !e.require((validFloatRegisters(d) && validGeneralRegisters(a, b))) {
 		return
 	}
 
 	e.indexed(true, d, a, b, s, v)
 }
 func (e *ByteAssembler) StoreAddress(a, b, v backend.Register, s, disp uint64) {
-	if !e.require((validGeneralRegisters(a, b, v))) {
+	if !e.require((validGeneralRegisters(a, b) && validFloatRegisters(v))) {
 		return
 	}
 
@@ -134,6 +157,18 @@ func (e *ByteAssembler) OrderedMemory(i machine.Instruction) error {
 		return e.err
 	}
 
+	if i.ByteOrder == op.ByteOrderBigEndian {
+		data := i.A
+		if i.Op == machine.OpStore64 || i.Op == machine.OpStoreOffset {
+			data = i.B
+		}
+		if i.Op == machine.OpStoreAddress {
+			data = i.C
+		}
+		if backend.IsVectorRegister(data) {
+			return machine.ErrUnsupportedOperation
+		}
+	}
 	if i.ByteOrder != op.ByteOrderBigEndian {
 		i.ByteOrder = op.ByteOrderNative
 		return machine.Visit(i, e)
@@ -293,5 +328,24 @@ func (e *ByteAssembler) RestoreCFloat(r backend.Register, slot int) {
 	e.emit(0x2b800000 | (uint32(v)&4095)<<10 | uint32(a)<<5 | uint32(r))
 	if !e.sizeOnly {
 		e.describe("fld.d %s, %d(%s)", registerSpelling(uint32(fieldFP)<<5|uint32(r)), v, registerSpelling(a))
+	}
+}
+
+func (e *ByteAssembler) fpIndexed(load bool, bits uint8, data, base, index backend.Register) {
+	code, name := uint32(0x38340000), "fldx.d"
+	if !load {
+		code, name = 0x383c0000, "fstx.d"
+	}
+	if bits == 32 {
+		code -= 0x40000
+		if load {
+			name = "fldx.s"
+		} else {
+			name = "fstx.s"
+		}
+	}
+	e.emit(code | uint32(index)<<10 | uint32(base)<<5 | uint32(backend.VectorNumber(data)))
+	if !e.sizeOnly {
+		e.describe("%s %s, %s, %s", name, registerSpelling(uint32(fieldFP)<<5|uint32(backend.VectorNumber(data))), registerSpelling(base), registerSpelling(index))
 	}
 }

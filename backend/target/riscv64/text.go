@@ -251,6 +251,9 @@ func decodeWord(word uint32, pc int) string {
 		}
 	case 0x23, 0x27:
 		imm := signBits((word>>25)<<5|word>>7&31, 12)
+		if word&0x7f == 0x27 && funct3 == 2 {
+			return fmt.Sprintf("fsw %s, %d(%s)", registerName(fp, uint32(rs2)), imm, registerName(gp, uint32(rs1)))
+		}
 		if word&0x7f == 0x27 && funct3 == 3 {
 			return fmt.Sprintf("fsd %s, %d(%s)", registerName(fp, uint32(rs2)), imm, registerName(gp, uint32(rs1)))
 		}

@@ -54,13 +54,52 @@ func assignFloatResidency(program machineProgram, wordBits uint8, temps ...*allo
 	program.Values = append(appendBufferTracked(&t.residencyValues, &t.history.residencyValues, 2*len(program.Values)), program.Values...)
 	original := append(appendBufferTracked(&t.residencyOriginal, &t.history.residencyOriginal, len(program.Instructions)), program.Instructions...)
 	var operandBuffer [4]int
-	fpUses := resetBufferTracked(&t.residencyUses, &t.history.residencyUses, len(program.Values))
+	uses := resetBufferTracked(&t.residencyUses, &t.history.residencyUses, 2*len(program.Values))
+	fpUses, generalUses := uses[:len(program.Values)], uses[len(program.Values):]
 	for _, i := range original {
-		if fpInstruction(i) || i.Op == mFloatToInt || i.Op == mFloatCompare {
-			for _, id := range i.InputsInto(operandBuffer[:0]) {
+		inputs := i.InputsInto(operandBuffer[:0])
+		isFP := func(n int) bool {
+			return fpInstruction(i) || i.Op == mFloatToInt || i.Op == mFloatCompare ||
+				i.Op == machine.SelectedHomeSet && program.HomePlan != nil && program.HomePlan.FloatHomes[i.Variable] ||
+				(i.Op == mCallC || i.Op == mCallGo) && n > 0 && wordBits == 64 && abi.FloatPassing(i.Imm).Argument(n-1)
+		}
+		for n, id := range inputs {
+			// An instruction that reads a value twice in the same bank, as
+			// x != x does, is one use.
+			fp := isFP(n)
+			duplicate := false
+			for prev := 0; prev < n; prev++ {
+				if inputs[prev] == id && isFP(prev) == fp {
+					duplicate = true
+					break
+				}
+			}
+			if duplicate {
+				continue
+			}
+			if fp {
 				fpUses[id]++
+			} else {
+				generalUses[id]++
 			}
 		}
+	}
+	if !program.DiscardResult {
+		if program.ResultAsFloat {
+			fpUses[program.Result]++
+		} else {
+			generalUses[program.Result]++
+		}
+	}
+	for n, id := range program.Exports {
+		if program.DirectExports && program.ExportRegisters[n] >= 0 && backend.IsVectorRegister(backend.Register(program.ExportRegisters[n])) {
+			fpUses[id]++
+		} else {
+			generalUses[id]++
+		}
+	}
+	for _, id := range program.ResultParts {
+		generalUses[id]++
 	}
 	for _, i := range original {
 		// A conversion from an integer has a float result.
@@ -73,6 +112,25 @@ func assignFloatResidency(program machineProgram, wordBits uint8, temps ...*allo
 		if bits := abi.FloatPassing(i.Imm).ResultBits(); bits != 0 && (i.Op == mCallC || i.Op == mCallGo && wordBits == 64) {
 			program.Values[i.Dst].Class = backend.Float
 			program.Values[i.Dst].Bits = bits
+		}
+	}
+	// Load into the bank demanded by the majority of consumers.
+	for _, i := range original {
+		width := uint8(0)
+		switch i.Op {
+		case mLoad32:
+			width = 32
+		case mLoad64:
+			width = 64
+		case mLoadOffset, mLoadAddress:
+			width = i.Bits
+			if width == 0 {
+				width = 64
+			}
+		}
+		if i.Dst >= 0 && (width == 32 || width == 64) && !(wordBits == 32 && width == 32 && program.Values[i.Dst].Words != 1) && i.ByteOrder != ir.ByteOrderBigEndian && fpUses[i.Dst] > generalUses[i.Dst] {
+			program.Values[i.Dst].Class = backend.Float
+			program.Values[i.Dst].Bits = width
 		}
 	}
 	// Keep sign/absolute-value operations in FP when their result feeds FP.
@@ -163,6 +221,11 @@ func assignFloatResidency(program machineProgram, wordBits uint8, temps ...*allo
 				// A float argument travels in an FP register (386 passes
 				// stack words).
 				mapped = append(mapped, toFloat(id, width(id)))
+			} else if ((i.Op == mStore32 || i.Op == mStore64 || i.Op == mStoreOffset) && n == 1 || i.Op == mStoreAddress && n == 2) &&
+				program.Values[id].Class == backend.Float && i.ByteOrder != ir.ByteOrderBigEndian &&
+				(i.Op == mStore32 && width(id) == 32 || i.Op == mStore64 && width(id) == 64 ||
+					(i.Op == mStoreOffset || i.Op == mStoreAddress) && (i.Bits == width(id) || i.Bits == 0 && width(id) == 64)) {
+				mapped = append(mapped, id)
 			} else if i.Op == mFloatToInt {
 				// A conversion to an integer reads a float of its source width.
 				mapped = append(mapped, toFloat(id, uint8(i.Disp)))
@@ -187,6 +250,10 @@ func assignFloatResidency(program machineProgram, wordBits uint8, temps ...*allo
 			return id
 		}
 		switch i.Op {
+		case mStore32, mStore64, mStoreOffset:
+			i.A, i.B = mapped[0], mapped[1]
+		case mStoreAddress:
+			i.A, i.B, i.C = mapped[0], mapped[1], mapped[2]
 		case mVector, mSelect:
 			// A fused select's Args are its inputs; A, B and C repeat left,
 			// ifTrue and ifFalse for the allocator's preferences.

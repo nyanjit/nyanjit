@@ -6,6 +6,7 @@ import (
 
 	"github.com/moriyoshi/nyanjit/backend"
 	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/moriyoshi/nyanjit/backend/machine"
 	"github.com/moriyoshi/nyanjit/backend/op"
 )
 
@@ -249,12 +250,18 @@ func (e *TextAssembler) SelectValue(dst, condition, ifTrue, ifFalse backend.Regi
 	e.line(4, "cmovne %s, %s", amd64Name(dst), amd64Name(ifTrue))
 }
 func (e *TextAssembler) Load64(dst, address backend.Register) {
+	if e.fpMemory(machine.Instruction{Op: machine.OpLoad64, A: dst, B: address}) {
+		return
+	}
 	if !e.valid(func(enc *ByteAssembler) { enc.Load64(dst, address) }) {
 		return
 	}
 	e.line(MemorySize(address), "mov %s, qword ptr [%s]", amd64Name(dst), amd64Name(address))
 }
 func (e *TextAssembler) Store64(address, value backend.Register) {
+	if e.fpMemory(machine.Instruction{Op: machine.OpStore64, A: address, B: value}) {
+		return
+	}
 	if !e.valid(func(enc *ByteAssembler) { enc.Store64(address, value) }) {
 		return
 	}
@@ -273,24 +280,36 @@ func (e *TextAssembler) Store8(address, value backend.Register) {
 	e.line(MemorySize(address), "mov byte ptr [%s], %s", amd64Name(address), amd64RegisterNames8[value])
 }
 func (e *TextAssembler) LoadAddress(dst, base, index backend.Register, scale, disp uint64) {
+	if e.fpMemory(machine.Instruction{Op: machine.OpLoadAddress, A: dst, B: base, C: index, Imm: scale, Disp: disp}) {
+		return
+	}
 	if !e.valid(func(enc *ByteAssembler) { enc.LoadAddress(dst, base, index, scale, disp) }) {
 		return
 	}
 	e.line(IndexedSize(base, disp), "mov %s, qword ptr %s", amd64Name(dst), amd64Address(base, index, scale, disp, true))
 }
 func (e *TextAssembler) StoreAddress(base, index, value backend.Register, scale, disp uint64) {
+	if e.fpMemory(machine.Instruction{Op: machine.OpStoreAddress, A: base, B: index, C: value, Imm: scale, Disp: disp}) {
+		return
+	}
 	if !e.valid(func(enc *ByteAssembler) { enc.StoreAddress(base, index, value, scale, disp) }) {
 		return
 	}
 	e.line(IndexedSize(base, disp), "mov qword ptr %s, %s", amd64Address(base, index, scale, disp, true), amd64Name(value))
 }
 func (e *TextAssembler) LoadOffset(dst, base backend.Register, disp uint64) {
+	if e.fpMemory(machine.Instruction{Op: machine.OpLoadOffset, A: dst, B: base, Disp: disp}) {
+		return
+	}
 	if !e.valid(func(enc *ByteAssembler) { enc.LoadOffset(dst, base, disp) }) {
 		return
 	}
 	e.line(OffsetSize(base, disp), "mov %s, qword ptr %s", amd64Name(dst), amd64Address(base, 0, 0, disp, false))
 }
 func (e *TextAssembler) StoreOffset(base, value backend.Register, disp uint64) {
+	if e.fpMemory(machine.Instruction{Op: machine.OpStoreOffset, A: base, B: value, Disp: disp}) {
+		return
+	}
 	if !e.valid(func(enc *ByteAssembler) { enc.StoreOffset(base, value, disp) }) {
 		return
 	}

@@ -1,6 +1,7 @@
 package arm64
 
 import (
+	"github.com/moriyoshi/nyanjit/backend"
 	"github.com/moriyoshi/nyanjit/backend/machine"
 	"github.com/moriyoshi/nyanjit/backend/op"
 	"math/bits"
@@ -39,6 +40,10 @@ func (e *ByteAssembler) NarrowMemory(i machine.Instruction) error {
 	}
 	if load {
 		code |= 0x00400000
+	}
+	if backend.IsVectorRegister(d) {
+		code ^= 0x04000000
+		d = backend.Register(backend.VectorNumber(d))
 	}
 	e.words = append(e.words, code|uint32(a)<<5|uint32(d))
 	return nil
@@ -94,6 +99,10 @@ func (e *ByteAssembler) foldedNarrowMemory(i machine.Instruction) error {
 	} else if i.Bits == 32 {
 		word |= 0x80000000
 	}
+	if backend.IsVectorRegister(data) {
+		word ^= 0x04000000
+		data = backend.Register(backend.VectorNumber(data))
+	}
 	e.words = append(e.words, word|uint32(base)<<5|uint32(data))
 	return nil
 }
@@ -124,9 +133,9 @@ func (e *TextAssembler) NarrowMemory(i machine.Instruction) error {
 		}
 		if address {
 			if i.Imm != 1 {
-				e.line("%s %s, [%s, %s, lsl #%d]", name, registerName(xnOrZR, uint32(data), 32), registerName(xnOrSP, uint32(base), 64), registerName(xnOrZR, uint32(index), 64), bits.TrailingZeros64(i.Imm))
+				e.line("%s %s, [%s, %s, lsl #%d]", name, memoryDataName(data, 32), registerName(xnOrSP, uint32(base), 64), registerName(xnOrZR, uint32(index), 64), bits.TrailingZeros64(i.Imm))
 			} else {
-				e.line("%s %s, [%s, %s]", name, registerName(xnOrZR, uint32(data), 32), registerName(xnOrSP, uint32(base), 64), registerName(xnOrZR, uint32(index), 64))
+				e.line("%s %s, [%s, %s]", name, memoryDataName(data, 32), registerName(xnOrSP, uint32(base), 64), registerName(xnOrZR, uint32(index), 64))
 			}
 		} else {
 			size := uint64(i.Bits / 8)
@@ -144,7 +153,7 @@ func (e *TextAssembler) NarrowMemory(i machine.Instruction) error {
 					name += "h"
 				}
 			}
-			e.line("%s %s, [%s, #%d]", name, registerName(xnOrZR, uint32(data), 32), registerName(xnOrSP, uint32(base), 64), off)
+			e.line("%s %s, [%s, #%d]", name, memoryDataName(data, 32), registerName(xnOrSP, uint32(base), 64), off)
 		}
 		return nil
 	}
@@ -171,6 +180,6 @@ func (e *TextAssembler) NarrowMemory(i machine.Instruction) error {
 	if !load {
 		d, a = i.B, i.A
 	}
-	e.line("%s %s, [%s]", name, registerName(xnOrZR, uint32(d), 32), registerName(xnOrSP, uint32(a), 64))
+	e.line("%s %s, [%s]", name, memoryDataName(d, 32), registerName(xnOrSP, uint32(a), 64))
 	return nil
 }

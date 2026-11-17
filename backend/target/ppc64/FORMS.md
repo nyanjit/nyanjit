@@ -649,3 +649,84 @@ truncate. A byte access ignores byte order. Wider forms use native order.
 | `OpStoreAddress` | `A=4 B=5 C=3 Bits=32 Imm=4` | 8 | accepted scale; scaled index uses r11 |
 | `OpStoreAddress` | `A=4 B=5 C=3 Bits=32 Imm=2` | rejected | unsupported scale |
 | `OpLoadOffset` | `A=3 B=4 Bits=32 BigEndian` | rejected | byte order |
+
+### Scalar FP data memory
+
+| Operation | Operands | Bytes | Encoding |
+| --- | --- | --- | --- |
+| `OpLoad32` | `V=A:1 B=2` | 4 | LFS converts binary32 to the FP register format. |
+| `OpStore32` | `A=2 V=B:1` | 4 | STFS writes binary32. |
+| `OpLoad64` | `V=A:1 B=2` | 4 | LFD. |
+| `OpStore64` | `A=2 V=B:1` | 4 | STFD. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=32 Disp=32767` | 4 | Signed maximum. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=32 Disp=32768` | rejected | Outside narrow displacement range. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=32 Disp=0xffffffffffff8000` | 4 | Signed minimum. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=32 Disp=0xffffffffffff7fff` | rejected | Below signed minimum. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=32 Imm=4` | 8 | Shift index into R11; LFSX. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=64 Imm=1` | 4 | STFDX. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=64 Imm=8` | rejected | Double index scale must be 1. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=16` | rejected | No FP halfword form. |
+| `OpLoad64` | `V=A:1 B=2 BigEndian` | rejected | Native order only. |
+
+### FP displacement boundary cases
+
+| Operation | Operands | Bytes | Meaning |
+| --- | --- | --- | --- |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=32 Disp=0xffffffffffff8000` | 4 | FP displacement boundary. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=32 Disp=0xffffffffffff8000` | 4 | FP displacement boundary. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=32 Disp=0xffffffffffff7fff` | rejected | FP displacement boundary. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=32 Disp=0xffffffffffff7fff` | rejected | FP displacement boundary. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=32 Disp=32767` | 4 | FP displacement boundary. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=32 Disp=32767` | 4 | FP displacement boundary. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=32 Disp=32768` | rejected | FP displacement boundary. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=32 Disp=32768` | rejected | FP displacement boundary. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=64 Disp=0xffffffffffff8000` | 4 | FP displacement boundary. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=64 Disp=0xffffffffffff8000` | 4 | FP displacement boundary. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=64 Disp=32767` | 4 | FP displacement boundary. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=64 Disp=32767` | 4 | FP displacement boundary. |
+
+### FP indexed scale and bank cases
+
+| Operation | Operands | Bytes | Meaning |
+| --- | --- | --- | --- |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=32 Imm=1` | 4 | FP indexed scale. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=32 Imm=1` | 4 | FP indexed scale. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=32 Imm=2` | rejected | FP indexed scale. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=32 Imm=2` | rejected | FP indexed scale. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=32 Imm=4` | 8 | FP indexed scale. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=32 Imm=4` | 8 | FP indexed scale. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=32 Imm=8` | rejected | FP indexed scale. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=32 Imm=8` | rejected | FP indexed scale. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=64 Imm=1` | 4 | FP indexed scale. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=64 Imm=1` | 4 | FP indexed scale. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=64 Imm=2` | rejected | FP indexed scale. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=64 Imm=2` | rejected | FP indexed scale. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=64 Imm=4` | rejected | FP indexed scale. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=64 Imm=4` | rejected | FP indexed scale. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=64 Imm=8` | rejected | FP indexed scale. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=64 Imm=8` | rejected | FP indexed scale. |
+| `OpLoadAddress` | `V=A:1 V=B:2 C=3 Bits=32 Imm=1` | rejected | Base must be general. |
+| `OpStoreAddress` | `A=2 V=B:3 V=C:1 Bits=32 Imm=1` | rejected | Index must be general. |
+
+### FP memory review coverage
+
+| Operation | Operands | Bytes | Meaning |
+| --- | --- | --- | --- |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=8` | rejected | Narrow FP data is not supported. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=16` | rejected | Narrow FP data is not supported. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=32 BigEndian` | rejected | FP memory requires native byte order. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=64 BigEndian` | rejected | FP memory requires native byte order. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=8` | rejected | Narrow FP data is not supported. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=16` | rejected | Narrow FP data is not supported. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=32 BigEndian` | rejected | FP memory requires native byte order. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=64 BigEndian` | rejected | FP memory requires native byte order. |
+| `OpLoad32` | `V=A:1 V=B:2` | rejected | An FP base is invalid. |
+| `OpLoadOffset` | `V=A:1 V=B:2 Bits=32` | rejected | An FP base is invalid. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=64 Disp=32768` | 12 | Expanded displacement via R11. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=64 Disp=32768` | 12 | Expanded displacement via R11. |
+| `OpLoadOffset` | `V=A:1 B=11 Bits=64 Disp=32768` | 12 | Alternate scratch R12. |
+| `OpStoreOffset` | `A=11 V=B:1 Bits=64 Disp=32768` | 12 | Alternate scratch R12. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=64 Disp=0xffffffffffff7fff` | 12 | Expanded displacement via R11. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=64 Disp=0xffffffffffff7fff` | 12 | Expanded displacement via R11. |
+| `OpLoadOffset` | `V=A:1 B=11 Bits=64 Disp=0xffffffffffff7fff` | 12 | Alternate scratch R12. |
+| `OpStoreOffset` | `A=11 V=B:1 Bits=64 Disp=0xffffffffffff7fff` | 12 | Alternate scratch R12. |

@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/moriyoshi/nyanjit/backend"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/machine"
 	"github.com/moriyoshi/nyanjit/ir"
@@ -159,5 +160,21 @@ func TestARM64ImmediateShiftMasks(t *testing.T) {
 			}
 		}
 		code.Close()
+	}
+}
+
+func TestFPDataLoadsHaveNoIntegerZeroExtensionFact(t *testing.T) {
+	for _, ins := range []physicalInsn{
+		{Op: pLoad32, A: backend.VectorRegister(1)},
+		{Op: pLoadOffset, A: backend.VectorRegister(1), Bits: 32},
+		{Op: pLoadAddress, A: backend.VectorRegister(1), Bits: 32},
+	} {
+		if got := zeroExtended64(ins); got != 0 {
+			t.Errorf("%+v: FP fact %d", ins, got)
+		}
+		ins.A = 1
+		if got := zeroExtended64(ins); got != 32 {
+			t.Errorf("%+v: GP fact %d", ins, got)
+		}
 	}
 }

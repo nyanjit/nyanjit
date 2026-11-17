@@ -29,14 +29,17 @@ const (
 	// ifTrue when Bits-wide left and right satisfy the op.BranchCondition in
 	// Imm (A, B and C then repeat left, ifTrue and ifFalse).
 	SelectedSelect
+	// The FP data register contract for selected memory operations is the
+	// same as for the physical operations; see OpLoad64.
 	SelectedLoad64
 	SelectedStore64
 	SelectedLoad8
 	SelectedStore8
 	// Folded memory forms use Bits 0 or 64 for a 64-bit access, or 8,
-	// 16 or 32 for a zero-extending load or truncating store. Address
+	// 16 or 32 for a zero-extending GP load or truncating GP store. Address
 	// scales for 8, 16 and 32 bits are 1 or the access size in bytes.
-	// Each target's FORMS.md lists the available 64-bit scales.
+	// For FP data see OpLoad64. Each target's FORMS.md lists offsets,
+	// scales and byte orders.
 	SelectedLoadAddress
 	SelectedStoreAddress
 	SelectedLoadOffset
@@ -63,6 +66,7 @@ const (
 	SelectedHomeBoundary
 	SelectedLoad16
 	SelectedStore16
+	// SelectedLoad32 and SelectedStore32 accept FP data as described at OpLoad64.
 	SelectedLoad32
 	SelectedStore32
 	// SelectedDivide writes A divided by B (Arithmetic: op.OpDiv,

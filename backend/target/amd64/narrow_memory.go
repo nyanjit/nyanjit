@@ -13,6 +13,14 @@ func (e *ByteAssembler) NarrowMemory(i machine.Instruction) error {
 		return e.err
 	}
 
+	if _, _, fp := fpMemoryData(i); fp {
+		var ok bool
+		e.code, ok = fpMemoryCode(e.code, i)
+		if !ok {
+			return machine.ErrUnsupportedOperation
+		}
+		return nil
+	}
 	if i.Op == machine.OpLoadOffset || i.Op == machine.OpStoreOffset || i.Op == machine.OpLoadAddress || i.Op == machine.OpStoreAddress {
 		var ok bool
 		e.code, ok = foldedNarrowCode(e.code, i)
@@ -77,6 +85,9 @@ func (e *ByteAssembler) NarrowMemory(i machine.Instruction) error {
 func (e *TextAssembler) NarrowMemory(i machine.Instruction) error {
 	if err := e.validErr(func(enc *ByteAssembler) error { return enc.NarrowMemory(i) }); err != nil {
 		return err
+	}
+	if e.fpMemory(i) {
+		return nil
 	}
 	if i.Op == machine.OpLoadOffset || i.Op == machine.OpStoreOffset || i.Op == machine.OpLoadAddress || i.Op == machine.OpStoreAddress {
 		load := i.Op == machine.OpLoadOffset || i.Op == machine.OpLoadAddress

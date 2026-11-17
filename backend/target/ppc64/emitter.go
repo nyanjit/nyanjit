@@ -407,6 +407,18 @@ func branchBits(condition op.BranchCondition) (bo, bi uint8, err error) {
 }
 
 func (p *expansion) operation(ins machine.Instruction, pc int) error {
+	load, store, data := false, false, ins.A
+	switch ins.Op {
+	case machine.OpLoad32, machine.OpLoad64, machine.OpLoadOffset, machine.OpLoadAddress:
+		load = true
+	case machine.OpStore32, machine.OpStore64, machine.OpStoreOffset:
+		store, data = true, ins.B
+	case machine.OpStoreAddress:
+		store, data = true, ins.C
+	}
+	if (load || store) && backend.IsVectorRegister(data) {
+		return p.fpDataMemory(ins, load, data)
+	}
 	switch ins.Op {
 	case machine.OpLiteralLoad:
 		if pc < 0 || pc > math.MaxInt-8 || ins.Disp > math.MaxInt64 {
@@ -957,7 +969,7 @@ func (e *Emitter) ImplicitWrites(ins machine.Instruction) []backend.Register {
 
 func (ins Instruction) writesGeneral() bool {
 	switch ins.Op {
-	case Std, Stdx, Stdbrx, Stb, Sth, Stw, stbx, sthx, stwx, Stdu, Stdux, Cmp, Cmpl, Cmpi, Cmpli, B, Bc, Blr, Mtlr, Mtctr, Bctrl, Bctr, Sc, Mcrxrx, Sync, Isync, SpeculationBarrier, Lfd, Stfd, Lfs, Fmr, Fneg, Fabs, Lvx, Stvx, Mtcrf, Mtvsrd, Mtvsrwa, Mtvsrwz, Xscvspdpn, Xscvdpspn, Xxsldwi, Fadd, Fsub, Fmul, Fdiv, Fmadd, Fsqrt, Frsp,
+	case Std, Stdx, Stdbrx, Stb, Sth, Stw, stbx, sthx, stwx, Stdu, Stdux, Cmp, Cmpl, Cmpi, Cmpli, B, Bc, Blr, Mtlr, Mtctr, Bctrl, Bctr, Sc, Mcrxrx, Sync, Isync, SpeculationBarrier, Lfd, Stfd, Lfs, stfs, lfsx, lfdx, stfsx, stfdx, Fmr, Fneg, Fabs, Lvx, Stvx, Mtcrf, Mtvsrd, Mtvsrwa, Mtvsrwz, Xscvspdpn, Xscvdpspn, Xxsldwi, Fadd, Fsub, Fmul, Fdiv, Fmadd, Fsqrt, Frsp,
 		Fcfid, Fcfidu, Fctidz, Fctiduz, Fctiwz, Fctiwuz, Fcmpu, Cror, Crnor, tableWord, stbcx, sthcx, stwcx, stdcx:
 		return false
 	case dcbt, dcbtst:
@@ -1062,4 +1074,86 @@ func (e *Emitter) SpecialWrites(ins machine.Instruction) []machine.Resource {
 		}
 	}
 	return result
+}
+
+// fpDataMemory expands FP loads and stores while keeping their address in GPRs.
+func (p *expansion) fpDataMemory(i machine.Instruction, load bool, data backend.Register) error {
+	if i.ByteOrder == op.ByteOrderBigEndian {
+		return machine.ErrUnsupportedOperation
+	}
+	width := i.Bits
+	if i.Op == machine.OpLoad32 || i.Op == machine.OpStore32 {
+		width = 32
+	}
+	if width == 0 {
+		width = 64
+	}
+	if width != 32 && width != 64 {
+		return machine.ErrUnsupportedOperation
+	}
+	base, index, disp := i.B, backend.Register(0), i.Disp
+	indexed := i.Op == machine.OpLoadAddress || i.Op == machine.OpStoreAddress
+	if !load {
+		base = i.A
+	}
+	if err := requireRA(uint32(base)); err != nil {
+		return err
+	}
+	if indexed {
+		index = i.C
+		if !load {
+			index = i.B
+		}
+		if !validRegister(gpr, uint32(index)) || i.Disp != 0 {
+			return machine.ErrUnsupportedOperation
+		}
+		if width == 64 && i.Imm != 1 || width == 32 && i.Imm != 1 && i.Imm != 4 {
+			return machine.ErrUnsupportedOperation
+		}
+		if i.Imm != 1 {
+			if index == 11 || base == 11 {
+				return machine.ErrUnsupportedOperation
+			}
+			p.emit(Instruction{Op: Rldicr, A: 11, B: index, Shift: 2, Mask: 61})
+			index = 11
+		}
+	} else if int64(disp) < -32768 || int64(disp) > 32767 {
+		if width == 32 {
+			return machine.ErrUnsupportedOperation
+		}
+		scratch := backend.Register(11)
+		if base == scratch {
+			scratch = 12
+		}
+		p.constant(scratch, disp, false)
+		index = scratch
+		indexed = true
+	}
+	data = backend.Register(backend.VectorNumber(data))
+	if indexed {
+		code := lfdx
+		if !load {
+			code = stfdx
+		}
+		if width == 32 {
+			code = lfsx
+			if !load {
+				code = stfsx
+			}
+		}
+		p.emit(Instruction{Op: code, A: data, B: base, C: index})
+	} else {
+		code := Lfd
+		if !load {
+			code = Stfd
+		}
+		if width == 32 {
+			code = Lfs
+			if !load {
+				code = stfs
+			}
+		}
+		p.emit(Instruction{Op: code, A: data, B: base, Imm: int64(disp)})
+	}
+	return nil
 }

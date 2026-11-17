@@ -1,6 +1,7 @@
 package loong64
 
 import (
+	"github.com/moriyoshi/nyanjit/backend"
 	"github.com/moriyoshi/nyanjit/backend/machine"
 	"github.com/moriyoshi/nyanjit/backend/op"
 )
@@ -71,6 +72,10 @@ func (e *ByteAssembler) foldedNarrowMemory(i machine.Instruction) error {
 		}
 		e.shift(op.OpShiftLeft, 19, index, uint8(log2(i.Imm)))
 		index = 19
+	}
+	if backend.IsVectorRegister(data) {
+		e.fpIndexed(load, i.Bits, data, base, index)
+		return nil
 	}
 	code, name := uint32(0x38200000), "ldx.bu"
 	if load {

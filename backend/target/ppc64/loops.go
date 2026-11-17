@@ -234,6 +234,24 @@ func usesPPCCount(ins machine.Instruction) bool {
 // Operand roles are conservative: unknown operations can neither free a
 // counter register nor establish that CTR survives the loop body.
 func touchesPPCRegister(ins machine.Instruction, reg backend.Register) bool {
+	// Scaled 16/32-bit indexed memory expands through R11, regardless of
+	// whether the data operand is in the GP or FP bank.
+	if reg == 11 && (ins.Op == machine.OpLoadAddress || ins.Op == machine.OpStoreAddress) &&
+		(ins.Bits == 16 || ins.Bits == 32) && ins.Imm != 1 {
+		return true
+	}
+	// An FP double access with a large displacement materializes that
+	// displacement in R11 (or R12 when the base is R11).
+	if (ins.Op == machine.OpLoadOffset || ins.Op == machine.OpStoreOffset) && (ins.Bits == 0 || ins.Bits == 64) &&
+		(int64(ins.Disp) < -32768 || int64(ins.Disp) > 32767) {
+		data, base := ins.A, ins.B
+		if ins.Op == machine.OpStoreOffset {
+			data, base = ins.B, ins.A
+		}
+		if backend.IsVectorRegister(data) && (reg == 11 && base != 11 || reg == 12 && base == 11) {
+			return true
+		}
+	}
 	switch ins.Op {
 	case machine.OpConst, machine.OpSymbol, machine.OpReload, machine.OpLoadIncoming, machine.OpSlotAddress:
 		return ins.A == reg

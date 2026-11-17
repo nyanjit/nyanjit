@@ -233,6 +233,11 @@ func instructionText(ins Instruction) string {
 			}
 		}
 		return fmt.Sprintf("bc %d, %d, %#x", ins.BO, ins.BI, int64(ins.PC)+ins.Imm)
+	case stfs:
+		return fmt.Sprintf("stfs %s, %d(%s)", registerName(fpr, uint32(ins.A)), ins.Imm, b)
+	case lfsx, lfdx, stfsx, stfdx:
+		name := map[Opcode]string{lfsx: "lfsx", lfdx: "lfdx", stfsx: "stfsx", stfdx: "stfdx"}[ins.Op]
+		return fmt.Sprintf("%s %s, %s, %s", name, registerName(fpr, uint32(ins.A)), b, c)
 	case Lfs:
 		return fmt.Sprintf("lfs %s, %d(%s)", registerName(fpr, uint32(ins.A)), ins.Imm, registerName(gpr, uint32(ins.B)))
 	case Fneg, Fabs:

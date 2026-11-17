@@ -581,3 +581,86 @@ truncate. A byte access ignores byte order. Wider forms use native order.
 | `OpStoreAddress` | `A=11 B=12 C=10 Bits=32 Imm=4` | 12 | accepted scale; scaled index uses x30 |
 | `OpStoreAddress` | `A=11 B=12 C=10 Bits=32 Imm=2` | rejected | unsupported scale |
 | `OpLoadOffset` | `A=10 B=11 Bits=32 BigEndian` | rejected | byte order |
+
+### Scalar FP data memory
+
+| Operation | Operands | Bytes | Encoding |
+| --- | --- | --- | --- |
+| `OpLoad32` | `V=A:1 B=2` | 4 | FLW, with NaN boxing. |
+| `OpStore32` | `A=2 V=B:1` | 4 | FSW. |
+| `OpLoad64` | `V=A:1 B=2` | 4 | FLD. |
+| `OpStore64` | `A=2 V=B:1` | 4 | FSD. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=32 Disp=2047` | 4 | Signed 12-bit maximum. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=32 Disp=2048` | rejected | Beyond the narrow offset range. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=32 Disp=0xfffffffffffff800` | 4 | Signed minimum. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=32 Disp=0xfffffffffffff7ff` | rejected | Below signed minimum. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=32 Imm=4` | 12 | Scaled index via X30 and FLW. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=16` | rejected | No FP halfword memory form. |
+| `OpLoad32` | `V=A:1 B=2 BigEndian` | rejected | Native byte order only. |
+
+### FP displacement boundary cases
+
+| Operation | Operands | Bytes | Meaning |
+| --- | --- | --- | --- |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=32 Disp=0xfffffffffffff800` | 4 | FP displacement boundary. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=32 Disp=0xfffffffffffff800` | 4 | FP displacement boundary. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=32 Disp=0xfffffffffffff7ff` | rejected | FP displacement boundary. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=32 Disp=0xfffffffffffff7ff` | rejected | FP displacement boundary. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=32 Disp=2047` | 4 | FP displacement boundary. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=32 Disp=2047` | 4 | FP displacement boundary. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=32 Disp=2048` | rejected | FP displacement boundary. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=32 Disp=2048` | rejected | FP displacement boundary. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=64 Disp=0xfffffffffffff800` | 4 | FP displacement boundary. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=64 Disp=0xfffffffffffff800` | 4 | FP displacement boundary. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=64 Disp=2047` | 4 | FP displacement boundary. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=64 Disp=2047` | 4 | FP displacement boundary. |
+
+### FP indexed scale and bank cases
+
+| Operation | Operands | Bytes | Meaning |
+| --- | --- | --- | --- |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=32 Imm=1` | 8 | FP indexed scale. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=32 Imm=1` | 8 | FP indexed scale. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=32 Imm=2` | rejected | FP indexed scale. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=32 Imm=2` | rejected | FP indexed scale. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=32 Imm=4` | 12 | FP indexed scale. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=32 Imm=4` | 12 | FP indexed scale. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=32 Imm=8` | rejected | FP indexed scale. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=32 Imm=8` | rejected | FP indexed scale. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=64 Imm=1` | 8 | FP indexed scale. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=64 Imm=1` | 8 | FP indexed scale. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=64 Imm=2` | 12 | FP indexed scale. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=64 Imm=2` | 12 | FP indexed scale. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=64 Imm=4` | 12 | FP indexed scale. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=64 Imm=4` | 12 | FP indexed scale. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=64 Imm=8` | 12 | FP indexed scale. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=64 Imm=8` | 12 | FP indexed scale. |
+| `OpLoadAddress` | `V=A:1 V=B:2 C=3 Bits=32 Imm=1` | rejected | Base must be general. |
+| `OpStoreAddress` | `A=2 V=B:3 V=C:1 Bits=32 Imm=1` | rejected | Index must be general. |
+
+### FP memory review coverage
+
+| Operation | Operands | Bytes | Meaning |
+| --- | --- | --- | --- |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=8` | rejected | Narrow FP data is not supported. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=16` | rejected | Narrow FP data is not supported. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=32 BigEndian` | rejected | FP memory requires native byte order. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=64 BigEndian` | rejected | FP memory requires native byte order. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=8` | rejected | Narrow FP data is not supported. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=16` | rejected | Narrow FP data is not supported. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=32 BigEndian` | rejected | FP memory requires native byte order. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=64 BigEndian` | rejected | FP memory requires native byte order. |
+| `OpLoad32` | `V=A:1 V=B:2` | rejected | An FP base is invalid. |
+| `OpLoadOffset` | `V=A:1 V=B:2 Bits=32` | rejected | An FP base is invalid. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=64 Disp=2048` | 16 | Expanded displacement via X30. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=64 Disp=2048` | 16 | Expanded displacement via X30. |
+| `OpLoadOffset` | `V=A:1 B=30 Bits=64 Disp=2048` | 16 | Alternate scratch X31. |
+| `OpStoreOffset` | `A=30 V=B:1 Bits=64 Disp=2048` | 16 | Alternate scratch X31. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=64 Disp=0xfffffffffffff7ff` | 16 | Expanded displacement via X30. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=64 Disp=0xfffffffffffff7ff` | 16 | Expanded displacement via X30. |
+| `OpLoadOffset` | `V=A:1 B=30 Bits=64 Disp=0xfffffffffffff7ff` | 16 | Alternate scratch X31. |
+| `OpStoreOffset` | `A=30 V=B:1 Bits=64 Disp=0xfffffffffffff7ff` | 16 | Alternate scratch X31. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=64 Imm=4` | 12 | Indexed address via X30. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=64 Imm=4` | 12 | Indexed address via X30. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=64 Imm=4 Disp=2048` | 24 | Index in X30 and far displacement via X31. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=64 Imm=4 Disp=2048` | 24 | Index in X30 and far displacement via X31. |

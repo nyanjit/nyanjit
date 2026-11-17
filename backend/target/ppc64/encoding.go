@@ -181,6 +181,14 @@ func Encode(ins Instruction) (word uint32, err error) {
 		return x(407, a, b, c), nil
 	case stwx:
 		return x(151, a, b, c), nil
+	case lfsx:
+		return x(535, a, b, c), nil
+	case lfdx:
+		return x(599, a, b, c), nil
+	case stfsx:
+		return x(663, a, b, c), nil
+	case stfdx:
+		return x(727, a, b, c), nil
 	case Ldx:
 		return x(21, a, b, c), nil
 	case Stdx:
@@ -252,7 +260,7 @@ func Encode(ins Instruction) (word uint32, err error) {
 			word |= 1
 		}
 		return word, nil
-	case Lfd, Stfd, Lfs:
+	case Lfd, Stfd, Lfs, stfs:
 		if ins.Imm < -32768 || ins.Imm > 32767 {
 			return 0, invalidInstruction(ins)
 		}
@@ -262,6 +270,9 @@ func Encode(ins Instruction) (word uint32, err error) {
 		}
 		if ins.Op == Lfs {
 			opcode = 48
+		}
+		if ins.Op == stfs {
+			opcode = 52
 		}
 		return d(opcode, a, b), nil
 	case Lvx:

@@ -195,7 +195,7 @@ rejected; `OpLoad8` and `OpStore8` ignore the byte order.
 | `OpLoad16` | `A=0 B=1 BigEndian` | rejected | Native little-endian order only. |
 | `OpStore16` | `A=1 B=0` | 4 | [A] = low 16 bits of B (STRH). |
 | `OpLoad32` | `A=0 B=1` | 4 | A = zero-extended word [B] (LDR W). |
-| `OpLoad32` | `V=A:0 B=1` | rejected | GP registers only. |
+| `OpLoad32` | `V=A:0 B=1` | 4 | Binary32 FP load (LDR S). |
 | `OpStore32` | `A=1 B=0` | 4 | [A] = low 32 bits of B (STR W). |
 
 ## Calls, frames and slots
@@ -738,3 +738,82 @@ byte-order independent; wider accesses require native byte order.
 | `OpStoreAddress` | `A=1 B=2 C=0 Bits=32 Imm=4` | 4 | accepted scale |
 | `OpStoreAddress` | `A=1 B=2 C=0 Bits=32 Imm=2` | rejected | unsupported scale |
 | `OpLoadOffset` | `A=0 B=1 Bits=32 BigEndian` | rejected | byte order |
+
+### Scalar floating-point data memory
+
+| Operation | Operands | Bytes | Encoding |
+| --- | --- | --- | --- |
+| `OpStore32` | `A=1 V=B:0` | 4 | STR S. |
+| `OpLoad64` | `V=A:0 B=1` | 4 | LDR D. |
+| `OpStore64` | `A=1 V=B:0` | 4 | STR D. |
+| `OpLoadOffset` | `V=A:0 B=1 Bits=32 Disp=16380` | 4 | Scaled maximum, LDR S. |
+| `OpLoadOffset` | `V=A:0 B=1 Bits=32 Disp=16384` | rejected | Above scaled range. |
+| `OpStoreOffset` | `A=1 V=B:0 Bits=64 Disp=0xffffffffffffff00` | 4 | Signed minimum, STUR D. |
+| `OpStoreOffset` | `A=1 V=B:0 Bits=64 Disp=0xfffffffffffffeff` | rejected | Below signed range. |
+| `OpLoadAddress` | `V=A:0 B=1 C=2 Bits=32 Imm=4` | 4 | Indexed LDR S. |
+| `OpStoreAddress` | `A=1 B=2 V=C:0 Bits=64 Imm=8` | 4 | Indexed STR D. |
+| `OpLoadOffset` | `V=A:0 B=1 Bits=16 Disp=0` | rejected | FP 16-bit loads are not supported. |
+| `OpStore32` | `A=1 V=B:0 BigEndian` | rejected | FP data is native byte order only. |
+
+### FP displacement boundary cases
+
+| Operation | Operands | Bytes | Meaning |
+| --- | --- | --- | --- |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=32 Disp=0xffffffffffffff00` | 4 | FP displacement boundary. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=32 Disp=0xffffffffffffff00` | 4 | FP displacement boundary. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=32 Disp=0xfffffffffffffeff` | rejected | FP displacement boundary. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=32 Disp=0xfffffffffffffeff` | rejected | FP displacement boundary. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=32 Disp=255` | 4 | FP displacement boundary. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=32 Disp=255` | 4 | FP displacement boundary. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=32 Disp=16380` | 4 | FP displacement boundary. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=32 Disp=16380` | 4 | FP displacement boundary. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=32 Disp=16384` | rejected | FP displacement boundary. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=32 Disp=16384` | rejected | FP displacement boundary. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=64 Disp=0xffffffffffffff00` | 4 | FP displacement boundary. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=64 Disp=0xffffffffffffff00` | 4 | FP displacement boundary. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=64 Disp=0xfffffffffffffeff` | rejected | FP displacement boundary. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=64 Disp=0xfffffffffffffeff` | rejected | FP displacement boundary. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=64 Disp=255` | 4 | FP displacement boundary. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=64 Disp=255` | 4 | FP displacement boundary. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=64 Disp=32760` | 4 | FP displacement boundary. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=64 Disp=32760` | 4 | FP displacement boundary. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=64 Disp=32768` | rejected | FP displacement boundary. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=64 Disp=32768` | rejected | FP displacement boundary. |
+
+### FP indexed scale and bank cases
+
+| Operation | Operands | Bytes | Meaning |
+| --- | --- | --- | --- |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=32 Imm=1` | 4 | FP indexed scale. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=32 Imm=1` | 4 | FP indexed scale. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=32 Imm=2` | rejected | FP indexed scale. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=32 Imm=2` | rejected | FP indexed scale. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=32 Imm=4` | 4 | FP indexed scale. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=32 Imm=4` | 4 | FP indexed scale. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=32 Imm=8` | rejected | FP indexed scale. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=32 Imm=8` | rejected | FP indexed scale. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=64 Imm=1` | 4 | FP indexed scale. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=64 Imm=1` | 4 | FP indexed scale. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=64 Imm=2` | rejected | FP indexed scale. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=64 Imm=2` | rejected | FP indexed scale. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=64 Imm=4` | rejected | FP indexed scale. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=64 Imm=4` | rejected | FP indexed scale. |
+| `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=64 Imm=8` | 4 | FP indexed scale. |
+| `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=64 Imm=8` | 4 | FP indexed scale. |
+| `OpLoadAddress` | `V=A:1 V=B:2 C=3 Bits=32 Imm=1` | rejected | Base must be general. |
+| `OpStoreAddress` | `A=2 V=B:3 V=C:1 Bits=32 Imm=1` | rejected | Index must be general. |
+
+### FP memory review coverage
+
+| Operation | Operands | Bytes | Meaning |
+| --- | --- | --- | --- |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=8` | rejected | Narrow FP data is not supported. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=16` | rejected | Narrow FP data is not supported. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=32 BigEndian` | rejected | FP memory requires native byte order. |
+| `OpLoadOffset` | `V=A:1 B=2 Bits=64 BigEndian` | rejected | FP memory requires native byte order. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=8` | rejected | Narrow FP data is not supported. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=16` | rejected | Narrow FP data is not supported. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=32 BigEndian` | rejected | FP memory requires native byte order. |
+| `OpStoreOffset` | `A=2 V=B:1 Bits=64 BigEndian` | rejected | FP memory requires native byte order. |
+| `OpLoad32` | `V=A:1 V=B:2` | rejected | An FP base is invalid. |
+| `OpLoadOffset` | `V=A:1 V=B:2 Bits=32` | rejected | An FP base is invalid. |

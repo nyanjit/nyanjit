@@ -259,19 +259,29 @@ func (e *ByteAssembler) SelectFlags(dst, ifTrue, ifFalse backend.Register, condi
 }
 
 func (e *ByteAssembler) Load64(dst, address backend.Register) {
-	if !e.require((validGeneralRegisters(dst, address))) {
+	if !e.require((validFloatRegisters(dst) && validGeneralRegisters(address))) {
 		return
 	}
 
-	e.words = append(e.words, 0xF9400000|uint32(address)<<5|uint32(dst))
+	var fp uint32
+	if backend.IsVectorRegister(dst) {
+		fp = 0x04000000
+		dst = backend.Register(backend.VectorNumber(dst))
+	}
+	e.words = append(e.words, fp^0xF9400000|uint32(address)<<5|uint32(dst))
 }
 
 func (e *ByteAssembler) Store64(address, value backend.Register) {
-	if !e.require((validGeneralRegisters(address, value))) {
+	if !e.require((validGeneralRegisters(address) && validFloatRegisters(value))) {
 		return
 	}
 
-	e.words = append(e.words, 0xF9000000|uint32(address)<<5|uint32(value))
+	var fp uint32
+	if backend.IsVectorRegister(value) {
+		fp = 0x04000000
+		value = backend.Register(backend.VectorNumber(value))
+	}
+	e.words = append(e.words, fp^0xF9000000|uint32(address)<<5|uint32(value))
 }
 
 func (e *ByteAssembler) Load8(dst, address backend.Register) {
@@ -291,7 +301,7 @@ func (e *ByteAssembler) Store8(address, value backend.Register) {
 }
 
 func (e *ByteAssembler) LoadAddress(dst, base, index backend.Register, scale, disp uint64) {
-	if !e.require((disp == 0) && (validGeneralRegisters(dst, base, index)) && (scale == 1 || scale == 8)) {
+	if !e.require((disp == 0) && (validFloatRegisters(dst) && validGeneralRegisters(base, index)) && (scale == 1 || scale == 8)) {
 		return
 	}
 
@@ -299,11 +309,16 @@ func (e *ByteAssembler) LoadAddress(dst, base, index backend.Register, scale, di
 	if scale == 8 {
 		shift = 1 << 12
 	}
-	e.words = append(e.words, 0xF8606800|uint32(index)<<16|shift|uint32(base)<<5|uint32(dst))
+	var fp uint32
+	if backend.IsVectorRegister(dst) {
+		fp = 0x04000000
+		dst = backend.Register(backend.VectorNumber(dst))
+	}
+	e.words = append(e.words, fp^0xF8606800|uint32(index)<<16|shift|uint32(base)<<5|uint32(dst))
 }
 
 func (e *ByteAssembler) StoreAddress(base, index, value backend.Register, scale, disp uint64) {
-	if !e.require((disp == 0) && (validGeneralRegisters(base, index, value)) && (scale == 1 || scale == 8)) {
+	if !e.require((disp == 0) && (validGeneralRegisters(base, index) && validFloatRegisters(value)) && (scale == 1 || scale == 8)) {
 		return
 	}
 
@@ -311,29 +326,46 @@ func (e *ByteAssembler) StoreAddress(base, index, value backend.Register, scale,
 	if scale == 8 {
 		shift = 1 << 12
 	}
-	e.words = append(e.words, 0xF8206800|uint32(index)<<16|shift|uint32(base)<<5|uint32(value))
+	var fp uint32
+	if backend.IsVectorRegister(value) {
+		fp = 0x04000000
+		value = backend.Register(backend.VectorNumber(value))
+	}
+	e.words = append(e.words, fp^0xF8206800|uint32(index)<<16|shift|uint32(base)<<5|uint32(value))
 }
 
 func (e *ByteAssembler) LoadOffset(dst, base backend.Register, disp uint64) {
-	if !e.require((validGeneralRegisters(dst, base))) {
+	if !e.require((validFloatRegisters(dst) && validGeneralRegisters(base))) {
 		return
 	}
 
 	if !e.require(int64(disp) >= -256 && int64(disp) <= 255 || disp <= 4095*8 && disp%8 == 0) {
 		return
 	}
-	e.words = append(e.words, arm64BaseOffsetWord(0xF9400000, 0xF8400000, dst, base, disp))
+	scaled, unscaled := uint32(0xF9400000), uint32(0xF8400000)
+	if backend.IsVectorRegister(dst) {
+		scaled ^= 0x04000000
+		unscaled ^= 0x04000000
+		dst = backend.Register(backend.VectorNumber(dst))
+	}
+	e.words = append(e.words, arm64BaseOffsetWord(scaled, unscaled, dst, base, disp))
 }
 
 func (e *ByteAssembler) StoreOffset(base, value backend.Register, disp uint64) {
-	if !e.require((validGeneralRegisters(base, value))) {
+	if !e.require((validGeneralRegisters(base) && validFloatRegisters(value))) {
 		return
 	}
 
 	if !e.require(int64(disp) >= -256 && int64(disp) <= 255 || disp <= 4095*8 && disp%8 == 0) {
 		return
 	}
-	e.words = append(e.words, arm64BaseOffsetWord(0xF9000000, 0xF8000000, value, base, disp))
+	scaled, unscaled := uint32(0xF9000000), uint32(0xF8000000)
+	if backend.IsVectorRegister(value) {
+		scaled ^= 0x04000000
+		unscaled ^= 0x04000000
+		value = backend.Register(backend.VectorNumber(value))
+	}
+	e.words = append(e.words, arm64BaseOffsetWord(scaled, unscaled, value, base, disp))
 }
 
 func arm64BaseOffsetWord(scaledOpcode, unscaledOpcode uint32, data, base backend.Register, disp uint64) uint32 {

@@ -172,6 +172,11 @@ const (
 	stbx
 	sthx
 	stwx
+	stfs
+	lfsx
+	lfdx
+	stfsx
+	stfdx
 )
 
 // Instruction is a concrete instruction selected by Emitter. A is the

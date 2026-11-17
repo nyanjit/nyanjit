@@ -108,6 +108,10 @@ func plan386(s *onlineSetup) bool {
 			if !inPool(0) || !inPool(1) || !inPool(2) {
 				return false
 			}
+		case ins.Op == mLoad64 && p.Values[ins.Dst].Class == backend.Float || ins.Op == mStore64 && p.Values[ins.B].Class == backend.Float:
+			if words(ins.A) != 1 {
+				return false
+			}
 		case workspace && (ins.Op == mShift && dst2 || ins.Op == mSelect && (dst2 || words(ins.A) == 2)) ||
 			(ins.Op == mLoad64 || ins.Op == mStore64) && words(ins.A) == 2:
 			kind = o386Stream

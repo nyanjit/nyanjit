@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"github.com/moriyoshi/nyanjit/backend"
 	"github.com/moriyoshi/nyanjit/backend/machine"
 	"github.com/moriyoshi/nyanjit/ir"
 )
@@ -10,6 +11,14 @@ import (
 // word rotations sign-extend, while every variable-count expansion explicitly
 // normalizes its result. CompareSet includes its own full boolean extension.
 func zeroExtended64(ins physicalInsn) uint8 {
+	// Narrow FP loads leave the target's FP representation, not a
+	// zero-extended integer, in the destination register.
+	if backend.IsVectorRegister(ins.A) {
+		switch ins.Op {
+		case pLoadAddress, pLoadOffset, pLoad8, pLoad16, pLoad32:
+			return 0
+		}
+	}
 	switch ins.Op {
 	case pLoadAddress, pLoadOffset:
 		if ins.Bits == 8 || ins.Bits == 16 || ins.Bits == 32 {

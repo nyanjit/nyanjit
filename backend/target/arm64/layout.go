@@ -231,7 +231,16 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 	used := operandFields[ins.Op]
 	if ins.A&registerMask(used, fieldA)|ins.B&registerMask(used, fieldB)|ins.C&registerMask(used, fieldC)|
 		ins.D&registerMask(used, fieldD)|ins.E&registerMask(used, fieldE) >= backend.Register(len(registerViews[xnOrZR][0])) {
-		return 0
+		switch ins.Op {
+		case machine.OpLoad32, machine.OpStore32, machine.OpLoad64, machine.OpStore64,
+			machine.OpLoadOffset, machine.OpStoreOffset, machine.OpLoadAddress, machine.OpStoreAddress:
+			check := ins
+			if !validInstructionRegisters(&check) {
+				return 0
+			}
+		default:
+			return 0
+		}
 	}
 	switch ins.Op {
 	case machine.OpBinary:

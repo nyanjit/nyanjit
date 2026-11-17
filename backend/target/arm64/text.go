@@ -267,13 +267,13 @@ func (e *TextAssembler) Load64(dst, address backend.Register) {
 	if !e.valid(func(enc *ByteAssembler) { enc.Load64(dst, address) }) {
 		return
 	}
-	e.line("ldr %s, [%s]", registerName(xnOrZR, uint32(dst), 64), registerName(xnOrSP, uint32(address), 64))
+	e.line("ldr %s, [%s]", memoryDataName(dst, 64), registerName(xnOrSP, uint32(address), 64))
 }
 func (e *TextAssembler) Store64(address, value backend.Register) {
 	if !e.valid(func(enc *ByteAssembler) { enc.Store64(address, value) }) {
 		return
 	}
-	e.line("str %s, [%s]", registerName(xnOrZR, uint32(value), 64), registerName(xnOrSP, uint32(address), 64))
+	e.line("str %s, [%s]", memoryDataName(value, 64), registerName(xnOrSP, uint32(address), 64))
 }
 func (e *TextAssembler) Load8(dst, address backend.Register) {
 	if !e.valid(func(enc *ByteAssembler) { enc.Load8(dst, address) }) {
@@ -292,9 +292,9 @@ func (e *TextAssembler) LoadAddress(dst, base, index backend.Register, scale, di
 		return
 	}
 	if scale == 8 {
-		e.line("ldr %s, [%s, %s, lsl #3]", registerName(xnOrZR, uint32(dst), 64), registerName(xnOrSP, uint32(base), 64), registerName(xnOrZR, uint32(index), 64))
+		e.line("ldr %s, [%s, %s, lsl #3]", memoryDataName(dst, 64), registerName(xnOrSP, uint32(base), 64), registerName(xnOrZR, uint32(index), 64))
 	} else {
-		e.line("ldr %s, [%s, %s]", registerName(xnOrZR, uint32(dst), 64), registerName(xnOrSP, uint32(base), 64), registerName(xnOrZR, uint32(index), 64))
+		e.line("ldr %s, [%s, %s]", memoryDataName(dst, 64), registerName(xnOrSP, uint32(base), 64), registerName(xnOrZR, uint32(index), 64))
 	}
 }
 func (e *TextAssembler) StoreAddress(base, index, value backend.Register, scale, disp uint64) {
@@ -302,9 +302,9 @@ func (e *TextAssembler) StoreAddress(base, index, value backend.Register, scale,
 		return
 	}
 	if scale == 8 {
-		e.line("str %s, [%s, %s, lsl #3]", registerName(xnOrZR, uint32(value), 64), registerName(xnOrSP, uint32(base), 64), registerName(xnOrZR, uint32(index), 64))
+		e.line("str %s, [%s, %s, lsl #3]", memoryDataName(value, 64), registerName(xnOrSP, uint32(base), 64), registerName(xnOrZR, uint32(index), 64))
 	} else {
-		e.line("str %s, [%s, %s]", registerName(xnOrZR, uint32(value), 64), registerName(xnOrSP, uint32(base), 64), registerName(xnOrZR, uint32(index), 64))
+		e.line("str %s, [%s, %s]", memoryDataName(value, 64), registerName(xnOrSP, uint32(base), 64), registerName(xnOrZR, uint32(index), 64))
 	}
 }
 func arm64ScaledOffset(disp uint64) bool {
@@ -316,9 +316,9 @@ func (e *TextAssembler) LoadOffset(dst, base backend.Register, disp uint64) {
 		return
 	}
 	if arm64ScaledOffset(disp) {
-		e.line("ldr %s, [%s, #%d]", registerName(xnOrZR, uint32(dst), 64), registerName(xnOrSP, uint32(base), 64), disp)
+		e.line("ldr %s, [%s, #%d]", memoryDataName(dst, 64), registerName(xnOrSP, uint32(base), 64), disp)
 	} else {
-		e.line("ldur %s, [%s, #%d]", registerName(xnOrZR, uint32(dst), 64), registerName(xnOrSP, uint32(base), 64), int64(disp))
+		e.line("ldur %s, [%s, #%d]", memoryDataName(dst, 64), registerName(xnOrSP, uint32(base), 64), int64(disp))
 	}
 }
 func (e *TextAssembler) StoreOffset(base, value backend.Register, disp uint64) {
@@ -326,9 +326,9 @@ func (e *TextAssembler) StoreOffset(base, value backend.Register, disp uint64) {
 		return
 	}
 	if arm64ScaledOffset(disp) {
-		e.line("str %s, [%s, #%d]", registerName(xnOrZR, uint32(value), 64), registerName(xnOrSP, uint32(base), 64), disp)
+		e.line("str %s, [%s, #%d]", memoryDataName(value, 64), registerName(xnOrSP, uint32(base), 64), disp)
 	} else {
-		e.line("stur %s, [%s, #%d]", registerName(xnOrZR, uint32(value), 64), registerName(xnOrSP, uint32(base), 64), int64(disp))
+		e.line("stur %s, [%s, #%d]", memoryDataName(value, 64), registerName(xnOrSP, uint32(base), 64), int64(disp))
 	}
 }
 func (e *TextAssembler) Syscall() {
@@ -553,4 +553,15 @@ func (e *TextAssembler) DecrementNoFlags(d, s backend.Register) {
 		return
 	}
 	e.line("sub %s, %s, #1", registerName(xnOrSP, uint32(d), 64), registerName(xnOrSP, uint32(s), 64))
+}
+
+func memoryDataName(r backend.Register, width uint8) string {
+	if backend.IsVectorRegister(r) {
+		prefix := "S"
+		if width == 64 {
+			prefix = "D"
+		}
+		return registerNameFor(prefix, uint32(backend.VectorNumber(r)))
+	}
+	return registerName(xnOrZR, uint32(r), width)
 }

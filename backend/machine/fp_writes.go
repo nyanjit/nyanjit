@@ -7,8 +7,9 @@ import (
 	"github.com/moriyoshi/nyanjit/backend/op"
 )
 
-// FloatWrites reports FP registers actually written by scalar expansion plans.
-// Numbers use the same FP/vector file ordinal as VectorRegister.
+// FloatWrites reports FP registers actually written by scalar expansion plans
+// and by loads into FP registers. Numbers use the same FP/vector file ordinal
+// as VectorRegister.
 func FloatWrites(i Instruction, arch string) []backend.Register {
 	// At most six distinct registers are added; collect them on the stack and
 	// return one exactly sized slice.
@@ -19,6 +20,13 @@ func FloatWrites(i Instruction, arch string) []backend.Register {
 		if !slices.Contains(out, r) {
 			out = append(out, r)
 		}
+	}
+	switch i.Op {
+	case OpLoad32, OpLoad64, OpLoadOffset, OpLoadAddress:
+		if backend.IsVectorRegister(i.A) {
+			add(backend.VectorNumber(i.A))
+		}
+		return cloneRegisters(out)
 	}
 	// OpX87Result writes A after a call; before a return, A was just written.
 	if i.Op == OpLiteralLoad || i.Op == OpFloatReload || i.Op == OpX87Result {

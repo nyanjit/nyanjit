@@ -1929,6 +1929,42 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 		pairedSelect := ins.Op == mSelect && (valueWords(ins.Dst) == 2 || valueWords(ins.A) == 2)
 		pairedMul := ins.Op == mBinary && ins.Bits == 64 && ins.Arithmetic == opMul
 		wideAddress := target.Architecture() == "386" && (ins.Op == mLoad64 || ins.Op == mStore64) && valueWords(ins.A) == 2
+		if wideAddress && (ins.Op == mLoad64 && program.Values[ins.Dst].Class == backend.Float || ins.Op == mStore64 && program.Values[ins.B].Class == backend.Float) {
+			// A 386 wide address uses its low word, while the data stays in
+			// one XMM register rather than the integer pair streaming path.
+			var pinned regalloc.Pins
+			address, err := alloc.Ensure(ins.A, pinned)
+			if err != nil {
+				return physicalProgram{}, 0, registerWrites{}, err
+			}
+			pinned.Add(address)
+			if ins.Op == mStore64 {
+				value, err := alloc.Ensure(ins.B, pinned)
+				if err != nil {
+					return physicalProgram{}, 0, registerWrites{}, err
+				}
+				emitter.store64(address.Registers[0], value.Registers[0], ins.ByteOrder)
+				alloc.Consume(inputs)
+				continue
+			}
+			dst, err := alloc.Choose(ins.Dst, pinned)
+			if err != nil {
+				return physicalProgram{}, 0, registerWrites{}, err
+			}
+			emitter.load64(dst.Registers[0], address.Registers[0], ins.ByteOrder)
+			written[dst.Registers[0]] = true
+			if err := alloc.Claim(ins.Dst, dst); err != nil {
+				return physicalProgram{}, 0, registerWrites{}, err
+			}
+			if allocationCheckEnabled {
+				allocationCheck.defined(ins.Dst, dst)
+			}
+			alloc.Consume(inputs)
+			if alloc.Remaining(ins.Dst) == 0 {
+				alloc.Release(ins.Dst)
+			}
+			continue
+		}
 		if workspacePair && (pairedShift || pairedSelect || pairedMul) || wideAddress {
 			// Durable homes let each expansion stream words through only the
 			// three volatile GPRs. No platform frame or hidden EBP scratch.
@@ -2185,7 +2221,8 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			}
 			continue
 		}
-		if target.Architecture() == "386" && (ins.Op == mLoad64 || ins.Op == mStore64) {
+		if target.Architecture() == "386" && (ins.Op == mLoad64 || ins.Op == mStore64) &&
+			!(ins.Op == mLoad64 && program.Values[ins.Dst].Class == backend.Float || ins.Op == mStore64 && program.Values[ins.B].Class == backend.Float) {
 			var pinned regalloc.Pins
 			address, err := alloc.Ensure(ins.A, pinned)
 			if err != nil {

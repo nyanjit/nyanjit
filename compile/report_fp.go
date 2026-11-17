@@ -35,7 +35,8 @@ type floatWriteKey struct {
 // report. Others still call it, so a missing opcode costs only the cache.
 func cachesFloatWrites(op machine.Opcode) bool {
 	switch op {
-	case machine.OpLiteralLoad, machine.OpFloatReload, machine.OpFloatMove,
+	case machine.OpLoad32, machine.OpLoad64, machine.OpLoadOffset, machine.OpLoadAddress,
+		machine.OpLiteralLoad, machine.OpFloatReload, machine.OpFloatMove,
 		machine.OpFloatBinary, machine.OpFloatUnary, machine.OpFloatFMA, machine.OpFloatBits, machine.OpOnesCount:
 		return true
 	}
@@ -53,9 +54,9 @@ func fpStatusModifiedFromPhysical(program physicalProgram) bool {
 	return false
 }
 
-// fpClobbersFromPhysical reports floating-point registers modified by calls
-// and by floating arithmetic in the generated body. C entry saves are removed
-// because their original values are restored on every return path.
+// fpClobbersFromPhysical reports floating-point registers modified by calls,
+// floating arithmetic and FP loads in the generated body. C entry saves are
+// removed because their original values are restored on every return path.
 func fpClobbersFromPhysical(program physicalProgram, emitter machineEmitter, target machineTarget) ([]string, error) {
 	architecture := target.Architecture()
 	seen := make(map[string]bool)

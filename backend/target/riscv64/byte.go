@@ -318,13 +318,13 @@ func (e *ByteAssembler) SelectValue(dst, condition, ifTrue, ifFalse backend.Regi
 	e.words = append(e.words, iWord(0, uint32(ifFalse), 0, uint32(dst), 0x13))
 }
 func (e *ByteAssembler) Load64(dst, address backend.Register) {
-	if !e.require((validGeneralRegisters(dst, address))) {
+	if !e.require((validFloatRegisters(dst) && validGeneralRegisters(address))) {
 		return
 	}
 	e.LoadOffset(dst, address, 0)
 }
 func (e *ByteAssembler) Store64(address, value backend.Register) {
-	if !e.require((validGeneralRegisters(address, value))) {
+	if !e.require((validGeneralRegisters(address) && validFloatRegisters(value))) {
 		return
 	}
 	e.StoreOffset(address, value, 0)
@@ -344,7 +344,7 @@ func (e *ByteAssembler) Store8(address, value backend.Register) {
 	e.words = append(e.words, sWord(0, uint32(value), uint32(address), 0))
 }
 func (e *ByteAssembler) LoadAddress(dst, base, index backend.Register, scale, disp uint64) {
-	if !e.require((validGeneralRegisters(dst, base, index))) {
+	if !e.require((validFloatRegisters(dst) && validGeneralRegisters(base, index))) {
 		return
 	}
 
@@ -352,7 +352,7 @@ func (e *ByteAssembler) LoadAddress(dst, base, index backend.Register, scale, di
 	e.LoadOffset(dst, 30, disp)
 }
 func (e *ByteAssembler) StoreAddress(base, index, value backend.Register, scale, disp uint64) {
-	if !e.require((validGeneralRegisters(base, index, value))) {
+	if !e.require((validGeneralRegisters(base, index) && validFloatRegisters(value))) {
 		return
 	}
 
@@ -372,20 +372,28 @@ func (e *ByteAssembler) memoryBase(base backend.Register, disp int64) (backend.R
 	return scratch, 0
 }
 func (e *ByteAssembler) LoadOffset(dst, base backend.Register, disp uint64) {
-	if !e.require((validGeneralRegisters(dst, base))) {
+	if !e.require((validFloatRegisters(dst) && validGeneralRegisters(base))) {
 		return
 	}
 
 	base, offset := e.memoryBase(base, int64(disp))
-	e.words = append(e.words, iWord(offset, uint32(base), 3, uint32(dst), 3))
+	if backend.IsVectorRegister(dst) {
+		e.words = append(e.words, iWord(offset, uint32(base), 3, uint32(backend.VectorNumber(dst)), 7))
+	} else {
+		e.words = append(e.words, iWord(offset, uint32(base), 3, uint32(dst), 3))
+	}
 }
 func (e *ByteAssembler) StoreOffset(base, value backend.Register, disp uint64) {
-	if !e.require((validGeneralRegisters(base, value))) {
+	if !e.require((validGeneralRegisters(base) && validFloatRegisters(value))) {
 		return
 	}
 
 	base, offset := e.memoryBase(base, int64(disp))
-	e.words = append(e.words, sWord(offset, uint32(value), uint32(base), 3))
+	if backend.IsVectorRegister(value) {
+		e.words = append(e.words, sWord(offset, uint32(backend.VectorNumber(value)), uint32(base), 3)^4)
+	} else {
+		e.words = append(e.words, sWord(offset, uint32(value), uint32(base), 3))
+	}
 }
 func (e *ByteAssembler) Syscall() { e.words = append(e.words, 0x00000073) }
 func (e *ByteAssembler) CallC()   { e.words = append(e.words, iWord(0, 31, 0, 1, 0x67)) }

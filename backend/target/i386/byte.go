@@ -182,6 +182,12 @@ func (e *ByteAssembler) SelectValue(dst, condition, ifTrue, ifFalse backend.Regi
 	e.code = append(e.code, 0x0f, 0x45, modRM(3, byte(dst), byte(ifTrue)))
 }
 func (e *ByteAssembler) Load64(dst, address backend.Register) {
+	if backend.IsVectorRegister(dst) {
+		var ok bool
+		e.code, ok = fpMemoryCode(e.code, machine.Instruction{Op: machine.OpLoad64, A: dst, B: address})
+		e.require(ok)
+		return
+	}
 	if !e.require(validGeneralRegisters(dst) && validGeneralRegisters(address)) {
 		return
 	}
@@ -189,6 +195,12 @@ func (e *ByteAssembler) Load64(dst, address backend.Register) {
 	e.code = appendBase(e.code, 0x8b, dst, address, 0)
 }
 func (e *ByteAssembler) Store64(address, value backend.Register) {
+	if backend.IsVectorRegister(value) {
+		var ok bool
+		e.code, ok = fpMemoryCode(e.code, machine.Instruction{Op: machine.OpStore64, A: address, B: value})
+		e.require(ok)
+		return
+	}
 	if !e.require(validGeneralRegisters(address) && validGeneralRegisters(value)) {
 		return
 	}
@@ -213,6 +225,12 @@ func (e *ByteAssembler) Store8(address, value backend.Register) {
 	e.code = appendBase(e.code, 0x88, value, address, 0)
 }
 func (e *ByteAssembler) LoadAddress(dst, base, index backend.Register, scale, disp uint64) {
+	if backend.IsVectorRegister(dst) {
+		var ok bool
+		e.code, ok = fpMemoryCode(e.code, machine.Instruction{Op: machine.OpLoadAddress, A: dst, B: base, C: index, Imm: scale, Disp: disp})
+		e.require(ok)
+		return
+	}
 	if !e.require(validGeneralRegisters(dst) && validGeneralRegisters(base) && validGeneralRegisters(index)) {
 		return
 	}
@@ -223,6 +241,12 @@ func (e *ByteAssembler) LoadAddress(dst, base, index backend.Register, scale, di
 	e.code = appendIndexed(e.code, 0x8b, dst, base, index, scale, disp)
 }
 func (e *ByteAssembler) StoreAddress(base, index, value backend.Register, scale, disp uint64) {
+	if backend.IsVectorRegister(value) {
+		var ok bool
+		e.code, ok = fpMemoryCode(e.code, machine.Instruction{Op: machine.OpStoreAddress, A: base, B: index, C: value, Imm: scale, Disp: disp})
+		e.require(ok)
+		return
+	}
 	if !e.require(validGeneralRegisters(base) && validGeneralRegisters(index) && validGeneralRegisters(value)) {
 		return
 	}
@@ -233,6 +257,12 @@ func (e *ByteAssembler) StoreAddress(base, index, value backend.Register, scale,
 	e.code = appendIndexed(e.code, 0x89, value, base, index, scale, disp)
 }
 func (e *ByteAssembler) LoadOffset(dst, base backend.Register, disp uint64) {
+	if backend.IsVectorRegister(dst) {
+		var ok bool
+		e.code, ok = fpMemoryCode(e.code, machine.Instruction{Op: machine.OpLoadOffset, A: dst, B: base, Disp: disp})
+		e.require(ok)
+		return
+	}
 	if !e.require(validGeneralRegisters(dst) && validGeneralRegisters(base)) {
 		return
 	}
@@ -243,6 +273,12 @@ func (e *ByteAssembler) LoadOffset(dst, base backend.Register, disp uint64) {
 	e.code = appendBase(e.code, 0x8b, dst, base, disp)
 }
 func (e *ByteAssembler) StoreOffset(base, value backend.Register, disp uint64) {
+	if backend.IsVectorRegister(value) {
+		var ok bool
+		e.code, ok = fpMemoryCode(e.code, machine.Instruction{Op: machine.OpStoreOffset, A: base, B: value, Disp: disp})
+		e.require(ok)
+		return
+	}
 	if !e.require(validGeneralRegisters(base) && validGeneralRegisters(value)) {
 		return
 	}

@@ -74,6 +74,10 @@ func ImplicitWrites(i machine.Instruction, s abi.StackPractice, goHomes int) []b
 		if w&0xff000000 == 0x29000000 || w&0xfff00000 == 0x38100000 || w&0xffc00000 == 0x2bc00000 || w&0xffc00000 == 0x2b800000 || w == 0x002b0000 {
 			continue
 		}
+		// Indexed scalar FP loads and stores name FP data registers.
+		if w&0xfff00000 == 0x38300000 {
+			continue
+		}
 		// LSX memory instructions name vector destinations, not GP registers.
 		if w&0xff800000 == 0x2c000000 || w&0xffff8000 == 0x38400000 || w&0xffff8000 == 0x38440000 {
 			continue
