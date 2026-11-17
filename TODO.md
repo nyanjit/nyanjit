@@ -1301,7 +1301,10 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
   report): FP loads and stores in FP registers
   (`compile/fp_residency.go` never places a load there; no machine FP load/store with
   an arbitrary address); address folding for 8/16/32-bit accesses
-  (`compile/select.go:1240`); masked shift counts.
+  (`compile/select.go:1240`); masked shift counts. Update 2026-11-17: address
+  folding for 8/16/32-bit accesses landed (JOURNAL 2026-11-17); FP loads and stores
+  in FP registers are approved and are the next round (see "Requests from wao:
+  arm64 gap to Cranelift").
 - [x] The optimized tier returns a bare `ErrInvalidFunction` for an amd64 C call with 7
   arguments, where the baseline tier returns `ErrBackendLimit` ("amd64 7 arguments (C
   call), limit 6"). Reproduced on wao's arm64 Var-form `start.json` and `balance.json`
@@ -1487,8 +1490,11 @@ objdump are in `.agents-workspace/tmp/wao-peephole-20261114/`.
   only), so a float compare that drives a branch becomes `fcmp ; cset ; ubfx ;
   cbz` (97 sites in SQLite), and an `||` of two becomes `fcmp ; cset ; fcmp ;
   cset ; orr ; cbnz ; b`. Float conditions in `PredicateCompare`, combinable
-  with `PredicateOr`, would give `fcmp ; b.mi ; fcmp ; b.ge`. New API: needs
-  the user's approval of exact signatures.
+  with `PredicateOr`, would give `fcmp ; b.mi ; fcmp ; b.ge`. Update
+  2026-11-17: no new API is needed. wao's IR now branches on
+  `Compare(fcmp != 0, Immediate 0)` with no cast, and the existing fusion
+  takes every single compare; the And/Or case is filed under "Requests from
+  wao: arm64 gap to Cranelift".
 
 ## binary32 edge transfers to integer homes (2026-11-15)
 
@@ -1529,3 +1535,69 @@ integer homes; scenario shapes 17-21". Round and review files are in
   (`.agents-workspace/tmp/ppc-edge-fix-20261115/original-var-regression.go.txt`),
   on 8b530db too. Is it a compiler bug, or a gap in the checker's model of
   homes at block entry?
+
+## Requests from wao: arm64 gap to Cranelift (2026-11-17)
+
+Reported by wao on `6b40759`, arm64 optimized tier, against wasmtime 34 on the
+same `bench.wasm` (calls/memory/vector/SQLite: wao 384/303/308/2,046 ms,
+wasmtime 501/168/20/1,372). Bounds checks are wao's and not counted. Report,
+hot-function IR and code, and wasmtime's module:
+`.agents-workspace/tmp/wao-arm64-gap-20261117/` (`wao-report.md` first). Hot
+SQLite functions are f412 (27% of samples, 2.2x wasmtime's size) and f77
+(21%, 2.05x); stack loads and stores are the largest excess in both.
+
+- [ ] Values live across calls are kept in caller-saved registers and saved
+  and reloaded around each call: f412's indirect call at 0x6f0 has 10 stores
+  and 10 loads. The 2026-11-12 preserved Var homes (P2) cover Vars only.
+- [ ] Vars in large functions get one function-wide home, so hot regions load
+  and store them: f77 reloads a slot written three instructions earlier and
+  updates a Var in place on the stack; f1053 reloads two loop-invariant bases
+  every iteration. Needs live-range splitting or loop-weighted homes.
+- [x] Address folding for 8/16/32-bit accesses (about 8 instructions per
+  iteration of wao's memory loop, most of SQLite's ALU excess). The user
+  approved `Instruction.Bits` 8/16/32 on the four folded memory forms on
+  2026-11-17; landed the same day (JOURNAL 2026-11-17). f1053's loop paths
+  105/101/96/92 -> 94/91/86/83 instructions.
+- [ ] FP loads and stores in FP registers (about 6 instructions per iteration
+  of the memory loop). The user approved FP-class data registers in
+  `OpLoad32/64`, `OpStore32/64` and the folded forms on 2026-11-17; next
+  round, on the narrow folding commit.
+- [ ] Register moves: three-move swaps through a temporary (f77 0x19a9c), a
+  copy and its reverse (f1053 `mov x23,x1 ; mov x1,x23`), and `fmov s2,s0`
+  before an fcmp that could read s0.
+- [ ] Small arm64 selections: `cmp x, #0x1000` materializes the constant
+  (encodable as `#1, lsl #12`); a binary32 constant is loaded from the literal
+  pool twice per iteration where `fmov s, #imm` or `movi` would do.
+- [ ] Float compares inside `PredicateAnd`/`PredicateOr` trees do not fuse
+  into the branch, because only a compare that is the block's last
+  instruction fuses (f1053 0x6964 and 0x6998, after wao's IR change). No API.
+  The 93 single-compare sites fuse once wao's IR uses `Immediate 0` with no
+  cast (wao's change, 2026-11-17).
+
+## Narrow address folding: follow-ups (2026-11-17)
+
+Found by the review of the narrow folding round (JOURNAL 2026-11-17); all three
+predate it or are outside its contract. Round and review files are in
+`.agents-workspace/tmp/narrow-fold-20261117/`.
+
+- [ ] ppc64 CTR loop fusion (`backend/target/ppc64/loops.go:236`) ignores
+  implicit R11 writes, so a hand-built stream whose loop counter is R11 and
+  whose body uses `OpScaled`, `OpDivide` or a narrow arithmetic shift (on
+  6b40759 too), or now a scaled narrow folded form, is fused wrongly.
+  Reproducer: `verify-rev/probes/r11`. R11 is documented as reserved, and the
+  compiler never allocates it.
+- [ ] `FuzzSecurityRawIR` input `c8a204124ce8e72e`: amd64 accepts a
+  scalar-width `OpVShuffle` inside a scope, then lowering returns
+  `ErrInvalidFunction`, on 6b40759 as well (`verify-sem/repro/fuzz-c8a204124ce8e72e`).
+  Validated IR rejected as invalid is a required fix.
+- [ ] User decision: hardened x86 code grows with narrow folds, because the
+  folded displacement is blinded (`mov k1 ; mov k2 ; xor ; add` where
+  `inc` was): amd64 +2,168 XORs and 386 +2,138 over the listing corpus;
+  `sha256-scalar` hardened amd64 +3.3% instructions. Options: leave it;
+  emit `inc`/`dec` for displacements of +-1 in `address()` (changes 64-bit
+  hardened rows too); or skip narrow folds when hardened.
+- [ ] `TestVariableSlotsSortScaling/wide` takes 39x as long for 16x the Vars
+  on one X925 core, against a limit of 64x, and fails at 67-69x when
+  `go test` runs on CPUs 10-19 (little and big cores mixed). It times
+  `layoutVariableSlots` only, which this round does not touch. Widen the
+  bound, or compare against a measured n log n reference.

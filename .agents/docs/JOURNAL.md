@@ -4000,3 +4000,91 @@ see them. In-tree end-to-end suites missed the weakened target check, and
 only `irconform` and the out-of-tree corpus caught it. That shows branch
 layout has thin coverage in `scenariofuzz` (shape 9, "Edges and labels",
 is still open).
+
+## 2026-11-17 — Address folding for 8-, 16- and 32-bit loads and stores
+
+The folded memory forms (`OpLoadOffset`, `OpStoreOffset`, `OpLoadAddress`,
+`OpStoreAddress` and their `Selected*` forms) were 64-bit only, so every
+narrow access computed its address with separate adds. wao's memory loop
+paid about 8 instructions per iteration for it, most of SQLite's ALU excess
+against Cranelift (TODO "Requests from wao: arm64 gap to Cranelift").
+
+**Decision** (the user, 2026-11-17): `Instruction.Bits` 8, 16 and 32 on the
+four forms is the access width. Loads zero-extend and stores truncate, as
+`OpLoad8/16/32` and `OpStore8/16/32` do. `Bits` 0 or 64 is the old 64-bit
+access. Narrow address scales are 1 or the access size; each target's
+FORMS.md lists offsets, 64-bit scales and byte orders, and the scratch
+register of its scaled forms (ppc64 r11, loong64 r19, riscv64 x30). A scaled
+form whose value, base or index is that scratch is rejected. No new
+identifiers. Rejected: new opcodes per width.
+
+**What changed:**
+- Encoders on all six targets, with FORMS.md rows for every range edge and
+  scratch alias.
+- The optimized tier folds base+offset and base+index into narrow accesses,
+  including wao's zero-extended 32-bit index; an offset that does not fit is
+  added first, then the indexed form. The baseline tier is unchanged.
+- `zero_extended.go` treats a folded narrow load as zero-extended, so arm64's
+  `ubfx` elision still applies.
+- ppc64 `Instruction.writesGeneral` lists `stbx`, `sthx` and `stwx` as
+  non-writing stores (found in review, below).
+
+**Counts** (arm64, ContextForeign, C ABI):
+- f1053 7,318 -> 6,940 instructions; its loop paths 105/101/96/92 ->
+  94/91/86/83 per iteration.
+- f77 56,614 -> 52,419 (adds 11,853 -> 7,645); f412 854 -> 813; f1034
+  1,383 -> 1,239; f163 1,136 -> 1,034; f418 731 -> 659. Every hot function
+  wao named shrinks.
+
+**Listings:** programs without narrow accesses are byte-identical on all six
+targets, as is the baseline tier. A structural classifier proved only 3,451
+of 28,047 changed rows to be pure folds, because allocation shifts after a
+fold; those rows were checked by semantics and by disassembling 205 narrow
+rows by hand instead.
+
+**Review** (two independent verifiers):
+- 1,058,400 differential executions over widths, range edges, scales and
+  top-bit-set indexes, natively and under QEMU, gave 0 mismatches, as did the
+  wao corpus.
+- Required: the tagged allocation checker rejected valid ppc64le programs (147
+  findings in 51,748 corpus rows, 916 of 63,312 random cross-lowerings),
+  because `ImplicitWrites` reported a narrow indexed store's value register
+  as written. The default test suites and scenariofuzz passed it; only the
+  checker sweep run on ppc64le saw it, and the round's own sweep had run on
+  arm64 only. After the fix: 0 findings on all six targets (310,488 rows).
+  A backend test (`TestFoldedNarrowStoreImplicitWrites`) fails on 5 of its 8
+  cases without the fix.
+- Hardened x86 code grows: the folded displacement is blinded where `inc`
+  was (amd64 +2,168 XORs, 386 +2,138; `sha256-scalar` hardened amd64 +3.3%
+  instructions). No constant leaks. Filed as a user decision in TODO.
+
+**Planted faults** (the semantic verifier's, before the follow-up):
+
+| Fault | Caught by |
+|---|---|
+| arm64 scaled offset not divided | TestDocumentedForms, size agreement, arm64 and compile tests |
+| arm64 offset not divided, masked to 12 bits | arm64 and compile tests, corpus (168 mismatches) |
+| loong64 indexed access ignores scale | TestDocumentedForms, QEMU compile tests |
+| ppc64 r11 scratch may equal the stored value | nothing; now TestDocumentedForms (rejected rows) |
+| ppc64 scale shift in place on the live index | QEMU ppc64le compile tests only |
+| amd64 16-bit store written as 32-bit | TestDocumentedForms, amd64 and QEMU compile tests |
+| riscv64 32-bit load sign-extends while facts say zero | QEMU riscv64 compile tests only |
+| zero-extension fact claims half the width | nothing; now TestFoldedNarrowLoadCast |
+| displacement dropped when the indexed form cannot hold it | selection verifier, corpus |
+| 386 byte-store spill skips the reload | QEMU 386 compile tests (an unrelated SIMD test crashes) |
+| folded load writes the wrong destination | compile tests, checker on wao, corpus |
+
+The default scenariofuzz run caught none of the 11. The implementer's own four
+faults (unscaled arm64 offset, 64-bit narrow store, signed index, amd64 load
+without zero-extension) were each caught by the round's new tests.
+
+**Performance** (CPU 5, `GOMAXPROCS=1`, ABBA, candidate/base medians):
+`sha256-scalar` runs 3.2% faster (0.968, range 0.962-0.976) and compiles 6.8%
+faster (0.932, 0.925-0.943); every other `workload.All()` row is within
+0.983-1.024 for compile and 0.998-1.014 for runtime, inside the ~6%
+placement band.
+
+Found in review and older than this change (TODO "Narrow address folding:
+follow-ups"): ppc64 CTR fusion ignores implicit R11 writes; a
+`FuzzSecurityRawIR` input that amd64 accepts and then rejects. Files:
+`.agents-workspace/tmp/narrow-fold-20261117/`.
