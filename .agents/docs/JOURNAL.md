@@ -4088,3 +4088,92 @@ Found in review and older than this change (TODO "Narrow address folding:
 follow-ups"): ppc64 CTR fusion ignores implicit R11 writes; a
 `FuzzSecurityRawIR` input that amd64 accepts and then rejects. Files:
 `.agents-workspace/tmp/narrow-fold-20261117/`.
+
+## 2026-11-17 — Hardening: no key for unit address steps
+
+The narrow folding round made hardened x86 code larger. Hardening
+(`blindSelected`) unfolds a folded access and blinds its displacement and
+scale. Before folding, a narrow access at `p+1` was selected as `inc` (or
+`lea r, [p+1]`), which carries no immediate and so was never blinded. After
+folding, the +1 became a displacement and was blinded as `mov k1 ; mov k2 ;
+xor ; add`. A scale of 1 was also multiplied by a blinded constant.
+
+**Fix** (the user: "+2150 XOR instruction looks absurd. Fix it."): in
+hardening's `address()`, a register-width displacement of +1 becomes `inc`
+on amd64 and 386, and one of -1 becomes `dec` on every target. Selection
+already uses these for `OpAdd`/`OpSub` of 1. A scale of 1 is a plain add. No
+immediate reaches the code in any of the three. Other displacements and
+scales are blinded as before. Rejected: skipping narrow folds when hardened,
+which would keep the old `inc` but give up the folding.
+
+**Results** (hardened `workload.All()`, instructions, before folding ->
+after folding -> fixed): amd64 381,380 -> 384,680 -> 381,207 (XOR 71,772 ->
+72,892 -> 71,770); 386 984,130 -> 986,370 -> 983,010. On arm64, riscv64,
+loong64 and ppc64le the XOR counts are unchanged at every step. Their totals
+move by a few hundred instructions between two runs of the same tree,
+because constant materialization length depends on the random key. Plain
+listings cannot change: blinding runs only for `Func.Harden`.
+
+**Tests:** `TestFoldedNarrowOffsets` and `TestFoldedNarrowIndexed` now run
+hardened too, with displacements +-1 in the indexed one: 1,248 and 600 cases
+pass natively and under QEMU (amd64, 386, riscv64, loong64, ppc64le POWER8
+and POWER10). Planted faults:
+- `inc` in place of `dec`: 8 failing subtests on arm64;
+- `dec` in place of `inc`: 10 failing subtests on amd64 and on 386.
+
+`TestBlindAddressNeedsNoKeyForUnitSteps` pins the rule on all six targets;
+it reports 20 errors against the old `address()`.
+
+## 2026-11-17 — Narrow call and system call results
+
+Raw IR accepts an `OpCallC`, `OpCallGo` or `OpSyscall` whose integer result
+has `Bits` 8, 16 or 32. Both tiers took the whole result register as the
+value, so a widening cast, a narrow op or a return saw the bits above `Bits`
+(27 of 54 cases wrong on arm64 and amd64), while `irinterp` truncates and
+`docs/ir.md` §3 says narrow values are kept zero-extended.
+
+**Decision** (the user): such a result is the low `Bits` bits, zero-extended,
+in both tiers on all six targets; for system calls too. Rejected: rejecting
+narrow widths in validation. The IR does not know the callee's type, and
+riscv64 and loong64 sign-extend 32-bit C results, so the compiler cannot
+rely on the ABI either.
+
+**What changed:**
+- The optimized tier writes the call to a register-width temporary and
+  narrows it with `SelectedNarrow`.
+- The baseline casts after the call, on its shared path and on the 386
+  direct, managed bridge and `INT 0x80` paths.
+- 64-bit, two-word and float results are unchanged, and a 386 64-bit
+  system call result is still EAX sign-extended.
+
+**Test layers:**
+- The Builder never emits narrow integer results, so the scenario
+  generators, listings and the corpus could not see the bug. Only raw-IR
+  comparisons with `irinterp` did.
+- The round's first test missed the 386 managed C bridge (planted fault c2,
+  0 of 216 wrong); the follow-up's managed-context cases catch it (30 of 378).
+- A fault that zero-extended the 386 64-bit system call result was missed by
+  the round's tests and caught only by the existing `TestI386SyscallErrno`
+  and the verifier's probe. That probe became `TestNarrowSyscallShapes`,
+  which now catches it (5 of 48).
+
+**Counts:**
+- With the fix: 0 of 378 call cases, 0 of 24 system call cases and 0 of 48
+  shapes wrong, natively and under QEMU on every target.
+- Without the fix: 297 of 378 and 21 of 24 wrong on the 64-bit targets.
+
+**Planted faults:**
+
+| Fault | Wrong |
+|---|---|
+| optimized narrowing as a move (a2) | 162/378 |
+| baseline cast limited to the old cases (b) | 135/378 |
+| 386 direct cast dropped (c) | 60/378 |
+| optimized narrowing to width+8 (d) | 162/378 |
+| baseline cast always 32 bits (d2) | 90/378 |
+| optimized system call narrowing dropped | 12/24 |
+| baseline system call narrowing dropped | 9/24 |
+
+Dropping the optimized narrowing entirely (a) fails lowering. Listings over
+41,336 rows per target are unchanged. Open items are in TODO "Narrow call
+results: follow-ups".

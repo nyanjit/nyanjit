@@ -1524,12 +1524,14 @@ integer homes; scenario shapes 17-21". Round and review files are in
   seems to need Var homes on every FP label register), and a conversion whose
   source FP slot is also its destination slot (it would use the scratch
   register without the save).
-- [ ] Raw-IR `OpCallC` and `OpCallGo` with an 8-, 16- or 32-bit integer result:
+- [x] Raw-IR `OpCallC` and `OpCallGo` with an 8-, 16- or 32-bit integer result:
   both tiers return the callee's whole register (27/54 wrong on arm64 and
   amd64), while `irinterp` truncates. `docs/ir.md` line 98 says narrow values
   in registers are kept zero-extended; line 268 says such results "are not
   specified". Decide between rejecting them in validation and narrowing after
-  the call, then make `ir.md` and `irinterp` agree. Waiting on the user.
+  the call, then make `ir.md` and `irinterp` agree. Fixed 2026-11-17: call
+  and system call results are zero-extended in both tiers (JOURNAL
+  2026-11-17).
 - [ ] The tagged checker reports "V29 lost Var0" on arm64 for the Var-based
   deferred-reload reproducer
   (`.agents-workspace/tmp/ppc-edge-fix-20261115/original-var-regression.go.txt`),
@@ -1590,14 +1592,29 @@ predate it or are outside its contract. Round and review files are in
   scalar-width `OpVShuffle` inside a scope, then lowering returns
   `ErrInvalidFunction`, on 6b40759 as well (`verify-sem/repro/fuzz-c8a204124ce8e72e`).
   Validated IR rejected as invalid is a required fix.
-- [ ] User decision: hardened x86 code grows with narrow folds, because the
-  folded displacement is blinded (`mov k1 ; mov k2 ; xor ; add` where
-  `inc` was): amd64 +2,168 XORs and 386 +2,138 over the listing corpus;
-  `sha256-scalar` hardened amd64 +3.3% instructions. Options: leave it;
-  emit `inc`/`dec` for displacements of +-1 in `address()` (changes 64-bit
-  hardened rows too); or skip narrow folds when hardened.
+- [x] Hardened x86 code grew with narrow folds: hardening blinded every
+  folded displacement, so a +1 that selection had made an unblinded `inc`
+  became `mov k1 ; mov k2 ; xor ; add` (amd64 +2,168 XORs, 386 +2,138 over
+  the listing corpus). Fixed 2026-11-17: hardening decodes a register-width
+  displacement of +-1 with `inc` (x86) or `dec` (all targets), and a scale of
+  1 with a plain add (JOURNAL 2026-11-17).
 - [ ] `TestVariableSlotsSortScaling/wide` takes 39x as long for 16x the Vars
   on one X925 core, against a limit of 64x, and fails at 67-69x when
   `go test` runs on CPUs 10-19 (little and big cores mixed). It times
   `layoutVariableSlots` only, which this round does not touch. Widen the
   bound, or compare against a measured n log n reference.
+
+## Narrow call results: follow-ups (2026-11-17)
+
+Found by the review of the narrow call result round (JOURNAL 2026-11-17); both
+predate it. Files: `.agents-workspace/tmp/narrow-call-results-20261117/`
+(`verify/verify.md`, `verify2/verify.md`).
+
+- [ ] The optimized tier accepts a call whose `Effect.Floats` differs from
+  its `Imm`, on 386 and in `ContextGoManaged` on all five 64-bit targets,
+  although `docs/ir.md` says lowering rejects it. Decide where to reject it,
+  and add a regression.
+- [ ] The 386 baseline rejects the `Effect` that `compile.PreflightCall`
+  returns, unchanged, for a one-argument C call ("call effect does not match
+  the 386 calling convention"). Find which side is wrong, and add a
+  regression.
