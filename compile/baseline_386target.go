@@ -422,6 +422,9 @@ func (i386BaselineArch) call(e *baselineEngine, i uint32, r *bRec) error {
 	} else {
 		dst := e.def(i, bankGP, regBit(x86EAX)|regBit(x86EDX))
 		e.put(bPhys{k: pkMove, a: dst, b: x86EAX})
+		if r.bits < 32 && e.callFloats(r).ResultBits() == 0 {
+			e.put(bPhys{k: pkOp, sub: uint8(ir.OpCastUnsigned), w: r.bits, a: dst, b: dst, d: 32})
+		}
 	}
 	e.defined(i)
 	return nil

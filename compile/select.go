@@ -5,6 +5,7 @@ import (
 	"math/bits"
 
 	"github.com/moriyoshi/nyanjit/backend"
+	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/machine"
 	"github.com/moriyoshi/nyanjit/backend/op"
 	"github.com/moriyoshi/nyanjit/backend/regalloc"
@@ -1467,7 +1468,18 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 					return input
 				}
 			}
-			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedSyscall, Dst: id, Args: append([]int(nil), ins.Args...)})
+			dst := id
+			width := selectedInstructionBits(ins)
+			if width < target.RegisterBits() {
+				dst = newRegisterValue()
+				if target.RegisterBits() == 32 {
+					program.Values[dst].Bits = 32
+				}
+			}
+			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedSyscall, Dst: dst, Args: append([]int(nil), ins.Args...)})
+			if dst != id {
+				program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedNarrow, Dst: id, A: dst, Imm: uint64(width)})
+			}
 		case ir.OpCallC, ir.OpCallGo:
 			for _, input := range ins.Args {
 				if !scheduled[input] {
@@ -1488,7 +1500,19 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 				program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedNarrow, Dst: callee, A: args[0], Imm: 32})
 				args[0] = callee
 			}
-			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: kind, Dst: id, Args: args, Effect: ins.Effect, Imm: ins.Imm})
+			floats := abi.FloatPassing(ins.Imm)
+			dst := id
+			width := selectedInstructionBits(ins)
+			if floats.ResultBits() == 0 && width < target.RegisterBits() {
+				dst = newRegisterValue()
+				if target.RegisterBits() == 32 {
+					program.Values[dst].Bits = 32
+				}
+			}
+			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: kind, Dst: dst, Args: args, Effect: ins.Effect, Imm: ins.Imm})
+			if dst != id {
+				program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedNarrow, Dst: id, A: dst, Imm: uint64(width)})
+			}
 		}
 		return -1
 	}

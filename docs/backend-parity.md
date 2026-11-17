@@ -311,9 +311,10 @@ arithmetic facts across it. RISC-V Zabha/Zacas are not selected.
 
 `Builder.Syscall` and `OpSyscall` make a raw Linux system call at both tiers
 on every target, in `ContextExternal` with a platform stack, and return the
-raw result with errors as `-errno`. On 386 the call is `INT 0x80`: the number
-goes to EAX and arguments 1 to 6 to EBX, ECX, EDX, ESI, EDI and EBP, low words
-only; the kernel preserves every register but EAX. Both tiers save EBP to a
+raw result with errors as `-errno`. A result of 8, 16 or 32 bits is the low
+`Bits` bits of that result, zero-extended. On 386 the call is `INT 0x80`: the
+number goes to EAX and arguments 1 to 6 to EBX, ECX, EDX, ESI, EDI and EBP,
+low words only; the kernel preserves every register but EAX. Both tiers save EBP to a
 frame slot before a sixth argument overwrites it and restore it right after
 `INT 0x80`; fewer arguments leave EBP alone. The 64-bit result is EAX
 sign-extended (EDX = EAX >> 31, arithmetic), so the unsigned test

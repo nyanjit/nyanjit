@@ -11,8 +11,8 @@ var i386SyscallRegs = [7]int8{x86EAX, x86EBX, x86ECX, x86EDX, x86ESI, x86EDI, x8
 // low word of a 64-bit value in an XMM register or a slot. The values that
 // live past the call leave the argument registers, except EBP: a sixth
 // argument overwrites it after its old value is saved to a slot, and INT
-// 0x80 is followed at once by its restore. The result is EAX sign-extended
-// to EDX:EAX, so a -errno result reads as on the 64-bit targets.
+// 0x80 is followed at once by its restore. A 64-bit result is EAX
+// sign-extended to EDX:EAX; narrower results are zero-extended.
 func i386Syscall(e *baselineEngine, i uint32, r *bRec) error {
 	a := &e.alloc
 	if _, err := e.callEffect(r); err != nil {
@@ -94,6 +94,9 @@ func i386Syscall(e *baselineEngine, i uint32, r *bRec) error {
 	} else {
 		dst := e.def(i, bankGP, regBit(x86EAX)|regBit(x86EDX))
 		e.put(bPhys{k: pkMove, a: dst, b: x86EAX})
+		if r.bits < 32 {
+			e.put(bPhys{k: pkOp, sub: uint8(ir.OpCastUnsigned), w: r.bits, a: dst, b: dst, d: 32})
+		}
 	}
 	e.defined(i)
 	return nil

@@ -444,8 +444,8 @@ func (e *baselineEngine) call(i uint32, r *bRec) error {
 			return nil
 		}
 		e.bind(i, res)
-		if adapter >= 0 && r.bits < 64 {
-			// A bridged binary32 result's upper bits are the adapter's.
+		if r.bits < 64 {
+			// Integer call and syscall results carry only their declared low bits.
 			e.put(bPhys{k: pkOp, sub: uint8(ir.OpCastUnsigned), w: r.bits, a: res, b: res, d: 64})
 		}
 		e.defined(i)

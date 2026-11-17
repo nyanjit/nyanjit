@@ -251,7 +251,7 @@ These representation differences are invisible at the IR level.
 |---|---|---|
 | `OpCallC` | `Args[0]` = native code address; `Args[1:]` = arguments; optional `Effect`; `Imm` = `abi.FloatPassing` | Calls through the platform C ABI and returns the integer result register, or the FP result register for a float result. |
 | `OpCallGo` | `Args[0]` = Go function code pointer; `Args[1:]`; optional `Effect`; `Imm` = `abi.FloatPassing` | Calls a pointer-free Go function with scalar arguments through the Go register ABI (ABI0 word slots on 386), and returns the result register. |
-| `OpSyscall` | `Args[0]` = system call number; up to 6 more `Args` | Makes a raw Linux system call and returns its raw result, with errors as negative values. |
+| `OpSyscall` | `Args[0]` = system call number; up to 6 more `Args` | Makes a raw Linux system call and returns its result, with errors as negative values. A result of 8, 16 or 32 bits is zero-extended (see Results and stacks). |
 
 Call addresses must be valid for the target. On 386, calls use the low 32 bits
 of a 64-bit address, including a `ParamNative` or `ConstNative` value built by a
@@ -263,9 +263,9 @@ ordinary 64-bit call arguments still take two stack words.
 - For C calls, 8- and 16-bit values are zero-extended. 32-bit values are extended as the psABI says: loong64 and riscv64 sign-extend them, including unsigned ones.
 - On 386, a 64-bit argument takes two stack words.
 - Go calls on 386 can't take two adjacent arguments narrower than 32 bits, because ABI0 packs them.
-- An `OpSyscall` on 386 is `INT 0x80`: it passes the low 32 bits of the number and of each argument (EAX, then EBX, ECX, EDX, ESI, EDI and EBP), and its 64-bit result is EAX sign-extended, so `-errno` reads as on the 64-bit targets.
+- An `OpSyscall` on 386 is `INT 0x80`: it passes the low 32 bits of the number and of each argument (EAX, then EBX, ECX, EDX, ESI, EDI and EBP), and its 64-bit result (`Bits` 0 or 64) is EAX sign-extended, so `-errno` reads as on the 64-bit targets.
 
-**Results and stacks.** The Builder emits call results as 64-bit values (`Bits == 0`), or 32-bit ones for an `abi.FloatResult32` result; other results of narrower `Bits` are not specified. Calls need a platform stack (`abi.StackPlatform`).
+**Results and stacks.** The Builder emits call results as 64-bit values (`Bits == 0`), or 32-bit ones for an `abi.FloatResult32` result. An integer result of 8, 16 or 32 bits, of a call or a system call, is the low `Bits` bits of the result, zero-extended (§3). Calls need a platform stack (`abi.StackPlatform`).
 
 **Callable Go targets.** In `ContextGoManaged`, `OpCallGo` must select from a finite set of ordinary Go function constants or symbols, through native-width casts, `OpSelect`, or scalar Vars. The proof includes every Var initializer and assignment, including unreachable or later assignments. `Bind` checks every candidate entry. Parameters, loads, arithmetic, label parameters and generated entries cannot supply callable targets. See the [trust model](../README.md#safety--trust-model).
 
