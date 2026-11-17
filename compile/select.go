@@ -332,6 +332,75 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 		}
 		refs[id]++
 	}
+	// Calls retain their result only when some consumer may observe its upper
+	// bits. Restrict this initial classification to uses whose lowering is
+	// known to discard them, and treat all control-flow exports as wide.
+	useBits := resetBufferTracked(&buffers.scheduled, &buffers.history.scheduled, 2*len(ops))
+	lowCall := useBits[:len(ops)]
+	for id, ins := range ops {
+		if (ins.Op == ir.OpCallC || ins.Op == ir.OpCallGo || ins.Op == ir.OpSyscall) && selectedInstructionBits(ins) < target.RegisterBits() &&
+			(ins.Op == ir.OpSyscall || abi.FloatPassing(ins.Imm).ResultBits() == 0) {
+			lowCall[id] = id != result
+		}
+	}
+	for _, id := range exports {
+		lowCall[id] = false
+	}
+	// Preserve the call extension when a comparison can fuse with its sole
+	// select consumer. Otherwise dropping it can increase the instruction count.
+	fusedCompare := resetBufferTracked(&buffers.reachable, &buffers.history.reachable, len(ops))
+	for _, ins := range ops {
+		if ins.Op != ir.OpSelect {
+			continue
+		}
+		compare := ops[ins.A]
+		if compare.Op == ir.OpCompare && refs[ins.A] == 1 && ins.A != result &&
+			selectFlagsCompare(target.Architecture(), target.RegisterBits(), compare, selectedInstructionBits(ins)) {
+			fusedCompare[ins.A] = true
+		}
+	}
+	for opID, ins := range ops {
+		for _, id := range ins.InputsInto(inputBuffer[:0]) {
+			if !lowCall[id] {
+				continue
+			}
+			width := selectedInstructionBits(ops[id])
+			safe := false
+			switch ins.Op {
+			case ir.OpStore8, ir.OpStore16, ir.OpStore32:
+				storeWidth := uint8(8)
+				if ins.Op == ir.OpStore16 {
+					storeWidth = 16
+				} else if ins.Op == ir.OpStore32 {
+					storeWidth = 32
+				}
+				safe = ins.B == id && ins.A != id && storeWidth <= width && ins.ByteOrder == ir.ByteOrderNative
+			case ir.OpCastUnsigned:
+				safe = selectedInstructionBits(ins) < width
+			case ir.OpAdd, ir.OpSub, ir.OpMul:
+				// Selection truncates narrow arithmetic results. Add/sub by
+				// zero can become a move and would preserve dirty upper bits.
+				other := ins.A
+				if ins.A == id {
+					other = ins.B
+				}
+				safe = selectedInstructionBits(ins) == width &&
+					!(ins.Op != ir.OpMul && ops[other].Op == ir.OpConst && ops[other].Symbol == "" && ops[other].Imm == 0)
+			case ir.OpCompare:
+				// Signed narrow CompareSet forms discard high bits; the 32-bit
+				// arm64/amd64/ppc64 forms also compare unsigned/equality as words.
+				// A compare that fuses with its only select keeps its
+				// operands extended (fusedCompare above), because the fused
+				// flag compare reads whole registers.
+				safe = !fusedCompare[opID] && selectedInstructionBits(ins) == width &&
+					(machine.ComparisonFor(ir.BranchCondition(ins.Imm)) == machine.CompareSigned ||
+						width == 32 && (target.Architecture() == "arm64" || target.Architecture() == "amd64" || target.Architecture() == "ppc64le"))
+			}
+			if !safe {
+				lowCall[id] = false
+			}
+		}
+	}
 	reachable := resetBufferTracked(&buffers.reachable, &buffers.history.reachable, len(ops))
 	// Every input precedes its user (validated above). Reachability uses an
 	// explicit worklist so a basic block's value depth cannot grow the Go stack.
@@ -552,7 +621,7 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 		appendDisplacement(dst, sum, disp)
 	}
 
-	scheduled := resetBufferTracked(&buffers.scheduled, &buffers.history.scheduled, len(ops))
+	scheduled := useBits[len(ops):]
 	numericConst := func(id int) bool { return ops[id].Op == ir.OpConst && ops[id].Symbol == "" }
 	// x*(1+scale) is one address calculation when scale is encodable.
 	// Restrict this to register-width arithmetic: narrow products still need
@@ -1300,6 +1369,7 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 		case ir.OpSelect:
 			// A single-use comparison selects from its own flags.
 			if compare := ops[ins.A]; compare.Op == ir.OpCompare && refs[ins.A] == 1 && ins.A != result && !scheduled[ins.A] &&
+				!lowCall[compare.A] && !lowCall[compare.B] &&
 				selectFlagsCompare(target.Architecture(), target.RegisterBits(), compare, selectedInstructionBits(ins)) {
 				for _, input := range [...]int{compare.A, compare.B, ins.B, ins.C} {
 					if !scheduled[input] {
@@ -1470,7 +1540,7 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 			}
 			dst := id
 			width := selectedInstructionBits(ins)
-			if width < target.RegisterBits() {
+			if width < target.RegisterBits() && !lowCall[id] {
 				dst = newRegisterValue()
 				if target.RegisterBits() == 32 {
 					program.Values[dst].Bits = 32
@@ -1503,11 +1573,15 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 			floats := abi.FloatPassing(ins.Imm)
 			dst := id
 			width := selectedInstructionBits(ins)
-			if floats.ResultBits() == 0 && width < target.RegisterBits() {
+			if floats.ResultBits() == 0 && width < target.RegisterBits() && !lowCall[id] {
 				dst = newRegisterValue()
 				if target.RegisterBits() == 32 {
 					program.Values[dst].Bits = 32
 				}
+			}
+			if dst == id && lowCall[id] && target.RegisterBits() == 32 {
+				// The 386 call ABI describes a scalar return in a full word.
+				program.Values[id].Bits = 32
 			}
 			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: kind, Dst: dst, Args: args, Effect: ins.Effect, Imm: ins.Imm})
 			if dst != id {

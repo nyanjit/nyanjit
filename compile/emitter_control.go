@@ -819,6 +819,49 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		if step.segment != nil && step.segment.bare && id+1 < len(e.steps) && e.steps[id+1].kind == stepBranch && len(program.Exports) == 0 && e.steps[id+1].predicate != nil && e.steps[id+1].predicate.Kind == ir.PredicateCompare && !e.steps[id+1].predicate.WithValue && e.steps[id+1].predicate.Immediate == 0 && exportHomes[id] == nil && physical.resultWordCount == 1 && !backend.IsVectorRegister(physical.resultPhysical) {
 			exportHomes[id] = map[int]exportLocation{program.Result: {Register: int(physical.resultPhysical), Slot: -1}}
 		}
+		// A register-only branch on the low 32 bits does not need an
+		// in-place extension of an otherwise unused narrow call result.
+		dropBranchMask := false
+		if target.Architecture() == "arm64" && !options.Harden && directBranch && program.DirectExports && step.segment != nil && id+1 < len(e.steps) {
+			edge := e.steps[id+1]
+			node := edge.predicate
+			if node != nil && node.Kind == ir.PredicateCompare && !node.WithValue && node.Immediate == 0 &&
+				(node.Condition == ir.BranchEqual || node.Condition == ir.BranchNotEqual) &&
+				node.Value >= 0 && node.Value < len(step.segment.ops) && physical.code.count() > 0 &&
+				!predicateFullyDecidedByFlags(node, step.segment.ops, physical.flags, target.Architecture()) {
+				value := node.Value
+				producer := step.segment.ops[value]
+				call := producer.Op == ir.OpCallC || producer.Op == ir.OpCallGo || producer.Op == ir.OpSyscall
+				safe := call && selectedInstructionBits(producer) == 32 && len(step.segment.leaves) == 0 &&
+					(producer.Op == ir.OpSyscall || abi.FloatPassing(producer.Imm).ResultBits() == 0)
+				for _, x := range edge.args {
+					if x == value {
+						safe = false
+					}
+				}
+				for _, x := range edge.otherArgs {
+					if x == value {
+						safe = false
+					}
+				}
+				var input [4]int
+				for _, ins := range step.segment.ops {
+					for _, x := range ins.InputsInto(input[:0]) {
+						if x == value {
+							safe = false
+						}
+					}
+				}
+				last := physical.code.at(physical.code.count() - 1)
+				for n, x := range program.Exports {
+					if x == value && n < len(physical.exportHomes) {
+						h := physical.exportHomes[n]
+						dropBranchMask = safe && h.Register >= 0 && last.Op == pNarrow && last.Imm == 32 &&
+							last.A == last.B && int(last.A) == h.Register && last.FlagRequest == 0
+					}
+				}
+			}
+		}
 		if physical.stackBytes > frame {
 			frame = physical.stackBytes
 		}
@@ -847,6 +890,12 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				if ins.Slot+1 > maxLogicalSlots {
 					maxLogicalSlots = ins.Slot + 1
 				}
+			}
+		}
+		if dropBranchMask {
+			fragments[id] = fragments[id][:len(fragments[id])-1]
+			if fragmentMeasures != nil {
+				fragmentMeasures[id] = fragmentMeasures[id][:len(fragmentMeasures[id])-1]
 			}
 		}
 		maxLogicalSlots = max(maxLogicalSlots, referencedSpillSlots(fragments[id], target.RegisterBits()))
