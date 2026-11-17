@@ -4285,3 +4285,84 @@ function grown (probably placement, not examined). bench.wasm code
 3,641,900 -> 3,639,680 bytes; GPR<->FP `fmov`s 889 -> 378. wazero's memory
 figure is 239 ms and wasmtime's 168 ms (earlier runs). All wao suites pass,
 including e2e, `TestLinkMatrix` and PGlite, and `lower` on amd64 under QEMU.
+
+## 2026-11-17 — Narrow call result uses
+
+Since 70e4746 an 8-, 16- or 32-bit integer call or system call result is
+zero-extended right after the call. wao's `Bits 32` calls came out 0.1%
+larger than its 64-bit call plus `OpCastUnsigned`, because a cast with no
+use is dropped and the call's own extension was not.
+
+**Rules** (optimized tier, `compile/select.go`): the extension is left out
+when the result is dead or when every use reads only its low `Bits` bits.
+These uses count as narrow:
+- native-order stores no wider than the result;
+- casts down;
+- same-width add, sub and mul, which truncate their own result. Add or sub
+  of zero is excluded, because selection can turn it into a full-register
+  move;
+- signed narrow compares, on all six targets (each target sign-extends or
+  compares the low bits only);
+- 32-bit unsigned and equality compares on arm64, amd64 and ppc64le, which
+  have word compares. riscv64 and loong64 compare those, and 8/16-bit
+  unsigned and equality compares everywhere, in full registers.
+
+A compare whose only use is a select it fuses with keeps the extension: the
+fused flag compare reads whole registers. Every other use is treated as wide,
+including returns, exports, label and Var homes, call arguments and bitwise
+ops. Hardened code follows the same rules. On arm64 a post-allocation step in
+`compile/emitter_control.go` drops the mask before `cbz/cbnz W` when the
+branch is the result's only use, it is in a register home, no edge takes it,
+and hardening is off. The baseline tier is unchanged.
+
+**Alternatives rejected:**
+- Dropping the extension for every narrow-looking branch. Later wide
+  readers, exports and fallback paths need a proof.
+- Letting a fused compare drop the extension and lose its fusion. That made
+  the compare-select shape 1, 2 and 3 instructions longer on arm64, amd64
+  and ppc64le. A 32-bit fused flag compare was not tried.
+
+**Counts** (arm64, `Bits 32` form; the castU form is unchanged):
+
+| Function | Instructions |
+|---|---|
+| f83 | 45 -> 44 |
+| f1055 | 74 -> 72 (call masks 3 -> 1) |
+| f595 | 102 -> 101 |
+| f767 | 201 -> 200 |
+
+f595's and f767's `Bits 32` listings now equal the castU ones. wao's
+"cause 2" (extra extensions before live 32-bit uses) was a script artifact:
+its extra extensions were results with no IR use. Listings of the corpus,
+which has no narrow call results, are unchanged; the review's generated
+narrow-call rows only shrink.
+
+**Semantics:**
+- The review's differential test, with callees that leave dirty upper bits,
+  ran 387,886 executions on the first candidate and 0 wrong. Its rerun on
+  the final source with a compare-select generator was also 0 wrong
+  (arm64 72,000 + 72,000 executions).
+- Both ran natively and under QEMU on the other five targets, ppc64le on
+  both POWER8 and POWER10.
+- The round's tests: 0 wrong of 1,656 on every target.
+
+**Planted faults:**
+
+| Fault | Review's test | Round's tests | scenariofuzz, checker |
+|---|---|---|---|
+| wide use, extension dropped | | 318/1,224 | missed |
+| label edge, extension dropped | | 78/1,224 | missed |
+| dead check ignores a later use | | 282/1,224 | missed |
+| F1 riscv64 unsigned 32-bit compare on raw result | 179/14,400 | caught | |
+| F2 arm64 branch step ignores edge arguments | 108/28,800 | caught | |
+| F3 a fact marks the call result zero-extended | 9,370/28,800 | caught | |
+| F4 8/16-bit unsigned compare on raw result | 750/28,800 | caught | |
+| F5 add/sub of zero allowed | 218/28,800 | caught | |
+| F6 exports not treated as wide | 4,570/28,800 | missed, then 36/1,656 | |
+| F7 `OpAnd` counted as narrow | 126/28,800 | missed, then 18/1,656 | |
+| F9 fused compare reads unextended operands | 1,134/28,800 | 3/1,656 | |
+
+Default `scenariofuzz` and the allocation checker missed every semantic
+fault tried: the Builder never emits narrow call results, so only raw-IR
+tests with dirty callees see them. The review found F6 and F7; the
+follow-up added tests that catch them.

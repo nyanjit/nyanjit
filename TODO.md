@@ -1643,7 +1643,7 @@ predate it. Files: `.agents-workspace/tmp/narrow-call-results-20261117/`
   returns, unchanged, for a one-argument C call ("call effect does not match
   the 386 calling convention"). Find which side is wrong, and add a
   regression.
-- [ ] wao tried `Bits 32` on its i32 calls after 70e4746 (arm64): no faster,
+- [x] wao tried `Bits 32` on its i32 calls after 70e4746 (arm64): no faster,
   and code 0.1% larger (3,641,900 -> 3,645,636 bytes; `ubfx #0,#32` 8,468 ->
   9,937), so it keeps its `OpCastUnsigned` after a 64-bit call. Causes:
   (1) the optimized tier narrows a call result that has no uses (about 1,400
@@ -1656,3 +1656,9 @@ predate it. Files: `.agents-workspace/tmp/narrow-call-results-20261117/`
   results. wao switches to `Bits 32` once (1) and the all-uses-32-bit case
   are done. Dumps: `.agents-workspace/tmp/wao-call-narrow-20261117/`
   (`castU/`, `bits32/`). No API.
+  Done 2026-11-17 (JOURNAL "Narrow call result uses"): the optimized tier
+  drops the extension for dead results and for uses that read only the low
+  bits. wao retracted cause (2): the extra extensions were results with no IR
+  use. Still conservative: branch-only uses outside arm64's register-home
+  `cbz/cbnz W` case, and results set into Vars or passed to labels that never
+  read them.
