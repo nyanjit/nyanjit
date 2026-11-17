@@ -80,3 +80,49 @@ func TestHardenRegistersAreAllocatable(t *testing.T) {
 		}
 	}
 }
+
+// A folded displacement of +-1 decodes with an increment or decrement where
+// selection would have used one, and a scale of 1 needs no multiply: neither
+// carries an immediate, so neither needs a key.
+func TestBlindAddressNeedsNoKeyForUnitSteps(t *testing.T) {
+	for _, arch := range []string{"amd64", "arm64", "386", "riscv64", "loong64", "ppc64le"} {
+		target := newMachineTarget(mustTarget(t, TargetSpec{Architecture: arch}).options(Func{}))
+		w := target.RegisterBits()
+		minus1 := ^uint64(0) >> (64 - w)
+		for _, tc := range []struct {
+			op          machine.SelectedOpcode
+			scale, disp uint64
+			want        machine.SelectedOpcode
+		}{
+			{mLoadOffset, 0, 1, mInc},
+			{mLoadOffset, 0, minus1, mDec},
+			{mLoadAddress, 1, 0, mBinary},
+			{mLoadAddress, 1, minus1, mDec},
+		} {
+			if tc.want == mInc && arch != "amd64" && arch != "386" {
+				tc.want = mConst
+			}
+			value := machine.SelectedValue{Bits: w, Words: 1, Param: -1, EntrySlot: -1, EntryReg: -1}
+			p := machineProgram{
+				Values:       []machine.SelectedValue{value, value, value},
+				Instructions: []machineInstruction{{Op: tc.op, Bits: 8, Dst: 2, A: 0, B: 1, Imm: tc.scale, Disp: tc.disp}},
+				Result:       2,
+				Scopes:       []machine.SelectedScope{{Start: 0, End: 1}},
+			}
+			got, err := blindSelected(p, target, bytes.NewReader(bytes.Repeat([]byte{0xa5}, 64)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var ops []machine.SelectedOpcode
+			for _, i := range got.Instructions {
+				ops = append(ops, i.Op)
+			}
+			if !slices.Contains(ops, tc.want) || tc.want != mConst && slices.Contains(ops, mConst) {
+				t.Errorf("%s %v scale %d disp %#x: got %v, want %v and no key", arch, tc.op, tc.scale, tc.disp, ops, tc.want)
+			}
+			if last := got.Instructions[len(got.Instructions)-1]; last.Op != mLoad8 || last.Disp != 0 {
+				t.Errorf("%s %v: last %+v, want an unfolded 8-bit load", arch, tc.op, last)
+			}
+		}
+	}
+}

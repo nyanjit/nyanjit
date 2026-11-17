@@ -70,18 +70,36 @@ func blindSelected(p machineProgram, target machineTarget, random io.Reader) (ma
 		p.Values[dst].Imm = 0
 	}
 	constant := func(bits uint8, x uint64) int { id := value(bits, backend.General); blind(id, bits, x); return id }
+	// x86 increments and every target's decrement carry no immediate, so a
+	// register-width displacement of +-1 needs no key, as selection's
+	// OpAdd/OpSub of 1 needs none.
+	x86 := target.Architecture() == "amd64" || target.Architecture() == "386"
 	address := func(base, index int, scale, disp uint64, indexed bool) int {
 		id := base
 		w := width(base)
+		mask := ^uint64(0) >> (64 - w)
 		if indexed {
-			factor := constant(w, scale)
-			product := value(w, backend.General)
+			product := index
+			if scale != 1 {
+				factor := constant(w, scale)
+				product = value(w, backend.General)
+				emit(machineInstruction{Op: mBinary, Arithmetic: ir.OpMul, Bits: w, Dst: product, A: index, B: factor})
+			}
 			sum := value(w, backend.General)
-			emit(machineInstruction{Op: mBinary, Arithmetic: ir.OpMul, Bits: w, Dst: product, A: index, B: factor})
 			emit(machineInstruction{Op: mBinary, Arithmetic: ir.OpAdd, Bits: w, Dst: sum, A: base, B: product})
 			id = sum
 		}
-		if disp != 0 {
+		switch disp &= mask; {
+		case disp == 0:
+		case disp == 1 && x86 && w == target.RegisterBits():
+			sum := value(w, backend.General)
+			emit(machineInstruction{Op: mInc, Dst: sum, A: id})
+			id = sum
+		case disp == mask && w == target.RegisterBits():
+			sum := value(w, backend.General)
+			emit(machineInstruction{Op: mDec, Dst: sum, A: id})
+			id = sum
+		default:
 			offset := constant(w, disp)
 			sum := value(w, backend.General)
 			emit(machineInstruction{Op: mBinary, Arithmetic: ir.OpAdd, Bits: w, Dst: sum, A: id, B: offset})
