@@ -70,10 +70,10 @@ var operandFields = [...]operandField{
 	machine.OpStore64:          fieldsAB,
 	machine.OpLoad8:            fieldsAB,
 	machine.OpStore8:           fieldsAB,
-	machine.OpLoadAddress:      fieldsABC | fieldImm | fieldDisp,
-	machine.OpStoreAddress:     fieldsABC | fieldImm | fieldDisp,
-	machine.OpLoadOffset:       fieldsAB | fieldDisp,
-	machine.OpStoreOffset:      fieldsAB | fieldDisp,
+	machine.OpLoadAddress:      fieldsABC | fieldImm | fieldDisp | fieldBits,
+	machine.OpStoreAddress:     fieldsABC | fieldImm | fieldDisp | fieldBits,
+	machine.OpLoadOffset:       fieldsAB | fieldDisp | fieldBits,
+	machine.OpStoreOffset:      fieldsAB | fieldDisp | fieldBits,
 	machine.OpSaveLink:         fieldSlot,
 	machine.OpRestoreLink:      fieldSlot,
 	machine.OpSpill:            fieldA | fieldSlot,
@@ -290,7 +290,9 @@ func validVisitFields(i *machine.Instruction) bool {
 	switch i.Op {
 	case machine.OpLoad8, machine.OpStore8:
 		return true
-	case machine.OpLoad64, machine.OpStore64, machine.OpLoadAddress, machine.OpStoreAddress, machine.OpLoadOffset, machine.OpStoreOffset,
+	case machine.OpLoadAddress, machine.OpStoreAddress, machine.OpLoadOffset, machine.OpStoreOffset:
+		return i.Bits == 8 || i.ByteOrder == op.ByteOrderLittleEndian
+	case machine.OpLoad64, machine.OpStore64,
 		machine.OpLoad16, machine.OpStore16, machine.OpLoad32, machine.OpStore32:
 		return i.ByteOrder == op.ByteOrderLittleEndian
 	}

@@ -39,6 +39,10 @@ const (
 	OpStore64
 	OpLoad8
 	OpStore8
+	// The folded memory operations use Bits as the access width: 0 or 64
+	// means 64 bits; 8, 16 and 32 load zero-extended and store low bits.
+	// For 8, 16 and 32 bits, address scales are 1 or the access size in
+	// bytes. Each target's FORMS.md lists offsets, 64-bit scales and byte orders.
 	OpLoadAddress
 	OpStoreAddress
 	OpLoadOffset

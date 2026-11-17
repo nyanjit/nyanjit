@@ -46,3 +46,26 @@ func TestNarrowMemoryEncoding(t *testing.T) {
 		}
 	}
 }
+
+func TestFoldedNarrowMemory(t *testing.T) {
+	for _, tc := range []struct {
+		ins  machine.Instruction
+		want []byte
+	}{
+		{machine.Instruction{Op: machine.OpLoadAddress, A: 0, B: 3, C: 1, Bits: 8, Imm: 1, Disp: 8}, []byte{0x0f, 0xb6, 0x44, 0x0b, 0x08}},
+		{machine.Instruction{Op: machine.OpStoreAddress, A: 5, B: 10, C: 4, Bits: 16, Imm: 2, Disp: 0xffffffffffffff80}, []byte{0x66, 0x42, 0x89, 0x64, 0x55, 0x80}},
+		{machine.Instruction{Op: machine.OpLoadOffset, A: 9, B: 12, Bits: 32, Disp: 256}, []byte{0x45, 0x8b, 0x8c, 0x24, 0x00, 0x01, 0x00, 0x00}},
+		{machine.Instruction{Op: machine.OpStoreOffset, A: 0, B: 4, Bits: 8}, []byte{0x40, 0x88, 0x20}},
+	} {
+		a := NewByteAssembler(abi.StackNoUse, 0)
+		if err := machine.Visit(tc.ins, a); err != nil {
+			t.Fatalf("%+v: %v", tc.ins, err)
+		}
+		if !bytes.Equal(a.Bytes(), tc.want) {
+			t.Errorf("%+v got %x want %x", tc.ins, a.Bytes(), tc.want)
+		}
+		if got := PhysicalSize(tc.ins, abi.StackNoUse, 0); got != len(tc.want) {
+			t.Errorf("%+v size %d want %d", tc.ins, got, len(tc.want))
+		}
+	}
+}

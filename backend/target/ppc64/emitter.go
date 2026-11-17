@@ -301,6 +301,84 @@ func (p *expansion) memory(load bool, data, base backend.Register, displacement 
 	return nil
 }
 
+func (p *expansion) foldedNarrowMemory(i machine.Instruction) error {
+	if i.Bits != 8 && i.Bits != 16 && i.Bits != 32 {
+		return machine.ErrUnsupportedOperation
+	}
+	if !i.ByteOrder.Valid() || i.Bits != 8 && i.ByteOrder == op.ByteOrderBigEndian {
+		return machine.ErrUnsupportedOperation
+	}
+	load := i.Op == machine.OpLoadOffset || i.Op == machine.OpLoadAddress
+	indexed := i.Op == machine.OpLoadAddress || i.Op == machine.OpStoreAddress
+	data, base, index := i.A, i.B, i.C
+	if !load {
+		base, data, index = i.A, i.B, i.B
+		if indexed {
+			data = i.C
+		}
+	}
+	if err := requireRA(uint32(base)); err != nil {
+		return err
+	}
+	if !indexed {
+		if int64(i.Disp) < -32768 || int64(i.Disp) > 32767 {
+			return machine.ErrUnsupportedOperation
+		}
+		op := Lbz
+		if load {
+			if i.Bits == 16 {
+				op = Lhz
+			}
+			if i.Bits == 32 {
+				op = Lwz
+			}
+		} else {
+			op = Stb
+			if i.Bits == 16 {
+				op = Sth
+			}
+			if i.Bits == 32 {
+				op = Stw
+			}
+		}
+		p.emit(Instruction{Op: op, A: data, B: base, Imm: int64(i.Disp)})
+		return nil
+	}
+	if i.Disp != 0 || i.Imm != 1 && i.Imm != uint64(i.Bits/8) {
+		return machine.ErrUnsupportedOperation
+	}
+	if i.Imm != 1 {
+		if index == 11 {
+			return machine.ErrUnsupportedOperation
+		}
+		if base == 11 || !load && data == 11 {
+			return machine.ErrUnsupportedOperation
+		}
+		count := uint8(bits.TrailingZeros64(i.Imm))
+		p.emit(Instruction{Op: Rldicr, A: 11, B: index, Shift: count, Mask: 63 - count})
+		index = 11
+	}
+	op := lbzx
+	if load {
+		if i.Bits == 16 {
+			op = lhzx
+		}
+		if i.Bits == 32 {
+			op = lwzx
+		}
+	} else {
+		op = stbx
+		if i.Bits == 16 {
+			op = sthx
+		}
+		if i.Bits == 32 {
+			op = stwx
+		}
+	}
+	p.emit(Instruction{Op: op, A: data, B: base, C: index})
+	return nil
+}
+
 func branchBits(condition op.BranchCondition) (bo, bi uint8, err error) {
 	switch condition {
 	case op.BranchEqual:
@@ -572,10 +650,19 @@ func (p *expansion) operation(ins machine.Instruction, pc int) error {
 	case machine.OpStore64:
 		return p.memory(false, ins.B, ins.A, 0, -1, ins.ByteOrder)
 	case machine.OpLoadOffset:
+		if ins.Bits != 0 && ins.Bits != 64 {
+			return p.foldedNarrowMemory(ins)
+		}
 		return p.memory(true, ins.A, ins.B, ins.Disp, -1, ins.ByteOrder)
 	case machine.OpStoreOffset:
+		if ins.Bits != 0 && ins.Bits != 64 {
+			return p.foldedNarrowMemory(ins)
+		}
 		return p.memory(false, ins.B, ins.A, ins.Disp, -1, ins.ByteOrder)
 	case machine.OpLoadAddress, machine.OpStoreAddress:
+		if ins.Bits != 0 && ins.Bits != 64 {
+			return p.foldedNarrowMemory(ins)
+		}
 		if ins.Imm != 1 || ins.Disp != 0 {
 			return machine.ErrUnsupportedOperation
 		}
@@ -870,7 +957,7 @@ func (e *Emitter) ImplicitWrites(ins machine.Instruction) []backend.Register {
 
 func (ins Instruction) writesGeneral() bool {
 	switch ins.Op {
-	case Std, Stdx, Stdbrx, Stb, Sth, Stw, Stdu, Stdux, Cmp, Cmpl, Cmpi, Cmpli, B, Bc, Blr, Mtlr, Mtctr, Bctrl, Bctr, Sc, Mcrxrx, Sync, Isync, SpeculationBarrier, Lfd, Stfd, Lfs, Fmr, Fneg, Fabs, Lvx, Stvx, Mtcrf, Mtvsrd, Mtvsrwa, Mtvsrwz, Xscvspdpn, Xscvdpspn, Xxsldwi, Fadd, Fsub, Fmul, Fdiv, Fmadd, Fsqrt, Frsp,
+	case Std, Stdx, Stdbrx, Stb, Sth, Stw, stbx, sthx, stwx, Stdu, Stdux, Cmp, Cmpl, Cmpi, Cmpli, B, Bc, Blr, Mtlr, Mtctr, Bctrl, Bctr, Sc, Mcrxrx, Sync, Isync, SpeculationBarrier, Lfd, Stfd, Lfs, Fmr, Fneg, Fabs, Lvx, Stvx, Mtcrf, Mtvsrd, Mtvsrwa, Mtvsrwz, Xscvspdpn, Xscvdpspn, Xxsldwi, Fadd, Fsub, Fmul, Fdiv, Fmadd, Fsqrt, Frsp,
 		Fcfid, Fcfidu, Fctidz, Fctiduz, Fctiwz, Fctiwuz, Fcmpu, Cror, Crnor, tableWord, stbcx, sthcx, stwcx, stdcx:
 		return false
 	case dcbt, dcbtst:

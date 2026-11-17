@@ -3007,7 +3007,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			if err != nil {
 				return physicalProgram{}, 0, registerWrites{}, err
 			}
-			if group.Words != 1 && !(target.RegisterBits() == 32 && ((ins.Op == mNarrow && i == 0 && valueWords(ins.Dst) == 1) || ins.Op == mLoad16 || ins.Op == mLoad32 || ins.Op == mStore16 || ins.Op == mStore32 || ins.Op == mAtomic && i == 0)) {
+			if group.Words != 1 && !(target.RegisterBits() == 32 && ((ins.Op == mNarrow && i == 0 && valueWords(ins.Dst) == 1) || ins.Op == mLoad16 || ins.Op == mLoad32 || ins.Op == mStore16 || ins.Op == mStore32 || (ins.Op == mStoreOffset || ins.Op == mStoreAddress) && i == len(inputs)-1 || ins.Op == mAtomic && i == 0)) {
 				return physicalProgram{}, 0, registerWrites{}, ErrBackendLimit
 			}
 			for word := 0; word < int(group.Words); word++ {
@@ -3034,8 +3034,47 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			alloc.Consume(inputs)
 			continue
 		}
+		if target.Architecture() == "386" && ins.Bits == 8 && (ins.Op == mStoreAddress || ins.Op == mStoreOffset) {
+			valueIndex := len(inputRegs) - 1
+			if inputRegs[valueIndex] >= 4 {
+				value := inputRegs[valueIndex]
+				if r, ok := byteRegister386(alloc, registers, pinned, config.Preserved, written, freeByte); ok {
+					emitter.move(r, value)
+					inputRegs[valueIndex] = r
+					written[r] = true
+				} else {
+					r := physReg(0)
+					for r < 4 && (r == inputRegs[0] || ins.Op == mStoreAddress && r == inputRegs[1]) {
+						r++
+					}
+					if r >= 4 {
+						return physicalProgram{}, 0, registerWrites{}, ErrBackendLimit
+					}
+					slot, err := alloc.AllocateSlot()
+					if err != nil {
+						return physicalProgram{}, 0, registerWrites{}, err
+					}
+					emitter.spill(r, slot)
+					emitter.move(r, value)
+					inputRegs[valueIndex] = r
+					if ins.Op == mStoreAddress {
+						emitter.(*physicalEmitter).append(physicalInsn{Op: pStoreAddress, Bits: 8, A: inputRegs[0], B: inputRegs[1], C: r, Imm: ins.Imm, Disp: ins.Disp, ByteOrder: ins.ByteOrder})
+					} else {
+						emitter.(*physicalEmitter).append(physicalInsn{Op: pStoreOffset, Bits: 8, A: inputRegs[0], B: r, Disp: ins.Disp, ByteOrder: ins.ByteOrder})
+					}
+					emitter.reload(r, slot)
+					alloc.FreeSlots(slot, 1)
+					alloc.Consume(inputs)
+					continue
+				}
+			}
+		}
 		if ins.Op == mStore64 || ins.Op == mStore16 || ins.Op == mStore32 || ins.Op == mStore8 || ins.Op == mStoreAddress || ins.Op == mStoreOffset {
-			if ins.Op == mStoreAddress {
+			if ins.Op == mStoreAddress && ins.Bits != 0 && ins.Bits != 64 {
+				emitter.(*physicalEmitter).append(physicalInsn{Op: pStoreAddress, Bits: ins.Bits, A: inputRegs[0], B: inputRegs[1], C: inputRegs[2], Imm: ins.Imm, Disp: ins.Disp, ByteOrder: ins.ByteOrder})
+			} else if ins.Op == mStoreOffset && ins.Bits != 0 && ins.Bits != 64 {
+				emitter.(*physicalEmitter).append(physicalInsn{Op: pStoreOffset, Bits: ins.Bits, A: inputRegs[0], B: inputRegs[1], Disp: ins.Disp, ByteOrder: ins.ByteOrder})
+			} else if ins.Op == mStoreAddress {
 				emitter.storeAddress(inputRegs[0], inputRegs[1], inputRegs[2], ins.Imm, ins.Disp, ins.ByteOrder)
 			} else if ins.Op == mStoreOffset {
 				emitter.storeOffset(inputRegs[0], inputRegs[1], ins.Disp, ins.ByteOrder)
@@ -3556,8 +3595,16 @@ func emitSelectedOperation(emitter machineEmitter, target machineTarget, values 
 	case mLoad8:
 		emitter.load8(dst, inputRegs[0])
 	case mLoadAddress:
+		if ins.Bits != 0 && ins.Bits != 64 {
+			emitter.(*physicalEmitter).append(physicalInsn{Op: pLoadAddress, Bits: ins.Bits, A: dst, B: inputRegs[0], C: inputRegs[1], Imm: ins.Imm, Disp: ins.Disp, ByteOrder: ins.ByteOrder})
+			break
+		}
 		emitter.loadAddress(dst, inputRegs[0], inputRegs[1], ins.Imm, ins.Disp, ins.ByteOrder)
 	case mLoadOffset:
+		if ins.Bits != 0 && ins.Bits != 64 {
+			emitter.(*physicalEmitter).append(physicalInsn{Op: pLoadOffset, Bits: ins.Bits, A: dst, B: inputRegs[0], Disp: ins.Disp, ByteOrder: ins.ByteOrder})
+			break
+		}
 		emitter.loadOffset(dst, inputRegs[0], ins.Disp, ins.ByteOrder)
 	default:
 		return ErrInvalidFunction

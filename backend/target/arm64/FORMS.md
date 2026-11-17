@@ -652,3 +652,89 @@ and are rejected; sources that consistently encode ZR remain valid.
 | `OpBinaryImmediate` | `A=31 B=1 Imm=0xff Bits=32 Arith=OpXor PreserveFlags` | rejected | EOR immediate destination 31 is WSP. |
 | `OpBinaryImmediate` | `A=31 B=1 Imm=0xff Bits=64 Arith=OpAnd PreserveFlags` | rejected | Plain AND immediate destination 31 is SP. |
 | `OpBinaryImmediate` | `A=31 B=1 Imm=0xff Bits=64 Arith=OpAnd` | 4 | ANDS destination 31 is XZR. |
+
+### Folded narrow integer memory accesses
+
+`Bits` 8, 16 or 32 selects a byte, halfword or word access; loads
+zero-extend and stores truncate. Indexed forms accept scale 1 or the access
+size and no displacement. Offset forms accept -256..255 or a nonnegative
+multiple of the access size through 4095 times that size. A byte access is
+byte-order independent; wider accesses require native byte order.
+
+| operation | fields | bytes | notes |
+|---|---|---:|---|
+| `OpLoadOffset` | `A=0 B=1 Bits=8 Disp=4095` | 4 | byte scaled maximum |
+| `OpLoadOffset` | `A=0 B=1 Bits=8 Disp=4096` | rejected | byte offset too large |
+| `OpLoadOffset` | `A=0 B=1 Bits=16 Disp=8190` | 4 | halfword scaled maximum |
+| `OpLoadOffset` | `A=0 B=1 Bits=16 Disp=8192` | rejected | halfword offset too large |
+| `OpLoadOffset` | `A=0 B=1 Bits=32 Disp=16380` | 4 | word scaled maximum |
+| `OpLoadOffset` | `A=0 B=1 Bits=32 Disp=16384` | rejected | word offset too large |
+| `OpLoadOffset` | `A=0 B=1 Bits=32 Disp=255` | 4 | unaligned signed offset |
+| `OpLoadOffset` | `A=0 B=1 Bits=32 Disp=257` | rejected | unaligned and outside signed range |
+| `OpStoreOffset` | `A=1 B=0 Bits=16 Disp=0xffffffffffffff00` | 4 | signed minimum -256 |
+| `OpStoreOffset` | `A=1 B=0 Bits=16 Disp=0xfffffffffffffeff` | rejected | -257 outside range |
+| `OpLoadAddress` | `A=0 B=1 C=2 Bits=8 Imm=1` | 4 | byte indexed |
+| `OpLoadAddress` | `A=0 B=1 C=2 Bits=16 Imm=2` | 4 | scaled halfword index |
+| `OpLoadAddress` | `A=0 B=1 C=2 Bits=32 Imm=4` | 4 | scaled word index |
+| `OpStoreAddress` | `A=1 B=2 C=0 Bits=32 Imm=4` | 4 | scaled word index |
+| `OpStoreAddress` | `A=1 B=2 C=0 Bits=32 Imm=2` | rejected | wrong scale |
+| `OpLoadAddress` | `A=0 B=1 C=2 Bits=16 Imm=1 Disp=1` | rejected | indexed form has no displacement |
+
+#### Narrow offset boundary matrix
+
+| operation | fields | bytes | notes |
+|---|---|---:|---|
+| `OpLoadOffset` | `A=0 B=1 Bits=8 Disp=0xfffffffffffffeff` | rejected | boundary |
+| `OpLoadOffset` | `A=0 B=1 Bits=8 Disp=0xffffffffffffff00` | 4 | boundary |
+| `OpLoadOffset` | `A=0 B=1 Bits=8 Disp=255` | 4 | boundary |
+| `OpLoadOffset` | `A=0 B=1 Bits=8 Disp=4095` | 4 | boundary |
+| `OpLoadOffset` | `A=0 B=1 Bits=8 Disp=4096` | rejected | boundary |
+| `OpStoreOffset` | `A=1 B=0 Bits=8 Disp=0xfffffffffffffeff` | rejected | boundary |
+| `OpStoreOffset` | `A=1 B=0 Bits=8 Disp=0xffffffffffffff00` | 4 | boundary |
+| `OpStoreOffset` | `A=1 B=0 Bits=8 Disp=255` | 4 | boundary |
+| `OpStoreOffset` | `A=1 B=0 Bits=8 Disp=4095` | 4 | boundary |
+| `OpStoreOffset` | `A=1 B=0 Bits=8 Disp=4096` | rejected | boundary |
+| `OpLoadOffset` | `A=0 B=1 Bits=16 Disp=0xfffffffffffffeff` | rejected | boundary |
+| `OpLoadOffset` | `A=0 B=1 Bits=16 Disp=0xffffffffffffff00` | 4 | boundary |
+| `OpLoadOffset` | `A=0 B=1 Bits=16 Disp=255` | 4 | boundary |
+| `OpLoadOffset` | `A=0 B=1 Bits=16 Disp=8190` | 4 | boundary |
+| `OpLoadOffset` | `A=0 B=1 Bits=16 Disp=8191` | rejected | boundary |
+| `OpStoreOffset` | `A=1 B=0 Bits=16 Disp=0xfffffffffffffeff` | rejected | boundary |
+| `OpStoreOffset` | `A=1 B=0 Bits=16 Disp=0xffffffffffffff00` | 4 | boundary |
+| `OpStoreOffset` | `A=1 B=0 Bits=16 Disp=255` | 4 | boundary |
+| `OpStoreOffset` | `A=1 B=0 Bits=16 Disp=8190` | 4 | boundary |
+| `OpStoreOffset` | `A=1 B=0 Bits=16 Disp=8191` | rejected | boundary |
+| `OpLoadOffset` | `A=0 B=1 Bits=32 Disp=0xfffffffffffffeff` | rejected | boundary |
+| `OpLoadOffset` | `A=0 B=1 Bits=32 Disp=0xffffffffffffff00` | 4 | boundary |
+| `OpLoadOffset` | `A=0 B=1 Bits=32 Disp=255` | 4 | boundary |
+| `OpLoadOffset` | `A=0 B=1 Bits=32 Disp=16380` | 4 | boundary |
+| `OpLoadOffset` | `A=0 B=1 Bits=32 Disp=16381` | rejected | boundary |
+| `OpStoreOffset` | `A=1 B=0 Bits=32 Disp=0xfffffffffffffeff` | rejected | boundary |
+| `OpStoreOffset` | `A=1 B=0 Bits=32 Disp=0xffffffffffffff00` | 4 | boundary |
+| `OpStoreOffset` | `A=1 B=0 Bits=32 Disp=255` | 4 | boundary |
+| `OpStoreOffset` | `A=1 B=0 Bits=32 Disp=16380` | 4 | boundary |
+| `OpStoreOffset` | `A=1 B=0 Bits=32 Disp=16381` | rejected | boundary |
+
+#### Narrow indexed scale and byte-order matrix
+
+| operation | fields | bytes | notes |
+|---|---|---:|---|
+| `OpLoadAddress` | `A=0 B=1 C=2 Bits=8 Imm=1` | 4 | accepted scale |
+| `OpLoadAddress` | `A=0 B=1 C=2 Bits=8 Imm=2` | rejected | unsupported scale |
+| `OpStoreAddress` | `A=1 B=2 C=0 Bits=8 Imm=1` | 4 | accepted scale |
+| `OpStoreAddress` | `A=1 B=2 C=0 Bits=8 Imm=2` | rejected | unsupported scale |
+| `OpLoadOffset` | `A=0 B=1 Bits=8 BigEndian` | 4 | byte order |
+| `OpLoadAddress` | `A=0 B=1 C=2 Bits=16 Imm=1` | 4 | accepted scale |
+| `OpLoadAddress` | `A=0 B=1 C=2 Bits=16 Imm=2` | 4 | accepted scale |
+| `OpLoadAddress` | `A=0 B=1 C=2 Bits=16 Imm=4` | rejected | unsupported scale |
+| `OpStoreAddress` | `A=1 B=2 C=0 Bits=16 Imm=1` | 4 | accepted scale |
+| `OpStoreAddress` | `A=1 B=2 C=0 Bits=16 Imm=2` | 4 | accepted scale |
+| `OpStoreAddress` | `A=1 B=2 C=0 Bits=16 Imm=4` | rejected | unsupported scale |
+| `OpLoadOffset` | `A=0 B=1 Bits=16 BigEndian` | rejected | byte order |
+| `OpLoadAddress` | `A=0 B=1 C=2 Bits=32 Imm=1` | 4 | accepted scale |
+| `OpLoadAddress` | `A=0 B=1 C=2 Bits=32 Imm=4` | 4 | accepted scale |
+| `OpLoadAddress` | `A=0 B=1 C=2 Bits=32 Imm=2` | rejected | unsupported scale |
+| `OpStoreAddress` | `A=1 B=2 C=0 Bits=32 Imm=1` | 4 | accepted scale |
+| `OpStoreAddress` | `A=1 B=2 C=0 Bits=32 Imm=4` | 4 | accepted scale |
+| `OpStoreAddress` | `A=1 B=2 C=0 Bits=32 Imm=2` | rejected | unsupported scale |
+| `OpLoadOffset` | `A=0 B=1 Bits=32 BigEndian` | rejected | byte order |

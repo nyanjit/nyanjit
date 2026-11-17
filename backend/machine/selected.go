@@ -33,6 +33,10 @@ const (
 	SelectedStore64
 	SelectedLoad8
 	SelectedStore8
+	// Folded memory forms use Bits 0 or 64 for a 64-bit access, or 8,
+	// 16 or 32 for a zero-extending load or truncating store. Address
+	// scales for 8, 16 and 32 bits are 1 or the access size in bytes.
+	// Each target's FORMS.md lists the available 64-bit scales.
 	SelectedLoadAddress
 	SelectedStoreAddress
 	SelectedLoadOffset

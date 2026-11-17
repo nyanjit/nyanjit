@@ -13,6 +13,9 @@ func (e *ByteAssembler) NarrowMemory(i machine.Instruction) error {
 		return e.err
 	}
 
+	if i.Op == machine.OpLoadOffset || i.Op == machine.OpStoreOffset || i.Op == machine.OpLoadAddress || i.Op == machine.OpStoreAddress {
+		return e.foldedNarrowMemory(i)
+	}
 	if !i.ByteOrder.Valid() || i.ByteOrder == op.ByteOrderBigEndian {
 		return machine.ErrUnsupportedOperation
 	}
@@ -43,6 +46,56 @@ func (e *ByteAssembler) NarrowMemory(i machine.Instruction) error {
 	return nil
 }
 
+func (e *ByteAssembler) foldedNarrowMemory(i machine.Instruction) error {
+	if i.Bits != 8 && i.Bits != 16 && i.Bits != 32 {
+		return machine.ErrUnsupportedOperation
+	}
+	if !i.ByteOrder.Valid() || i.Bits != 8 && i.ByteOrder == op.ByteOrderBigEndian {
+		return machine.ErrUnsupportedOperation
+	}
+	load := i.Op == machine.OpLoadOffset || i.Op == machine.OpLoadAddress
+	indexed := i.Op == machine.OpLoadAddress || i.Op == machine.OpStoreAddress
+	data, base, index := i.A, i.B, i.C
+	if !load {
+		base, data, index = i.A, i.B, i.B
+		if indexed {
+			data = i.C
+		}
+	}
+	if indexed {
+		if !validIndexed(index, i.Imm, i.Disp) || i.Imm != 1 && i.Imm != uint64(i.Bits/8) {
+			return machine.ErrUnsupportedOperation
+		}
+	} else if !fitsWord(i.Disp) {
+		return machine.ErrUnsupportedOperation
+	}
+	if !load && i.Bits == 8 && data >= 4 {
+		return machine.ErrUnsupportedOperation
+	}
+	opcode := byte(0x89)
+	if load {
+		if i.Bits == 8 {
+			e.code = append(e.code, 0x0f)
+			opcode = 0xb6
+		} else if i.Bits == 16 {
+			e.code = append(e.code, 0x0f)
+			opcode = 0xb7
+		} else {
+			opcode = 0x8b
+		}
+	} else if i.Bits == 8 {
+		opcode = 0x88
+	} else if i.Bits == 16 {
+		e.code = append(e.code, 0x66)
+	}
+	if indexed {
+		e.code = appendIndexed(e.code, opcode, data, base, index, i.Imm, i.Disp)
+	} else {
+		e.code = appendBase(e.code, opcode, data, base, i.Disp)
+	}
+	return nil
+}
+
 func (e *TextAssembler) NarrowMemory(i machine.Instruction) error {
 	if !e.require(validInstructionRegisters(i)) {
 		return e.err
@@ -50,6 +103,45 @@ func (e *TextAssembler) NarrowMemory(i machine.Instruction) error {
 
 	if err := e.ByteAssembler.NarrowMemory(i); err != nil {
 		return err
+	}
+	if i.Op == machine.OpLoadOffset || i.Op == machine.OpStoreOffset || i.Op == machine.OpLoadAddress || i.Op == machine.OpStoreAddress {
+		load := i.Op == machine.OpLoadOffset || i.Op == machine.OpLoadAddress
+		indexed := i.Op == machine.OpLoadAddress || i.Op == machine.OpStoreAddress
+		data, base, index := i.A, i.B, i.C
+		if !load {
+			base, data, index = i.A, i.B, i.B
+			if indexed {
+				data = i.C
+			}
+		}
+		mem := offset(base, i.Disp)
+		if indexed {
+			mem = address(base, index, i.Imm, i.Disp)
+		}
+		size := "byte"
+		if i.Bits == 16 {
+			size = "word"
+		}
+		if i.Bits == 32 {
+			size = "dword"
+		}
+		if load {
+			mnemonic := "movzx"
+			if i.Bits == 32 {
+				mnemonic = "mov"
+			}
+			e.record("%s %s, %s ptr %s", mnemonic, name(data), size, mem)
+		} else {
+			value := name(data)
+			if i.Bits == 8 {
+				value = registerName(gp8, uint32(data))
+			}
+			if i.Bits == 16 {
+				value = i386RegisterNames16[data]
+			}
+			e.record("mov %s ptr %s, %s", size, mem, value)
+		}
+		return nil
 	}
 	load := i.Op == machine.OpLoad16 || i.Op == machine.OpLoad32
 	bits := 16

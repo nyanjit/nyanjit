@@ -71,7 +71,7 @@ func ImplicitWrites(i machine.Instruction, s abi.StackPractice, goHomes int) []b
 			continue
 		} // Branches have no GP destination; JIRL writes its link register.
 		// Immediate integer stores occupy 0x29xxxxxx; indexed stores 0x381xxxxx.
-		if w&0xff000000 == 0x29000000 || w&0xffff8000 == 0x381c0000 || w&0xffc00000 == 0x2bc00000 || w&0xffc00000 == 0x2b800000 || w == 0x002b0000 {
+		if w&0xff000000 == 0x29000000 || w&0xfff00000 == 0x38100000 || w&0xffc00000 == 0x2bc00000 || w&0xffc00000 == 0x2b800000 || w == 0x002b0000 {
 			continue
 		}
 		// LSX memory instructions name vector destinations, not GP registers.

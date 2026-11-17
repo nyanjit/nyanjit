@@ -580,3 +580,85 @@ register an expansion writes besides A from `Arith` and `Bits` alone.
 | `OpAtomic` | `A=8 B=13 C=10 Bits=8 Arith=OpAtomicAdd` | rejected | An input of a masked loop cannot be one of its temporaries. |
 | `OpAtomic` | `A=8 B=9 C=10 D=14 Bits=16 Arith=OpAtomicCompareSwap` | rejected | r14 is a temporary of the 8/16-bit compare-and-swap. |
 | `OpAtomic` | `A=8 B=9 Bits=64 Arith=OpAtomicLoad BigEndian` | rejected | Atomics use native byte order. |
+
+### Folded narrow integer memory
+
+`Bits` 8, 16 or 32 selects the access width; loads zero-extend and stores
+truncate. A byte access ignores byte order. Wider forms use native order.
+
+| operation | fields | bytes | notes |
+|---|---|---:|---|
+| `OpLoadOffset` | `A=4 B=5 Bits=8 Disp=1` | 4 | narrow load |
+| `OpStoreOffset` | `A=5 B=4 Bits=8 Disp=1` | 4 | narrow store |
+| `OpLoadOffset` | `A=4 B=5 Bits=16 Disp=1` | 4 | narrow load |
+| `OpStoreOffset` | `A=5 B=4 Bits=16 Disp=1` | 4 | narrow store |
+| `OpLoadOffset` | `A=4 B=5 Bits=32 Disp=1` | 4 | narrow load |
+| `OpStoreOffset` | `A=5 B=4 Bits=32 Disp=1` | 4 | narrow store |
+| `OpLoadOffset` | `A=4 B=5 Bits=32 Disp=0xfffffffffffff800` | 4 | minimum offset |
+| `OpLoadOffset` | `A=4 B=5 Bits=32 Disp=2047` | 4 | maximum offset |
+| `OpLoadOffset` | `A=4 B=5 Bits=32 Disp=2048` | rejected | offset outside range |
+| `OpLoadAddress` | `A=4 B=5 C=6 Bits=8 Imm=1` | 4 | indexed byte |
+| `OpStoreAddress` | `A=5 B=6 C=4 Bits=32 Imm=4` | 8 | scaled word index; scaled index uses r19 |
+| `OpLoadAddress` | `A=4 B=5 C=6 Bits=32 Imm=2` | rejected | scale not access size |
+
+| `OpLoadAddress` | `A=4 B=19 C=6 Bits=32 Imm=4` | rejected | base aliases r19 scratch |
+| `OpStoreAddress` | `A=19 B=6 C=4 Bits=32 Imm=4` | rejected | base aliases r19 scratch |
+| `OpStoreAddress` | `A=5 B=6 C=19 Bits=32 Imm=4` | rejected | value aliases r19 scratch |
+| `OpStoreAddress` | `A=5 B=19 C=4 Bits=32 Imm=4` | rejected | index aliases r19 scratch |
+
+| `OpLoadAddress` | `A=4 B=5 C=19 Bits=16 Imm=2` | rejected | index aliases r19 scratch |
+| `OpLoadAddress` | `A=4 B=5 C=19 Bits=32 Imm=4` | rejected | index aliases r19 scratch |
+| `OpStoreAddress` | `A=5 B=19 C=4 Bits=16 Imm=2` | rejected | index aliases r19 scratch |
+
+#### Narrow offset boundary matrix
+
+| operation | fields | bytes | notes |
+|---|---|---:|---|
+| `OpLoadOffset` | `A=4 B=5 Bits=8 Disp=0xfffffffffffff7ff` | rejected | boundary |
+| `OpLoadOffset` | `A=4 B=5 Bits=8 Disp=0xfffffffffffff800` | 4 | boundary |
+| `OpLoadOffset` | `A=4 B=5 Bits=8 Disp=2047` | 4 | boundary |
+| `OpLoadOffset` | `A=4 B=5 Bits=8 Disp=2048` | rejected | boundary |
+| `OpStoreOffset` | `A=5 B=4 Bits=8 Disp=0xfffffffffffff7ff` | rejected | boundary |
+| `OpStoreOffset` | `A=5 B=4 Bits=8 Disp=0xfffffffffffff800` | 4 | boundary |
+| `OpStoreOffset` | `A=5 B=4 Bits=8 Disp=2047` | 4 | boundary |
+| `OpStoreOffset` | `A=5 B=4 Bits=8 Disp=2048` | rejected | boundary |
+| `OpLoadOffset` | `A=4 B=5 Bits=16 Disp=0xfffffffffffff7ff` | rejected | boundary |
+| `OpLoadOffset` | `A=4 B=5 Bits=16 Disp=0xfffffffffffff800` | 4 | boundary |
+| `OpLoadOffset` | `A=4 B=5 Bits=16 Disp=2047` | 4 | boundary |
+| `OpLoadOffset` | `A=4 B=5 Bits=16 Disp=2048` | rejected | boundary |
+| `OpStoreOffset` | `A=5 B=4 Bits=16 Disp=0xfffffffffffff7ff` | rejected | boundary |
+| `OpStoreOffset` | `A=5 B=4 Bits=16 Disp=0xfffffffffffff800` | 4 | boundary |
+| `OpStoreOffset` | `A=5 B=4 Bits=16 Disp=2047` | 4 | boundary |
+| `OpStoreOffset` | `A=5 B=4 Bits=16 Disp=2048` | rejected | boundary |
+| `OpLoadOffset` | `A=4 B=5 Bits=32 Disp=0xfffffffffffff7ff` | rejected | boundary |
+| `OpLoadOffset` | `A=4 B=5 Bits=32 Disp=0xfffffffffffff800` | 4 | boundary |
+| `OpLoadOffset` | `A=4 B=5 Bits=32 Disp=2047` | 4 | boundary |
+| `OpLoadOffset` | `A=4 B=5 Bits=32 Disp=2048` | rejected | boundary |
+| `OpStoreOffset` | `A=5 B=4 Bits=32 Disp=0xfffffffffffff7ff` | rejected | boundary |
+| `OpStoreOffset` | `A=5 B=4 Bits=32 Disp=0xfffffffffffff800` | 4 | boundary |
+| `OpStoreOffset` | `A=5 B=4 Bits=32 Disp=2047` | 4 | boundary |
+| `OpStoreOffset` | `A=5 B=4 Bits=32 Disp=2048` | rejected | boundary |
+
+#### Narrow indexed scale and byte-order matrix
+
+| operation | fields | bytes | notes |
+|---|---|---:|---|
+| `OpLoadAddress` | `A=4 B=5 C=6 Bits=8 Imm=1` | 4 | accepted scale |
+| `OpLoadAddress` | `A=4 B=5 C=6 Bits=8 Imm=2` | rejected | unsupported scale |
+| `OpStoreAddress` | `A=5 B=6 C=4 Bits=8 Imm=1` | 4 | accepted scale |
+| `OpStoreAddress` | `A=5 B=6 C=4 Bits=8 Imm=2` | rejected | unsupported scale |
+| `OpLoadOffset` | `A=4 B=5 Bits=8 BigEndian` | 4 | byte order |
+| `OpLoadAddress` | `A=4 B=5 C=6 Bits=16 Imm=1` | 4 | accepted scale |
+| `OpLoadAddress` | `A=4 B=5 C=6 Bits=16 Imm=2` | 8 | accepted scale; scaled index uses r19 |
+| `OpLoadAddress` | `A=4 B=5 C=6 Bits=16 Imm=4` | rejected | unsupported scale |
+| `OpStoreAddress` | `A=5 B=6 C=4 Bits=16 Imm=1` | 4 | accepted scale |
+| `OpStoreAddress` | `A=5 B=6 C=4 Bits=16 Imm=2` | 8 | accepted scale; scaled index uses r19 |
+| `OpStoreAddress` | `A=5 B=6 C=4 Bits=16 Imm=4` | rejected | unsupported scale |
+| `OpLoadOffset` | `A=4 B=5 Bits=16 BigEndian` | rejected | byte order |
+| `OpLoadAddress` | `A=4 B=5 C=6 Bits=32 Imm=1` | 4 | accepted scale |
+| `OpLoadAddress` | `A=4 B=5 C=6 Bits=32 Imm=4` | 8 | accepted scale; scaled index uses r19 |
+| `OpLoadAddress` | `A=4 B=5 C=6 Bits=32 Imm=2` | rejected | unsupported scale |
+| `OpStoreAddress` | `A=5 B=6 C=4 Bits=32 Imm=1` | 4 | accepted scale |
+| `OpStoreAddress` | `A=5 B=6 C=4 Bits=32 Imm=4` | 8 | accepted scale; scaled index uses r19 |
+| `OpStoreAddress` | `A=5 B=6 C=4 Bits=32 Imm=2` | rejected | unsupported scale |
+| `OpLoadOffset` | `A=4 B=5 Bits=32 BigEndian` | rejected | byte order |

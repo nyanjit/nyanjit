@@ -13,6 +13,14 @@ func (e *ByteAssembler) NarrowMemory(i machine.Instruction) error {
 		return e.err
 	}
 
+	if i.Op == machine.OpLoadOffset || i.Op == machine.OpStoreOffset || i.Op == machine.OpLoadAddress || i.Op == machine.OpStoreAddress {
+		var ok bool
+		e.code, ok = foldedNarrowCode(e.code, i)
+		if !ok {
+			return machine.ErrUnsupportedOperation
+		}
+		return nil
+	}
 	if !i.ByteOrder.Valid() || i.ByteOrder == op.ByteOrderBigEndian {
 		return machine.ErrUnsupportedOperation
 	}
@@ -70,6 +78,44 @@ func (e *TextAssembler) NarrowMemory(i machine.Instruction) error {
 	if err := e.validErr(func(enc *ByteAssembler) error { return enc.NarrowMemory(i) }); err != nil {
 		return err
 	}
+	if i.Op == machine.OpLoadOffset || i.Op == machine.OpStoreOffset || i.Op == machine.OpLoadAddress || i.Op == machine.OpStoreAddress {
+		load := i.Op == machine.OpLoadOffset || i.Op == machine.OpLoadAddress
+		indexed := i.Op == machine.OpLoadAddress || i.Op == machine.OpStoreAddress
+		data, base, index := i.A, i.B, i.C
+		if !load {
+			base, data, index = i.A, i.B, i.B
+			if indexed {
+				data = i.C
+			}
+		}
+		var tmp [32]byte
+		code, _ := foldedNarrowCode(tmp[:0], i)
+		mem := amd64Address(base, index, i.Imm, i.Disp, indexed)
+		size := "byte"
+		if i.Bits == 16 {
+			size = "word"
+		}
+		if i.Bits == 32 {
+			size = "dword"
+		}
+		if load {
+			name := "movzx"
+			if i.Bits == 32 {
+				name = "mov"
+			}
+			e.line(len(code), "%s %s, %s ptr %s", name, amd64RegisterNames32[data], size, mem)
+		} else {
+			value := amd64RegisterNames8[data]
+			if i.Bits == 16 {
+				value = amd64RegisterNames16[data]
+			}
+			if i.Bits == 32 {
+				value = amd64RegisterNames32[data]
+			}
+			e.line(len(code), "mov %s ptr %s, %s", size, mem, value)
+		}
+		return nil
+	}
 	sizeBytes := narrowMemorySize(i)
 	if sizeBytes == 0 {
 		return machine.ErrUnsupportedOperation
@@ -120,4 +166,91 @@ func narrowMemorySize(i machine.Instruction) int {
 		size++
 	} // MOVZX opcode or operand-size prefix
 	return size
+}
+
+// foldedNarrowCode appends a MOVZX, MOV or narrow store with a memory operand.
+func foldedNarrowCode(code []byte, i machine.Instruction) ([]byte, bool) {
+	if i.Bits != 8 && i.Bits != 16 && i.Bits != 32 {
+		return code, false
+	}
+	if !i.ByteOrder.Valid() || i.Bits != 8 && i.ByteOrder == op.ByteOrderBigEndian {
+		return code, false
+	}
+	load := i.Op == machine.OpLoadOffset || i.Op == machine.OpLoadAddress
+	indexed := i.Op == machine.OpLoadAddress || i.Op == machine.OpStoreAddress
+	data, base, index := i.A, i.B, i.C
+	if !load {
+		base, data, index = i.A, i.B, i.B
+		if indexed {
+			data = i.C
+		}
+	}
+	if indexed {
+		if !validIndexed(index, i.Imm, i.Disp) || i.Imm != 1 && i.Imm != uint64(i.Bits/8) {
+			return code, false
+		}
+	} else if int64(i.Disp) < -1<<31 || int64(i.Disp) > 1<<31-1 {
+		return code, false
+	}
+	if !load && i.Bits == 16 {
+		code = append(code, 0x66)
+	}
+	rex := byte(0x40)
+	if data >= 8 {
+		rex |= 4
+	}
+	if base >= 8 {
+		rex |= 1
+	}
+	if indexed && index >= 8 {
+		rex |= 2
+	}
+	if rex != 0x40 || !load && i.Bits == 8 && data >= 4 {
+		code = append(code, rex)
+	}
+	opcode := byte(0x89)
+	if load {
+		if i.Bits == 8 {
+			code = append(code, 0x0f)
+			opcode = 0xb6
+		} else if i.Bits == 16 {
+			code = append(code, 0x0f)
+			opcode = 0xb7
+		} else {
+			opcode = 0x8b
+		}
+	} else if i.Bits == 8 {
+		opcode = 0x88
+	}
+	mode := byte(0)
+	if i.Disp == 0 && base&7 != 5 {
+		mode = 0
+	} else if int64(i.Disp) >= -128 && int64(i.Disp) <= 127 {
+		mode = 0x40
+	} else {
+		mode = 0x80
+	}
+	if indexed || base&7 == 4 {
+		code = append(code, opcode, mode|byte(data&7)<<3|4)
+		sib := byte(0x20) | byte(base&7)
+		if indexed {
+			scale := byte(0)
+			if i.Imm == 2 {
+				scale = 1
+			}
+			if i.Imm == 4 {
+				scale = 2
+			}
+			sib = scale<<6 | byte(index&7)<<3 | byte(base&7)
+		}
+		code = append(code, sib)
+	} else {
+		code = append(code, opcode, mode|byte(data&7)<<3|byte(base&7))
+	}
+	if mode == 0x40 {
+		code = append(code, byte(i.Disp))
+	} else if mode == 0x80 {
+		code = appendDisp32(code, uint32(i.Disp))
+	}
+	return code, true
 }

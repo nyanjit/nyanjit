@@ -13,6 +13,9 @@ func (e *ByteAssembler) NarrowMemory(i machine.Instruction) error {
 		return e.err
 	}
 
+	if i.Op == machine.OpLoadOffset || i.Op == machine.OpStoreOffset || i.Op == machine.OpLoadAddress || i.Op == machine.OpStoreAddress {
+		return e.foldedNarrowMemory(i)
+	}
 	if !i.ByteOrder.Valid() || i.ByteOrder == op.ByteOrderBigEndian {
 		return machine.ErrUnsupportedOperation
 	}
@@ -41,6 +44,53 @@ func (e *ByteAssembler) NarrowMemory(i machine.Instruction) error {
 			f = 2
 		}
 		e.words = append(e.words, sWord(0, uint32(d), uint32(a), f))
+	}
+	return nil
+}
+
+func (e *ByteAssembler) foldedNarrowMemory(i machine.Instruction) error {
+	if i.Bits != 8 && i.Bits != 16 && i.Bits != 32 {
+		return machine.ErrUnsupportedOperation
+	}
+	if !i.ByteOrder.Valid() || i.Bits != 8 && i.ByteOrder == op.ByteOrderBigEndian {
+		return machine.ErrUnsupportedOperation
+	}
+	load := i.Op == machine.OpLoadOffset || i.Op == machine.OpLoadAddress
+	indexed := i.Op == machine.OpLoadAddress || i.Op == machine.OpStoreAddress
+	data, base, index := i.A, i.B, i.C
+	if !load {
+		base, data, index = i.A, i.B, i.B
+		if indexed {
+			data = i.C
+		}
+	}
+	if int64(i.Disp) < -2048 || int64(i.Disp) > 2047 {
+		return machine.ErrUnsupportedOperation
+	}
+	if indexed {
+		if i.Imm != 1 && index == 30 {
+			return machine.ErrUnsupportedOperation
+		}
+		if !load && data == 30 || i.Imm != 1 && base == 30 {
+			return machine.ErrUnsupportedOperation
+		}
+		if i.Imm != 1 && i.Imm != uint64(i.Bits/8) {
+			return machine.ErrUnsupportedOperation
+		}
+		e.Scaled(30, base, index, i.Imm, 0)
+		base = 30
+	}
+	f := uint32(0)
+	if i.Bits == 16 {
+		f = 1
+	}
+	if i.Bits == 32 {
+		f = 2
+	}
+	if load {
+		e.words = append(e.words, iWord(int64(i.Disp), uint32(base), f+4, uint32(data), 3))
+	} else {
+		e.words = append(e.words, sWord(int64(i.Disp), uint32(data), uint32(base), f))
 	}
 	return nil
 }

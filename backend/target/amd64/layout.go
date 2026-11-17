@@ -264,12 +264,44 @@ func PhysicalSizeWithCPU(ins machine.Instruction, stack abi.StackPractice, profi
 	case machine.OpStore8:
 		return MemorySize(ins.A)
 	case machine.OpLoadAddress:
+		if ins.Bits != 0 && ins.Bits != 64 {
+			var b [32]byte
+			v, ok := foldedNarrowCode(b[:0], ins)
+			if !ok {
+				return 0
+			}
+			return len(v)
+		}
 		return IndexedSize(ins.B, ins.Disp)
 	case machine.OpStoreAddress:
+		if ins.Bits != 0 && ins.Bits != 64 {
+			var b [32]byte
+			v, ok := foldedNarrowCode(b[:0], ins)
+			if !ok {
+				return 0
+			}
+			return len(v)
+		}
 		return IndexedSize(ins.A, ins.Disp)
 	case machine.OpLoadOffset:
+		if ins.Bits != 0 && ins.Bits != 64 {
+			var b [32]byte
+			v, ok := foldedNarrowCode(b[:0], ins)
+			if !ok {
+				return 0
+			}
+			return len(v)
+		}
 		return OffsetSize(ins.B, ins.Disp)
 	case machine.OpStoreOffset:
+		if ins.Bits != 0 && ins.Bits != 64 {
+			var b [32]byte
+			v, ok := foldedNarrowCode(b[:0], ins)
+			if !ok {
+				return 0
+			}
+			return len(v)
+		}
 		return OffsetSize(ins.A, ins.Disp)
 	case machine.OpSyscall:
 		return 2

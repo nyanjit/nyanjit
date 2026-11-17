@@ -54,8 +54,10 @@ func markByteValues386(program *machineProgram, lastUse func(int) (int, int), ca
 	for pos := len(program.Instructions) - 1; pos >= 0; pos-- {
 		ins := &program.Instructions[pos]
 		switch {
-		case ins.Op == mStore8 && ins.B >= 0:
+		case (ins.Op == mStore8 || ins.Op == mStoreOffset && ins.Bits == 8) && ins.B >= 0:
 			wants[ins.B] = wants[ins.B] || word(ins.B)
+		case ins.Op == mStoreAddress && ins.Bits == 8 && ins.C >= 0:
+			wants[ins.C] = wants[ins.C] || word(ins.C)
 		case ins.Op == mNarrow && ins.Imm == 8 && ins.A >= 0:
 			wants[ins.A] = wants[ins.A] || word(ins.A)
 		}

@@ -149,8 +149,24 @@ func PhysicalSizeWithCPU(ins machine.Instruction, stack abi.StackPractice, profi
 	case machine.OpSelect:
 		return 16
 	case machine.OpLoadAddress, machine.OpStoreAddress:
+		if ins.Bits != 0 && ins.Bits != 64 {
+			if ins.Imm != 1 && ((ins.Op == machine.OpLoadAddress && ins.C == 30) || (ins.Op == machine.OpStoreAddress && ins.B == 30)) {
+				return 0
+			}
+			if ins.Op == machine.OpStoreAddress && ins.C == 30 || ins.Imm != 1 && ((ins.Op == machine.OpLoadAddress && ins.B == 30) || (ins.Op == machine.OpStoreAddress && ins.A == 30)) {
+				return 0
+			}
+			if ins.Bits != 8 && ins.Bits != 16 && ins.Bits != 32 || ins.Imm != 1 && ins.Imm != uint64(ins.Bits/8) || int64(ins.Disp) < -2048 || int64(ins.Disp) > 2047 {
+				return 0
+			}
+		}
 		return scaledSizeWithCPU(ins.Imm, profile) + memorySize(int64(ins.Disp))
 	case machine.OpLoadOffset, machine.OpStoreOffset:
+		if ins.Bits != 0 && ins.Bits != 64 {
+			if ins.Bits != 8 && ins.Bits != 16 && ins.Bits != 32 || int64(ins.Disp) < -2048 || int64(ins.Disp) > 2047 {
+				return 0
+			}
+		}
 		return memorySize(int64(ins.Disp))
 	case machine.OpLoadIncoming:
 		return memorySize(int64(ins.Imm))

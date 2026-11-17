@@ -161,7 +161,7 @@ func TestI386ByteStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stores := regexp.MustCompile(`\nmov byte ptr \[E\w+\], [ABCD]L\n`).FindAllString(listing, -1)
+	stores := regexp.MustCompile(`\nmov byte ptr \[E\w+(?: \+ \d+)?\], [ABCD]L\n`).FindAllString(listing, -1)
 	if len(stores) != 2 {
 		t.Errorf("%d byte stores, want 2:\n%s", len(stores), listing)
 	}

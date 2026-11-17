@@ -575,9 +575,50 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 		}
 		return 0, 0, false
 	}
+	canFoldAddress := func(width uint8, scale, disp uint64) bool {
+		if width == 64 {
+			return target.CanFoldAddress(scale, disp)
+		}
+		if scale != 1 && scale != uint64(width/8) {
+			return false
+		}
+		switch target.Architecture() {
+		case "arm64", "loong64", "ppc64le":
+			return disp == 0
+		case "riscv64":
+			return int64(disp) >= -2048 && int64(disp) <= 2047
+		case "amd64":
+			return target.CanFoldAddress(scale, disp)
+		case "386":
+			return disp <= 0xffffffff || int64(disp) >= -1<<31 && int64(disp) < 0
+		}
+		return false
+	}
+	canFoldOffset := func(width uint8, disp uint64) bool {
+		if width == 64 {
+			return target.CanFoldBaseOffset(disp)
+		}
+		if target.Architecture() == "amd64" {
+			return target.CanFoldBaseOffset(disp)
+		}
+		if target.Architecture() == "386" {
+			return disp <= 0xffffffff || int64(disp) >= -1<<31 && int64(disp) < 0
+		}
+		if target.Architecture() == "riscv64" || target.Architecture() == "loong64" {
+			return int64(disp) >= -2048 && int64(disp) <= 2047
+		}
+		if target.Architecture() == "ppc64le" {
+			return int64(disp) >= -32768 && int64(disp) <= 32767
+		}
+		if target.Architecture() != "arm64" {
+			return false
+		}
+		size := uint64(width / 8)
+		return int64(disp) >= -256 && int64(disp) <= 255 || disp <= 4095*size && disp%size == 0
+	}
 	// An address can be folded only when this memory access is its sole
 	// consumer. Otherwise it remains a regular virtual value, shared by uses.
-	foldAddress := func(address int) (base, index int, scale, disp uint64, ok bool) {
+	foldAddress := func(address int, width uint8) (base, index int, scale, disp uint64, ok bool) {
 		// Hardware address formation uses a full register. A narrower
 		// pointer must retain its arithmetic truncation before dereference.
 		if selectedInstructionBits(ops[address]) != target.RegisterBits() ||
@@ -597,7 +638,7 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 				// A plain base + index is a scale-one address candidate.
 				// Keep ordinary arithmetic as Add when it has other uses.
 				plain := ops[address]
-				if !numericConst(plain.A) && !numericConst(plain.B) && target.CanFoldAddress(1, 0) {
+				if !numericConst(plain.A) && !numericConst(plain.B) && canFoldAddress(width, 1, 0) && (target.Architecture() != "386" || program.Values[plain.A].Words == 1 && program.Values[plain.B].Words == 1) {
 					return plain.A, plain.B, 1, 0, true
 				}
 				return
@@ -607,12 +648,15 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 			return
 		}
 		scaled := ops[scaledID]
-		if !target.CanFoldAddress(scaled.Imm, disp) {
+		if target.Architecture() == "386" && (program.Values[scaled.A].Words != 1 || program.Values[scaled.B].Words != 1) {
+			return
+		}
+		if !canFoldAddress(width, scaled.Imm, disp) && !(width != 64 && disp != 0 && !canFoldOffset(width, disp) && canFoldAddress(width, scaled.Imm, 0)) {
 			return
 		}
 		return scaled.A, scaled.B, scaled.Imm, disp, true
 	}
-	foldBaseOffset := func(address int) (base int, disp uint64, ok bool) {
+	foldBaseOffset := func(address int, width uint8) (base int, disp uint64, ok bool) {
 		// Hardware address formation uses a full register. A narrower
 		// pointer must retain its arithmetic truncation before dereference.
 		if selectedInstructionBits(ops[address]) != target.RegisterBits() ||
@@ -642,7 +686,29 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 		default:
 			return
 		}
-		return base, disp, target.CanFoldBaseOffset(disp)
+		if target.Architecture() == "386" && program.Values[base].Words != 1 {
+			return 0, 0, false
+		}
+		return base, disp, canFoldOffset(width, disp)
+	}
+	// If an indexed form cannot encode the displacement, adjust the base
+	// first and retain the register-indexed access.
+	foldedAddressBase := func(base int, width uint8, scale, disp uint64) (int, uint64) {
+		if canFoldAddress(width, scale, disp) {
+			return base, disp
+		}
+		regBits := target.RegisterBits()
+		if regBits == 32 {
+			disp = uint64(uint32(disp))
+		}
+		dst := newRegisterValue()
+		if canBinaryImmediate(ir.OpAdd, regBits, disp) {
+			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedBinaryImmediate, Arithmetic: ir.OpAdd, Bits: regBits, Dst: dst, A: base, B: -1, Imm: disp})
+		} else {
+			constant := newValueBits(regBits, true, disp)
+			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedConst, Dst: constant, Imm: disp}, machine.SelectedInstruction{Op: machine.SelectedBinary, Arithmetic: ir.OpAdd, Bits: regBits, Dst: dst, A: base, B: constant})
+		}
+		return dst, 0
 	}
 	canReverseBytes := func(width uint8) bool {
 		capability, ok := target.(interface{ CanReverseBytes(uint8) bool })
@@ -693,14 +759,14 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 				selected.Imm, selected.Disp = shuffleImmediates(ins.Data)
 			}
 			if target.Architecture() == "loong64" && (ins.Op == ir.OpVLoad || ins.Op == ir.OpVStore) {
-				if base, index, scale, disp, ok := foldAddress(ins.A); ok && scale == 1 && disp == 0 {
+				if base, index, scale, disp, ok := foldAddress(ins.A, 64); ok && scale == 1 && disp == 0 {
 					selected.A, selected.Indexed = base, true
 					if ins.Op == ir.OpVLoad {
 						selected.B, selected.Args = index, []int{base, index}
 					} else {
 						selected.C, selected.Args = index, []int{base, ins.B, index}
 					}
-				} else if base, disp, ok := foldBaseOffset(ins.A); ok && int64(disp) >= -2048 && int64(disp) <= 2047 {
+				} else if base, disp, ok := foldBaseOffset(ins.A, 64); ok && int64(disp) >= -2048 && int64(disp) <= 2047 {
 					selected.A, selected.Disp = base, disp
 				}
 			}
@@ -1255,7 +1321,7 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 			}
 			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedSelect, Dst: id, A: ins.A, B: ins.B, C: ins.C})
 		case ir.OpLoad64:
-			if base, index, scale, disp, ok := foldAddress(ins.A); ok {
+			if base, index, scale, disp, ok := foldAddress(ins.A, 64); ok {
 				if !scheduled[base] {
 					return base
 				}
@@ -1265,7 +1331,7 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 				emitLoad64(machine.SelectedInstruction{Op: machine.SelectedLoadAddress, Dst: id, A: base, B: index, Imm: scale, Disp: disp, ByteOrder: ins.ByteOrder})
 				return -1
 			}
-			if base, disp, ok := foldBaseOffset(ins.A); ok {
+			if base, disp, ok := foldBaseOffset(ins.A, 64); ok {
 				if !scheduled[base] {
 					return base
 				}
@@ -1276,23 +1342,45 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 				return ins.A
 			}
 			emitLoad64(machine.SelectedInstruction{Op: machine.SelectedLoad64, Dst: id, A: ins.A, ByteOrder: ins.ByteOrder})
-		case ir.OpLoad8:
+		case ir.OpLoad8, ir.OpLoad16, ir.OpLoad32:
+			width := uint8(8)
+			if ins.Op == ir.OpLoad16 {
+				width = 16
+			} else if ins.Op == ir.OpLoad32 {
+				width = 32
+			}
+			if (target.Architecture() != "386" || program.Values[id].Words == 1) && (width == 8 || ins.ByteOrder.Resolve(target.NativeByteOrder()) == target.NativeByteOrder()) {
+				if base, index, scale, disp, ok := foldAddress(ins.A, width); ok {
+					if !scheduled[base] {
+						return base
+					}
+					if !scheduled[index] {
+						return index
+					}
+					base, disp = foldedAddressBase(base, width, scale, disp)
+					program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedLoadAddress, Bits: width, Dst: id, A: base, B: index, Imm: scale, Disp: disp, ByteOrder: ins.ByteOrder})
+					return -1
+				}
+				if base, disp, ok := foldBaseOffset(ins.A, width); ok {
+					if !scheduled[base] {
+						return base
+					}
+					program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedLoadOffset, Bits: width, Dst: id, A: base, Disp: disp, ByteOrder: ins.ByteOrder})
+					return -1
+				}
+			}
 			if !scheduled[ins.A] {
 				return ins.A
 			}
-			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedLoad8, Dst: id, A: ins.A})
-		case ir.OpLoad16:
-			if !scheduled[ins.A] {
-				return ins.A
+			op := machine.SelectedLoad8
+			if width == 16 {
+				op = machine.SelectedLoad16
+			} else if width == 32 {
+				op = machine.SelectedLoad32
 			}
-			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedLoad16, Dst: id, A: ins.A, Bits: 16, ByteOrder: ins.ByteOrder})
-		case ir.OpLoad32:
-			if !scheduled[ins.A] {
-				return ins.A
-			}
-			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedLoad32, Dst: id, A: ins.A, Bits: 32, ByteOrder: ins.ByteOrder})
+			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: op, Dst: id, A: ins.A, Bits: width, ByteOrder: ins.ByteOrder})
 		case ir.OpStore64:
-			if base, index, scale, disp, ok := foldAddress(ins.A); ok {
+			if base, index, scale, disp, ok := foldAddress(ins.A, 64); ok {
 				if !scheduled[base] {
 					return base
 				}
@@ -1305,7 +1393,7 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 				emitStore64(machine.SelectedInstruction{Op: machine.SelectedStoreAddress, Dst: -1, A: base, B: index, C: ins.B, Imm: scale, Disp: disp, ByteOrder: ins.ByteOrder})
 				return -1
 			}
-			if base, disp, ok := foldBaseOffset(ins.A); ok {
+			if base, disp, ok := foldBaseOffset(ins.A, 64); ok {
 				if !scheduled[base] {
 					return base
 				}
@@ -1322,30 +1410,52 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 				return ins.B
 			}
 			emitStore64(machine.SelectedInstruction{Op: machine.SelectedStore64, Dst: -1, A: ins.A, B: ins.B, ByteOrder: ins.ByteOrder})
-		case ir.OpStore8:
+		case ir.OpStore8, ir.OpStore16, ir.OpStore32:
+			width := uint8(8)
+			if ins.Op == ir.OpStore16 {
+				width = 16
+			} else if ins.Op == ir.OpStore32 {
+				width = 32
+			}
+			if !(target.Architecture() == "386" && onlineAllocation) && (width == 8 || ins.ByteOrder.Resolve(target.NativeByteOrder()) == target.NativeByteOrder()) {
+				if base, index, scale, disp, ok := foldAddress(ins.A, width); ok {
+					if !scheduled[base] {
+						return base
+					}
+					if !scheduled[index] {
+						return index
+					}
+					if !scheduled[ins.B] {
+						return ins.B
+					}
+					base, disp = foldedAddressBase(base, width, scale, disp)
+					program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedStoreAddress, Bits: width, Dst: -1, A: base, B: index, C: ins.B, Imm: scale, Disp: disp, ByteOrder: ins.ByteOrder})
+					return -1
+				}
+				if base, disp, ok := foldBaseOffset(ins.A, width); ok {
+					if !scheduled[base] {
+						return base
+					}
+					if !scheduled[ins.B] {
+						return ins.B
+					}
+					program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedStoreOffset, Bits: width, Dst: -1, A: base, B: ins.B, Disp: disp, ByteOrder: ins.ByteOrder})
+					return -1
+				}
+			}
 			if !scheduled[ins.A] {
 				return ins.A
 			}
 			if !scheduled[ins.B] {
 				return ins.B
 			}
-			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedStore8, Dst: -1, A: ins.A, B: ins.B})
-		case ir.OpStore16:
-			if !scheduled[ins.A] {
-				return ins.A
+			op := machine.SelectedStore8
+			if width == 16 {
+				op = machine.SelectedStore16
+			} else if width == 32 {
+				op = machine.SelectedStore32
 			}
-			if !scheduled[ins.B] {
-				return ins.B
-			}
-			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedStore16, Dst: -1, A: ins.A, B: ins.B, Bits: 16, ByteOrder: ins.ByteOrder})
-		case ir.OpStore32:
-			if !scheduled[ins.A] {
-				return ins.A
-			}
-			if !scheduled[ins.B] {
-				return ins.B
-			}
-			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedStore32, Dst: -1, A: ins.A, B: ins.B, Bits: 32, ByteOrder: ins.ByteOrder})
+			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: op, Dst: -1, A: ins.A, B: ins.B, Bits: width, ByteOrder: ins.ByteOrder})
 		case ir.OpPrefetch:
 			if !scheduled[ins.A] {
 				return ins.A

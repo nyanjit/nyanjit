@@ -89,6 +89,30 @@ func blindSelected(p machineProgram, target machineTarget, random io.Reader) (ma
 		}
 		return id
 	}
+	narrowLoad := func(bits uint8) machine.SelectedOpcode {
+		switch bits {
+		case 8:
+			return mLoad8
+		case 16:
+			return mLoad16
+		case 32:
+			return mLoad32
+		default:
+			return mLoad64
+		}
+	}
+	narrowStore := func(bits uint8) machine.SelectedOpcode {
+		switch bits {
+		case 8:
+			return mStore8
+		case 16:
+			return mStore16
+		case 32:
+			return mStore32
+		default:
+			return mStore64
+		}
+	}
 	for n, i := range original {
 		boundaries[n] = len(p.Instructions)
 		switch i.Op {
@@ -107,18 +131,18 @@ func blindSelected(p machineProgram, target machineTarget, random io.Reader) (ma
 		case mLoadAddress, mStoreAddress:
 			a := address(i.A, i.B, i.Imm, i.Disp, true)
 			if i.Op == mLoadAddress {
-				i.Op, i.A = mLoad64, a
+				i.Op, i.A = narrowLoad(i.Bits), a
 			} else {
-				i.Op, i.A, i.B = mStore64, a, i.C
+				i.Op, i.A, i.B = narrowStore(i.Bits), a, i.C
 			}
 			i.Imm, i.Disp = 0, 0
 			emit(i)
 		case mLoadOffset, mStoreOffset:
 			i.A = address(i.A, 0, 0, i.Disp, false)
 			if i.Op == mLoadOffset {
-				i.Op = mLoad64
+				i.Op = narrowLoad(i.Bits)
 			} else {
-				i.Op = mStore64
+				i.Op = narrowStore(i.Bits)
 			}
 			i.Disp = 0
 			emit(i)

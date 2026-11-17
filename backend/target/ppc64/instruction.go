@@ -166,6 +166,12 @@ const (
 	// ByteAssembler.OnesCount and TextAssembler.OnesCount name them.
 	popcntd
 	popcntw
+	lbzx
+	lhzx
+	lwzx
+	stbx
+	sthx
+	stwx
 )
 
 // Instruction is a concrete instruction selected by Emitter. A is the

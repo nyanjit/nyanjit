@@ -280,6 +280,10 @@ func (c *allocationChecker) physicalResultWidth(p machine.Instruction) uint8 {
 		return 64
 	}
 	switch p.Op {
+	case machine.OpLoadAddress, machine.OpLoadOffset:
+		if p.Bits == 8 || p.Bits == 16 || p.Bits == 32 {
+			return p.Bits
+		}
 	case machine.OpLoad8:
 		return 8
 	case machine.OpLoad16:

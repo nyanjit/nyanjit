@@ -13,6 +13,9 @@ func (e *ByteAssembler) NarrowMemory(i machine.Instruction) error {
 		return e.err
 	}
 
+	if i.Op == machine.OpLoadOffset || i.Op == machine.OpStoreOffset || i.Op == machine.OpLoadAddress || i.Op == machine.OpStoreAddress {
+		return e.foldedNarrowMemory(i)
+	}
 	if !i.ByteOrder.Valid() || i.ByteOrder == op.ByteOrderBigEndian {
 		return machine.ErrUnsupportedOperation
 	}
@@ -30,5 +33,62 @@ func (e *ByteAssembler) NarrowMemory(i machine.Instruction) error {
 		d, a = i.B, i.A
 	}
 	e.memory(load, bits, d, a, 0)
+	return nil
+}
+
+func (e *ByteAssembler) foldedNarrowMemory(i machine.Instruction) error {
+	if i.Bits != 8 && i.Bits != 16 && i.Bits != 32 {
+		return machine.ErrUnsupportedOperation
+	}
+	if !i.ByteOrder.Valid() || i.Bits != 8 && i.ByteOrder == op.ByteOrderBigEndian {
+		return machine.ErrUnsupportedOperation
+	}
+	load := i.Op == machine.OpLoadOffset || i.Op == machine.OpLoadAddress
+	indexed := i.Op == machine.OpLoadAddress || i.Op == machine.OpStoreAddress
+	data, base, index := i.A, i.B, i.C
+	if !load {
+		base, data, index = i.A, i.B, i.B
+		if indexed {
+			data = i.C
+		}
+	}
+	if !indexed {
+		if int64(i.Disp) < -2048 || int64(i.Disp) > 2047 {
+			return machine.ErrUnsupportedOperation
+		}
+		e.memory(load, i.Bits, data, base, i.Disp)
+		return nil
+	}
+	if i.Disp != 0 || i.Imm != 1 && i.Imm != uint64(i.Bits/8) {
+		return machine.ErrUnsupportedOperation
+	}
+	if i.Imm != 1 {
+		if index == 19 {
+			return machine.ErrUnsupportedOperation
+		}
+		if base == 19 || !load && data == 19 {
+			return machine.ErrUnsupportedOperation
+		}
+		e.shift(op.OpShiftLeft, 19, index, uint8(log2(i.Imm)))
+		index = 19
+	}
+	code, name := uint32(0x38200000), "ldx.bu"
+	if load {
+		if i.Bits == 16 {
+			code, name = 0x38240000, "ldx.hu"
+		}
+		if i.Bits == 32 {
+			code, name = 0x38280000, "ldx.wu"
+		}
+	} else {
+		code, name = 0x38100000, "stx.b"
+		if i.Bits == 16 {
+			code, name = 0x38140000, "stx.h"
+		}
+		if i.Bits == 32 {
+			code, name = 0x38180000, "stx.w"
+		}
+	}
+	e.rrr(code, name, data, base, index)
 	return nil
 }

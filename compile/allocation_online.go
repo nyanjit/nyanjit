@@ -835,6 +835,10 @@ func walkOnline(s *onlineSetup, a onlineWalk, homes *onlineHomePlan) error {
 				physical.C = inputRegs[2]
 			}
 			emitter.vectorInstruction(physical)
+		case ins.Op == mStoreAddress && ins.Bits != 0 && ins.Bits != 64:
+			emitter.(*physicalEmitter).append(physicalInsn{Op: pStoreAddress, Bits: ins.Bits, A: inputRegs[0], B: inputRegs[1], C: inputRegs[2], Imm: ins.Imm, Disp: ins.Disp, ByteOrder: ins.ByteOrder})
+		case ins.Op == mStoreOffset && ins.Bits != 0 && ins.Bits != 64:
+			emitter.(*physicalEmitter).append(physicalInsn{Op: pStoreOffset, Bits: ins.Bits, A: inputRegs[0], B: inputRegs[1], Disp: ins.Disp, ByteOrder: ins.ByteOrder})
 		case ins.Op == mStoreAddress:
 			emitter.storeAddress(inputRegs[0], inputRegs[1], inputRegs[2], ins.Imm, ins.Disp, ins.ByteOrder)
 		case ins.Op == mStoreOffset:

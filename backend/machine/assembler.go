@@ -100,7 +100,7 @@ func Visit(ins Instruction, assembler Assembler) error {
 	if !ins.ByteOrder.Valid() {
 		return ErrUnsupportedOperation
 	}
-	if ins.Op == OpLoad16 || ins.Op == OpLoad32 || ins.Op == OpStore16 || ins.Op == OpStore32 {
+	if ins.Op == OpLoad16 || ins.Op == OpLoad32 || ins.Op == OpStore16 || ins.Op == OpStore32 || (ins.Op == OpLoadOffset || ins.Op == OpStoreOffset || ins.Op == OpLoadAddress || ins.Op == OpStoreAddress) && ins.Bits != 0 && ins.Bits != 64 {
 		narrow, ok := assembler.(interface{ NarrowMemory(Instruction) error })
 		if !ok {
 			return ErrUnsupportedOperation

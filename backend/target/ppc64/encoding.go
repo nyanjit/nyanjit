@@ -169,6 +169,18 @@ func Encode(ins Instruction) (word uint32, err error) {
 			suffix = 1
 		}
 		return d(opcode, a, b) | suffix, nil
+	case lbzx:
+		return x(87, a, b, c), nil
+	case lhzx:
+		return x(279, a, b, c), nil
+	case lwzx:
+		return x(23, a, b, c), nil
+	case stbx:
+		return x(215, a, b, c), nil
+	case sthx:
+		return x(407, a, b, c), nil
+	case stwx:
+		return x(151, a, b, c), nil
 	case Ldx:
 		return x(21, a, b, c), nil
 	case Stdx:

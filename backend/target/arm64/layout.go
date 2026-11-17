@@ -276,12 +276,27 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 		}
 		return 4
 	case machine.OpLoadAddress, machine.OpStoreAddress:
-		if ins.Disp != 0 || ins.Imm != 1 && ins.Imm != 8 {
+		width := ins.Bits
+		if width == 0 {
+			width = 64
+		}
+		if width != 8 && width != 16 && width != 32 && width != 64 {
+			return 0
+		}
+		if ins.Disp != 0 || ins.Imm != 1 && ins.Imm != uint64(width/8) {
 			return 0
 		}
 		return 4
 	case machine.OpLoadOffset, machine.OpStoreOffset:
-		if !(int64(ins.Disp) >= -256 && int64(ins.Disp) <= 255 || ins.Disp <= 4095*8 && ins.Disp%8 == 0) {
+		width := ins.Bits
+		if width == 0 {
+			width = 64
+		}
+		if width != 8 && width != 16 && width != 32 && width != 64 {
+			return 0
+		}
+		size := uint64(width / 8)
+		if !(int64(ins.Disp) >= -256 && int64(ins.Disp) <= 255 || ins.Disp <= 4095*size && ins.Disp%size == 0) {
 			return 0
 		}
 		return 4

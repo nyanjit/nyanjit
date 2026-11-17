@@ -11,6 +11,16 @@ import (
 // normalizes its result. CompareSet includes its own full boolean extension.
 func zeroExtended64(ins physicalInsn) uint8 {
 	switch ins.Op {
+	case pLoadAddress, pLoadOffset:
+		if ins.Bits == 8 || ins.Bits == 16 || ins.Bits == 32 {
+			return ins.Bits
+		}
+	case pLoad8:
+		return 8
+	case pLoad16:
+		return 16
+	case pLoad32:
+		return 32
 	case pNarrow:
 		return uint8(ins.Imm)
 	case machine.OpCompareSet:

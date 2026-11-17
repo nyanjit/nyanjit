@@ -288,9 +288,9 @@ func verifySelectedProgram(source []ir.Instruction, selected machine.SelectedPro
 			case machine.SelectedLoad64:
 				lowered[ins.Dst] = selectedMemory.load64(lowered[ins.A], ins.ByteOrder)
 			case machine.SelectedLoadAddress:
-				lowered[ins.Dst] = selectedMemory.load64(lowered[ins.A]+lowered[ins.B]*ins.Imm+ins.Disp, ins.ByteOrder)
+				lowered[ins.Dst] = selectedMemory.loadN((lowered[ins.A]+lowered[ins.B]*ins.Imm+ins.Disp)&verifyIntegerMask(registerBits), foldedMemoryBits(ins.Bits), ins.ByteOrder)
 			case machine.SelectedLoadOffset:
-				lowered[ins.Dst] = selectedMemory.load64(lowered[ins.A]+ins.Disp, ins.ByteOrder)
+				lowered[ins.Dst] = selectedMemory.loadN((lowered[ins.A]+ins.Disp)&verifyIntegerMask(registerBits), foldedMemoryBits(ins.Bits), ins.ByteOrder)
 			case machine.SelectedStore16:
 				selectedMemory.storeN(lowered[ins.A], lowered[ins.B], 16, ins.ByteOrder)
 			case machine.SelectedStore32:
@@ -300,9 +300,9 @@ func verifySelectedProgram(source []ir.Instruction, selected machine.SelectedPro
 			case machine.SelectedStore64:
 				selectedMemory.store64(lowered[ins.A], lowered[ins.B], ins.ByteOrder)
 			case machine.SelectedStoreAddress:
-				selectedMemory.store64(lowered[ins.A]+lowered[ins.B]*ins.Imm+ins.Disp, lowered[ins.C], ins.ByteOrder)
+				selectedMemory.storeN((lowered[ins.A]+lowered[ins.B]*ins.Imm+ins.Disp)&verifyIntegerMask(registerBits), lowered[ins.C], foldedMemoryBits(ins.Bits), ins.ByteOrder)
 			case machine.SelectedStoreOffset:
-				selectedMemory.store64(lowered[ins.A]+ins.Disp, lowered[ins.B], ins.ByteOrder)
+				selectedMemory.storeN((lowered[ins.A]+ins.Disp)&verifyIntegerMask(registerBits), lowered[ins.B], foldedMemoryBits(ins.Bits), ins.ByteOrder)
 			case machine.SelectedPrefetch:
 			case machine.SelectedAtomic:
 				old := verifyAtomic(&selectedMemory, ins.Arithmetic, ins.Bits, lowered[ins.A], lowered[max(ins.B, 0)], lowered[max(ins.C, 0)])
@@ -849,4 +849,11 @@ func verifyAtomic(m *verifyMemory, operation ir.Opcode, width uint8, address, op
 		}
 	}
 	return old
+}
+
+func foldedMemoryBits(bits uint8) uint8 {
+	if bits == 0 {
+		return 64
+	}
+	return bits
 }

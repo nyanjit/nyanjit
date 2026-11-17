@@ -102,6 +102,22 @@ func (*i386Target) validateProgram(program machineProgram) error {
 				(words(ins.A) != 1 && words(ins.A) != 2) {
 				return limit(ins)
 			}
+		case mLoadOffset:
+			if words(ins.Dst) != 1 || words(ins.A) != 1 || (ins.Bits != 8 && ins.Bits != 16 && ins.Bits != 32) {
+				return limit(ins)
+			}
+		case mLoadAddress:
+			if words(ins.Dst) != 1 || words(ins.A) != 1 || words(ins.B) != 1 || (ins.Bits != 8 && ins.Bits != 16 && ins.Bits != 32) {
+				return limit(ins)
+			}
+		case mStoreOffset:
+			if words(ins.A) != 1 || (words(ins.B) != 1 && words(ins.B) != 2) || (ins.Bits != 8 && ins.Bits != 16 && ins.Bits != 32) {
+				return limit(ins)
+			}
+		case mStoreAddress:
+			if words(ins.A) != 1 || words(ins.B) != 1 || (words(ins.C) != 1 && words(ins.C) != 2) || (ins.Bits != 8 && ins.Bits != 16 && ins.Bits != 32) {
+				return limit(ins)
+			}
 		case mLoad16, mLoad32:
 			if words(ins.Dst) != 1 || (words(ins.A) != 1 && words(ins.A) != 2) {
 				return limit(ins)
