@@ -1251,6 +1251,7 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
      need loop-carried Var promotion under the per-block allocator.
   2. Float loads and stores go through GPRs: `ldr w15; fmov s0, w15` and
      `fmov w19, s0; str w19` for `OpLoad32`/`OpStore32` feeding or fed by FP ops.
+     Fixed 2026-11-17 (JOURNAL "FP data registers in loads and stores").
   3. Address arithmetic is not folded: `OpAdd(base, index)` then a load gives
      `add; ldr` instead of `ldr [x1, x14]`; a constant offset as well gives two adds.
   4. `OpShiftLeftBy` with a count `OpAnd(b, 31)` keeps the `cmp #32; csel` for
@@ -1270,7 +1271,7 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
      head shuffle. wao measured rematerializing its context loads at each use instead
      of keeping them live 4-10% faster, so fewer values live across blocks and calls
      pays more than the extra L1 loads.
-  2. FP loads and stores through GPRs (finding 2 above).
+  2. (Fixed 2026-11-17.) FP loads and stores through GPRs (finding 2 above).
   3. A conditional trap or exit that does not end the block, so bounds checks stop
      splitting blocks. New IR, so new API. Upper bound from wao's no-check run:
      -6% memory-heavy, -9% SQLite.
@@ -1302,9 +1303,9 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
   (`compile/fp_residency.go` never places a load there; no machine FP load/store with
   an arbitrary address); address folding for 8/16/32-bit accesses
   (`compile/select.go:1240`); masked shift counts. Update 2026-11-17: address
-  folding for 8/16/32-bit accesses landed (JOURNAL 2026-11-17); FP loads and stores
-  in FP registers are approved and are the next round (see "Requests from wao:
-  arm64 gap to Cranelift").
+  folding for 8/16/32-bit accesses landed (JOURNAL 2026-11-17), and FP loads and
+  stores in FP registers landed the same day (JOURNAL 2026-11-17 "FP data
+  registers in loads and stores"). Masked shift counts are still open.
 - [x] The optimized tier returns a bare `ErrInvalidFunction` for an amd64 C call with 7
   arguments, where the baseline tier returns `ErrBackendLimit` ("amd64 7 arguments (C
   call), limit 6"). Reproduced on wao's arm64 Var-form `start.json` and `balance.json`
@@ -1560,10 +1561,12 @@ SQLite functions are f412 (27% of samples, 2.2x wasmtime's size) and f77
   approved `Instruction.Bits` 8/16/32 on the four folded memory forms on
   2026-11-17; landed the same day (JOURNAL 2026-11-17). f1053's loop paths
   105/101/96/92 -> 94/91/86/83 instructions.
-- [ ] FP loads and stores in FP registers (about 6 instructions per iteration
+- [x] FP loads and stores in FP registers (about 6 instructions per iteration
   of the memory loop). The user approved FP-class data registers in
-  `OpLoad32/64`, `OpStore32/64` and the folded forms on 2026-11-17; next
-  round, on the narrow folding commit.
+  `OpLoad32/64`, `OpStore32/64` and the folded forms on 2026-11-17; landed
+  the same day (JOURNAL 2026-11-17 "FP data registers in loads and stores").
+  f1053 6,940 -> 6,931 instructions, each loop path 4 shorter; f77 52,419 ->
+  52,401; f891 1,020 -> 991.
 - [ ] Register moves: three-move swaps through a temporary (f77 0x19a9c), a
   copy and its reverse (f1053 `mov x23,x1 ; mov x1,x23`), and `fmov s2,s0`
   before an fcmp that could read s0.
@@ -1604,6 +1607,28 @@ predate it or are outside its contract. Round and review files are in
   `layoutVariableSlots` only, which this round does not touch. Widen the
   bound, or compare against a measured n log n reference.
 
+## FP data registers in loads and stores: follow-ups (2026-11-17)
+
+Found by the review of the FP data register round (JOURNAL 2026-11-17). Files:
+`.agents-workspace/tmp/fp-memory-20261117/` (`verify-rev/`, `verify-sem/`,
+`verify2/`).
+
+- [ ] riscv64 baseline tier, hardened: a Go call with a float argument
+  crashes, because an argument reload through X31 overwrites the call target
+  held in X31. It predates the round. Reproducer:
+  `verify-sem/zz_repro_riscv_hardgo_linux_test.go`; the review's differential
+  test skips these 40 cases.
+- [ ] Default `scenariofuzz` and the wao corpus miss FP store-width and
+  binary32 representation faults: the corpus compares results and call
+  traces, not memory, and the generators rarely store FP values. Planted
+  faults F2, F3, F5, F8 and F9 passed both (`verify-sem/verify.md`). Compare
+  memory, or add FP stores whose bytes are returned.
+- [ ] Test gaps left by the round's tests: no compile-level test has an
+  indexed FP load (dropping `OpLoadAddress` from `machine.FloatWrites` is
+  caught only by the machine unit test); `TestFPLoadPressureClobbers` checks
+  listings on arm64 only; no residency test has a value used in both banks by
+  one call (a dedupe that ignored the bank passed every test).
+
 ## Narrow call results: follow-ups (2026-11-17)
 
 Found by the review of the narrow call result round (JOURNAL 2026-11-17); both
@@ -1618,3 +1643,16 @@ predate it. Files: `.agents-workspace/tmp/narrow-call-results-20261117/`
   returns, unchanged, for a one-argument C call ("call effect does not match
   the 386 calling convention"). Find which side is wrong, and add a
   regression.
+- [ ] wao tried `Bits 32` on its i32 calls after 70e4746 (arm64): no faster,
+  and code 0.1% larger (3,641,900 -> 3,645,636 bytes; `ubfx #0,#32` 8,468 ->
+  9,937), so it keeps its `OpCastUnsigned` after a 64-bit call. Causes:
+  (1) the optimized tier narrows a call result that has no uses (about 1,400
+  sites; f83: `blr ; ... ; ubfx x0,x0,#0,#32` then `x0` overwritten), where
+  a dead cast was dropped; (2) some 32-bit first uses keep a `ubfx` the
+  castU form did not. In both forms, about 3,500 extensions of call results
+  are read only as `w` registers (`cbz w`, `cbnz w`, `sub w`, `add w`; f1055
+  0x58, f1052 0x60, f448 0x90), so the extension could go when every use
+  reads 32 bits; the arm64 redundant-extension elision does not cover call
+  results. wao switches to `Bits 32` once (1) and the all-uses-32-bit case
+  are done. Dumps: `.agents-workspace/tmp/wao-call-narrow-20261117/`
+  (`castU/`, `bits32/`). No API.

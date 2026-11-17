@@ -4177,3 +4177,93 @@ rely on the ABI either.
 Dropping the optimized narrowing entirely (a) fails lowering. Listings over
 41,336 rows per target are unchanged. Open items are in TODO "Narrow call
 results: follow-ups".
+
+## 2026-11-17 — FP data registers in loads and stores
+
+Machine loads and stores took general data registers only, so a float
+loaded from memory went `ldr w ; fmov s,w` and a float stored went
+`fmov w,s ; str w`: about 6 instructions per iteration of wao's memory loop
+against Cranelift (TODO "Requests from wao: arm64 gap to Cranelift").
+
+**Decision** (the user): `OpLoad32`, `OpLoad64`, `OpStore32`, `OpStore64`
+and the four folded memory forms at `Bits` 32 and 64, with their `Selected*`
+forms, accept an FP-class data register. Addresses, bases and indexes stay
+general. A 64-bit access moves the binary64 bit pattern; a 32-bit load gives
+the target's FP representation (ppc64le double, riscv64 NaN-boxed, loong64
+unspecified upper word), and a 32-bit store stores the binary32 bits. Native
+byte order only; 8- and 16-bit accesses stay general. A documented-behaviour
+change with no new identifier. Rejected: new opcodes (`OpFloatLoad`/
+`OpFloatStore` and their selected forms), since the existing operations
+already express the effects.
+
+**What changed:**
+- Encoders on all six targets: arm64 `ldr/str s,d` (scaled, `ldur`,
+  register index), x86 `movss/movsd`, riscv64 `flw/fld/fsw/fsd`, loong64
+  `fld/fst` and their indexed forms, ppc64 `lfs/lfd/stfs/stfd` and the `x`
+  forms, with FORMS.md rows for each range edge, scratch register and
+  rejection.
+- Optimized tier only (`compile/fp_residency.go`): a load goes to the FP
+  bank when its FP uses outnumber its general uses, counted once per
+  consuming instruction; a tie stays general. A store whose value is in an FP
+  register stores from it. The baseline tier is unchanged.
+- Float-home sets and FP call arguments now count as FP uses, which also
+  triggers the existing sign-flip rewrite: wao corpus function 194's
+  integer sign-flip XOR became `fneg` (`xorpd` on amd64).
+- On riscv64 a misaligned 64-bit FP access is now `fld`/`fsd`, which real
+  kernels may not emulate where they emulate `ld`/`sd`. `docs/ir.md` §4.5
+  already leaves misaligned 64-bit access target-dependent.
+
+**Bug class found by review:** `Report().ClobberedFPRegisters()` omitted FP
+registers written only by the new FP loads, because `machine.FloatWrites`
+had no load cases. The reviewer's probe found it (base 12/12 reported, the
+candidate 0/12). Execution, the allocation checker and the corpus cannot
+see it: the allocator's own written set, which C entry saves use, was
+correct. Fixed with the load cases, their `cachesFloatWrites` entries and a
+six-target regression with a register-pressure case.
+
+**A test that stopped testing:** counting uses per instruction turned
+`TestFPDataMemoryExactBits`'s `x = load ; FAdd x, x ; store x` into a tie, so
+`x` loaded into a general register and the test, with its new signalling-NaN
+payloads, ran the integer path only. It then missed the amd64 wide-store
+fault (0/28 wrong, against 6/24 before). The second review's listing probe
+found it (an FP load in 12/12 cases before, 0/12 after). Fixed with a second
+FP consumer and an assertion that the optimized listing has an FP load; the
+fault is caught again (7/28), and the old program fails the assertion. A
+residency change can silently move a test's values to the other bank, so
+such tests assert the bank.
+
+**Counts (arm64, optimized):** f1053/f77/f891 6,940/52,419/1,020 ->
+6,931/52,401/991 instructions; GPR<->FP moves 60/31/35 -> 52/14/6; each
+f1053 loop path 4 shorter (94/86/91/83 -> 90/82/87/79). The 2 loop `fmov`s left are ties (an FP use against an
+integer sign-flip XOR). Programs with no FP values are byte-identical.
+
+**Semantics:** the review's differential test ran 3,164,400 executions on
+all six targets (ppc64le on POWER8 and POWER10), 0 wrong, on both rounds of
+the candidate; the tagged checker sweep had 0 findings in 51,748 rows per
+target; the wao corpus against `irinterp` had 0 mismatches.
+
+**Planted faults** (the review's; layers: its differential test, the
+round's tests, the earlier edge tests, default `scenariofuzz`, the checker,
+the wao corpus):
+
+| Fault | Caught by | Missed by |
+|---|---|---|
+| F1 ppc64le binary32 home moved to an integer home as its raw double | differential 7684/244160, round, edge tests, scenariofuzz | checker, corpus |
+| F2 riscv64 integer moved into an FP home without NaN-boxing | differential 1284/170520, round, edge tests | scenariofuzz, checker, corpus |
+| F3 loong64 upper word assumed zero | round 3/56, edge tests | differential, scenariofuzz, checker, corpus |
+| F4 386 FP64 access with a wide address through the integer pair path | differential, round, checker (14 findings), corpus | scenariofuzz |
+| F5 amd64 32-bit FP store as `movsd` | differential, round | scenariofuzz, checker, corpus |
+| F6 residency rule inverted | residency tests (60/96) | everything else (semantics preserved) |
+| F7 ppc64 implicit write dropped | target encoding test | all execution layers |
+| F8 ppc64le binary32 load as raw bits | differential, round | edge tests, scenariofuzz, checker, corpus |
+| F9 riscv64 32-bit FP load as `fld` | differential, round | edge tests, scenariofuzz, checker, corpus |
+
+The round's own faults: ppc64le `lfs` replaced by a bit move 32/160; riscv64
+`flw` result taken as bits at an edge 6/56 (a simpler edge test missed it);
+an arm64 64-bit store for a 32-bit access 20/160; a signed index and a
+missing implicit write by targeted assertions. Default `scenariofuzz` and
+the corpus compare results and traces, not memory, so they miss the
+store-width and binary32 representation faults (TODO).
+
+**Performance:** arm64 CPU 5, ABBA: work/base means 0.991-1.008 runtime and
+0.976-1.043 compile, inside the ~6% placement band (short samples).
