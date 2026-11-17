@@ -4267,3 +4267,21 @@ store-width and binary32 representation faults (TODO).
 
 **Performance:** arm64 CPU 5, ABBA: work/base means 0.991-1.008 runtime and
 0.976-1.043 compile, inside the ~6% placement band (short samples).
+
+## 2026-11-17 — wao on FP data registers
+
+wao's measurement of f20be28 against eaef26e (arm64, identical bench code,
+three interleaved rounds, best of 5, CPUs 7-9 because CPU 5 was busy):
+
+| ms | eaef26e | f20be28 |
+|---|---|---|
+| calls | 384.1 | 384.0 |
+| memory | 257.5 | 248.6 |
+| vector | 305.1 | 306.1 |
+| sqlite | 1,907 | 1,906 |
+
+Memory -3.5%; SQLite within noise; vector +1 ms in every round with no
+function grown (probably placement, not examined). bench.wasm code
+3,641,900 -> 3,639,680 bytes; GPR<->FP `fmov`s 889 -> 378. wazero's memory
+figure is 239 ms and wasmtime's 168 ms (earlier runs). All wao suites pass,
+including e2e, `TestLinkMatrix` and PGlite, and `lower` on amd64 under QEMU.
