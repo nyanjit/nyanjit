@@ -1573,11 +1573,27 @@ SQLite functions are f412 (27% of samples, 2.2x wasmtime's size) and f77
 - [ ] Small arm64 selections: `cmp x, #0x1000` materializes the constant
   (encodable as `#1, lsl #12`); a binary32 constant is loaded from the literal
   pool twice per iteration where `fmov s, #imm` or `movi` would do.
-- [ ] Float compares inside `PredicateAnd`/`PredicateOr` trees do not fuse
+- [x] Float compares inside `PredicateAnd`/`PredicateOr` trees do not fuse
   into the branch, because only a compare that is the block's last
   instruction fuses (f1053 0x6964 and 0x6998, after wao's IR change). No API.
   The 93 single-compare sites fuse once wao's IR uses `Immediate 0` with no
-  cast (wao's change, 2026-11-17).
+  cast (wao's change, 2026-11-17). Two-float-leaf trees fuse fully, and the
+  last compare of any tree fuses, on arm64 and amd64 (JOURNAL 2026-11-18
+  "Float compares in And/Or predicates branch on their own flags"); f1053
+  6,932 -> 6,928 instructions. wao has not remeasured.
+- [ ] Float And/Or fusion leftovers. Round files:
+  `.agents-workspace/tmp/float-andor-20261118/` (`report2.txt`,
+  `verify/a`, `verify/b`).
+  - Trees of three or more leaves fuse only their last compare.
+  - amd64 keeps `setcc` between `ucomis` and the branch; dropping it needs a
+    flags-only float compare in `machine` (new API).
+  - The motion guards (edge argument homes on either side, reserved Var
+    homes) never fire on over 330,000 generated programs and are covered
+    only by `TestFloatPairMotionGuards`. A generated shape that reaches
+    them would test the skip-path argument end to end.
+  - The allocation checker's edge model starts from the uncut fragment's
+    snapshot, so it cannot see instructions moved past a branch. Any later
+    motion of this kind is unchecked by it.
 
 ## Narrow address folding: follow-ups (2026-11-17)
 

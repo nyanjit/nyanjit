@@ -4471,3 +4471,84 @@ branches are always rel32) and were removed.
 - Option off vs a5d0935: compile ratios 0.98-1.01 and runtime identical, but
   baseline chain/1 is +0.9% in two independent runs (identical
   allocations; TODO).
+
+## 2026-11-18 — Float compares in And/Or predicates branch on their own flags
+
+wao's memory loop (f1053, arm64) tests `x < 0 || x >= 255` twice per
+iteration as `fcmp ; cset ; ldr ; fcmp ; cset ; cbnz ; cbz`: only a single
+float compare that ends the block fused into its branch
+(`terminalFloatBranch`). Now it is `fcmp ; b.mi ; ldr ; fcmp ; b.lt`. No API
+change. Optimized tier, arm64 and amd64, not hardened, offline edges only.
+
+**How it works** (`compile/float_branch.go`, used from `lowerPass`):
+- `selectFloatPair`: a predicate with exactly two leaves, both float compares
+  tested against immediate 0 with `BranchEqual`/`BranchNotEqual`, in the same
+  order as their compares in the fragment, the second compare last. The
+  fragment is cut at the first compare. The instructions between the two
+  compares move to just before the second leaf's compare, so they run only
+  on the path that reaches it. They may only be `OpConst`, `OpLiteralLoad`,
+  `OpMove` or `OpFloatMove`, each feeding the second compare; a destination
+  may not be a successor argument's home or a reserved Var home. Neither
+  boolean may be an edge argument, and the first may not be read later.
+- `trailingTreeFloatBranch`: otherwise, only the fragment's last compare
+  moves to its leaf (any tree shape, mixed with integer leaves).
+- arm64 discards the boolean through WZR. amd64 keeps `setcc` between
+  `ucomis` and the branch, as the single-compare fusion does: `setcc` writes
+  no flags, and removing it needs a new machine opcode (not done).
+- `Not` flips to the complementary flag condition of the same compare, so
+  unordered (NaN) results stay as before.
+
+**Rejected:**
+- Re-issuing the first compare at its leaf: later setup overwrites its
+  operands (in f1053 the literal load reuses `s3`).
+- Moving arbitrary instructions past the first branch: an effect or a value
+  read on the skipped path could be lost. The whitelist above is what the
+  pair needs.
+- The first step alone (trailing compare only): f1053 6,932 -> 6,930.
+
+**Counts:**
+- f1053, arm64 `ContextExternal`: 6,932 -> 6,928 instructions, `cset`
+  11 -> 7; both trees have no `cset` (two independent replays, identical).
+- Listings: 0 differences in 248,011 stable rows, six targets, both tiers,
+  hardened rows included (Codex and the review independently). The five
+  arm64 managed-Go rows that vary between two base runs differ only in a
+  heap address immediate. The listing and wao corpora contain no fused site,
+  so f1053 and the round's tests are the only positive evidence.
+- Semantics, 0 mismatches: Codex's 448 condition/width/shape subtests and a
+  128-tree randomized differential (24,576 executions per target), native
+  arm64 and QEMU amd64; the review's own about 250,000 generated programs
+  (pressure up to 40 live values, Vars, edge parameters, later uses, about
+  90M executions native, 13M under QEMU amd64), with and without the
+  allocation checker; default `scenariofuzz`, 51,748 checker rows per target,
+  the wao corpus.
+- Gates: native, tagged, vet native and 386, QEMU on the five other targets
+  (ppc64le power8 and power10).
+
+**Faults:**
+
+| Fault | Caught by |
+|---|---|
+| inverse relation under `Not` (wrong only for NaN) | differential, signaling NaN |
+| setup emitted before the first compare | codegen test; review fuzz (490 mismatches); not the allocation checker |
+| store or ordinary load allowed to move; reversed leaf order | `TestFloatPairMotionGuards` |
+| moved destination that is an edge argument home (`args`) | `TestFloatPairMotionGuards` |
+| the same check ignoring `otherArgs` | nothing in the round; `TestFloatPairMotionGuards/other edge`, added before landing |
+| reserved Var home check removed | `TestFloatPairMotionGuards` only |
+| first boolean's later-use check removed | nothing (redundant with the physical checks) |
+| fused compare replaced by a nop after flag elision | differential, NaN |
+
+- The review found the motion guards never fire on generated programs
+  (over 330,000): the allocator places Var writes and constants before the
+  first compare, so moved destinations are temporaries. The allocation
+  checker's edge model starts from the snapshot of the uncut fragment and
+  cannot see the moved instructions or the short-circuit paths.
+- The review also found `trailingTreeFloatBranch` allocating on predicate
+  trees deeper than its 32-entry stack (2 allocations at depth 64); fixed
+  before landing with the same bail-out `selectFloatPair` has
+  (`TestTrailingTreeFloatBranchDeepPredicateNoAllocation`, which fails
+  without it).
+
+**Performance** (arm64, CPU 5, `GOMAXPROCS=1`, ABBA): compile median ratios
+0.96-1.02 over 36 workload/tier cells (Codex) and 0.99-1.02, reruns of the
+outliers 0.98-1.00 (review); allocations identical in all cells. A
+synthetic float-`||` loop runs 0.999x (one fused site in 60 bytes).
