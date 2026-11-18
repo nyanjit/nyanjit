@@ -1158,6 +1158,10 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	var floatBranchCondition ir.BranchCondition
 	floatBranchValid := false
 	floatBranchDiscard := false
+	var floatTreeNode *ir.PredicateExpr
+	var floatTreeCompare physicalInsn
+	var floatTreeCondition ir.BranchCondition
+	var floatPair floatPairBranch
 	emitEdgeArgs := func(label ir.Label, ids []int) (edgeErr error) {
 		if len(ids) == 0 {
 			return nil
@@ -1478,7 +1482,35 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			// The hardening clamp consumes the bounds comparison's flags.
 			// Addition carry facts can prove the branch with the opposite ARM
 			// carry polarity; keep an explicit comparison in hardened blocks.
+			if node == floatTreeNode {
+				stream.append(floatTreeCompare)
+				currentFlags = flagState{}
+			}
+			pairIndex := -1
+			for i, candidate := range floatPair.nodes {
+				if candidate != nil && node == candidate {
+					pairIndex = i
+					break
+				}
+			}
+			if pairIndex >= 0 {
+				if pairIndex == 1 {
+					for _, ins := range floatPair.setup {
+						stream.append(ins)
+					}
+				}
+				stream.append(floatPair.comparisons[pairIndex])
+				currentFlags = flagState{}
+			}
 			plan := flagPlanForPredicate(node, currentOps, currentFlags, target.Architecture())
+			if pairIndex >= 0 {
+				plan = flagBranchPlan{yes: []ir.BranchCondition{floatPair.conditions[pairIndex]}, valid: true}
+				floatPair.nodes[pairIndex] = nil
+			}
+			if node == floatTreeNode {
+				plan = flagBranchPlan{yes: []ir.BranchCondition{floatTreeCondition}, valid: true}
+				floatTreeNode = nil
+			}
 			if floatBranchValid {
 				plan = flagBranchPlan{yes: []ir.BranchCondition{floatBranchCondition}, valid: true}
 				floatBranchValid = false
@@ -1759,8 +1791,29 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			currentResultRegister, currentFlags = resultRegisters[id], flagReports[id]
 			fragment := fragments[id]
 			floatBranchValid = false
+			floatTreeNode = nil
+			floatPair = floatPairBranch{}
 			if !options.Harden && onlineEdges == nil && id+1 < len(e.steps) && e.steps[id+1].kind == stepBranch {
 				floatBranchCondition, floatBranchDiscard, floatBranchValid = terminalFloatBranch(target.Architecture(), currentOps, currentResult, currentResultRegister, fragment, e.steps[id+1])
+				if !floatBranchValid {
+					var ok bool
+					floatPair, ok = selectFloatPair(target.Architecture(), currentOps, currentHomes, fragment, e.steps[id+1], e.homePlan)
+					if ok {
+						fragment = fragment[:floatPair.cut]
+						currentFlags = flagState{}
+					} else {
+						floatPair = floatPairBranch{}
+						floatTreeNode, floatTreeCondition, ok = trailingTreeFloatBranch(target.Architecture(), currentOps, currentResult, currentHomes, fragment, e.steps[id+1])
+						if ok {
+							floatTreeCompare = fragment[len(fragment)-1]
+							if target.Architecture() == "arm64" {
+								floatTreeCompare.A = 31
+							}
+							fragment = fragment[:len(fragment)-1]
+							currentFlags = flagState{}
+						}
+					}
+				}
 			}
 			if id+1 < len(e.steps) && e.steps[id+1].tail {
 				fragment = fragment[:tailCallCut(fragment)]
