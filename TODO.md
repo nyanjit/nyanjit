@@ -1662,3 +1662,47 @@ predate it. Files: `.agents-workspace/tmp/narrow-call-results-20261117/`
   use. Still conservative: branch-only uses outside arm64's register-home
   `cbz/cbnz W` case, and results set into Vars or passed to labels that never
   read them.
+
+## Loop header alignment: follow-ups (2026-11-18)
+
+From the loop alignment round (JOURNAL 2026-11-18 "Opt-in loop header
+alignment"). Files: `.agents-workspace/tmp/loop-align-20261117/`
+(`report.txt`, `report2.txt`, `verify/verify.md`, `verify-perf/perf.md`,
+`verify3/verify.md`).
+
+- [ ] Pads executed on loop entry cost runtime: nested-loops optimized runs
+  1.25x at 64 (about 1,200 nops per call), while deep-scope-loops runs 0.75x.
+  Measure a cap on the pad (skip alignment past N bytes) or innermost-only
+  alignment on wao and `workload.All()`. Either changes documented behaviour
+  of `LoopAlignment`, so it needs the user's approval.
+- [ ] Labels targeted only from out-of-line code after the epilogue (the
+  baseline move stubs, `baseline_lower.go` and `baseline_switch.go`) count as
+  headers under the approved rule and get pads on a fall-through path that is
+  not a loop. At 64 in the listing corpus, baseline: arm64 9,507 headers /
+  281,520 bytes, amd64 12,561 / 379,917, 386 6,355 / 201,745, riscv64
+  9,144 / 273,900, loong64 8,923 / 270,364, ppc64le 8,684 / 236,796
+  (`report2.txt`; the optimized figures there are only a proxy). Excluding
+  them changes the documented rule.
+- [ ] Compile cost with the option on: many-vars-loop optimized is 1.23x
+  Lower time and 5x bytes at 64 (1.6 -> 8.1 MB). Most of the bytes come from
+  `reserveLoopPadding` building a new stream (`make(..., 0, len(code))`,
+  then regrown by `append`). Sizing it exactly cut many-vars-loop to 4.8 MB
+  but made loops and nested-loops larger and about 3% slower, so it was not
+  landed. Find what appends to the stream afterwards, or insert pads in
+  place.
+- [ ] With the option off, baseline chain/1 compiles 0.9% slower than
+  a5d0935 in two independent ABBA runs (allocations and bytes identical;
+  other workloads 0.98-1.01). Check whether it is Go code placement in
+  `finish` or a real cost.
+- [ ] Hardened entries are only 16-byte aligned (`backend/execution/
+  hardening.go`), so header alignment above 16 is relative only. Aligning
+  them to 64 changes `CodeOptions` placement and needs approval.
+- [ ] No near-limit test on amd64, riscv64, loong64 or ppc64le literal and
+  table references (about 2 GiB). They have no short-or-long choice
+  that depends on the distance to the end of the code, and their encoders
+  check the final displacement, so a function over the limit should get a
+  clean limit error. Untested.
+- [ ] The 16 MiB arm64 reach test is a synthetic machine stream: the IR's
+  16,384-case switch budget makes a public-IR program of that size
+  expensive. The `Lower` stage of the error relies on `trimLoopPadding`
+  being the only trim.

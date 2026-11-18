@@ -4366,3 +4366,108 @@ Default `scenariofuzz` and the allocation checker missed every semantic
 fault tried: the Builder never emits narrow call results, so only raw-IR
 tests with dirty callees see them. The review found F6 and F7; the
 follow-up added tests that catch them.
+
+## 2026-11-18 — Opt-in loop header alignment
+
+Nothing aligned loop headers, so code placement swung benchmarks: wao saw an
+unchanged arm64 loop run 3% slower after it moved 0x38 bytes (2026-11-17
+"wao on narrow call result uses").
+
+**Decision** (the user): one new field, `compile.TargetSpec.LoopAlignment`
+(0, 16, 32 or 64; other values are `ErrInvalidFunction` wrapping
+`abi.ErrInvalidSpec`). Zero, the default, changes nothing. Both tiers, all
+six targets. A header is a label that a later branch or jump-table entry in
+layout order targets. Alignment is relative to the body start. `Bind`,
+`BindIn` and `BindAll` place bodies at least 64-byte aligned; hardened
+entries stay 16-byte aligned. Rejected:
+- a per-function field on `compile.Func`: this is a target layout policy;
+- a new `machine.OpNop` with assembler methods: pads use the existing
+  `OpLiteralData`, so listings show them as `.byte`;
+- changing `CodeOptions` to align hardened entries.
+
+**How it works:**
+- Optimized tier (`compile/loop_alignment.go`, called from `lowerPass`):
+  - after flag elision, each header gets a pad of its maximum size
+    (alignment minus 4 on fixed-width targets, minus 1 on x86);
+  - branches and arm64 literal forms are relaxed with the pads at that size;
+  - the pads are then trimmed in place, front to back, and every final
+    displacement is checked again.
+- Baseline tier: `pkAlign` records before header labels in `finish`, the
+  same trim after its grow-only relaxation, and each target's encoder emits
+  the pads as nops.
+- Pads go before the label, so hardened barriers stay after it.
+- x86 uses the multi-byte `0F 1F` nops, which are valid on the P6
+  baseline 386 assumes.
+- Trimming only shortens distances between code. It does not shorten
+  distances to the literal pool after the code: the pool starts on a
+  16-byte boundary, so it can move up to 12 bytes less than a load before
+  it. Two consequences:
+  - The arm64 short-or-long literal choice keeps 12 bytes of slack while
+    pads exist. No other target makes a form choice from a distance to the
+    end of the code.
+  - A function near a target's absolute reach limit can go over it with
+    alignment on and fit with 0. That is accepted as an ordinary limit
+    error: `trimLoopPadding` checks the final arm64 literal reach, so the
+    error comes from `Lower` (`ErrBackendLimit`, also for
+    `ContextExternal`), as it does for an over-limit program at alignment
+    0. README says padding can push a function past a reach limit.
+- Rejected for that case: dead nops after the code to make the trimmed
+  total a multiple of 16. The remainder rounds the shift down, so a
+  reference trimmed by 4 bytes still moves farther than the pool (Codex's
+  counterexample; both arm64 witnesses fail with it).
+
+**Counts:**
+- Option off: listings identical to a5d0935 on six targets, both tiers,
+  hardened rows included: 0 differences in 248,011 stable rows (two
+  independent runs; five arm64 managed-Go rows already differ between two
+  runs of a5d0935 and are excluded). A flipped row and a dropped row are
+  detected on every target. Allocations and bytes per compile equal a5d0935
+  on all 36 workload/tier pairs.
+- Option on, listing corpus: 0 misaligned headers. Every pad decodes as
+  nops. All other changes are branch forms and offsets the pads move, plus
+  120 arm64 wao rows per alignment where a pad stops the branch-over-jump
+  fold.
+- Headers per target over the corpus rows: arm64 60,640, amd64 62,035,
+  386 50,301, riscv64 52,079, loong64 51,881, ppc64le 59,333. Mean pad at
+  64: 31.5, 33.7, 28.4, 32.9, 35.0 and 30.0 bytes.
+- Semantics with the option on, natively and under QEMU (ppc64le power8 and
+  power10), all with 0 wrong:
+  - the review's execution tests: 19,708 calls;
+  - default `scenariofuzz` forced on: 15,180 inputs in 21 cells;
+  - the wao corpus against `irinterp`: 84,870 runs;
+  - the tagged checker sweep: 931,464 rows, 0 findings.
+
+**Faults** (F1-F4 planted by the first review, R1 and FAR found by it and
+the implementer):
+
+| Fault | Missed by | Caught by |
+|---|---|---|
+| F1 labels keep maximum-pad PCs | | layout, target and execution tests |
+| F2 baseline pad after the hardened barrier | the round's tests | review inspection; the follow-up's hardened placement test |
+| F3 baseline misses backward conditional branches | | target alignment tests |
+| F4 x86 nop `66 90` -> `48 90` (`dec eax` on 386) | the round's tests, natively and under QEMU 386 (a hang, not a failure) | review decoder; the follow-up's exact-length nop test |
+| R1 pool rounding after trimming breaks a short arm64 literal load | the round's tests, all corpus layers | review synthetic and public-IR tests (9 of 1,782 lowerings at ~1 MiB) |
+| FAR the same at the 16 MiB long-form limit | | implementer's synthetic witness |
+| FAR2 `Lower` calls a trim without the reach check | the follow-up's 13 tests | final review; fixed by putting the check inside the only trim function |
+
+The round's x86 baseline branch-limit cases tested nothing (x86 baseline
+branches are always rel32) and were removed.
+
+**Performance** (arm64, `GOMAXPROCS=1`, ABBA; core 19 or 5 by host load):
+- Runtime with alignment on (20 samples per side): nested-loops optimized
+  1.25x at 64 and 1.08x at 32, because every pad is on its loop's entry
+  path (about 1,200 nops per call at 64). deep-scope-loops optimized 0.75x,
+  because each small loop gets its own 64-byte line.
+- Placement: the 52% `loops` swing in the first measurement was an
+  intermittent slow mode at alignment 0 (10 of 188 samples, none of 168
+  aligned), not placement. Shifting the body 0-60 bytes: alignment 64 cuts
+  baseline nested-loops' spread from 1.099x to 1.021x, at its slower speed.
+  Other workloads' spreads are 1.5-3% either way.
+- Compile time with alignment 64 vs 0, final code: chain/1 1.011, loops/0
+  1.075, many-vars-loop/0 1.229 (5x bytes, mostly a regrown buffer). Sizing
+  that buffer exactly helped many-vars-loop but cost loops and
+  nested-loops, so it went to TODO. The first candidate was 18-40% slower and allocated up to
+  6.6x the bytes, mostly from stream copies.
+- Option off vs a5d0935: compile ratios 0.98-1.01 and runtime identical, but
+  baseline chain/1 is +0.9% in two independent runs (identical
+  allocations; TODO).
