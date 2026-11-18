@@ -721,6 +721,13 @@ func (amd64BaselineArch) encode(e *baselineEngine, enc baselineEncoder, ps []bPh
 		asm := out.ByteAssembler
 		for i := range ps {
 			p := &ps[i]
+			if p.k == pkAlign {
+				if err := baselineEmitAlignment(enc, "amd64", int(p.sz)); err != nil {
+					return pc, err
+				}
+				pc += int(p.sz)
+				continue
+			}
 			if err := amd64EncodeFast(e, asm, p, pc, labels); err != nil {
 				return pc, err
 			}
@@ -731,6 +738,13 @@ func (amd64BaselineArch) encode(e *baselineEngine, enc baselineEncoder, ps []bPh
 	a := enc.(amd64Encoder)
 	for i := range ps {
 		p := &ps[i]
+		if p.k == pkAlign {
+			if err := baselineEmitAlignment(enc, "amd64", int(p.sz)); err != nil {
+				return pc, err
+			}
+			pc += int(p.sz)
+			continue
+		}
 		if err := amd64EncodeOne(e, a, p, pc, labels); err != nil {
 			return pc, err
 		}

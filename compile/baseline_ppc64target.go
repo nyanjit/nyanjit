@@ -517,6 +517,13 @@ func (ppc64BaselineArch) encode(e *baselineEngine, enc baselineEncoder, ps []bPh
 	o := &enc.(*ppc64Encoder).ppcOut
 	for i := range ps {
 		p := &ps[i]
+		if p.k == pkAlign {
+			if err := baselineEmitAlignment(enc, "ppc64le", int(p.sz)); err != nil {
+				return pc, err
+			}
+			pc += int(p.sz)
+			continue
+		}
 		o.pc = pc
 		if err := ppc64EncodeOne(e, o, ps, i, pc, labels); err != nil {
 			return pc, err

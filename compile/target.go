@@ -24,6 +24,14 @@ type TargetSpec struct {
 	// Tier selects how much work lowering does. The zero value is
 	// TierOptimized.
 	Tier Tier
+	// LoopAlignment pads the code before each loop header (a label that a
+	// later branch in layout order targets) with nops, so the header starts
+	// at a multiple of LoopAlignment bytes from the body start. Zero, the
+	// default, adds no padding. Valid values are 0, 16, 32 and 64. Bind,
+	// BindIn and BindAll place bodies at least 64-byte aligned; Harden places
+	// entries only 16-byte aligned. Callers that place Bytes or LinkAt output
+	// must start each body at a multiple of LoopAlignment.
+	LoopAlignment int
 }
 
 // Tier selects how much work lowering does.
@@ -216,6 +224,9 @@ func cpuNamesNormalized(names []string) bool {
 
 // resolveTarget resolves spec without consulting or filling the cache.
 func resolveTarget(spec TargetSpec) (*resolvedTarget, error) {
+	if spec.LoopAlignment != 0 && spec.LoopAlignment != 16 && spec.LoopAlignment != 32 && spec.LoopAlignment != 64 {
+		return nil, fmt.Errorf("invalid loop alignment %d: %w: %w", spec.LoopAlignment, abi.ErrInvalidSpec, ErrInvalidFunction)
+	}
 	if spec.Tier != TierOptimized && spec.Tier != TierBaseline {
 		return nil, fmt.Errorf("unknown tier %d: %w: %w", spec.Tier, abi.ErrInvalidSpec, ErrInvalidFunction)
 	}
@@ -251,13 +262,13 @@ func rememberTarget(t *resolvedTarget) {
 }
 
 func (s TargetSpec) equal(o TargetSpec) bool {
-	return s.Architecture == o.Architecture && s.Vectors == o.Vectors && s.Tier == o.Tier &&
+	return s.Architecture == o.Architecture && s.Vectors == o.Vectors && s.Tier == o.Tier && s.LoopAlignment == o.LoopAlignment &&
 		s.CPU.Level == o.CPU.Level && slices.Equal(s.CPU.Extensions, o.CPU.Extensions)
 }
 
 func targetKey(spec TargetSpec) string {
 	extensions := slices.Clone(spec.CPU.Extensions)
-	return fmt.Sprintf("%s|%s|%q|%d|%s|%d", spec.Architecture, spec.CPU.Level, extensions, spec.Vectors.mode, spec.Vectors.extensions, spec.Tier)
+	return fmt.Sprintf("%s|%s|%q|%d|%s|%d|%d", spec.Architecture, spec.CPU.Level, extensions, spec.Vectors.mode, spec.Vectors.extensions, spec.Tier, spec.LoopAlignment)
 }
 
 func (t *resolvedTarget) Spec() TargetSpec {
@@ -309,7 +320,7 @@ func (t *resolvedTarget) options(f Func) compileOptions {
 		Architecture: t.spec.Architecture, CPU: t.spec.CPU, Features: t.features, target: t,
 		ABI: f.ABI, ManagedCalls: f.Context == ContextGoManaged,
 		Stack: f.Stack.Practice, StackPointer: f.Stack.Pointer, StackBytesAvailable: f.Stack.BytesAvailable,
-		AssumePointerFree: f.AssumePointerFree, PreferCompactLoops: f.PreferCompactLoops, Harden: f.Harden,
+		AssumePointerFree: f.AssumePointerFree, PreferCompactLoops: f.PreferCompactLoops, Harden: f.Harden, LoopAlignment: uint8(t.spec.LoopAlignment),
 		Floats: f.Floats, external: f.Context == ContextExternal,
 	}
 }
@@ -327,6 +338,7 @@ type compileOptions struct {
 	AssumePointerFree   bool
 	PreferCompactLoops  bool
 	Harden              bool
+	LoopAlignment       uint8
 	// Floats is the entry's float passing (Func.Floats).
 	Floats abi.FloatPassing
 	// external lowers a ContextExternal function, which runs outside this

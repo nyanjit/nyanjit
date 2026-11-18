@@ -462,6 +462,13 @@ func (riscv64BaselineArch) encode(e *baselineEngine, enc baselineEncoder, ps []b
 	st := rvState(e)
 	for i := range ps {
 		p := &ps[i]
+		if p.k == pkAlign {
+			if err := baselineEmitAlignment(enc, "riscv64", int(p.sz)); err != nil {
+				return pc, err
+			}
+			pc += int(p.sz)
+			continue
+		}
 		before := a.AssembledSize()
 		if err := rvEncodeOne(e, st, a, p, pc, labels); err != nil {
 			return pc, err

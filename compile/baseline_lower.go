@@ -41,6 +41,7 @@ const (
 	// literal pool (ir.MathPi4Symbol in a ContextExternal unit): a <- its
 	// address, w bits; sub: 1 for the long form.
 	pkTable
+	pkAlign // raw nop padding before a loop header
 )
 
 // bPhys is one physical operation (16 bytes). Registers use the engine's

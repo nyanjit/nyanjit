@@ -69,9 +69,11 @@ blind or bounds-check raw bytes. Byte emission APIs have no mapping to randomize
 raw-byte consumers must request placement when constructing their `Code`.
 
 Each binding chooses one of 256 sixteen-byte-aligned offsets, from 16 through
-4096 bytes, using fresh random input. The prefix contains target trap
-instructions. This adds eight bits of placement entropy within the mapping,
-with up to 4096 prefix bytes plus page rounding. `Report.CodeBytes` describes the
+4096 bytes, using fresh random input. `TargetSpec.LoopAlignment` is relative
+to the body start, so a hardened entry does not guarantee absolute 32- or
+64-byte loop alignment. The prefix contains target trap instructions. This adds
+eight bits of placement entropy within the mapping, with up to 4096 prefix bytes
+plus page rounding. `Report.CodeBytes` describes the
 body, excluding mapping padding. Local relocations, the callable entry, cache
 publication, and Go text/SP metadata use the shifted body. `Code` retains the
 whole allocation for reclamation. Registered-frame and `Func` lifetime rules

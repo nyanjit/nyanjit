@@ -514,6 +514,13 @@ func (loong64BaselineArch) encode(e *baselineEngine, enc baselineEncoder, ps []b
 	a := loong64Assembler(enc)
 	for i := range ps {
 		p := &ps[i]
+		if p.k == pkAlign {
+			if err := baselineEmitAlignment(enc, "loong64", int(p.sz)); err != nil {
+				return pc, err
+			}
+			pc += int(p.sz)
+			continue
+		}
 		if err := loong64EncodeFast(e, a, p, pc, labels); err != nil {
 			return pc, err
 		}

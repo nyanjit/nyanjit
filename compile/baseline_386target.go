@@ -665,6 +665,13 @@ func (i386BaselineArch) encode(e *baselineEngine, enc baselineEncoder, ps []bPhy
 	x := enc.(*i386Enc)
 	for i := range ps {
 		p := &ps[i]
+		if p.k == pkAlign {
+			if err := baselineEmitAlignment(enc, "386", int(p.sz)); err != nil {
+				return pc, err
+			}
+			pc += int(p.sz)
+			continue
+		}
 		if err := x.one(e, p, pc, labels); err != nil {
 			return pc, err
 		}

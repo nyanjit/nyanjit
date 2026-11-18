@@ -14,6 +14,11 @@ import (
 // branches. Every remaining change increases a form's size, so the loop
 // terminates and no later growth can invalidate a previously checked load.
 func relaxControlLayout(stream *machine.Stream, labels []int, bound []bool, target machineTarget) ([]int, error) {
+	return relaxControlLayoutPadding(stream, labels, bound, target, false)
+}
+
+// Reserve up to 12 bytes of pool-rounding slack when padding will be trimmed.
+func relaxControlLayoutPadding(stream *machine.Stream, labels []int, bound []bool, target machineTarget, padding bool) ([]int, error) {
 	labels, err := machine.RelaxBranches(stream, labels, bound, target.BranchFits)
 	if err != nil {
 		return nil, fmt.Errorf("relax control branches: %w: %w", ErrInvalidFunction, err)
@@ -27,7 +32,11 @@ func relaxControlLayout(stream *machine.Stream, labels []int, bound []bool, targ
 	}
 	for {
 		before := stream.PC()
-		labels, err = relaxLiteralStream(stream, labels, bound, "arm64")
+		slack := 0
+		if padding {
+			slack = 12
+		}
+		labels, err = relaxLiteralStreamSlack(stream, labels, bound, "arm64", slack)
 		if err != nil {
 			return nil, err
 		}
@@ -182,6 +191,10 @@ func growControlBranches(stream *machine.Stream, labels []int, bound []bool,
 // relaxLiteralStream grows ARM literal loads before branch relaxation. Labels
 // follow instruction indices while the pool and code sizes reach a fixed point.
 func relaxLiteralStream(stream *machine.Stream, labels []int, bound []bool, arch string) ([]int, error) {
+	return relaxLiteralStreamSlack(stream, labels, bound, arch, 0)
+}
+
+func relaxLiteralStreamSlack(stream *machine.Stream, labels []int, bound []bool, arch string, slack int) ([]int, error) {
 	if arch != "arm64" {
 		return labels, nil
 	}
@@ -196,7 +209,7 @@ func relaxLiteralStream(stream *machine.Stream, labels []int, bound []bool, arch
 			reach += 15 + len(ins.Data)
 		}
 	}
-	if !hasLiteral || reach+15 < 1<<20 {
+	if !hasLiteral || reach+15+slack < 1<<20 {
 		return labels, nil
 	}
 	original := stream.Instructions()
@@ -264,7 +277,7 @@ func relaxLiteralStream(stream *machine.Stream, labels []int, bound []bool, arch
 				return nil, &LimitError{Kind: LimitBranchRange, Needed: int(min(max(delta, -delta), math.MaxInt)), Limit: 4095<<12 + 4095, Arch: "arm64",
 					Detail: fmt.Sprintf("literal pool address at %#x", positions[n])}
 			}
-			if !i.Long && longSize[k] == 0 && (delta < -(1<<20) || delta >= 1<<20) {
+			if !i.Long && longSize[k] == 0 && (delta < -(1<<20) || delta+int64(slack) >= 1<<20) {
 				i.Long = true
 				longSize[k] = stream.Size(i)
 				changed, promoted = true, true
@@ -290,6 +303,52 @@ func relaxLiteralStream(stream *machine.Stream, labels []int, bound []bool, arch
 		}
 	}
 	return labels, nil
+}
+
+// validateTrimmedLiteralReach checks the final, trimmed layout before Lower
+// returns a lazy unit. Pool rounding can increase a forward displacement even
+// though the code was shortened. Ordinary functions need no pool map here.
+func validateTrimmedLiteralReach(stream *machine.Stream, arch string) error {
+	if arch != "arm64" {
+		return nil
+	}
+	reach := stream.PC() + 15
+	for _, ins := range stream.Instructions() {
+		if isPoolUser(ins.Op) {
+			reach += 15 + len(ins.Data)
+		}
+	}
+	const addressLimit = 4095<<12 + 4095
+	if reach <= addressLimit {
+		return nil
+	}
+	base := (stream.PC() + 15) &^ 15
+	offsets := make(map[string]int)
+	poolBytes, pc := 0, 0
+	for n, ins := range stream.Instructions() {
+		if isPoolUser(ins.Op) {
+			key := string(ins.Data)
+			offset, ok := offsets[key]
+			if !ok {
+				alignment := poolAlignment(ins.Op, ins.Imm, ins.Data)
+				offset = (poolBytes + alignment - 1) &^ (alignment - 1)
+				offsets[key] = offset
+				poolBytes = offset + len(ins.Data)
+			}
+			delta := int64(base) + int64(offset) - int64(pc)
+			limit := int64(1<<31 - 1)
+			detail := "literal pool load"
+			if ins.Op == machine.OpLiteralAddress {
+				limit = addressLimit
+				detail = "literal pool address"
+			}
+			if delta > limit || delta < -limit-1 {
+				return &LimitError{Kind: LimitBranchRange, Needed: int(min(max(delta, -delta), math.MaxInt)), Limit: int(limit), Arch: "arm64", Detail: fmt.Sprintf("%s at %#x", detail, pc)}
+			}
+		}
+		pc += stream.SizeAt(n)
+	}
+	return nil
 }
 
 func relaxFunctionLiterals(program *physicalProgram, emitter machineEmitter, arch string) error {

@@ -421,6 +421,13 @@ func (arm64BaselineArch) encode(e *baselineEngine, enc baselineEncoder, ps []bPh
 		// The common path: concrete calls the compiler can inline.
 		for i := range ps {
 			p := &ps[i]
+			if p.k == pkAlign {
+				if err := baselineEmitAlignment(enc, "arm64", int(p.sz)); err != nil {
+					return pc, err
+				}
+				pc += int(p.sz)
+				continue
+			}
 			if err := arm64EncodeFast(e, asm, p, pc, labels); err != nil {
 				return pc, err
 			}
@@ -431,6 +438,13 @@ func (arm64BaselineArch) encode(e *baselineEngine, enc baselineEncoder, ps []bPh
 	a := enc.(arm64Encoder)
 	for i := range ps {
 		p := &ps[i]
+		if p.k == pkAlign {
+			if err := baselineEmitAlignment(enc, "arm64", int(p.sz)); err != nil {
+				return pc, err
+			}
+			pc += int(p.sz)
+			continue
+		}
 		if err := arm64EncodeOne(e, a, p, pc, labels); err != nil {
 			return pc, err
 		}

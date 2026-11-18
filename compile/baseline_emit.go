@@ -230,6 +230,11 @@ func (e *baselineEngine) finish() (*Unit, error) {
 			return nil, checkErr
 		}
 	}
+	loopPadding := false
+	if e.options.LoopAlignment != 0 {
+		s.labels = growInt32(s.labels, int(a.labels))
+		pro, loopPadding = baselineReserveLoopPaddingScratch(pro, int(a.labels), e.target.architecture, int(e.options.LoopAlignment), s.labels)
+	}
 	s.phys = pro
 	// Literal pool entries, deduplicated.
 	s.pool = s.pool[:0]
@@ -305,6 +310,9 @@ func (e *baselineEngine) finish() (*Unit, error) {
 				size += int(p.sz)
 			}
 		}
+	}
+	if loopPadding {
+		size = baselineTrimLoopPadding(pro, s.labels, int(e.options.LoopAlignment))
 	}
 	if size >= 1<<27 {
 		for i, pc := 0, 0; i < len(pro); i++ {

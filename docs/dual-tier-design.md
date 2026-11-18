@@ -2,6 +2,12 @@
 
 NyanJIT provides two compilation tiers behind one Builder API. Choose `compile.TargetSpec.Tier`; its zero value is `compile.TierOptimized`.
 
+Both tiers accept `TargetSpec.LoopAlignment` of 0, 16, 32 or 64. A nonzero
+value pads loop headers relative to the function body; zero leaves their
+placement unchanged. The caller placing `Bytes` or `LinkAt` output must align
+the body start to the same boundary. Bindings are at least 64-byte aligned
+except hardened entries, whose placement is only 16-byte aligned.
+
 | Tier | Use |
 |------|-----|
 | `compile.TierOptimized` | More compilation work to improve generated code. |

@@ -349,8 +349,11 @@ limits, failures that name the function, and concurrent lowering.
    entered from outside needs no C-ABI entry. Either every function keeps an
    adapter, or `Offset` returns false for functions without one, which would make
    `AddressTaken` mandatory for anything entered from outside.
-2. Function alignment, per target. It affects size and is one of the placement
-   effects the measurements above will have to separate.
+2. Function alignment, per target. `TargetSpec.LoopAlignment` aligns loop
+   headers relative to a body; a future apartment placing bodies must align each
+   body to its requested boundary for absolute loop alignment. It does not
+   decide function placement or the alignment policy for apartments, which
+   still affects size and remains to be measured.
 3. Whether a consumer needs to supply call-frequency hints. The static weights
    may be enough, and a hint field can be added later.
 

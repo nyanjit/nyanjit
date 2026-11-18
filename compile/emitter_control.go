@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math/bits"
+	"unsafe"
 
 	"github.com/moriyoshi/nyanjit/backend"
 	"github.com/moriyoshi/nyanjit/backend/abi"
@@ -1968,9 +1969,22 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	if stream.hardenErr != nil {
 		return emissionArtifact{}, abi.EmissionReport{}, fmt.Errorf("hardening randomness: %w", stream.hardenErr)
 	}
-	labels, layoutErr = relaxControlLayout(stream.machineStream(), labels, bound, target)
+	var loopPads map[*byte]bool
+	if options.LoopAlignment != 0 {
+		loopPads, layoutErr = reserveLoopPadding(stream.machineStream(), labels, bound, target.Architecture(), int(options.LoopAlignment))
+		if layoutErr != nil {
+			return emissionArtifact{}, abi.EmissionReport{}, layoutErr
+		}
+	}
+	labels, layoutErr = relaxControlLayoutPadding(stream.machineStream(), labels, bound, target, len(loopPads) != 0)
 	if layoutErr != nil {
 		return emissionArtifact{}, abi.EmissionReport{}, layoutErr
+	}
+	if len(loopPads) != 0 {
+		labels, layoutErr = trimLoopPadding(stream.machineStream(), labels, bound, loopPads, target.Architecture(), int(options.LoopAlignment))
+		if layoutErr != nil {
+			return emissionArtifact{}, abi.EmissionReport{}, layoutErr
+		}
 	}
 	resolved, err := machine.ResolveBranches(stream.machineStream(), labels, bound, target.BranchFits)
 	if err != nil {
@@ -2004,7 +2018,13 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		physical.setAllocationCalls(allocationFinalCalls)
 	}
 	for n := range resolved {
-		physical.code.add(&resolved[n].Instruction, resolved[n].PC)
+		ins := &resolved[n].Instruction
+		// Empty padding has no listing or code representation, just as in
+		// the original compacted layout. Preserve other literal data.
+		if ins.Op == machine.OpLiteralData && len(ins.Data) == 0 && loopPads[unsafe.SliceData(ins.Data)] {
+			continue
+		}
+		physical.code.add(ins, resolved[n].PC)
 	}
 	codeBytes := finishOrMeasureLiterals(&physical, kind)
 	if !unchanged {
