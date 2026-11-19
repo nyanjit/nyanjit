@@ -506,7 +506,9 @@ func allocateOnlineControl(e *Emitter, options compileOptions, kind emissionKind
 			paired := func(id int) bool {
 				return target.RegisterBits() == 32 && id >= 0 && id < len(program.Values) && program.Values[id].Class == backend.General && program.Values[id].Words == 2
 			}
-			fits := func(node *ir.PredicateExpr) bool { return paired(node.Value) || onlineImmediateFits(node, target) }
+			fits := func(node *ir.PredicateExpr) bool {
+				return paired(node.Value) || onlineImmediateFits(node, target) || !options.Harden && !node.WithValue && arm64ShiftedCompare(target.Architecture(), node.Immediate)
+			}
 			copied := false
 			for node := range predicateComparisons(predicate) {
 				if !fits(node) || floating(node.Value) || node.WithValue && floating(node.Other) {

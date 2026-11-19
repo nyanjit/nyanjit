@@ -1,6 +1,7 @@
 package compile_test
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -13,9 +14,9 @@ func TestFloatLiteralPoolListings(t *testing.T) {
 		for _, w := range []uint8{32, 64} {
 			b := nyanjit.NewBuilder()
 			x := b.ParamBits(w)
-			c := b.Float64(1.25)
+			c := b.Float64(math.Float64frombits(0x3ff4000000000001))
 			if w == 32 {
-				c = b.Float32(1.25)
+				c = b.Float32(math.Float32frombits(0x3fa00001))
 			}
 			b.Return(b.FAdd(b.FMul(x, c), c))
 			p, e := testFinishRaw(b)

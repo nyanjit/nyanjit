@@ -228,6 +228,10 @@ func selectFloatPair(arch string, ops []instruction, homes map[int]exportLocatio
 		ins := fragment[i]
 		switch ins.Op {
 		case machine.OpConst, machine.OpLiteralLoad, machine.OpMove, machine.OpFloatMove:
+		case machine.OpVector:
+			if arch != "arm64" || ins.Arithmetic != ir.OpVZero {
+				return p, false
+			}
 		default:
 			return p, false
 		}

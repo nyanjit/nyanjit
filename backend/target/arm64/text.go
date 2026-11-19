@@ -461,10 +461,15 @@ func (e *TextAssembler) CompareImmediate(reg backend.Register, value int64) {
 	if !e.valid(func(enc *ByteAssembler) { enc.CompareImmediate(reg, value) }) {
 		return
 	}
-	if value < 0 {
-		e.line("cmn %s, #%d", registerName(xnOrSP, uint32(reg), 64), -value)
+	operation, immediate, shift, _ := addSubImmediate(op.OpSub, 64, uint64(value))
+	mnemonic := "cmp"
+	if operation == op.OpAdd {
+		mnemonic = "cmn"
+	}
+	if shift == 12 {
+		e.line("%s %s, #%d, lsl #12", mnemonic, registerName(xnOrSP, uint32(reg), 64), immediate)
 	} else {
-		e.line("cmp %s, #%d", registerName(xnOrSP, uint32(reg), 64), value)
+		e.line("%s %s, #%d", mnemonic, registerName(xnOrSP, uint32(reg), 64), immediate)
 	}
 }
 func (e *TextAssembler) CompareRegister(left, right backend.Register) {

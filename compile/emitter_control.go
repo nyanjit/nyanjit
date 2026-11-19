@@ -1654,6 +1654,16 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			} else if node.Value != currentResult {
 				return ErrInvalidFunction
 			}
+			// A newly encodable ARM64 shifted immediate needs no borrowed
+			// register on the slot/home fallback path.
+			if !node.WithValue && !options.Harden && (node.Immediate < -4095 || node.Immediate > 4095) && arm64ShiftedCompare(target.Architecture(), node.Immediate) {
+				stream.append(physicalInsn{Op: pCompareImmediate, Bits: target.RegisterBits(), Comparison: machine.ComparisonFor(node.Condition), A: left, Imm: uint64(node.Immediate)})
+				stream.append(physicalInsn{Op: pJumpIf, Condition: node.Condition, Imm: uint64(yes)})
+				if no != fallthroughLabel {
+					stream.append(physicalInsn{Op: pJump, Imm: uint64(no)})
+				}
+				return nil
+			}
 			right := edgeScratch
 			if right == left {
 				for _, r := range edgeRegisters {

@@ -561,15 +561,18 @@ func (e *ByteAssembler) CompareImmediate(reg backend.Register, value int64) {
 		return
 	}
 
-	if !e.require(value >= -4095 && value <= 4095) {
+	operation, immediate, shift, ok := addSubImmediate(op.OpSub, 64, uint64(value))
+	if !e.require(ok) {
 		return
 	}
 	base := uint32(0xF100001F)
-	if value < 0 {
+	if operation == op.OpAdd {
 		base = 0xB100001F
-		value = -value
 	}
-	e.words = append(e.words, base|uint32(value)<<10|uint32(reg)<<5)
+	if shift == 12 {
+		base |= 1 << 22
+	}
+	e.words = append(e.words, base|immediate<<10|uint32(reg)<<5)
 }
 func (e *ByteAssembler) CompareRegister(left, right backend.Register) {
 	if !e.require((validGeneralRegisters(left, right))) {

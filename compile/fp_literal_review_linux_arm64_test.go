@@ -13,7 +13,7 @@ import (
 // The review's balanced integer tree keeps an early FP literal live in a
 // multi-megabyte function; the final XORs make its result independently known.
 func largeLiteralReviewProgram(n int) *ir.Program {
-	ins := []ir.Instruction{{Op: ir.OpParam, Bits: 64}, {Op: ir.OpParam, Bits: 64}, {Op: ir.OpConst, Bits: 64, Imm: math.Float64bits(1.5)}, {Op: ir.OpFMul, Bits: 64, A: 0, B: 2}}
+	ins := []ir.Instruction{{Op: ir.OpParam, Bits: 64}, {Op: ir.OpParam, Bits: 64}, {Op: ir.OpConst, Bits: 64, Imm: uint64(0x3ff8000000000001)}, {Op: ir.OpFMul, Bits: 64, A: 0, B: 2}}
 	level := make([]int, 0, n)
 	for i := 0; i < n; i++ {
 		ins = append(ins, ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: uint64(i)*2654435761 + 12345})
@@ -69,7 +69,7 @@ func TestARM64LargeFunctionLiteralReach(t *testing.T) {
 	defer second.Close()
 	for _, code := range []*execution.Code{first, second} {
 		got, err := code.Call(uintptr(math.Float64bits(3)), 0)
-		if err != nil || uint64(got) != math.Float64bits(11.25) {
+		if err != nil || uint64(got) != math.Float64bits((3*math.Float64frombits(0x3ff8000000000001))*2.5) {
 			t.Fatalf("large literal result: %#x,%v", got, err)
 		}
 	}

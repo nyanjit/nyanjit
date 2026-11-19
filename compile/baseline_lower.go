@@ -651,13 +651,13 @@ func (e *baselineEngine) branchCompare(n *bPred, t, f, next int32) {
 		return
 	}
 	left := e.predicateOperand(n.value, e.m.transit)
-	if n.withValue && e.isConst(n.other) && e.recs[n.other].fl&rfSymbol == 0 && e.recs[n.other].imm <= 4095 {
+	if n.withValue && e.isConst(n.other) && e.recs[n.other].fl&rfSymbol == 0 && (e.recs[n.other].imm <= 4095 || !e.options.Harden && arm64ShiftedCompare(e.target.architecture, int64(e.recs[n.other].imm))) {
 		// A small constant operand compares as an immediate.
 		e.put(bPhys{k: pkCmpImm, sub: uint8(cond), w: w, b: left, imm: e.recs[n.other].imm})
 	} else if n.withValue {
 		right := e.predicateOperand(n.other, e.m.cycle)
 		e.put(bPhys{k: pkCmp, sub: uint8(cond), w: w, b: left, c: right})
-	} else if n.imm >= -4095 && n.imm <= 4095 {
+	} else if n.imm >= -4095 && n.imm <= 4095 || !e.options.Harden && arm64ShiftedCompare(e.target.architecture, n.imm) {
 		e.put(bPhys{k: pkCmpImm, sub: uint8(cond), w: w, b: left, imm: uint64(n.imm)})
 	} else {
 		e.put(bPhys{k: pkConst, a: e.m.cycle, imm: uint64(n.imm)})

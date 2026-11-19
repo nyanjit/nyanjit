@@ -241,8 +241,11 @@ rejected; `OpLoad8` and `OpStore8` ignore the byte order.
 | Opcode | Example | Bytes | Constraints |
 | --- | --- | --- | --- |
 | `OpCompareImmediate` | `A=0 Imm=4095` | 4 | CMP A, #Imm (SUBS XZR). This is a 64-bit compare. Bits is 0 or 64. Cmp may be Equality, Signed or Unsigned, because all three read the same NZCV. |
-| `OpCompareImmediate` | `A=0 SImm=-4095 Cmp=Signed` | 4 | A negative immediate uses CMN. The immediate is in -4095..4095. |
-| `OpCompareImmediate` | `A=0 Imm=4096` | rejected | Outside -4095..4095 (no shifted form). Use `OpCompareRegister`. |
+| `OpCompareImmediate` | `A=0 SImm=-4095 Cmp=Signed` | 4 | A negative immediate uses CMN. Larger multiples of 4096 up to 4095<<12 in magnitude use the shifted form. |
+| `OpCompareImmediate` | `A=0 Imm=4096` | 4 | CMP A, #1, LSL #12. An immediate with its low 12 bits zero and a magnitude up to 4095<<12 uses the shifted form. |
+| `OpCompareImmediate` | `A=0 SImm=-16773120 Cmp=Signed` | 4 | CMN A, #4095, LSL #12. |
+| `OpCompareImmediate` | `A=0 Imm=4097` | rejected | Neither in -4095..4095 nor a multiple of 4096 up to 4095<<12 in magnitude. Use `OpCompareRegister`. |
+| `OpCompareImmediate` | `A=0 Imm=16777216` | rejected | 4096<<12 is out of range. |
 | `OpCompareImmediate` | `A=0 Imm=1 Bits=32` | rejected | Only 64-bit compares. Operands must be normalized to 64 bits first. |
 | `OpCompareRegister` | `A=0 B=1 Cmp=Unsigned` | 4 | CMP A, B (SUBS XZR, 64-bit). Bits is 0 or 64. |
 | `OpCompareRegister` | `A=0 B=1 Bits=16` | rejected | Only 64-bit compares. |

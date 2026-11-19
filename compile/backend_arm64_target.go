@@ -154,7 +154,7 @@ func initARM64MachineEmitter(e *physicalEmitter, options compileOptions) {
 	if options.Stack == abi.StackPlatform {
 		limit -= 1 + homes
 	}
-	*e = physicalEmitter{vectorHomes: homes, spillLimit: limit,
+	*e = physicalEmitter{arm64ScalarLiterals: true, vectorHomes: homes, spillLimit: limit,
 		size:          arm64SizeFunc(options.Stack, homes),
 		modifiedFlags: targetarm64.ModifiedFlags,
 		flagFacts:     targetarm64.FlagFacts,

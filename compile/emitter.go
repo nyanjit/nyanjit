@@ -103,39 +103,40 @@ type flagState = machine.FlagState
 // physicalEmitter adapts allocator operations to a machine.Stream and handles
 // ABI frame and result placement. It never assembles code.
 type physicalEmitter struct {
-	harden             bool
-	hardenComparisons  bool
-	hardenSlots        int
-	hardenRegisters    [3]physReg
-	hardenErr          error
-	literalFrame       bool // PPC managed literals need a saved LR for asynchronous unwind.
-	hasLiteral         bool
-	embedTables        bool // load built-in tables from the literal pool (compileOptions.external)
-	atomicKeepsFlags   bool // every selected atomic expansion preserves the CPU flags
-	vectorHomes        int
-	spillLimit         int
-	stream             *machine.Stream
-	hasCall            bool
-	callAreaBytes      int
-	size               func(physicalInsn) int
-	flagFacts          func(physicalInsn) flagState
-	modifiedFlags      func(physicalInsn) machine.FlagMask
-	zeroExtended       func(physicalInsn) uint8 // width A is left zero-extended from, or 0; see zeroExtends
-	frameBytes         func(int, bool) int
-	callBytes          func(bool) int
-	stack              abi.StackPractice
-	budget             int
-	resultReg          physReg
-	linkInFrame        bool
-	longJump           bool
-	longJumpIf         bool
-	farJumpIf          bool
-	entrySaves         []physReg
-	allocatedSaves     []physReg
-	entryFloatSaves    []physReg
-	entryResources     []entryResourceSave
-	entrySavesForCalls bool
-	goReturnOffset     int // 386 Go ABI result slot above the entry SP; zero disables it
+	arm64ScalarLiterals bool // scalar constants can use arm64 register forms
+	harden              bool
+	hardenComparisons   bool
+	hardenSlots         int
+	hardenRegisters     [3]physReg
+	hardenErr           error
+	literalFrame        bool // PPC managed literals need a saved LR for asynchronous unwind.
+	hasLiteral          bool
+	embedTables         bool // load built-in tables from the literal pool (compileOptions.external)
+	atomicKeepsFlags    bool // every selected atomic expansion preserves the CPU flags
+	vectorHomes         int
+	spillLimit          int
+	stream              *machine.Stream
+	hasCall             bool
+	callAreaBytes       int
+	size                func(physicalInsn) int
+	flagFacts           func(physicalInsn) flagState
+	modifiedFlags       func(physicalInsn) machine.FlagMask
+	zeroExtended        func(physicalInsn) uint8 // width A is left zero-extended from, or 0; see zeroExtends
+	frameBytes          func(int, bool) int
+	callBytes           func(bool) int
+	stack               abi.StackPractice
+	budget              int
+	resultReg           physReg
+	linkInFrame         bool
+	longJump            bool
+	longJumpIf          bool
+	farJumpIf           bool
+	entrySaves          []physReg
+	allocatedSaves      []physReg
+	entryFloatSaves     []physReg
+	entryResources      []entryResourceSave
+	entrySavesForCalls  bool
+	goReturnOffset      int // 386 Go ABI result slot above the entry SP; zero disables it
 	// bodyBuffer, when set, backs body results, which then keep their
 	// instructions located and stay valid only until the next body built
 	// with the same buffer.

@@ -58,6 +58,19 @@ func TestFloatPairMotionGuards(t *testing.T) {
 	if _, ok := selectFloatPair("arm64", ops, homes, frag, branch, nil); !ok {
 		t.Fatal("safe pair rejected")
 	}
+	savedLiteral := frag[1]
+	frag[1] = physicalInsn{Op: machine.OpVector, Arithmetic: ir.OpVZero, A: 67}
+	if _, ok := selectFloatPair("arm64", ops, homes, frag, branch, nil); !ok {
+		t.Fatal("safe zeroing rejected")
+	}
+	if _, ok := selectFloatPair("amd64", ops, homes, frag, branch, nil); ok {
+		t.Fatal("arm64-specific zeroing enabled on another target")
+	}
+	frag[1].Arithmetic = ir.OpVStore
+	if _, ok := selectFloatPair("arm64", ops, homes, frag, branch, nil); ok {
+		t.Fatal("vector store accepted")
+	}
+	frag[1] = savedLiteral
 	for _, tc := range []struct {
 		name   string
 		mutate func()
@@ -65,6 +78,7 @@ func TestFloatPairMotionGuards(t *testing.T) {
 		{"store", func() { frag[1].Op = machine.OpStore64 }},
 		{"load", func() { frag[1].Op = machine.OpLoad64 }},
 		{"unused", func() { frag[1].A = 68 }},
+		{"unused zero", func() { frag[1] = physicalInsn{Op: machine.OpVector, Arithmetic: ir.OpVZero, A: 68} }},
 		{"edge", func() { branch.args = []int{3} }},
 		{"boolean edge", func() { branch.args = []int{0} }},
 		{"other edge", func() { branch.otherArgs = []int{3} }},

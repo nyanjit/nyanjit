@@ -8,6 +8,7 @@ import (
 
 	"github.com/moriyoshi/nyanjit/backend"
 	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/moriyoshi/nyanjit/ir"
 )
 
 // Compact existing long branches once, then jointly grow literal loads and
@@ -521,6 +522,16 @@ func (e *physicalEmitter) literal(dst physReg, bits uint8, data []byte) {
 // literalValue loads a scalar literal, rendering it straight into storage
 // carved from the emitter's literal arena. Literal data is never modified.
 func (e *physicalEmitter) literalValue(dst physReg, bits uint8, value uint64) {
+	if e.arm64ScalarLiterals && !e.harden && (bits == 32 || bits == 64) {
+		if bits == 32 {
+			value = uint64(uint32(value))
+		}
+		if value == 0 {
+			e.append(physicalInsn{Op: machine.OpVector, Arithmetic: ir.OpVZero, A: dst})
+			return
+		}
+
+	}
 	e.hasLiteral = true
 	size := 8
 	if bits == 32 {

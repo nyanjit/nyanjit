@@ -511,6 +511,7 @@ func (c *allocationChecker) physical(p machine.Instruction) error {
 		return nil
 	case machine.OpFloatMove:
 		width := allocationTransferWidth(p, c.target.RegisterBits())
+
 		if c.target.RegisterBits() == 32 && width == 64 {
 			if backend.IsVectorRegister(p.A) && !backend.IsVectorRegister(p.B) {
 				c.regs[p.A] = c.combine([]uint64{c.regs[p.B], c.regs[p.HighB]})
@@ -632,6 +633,12 @@ func (c *allocationChecker) physical(p machine.Instruction) error {
 			}
 		}
 	case machine.OpVector:
+		// An untyped VZero is also the arm64 scalar +0 literal form.
+		// Its low scalar bits are exactly the canonical zero token.
+		if p.Arithmetic == ir.OpVZero && p.VectorType.Kind == ir.InvalidKind {
+			c.regs[p.A] = c.constant(0)
+			return nil
+		}
 		if p.Arithmetic != ir.OpVStore {
 			c.regs[p.A] = c.fresh()
 			c.widths[c.regs[p.A]] = resultWidth

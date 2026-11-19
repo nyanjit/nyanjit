@@ -28,7 +28,7 @@ func TestSecurityEncodingRanges(t *testing.T) {
 		arch, name string
 		ins        machine.Instruction
 	}{
-		{"arm64", "compare", machine.Instruction{Op: machine.OpCompareImmediate, A: 0, Imm: 4096}},
+		{"arm64", "compare", machine.Instruction{Op: machine.OpCompareImmediate, A: 0, Imm: 4097}},
 		{"arm64", "offset", machine.Instruction{Op: machine.OpLoadOffset, A: 0, B: 1, Disp: 257}},
 		{"arm64", "jump", machine.Instruction{Op: machine.OpJump, Imm: 2}},
 		{"arm64", "logical-immediate", machine.Instruction{Op: machine.OpBinaryImmediate, Arithmetic: op.OpAnd, Bits: 64, A: 0, B: 1, Imm: 0}},
