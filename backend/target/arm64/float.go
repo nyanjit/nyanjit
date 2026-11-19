@@ -2,11 +2,48 @@ package arm64
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/moriyoshi/nyanjit/backend"
 	"github.com/moriyoshi/nyanjit/backend/machine"
 	"github.com/moriyoshi/nyanjit/backend/op"
 )
+
+// floatImmediate encodes ARM64 VFPExpandImm exactly, including sign and width.
+func floatImmediate(width uint8, value uint64) (uint32, bool) {
+	var exponent, fraction, sign, low uint64
+	switch width {
+	case 32:
+		if value>>32 != 0 {
+			return 0, false
+		}
+		sign = value >> 31
+		exponent = (value >> 23) & 255
+		fraction = (value >> 19) & 15
+		low = value & ((1 << 19) - 1)
+	case 64:
+		sign = value >> 63
+		exponent = (value >> 52) & 2047
+		fraction = (value >> 48) & 15
+		low = value & ((1 << 48) - 1)
+	default:
+		return 0, false
+	}
+	if low != 0 {
+		return 0, false
+	}
+	b := (exponent >> 2) & 1
+	expected := (exponent & 3)
+	if width == 32 {
+		expected |= ((b ^ 1) << 7) | (b * 0x7c)
+	} else {
+		expected |= ((b ^ 1) << 10) | (b * 0x3fc)
+	}
+	if exponent != expected {
+		return 0, false
+	}
+	return uint32(sign<<7 | b<<6 | (exponent&3)<<4 | fraction), true
+}
 
 func fpMoveToVector(width uint8, vector, integer uint32) uint32 {
 	base := uint32(0x1e270000) // FMOV Sd, Wn
@@ -201,6 +238,18 @@ func FloatSize(ins machine.Instruction) int {
 	return size
 }
 func (e *ByteAssembler) Float(ins machine.Instruction) {
+	if ins.Op == machine.OpConst {
+		imm, ok := floatImmediate(ins.Bits, ins.Imm)
+		if !e.require(validVectorRegister(ins.A) && ok) {
+			return
+		}
+		word := uint32(0x1e201000)
+		if ins.Bits == 64 {
+			word |= 0x400000
+		}
+		e.words = append(e.words, word|imm<<13|uint32(backend.VectorNumber(ins.A)))
+		return
+	}
 	if !e.require((validInstructionRegisters(&ins))) {
 		return
 	}
@@ -215,6 +264,19 @@ func (e *ByteAssembler) Float(ins machine.Instruction) {
 	}
 }
 func (e *TextAssembler) Float(ins machine.Instruction) {
+	if ins.Op == machine.OpConst {
+		if !e.valid(func(enc *ByteAssembler) { enc.Float(ins) }) {
+			return
+		}
+		var value float64
+		if ins.Bits == 32 {
+			value = float64(math.Float32frombits(uint32(ins.Imm)))
+		} else {
+			value = math.Float64frombits(ins.Imm)
+		}
+		e.line("fmov %s, #%g", registerName(sd, uint32(backend.VectorNumber(ins.A)), ins.Bits), value)
+		return
+	}
 	if !e.valid(func(enc *ByteAssembler) { enc.Float(ins) }) {
 		return
 	}

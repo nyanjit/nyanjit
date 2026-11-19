@@ -21,7 +21,10 @@ func TestARM64ScalarLiteralForms(t *testing.T) {
 		{"zero64", 64, 0, []machine.Opcode{machine.OpVector}, false},
 		{"negative-zero32", 32, 0x80000000, []machine.Opcode{machine.OpLiteralLoad}, true},
 		{"movz32", 32, 0x437f0000, []machine.Opcode{machine.OpLiteralLoad}, true},
-		{"movz64", 64, 0x3ff0000000000000, []machine.Opcode{machine.OpLiteralLoad}, true},
+		{"movz64", 64, 0x406fe00000000000, []machine.Opcode{machine.OpLiteralLoad}, true},
+		{"one64", 64, 0x3ff0000000000000, []machine.Opcode{machine.OpConst}, false},
+		{"half32", 32, 0x3f000000, []machine.Opcode{machine.OpConst}, false},
+		{"minus31", 32, 0xc1f80000, []machine.Opcode{machine.OpConst}, false},
 		{"movn32", 32, 0xffff1234, []machine.Opcode{machine.OpLiteralLoad}, true},
 		{"movn64", 64, 0xffffffffffff1234, []machine.Opcode{machine.OpLiteralLoad}, true},
 		{"two32", 32, 0x12345678, []machine.Opcode{machine.OpLiteralLoad}, true},
@@ -50,6 +53,9 @@ func TestARM64ScalarLiteralForms(t *testing.T) {
 			if tc.value == 0 && got[0].Arithmetic != ir.OpVZero {
 				t.Fatalf("zero: %+v", got)
 			}
+			if got[0].Op == machine.OpConst && (got[0].A != backend.VectorRegister(3) || got[0].Bits != tc.bits || got[0].Imm != tc.value) {
+				t.Fatalf("FP constant: %+v", got[0])
+			}
 			if tc.pool && len(got[0].Data) != int(tc.bits)/8 {
 				t.Fatalf("lost pool literal: %+v", got[0])
 			}
@@ -58,8 +64,25 @@ func TestARM64ScalarLiteralForms(t *testing.T) {
 	e := new(physicalEmitter)
 	initARM64MachineEmitter(e, uncheckedTarget(TargetSpec{Architecture: "arm64"}).options(Func{}))
 	e.harden = true
-	e.literalValue(backend.VectorRegister(3), 32, 0)
+	e.literalValue(backend.VectorRegister(3), 32, 0x3f800000)
 	if !e.hasLiteral || e.machineStream().Instructions()[0].Op != machine.OpLiteralLoad {
 		t.Fatal("hardened literal was changed")
+	}
+}
+
+func TestFPImmediateSelectionTargetGuard(t *testing.T) {
+	for _, arch := range []string{"amd64", "386", "riscv64", "loong64", "ppc64le"} {
+		t.Run(arch, func(t *testing.T) {
+			options := uncheckedTarget(TargetSpec{Architecture: arch}).options(Func{})
+			e := newMachineEmitter(options).(*physicalEmitter)
+			if e.arm64ScalarLiterals {
+				t.Fatalf("%s enabled arm64 literal selection", arch)
+			}
+			e.literalValue(backend.VectorRegister(3), 32, 0x3f800000)
+			got := e.machineStream().Instructions()
+			if !e.hasLiteral || len(got) != 1 || got[0].Op != machine.OpLiteralLoad {
+				t.Fatalf("%s: %+v pool=%v", arch, got, e.hasLiteral)
+			}
+		})
 	}
 }

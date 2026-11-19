@@ -197,7 +197,7 @@ func TestFPVarAndLabelHomes(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, row := range listingLoop(t, listing) {
-			if strings.Contains(row, "movq") || strings.Contains(row, "fmov") || strings.Contains(row, "fmv.") || strings.Contains(row, "mtvsrd") || strings.Contains(row, "mfvsrd") {
+			if strings.Contains(row, "movq") || strings.Contains(row, "fmov") && !strings.Contains(row, ", #") || strings.Contains(row, "fmv.") || strings.Contains(row, "mtvsrd") || strings.Contains(row, "mfvsrd") {
 				t.Fatalf("%s bank copy inside FP Var loop: %s", arch, row)
 			}
 		}

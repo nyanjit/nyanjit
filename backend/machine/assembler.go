@@ -166,7 +166,15 @@ func Visit(ins Instruction, assembler Assembler) error {
 		}
 		return checkedAssemblyError(v.Vector(ins), checked)
 	case OpConst:
-		assembler.Constant(ins.A, ins.Imm)
+		if backend.IsVectorRegister(ins.A) {
+			v, ok := assembler.(interface{ Float(Instruction) })
+			if !ok {
+				return ErrUnsupportedOperation
+			}
+			v.Float(ins)
+		} else {
+			assembler.Constant(ins.A, ins.Imm)
+		}
 	case OpSymbol:
 		if v, ok := assembler.(interface{ SymbolInstruction(Instruction) }); ok {
 			v.SymbolInstruction(ins)

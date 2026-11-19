@@ -530,6 +530,11 @@ func (e *physicalEmitter) literalValue(dst physReg, bits uint8, value uint64) {
 			e.append(physicalInsn{Op: machine.OpVector, Arithmetic: ir.OpVZero, A: dst})
 			return
 		}
+		ins := physicalInsn{Op: machine.OpConst, A: dst, Bits: bits, Imm: value}
+		if e.size(ins) == 4 {
+			e.append(ins)
+			return
+		}
 
 	}
 	e.hasLiteral = true

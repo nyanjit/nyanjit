@@ -174,6 +174,13 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 		stack != abi.StackNoUse && stack != abi.StackPlatform {
 		return 0
 	}
+	if ins.Op == machine.OpConst && backend.IsVectorRegister(ins.A) {
+		_, ok := floatImmediate(ins.Bits, ins.Imm)
+		if ok {
+			return 4
+		}
+		return 0
+	}
 	// The specialized public size routines already validate their operands
 	// and clear the fields their opcode does not read. Dispatch before the
 	// scalar validation pass to avoid checking FP/vector registers twice for

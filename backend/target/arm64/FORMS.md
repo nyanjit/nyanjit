@@ -57,7 +57,12 @@ reject 31 with an `overlaid register` error naming the `xn` field.
 | `OpConst` | `A=0 Imm=0x12345` | 8 | MOVZ plus MOVK. |
 | `OpConst` | `A=0 Imm=0xffffffffffff1234` | 4 | One MOVN. |
 | `OpConst` | `A=0 Imm=0x123456789abcdef0` | 16 | Four halves: MOVZ plus three MOVK. |
-| `OpConst` | `V=A:0 Imm=1` | rejected | A must be a GP register. |
+| `OpConst` | `V=A:0 Bits=64 Imm=0x3ff0000000000000` | 4 | A is an FP register: FMOV Dd, #imm8 (Sd for Bits=32), which also zeroes the rest of the vector register. Imm is the Bits-wide bit pattern; only patterns FMOV's 8-bit immediate encodes are accepted: ±(16+m)/16 × 2^e for m 0..15 and e -3..4 (magnitudes 0.125 to 31.0). |
+| `OpConst` | `V=A:1 Bits=32 Imm=0xc1f80000` | 4 | FMOV S1, #-31.0. |
+| `OpConst` | `V=A:0 Bits=64 Imm=0x406fe00000000000` | rejected | 255.0 has no 8-bit FMOV immediate. |
+| `OpConst` | `V=A:0 Bits=64 Imm=0` | rejected | 0.0 has no FMOV immediate; use `OpVector` `OpVZero`. |
+| `OpConst` | `V=A:0 Bits=32 Imm=0x3ff0000000000000` | rejected | Imm must fit in Bits. |
+| `OpConst` | `V=A:0 Imm=0x3ff0000000000000` | rejected | Bits must be 32 or 64 for an FP register. |
 | `OpSymbol` | `A=0 Sym=callee` | 16 | A is GP. Always MOVZ plus three MOVK, with a `RelocARM64WideMoves` relocation at the first word. |
 | `OpSymbol` | `A=32 Sym=callee` | rejected | A must be a GP register (0..31). |
 | `OpMove` | `A=0 B=1` | 4 | A = B, as ORR from XZR. A and B are GP. |

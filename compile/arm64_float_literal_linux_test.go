@@ -188,7 +188,7 @@ func TestARM64FloatConstantPoolForms(t *testing.T) {
 		pool bool
 	}{
 		{"zero32", 32, 0, "movi ", false}, {"zero64", 64, 0, "movi ", false},
-		{"single32", 32, 0x437f0000, "# literal", true}, {"single64", 64, 0x3ff0000000000000, "# literal", true},
+		{"single32", 32, 0x437f0000, "# literal", true}, {"single64", 64, 0x3ff0000000000000, "fmov ", false},
 		{"two32", 32, 0x12345678, "# literal", true}, {"two64", 64, 0x123456789abcdef0, "# literal", true},
 	} {
 		for _, align := range []int{0, 64} {

@@ -35,7 +35,7 @@ type floatWriteKey struct {
 // report. Others still call it, so a missing opcode costs only the cache.
 func cachesFloatWrites(op machine.Opcode) bool {
 	switch op {
-	case machine.OpLoad32, machine.OpLoad64, machine.OpLoadOffset, machine.OpLoadAddress,
+	case machine.OpConst, machine.OpLoad32, machine.OpLoad64, machine.OpLoadOffset, machine.OpLoadAddress,
 		machine.OpLiteralLoad, machine.OpFloatReload, machine.OpFloatMove,
 		machine.OpFloatBinary, machine.OpFloatUnary, machine.OpFloatFMA, machine.OpFloatBits, machine.OpOnesCount:
 		return true
@@ -75,6 +75,9 @@ func fpClobbersFromPhysical(program physicalProgram, emitter machineEmitter, tar
 		}
 		probe := &probes[n%decodeBatch]
 		key := floatWriteKey{Op: probe.Op, Bits: probe.Bits, Arithmetic: probe.Arithmetic, A: probe.A, B: probe.B, C: probe.C, D: probe.D}
+		if key.Op == machine.OpConst && !backend.IsVectorRegister(key.A) {
+			continue
+		}
 		cacheable := cachesFloatWrites(key.Op)
 		writes, known := false, false
 		if cacheable {

@@ -51,7 +51,7 @@ const (
 // listed field makes both reject the instruction. Byte order is checked for
 // every opcode, as machine.Visit does.
 var operandFields = [...]operandField{
-	machine.OpConst:            fieldA | fieldImm,
+	machine.OpConst:            fieldA | fieldImm | fieldBits,
 	machine.OpSymbol:           fieldA | fieldSymbol,
 	machine.OpMove:             fieldsAB,
 	machine.OpBinary:           fieldsABC | fieldBits | fieldArithmetic | fieldPreserveFlags,

@@ -59,6 +59,18 @@ func TestFloatPairMotionGuards(t *testing.T) {
 		t.Fatal("safe pair rejected")
 	}
 	savedLiteral := frag[1]
+	frag[1] = physicalInsn{Op: machine.OpConst, Bits: 32, A: 67, Imm: 0x3f800000}
+	if _, ok := selectFloatPair("arm64", ops, homes, frag, branch, nil); !ok {
+		t.Fatal("safe FP constant rejected")
+	}
+	branch.args = []int{3}
+	if _, ok := selectFloatPair("arm64", ops, homes, frag, branch, nil); ok {
+		t.Fatal("exported FP constant accepted")
+	}
+	branch.args = nil
+	if _, ok := selectFloatPair("arm64", ops, homes, frag, branch, &machine.HomePlan{Reserved: map[backend.Register]bool{67: true}}); ok {
+		t.Fatal("reserved FP constant accepted")
+	}
 	frag[1] = physicalInsn{Op: machine.OpVector, Arithmetic: ir.OpVZero, A: 67}
 	if _, ok := selectFloatPair("arm64", ops, homes, frag, branch, nil); !ok {
 		t.Fatal("safe zeroing rejected")

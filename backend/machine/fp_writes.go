@@ -22,6 +22,11 @@ func FloatWrites(i Instruction, arch string) []backend.Register {
 		}
 	}
 	switch i.Op {
+	case OpConst:
+		if backend.IsVectorRegister(i.A) {
+			add(backend.VectorNumber(i.A))
+		}
+		return cloneRegisters(out)
 	case OpLoad32, OpLoad64, OpLoadOffset, OpLoadAddress:
 		if backend.IsVectorRegister(i.A) {
 			add(backend.VectorNumber(i.A))
