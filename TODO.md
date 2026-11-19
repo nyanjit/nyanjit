@@ -1576,13 +1576,24 @@ SQLite functions are f412 (27% of samples, 2.2x wasmtime's size) and f77
   2026-11-19 (JOURNAL "arm64: +0.0 by MOVI, compares with LSL #12
   immediates"): +0.0 is `movi`, and compares take `#imm, lsl #12`. f1053
   6,927 -> 6,919 instructions. wao has not remeasured.
-- [ ] Nonzero float constants that one `MOVZ`/`MOVN` builds still load from
-  the pool (255.0 in f1053). A prototype (`MOVZ/MOVN X17 ; FMOV`) is in
-  `.agents-workspace/tmp/float-const-20261119/bench-both/`: f1053 +4
-  instructions and no pool, 38,777 replacements over the listing corpus.
-  It was dropped only because no quiet core was free to time it; the user
-  asked for it to be sent once timing is possible. `FMOV Sd, #imm8` would
-  need a new FORMS row.
+- [ ] Nonzero float constants outside `FMOV #imm8` still load from the pool
+  (255.0 in f1053). `FMOV #imm8` constants (1.0, 0.5, 2.0, ...) are done
+  2026-11-20 (JOURNAL "arm64: float constants by FMOV #imm8"). The one-`MOVZ`
+  form (`MOVZ/MOVN X17 ; FMOV`, prototype in
+  `.agents-workspace/tmp/float-movz-20261119/rejected.patch`) made a clamp
+  loop with 255.0 5% faster but a loop with in-loop constants 2.6% slower
+  (JOURNAL 2026-11-19 "arm64: MOVZ/MOVN float constants measured,
+  dropped"); retime it now that the `FMOV #imm8` constants no longer take
+  that path. Keeping loop-invariant constants in registers instead of
+  rematerializing them every iteration would help both.
+- [ ] FMOV #imm8 leftovers (`.agents-workspace/tmp/fmov-imm-20261120/verify/b`):
+  - `machine.FloatWrites`'s doc comment ("expansion plans and loads into FP
+    registers") does not cover the FP `OpConst` it now reports, nor
+    `OpIntToFloat`, `OpOnesCount` or `OpX87Result`; rewording it is a
+    documented-behaviour change (needs approval).
+  - `machine.Visit` sends an FP-destination `OpConst` to the optional
+    `Float(Instruction)` hook; which operations go to which optional hook is
+    not documented anywhere.
 - [ ] Float-constant and shifted-compare leftovers
   (`.agents-workspace/tmp/float-const-20261119/`, `verify/a`, `verify/b`):
   - The online allocator's scratch decision for shifted compares

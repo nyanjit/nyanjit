@@ -4630,3 +4630,101 @@ identical-code controls at 1.003-1.015. Allocations never grow (fp
 optimized 215 -> 213). Runtime: a 0x1000-bound compare loop 0.986
 (optimized) and 0.983 (baseline), 3 instructions fewer each; a float clamp
 loop with three 0.0 constants 0.999; `workload.All()` fp 0.997.
+
+## 2026-11-19 — arm64: MOVZ/MOVN float constants measured, dropped
+
+The float-constant round's dropped part (TODO "Nonzero float constants that
+one `MOVZ`/`MOVN` builds"), timed on `b1d75fb` once the host was quiet:
+`literalValue` turned a binary32/binary64 constant that one `MOVZ` or `MOVN`
+builds into `MOVZ/MOVN X17 ; FMOV` instead of a pool load
+(`.agents-workspace/tmp/float-movz-20261119/rejected.patch`).
+
+**Runtime** (optimized arm64, `GOMAXPROCS=1`, ABBA, 16 samples per side,
+samples with busy neighbours retaken), proposed/base:
+
+| Kernel | CPU 5 (Codex) | CPU 19 (rerun) | Identical-code control |
+|---|---|---|---|
+| binary64 loop with 1.0/0.5/2.0 | 1.0262 (cycles 1.0247-1.0270) | 1.0275 (1.0266-1.0288) | 0.9986-1.0013 |
+| binary32 clamp, 0.0 and 255.0, 16,384 elements | 0.9515 | 0.9497 | 0.9998-1.0050 |
+| `workload.All()` fp | 0.9949 | - | 0.927-1.016 |
+
+**Decision:** dropped, by the round's rule that no runtime case may be
+slower. The two loops move in opposite directions by more than the noise.
+The slower loop rematerializes all three loop-invariant constants every
+iteration (10 -> 13 instructions, a GP-to-FP transfer each); the pool loads
+it replaces were off the loop-carried chain. 1.0, 0.5 and 2.0 are all
+`FMOV Dd, #imm8` constants (one FP instruction, no transfer), which would
+need a new FORMS row; 255.0 is not. Compile time, listings, semantics and
+the gates were not run.
+
+## 2026-11-20 — arm64: float constants by FMOV #imm8
+
+Follow-up to "arm64: MOVZ/MOVN float constants measured, dropped": the
+constants that slowed down there (1.0, 0.5, 2.0) are all `FMOV #imm8`
+constants, one FP instruction with no GP-to-FP transfer.
+
+**Decisions** (the user):
+- arm64 `OpConst` with an FP destination and Bits 32/64 is `FMOV Sd/Dd,
+  #imm8` when the bit pattern is ±(16+m)/16 × 2^e (m 0..15, e -3..4), and is
+  rejected otherwise (six FORMS.md rows replacing the "A must be a GP
+  register" row, approved 2026-11-20). Rejecting instead of expanding keeps
+  the form at 4 bytes; selection picks between `MOVI` (+0.0), `FMOV #imm`
+  and the pool by value. The other five targets still reject it.
+- `literalValue` selects it after the +0.0 case, optimized tier, not
+  hardened (hardening blinds constants before `literalValue` anyway). -0.0,
+  255.0 and other patterns stay pool loads.
+- `machine.Visit` sends an FP-destination `OpConst` to the target's
+  `Float(Instruction)` hook; `machine.FloatWrites` reports its destination,
+  so `compile.Report`'s FP clobbers include it (the implementer found the
+  gap: without it a constant's register was missing from
+  `ClobberedFPRegisters`; nothing inside compile reads it across calls,
+  since FP values are spilled around calls). The `FloatWrites` doc comment
+  still says "expansion plans and loads"; rewording it needs approval
+  (TODO).
+
+**Counts:**
+- Listings, 41,336 rows per target, both tiers, hardened rows: the five
+  other targets and all hardened and baseline rows identical. 426 stable
+  arm64 optimized rows change, all by equal-value pool load -> `FMOV #imm`
+  (38,468 replacements, 26 in 12 wao rows); pools shrink in 415 rows (99
+  disappear), never grow. f1053 stays 6,919 instructions: two of its four
+  remaining pool loads become `FMOV`, 255.0 stays.
+- Encoder: all 256 immediates at both widths encode and decode back; an
+  exhaustive binary32 sweep accepts exactly 256 patterns; GNU `as` agrees on
+  all 512 words.
+- Semantics, 0 mismatches: implementer 13,824 native interpreter cases (with
+  the allocation checker), 51,748 checker rows, 5,502 wao corpus runs,
+  scenariofuzz 4,042 calls; review differential 35,000 programs, 5,691,000
+  executions (constants in loops, across calls, under 24 extra live floats,
+  in And/Or float predicates; plain, tagged, online allocator, Var promotion
+  off and strict), every `FMOV #imm` destination checked against
+  `ClobberedFPRegisters`. The tagged runs' "V<k> lost Var" refusals occur
+  identically on base (the existing TODO item).
+
+**Faults:**
+
+| Fault | Caught by |
+|---|---|
+| `FloatWrites` drops the FP `OpConst` | `TestARM64FPImmediateWrites`, `TestARM64FMOVImmediateReportedClobber` |
+| exponent range off by one (binary64) | `TestFMOVImmediatePatterns` |
+| exponent range off by one (binary32, 32.0f accepted) | only by chance and the opt-in exhaustive sweep; rejection list per width added before landing |
+| low-fraction mask one bit short (either width) | nothing in the encoder tests (review differential: 22,086 mismatches); per-bit rejection check added before landing |
+| binary32 sign dropped | `TestFMOVImmediatePatterns`, `TestARM64FMOVImmediateDifferential` |
+| Bits=32 encoded as D | `TestARM64ScalarLiteralForms` and 11 others |
+| And/Or setup motion skips the `OpConst` guards | `TestFloatPairMotionGuards` (no input found that changes behaviour) |
+| `report_fp` skips FP `OpConst` | `TestARM64FMOVImmediateReportedClobber` |
+| selection enabled in hardened code / on amd64 | `TestARM64ScalarLiteralForms` / `TestFPImmediateSelectionTargetGuard` |
+| checker models the FP `OpConst` as a fresh value | tagged `TestARM64FMOVImmediate*` |
+
+**Performance** (arm64, `GOMAXPROCS=1`, ABBA, 16 samples per side, busy
+neighbours retaken): runtime neutral, implementer on CPU 5 and review on
+CPU 19: the binary64 and binary32 1.0/0.5/2.0 loops 1.0000/0.9998, clamp
+0.9990, `workload.All()` fp 0.997, all inside identical-code controls (the
+`MOVZ` attempt was 1.026 on the binary64 loop). Compile, 36 cells on CPU 19:
+geometric mean 0.9905 (controls 0.9991); optimized fp 0.872 and calls 0.914
+(fewer pool literals). Baseline calls is 1.0215 outside its control
+(0.996-1.002), but a base build laid out at the candidate's addresses gives
++1.6-1.8% by itself and the candidate against it is 1.003; profiles put the
+time in unchanged functions. Allocations: optimized fp 213 -> 179, calls
+4,112 -> 4,094; the other cells' 1-2 differences are run-to-run (base varies
+as much), equal with `GOGC=off`.
