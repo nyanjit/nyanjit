@@ -4552,3 +4552,81 @@ change. Optimized tier, arm64 and amd64, not hardened, offline edges only.
 0.96-1.02 over 36 workload/tier cells (Codex) and 0.99-1.02, reruns of the
 outliers 0.98-1.00 (review); allocations identical in all cells. A
 synthetic float-`||` loop runs 0.999x (one fused site in 60 bytes).
+
+## 2026-11-19 — arm64: +0.0 by MOVI, compares with LSL #12 immediates
+
+Two of wao's small arm64 selections (TODO "Requests from wao: arm64 gap to
+Cranelift"): its memory loop loaded 0.0 from the literal pool, and compared
+against 0x1000 multiples through a materialized constant.
+
+**Decisions** (the user):
+- +0.0 (all bits zero, binary32 or binary64; not -0.0) is `MOVI Vd.16B, #0`
+  (the documented `OpVector` `OpVZero` form) in `literalValue`, optimized
+  tier, not hardened. The one helper covers folded operands, float-class
+  constants, rematerialization, edge moves and Var homes. The allocation
+  checker models the untyped zero as constant 0, and the And/Or float
+  fusion may move it like a literal load (arm64 only). A function whose
+  literals all become register forms has no pool.
+- `OpCompareImmediate` on arm64 also accepts an immediate with its low 12
+  bits zero and a magnitude up to `4095<<12`: `CMP`/`CMN A, #(|Imm|>>12),
+  LSL #12`. This changes four FORMS.md rows (approved 2026-11-19). Both
+  tiers select it on arm64 only (`arm64ShiftedCompare`); hardened code is
+  unchanged. The target-independent `Emitter.Branch` range stays
+  -4095..4095.
+- Dropped for now: nonzero constants that one `MOVZ`/`MOVN` builds, as
+  `MOVZ/MOVN X17 ; FMOV` (X17 is outside both allocation pools; X16 can
+  hold a call target). Its condition was runtime neutrality, and no quiet
+  core was free to time it. The prototype is kept (TODO). `FMOV Sd, #imm8`
+  was not used: it needs a new FORMS row.
+
+**Counts:**
+- Listings, 41,336 rows per target, both tiers, hardened rows included (the
+  implementer and two reviews independently): five other targets
+  identical; no hardened row changes. arm64:
+  - +0.0: 238 stable rows, optimized only; 483 pool loads became `MOVI`
+    (89 in 36 wao rows); pools shrink in 156 rows (7 disappear), none grow.
+  - compares: 616 stable rows. 563 (308 baseline, 255 optimized) only swap
+    `MOV ; CMP reg` for the shifted compare. 53 optimized generator rows
+    also change allocation: a register-home predicate no longer needs a
+    free register for the constant, so it stops falling back to the slot
+    path that spills every home around the branch. Together they lose
+    9,260 instructions, 3,631 spill stores and 5,729 reloads; all 14
+    programs behind them execute identically to `irinterp`.
+  - Five arm64 managed-Go rows vary between two base runs (a heap address).
+- f1053 (arm64 `ContextExternal`): 6,927 -> 6,919 instructions; four 0.0
+  loads are `MOVI`, eight compares are shifted; the pool keeps its rounded
+  size (0.5 and 255.0 remain).
+- Semantics, 0 mismatches:
+  - implementer: 3,200 interpreter comparisons, call/loop and pool cases,
+    480 compare boundary executions, scenariofuzz, 51,748 checker rows, the
+    wao corpus; QEMU on five targets;
+  - +0.0 review: 6,000 random zero-heavy programs, 13 configurations each,
+    990,000 executions, also under the allocation checker (0 refusals) and
+    the online allocator; 226,308 checker sweep rows;
+  - compare review: 2,486 boundary programs in 16 configurations, 1,057,024
+    native calls per allocator mode; generator seeds 0-110, 2.7M runs.
+
+**Faults:**
+
+| Fault | Caught by |
+|---|---|
+| -0.0 treated as zero (shared helper) | `TestARM64ScalarLiteralForms`, review differential |
+| -0.0 treated as zero in the Var-home path only | review differential and the allocation checker; `TestARM64NegativeZeroVarHome`, added before landing |
+| zero check with 32 bits for both widths | 4 tests, review differential |
+| pool marker missing | `TestARM64ScalarLiteralForms` |
+| moved `MOVI` setup not needed by the second compare | `TestFloatPairMotionGuards/unused zero`, added before landing |
+| shifted form with nonzero low bits | `TestCompareImmediateShift/4097` |
+| `CMP` instead of `CMN` for a negative immediate | encoder and execution tests |
+| shifted range for another target | `TestARM64ShiftedCompareTargetAndRange` |
+| compile guard mask 2047 instead of 4095 | review tests only (compile errors, not wrong code); the guard test now lists 6144, -6144, 0x800800 |
+| size query 8 for the shifted form | `TestDocumentedForms`, `TestSizeAgreesWithEncoding` |
+| online allocator's scratch decision left at -4095..4095 | nothing (online is off by default); listing in online mode, 248 rows |
+
+**Performance** (arm64, CPU 19, `GOMAXPROCS=1`, ABBA, 16 samples per side,
+samples with CPUs 15-18 over 15% busy retaken): compile median ratios
+0.968-1.021 over 36 cells, geometric mean 0.9955; cells with identical code
+spread as widely, and a focused rerun of the 1.021 cell gave 1.009 with its
+identical-code controls at 1.003-1.015. Allocations never grow (fp
+optimized 215 -> 213). Runtime: a 0x1000-bound compare loop 0.986
+(optimized) and 0.983 (baseline), 3 instructions fewer each; a float clamp
+loop with three 0.0 constants 0.999; `workload.All()` fp 0.997.

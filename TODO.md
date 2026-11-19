@@ -1570,9 +1570,34 @@ SQLite functions are f412 (27% of samples, 2.2x wasmtime's size) and f77
 - [ ] Register moves: three-move swaps through a temporary (f77 0x19a9c), a
   copy and its reverse (f1053 `mov x23,x1 ; mov x1,x23`), and `fmov s2,s0`
   before an fcmp that could read s0.
-- [ ] Small arm64 selections: `cmp x, #0x1000` materializes the constant
+- [x] Small arm64 selections: `cmp x, #0x1000` materializes the constant
   (encodable as `#1, lsl #12`); a binary32 constant is loaded from the literal
-  pool twice per iteration where `fmov s, #imm` or `movi` would do.
+  pool twice per iteration where `fmov s, #imm` or `movi` would do. Done
+  2026-11-19 (JOURNAL "arm64: +0.0 by MOVI, compares with LSL #12
+  immediates"): +0.0 is `movi`, and compares take `#imm, lsl #12`. f1053
+  6,927 -> 6,919 instructions. wao has not remeasured.
+- [ ] Nonzero float constants that one `MOVZ`/`MOVN` builds still load from
+  the pool (255.0 in f1053). A prototype (`MOVZ/MOVN X17 ; FMOV`) is in
+  `.agents-workspace/tmp/float-const-20261119/bench-both/`: f1053 +4
+  instructions and no pool, 38,777 replacements over the listing corpus.
+  It was dropped only because no quiet core was free to time it; the user
+  asked for it to be sent once timing is possible. `FMOV Sd, #imm8` would
+  need a new FORMS row.
+- [ ] Float-constant and shifted-compare leftovers
+  (`.agents-workspace/tmp/float-const-20261119/`, `verify/a`, `verify/b`):
+  - The online allocator's scratch decision for shifted compares
+    (`allocation_online_control.go`) has no failing test when reverted to
+    -4095..4095, because the online allocator is off by default; only the
+    listing comparison in online mode shows it (248 rows).
+  - The `!Harden` guards in `baseline_lower.go` for the shifted compare are
+    redundant: hardening blinds the constant before that point.
+  - The LiteralMask V16+n operand path, the online LiteralMask path and
+    `mConst` never reach `literalValue` with a float zero on arm64 in the
+    review's 6,000 random programs; they share the code but are verified
+    by reading only.
+  - `CompareValue` (compare-set) against a shifted-encodable constant
+    such as 0x800000 still materializes it (`movz ; cmp ; cset`) in both
+    tiers; only branch predicates select the shifted form.
 - [x] Float compares inside `PredicateAnd`/`PredicateOr` trees do not fuse
   into the branch, because only a compare that is the block's last
   instruction fuses (f1053 0x6964 and 0x6998, after wao's IR change). No API.
