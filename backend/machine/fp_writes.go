@@ -7,9 +7,13 @@ import (
 	"github.com/moriyoshi/nyanjit/backend/op"
 )
 
-// FloatWrites reports FP registers actually written by scalar expansion plans
-// and by loads into FP registers. Numbers use the same FP/vector file ordinal
-// as VectorRegister.
+// FloatWrites reports the FP registers a scalar instruction writes on arch:
+// its FP destination (constants, loads, literal loads, reloads, conversions,
+// moves, scalar FP operations and x87 results) and the FP temporaries its
+// expansion uses for GP operands, conversions and population counts.
+// OpVector instructions are not covered. It returns nil when none is written,
+// and a new slice otherwise. Numbers use the same FP/vector file ordinal as
+// VectorRegister.
 func FloatWrites(i Instruction, arch string) []backend.Register {
 	// At most six distinct registers are added; collect them on the stack and
 	// return one exactly sized slice.

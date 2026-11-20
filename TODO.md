@@ -1576,21 +1576,19 @@ SQLite functions are f412 (27% of samples, 2.2x wasmtime's size) and f77
   2026-11-19 (JOURNAL "arm64: +0.0 by MOVI, compares with LSL #12
   immediates"): +0.0 is `movi`, and compares take `#imm, lsl #12`. f1053
   6,927 -> 6,919 instructions. wao has not remeasured.
-- [ ] Nonzero float constants outside `FMOV #imm8` still load from the pool
-  (255.0 in f1053). `FMOV #imm8` constants (1.0, 0.5, 2.0, ...) are done
-  2026-11-20 (JOURNAL "arm64: float constants by FMOV #imm8"). The one-`MOVZ`
-  form (`MOVZ/MOVN X17 ; FMOV`, prototype in
-  `.agents-workspace/tmp/float-movz-20261119/rejected.patch`) made a clamp
-  loop with 255.0 5% faster but a loop with in-loop constants 2.6% slower
-  (JOURNAL 2026-11-19 "arm64: MOVZ/MOVN float constants measured,
-  dropped"); retime it now that the `FMOV #imm8` constants no longer take
-  that path. Keeping loop-invariant constants in registers instead of
-  rematerializing them every iteration would help both.
+- [ ] Float constants are rematerialized inside loops every iteration
+  (f1053's 255.0; the 1.0/0.5/2.0 and 64.0/100.0 benchmark loops). Pool
+  loads stay the form for constants outside `FMOV #imm8`: `MOVZ/MOVN X17 ;
+  FMOV` was timed twice and is 2.6-2.8% slower in loops with three in-loop
+  constants (JOURNAL 2026-11-19 "arm64: MOVZ/MOVN float constants
+  measured, dropped" and 2026-11-20 "... retimed, dropped again"). Keeping
+  loop-invariant constants in registers across the loop would remove the
+  per-iteration cost for every form.
 - [ ] FMOV #imm8 leftovers (`.agents-workspace/tmp/fmov-imm-20261120/verify/b`):
-  - `machine.FloatWrites`'s doc comment ("expansion plans and loads into FP
-    registers") does not cover the FP `OpConst` it now reports, nor
-    `OpIntToFloat`, `OpOnesCount` or `OpX87Result`; rewording it is a
-    documented-behaviour change (needs approval).
+  - [x] `machine.FloatWrites`'s doc comment did not cover the FP `OpConst`
+    it now reports, nor `OpIntToFloat`, `OpOnesCount` or `OpX87Result`.
+    Reworded 2026-11-20 (approved): destinations, expansion temporaries,
+    OpVector not covered, nil or a new slice.
   - `machine.Visit` sends an FP-destination `OpConst` to the optional
     `Float(Instruction)` hook; which operations go to which optional hook is
     not documented anywhere.

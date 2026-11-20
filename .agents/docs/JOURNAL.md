@@ -4728,3 +4728,29 @@ geometric mean 0.9905 (controls 0.9991); optimized fp 0.872 and calls 0.914
 time in unchanged functions. Allocations: optimized fp 213 -> 179, calls
 4,112 -> 4,094; the other cells' 1-2 differences are run-to-run (base varies
 as much), equal with `GOGC=off`.
+
+## 2026-11-20 — arm64: MOVZ/MOVN float constants retimed, dropped again
+
+The one-wide-move form (`MOVZ/MOVN X17 ; FMOV`) retimed for the constants
+`FMOV #imm8` cannot encode, on `1e4e8ab`
+(`.agents-workspace/tmp/movz-retime-20261120/rejected.patch`). The
+implementer's smoke probe found the 2026-11-19 prototype wrote X17 without
+reporting it in `compile.Report`'s GP clobbers; the retimed patch fixes
+that, but is dropped with it.
+
+Runtime, proposed/base (optimized arm64, `GOMAXPROCS=1`, ABBA, 16 samples
+per side, busy neighbours retaken):
+
+| Kernel | CPU 5 (Codex) | CPU 19 (rerun) | Identical-code control |
+|---|---|---|---|
+| binary64 loop, in-loop 64.0/100.0/0.03125 | 1.0283 (1.0277-1.0293) | 1.0278 (1.0269-1.0298) | 0.9994-1.0006 |
+| binary32 loop, in-loop 255.0/1000.0/100.0 | 1.0278 (1.0271-1.0288) | 1.0270 (1.0259-1.0279) | 0.9996-1.0011 |
+| binary32 clamp, 255.0 | 1.0018 (0.9995-1.0040) | 1.0009 (0.9933-1.0077) | 0.9986-1.0018 |
+| 1.0/0.5/2.0 loops (now `FMOV #imm`, identical code) | 0.9998, 1.0003 | - | within |
+
+**Decision:** dropped. Rebuilding a constant in a loop as a GP move plus a
+GP-to-FP `FMOV` instead of one pool load made both 10-instruction loops
+with three in-loop constants about 2.8% slower, at either width; the clamp loop's 5% gain of 2026-11-19 did not recur
+(that fixture also set a Var to 1.0, which is now `FMOV #imm`). The pool
+load stays the form for these constants. What would help is not
+rematerializing loop-invariant constants every iteration (TODO).
