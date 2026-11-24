@@ -4850,3 +4850,65 @@ tiers, early rejection, budget, loop to loop, cycle-test limits),
 `report_fp_external_test.go` (the direct FP clobber report against the
 general one on every workload). `NYANJIT_INTERNAL_LOOP_HOMES=0` disables
 the feature.
+
+## 2026-11-24 — Block-entry records and a reservation ledger
+
+A census of the recorded correctness bugs (about 45 since 2026-10-14) put
+about 18 in two recurring classes: block-entry state that every edge writer
+recreated on its own (scoped-Var edges, F14, the baseline entry-label crash,
+binary32 edge transfers, the edge scratch clobber, the 11-24 constant-home
+clobber and unchecked jump-table edges, the entry-block OpParam edge), and
+register reservations that each chooser combined from the masks it knew
+(386 scratch, F15, atomic expansions, selection and blinding over homes,
+f818, R10). The user asked whether the bugs were architectural and approved
+the design (`.agents/docs/block-entry-and-reservations-design.md`) as
+recommended: stages 1-4 in one round, the Online path out of scope.
+
+**Rejected:**
+- SSA conversion at the IR or in front ends: both tiers would pay, the
+  baseline tier relies on Vars, wao measured Vars 25-30% faster to compile
+  than its own SSA (2026-11-10), and block parameters still become edge
+  moves and reservations. The user also rejected any SSA transformation in
+  the baseline tier, which has none.
+- A whole-function allocator: the Online port was stopped at +5-14%.
+- More tests only, and the structures in `regalloc` or `machine` (public).
+
+**Implemented** (optimized tier, compile-private, byte-identical): a
+reservation ledger (`register_claims.go`: `functionClaims`, `blockClaims`),
+one entry record per block shared by aliased labels (`block_entry.go`,
+replacing five per-label slices and their copies), and one begin/finish
+path for every edge, which the checker follows. The checker now models a
+branch's predicate, checks edges without arguments, checks every Var home
+across every edge, checks the records, and reports an edge into the entry
+block of a function with parameters (the open OpParam bug; validation rule
+still awaiting approval).
+
+**Verification:** listings (gen 0:300, six targets, both tiers, six
+configurations) differ in 0 of 389,052 rows at every stage (5 rows vary
+between base runs). Gates pass, including the poison build. The checker
+sweep (310,488 compiles with the corpus) has the same outcomes as base and
+no findings. Replanted fault classes, base against new, compile package,
+default and tagged:
+
+| Fault | Base | New |
+|---|---|---|
+| edge code clobbers a Var home | native crash, no finding | reported at lowering |
+| predicate code clobbers a Var home | 2 listing tests, checker silent | checker findings in many tests |
+| label home in a Var home | 1 test | about 40 tagged tests (record check) |
+| edge temporary in a Var home | 4 tests | 6 tagged tests |
+| homes before moves, no entry write, no other-side homes | caught | caught |
+| call-cycle temporary in a home (f818), binary32 unconverted | not caught on arm64 | not caught on arm64 (QEMU only) |
+
+**Compile time** (CPU 19, ABBA): the first candidate cost optimized calls
++2.1%, chain +1.0%, many-vars +0.85% and one 32-byte allocation per
+function with labels. Causes: the label-to-block map escaped once the
+Emitter held it (Go had kept the small `make` on the stack), and
+`blockClaims.home` did not inline (cost 111). Fixed by a control buffer and
+one combined mask (cost 19). After the fix every measured cell is within
+control or faster; chain +0.35% just outside a negative-leaning control and
++0.38% within control in a replicate. Allocations equal base or one fewer.
+
+**Cranelift** (core 5, jitbench, IR construction included): optimized
+compile is 1.97x Cranelift speed on loop, 1.58x pressure, 2.30x collatz,
+1.89x fp, and 0.63-0.75x on tiny and chain; run time equal or better. The
+gap predates this round. Plan: `.agents/docs/optimized-compile-speed-plan.md`.

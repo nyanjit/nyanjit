@@ -1784,16 +1784,44 @@ float constants in constant homes"). Files:
   or validation is missing a rule. Repro: `builder.Bind(head)` first,
   `ptr := Param()`, loads and stores through ptr and ptr+8, loop back to
   head; `x = x*0.5+2` from 1 for 5 trips gives 2.5, want 3.90625.
-  `TestLoopConstantHomesEntryHeader` works around it by keeping ptr live.
+  Since 2026-11-24 the tagged checker reports every such edge
+  (`TestAllocationCheckEntryEdgeWithParameters`) and
+  `TestLoopConstantHomesEntryHeader` has no parameters; the proposed
+  `ir.Validate` rule still awaits approval.
 - [ ] FP swaps go through the stack: label homes skip reserved registers, so
   a loop header's FP parameter can move from D29 to D7 and form a D4/D7
   cycle on the latch, which the mover breaks through a stack slot (base does
   so too, 10 times in the same function). Of the 1,547 changed arm64
   listing rows, 13 gain 2 FP spill/reload instructions and 8 lose 2. Repro:
   generator fp+narrow+switch+big seed 36, ext/C/Plat. Break FP cycles
-  through a free FP register when one exists.
+  through a free FP register when one exists; the candidate must pass
+  `functionClaims.edgeTemporary(r, destination homes)`, which today only
+  matters for GP temporaries (stage 5 of the block-entry design).
 - [ ] Graph built without homes: functions with an FP constant operand
   outside any call-free loop, or with more than 64 blocks or 256 labels,
   still build the promotion graph and get no homes (8.8% of generated and
   1.8% of wao compiles; no `workload.All()` cell). Untimed. Time it, and if
   it costs, find a cheaper screen (wider bit sets, or an FP test per cycle).
+
+## Block-entry records and a reservation ledger: follow-ups (2026-11-24)
+
+From the block-entry/ledger round (JOURNAL 2026-11-24 "Block-entry records
+and a reservation ledger"; design `.agents/docs/block-entry-and-reservations-design.md`).
+Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
+
+- [ ] `edgeCanUseHomes` plans a block's direct exports with the full
+  register list and `ScratchRegister` (`emitter_control.go`, the
+  directJump/directBranch retries), while the edge code uses the
+  claims-filtered `edgeRegisters` and `edgeScratch`. Make planning use the
+  same list (stage 5; may change listings, so measure it on its own).
+- [ ] Two replanted fault classes are caught only under QEMU: a call-argument
+  cycle temporary in a Var home (f818, amd64/ppc64le; arm64 always has a
+  spare register) and an unconverted binary32 edge transfer
+  (ppc64le/riscv64/loong64). A round touching either must run those
+  targets' compile suites under `nyanjit-qemu`.
+- [ ] The edge checker skips the hardened bounds clamp on a branch's success
+  side (the edge passes the clamped index), so the predicate code of such an
+  edge is modelled only through the failure side.
+- [ ] `optimized` compile 1.6-2.3x slower than Cranelift speed on loop
+  kernels: plan `.agents/docs/optimized-compile-speed-plan.md`; levers 2-5
+  approved 2026-11-24, lever 1 (an `ir` entry point) and the target open.
