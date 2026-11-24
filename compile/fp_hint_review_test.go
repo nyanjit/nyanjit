@@ -26,7 +26,7 @@ func hintReviewProgram(t *testing.T, arch string) (machineProgram, machineTarget
 func TestFPHintRemapsToIntegerCopy(t *testing.T) {
 	p, _ := hintReviewProgram(t, "amd64")
 	p.PreferredRegisters = map[int]backend.Register{2: 1}
-	q := assignFloatResidency(p, 64)
+	q := assignFloatResidency(p, 64, nil)
 	if _, ok := q.PreferredRegisters[2]; ok {
 		t.Fatal("integer hint stayed on FP producer")
 	}

@@ -43,6 +43,9 @@ func newAllocationEdgeCheckerFromSnapshot(t machineTarget, e *physicalEmitter, i
 		return newAllocationEdgeChecker(t, e, ids, homes, slots, registers, destSlots, words)
 	}
 	state := snapshot.state
+	// Edge code may write the destination's constant homes, which the source
+	// block reserves; checkLoopConstantEdge checks those homes separately.
+	state.loopHomes, state.loopRestores = nil, 0
 	state.emitter = e
 	state.cursor = len(e.machineStream().Instructions())
 	state.slots = maps.Clone(state.slots)

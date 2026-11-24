@@ -36,6 +36,9 @@ func TestFloatWriteKeyCoversInputs(t *testing.T) {
 						base := machine.Instruction{Op: op, Bits: bits, Arithmetic: arithmetic,
 							A: registers[n%3], B: registers[n/3%3], C: registers[n/9%3], D: registers[n/27%3]}
 						want := machine.FloatWrites(base, arch)
+						if arch == "arm64" && arm64DirectFPWrite(&base) && !slices.Equal(want, []backend.Register{base.A}) {
+							t.Fatalf("arm64 direct FP write %+v reports %v, want [%v]", base, want, base.A)
+						}
 						for variant := range 2 {
 							changed := base
 							value := reflect.ValueOf(&changed).Elem()

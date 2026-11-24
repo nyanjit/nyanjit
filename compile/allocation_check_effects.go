@@ -102,7 +102,11 @@ func (c *allocationChecker) resultAlias(r physReg, word int) bool {
 	return false
 }
 func (c *allocationChecker) markWrites(p machine.Instruction) {
-	write := func(r physReg) { c.stepWrites[r] = true; c.lastWrite[r] = c.cursor }
+	write := func(r physReg) {
+		c.stepWrites[r] = true
+		c.lastWrite[r] = c.cursor
+		c.checkLoopHomeWrite(p, r)
+	}
 	switch p.Op {
 	case machine.OpCallC, machine.OpCallGo, machine.OpSyscall:
 		for _, r := range c.callSummary(p).clobbers {

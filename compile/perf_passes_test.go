@@ -15,7 +15,7 @@ func TestFloatResidencyInitializesHomeWithoutArithmetic(t *testing.T) {
 		HomePlan:      &machine.HomePlan{FloatHomes: []bool{true}},
 		DiscardResult: true,
 	}
-	q := assignFloatResidency(p, 32)
+	q := assignFloatResidency(p, 32, nil)
 	if len(q.Instructions) != 2 || q.Instructions[0].Op != machine.SelectedFloatMove || q.Instructions[1].A != q.Instructions[0].Dst || q.Values[q.Instructions[1].A].Class != backend.Float {
 		t.Fatalf("home initialization must pack both GP words into one FP value: %+v", q.Instructions)
 	}

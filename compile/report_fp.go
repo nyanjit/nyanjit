@@ -61,6 +61,13 @@ func fpClobbersFromPhysical(program physicalProgram, emitter machineEmitter, tar
 	architecture := target.Architecture()
 	seen := make(map[string]bool)
 	var result []string
+	addFP := func(reg backend.Register) {
+		name := target.RegisterName(reg)
+		if !seen[name] {
+			seen[name] = true
+			result = append(result, name)
+		}
+	}
 	// Register assignments repeat, so a body has few distinct keys. A repeated
 	// key adds no new name, and first-seen order is unchanged by skipping it.
 	// The value records whether the key writes any FP register.
@@ -74,6 +81,10 @@ func fpClobbersFromPhysical(program physicalProgram, emitter machineEmitter, tar
 			program.code.floatProbesFrom(n, probes[:])
 		}
 		probe := &probes[n%decodeBatch]
+		if directFPReports && architecture == "arm64" && arm64DirectFPWrite(probe) {
+			addFP(probe.A)
+			continue
+		}
 		key := floatWriteKey{Op: probe.Op, Bits: probe.Bits, Arithmetic: probe.Arithmetic, A: probe.A, B: probe.B, C: probe.C, D: probe.D}
 		if key.Op == machine.OpConst && !backend.IsVectorRegister(key.A) {
 			continue
@@ -90,11 +101,7 @@ func fpClobbersFromPhysical(program physicalProgram, emitter machineEmitter, tar
 				floatWritten[key] = writes
 			}
 			for _, reg := range regs {
-				name := target.RegisterName(reg)
-				if !seen[name] {
-					seen[name] = true
-					result = append(result, name)
-				}
+				addFP(reg)
 			}
 		}
 		if writes {
@@ -179,4 +186,27 @@ func fpClobbersFromPhysical(program physicalProgram, emitter machineEmitter, tar
 		}
 	}
 	return filtered, nil
+}
+
+// directFPReports takes arm64DirectFPWrite's shortcut; tests turn it off to
+// check that the shortcut reports what FloatWrites does.
+var directFPReports = true
+
+// Arm64 writes only A for a scalar FP op whose inputs and destination all
+// live in the FP bank. Such instructions need no temporary registers.
+func arm64DirectFPWrite(i *machine.Instruction) bool {
+	if !backend.IsVectorRegister(i.A) {
+		return false
+	}
+	switch i.Op {
+	case machine.OpConst, machine.OpLiteralLoad:
+		return true
+	case machine.OpFloatUnary, machine.OpFloatBits:
+		return backend.IsVectorRegister(i.B)
+	case machine.OpFloatBinary:
+		return backend.IsVectorRegister(i.B) && backend.IsVectorRegister(i.C)
+	case machine.OpFloatFMA:
+		return backend.IsVectorRegister(i.B) && backend.IsVectorRegister(i.C) && backend.IsVectorRegister(i.D)
+	}
+	return false
 }

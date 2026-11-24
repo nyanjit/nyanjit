@@ -13,7 +13,7 @@ func TestFPBankCopyUsesConsumerWidth(t *testing.T) {
 		p := machineProgram{Result: 2, Values: []machineValue{{Bits: metadata}, {Bits: metadata}, {Bits: metadata}},
 			Instructions: []machineInstruction{{Op: mFloatBinary, Arithmetic: ir.OpFAdd, Bits: 32, Dst: 1, A: 0, B: 0},
 				{Op: mFloatUnary, Arithmetic: ir.OpFConvert, Bits: 64, Dst: 2, A: 1}}}
-		q := assignFloatResidency(p, 64)
+		q := assignFloatResidency(p, 64, nil)
 		first := q.Instructions[0]
 		if first.Op != machine.SelectedFloatMove || first.Bits != 32 || q.Values[first.Dst].Bits != 32 {
 			t.Fatalf("metadata%d produced wrong binary32 bank copy: %+v", metadata, first)
@@ -31,7 +31,7 @@ func TestFPBankCopyUsesConsumerWidth(t *testing.T) {
 func TestFConvertCopyUsesSourceWidth(t *testing.T) {
 	for _, dstWidth := range []uint8{32, 64} {
 		p := machineProgram{Result: 1, Values: []machineValue{{Bits: 0}, {Bits: 0}}, Instructions: []machineInstruction{{Op: mFloatUnary, Arithmetic: ir.OpFConvert, Bits: dstWidth, Dst: 1, A: 0}}}
-		q := assignFloatResidency(p, 64)
+		q := assignFloatResidency(p, 64, nil)
 		if q.Instructions[0].Bits != 96-dstWidth {
 			t.Fatal("FConvert bank copy used destination width")
 		}
@@ -42,7 +42,7 @@ func TestFPBankCopiesCacheByWidth(t *testing.T) {
 	p := machineProgram{Result: 2, Exports: []int{1}, Values: []machineValue{{Bits: 0}, {Bits: 0}, {Bits: 0}}, Instructions: []machineInstruction{
 		{Op: mFloatBinary, Arithmetic: ir.OpFAdd, Bits: 32, Dst: 1, A: 0, B: 0},
 		{Op: mFloatBinary, Arithmetic: ir.OpFAdd, Bits: 64, Dst: 2, A: 0, B: 0}}}
-	q := assignFloatResidency(p, 64)
+	q := assignFloatResidency(p, 64, nil)
 	counts := map[uint8]int{}
 	for _, i := range q.Instructions {
 		if i.Op == machine.SelectedFloatMove && i.A == 0 {

@@ -37,6 +37,8 @@ const allocationCheckEnabled = true
 // checking covers frames/storage, not full SSA/Var identity, and Online and
 // specialized paired386/vector operand reads remain incomplete.
 type allocationChecker struct {
+	loopHomes      *loopConstantHomes
+	loopRestores   uint64
 	literalTokens  map[string]uint64
 	entryHomes     map[int]exportLocation
 	callWitnesses  []allocationCallSummary
@@ -206,6 +208,15 @@ func newAllocationChecker(p machineProgram, t machineTarget, e *physicalEmitter,
 			}
 		}
 	}
+	c.loopHomes = e.loopHomes
+	if c.loopHomes != nil {
+		for _, home := range c.loopHomes.homes {
+			if c.regs[home.reg] != 0 && c.err == nil {
+				c.err = c.fail(t.RegisterName(home.reg), "conflicting loop entry register", 0, c.regs[home.reg])
+			}
+		}
+		c.seedLoopConstants(c.loopHomes)
+	}
 	return c
 }
 func (c *allocationChecker) fresh() uint64 {
@@ -298,6 +309,12 @@ func (c *allocationChecker) flush(region, allowed int) error {
 		}
 		c.cursor++
 		allocationCheckTotals.physical.Add(1)
+	}
+	if c.err != nil {
+		return c.err
+	}
+	if err := c.checkLoopConstants(c.loopHomes); err != nil {
+		return err
 	}
 	if ins.Op == machine.SelectedHomeSet {
 		allocationCheckTotals.homeSets.Add(1)
@@ -461,6 +478,9 @@ func (c *allocationChecker) flush(region, allowed int) error {
 }
 
 func (c *allocationChecker) physical(p machine.Instruction) error {
+	if c.loopHomes != nil && allocationCallOp(p) {
+		c.loopRestores = c.loopHomes.mask[1]
+	}
 	resultWidth := c.physicalResultWidth(p)
 	defer c.markWrites(p)
 	if err := c.physicalReads(p); err != nil {
@@ -775,7 +795,9 @@ func (c *allocationChecker) advance() error {
 		c.cursor++
 		allocationCheckTotals.physical.Add(1)
 	}
-	return nil
+	// markWrites records its findings, such as a write into a reserved
+	// constant home, in c.err.
+	return c.err
 }
 func (c *allocationChecker) operands(ids []int, regs []physReg, flags bool) (err error) {
 	c.inputCount = copy(c.inputRegs[:], regs)

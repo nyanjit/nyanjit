@@ -221,6 +221,18 @@ func lowerControlProgram(b *loweringInput, options compileOptions, kind emission
 		}
 		fpRegisters = available
 	}
+	var loopBlocks []*loopConstantHomes
+	if graph := loopHomeGraph(b, options); graph != nil {
+		defer graph.release()
+		loopBlocks = graph.loopHomePlan(b, fpRegisters, blockOf)
+		if len(loopBlocks) != 0 {
+			e.entryLoopHomes = loopBlocks[0]
+			e.loopLabelHomes = resetBuffer(&graph.scratch.loopHomes.labels, len(blockOf))
+			for label, block := range blockOf {
+				e.loopLabelHomes[label] = loopBlocks[block]
+			}
+		}
+	}
 	// Labels bound before the same segment alias one block, whose
 	// parameter reads use a single list of homes; validation requires their
 	// parameters to match, so later aliases share the first label's homes.
@@ -348,6 +360,9 @@ func lowerControlProgram(b *loweringInput, options compileOptions, kind emission
 		// Steps point into segments, which holds every segment in one array.
 		segments = append(segments, b.controlSegment(step, predicate, &arena))
 		segment := &segments[len(segments)-1]
+		if len(loopBlocks) != 0 {
+			segment.loopHomes = loopBlocks[len(segments)-1]
+		}
 		if predicate != nil {
 			// Constants consumed as compare immediates do not need edge spill homes.
 			used := map[int]bool{}

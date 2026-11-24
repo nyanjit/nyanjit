@@ -19,7 +19,7 @@ func TestFPDataMemoryResidency(t *testing.T) {
 			for n := 0; n < tc.ints; n++ {
 				p.Instructions = append(p.Instructions, machineInstruction{Op: mStore32, Dst: -1, A: 0, B: 1, Bits: 32})
 			}
-			q := assignFloatResidency(p, 64)
+			q := assignFloatResidency(p, 64, nil)
 			if q.Values[1].Class != tc.want {
 				t.Fatalf("class %v want %v", q.Values[1].Class, tc.want)
 			}

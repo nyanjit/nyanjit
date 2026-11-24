@@ -560,8 +560,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 		}
 	}
 	markFloatingHomeGets(&program)
+	loopHomes := emitter.(*physicalEmitter).loopHomes
 	if len(floatRegisters(target.Architecture())) != 0 {
-		program = assignFloatResidency(program, target.RegisterBits(), allocState)
+		program = assignFloatResidency(program, target.RegisterBits(), loopHomes, allocState)
 	}
 	program = foldFloatLiterals(program, allocState)
 	if validator, ok := target.(interface{ validateProgram(machineProgram) error }); ok {
@@ -613,6 +614,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 		reservedHomeMask = program.HomePlan.ReservedRegions[activeHomeRegion]
 	}
 	homeReserved := func(r physReg) bool {
+		if loopHomes.reserves(r) {
+			return true
+		}
 		if cachedHomeMask {
 			return reservedHomeMask[int(r)/64]&(uint64(1)<<(uint(r)%64)) != 0
 		}
@@ -1148,6 +1152,16 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			written[physReg(h.Register)] = true
 		}
 		callHomeSaved = callHomeSaved[:0]
+		if loopHomes != nil {
+			loopHomes.write(emitter, target)
+			for id, v := range program.Values {
+				if v.Constant && v.EntryReg >= 0 && alloc.Remaining(id) > 0 {
+					if err := alloc.Claim(id, regalloc.SingleRegister(physReg(v.EntryReg))); err != nil {
+						return err
+					}
+				}
+			}
+		}
 		return nil
 	}
 	var allocationCheck *allocationChecker
@@ -1215,7 +1229,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			}
 			h.Slot += int(ins.Imm) * int(64/target.RegisterBits())
 			if ins.Op == machine.SelectedHomeSet {
-				if h.Register >= 0 && program.Values[ins.A].Constant && program.Values[ins.A].Symbol == "" && valueWords(ins.A) == 1 {
+				if h.Register >= 0 && program.Values[ins.A].Constant && program.Values[ins.A].EntryReg < 0 && program.Values[ins.A].Symbol == "" && valueWords(ins.A) == 1 {
 					if err := spillHomeOwner(physReg(h.Register), regalloc.Pins{}); err != nil {
 						return physicalProgram{}, 0, registerWrites{}, err
 					}

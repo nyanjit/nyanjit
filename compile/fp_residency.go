@@ -28,7 +28,7 @@ func fpInstruction(i machineInstruction) bool {
 // bit manipulation, outgoing arguments, scalar label homes and returns.
 // With temps, the result's values and instructions live in its buffers
 // until the next call.
-func assignFloatResidency(program machineProgram, wordBits uint8, temps ...*allocationTemps) machineProgram {
+func assignFloatResidency(program machineProgram, wordBits uint8, loopHomes *loopConstantHomes, temps ...*allocationTemps) machineProgram {
 	needed := program.ResultAsFloat
 	needed = needed || program.HomePlan.NeedsFloating()
 	for _, v := range program.Values {
@@ -185,7 +185,28 @@ func assignFloatResidency(program machineProgram, wordBits uint8, temps ...*allo
 		general[id] = copy
 		return copy
 	}
+	// Homes share one selected value per register, even for distinct
+	// OpConsts with the same width and bits.
+	var homeIDs [32]int
 	toFloat := func(id int, bits uint8) int {
+		source := &program.Values[id]
+		if loopHomes != nil && source.Constant && source.Symbol == "" && bits == width(id) &&
+			id < len(generalUses) && generalUses[id] == 0 {
+			key := loopConstantKey{bits, source.Imm}
+			for n, home := range loopHomes.homes {
+				if home.key != key {
+					continue
+				}
+				if homeIDs[n] != 0 {
+					return homeIDs[n] - 1
+				}
+				copy := addValue(bits, backend.Float)
+				v := &program.Values[copy]
+				v.Constant, v.Imm, v.EntryReg = true, key.imm, int(home.reg)
+				homeIDs[n] = copy + 1
+				return copy
+			}
+		}
 		if program.Values[id].Class == backend.Float && width(id) == bits {
 			return id
 		}

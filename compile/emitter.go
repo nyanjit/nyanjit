@@ -103,6 +103,7 @@ type flagState = machine.FlagState
 // physicalEmitter adapts allocator operations to a machine.Stream and handles
 // ABI frame and result placement. It never assembles code.
 type physicalEmitter struct {
+	loopHomes           *loopConstantHomes
 	arm64ScalarLiterals bool // scalar constants can use arm64 register forms
 	harden              bool
 	hardenComparisons   bool

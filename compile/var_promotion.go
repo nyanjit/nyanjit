@@ -172,6 +172,7 @@ type promotionScratch struct {
 	stack                                                       []promotionFrame
 	isFailed                                                    []bool
 	load                                                        promotionLoad
+	loopHomes                                                   loopHomeScratch
 }
 
 type promotionFrame struct{ b, next int }
@@ -194,6 +195,7 @@ func newVariablePromoter(p *ir.Program, facts *programFacts, policy promotionPol
 
 // release pools pr unless its lists have grown past scratchBufferLimit.
 func (pr *variablePromoter) release() {
+	pr.scratch.loopHomes.release()
 	if bufferBytes(pr.getRepl) > scratchBufferLimit || bufferBytes(pr.blocks) > scratchBufferLimit || bufferBytes(pr.phis) > scratchBufferLimit {
 		return
 	}

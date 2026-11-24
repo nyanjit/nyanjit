@@ -369,6 +369,22 @@ func assignLabelHomes(e *Emitter, b *loweringInput, options compileOptions, targ
 		slots := carve(labelInts, count)[:count]
 		e.labelWords[label], e.labelRegisters[label], e.labelSlots[label] = words, regs, slots
 		fp := floating(label)
+		bank, fpSkip := fpRegisters, &skipFP
+		var mask *loopConstantHomes
+		if e.loopLabelHomes != nil {
+			mask = e.loopLabelHomes[label]
+		}
+		if mask != nil {
+			var available [32]physReg
+			bank = available[:0]
+			for _, r := range fpRegisters {
+				if !mask.reserves(r) {
+					bank = append(bank, r)
+				}
+			}
+			local := 0
+			fpSkip = &local
+		}
 		bits := int(target.RegisterBits())
 		if classes.crowded(label, count, len(registers)) {
 			// The positional rule: the i-th FP and the i-th general
@@ -379,8 +395,8 @@ func assignLabelHomes(e *Emitter, b *loweringInput, options compileOptions, targ
 			for i := range regs {
 				words[i] = uint8((int(control.ParamBits[label][i]) + bits - 1) / bits)
 				regs[i], slots[i] = -1, -1
-				if i < len(fp) && fp[i] && fpIndex < len(fpRegisters) {
-					regs[i] = int(fpRegisters[fpIndex])
+				if i < len(fp) && fp[i] && fpIndex < len(bank) {
+					regs[i] = int(bank[fpIndex])
 					fpIndex++
 					continue
 				} else if words[i] == 1 && registerIndex < len(positional) {
@@ -408,7 +424,7 @@ func assignLabelHomes(e *Emitter, b *loweringInput, options compileOptions, targ
 				regs[i], slots[i] = -1, -1
 				r := classes.register(classes.root(label, i))
 				isFP := i < len(fp) && fp[i]
-				if r >= 0 && taken[r] != stamp && backend.IsVectorRegister(physReg(r)) == isFP && (isFP || words[i] == 1) {
+				if r >= 0 && taken[r] != stamp && !mask.reserves(physReg(r)) && backend.IsVectorRegister(physReg(r)) == isFP && (isFP || words[i] == 1) {
 					regs[i], taken[r] = r, stamp
 				}
 			}
@@ -418,7 +434,7 @@ func assignLabelHomes(e *Emitter, b *loweringInput, options compileOptions, targ
 				}
 				root := classes.root(label, i)
 				if i < len(fp) && fp[i] {
-					if r := pick(fpRegisters, len(fpRegisters), &skipFP, stamp); r >= 0 {
+					if r := pick(bank, len(bank), fpSkip, stamp); r >= 0 {
 						regs[i], taken[r], claimed[r] = r, stamp, true
 						classes.setRegister(root, r)
 						continue

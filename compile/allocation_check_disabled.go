@@ -8,6 +8,10 @@ const allocationCheckEnabled = false
 
 type allocationChecker struct{}
 
+func checkLoopConstantEdge(machineTarget, *physicalEmitter, *loopConstantHomes, *loopConstantHomes, int) error {
+	return nil
+}
+
 func newAllocationChecker(machineProgram, machineTarget, *physicalEmitter, *regalloc.Residency) *allocationChecker {
 	return nil
 }

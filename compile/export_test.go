@@ -60,3 +60,21 @@ func WithoutVarPromotion(t interface{ Cleanup(func()) }) {
 	variablePromotion = false
 	t.Cleanup(func() { variablePromotion = old })
 }
+
+// WithoutLoopConstantHomes lowers without constant homes for the rest of t,
+// the reference that tests of constant homes compare against. Tests that use
+// it must not run in parallel.
+func WithoutLoopConstantHomes(t interface{ Cleanup(func()) }) {
+	old := loopHomesOn
+	loopHomesOn = false
+	t.Cleanup(func() { loopHomesOn = old })
+}
+
+// WithoutDirectFPReports reports FP clobbers through FloatWrites alone for
+// the rest of t, the reference for the arm64 shortcut. Tests that use it
+// must not run in parallel.
+func WithoutDirectFPReports(t interface{ Cleanup(func()) }) {
+	old := directFPReports
+	directFPReports = false
+	t.Cleanup(func() { directFPReports = old })
+}

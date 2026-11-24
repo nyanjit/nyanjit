@@ -50,6 +50,7 @@ type emissionStep struct {
 }
 
 type builderSegment struct {
+	loopHomes   *loopConstantHomes
 	start       int
 	ops         []instruction
 	leaves      []scopeEvent
@@ -77,6 +78,8 @@ type Emitter struct {
 	labels         []bool
 	labelSlots     [][]int
 	labelRegisters [][]int
+	loopLabelHomes []*loopConstantHomes
+	entryLoopHomes *loopConstantHomes
 	labelWords     [][]uint8
 	labelBits      [][]uint8
 	reservedSlots  int
@@ -433,6 +436,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			a.emitters = keepArena(emitterChunk, &a.history.emitters, emitterCount)
 		}()
 	}
+	var fragmentLoopHomes *loopConstantHomes
 	leaseFragmentEmitter := func() machineEmitter {
 		if len(emitterChunk) == cap(emitterChunk) {
 			emitterChunk = make([]physicalEmitter, 0, min(16, max(2, 2*cap(emitterChunk))))
@@ -442,6 +446,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		emitter := newMachineEmitterIn(&emitterChunk[len(emitterChunk)-1], options, e.scratch)
 		if emitter != nil {
 			emitter.(*physicalEmitter).bodyBuffer = bodyBuffer
+			emitter.(*physicalEmitter).loopHomes = fragmentLoopHomes
 		}
 		return emitter
 	}
@@ -549,6 +554,9 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		}
 		if step.segment != nil && step.segment.skip {
 			continue
+		}
+		if step.segment != nil {
+			fragmentLoopHomes = step.segment.loopHomes
 		}
 		if e.scratch != nil {
 			e.scratch.machine.Rewind(1)
@@ -1162,21 +1170,12 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	var floatTreeCompare physicalInsn
 	var floatTreeCondition ir.BranchCondition
 	var floatPair floatPairBranch
-	emitEdgeArgs := func(label ir.Label, ids []int) (edgeErr error) {
+	emitEdgeArgs := func(label ir.Label, ids []int) error {
 		if len(ids) == 0 {
 			return nil
 		}
 		if label < 0 || int(label) >= len(e.labelSlots) || len(ids) != len(e.labelSlots[label]) {
 			return ErrInvalidFunction
-		}
-		if allocationCheckEnabled {
-			edgeCheck := newAllocationEdgeCheckerFromSnapshot(target, stream, ids, currentHomes, currentSlots, e.labelRegisters[label], e.labelSlots[label], e.labelWords[label], currentAllocationSnapshot)
-			edgeCheck.checkEntry(allocationLabelEntries[label])
-			defer func() {
-				if edgeErr == nil {
-					edgeErr = edgeCheck.end()
-				}
-			}()
 		}
 		if currentHomes != nil {
 			plan, err := planEdgeTransfer(ids, e.labelRegisters[label], e.labelSlots[label],
@@ -1761,6 +1760,43 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		}
 		return nil
 	}
+	var currentLoopHomes *loopConstantHomes
+	edgeLoopHomes := func(label ir.Label) *loopConstantHomes {
+		if e.loopLabelHomes != nil && e.loopLabelHomes[label] != currentLoopHomes {
+			return e.loopLabelHomes[label]
+		}
+		return nil
+	}
+	// checkedEdge emits an edge to label: the argument moves, then the
+	// constant homes label needs. The checks cover the whole edge, so
+	// neither part can clobber what the other establishes.
+	checkedEdge := func(label ir.Label, args []int) error {
+		start := 0
+		var edgeCheck *allocationEdgeChecker
+		if allocationCheckEnabled {
+			start = len(stream.machineStream().Instructions())
+			// The edges emitEdgeArgs accepts with arguments, as before.
+			if len(args) != 0 && label >= 0 && int(label) < len(e.labelSlots) && len(args) == len(e.labelSlots[label]) {
+				edgeCheck = newAllocationEdgeCheckerFromSnapshot(target, stream, args, currentHomes, currentSlots, e.labelRegisters[label], e.labelSlots[label], e.labelWords[label], currentAllocationSnapshot)
+				edgeCheck.checkEntry(allocationLabelEntries[label])
+			}
+		}
+		if err := emitEdgeArgs(label, args); err != nil {
+			return err
+		}
+		edgeLoopHomes(label).write(stream, target)
+		if allocationCheckEnabled {
+			if edgeCheck != nil {
+				if err := edgeCheck.end(); err != nil {
+					return err
+				}
+			}
+			if e.loopLabelHomes != nil {
+				return checkLoopConstantEdge(target, stream, currentLoopHomes, e.loopLabelHomes[label], start)
+			}
+		}
+		return nil
+	}
 	// edgeMoves emits the moves of side 0 (to label) or 1 (to other) of the
 	// edges of step id.
 	edgeMoves := func(id, side int) error {
@@ -1772,9 +1808,19 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		}
 		step := e.steps[id]
 		if side == 0 {
-			return emitEdgeArgs(step.label, step.args)
+			return checkedEdge(step.label, step.args)
 		}
-		return emitEdgeArgs(step.other, step.otherArgs)
+		return checkedEdge(step.other, step.otherArgs)
+	}
+	entryStart := 0
+	if allocationCheckEnabled {
+		entryStart = len(stream.machineStream().Instructions())
+	}
+	e.entryLoopHomes.write(stream, target)
+	if allocationCheckEnabled {
+		if err := checkLoopConstantEdge(target, stream, nil, e.entryLoopHomes, entryStart); err != nil {
+			return emissionArtifact{}, abi.EmissionReport{}, err
+		}
 	}
 	for id, step := range e.steps {
 		switch step.kind {
@@ -1785,6 +1831,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			}
 		case stepBuilder:
 			if step.segment != nil {
+				currentLoopHomes = step.segment.loopHomes
 				currentOps = step.segment.ops
 			} else {
 				currentOps = step.fragment.Instructions
@@ -1862,7 +1909,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			if onlinePredicates != nil && onlinePredicates[id] != nil {
 				step.predicate = onlinePredicates[id]
 			}
-			moves := len(step.args)+len(step.otherArgs) != 0
+			moves := len(step.args)+len(step.otherArgs) != 0 || edgeLoopHomes(step.label) != nil || edgeLoopHomes(step.other) != nil
 			if onlineEdges != nil {
 				// A clamp runs on the success edge's own path.
 				moves = len(onlineEdges[id][0])+len(onlineEdges[id][1]) != 0 || onlineClamps != nil && onlineClamps[id] >= 0
@@ -1926,7 +1973,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				}
 			}
 		case stepTable:
-			if err := emitJumpTable(stream, target, step, currentSlots, currentResult, currentResultRegister, edgeRegisters, edgeScratch, &written, newInternalLabel, bindInternal, emitEdgeArgs); err != nil {
+			if err := emitJumpTable(stream, target, step, currentSlots, currentResult, currentResultRegister, edgeRegisters, edgeScratch, &written, newInternalLabel, bindInternal, checkedEdge); err != nil {
 				return emissionArtifact{}, abi.EmissionReport{}, err
 			}
 		case stepExit:

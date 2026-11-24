@@ -254,7 +254,7 @@ func prepareOnline(program machineProgram, target machineTarget, emitter machine
 	}
 	markFloatingHomeGets(&program)
 	if len(floatRegisters(target.Architecture())) != 0 {
-		program = assignFloatResidency(program, target.RegisterBits(), t)
+		program = assignFloatResidency(program, target.RegisterBits(), nil, t)
 	}
 	program = foldFloatLiterals(program, t)
 	if validator, ok := target.(interface{ validateProgram(machineProgram) error }); ok {

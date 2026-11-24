@@ -14,7 +14,7 @@ import (
 
 func Test386FloatCopiesKeepABIWords(t *testing.T) {
 	p := machineProgram{Result: 1, Values: []machineValue{{Bits: 64, Words: 2}, {Bits: 64, Words: 2}}, Instructions: []machineInstruction{{Op: mFloatUnary, Arithmetic: ir.OpFSqrt, Bits: 64, Dst: 1, A: 0}}}
-	q := assignFloatResidency(p, 32)
+	q := assignFloatResidency(p, 32, nil)
 	for _, i := range q.Instructions {
 		if i.Op == machine.SelectedFloatMove && (q.Values[i.Dst].Words != 2 || q.Values[i.A].Words != 2) {
 			t.Fatalf("copy lost ABI word count: %+v", i)
