@@ -70,29 +70,45 @@ type builderSegment struct {
 // Emitter lays out Builder fragments, assigns PCs, and resolves labels.
 // Label arguments use their final register or spill homes across fragments.
 type Emitter struct {
-	source         *ir.Program
-	homePlan       *machine.HomePlan
-	facts          *programFacts
-	scratch        *compileScratch
-	steps          []emissionStep
-	labels         []bool
-	labelSlots     [][]int
-	labelRegisters [][]int
-	loopLabelHomes []*loopConstantHomes
-	entryLoopHomes *loopConstantHomes
-	labelWords     [][]uint8
-	labelBits      [][]uint8
-	reservedSlots  int
+	source   *ir.Program
+	homePlan *machine.HomePlan
+	claims   functionClaims
+	facts    *programFacts
+	scratch  *compileScratch
+	steps    []emissionStep
+	labels   []bool
+	// blockOf maps each label to its block, and entries holds each block's
+	// entry record (see blockEntry).
+	blockOf []int
+	entries []blockEntry
+	// hasLoopHomes reports constant homes in some block; compactLoops an
+	// amd64 compact-loop pin in some block.
+	hasLoopHomes, compactLoops bool
+	labelBits                  [][]uint8
+	reservedSlots              int
 	// homeSlots are the reserved slots of the variable homes, which
 	// reservedSlots follows with the label parameters'.
 	homeSlots int
-	// compactPins is, per label, the parameter amd64 compact loops keep in
-	// RCX for LOOP, or -1; nil when there is none.
-	compactPins []int
-	hasValue    bool
+	hasValue  bool
 	// preserve marks registers a previous lowering pass wrote without
 	// saving; lower plans their entry saves up front.
 	preserve registerWrites
+}
+
+// loopHomesOf returns the constant homes live at label's entry, or nil.
+func (e *Emitter) loopHomesOf(label ir.Label) *loopConstantHomes {
+	if !e.hasLoopHomes {
+		return nil
+	}
+	return e.entry(label).loop
+}
+
+// entryLoop returns the constant homes the function entry writes, or nil.
+func (e *Emitter) entryLoop() *loopConstantHomes {
+	if !e.hasLoopHomes {
+		return nil
+	}
+	return e.entries[0].loop
 }
 
 // NewEmitter returns an empty Emitter.
@@ -113,11 +129,12 @@ func (e *Emitter) validLabel(label ir.Label) bool {
 }
 
 func (e *Emitter) edgeHasWide(label ir.Label) bool {
-	if e == nil || label < 0 || int(label) >= len(e.labelWords) {
+	if e == nil || label < 0 || int(label) >= len(e.blockOf) {
 		return false
 	}
-	for n, words := range e.labelWords[label] {
-		if words > 1 && (e.labelRegisters[label][n] < 0 || !backend.IsVectorRegister(physReg(e.labelRegisters[label][n]))) {
+	entry := e.entry(label)
+	for n, words := range entry.words {
+		if words > 1 && (entry.registers[n] < 0 || !backend.IsVectorRegister(physReg(entry.registers[n]))) {
 			return true
 		}
 	}
@@ -330,10 +347,10 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	maxLogicalSlots := 0
 	// Label slots are written by edges even when the destination fragment never
 	// reads a parameter. They must not overlap edge scratch or ABI save slots.
-	for label, list := range e.labelSlots {
-		for n, slot := range list {
+	for _, entry := range e.entries {
+		for n, slot := range entry.slots {
 			if slot >= 0 {
-				maxLogicalSlots = max(maxLogicalSlots, slot+int(e.labelWords[label][n]))
+				maxLogicalSlots = max(maxLogicalSlots, slot+int(entry.words[n]))
 			}
 		}
 	}
@@ -583,7 +600,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 					program.ExportRegisters[i] = -1
 					for j, arg := range edge.args {
 						if arg == value {
-							program.ExportRegisters[i] = e.labelRegisters[edge.label][j]
+							program.ExportRegisters[i] = e.entry(edge.label).registers[j]
 							break
 						}
 					}
@@ -601,14 +618,14 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 					program.ExportRegisters[i] = -1
 					for j, arg := range edge.args {
 						if arg == value {
-							program.ExportRegisters[i] = e.labelRegisters[edge.label][j]
+							program.ExportRegisters[i] = e.entry(edge.label).registers[j]
 							break
 						}
 					}
 					if program.ExportRegisters[i] < 0 {
 						for j, arg := range edge.otherArgs {
 							if arg == value {
-								program.ExportRegisters[i] = e.labelRegisters[edge.other][j]
+								program.ExportRegisters[i] = e.entry(edge.other).registers[j]
 								break
 							}
 						}
@@ -631,7 +648,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 						args  []int
 					}{{edge.label, edge.args}, {edge.other, edge.otherArgs}} {
 						for index, arg := range destination.args {
-							if arg == value && e.labelRegisters[destination.label][index] != 1 {
+							if arg == value && e.entry(destination.label).registers[index] != 1 {
 								cheap = false
 							}
 						}
@@ -747,7 +764,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			return emissionArtifact{}, abi.EmissionReport{}, err
 		}
 		if directJump && (err != nil ||
-			!edgeCanUseHomes(e.steps[id+1].args, e.labelRegisters[e.steps[id+1].label], e.labelSlots[e.steps[id+1].label],
+			!edgeCanUseHomes(e.steps[id+1].args, e.entry(e.steps[id+1].label).registers, e.entry(e.steps[id+1].label).slots,
 				program.Exports, physical.exportHomes, target.Registers().AppendTo(edgeRegisterBuffer[:0]), target.ScratchRegister())) {
 			s := step.segment
 			program, err = selectProgramExports(s.ops, s.leaves, s.arity, s.result, s.exports, target, e.scratch)
@@ -769,9 +786,9 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		if directBranch && (err != nil ||
 			(options.Harden || !predicateFullyDecidedByFlags(e.steps[id+1].predicate, stepOps(step), physical.flags, target.Architecture())) &&
 				!predicateCanUseRegisterHomes(e.steps[id+1].predicate, program.Exports, physical.exportHomes, immediates) ||
-			!edgeCanUseHomes(e.steps[id+1].args, e.labelRegisters[e.steps[id+1].label], e.labelSlots[e.steps[id+1].label],
+			!edgeCanUseHomes(e.steps[id+1].args, e.entry(e.steps[id+1].label).registers, e.entry(e.steps[id+1].label).slots,
 				program.Exports, physical.exportHomes, target.Registers().AppendTo(edgeRegisterBuffer[:0]), target.ScratchRegister()) ||
-			!edgeCanUseHomes(e.steps[id+1].otherArgs, e.labelRegisters[e.steps[id+1].other], e.labelSlots[e.steps[id+1].other],
+			!edgeCanUseHomes(e.steps[id+1].otherArgs, e.entry(e.steps[id+1].other).registers, e.entry(e.steps[id+1].other).slots,
 				program.Exports, physical.exportHomes, target.Registers().AppendTo(edgeRegisterBuffer[:0]), target.ScratchRegister())) {
 			s := step.segment
 			program, err = selectProgramExports(s.ops, s.leaves, s.arity, s.result, s.exports, target, e.scratch)
@@ -933,8 +950,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	edgeRegisters := []physReg{}
 	var availableScanBuffer [64]physReg
 	for _, r := range target.Registers().AppendTo(availableScanBuffer[:0]) {
-		if (e.homePlan == nil || !e.homePlan.Reserved[r]) &&
-			(options.Stack != abi.StackNoUse || r != target.WorkspaceRegister()) {
+		if e.claims.edgeTemporary(r, nil) {
 			edgeRegisters = append(edgeRegisters, r)
 		}
 	}
@@ -970,7 +986,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				}
 				words := 0
 				for i := range step.args {
-					words += int(e.labelWords[label][i])
+					words += int(e.entry(label).words[i])
 				}
 				edgeTempSlots = max(edgeTempSlots, words)
 			}
@@ -985,7 +1001,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				}
 				words := 0
 				for i := range edge.args {
-					words += int(e.labelWords[edge.label][i])
+					words += int(e.entry(edge.label).words[i])
 				}
 				if words > edgeTempSlots {
 					edgeTempSlots = words
@@ -1006,7 +1022,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			continue
 		}
 		for _, edge := range edges {
-			plan, err := planEdgeTransfer(edge.args, e.labelRegisters[edge.label], e.labelSlots[edge.label],
+			plan, err := planEdgeTransfer(edge.args, e.entry(edge.label).registers, e.entry(edge.label).slots,
 				exportHomes[id-1], edgeRegisters, edgeScratch)
 			if err != nil {
 				return emissionArtifact{}, abi.EmissionReport{}, err
@@ -1014,13 +1030,13 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			if plan.slots > edgeTempSlots {
 				edgeTempSlots = plan.slots
 			}
-			scratchHeld = scratchHeld || convertBinary32 && edgeConvertsOverScratch(edge.args, e.labelRegisters[edge.label], exportHomes[id-1], plan)
+			scratchHeld = scratchHeld || convertBinary32 && edgeConvertsOverScratch(edge.args, e.entry(edge.label).registers, exportHomes[id-1], plan)
 		}
 	}
 	edgeScratchSlot := edgeTempBase + edgeTempSlots
 	needsEdgeScratchSave := onlineEdges == nil && (target.RegisterBits() == 32 || options.Stack == abi.StackNoUse || scratchHeld)
-	for _, regs := range e.labelRegisters {
-		for _, r := range regs {
+	for _, entry := range e.entries {
+		for _, r := range entry.registers {
 			needsEdgeScratchSave = needsEdgeScratchSave || onlineEdges == nil && r >= 0 && backend.IsVectorRegister(physReg(r))
 		}
 	}
@@ -1174,11 +1190,12 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		if len(ids) == 0 {
 			return nil
 		}
-		if label < 0 || int(label) >= len(e.labelSlots) || len(ids) != len(e.labelSlots[label]) {
+		if label < 0 || int(label) >= len(e.blockOf) || len(ids) != len(e.entry(label).slots) {
 			return ErrInvalidFunction
 		}
+		entry := e.entry(label)
 		if currentHomes != nil {
-			plan, err := planEdgeTransfer(ids, e.labelRegisters[label], e.labelSlots[label],
+			plan, err := planEdgeTransfer(ids, entry.registers, entry.slots,
 				currentHomes, edgeRegisters, edgeScratch)
 			if err != nil || plan.slots > edgeTempSlots {
 				return fmt.Errorf("edge to label %d needs %d temporary slots (available %d; transfer error %v): %w", label, plan.slots, edgeTempSlots, err, ErrBackendLimit)
@@ -1230,19 +1247,19 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			// Store overflow parameters before moving register destinations so
 			// every register source still contains its outgoing value.
 			var orderBuffer [16]int
-			order, err := orderEdgeSlots(orderBuffer[:0], sources, e.labelRegisters[label], e.labelSlots[label])
+			order, err := orderEdgeSlots(orderBuffer[:0], sources, entry.registers, entry.slots)
 			if err != nil {
 				return err
 			}
 			// A conversion for a slot may find the scratch holding a source.
-			saveScratch := convertBinary32 && edgeConvertsOverScratch(ids, e.labelRegisters[label], currentHomes, plan)
+			saveScratch := convertBinary32 && edgeConvertsOverScratch(ids, entry.registers, currentHomes, plan)
 			scratchSaved := false
 			for _, i := range order {
-				if e.labelRegisters[label][i] >= 0 {
+				if entry.registers[i] >= 0 {
 					continue
 				}
 				home := sources[i]
-				destination := e.labelSlots[label][i]
+				destination := entry.slots[i]
 				if convertBinary32 && home.Float && home.Bits == 32 && (home.Register >= 0 || home.Slot >= 0) {
 					// Overflow label slots hold integer bits, including when a
 					// different edge gives the same value an FP register home.
@@ -1280,10 +1297,10 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				}
 			}
 			for i, home := range sources {
-				if e.labelRegisters[label][i] < 0 {
+				if entry.registers[i] < 0 {
 					continue
 				}
-				dst := physReg(e.labelRegisters[label][i])
+				dst := physReg(entry.registers[i])
 				if home.Register >= 0 {
 					if src := physReg(home.Register); src != dst {
 						moves = append(moves, edgeMove{src: src, dst: dst, slot: -1, bits: e.labelWidth(label, i), nativeFP: backend.IsVectorRegister(src)})
@@ -1312,7 +1329,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 					temporary := physReg(0)
 					hasTemporary := false
 					occupied := make(map[physReg]bool)
-					for _, register := range e.labelRegisters[label] {
+					for _, register := range entry.registers {
 						if register >= 0 {
 							occupied[physReg(register)] = true
 						}
@@ -1324,7 +1341,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 						}
 					}
 					for _, candidate := range edgeRegisters {
-						if !occupied[candidate] {
+						if !occupied[candidate] && e.claims.edgeTemporary(candidate, e.loopHomesOf(label)) {
 							temporary, hasTemporary = candidate, true
 							break
 						}
@@ -1414,35 +1431,35 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				if !ok {
 					return ErrInvalidFunction
 				}
-				for word := 0; word < int(e.labelWords[label][i]); word++ {
+				for word := 0; word < int(entry.words[i]); word++ {
 					withScratch(func() {
 						emitHomeReload(stream, reg, slot+word)
 						emitHomeSpill(stream, reg, edgeTempBase+offset+word)
 					})
 				}
-				offset += int(e.labelWords[label][i])
+				offset += int(entry.words[i])
 			}
 			offset = 0
 			for i := range ids {
-				if destination := e.labelRegisters[label][i]; destination >= 0 && backend.IsVectorRegister(physReg(destination)) {
+				if destination := entry.registers[i]; destination >= 0 && backend.IsVectorRegister(physReg(destination)) {
 					emitHomeReload(stream, physReg(destination), edgeTempBase+offset, e.labelWidth(label, i))
 					written[physReg(destination)] = true
-					offset += int(e.labelWords[label][i])
+					offset += int(entry.words[i])
 					continue
 				}
-				for word := 0; word < int(e.labelWords[label][i]); word++ {
-					if destination := e.labelRegisters[label][i]; destination >= 0 {
+				for word := 0; word < int(entry.words[i]); word++ {
+					if destination := entry.registers[i]; destination >= 0 {
 						emitHomeReload(stream, physReg(destination), edgeTempBase+offset+word)
 						written[physReg(destination)] = true
 						scratchLive = scratchLive || physReg(destination) == reg
 					} else {
 						withScratch(func() {
 							emitHomeReload(stream, reg, edgeTempBase+offset+word)
-							emitHomeSpill(stream, reg, e.labelSlots[label][i]+word)
+							emitHomeSpill(stream, reg, entry.slots[i]+word)
 						})
 					}
 				}
-				offset += int(e.labelWords[label][i])
+				offset += int(entry.words[i])
 			}
 			written[reg] = true
 			return nil
@@ -1452,7 +1469,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			if !ok {
 				return ErrInvalidFunction
 			}
-			if destination := e.labelRegisters[label][i]; destination >= 0 {
+			if destination := entry.registers[i]; destination >= 0 {
 				if target.Architecture() == "386" && backend.IsVectorRegister(physReg(destination)) {
 					emitHomeReload(stream, physReg(destination), slot, e.labelWidth(label, i))
 				} else if backend.IsVectorRegister(physReg(destination)) {
@@ -1468,7 +1485,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			} else {
 				withScratch(func() {
 					emitHomeReload(stream, reg, slot)
-					emitHomeSpill(stream, reg, e.labelSlots[label][i])
+					emitHomeSpill(stream, reg, entry.slots[i])
 				})
 				written[reg] = true
 			}
@@ -1762,63 +1779,99 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	}
 	var currentLoopHomes *loopConstantHomes
 	edgeLoopHomes := func(label ir.Label) *loopConstantHomes {
-		if e.loopLabelHomes != nil && e.loopLabelHomes[label] != currentLoopHomes {
-			return e.loopLabelHomes[label]
+		if loop := e.loopHomesOf(label); loop != currentLoopHomes {
+			return loop
 		}
 		return nil
 	}
-	// checkedEdge emits an edge to label: the argument moves, then the
-	// constant homes label needs. The checks cover the whole edge, so
-	// neither part can clobber what the other establishes.
-	checkedEdge := func(label ir.Label, args []int) error {
-		start := 0
-		var edgeCheck *allocationEdgeChecker
+	// An edge to label establishes the entry record of label's block (see
+	// blockEntry): the argument moves, then the constant homes the block
+	// needs. Every edge goes through beginEdge, its code and finishEdge,
+	// also an edge that needs no code, so that the checker sees every edge:
+	// beginEdge comes before any code on the edge's path, such as a
+	// branch's predicate, and finishEdge after the edge's own code.
+	type edgeInFlight struct {
+		label ir.Label
+		start int
+		check *allocationEdgeChecker
+	}
+	beginEdge := func(label ir.Label, args []int) (edgeInFlight, error) {
+		edge := edgeInFlight{label: label}
+		if !allocationCheckEnabled || onlineEdges != nil {
+			return edge, nil
+		}
+		edge.start = len(stream.machineStream().Instructions())
+		if label < 0 || int(label) >= len(e.blockOf) || len(args) != len(e.entry(label).slots) {
+			return edge, nil // emitEdgeArgs rejects it
+		}
+		if e.blockOf[label] == 0 && e.source.Arity != 0 {
+			return edge, allocationEntryEdgeFinding(target, label)
+		}
+		entry := e.entry(label)
+		edge.check = newAllocationEdgeCheckerFromSnapshot(target, stream, args, currentHomes, currentSlots, entry.registers, entry.slots, entry.words, currentAllocationSnapshot)
+		edge.check.checkEntry(allocationLabelEntries[label])
+		return edge, nil
+	}
+	// skipEdge passes over code emitted since beginEdge that the edge's
+	// path does not run.
+	skipEdge := func(edge *edgeInFlight) {
 		if allocationCheckEnabled {
-			start = len(stream.machineStream().Instructions())
-			// The edges emitEdgeArgs accepts with arguments, as before.
-			if len(args) != 0 && label >= 0 && int(label) < len(e.labelSlots) && len(args) == len(e.labelSlots[label]) {
-				edgeCheck = newAllocationEdgeCheckerFromSnapshot(target, stream, args, currentHomes, currentSlots, e.labelRegisters[label], e.labelSlots[label], e.labelWords[label], currentAllocationSnapshot)
-				edgeCheck.checkEntry(allocationLabelEntries[label])
+			edge.check.skip()
+			edge.start = len(stream.machineStream().Instructions())
+		}
+	}
+	finishEdge := func(edge edgeInFlight) error {
+		if !allocationCheckEnabled || onlineEdges != nil {
+			return nil
+		}
+		if edge.check != nil {
+			if err := edge.check.end(); err != nil {
+				return err
 			}
 		}
-		if err := emitEdgeArgs(label, args); err != nil {
-			return err
-		}
-		edgeLoopHomes(label).write(stream, target)
-		if allocationCheckEnabled {
-			if edgeCheck != nil {
-				if err := edgeCheck.end(); err != nil {
-					return err
-				}
-			}
-			if e.loopLabelHomes != nil {
-				return checkLoopConstantEdge(target, stream, currentLoopHomes, e.loopLabelHomes[label], start)
-			}
+		if e.hasLoopHomes {
+			return checkLoopConstantEdge(target, stream, currentLoopHomes, e.loopHomesOf(edge.label), edge.start)
 		}
 		return nil
 	}
-	// edgeMoves emits the moves of side 0 (to label) or 1 (to other) of the
+	// edgeCode emits the code of side 0 (to label) or 1 (to other) of the
 	// edges of step id.
-	edgeMoves := func(id, side int) error {
+	edgeCode := func(id, side int) error {
 		if onlineEdges != nil {
 			for _, ins := range onlineEdges[id][side] {
 				stream.append(ins)
 			}
 			return nil
 		}
-		step := e.steps[id]
-		if side == 0 {
-			return checkedEdge(step.label, step.args)
+		label, args := e.steps[id].label, e.steps[id].args
+		if side == 1 {
+			label, args = e.steps[id].other, e.steps[id].otherArgs
 		}
-		return checkedEdge(step.other, step.otherArgs)
+		if err := emitEdgeArgs(label, args); err != nil {
+			return err
+		}
+		edgeLoopHomes(label).write(stream, target)
+		return nil
+	}
+	// establishEdge emits an edge with no code before it on its path.
+	establishEdge := func(label ir.Label, args []int) error {
+		edge, err := beginEdge(label, args)
+		if err != nil {
+			return err
+		}
+		if err := emitEdgeArgs(label, args); err != nil {
+			return err
+		}
+		edgeLoopHomes(label).write(stream, target)
+		return finishEdge(edge)
 	}
 	entryStart := 0
 	if allocationCheckEnabled {
 		entryStart = len(stream.machineStream().Instructions())
 	}
-	e.entryLoopHomes.write(stream, target)
+	e.entryLoop().write(stream, target)
 	if allocationCheckEnabled {
-		if err := checkLoopConstantEdge(target, stream, nil, e.entryLoopHomes, entryStart); err != nil {
+		if err := checkLoopConstantEdge(target, stream, nil, e.entryLoop(), entryStart); err != nil {
 			return emissionArtifact{}, abi.EmissionReport{}, err
 		}
 	}
@@ -1901,7 +1954,14 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				}
 			}
 		case stepJump:
-			if err := edgeMoves(id, 0); err != nil {
+			edge, err := beginEdge(step.label, step.args)
+			if err == nil {
+				err = edgeCode(id, 0)
+			}
+			if err == nil {
+				err = finishEdge(edge)
+			}
+			if err != nil {
 				return emissionArtifact{}, abi.EmissionReport{}, err
 			}
 			stream.append(physicalInsn{Op: pJump, Imm: uint64(step.label)})
@@ -1914,9 +1974,22 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				// A clamp runs on the success edge's own path.
 				moves = len(onlineEdges[id][0])+len(onlineEdges[id][1]) != 0 || onlineClamps != nil && onlineClamps[id] >= 0
 			}
+			yes, err := beginEdge(step.label, step.args)
+			if err != nil {
+				return emissionArtifact{}, abi.EmissionReport{}, err
+			}
+			no, err := beginEdge(step.other, step.otherArgs)
+			if err != nil {
+				return emissionArtifact{}, abi.EmissionReport{}, err
+			}
 			if moves {
 				yesEdge, noEdge := newInternalLabel(), newInternalLabel()
 				if err := emitPredicate(step.predicate, yesEdge, noEdge, -1); err != nil {
+					return emissionArtifact{}, abi.EmissionReport{}, err
+				}
+				// Both sides run the predicate; only this one the code
+				// after yesEdge.
+				if err := no.check.catchUp(); err != nil {
 					return emissionArtifact{}, abi.EmissionReport{}, err
 				}
 				bindInternal(yesEdge)
@@ -1943,13 +2016,23 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 					if home.Register >= 0 {
 						written[physReg(home.Register)] = true // the clamp writes the index in place
 					}
+					// The edge passes the clamped index, which its
+					// checks take as the argument.
+					skipEdge(&yes)
 				}
-				if err := edgeMoves(id, 0); err != nil {
+				if err := edgeCode(id, 0); err != nil {
+					return emissionArtifact{}, abi.EmissionReport{}, err
+				}
+				if err := finishEdge(yes); err != nil {
 					return emissionArtifact{}, abi.EmissionReport{}, err
 				}
 				stream.append(physicalInsn{Op: pJump, Imm: uint64(step.label)})
+				skipEdge(&no)
 				bindInternal(noEdge)
-				if err := edgeMoves(id, 1); err != nil {
+				if err := edgeCode(id, 1); err != nil {
+					return emissionArtifact{}, abi.EmissionReport{}, err
+				}
+				if err := finishEdge(no); err != nil {
 					return emissionArtifact{}, abi.EmissionReport{}, err
 				}
 				stream.append(physicalInsn{Op: pJump, Imm: uint64(step.other)})
@@ -1972,8 +2055,15 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 					stream.append(physicalInsn{Op: pJump, Imm: uint64(step.other)})
 				}
 			}
+			// Neither edge needs code; both run the predicate.
+			if err := finishEdge(yes); err != nil {
+				return emissionArtifact{}, abi.EmissionReport{}, err
+			}
+			if err := finishEdge(no); err != nil {
+				return emissionArtifact{}, abi.EmissionReport{}, err
+			}
 		case stepTable:
-			if err := emitJumpTable(stream, target, step, currentSlots, currentResult, currentResultRegister, edgeRegisters, edgeScratch, &written, newInternalLabel, bindInternal, checkedEdge); err != nil {
+			if err := emitJumpTable(stream, target, step, currentSlots, currentResult, currentResultRegister, edgeRegisters, edgeScratch, &written, newInternalLabel, bindInternal, establishEdge); err != nil {
 				return emissionArtifact{}, abi.EmissionReport{}, err
 			}
 		case stepExit:

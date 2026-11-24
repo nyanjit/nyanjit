@@ -2,7 +2,10 @@
 
 package compile
 
-import "github.com/moriyoshi/nyanjit/backend/regalloc"
+import (
+	"github.com/moriyoshi/nyanjit/backend/regalloc"
+	"github.com/moriyoshi/nyanjit/ir"
+)
 
 const allocationCheckEnabled = false
 
@@ -30,7 +33,9 @@ type allocationEdgeChecker struct{}
 func newAllocationEdgeChecker(machineTarget, *physicalEmitter, []int, map[int]exportLocation, map[int]int, []int, []int, []uint8) *allocationEdgeChecker {
 	return nil
 }
-func (*allocationEdgeChecker) end() error { return nil }
+func (*allocationEdgeChecker) end() error     { return nil }
+func (*allocationEdgeChecker) catchUp() error { return nil }
+func (*allocationEdgeChecker) skip()          {}
 
 func (*allocationChecker) cycle(int, int, int, bool)               {}
 func (*allocationChecker) cycleCandidate(physReg, int, bool, bool) {}
@@ -39,6 +44,9 @@ func checkAllocationUnit(*Unit) error                                  { return 
 func checkBaselineAllocationFrame(*baselineEngine, []bPhys, int) error { return nil }
 
 func allocationCheckFailure(error) bool { return false }
+
+func allocationEntryEdgeFinding(machineTarget, ir.Label) error { return nil }
+func checkBlockEntries(*Emitter, machineTarget) error          { return nil }
 
 func (*allocationChecker) allocationResult(err error) error { return err }
 func (*allocationChecker) recordedError() error             { return nil }

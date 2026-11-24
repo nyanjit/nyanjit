@@ -31,7 +31,7 @@ func (p *physicalProgram) attachAllocationSnapshot(c *allocationChecker) {
 	state.alloc = nil
 	state.program = machineProgram{}
 	state.live = nil
-	state.homes = nil
+	state.homes = maps.Clone(c.homes)
 	p.snapshot = &allocationSnapshot{state: state}
 }
 
@@ -56,6 +56,7 @@ func newAllocationEdgeCheckerFromSnapshot(t machineTarget, e *physicalEmitter, i
 	state.constants = maps.Clone(state.constants)
 	state.constantValues = maps.Clone(state.constantValues)
 	state.symbols = maps.Clone(state.symbols)
+	state.homes = maps.Clone(state.homes)
 	state.narrowed = maps.Clone(state.narrowed)
 	state.literalTokens = maps.Clone(state.literalTokens)
 	out := &allocationEdgeChecker{vm: &state, ids: ids, registers: registers, slots: destSlots, words: words, expected: make([][]uint64, len(ids))}

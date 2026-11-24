@@ -300,7 +300,7 @@ func assignLabelHomes(e *Emitter, b *loweringInput, options compileOptions, targ
 		var buffer [96]physReg
 		all := append(buffer[:0], registers...)
 		for _, r := range preservedAllocatable(target) {
-			if !slices.Contains(registers, r) && (b.homes == nil || !b.homes.Reserved[r]) {
+			if !slices.Contains(registers, r) && !e.claims.varHome(r) {
 				all = append(all, r)
 			}
 		}
@@ -367,13 +367,11 @@ func assignLabelHomes(e *Emitter, b *loweringInput, options compileOptions, targ
 		words := carve(labelBytes, count)[:count]
 		regs := carve(labelInts, count)[:count]
 		slots := carve(labelInts, count)[:count]
-		e.labelWords[label], e.labelRegisters[label], e.labelSlots[label] = words, regs, slots
+		entry := e.entry(ir.Label(label))
+		entry.words, entry.registers, entry.slots = words, regs, slots
 		fp := floating(label)
 		bank, fpSkip := fpRegisters, &skipFP
-		var mask *loopConstantHomes
-		if e.loopLabelHomes != nil {
-			mask = e.loopLabelHomes[label]
-		}
+		mask := e.loopHomesOf(ir.Label(label))
 		if mask != nil {
 			var available [32]physReg
 			bank = available[:0]
@@ -480,14 +478,14 @@ func assignLabelHomes(e *Emitter, b *loweringInput, options compileOptions, targ
 		return nil
 	}
 	for _, label := range classes.order {
-		if e.labelRegisters[label] == nil {
+		if e.entry(ir.Label(label)).registers == nil {
 			if err := assign(int(label)); err != nil {
 				return err
 			}
 		}
 	}
 	for label := range control.Params {
-		if aliasOf[label] == label && e.labelRegisters[label] == nil {
+		if aliasOf[label] == label && e.entry(ir.Label(label)).registers == nil {
 			if err := assign(label); err != nil {
 				return err
 			}

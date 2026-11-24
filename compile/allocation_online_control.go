@@ -192,7 +192,7 @@ func onlineCompactPins(e *Emitter, x *onlineStep, next emissionStep, t *allocati
 		if side == 1 && next.kind == stepJump {
 			break
 		}
-		pin := e.compactPins[label]
+		pin := e.entry(label).compactPin
 		if pin < 0 || pin >= len(x.args[side]) {
 			continue
 		}
@@ -469,7 +469,7 @@ func allocateOnlineControl(e *Emitter, options compileOptions, kind emissionKind
 			x.args[0], x.clamp = args, w
 			program = *p
 		}
-		if e.compactPins != nil && (next.kind == stepJump || next.kind == stepBranch) {
+		if e.compactLoops && (next.kind == stepJump || next.kind == stepBranch) {
 			onlineCompactPins(e, x, next, t)
 			program = x.setup.program
 		}

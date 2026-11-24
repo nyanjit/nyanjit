@@ -76,6 +76,10 @@ type allocationChecker struct {
 	pending        machineInstruction
 	pendingRegion  int
 	started        bool
+	// homePlan and region give the Var homes the block ends with, which
+	// every edge out of it keeps (see allocationEdgeChecker.end).
+	homePlan *machine.HomePlan
+	region   int
 }
 
 var allocationCheckTotals struct {
@@ -86,7 +90,7 @@ var allocationCheckTotals struct {
 }
 
 func newAllocationChecker(p machineProgram, t machineTarget, e *physicalEmitter, a *regalloc.Residency) *allocationChecker {
-	c := &allocationChecker{entryHomes: map[int]exportLocation{}, live: map[int]bool{}, widths: map[uint64]uint8{}, program: p, target: t, emitter: e, alloc: a, slots: map[int]uint64{}, incoming: map[int]uint64{}, homes: map[int][]uint64{}, constants: map[uint64]uint64{}, symbols: map[string]uint64{}, values: make([][]uint64, len(p.Values)), cursor: len(e.machineStream().Instructions())}
+	c := &allocationChecker{entryHomes: map[int]exportLocation{}, live: map[int]bool{}, widths: map[uint64]uint8{}, program: p, homePlan: p.HomePlan, target: t, emitter: e, alloc: a, slots: map[int]uint64{}, incoming: map[int]uint64{}, homes: map[int][]uint64{}, constants: map[uint64]uint64{}, symbols: map[string]uint64{}, values: make([][]uint64, len(p.Values)), cursor: len(e.machineStream().Instructions())}
 	allocationCheckTotals.blocks.Add(1)
 	entryRegs := map[int]int{}
 	for id, v := range p.Values {
@@ -280,6 +284,7 @@ func (c *allocationChecker) step(pos int, ins machineInstruction, region, allowe
 	return nil
 }
 func (c *allocationChecker) end(region, allowed int) error {
+	c.region = region
 	if c.err == nil {
 		if e := c.flush(region, allowed); e != nil {
 			c.err = e
@@ -443,9 +448,15 @@ func (c *allocationChecker) flush(region, allowed int) error {
 			c.live[id] = true
 		}
 	}
-	if c.program.HomePlan != nil {
+	return c.checkVarHomes(c.program.HomePlan, region, allowed)
+}
+
+// checkVarHomes checks that every Var home of region, except the register
+// allowed, holds the Var's token.
+func (c *allocationChecker) checkVarHomes(plan *machine.HomePlan, region, allowed int) error {
+	if plan != nil {
 		for id, ts := range c.homes {
-			h, ok := c.program.HomePlan.Lookup(region, id)
+			h, ok := plan.Lookup(region, id)
 			if !ok {
 				continue
 			}
@@ -911,8 +922,31 @@ func newAllocationEdgeChecker(t machineTarget, e *physicalEmitter, ids []int, ho
 	}
 	return out
 }
+
+// catchUp models the code emitted since the last call, which every path
+// through the edge runs (a branch's predicate).
+func (e *allocationEdgeChecker) catchUp() error {
+	if e == nil {
+		return nil
+	}
+	return e.vm.advance()
+}
+
+// skip passes over the code emitted since the last call, which this edge's
+// path does not run (the other side of a branch).
+func (e *allocationEdgeChecker) skip() {
+	if e != nil {
+		e.vm.cursor = len(e.vm.emitter.machineStream().Instructions())
+	}
+}
+
 func (e *allocationEdgeChecker) end() error {
 	if err := e.vm.advance(); err != nil {
+		return err
+	}
+	// Edges stay in one scope region and edge code writes no Var home.
+	if err := e.vm.checkVarHomes(e.vm.homePlan, e.vm.region, -1); err != nil {
+		allocationCheckTotals.findings.Add(1)
 		return err
 	}
 	for i, ts := range e.expected {
@@ -1059,6 +1093,51 @@ func (c *allocationChecker) combine(xs []uint64) uint64 {
 var errAllocationCheck = errors.New("allocation checker")
 
 func allocationCheckFailure(err error) bool { return errors.Is(err, errAllocationCheck) }
+
+// checkBlockEntries checks the entry records themselves: within a block no
+// two parameters share a register or a slot word, no parameter register is
+// a Var home or one of the block's constant homes, and no parameter slot is
+// a Var home's.
+func checkBlockEntries(e *Emitter, t machineTarget) error {
+	for block, entry := range e.entries {
+		fail := func(what string) error {
+			allocationCheckTotals.findings.Add(1)
+			return fmt.Errorf("%w: %s: block %d entry record: %s", errAllocationCheck, t.Architecture(), block, what)
+		}
+		var registers homeMask
+		slots := map[int]bool{}
+		for i, r := range entry.registers {
+			if r >= 0 {
+				switch reg := physReg(r); {
+				case registers.contains(reg):
+					return fail(fmt.Sprintf("parameter %d shares %s", i, t.RegisterName(reg)))
+				case e.claims.varHome(reg):
+					return fail(fmt.Sprintf("parameter %d is in Var home %s", i, t.RegisterName(reg)))
+				case entry.loop.reserves(reg):
+					return fail(fmt.Sprintf("parameter %d is in constant home %s", i, t.RegisterName(reg)))
+				}
+				registers.add(physReg(r))
+			}
+			if slot := entry.slots[i]; slot >= 0 {
+				for k := range max(1, int(entry.words[i])) {
+					if slots[slot+k] || slot+k < e.homeSlots {
+						return fail(fmt.Sprintf("parameter %d slot word %d is taken", i, slot+k))
+					}
+					slots[slot+k] = true
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// allocationEntryEdgeFinding reports an edge into the entry block of a
+// function with entry parameters: the block reads them where the ABI put
+// them, and no edge restores them.
+func allocationEntryEdgeFinding(t machineTarget, label ir.Label) error {
+	allocationCheckTotals.findings.Add(1)
+	return fmt.Errorf("%w: %s: the edge to label %d enters the entry block, whose entry parameters no edge restores", errAllocationCheck, t.Architecture(), label)
+}
 
 // A failing speculative allocation is discarded normally. A checker finding
 // becomes fatal only if that allocation would otherwise return usable code.

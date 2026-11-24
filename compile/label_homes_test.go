@@ -29,9 +29,11 @@ func TestCrowdedLabelClassSlots(t *testing.T) {
 	}
 	n := len(input.control.Labels)
 	e := NewEmitter()
-	e.labelWords = make([][]uint8, n)
-	e.labelRegisters = make([][]int, n)
-	e.labelSlots = make([][]int, n)
+	e.blockOf = make([]int, n)
+	e.entries = make([]blockEntry, n)
+	for i := range e.blockOf {
+		e.blockOf[i] = i
+	}
 	aliases := make([]int, n)
 	for i := range aliases {
 		aliases[i] = i
@@ -44,7 +46,8 @@ func TestCrowdedLabelClassSlots(t *testing.T) {
 		t.Fatal(err)
 	}
 	count := 0
-	for label, homes := range e.labelRegisters {
+	for label, entry := range e.entries {
+		homes := entry.registers
 		if len(homes) != 3 {
 			continue
 		}
@@ -52,8 +55,8 @@ func TestCrowdedLabelClassSlots(t *testing.T) {
 		if homes[0] != 0 || homes[1] != 1 || homes[2] != -1 {
 			t.Fatalf("label %d registers %v, want positional [0 1 -1]", label, homes)
 		}
-		if e.labelSlots[label][2] != 0 {
-			t.Fatalf("label %d slots %v, want shared class slot 0", label, e.labelSlots[label])
+		if entry.slots[2] != 0 {
+			t.Fatalf("label %d slots %v, want shared class slot 0", label, entry.slots)
 		}
 	}
 	if count < 2 || e.reservedSlots != 1 {

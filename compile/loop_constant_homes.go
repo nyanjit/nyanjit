@@ -21,12 +21,12 @@ type loopConstantHome struct {
 }
 
 type loopConstantHomes struct {
-	mask  [4]uint64
+	mask  homeMask
 	homes []loopConstantHome
 }
 
 func (h *loopConstantHomes) reserves(reg physReg) bool {
-	return h != nil && h.mask[int(reg)/64]&(uint64(1)<<(uint(reg)%64)) != 0
+	return h != nil && h.mask.contains(reg)
 }
 
 func (h *loopConstantHomes) write(e machineEmitter, target machineTarget) {
@@ -203,7 +203,6 @@ type loopHomeScratch struct {
 	plans      []loopConstantHomes
 	registers  []loopConstantHome
 	blocks     []*loopConstantHomes
-	labels     []*loopConstantHomes
 }
 
 func (s *loopHomeScratch) release() {
@@ -212,10 +211,9 @@ func (s *loopHomeScratch) release() {
 	}
 	clear(s.plans)
 	clear(s.blocks)
-	clear(s.labels)
 	if bufferBytes(s.uses)+bufferBytes(s.demand)+bufferBytes(s.budgets)+
 		bufferBytes(s.next)+bufferBytes(s.groups)+bufferBytes(s.plans)+bufferBytes(s.registers)+
-		bufferBytes(s.blocks)+bufferBytes(s.labels) > scratchBufferLimit {
+		bufferBytes(s.blocks) > scratchBufferLimit {
 		*s = loopHomeScratch{}
 	}
 }
@@ -397,7 +395,7 @@ func (pr *variablePromoter) loopHomePlan(b *loweringInput, fpBank []physReg, lab
 			if flags[h]&loopContainsCall != 0 && reg < backend.VectorRegister(8) {
 				continue
 			}
-			home.mask[int(reg)/64] |= uint64(1) << (uint(reg) % 64)
+			home.mask.add(reg)
 			s.registers = append(s.registers, loopConstantHome{groups[len(s.registers)-start].key, reg})
 		}
 		if start != len(s.registers) {

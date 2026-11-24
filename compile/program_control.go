@@ -150,7 +150,7 @@ func lowerControlProgram(b *loweringInput, options compileOptions, kind emission
 	defer func() { buffers.steps = e.steps }()
 	// Labels bound before the same segment alias one block, entered through
 	// any of them; incoming counts the edges into each block.
-	blockOf := make([]int, len(b.control.Labels))
+	blockOf := resetBufferTracked(&buffers.blockOf, &buffers.history.blockOf, len(b.control.Labels))
 	block := 0
 	for _, step := range b.control.Steps {
 		if step.IsLabel {
@@ -191,14 +191,19 @@ func lowerControlProgram(b *loweringInput, options compileOptions, kind emission
 	}
 	e.labels = append(appendBufferTracked(&buffers.labels, &buffers.history.labels, len(b.control.Labels)), b.control.Labels...)
 	buffers.labels = e.labels
-	e.labelSlots = resetBufferTracked(&buffers.labelSlots, &buffers.history.labelSlots, len(b.control.Labels))
-	e.labelRegisters = resetBufferTracked(&buffers.labelRegisters, &buffers.history.labelRegisters, len(b.control.Labels))
-	e.labelWords = resetBufferTracked(&buffers.labelWords, &buffers.history.labelWords, len(b.control.Labels))
+	// One entry record per block; a label bound after the last segment
+	// names one past it.
+	e.blockOf = blockOf
+	e.entries = resetBufferTracked(&buffers.entries, &buffers.history.entries, block+1)
+	for i := range e.entries {
+		e.entries[i].compactPin = -1
+	}
 	e.labelBits = b.control.ParamBits
 	target := newMachineTarget(options)
 	if target == nil {
 		return emissionArtifact{}, abi.EmissionReport{}, ErrUnsupported
 	}
+	e.claims = newFunctionClaims(b.homes, target, options.Stack)
 	registers := allocationRegisters(target, b.homes, options.Stack)
 	fpLabels := b.facts
 	if fpLabels == nil {
@@ -208,14 +213,14 @@ func lowerControlProgram(b *loweringInput, options compileOptions, kind emission
 	if b.homes != nil {
 		available := make([]physReg, 0, len(registers)+len(fpRegisters))
 		for _, r := range registers {
-			if !b.homes.Reserved[r] {
+			if !e.claims.varHome(r) {
 				available = append(available, r)
 			}
 		}
 		registers = available[:len(available):len(available)]
 		available = available[len(available):]
 		for _, r := range fpRegisters {
-			if !b.homes.Reserved[r] {
+			if !e.claims.varHome(r) {
 				available = append(available, r)
 			}
 		}
@@ -226,10 +231,9 @@ func lowerControlProgram(b *loweringInput, options compileOptions, kind emission
 		defer graph.release()
 		loopBlocks = graph.loopHomePlan(b, fpRegisters, blockOf)
 		if len(loopBlocks) != 0 {
-			e.entryLoopHomes = loopBlocks[0]
-			e.loopLabelHomes = resetBuffer(&graph.scratch.loopHomes.labels, len(blockOf))
-			for label, block := range blockOf {
-				e.loopLabelHomes[label] = loopBlocks[block]
+			e.hasLoopHomes = true
+			for block, homes := range loopBlocks {
+				e.entries[block].loop = homes
 			}
 		}
 	}
@@ -261,7 +265,7 @@ func lowerControlProgram(b *loweringInput, options compileOptions, kind emission
 	if err := assignLabelHomes(e, b, options, target, registers, fpRegisters, fpLabels.LabelFloating, aliasOf, buffers, &labelInts, &labelBytes); err != nil {
 		return emissionArtifact{}, abi.EmissionReport{}, err
 	}
-	if options.PreferCompactLoops && target.Architecture() == "amd64" && (b.homes == nil || !b.homes.Reserved[1]) {
+	if options.PreferCompactLoops && target.Architecture() == "amd64" && !e.claims.varHome(1) {
 		labelOrder := make(map[int]int)
 		for order, step := range b.control.Steps {
 			if step.IsLabel {
@@ -283,41 +287,32 @@ func lowerControlProgram(b *loweringInput, options compileOptions, kind emission
 				continue
 			}
 			to := aliasOf[step.To]
+			entry := e.entry(ir.Label(to))
 			for arg, value := range step.Args {
-				if value != predicate.Value || arg >= len(e.labelRegisters[to]) ||
+				if value != predicate.Value || arg >= len(entry.registers) ||
 					arg >= len(b.control.ParamBits[to]) || b.control.ParamBits[to][arg] != 64 {
 					continue
 				}
-				old := e.labelRegisters[to][arg]
+				old := entry.registers[arg]
 				if old < 0 {
 					continue
 				}
-				for other, reg := range e.labelRegisters[to] {
+				for other, reg := range entry.registers {
 					if reg == 1 {
-						e.labelRegisters[to][other] = old
+						entry.registers[other] = old
 					}
 				}
-				e.labelRegisters[to][arg] = 1
+				entry.registers[arg] = 1
 				pinned[to] = true
-				if e.compactPins == nil {
-					e.compactPins = make([]int, len(b.control.Labels))
-					for i := range e.compactPins {
-						e.compactPins[i] = -1
-					}
-				}
-				e.compactPins[to] = arg
+				e.compactLoops = true
+				entry.compactPin = arg
 				break
 			}
 		}
 	}
-	for label, alias := range aliasOf {
-		if alias != label {
-			e.labelWords[label] = carveCopy(&labelBytes, e.labelWords[alias])
-			e.labelRegisters[label] = carveCopy(&labelInts, e.labelRegisters[alias])
-			e.labelSlots[label] = carveCopy(&labelInts, e.labelSlots[alias])
-			if e.compactPins != nil {
-				e.compactPins[label] = e.compactPins[alias]
-			}
+	if allocationCheckEnabled {
+		if err := checkBlockEntries(e, target); err != nil {
+			return emissionArtifact{}, abi.EmissionReport{}, err
 		}
 	}
 	var arena segmentArena
@@ -420,8 +415,12 @@ func lowerControlProgram(b *loweringInput, options compileOptions, kind emission
 				}
 			}
 		}
-		if currentLabel >= 0 && len(e.labelSlots[currentLabel]) != 0 {
-			segment.params = carve(&arena.ints, len(e.labelSlots[currentLabel]))[:len(e.labelSlots[currentLabel])]
+		var entry *blockEntry
+		if currentLabel >= 0 {
+			entry = e.entry(currentLabel)
+		}
+		if entry != nil && len(entry.slots) != 0 {
+			segment.params = carve(&arena.ints, len(entry.slots))[:len(entry.slots)]
 			for i := range segment.params {
 				segment.params[i] = -1
 			}
@@ -429,15 +428,15 @@ func lowerControlProgram(b *loweringInput, options compileOptions, kind emission
 		for i := range segment.ops {
 			if segment.ops[i].Op == opLabelParam {
 				index := int(segment.ops[i].Imm)
-				if currentLabel < 0 || index >= len(e.labelSlots[currentLabel]) {
+				if entry == nil || index >= len(entry.slots) {
 					return emissionArtifact{}, abi.EmissionReport{}, ErrInvalidFunction
 				}
 				if segment.params[index] >= 0 {
 					segment.repeated = true
 				}
 				segment.params[index] = i
-				segment.ops[i].EntryReg = e.labelRegisters[currentLabel][index]
-				if slot := e.labelSlots[currentLabel][index]; slot >= 0 {
+				segment.ops[i].EntryReg = entry.registers[index]
+				if slot := entry.slots[index]; slot >= 0 {
 					segment.ops[i].Imm = uint64(slot)
 				}
 			}

@@ -604,24 +604,9 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 		}
 	}
 	preservedEnd := len(registers)
-	activeHomeRegion := program.HomeRegion
-	// Reservation masks change only at scope transitions. Keep the active
-	// mask beside the allocator instead of repeating a map lookup for every
-	// candidate register. Hand-built plans retain their lookup fallback.
-	cachedHomeMask := program.HomePlan != nil && program.HomePlan.ReservedRegions != nil
-	var reservedHomeMask [4]uint64
-	if cachedHomeMask {
-		reservedHomeMask = program.HomePlan.ReservedRegions[activeHomeRegion]
-	}
-	homeReserved := func(r physReg) bool {
-		if loopHomes.reserves(r) {
-			return true
-		}
-		if cachedHomeMask {
-			return reservedHomeMask[int(r)/64]&(uint64(1)<<(uint(r)%64)) != 0
-		}
-		return program.HomePlan.RegisterReserved(activeHomeRegion, r)
-	}
+	// claims holds the homes live in the block; its region changes only at
+	// scope transitions.
+	claims := newBlockClaims(program.HomePlan, program.HomeRegion, loopHomes)
 	needsFPBank := false
 	for _, v := range program.Values {
 		needsFPBank = needsFPBank || v.Class == backend.Vector || v.Class == backend.Float
@@ -698,7 +683,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 	homeBlocked := func() uint64 {
 		var mask uint64
 		for i, r := range registers {
-			if homeReserved(r) {
+			if claims.home(r) {
 				mask |= 1 << uint(i)
 			}
 		}
@@ -913,7 +898,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			}
 		}
 	}
-	freeByte := func(r physReg) bool { return byteAllocatable[r] && (!homeReserved(r) || int(r) == allowedHome) }
+	freeByte := func(r physReg) bool { return byteAllocatable[r] && claims.holdsResult(r, allowedHome) }
 	for id, value := range program.Values {
 		if alloc.Remaining(id) == 0 || value.Param < 0 && value.EntryReg < 0 {
 			continue
@@ -1050,23 +1035,20 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 		if program.HomePlan == nil {
 			return nil
 		}
-		previousRegion := activeHomeRegion
-		for _, id := range homeIDs(activeHomeRegion) {
-			h, exists := program.HomePlan.Lookup(activeHomeRegion, id)
+		previousRegion := claims.region
+		for _, id := range homeIDs(claims.region) {
+			h, exists := program.HomePlan.Lookup(claims.region, id)
 			if !exists {
 				continue
 			}
 			n, ok := program.HomePlan.Lookup(next, id)
-			if ok && h.Register >= 0 && h.Register != n.Register && (program.HomePlan.Parents[activeHomeRegion] != next || program.HomePlan.Modified[activeHomeRegion][id]) {
+			if ok && h.Register >= 0 && h.Register != n.Register && (program.HomePlan.Parents[claims.region] != next || program.HomePlan.Modified[claims.region][id]) {
 				emitHomeSpill(emitter, physReg(h.Register), h.Slot, h.Bits)
 			}
 		}
 		// Snapshot relocation must respect every destination home, including
 		// homes restored earlier in this transition.
-		activeHomeRegion = next
-		if cachedHomeMask {
-			reservedHomeMask = program.HomePlan.ReservedRegions[next]
-		}
+		claims.enter(next)
 		regionBlocked = homeBlocked()
 		block(regionBlocked)
 		for _, id := range homeIDs(next) {
@@ -1130,8 +1112,8 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 		if kind == abi.SystemCall && target.Architecture() == "386" {
 			clobbers["EDX"] = true // the result's sign-extended high word
 		}
-		for _, id := range homeIDs(activeHomeRegion) {
-			h, exists := program.HomePlan.Lookup(activeHomeRegion, id)
+		for _, id := range homeIDs(claims.region) {
+			h, exists := program.HomePlan.Lookup(claims.region, id)
 			if !exists {
 				continue
 			}
@@ -1173,7 +1155,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 	defer func() { allocState.liveFP = liveFP }()
 	for position, ins := range program.Instructions {
 		if allocationCheckEnabled {
-			if checkErr := allocationCheck.step(position, ins, activeHomeRegion, allowedHome); checkErr != nil {
+			if checkErr := allocationCheck.step(position, ins, claims.region, allowedHome); checkErr != nil {
 				return physicalProgram{}, 0, registerWrites{}, checkErr
 			}
 		}
@@ -1181,7 +1163,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 		if ins.Dst >= 0 && program.HomePlan != nil && position+1 < len(program.Instructions) {
 			next := program.Instructions[position+1]
 			if next.Op == machine.SelectedHomeSet && next.A == ins.Dst {
-				h, _ := program.HomePlan.Lookup(activeHomeRegion, next.Variable)
+				h, _ := program.HomePlan.Lookup(claims.region, next.Variable)
 				if h.Register >= 0 && valueWords(ins.Dst) == 1 {
 					index := registerIndex(physReg(h.Register))
 					owner := alloc.Owner(physReg(h.Register))
@@ -1223,7 +1205,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			if program.HomePlan == nil || ins.Variable < 0 || ins.Variable >= len(program.HomePlan.Slots) {
 				return physicalProgram{}, 0, registerWrites{}, ErrInvalidFunction
 			}
-			h, ok := program.HomePlan.Lookup(activeHomeRegion, ins.Variable)
+			h, ok := program.HomePlan.Lookup(claims.region, ins.Variable)
 			if !ok {
 				h = machine.Home{Slot: program.HomePlan.Slots[ins.Variable], Register: -1}
 			}
@@ -1671,7 +1653,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 				hasTemporary := false
 				// Var homes can have no SSA owner and still hold live state.
 				for _, candidate := range registers {
-					if backend.IsVectorRegister(candidate) || homeReserved(candidate) || alloc.Owner(candidate) != -1 {
+					if backend.IsVectorRegister(candidate) || claims.home(candidate) || alloc.Owner(candidate) != -1 {
 						continue
 					}
 					used := false
@@ -1689,7 +1671,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 				if allocationCheckEnabled {
 					available, live, keepers := 0, 0, 0
 					for _, r := range registers {
-						if backend.IsVectorRegister(r) || homeReserved(r) {
+						if backend.IsVectorRegister(r) || claims.home(r) {
 							continue
 						}
 						fixed := false
@@ -1716,7 +1698,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 								keepers++
 							}
 						}
-						allocationCheck.cycleCandidate(r, owner, homeReserved(r), overwritten[r])
+						allocationCheck.cycleCandidate(r, owner, claims.home(r), overwritten[r])
 					}
 					allocationCheck.cycle(available, live, keepers, hasTemporary)
 				}
@@ -3141,7 +3123,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 		}
 		var dst physReg
 		chosen, hinted := false, false
-		if hint, ok := alloc.Preference(ins.Dst); ok && !pinned.Contains(hint) && alloc.Owner(hint) == -1 && (!homeReserved(hint) || int(hint) == allowedHome) &&
+		if hint, ok := alloc.Preference(ins.Dst); ok && !pinned.Contains(hint) && alloc.Owner(hint) == -1 && claims.holdsResult(hint, allowedHome) &&
 			backend.IsVectorRegister(hint) == (program.Values[ins.Dst].Class == backend.Float || program.Values[ins.Dst].Class == backend.Vector) {
 			dst, chosen, hinted = hint, true, true
 		}
@@ -3163,7 +3145,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 					usesHere++
 				}
 			}
-			if alloc.Remaining(id) == usesHere && alloc.Group(id).Words == 1 && (!homeReserved(first) || int(first) == allowedHome) {
+			if alloc.Remaining(id) == usesHere && alloc.Group(id).Words == 1 && claims.holdsResult(first, allowedHome) {
 				dst, chosen = first, true
 				break
 			}
@@ -3195,7 +3177,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 						continue
 					}
 					reg := source.Registers[0]
-					if homeReserved(reg) && int(reg) != allowedHome {
+					if !claims.holdsResult(reg, allowedHome) {
 						continue
 					}
 					if !program.Values[id].Constant && locations[id].Slot < 0 {
@@ -3262,7 +3244,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 		}
 	}
 	if allocationCheckEnabled {
-		if checkErr := allocationCheck.end(activeHomeRegion, allowedHome); checkErr != nil {
+		if checkErr := allocationCheck.end(claims.region, allowedHome); checkErr != nil {
 			return physicalProgram{}, 0, registerWrites{}, checkErr
 		}
 	}
