@@ -4754,3 +4754,99 @@ with three in-loop constants about 2.8% slower, at either width; the clamp loop'
 (that fixture also set a Var to 1.0, which is now `FMOV #imm`). The pool
 load stays the form for these constants. What would help is not
 rematerializing loop-invariant constants every iteration (TODO).
+
+## 2026-11-24 — arm64: loop-invariant float constants in constant homes
+
+The optimized tier rebuilt every FP constant at each use, so a loop paid for
+its constants on every iteration whatever the form (TODO "Float constants
+are rematerialized inside loops"). Design:
+`.agents/docs/loop-constant-hoisting-design.md` (revision 2). Rounds:
+`.agents-workspace/tmp/loop-const-20261120/` (revision 1, Codex),
+`loop-homes-20261120/` (revision 2, Codex, rounds 3-5) and
+`loop-homes-claude-20261124/` (final round and its review).
+
+**Mechanism.** On arm64 (optimized, not hardened, Online allocation off), a
+constant in an innermost loop whose every use is an FP operand gets a
+constant home: an FP register OR-ed into `homeReserved` for the loop's
+blocks, written on each edge into the loop and after each call in it, and
+read in place by every use. There is no IR rewrite and no new label
+parameter. Admission gate: some latch is reachable from the header through
+no call or syscall block, so rebuilds land on cold paths such as wao's
+yield block. Budget: pool - live homes - 4 (the most FP registers one
+instruction pins), and for quality also - FP max-live - 2.
+
+**Rejected:**
+- Revision 1, moving the `OpConst` into a preheader and threading it as a
+  label parameter: same loop code, but +44-75% compile time where it fired
+  (it turned on threading, a second seal and a second home plan in
+  functions that had none), and its short-trip leaves were slower.
+- "No call block dominates a latch" as the gate (round 3): wao's yield
+  block is a latch and dominates itself, so it admitted none of f1053's 28
+  loops. The reachability gate admits 24.
+- Reusing Var promotion's graph, and `facts.HasLoop()` as a screen (round 5):
+  the reused graph skipped the FP screen, so every arm64 function with Vars
+  and a loop paid the scans; reuse needed a topology check with a hidden
+  second build (6.6% of the corpus); and the loop metadata `HasLoop` forces
+  cost about 3% of compile on a loop that calls.
+
+The analysis instead runs cheapest first and allocates nothing until a
+call-free cycle exists: an inline opcode filter and FP-operand constant
+scan, no jump table (table edges write no homes), a cycle test over
+call-free blocks in stack bit sets (64 blocks, 256 labels; larger programs
+go on), then a fresh promotion graph.
+
+**Runtime** (CPU 19, `GOMAXPROCS=1`, ABBA, fresh process per sample,
+identical-code controls): fp64loop -29.15%, nest1 -29.21%, clamp -5.02%;
+pressureloop, hotcall and bothcall within; coldcall +0.89% and nest0
++73.09% (the outer loop rebuilds 3 constants on each zero-trip inner loop),
+both accepted by the user in round 4. Short-trip leaves met the layout-
+matched rule: their default-layout slowdown was the loop moving from offset
+0x8 to 0x14 (a padded base alone cost +10-16%). wao f1053: loop 532 is the
+only one with constants in a call-free iteration; its hot path goes from 74
+to 68 instructions, with the rebuild after the yield call.
+
+**Compile** (same binary, homes off vs on, so no layout): where homes
+install +1.1% to +3.8% (coldcall highest); FP loops rejected by the call
+gate about +0.4% (hotcall +0.49%), accepted by the user; FP-free loop
+workloads within control after the screen fix below, nested-loops +0.27%
+just outside. Baseline-tier differences against the base binary (calls
++2.18%) were layout: a layout-matched base reproduces them, and baseline
+compile runs none of the changed code. Retained memory: none across
+compiles, +100-130 B per held Unit with homes.
+
+**Bug classes and which layer caught them:**
+- Jump-table edges lost the allocation edge checker when the edge code was
+  split into argument moves and home writes (`emitJumpTable` called the
+  bare move emitter). No test failed; both review verifiers found it by
+  reading. Fixed by one `checkedEdge` that wraps an edge's moves and home
+  writes, used by `edgeMoves` and `emitJumpTable`; a fault that clobbers a
+  label register on a switch edge now fails `TestSwitchJumpTableListings`
+  in the tagged build on all six targets, as on base.
+- A checker blind spot, pre-existing: `markWrites` recorded a write into a
+  reserved home in `c.err`, but `advance()` returned nil, so edge checks
+  dropped it. Found because a mutant of the checker's snapshot clearing
+  survived; `advance()` now returns `c.err`.
+- An edge's home write that clobbers a move source: 1,216 wrong results, 0
+  checker findings while the moves and the writes had separate checkers;
+  one checker per edge catches it.
+- Hardened-listing comparison was flaky (3/300): blinding keys with a zero
+  half drop a MOVK. The test now seeds `testing/cryptotest.SetGlobalRandom`.
+- A loop headed at the entry block re-reads a reused `OpParam` register on
+  base too: wrong code, found while writing `TestLoopConstantHomesEntryHeader`
+  (TODO).
+
+**Verification** of the final round (patch sha256 8b276544): 687,233
+generated programs and 18.95M native runs against `irinterp`, 0 mismatches
+and 0 checker findings; 110,720 concurrent compiles, 0 differences and 0
+races; 917,448 more runs by the second verifier; API unchanged; amd64 and
+riscv64 under QEMU pass. Listings: 1,547 arm64 optimized rows change, none
+on other targets or the baseline tier. Fault mutants: 50 of 54 suite runs
+catch theirs (default and tagged); the 4 escapes are a check removal (both
+suites) and two checker-only faults in the default suite. New tests:
+`loop_constant_homes_test.go` (installed homes, scope across targets and
+tiers, early rejection, budget, loop to loop, cycle-test limits),
+`loop_constant_homes_linux_arm64_test.go` (1000 generated programs against
+`irinterp` with a callee that clobbers V0-V7 and V16-V31, entry header) and
+`report_fp_external_test.go` (the direct FP clobber report against the
+general one on every workload). `NYANJIT_INTERNAL_LOOP_HOMES=0` disables
+the feature.

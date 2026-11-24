@@ -1576,7 +1576,7 @@ SQLite functions are f412 (27% of samples, 2.2x wasmtime's size) and f77
   2026-11-19 (JOURNAL "arm64: +0.0 by MOVI, compares with LSL #12
   immediates"): +0.0 is `movi`, and compares take `#imm, lsl #12`. f1053
   6,927 -> 6,919 instructions. wao has not remeasured.
-- [ ] Float constants are rematerialized inside loops every iteration
+- [x] Float constants are rematerialized inside loops every iteration
   (f1053's 255.0; the 1.0/0.5/2.0 and 64.0/100.0 benchmark loops). Pool
   loads stay the form for constants outside `FMOV #imm8`: `MOVZ/MOVN X17 ;
   FMOV` was timed twice and is 2.6-2.8% slower in loops with three in-loop
@@ -1584,6 +1584,18 @@ SQLite functions are f412 (27% of samples, 2.2x wasmtime's size) and f77
   measured, dropped" and 2026-11-20 "... retimed, dropped again"). Keeping
   loop-invariant constants in registers across the loop would remove the
   per-iteration cost for every form.
+  Done 2026-11-24 for arm64 (JOURNAL "arm64: loop-invariant float constants
+  in constant homes"): innermost loops with a call-free iteration keep their
+  FP constants in reserved registers. fp64loop and nest1 -29%, clamp -5%;
+  f1053's loop 532 74 -> 68 instructions. Follow-ups in "Loop constant
+  homes: follow-ups (2026-11-24)".
+- [ ] Reused code addresses run some loops 7-10x slower on arm64 (found
+  2026-11-20, `.agents-workspace/tmp/hoist-probe/`): in one process, a
+  `fp64loop`-shaped loop compiled into memory freed by an earlier
+  `Code.Close` that held different code ran at 287-308 µs instead of 43 µs,
+  with identical results; with every `Code` kept open all runs were 43 µs.
+  `flushICache` (`backend/execution/memory_linux_arm64.go`) looks complete.
+  Not investigated; in-process benchmarks must not reuse code addresses.
 - [ ] FMOV #imm8 leftovers (`.agents-workspace/tmp/fmov-imm-20261120/verify/b`):
   - [x] `machine.FloatWrites`'s doc comment did not cover the FP `OpConst`
     it now reports, nor `OpIntToFloat`, `OpOnesCount` or `OpX87Result`.
@@ -1756,3 +1768,32 @@ alignment"). Files: `.agents-workspace/tmp/loop-align-20261117/`
   16,384-case switch budget makes a public-IR program of that size
   expensive. The `Lower` stage of the error relies on `trimLoopPadding`
   being the only trim.
+
+## Loop constant homes: follow-ups (2026-11-24)
+
+From the constant homes rounds (JOURNAL 2026-11-24 "arm64: loop-invariant
+float constants in constant homes"). Files:
+`.agents-workspace/tmp/loop-homes-claude-20261124/` (`report.txt`,
+`verify/`).
+
+- [ ] Wrong code, also on 7cf79e1 before constant homes: a loop whose header
+  is the entry block re-executes `OpParam` on every iteration, and arm64
+  re-reads the argument register after it has been reused (`add X0, X0, #8`,
+  then the loop reads [X0]). `docs/ir.md` allows edges into the entry block
+  and defines `OpParam` as the entry parameter, so either lowering is wrong
+  or validation is missing a rule. Repro: `builder.Bind(head)` first,
+  `ptr := Param()`, loads and stores through ptr and ptr+8, loop back to
+  head; `x = x*0.5+2` from 1 for 5 trips gives 2.5, want 3.90625.
+  `TestLoopConstantHomesEntryHeader` works around it by keeping ptr live.
+- [ ] FP swaps go through the stack: label homes skip reserved registers, so
+  a loop header's FP parameter can move from D29 to D7 and form a D4/D7
+  cycle on the latch, which the mover breaks through a stack slot (base does
+  so too, 10 times in the same function). Of the 1,547 changed arm64
+  listing rows, 13 gain 2 FP spill/reload instructions and 8 lose 2. Repro:
+  generator fp+narrow+switch+big seed 36, ext/C/Plat. Break FP cycles
+  through a free FP register when one exists.
+- [ ] Graph built without homes: functions with an FP constant operand
+  outside any call-free loop, or with more than 64 blocks or 256 labels,
+  still build the promotion graph and get no homes (8.8% of generated and
+  1.8% of wao compiles; no `workload.All()` cell). Untimed. Time it, and if
+  it costs, find a cheaper screen (wider bit sets, or an FP test per cycle).
