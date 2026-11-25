@@ -5226,3 +5226,23 @@ that asserts the verifier ran fails. Without the verifier, faults of this
 class reach production unless a test or checker build runs them; other
 packages' tests (scenariofuzz, varfuzz, irconform) get it only under the
 checker tag.
+
+## 2026-11-25 — Entry-block edges with parameters: a validation rule
+
+The user chose option A for the entry-block `OpParam` miscompile (TODO
+"Loop constant homes: follow-ups", diagnosed 2026-11-24): `ir.Validate`
+rejects an edge into the entry block when `Arity > 0`. Landed ff25334.
+
+**Rejected:** option C, the Builder moving its parameters into a new entry
+block when the entry label is a jump target, which would keep that
+pattern compiling. Not built; the rule alone turns wrong code into an
+error, and no consumer (wao included) jumps to its entry block.
+
+**Deleted as unreachable:** the baseline tier's `baselineUnsupported`
+check and the checker build's entry-edge finding with its test.
+
+**Tests:** an `ir` ValidationError case (the false edge of a two-way
+branch retargeted to the entry label; `Lower` must also reject it) and
+`TestEntryHeaderWithParamRejected` in builder (`Bind(head)`, `Param`,
+jump back). Both fail with the rule disabled. Gates pass in normal,
+checker and poison builds; vet on amd64 and 386.

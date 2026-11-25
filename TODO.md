@@ -1776,18 +1776,10 @@ float constants in constant homes"). Files:
 `.agents-workspace/tmp/loop-homes-claude-20261124/` (`report.txt`,
 `verify/`).
 
-- [ ] Wrong code, also on 7cf79e1 before constant homes: a loop whose header
-  is the entry block re-executes `OpParam` on every iteration, and arm64
-  re-reads the argument register after it has been reused (`add X0, X0, #8`,
-  then the loop reads [X0]). `docs/ir.md` allows edges into the entry block
-  and defines `OpParam` as the entry parameter, so either lowering is wrong
-  or validation is missing a rule. Repro: `builder.Bind(head)` first,
-  `ptr := Param()`, loads and stores through ptr and ptr+8, loop back to
-  head; `x = x*0.5+2` from 1 for 5 trips gives 2.5, want 3.90625.
-  Since 2026-11-24 the tagged checker reports every such edge
-  (`TestAllocationCheckEntryEdgeWithParameters`) and
-  `TestLoopConstantHomesEntryHeader` has no parameters; the proposed
-  `ir.Validate` rule still awaits approval.
+- [x] Wrong code, also on 7cf79e1 before constant homes: a loop whose header
+  is the entry block re-executed `OpParam` on every iteration. Fixed
+  2026-11-25 (ff25334): `ir.Validate` rejects an edge into the entry block of a
+  function with parameters (`docs/ir.md` §5.2, JOURNAL 2026-11-25).
 - [ ] FP swaps go through the stack: label homes skip reserved registers, so
   a loop header's FP parameter can move from D29 to D7 and form a D4/D7
   cycle on the latch, which the mover breaks through a stack slot (base does
