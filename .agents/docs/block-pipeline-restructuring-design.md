@@ -1,8 +1,10 @@
 # Optimized tier: per-block pipeline restructuring (design proposal, 2026-11-24)
 
 Status: approved 2026-11-25 as recommended (S1-S5 in one round, S6 after;
-D1 and D2 not decided). S1-S3 and an in-place threading step (in place of
-S6) landed 2026-11-25 (8ee93f4); S4 and S5 dropped. See "As implemented" and "S6 as implemented" at the end. Scope: the optimized tier's control-flow
+D1 not decided). S1-S3 and an in-place threading step (in place of S6)
+landed 2026-11-25 (8ee93f4); S4 and S5 dropped. D2 approved and landed
+2026-11-25 without a new API: the existing `ir.Analyze` serves (see the
+JOURNAL entry of that day). See "As implemented" and "S6 as implemented" at the end. Scope: the optimized tier's control-flow
 path (programs with labels, `lowerControlProgram`). Generated code stays
 byte-identical at every stage; the IR, the Builder, the baseline tier and
 every exported identifier are unchanged unless a decision below says

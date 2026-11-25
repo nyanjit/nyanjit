@@ -5019,3 +5019,61 @@ ahead of the value (a load feeding a `VLoad`).
 **Benchmark note:** with gates running on cores 6-9, core 5 (same big
 cluster) read base 4-8% slower and pressure +3.7%. Time on core 19 with
 15-18 idle while other jobs use 6-9.
+
+## 2026-11-25 — D2 without a new API; the write-barrier share is a one-P effect
+
+**D2.** The threaded program of a validated source is no longer validated
+again: compile needs only the program and its `Analysis`, and the existing
+`ir.Analyze` computes the analysis without validating.
+
+`threadedSource` uses `ir.Analyze` when the input is validated (the Builder's
+sealed program, any sealed input). It still seals promotion's output,
+because nothing has validated it: a promotion bug keeps its fallback to
+unpromoted lowering. The checker build validates every threaded program, so
+the checker sweep covers the corpus.
+
+**Alternatives rejected:**
+- An exported "seal trusted" entry: anyone could seal invalid IR that
+  compilers then trust.
+- Moving threading into `ir`: it would make threading public API.
+
+**Trade-off:** in normal builds, a threading bug now shows up as wrong code
+rather than as a validation error.
+
+**Verification:**
+- **Listings:** 0 of 389,052 rows differ.
+- **Gates:** all pass.
+- **Checker sweep:** identical to base (310,488).
+
+**Results.** CPU 19, fresh process, ABBA, 8 cycles:
+- optimized outer-values -3.5%, nest0 -3.9%;
+- every other cell, including the baseline tier, within control;
+- jitbench on core 5: loop -3.2%, pressure -3.1%, collatz -4.2%, fp -0.8%.
+
+BenchmarkBlocks read +1-2% on cells the change cannot reach. A control
+build with the branch compiled out moved -0.5..+1.8% on its own, so this is
+noise; another project's builds were running on cores 15-19.
+
+**Write barriers.** `bulkBarrierPreWrite` (11-12% of the 32-block profile)
+works only while the GC marks.
+- With `GOMAXPROCS=1` and a 1 MB live heap (4 MB goal), the GC runs every
+  3.4 ms. Each mark phase takes 1.4 ms of wall time but 0.1 ms of CPU,
+  because the background worker gets a fraction of the only P. So barriers
+  are on for about a third of the time.
+- With two Ps the mark phase takes 0.21 ms.
+
+GC time against `GOGC=off`:
+
+| | chain100 | loop | pressure | collatz | fp |
+|---|---|---|---|---|---|
+| one P | 10% | 14% | 15% | 18% | 17% |
+| two Ps | 6% | 5% | 9% | 5% | 5% |
+
+`GOGC=off` itself costs something (fresh memory; tiny reads -8%).
+
+So the lever is bytes per compile, which lowers GC frequency at any P
+count, not pointer-free instruction copies, which would help mostly the
+one-P benchmark and would change public `machine` types. A probe that
+reused one buffer for threading's output instructions (single goroutine,
+timing only) cut bytes by 14-29% and time by 1.2-2.7% at one P. The
+Cranelift comparison runs nyanjit at one P, so it charges the full GC cost.

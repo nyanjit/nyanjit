@@ -1832,17 +1832,24 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
 - [ ] S6 as designed was not built: promotion creates no cross-block values
   on the measured programs (see the design doc, "S6 as implemented"). What
   is left in preparation:
-  - the reseal (D2);
+  - the reseal (D2, done);
   - a promotion pass that promotes nothing (3-4% on the loop kernels);
   - the Builder's own seal (5.7%), which validates the program again before
     threading.
 - [ ] D1: the selection verifier is 5% of a 32-block compile (k = 2) and
   runs in production. Keep it, or move it to tagged and test builds.
-- [ ] D2: seal-once `ir` entry point, or rely on S6.
-- [ ] Write barriers: `bulkBarrierPreWrite` is 11% of a 32-block compile,
-  from copying and clearing `machine.Instruction` values (three pointer
-  fields) along the pipeline. A pointer-free form for the control path is
-  the largest remaining compile-internal lever.
+- [x] D2: landed 2026-11-25 with the existing `ir.Analyze`, no new API.
+- [ ] Write barriers (2026-11-25): mostly the cost of measuring with
+  `GOMAXPROCS=1`, see JOURNAL. GC time against `GOGC=off`:
+  - one P: 10-18% on the jitbench kernels;
+  - two Ps: 5-9%.
+
+  The lever is bytes per compile, not pointer-free copies. Pool threading's
+  output in the compile scratch (15-29% of the bytes; a probe gave
+  -1.2..-2.7% at one P). That needs the `Unit` to stop keeping the lowering
+  fields that would point into reused scratch, checked with the poison
+  build. The Builder's sealed program (25% of the bytes) must stay: the
+  `Unit` re-lowers from it for `ListingSymbolic`.
 - [ ] `allocateAndEmitMode` and `selectProgramBuffers` lose 1-3% to small
   edits through code generation (see JOURNAL 2026-11-25); splitting them
   into smaller functions would make them cheaper to change.
