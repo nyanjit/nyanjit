@@ -84,6 +84,24 @@ passes (a single allocation over the function instead of per block, which
 the Online port measured at +5-14% compile and was stopped), so it is not
 proposed here.
 
+## Measured so far (2026-11-24, core 5, alternating base/candidate, noise about 0.3%)
+
+- Lever 2, threading's working lists pooled (about 10 fewer allocations per
+  compile): tiny +0.56%, chain100 +0.28%, loop +0.09%, pressure +0.25%,
+  collatz -0.09%, fp -0.19%: no gain. GC is not the cost, so allocation
+  levers (2, 3) do not move time.
+- Lever 1 probe (scratch copy only: the threaded program sealed without
+  validation): loop -2.50%, pressure -2.92%, collatz -3.19%, fp -2.22%,
+  tiny and chain100 unchanged.
+- The profile is flat: per-block lowering is 41% of the samples, spread
+  over selection scheduling, the allocator's per-block setup and walk, and
+  four layout passes over the stream, none above 2-3%. The estimate of
+  20-30% above was too high; levers 1-5 together look like 5-10%.
+- Where the gap is: one block costs about 6-8 µs (tiny, one block, 5.1 µs;
+  loop, four blocks, 31 µs). Closing much of it needs fewer per-block passes
+  (selection and allocation in one walk, no per-block allocator setup,
+  merged stream passes), a design of its own.
+
 ## Rules
 
 Each step keeps generated code byte-identical (listing corpus, six targets,

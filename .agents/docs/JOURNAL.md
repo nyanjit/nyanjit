@@ -4912,3 +4912,110 @@ control or faster; chain +0.35% just outside a negative-leaning control and
 compile is 1.97x Cranelift speed on loop, 1.58x pressure, 2.30x collatz,
 1.89x fp, and 0.63-0.75x on tiny and chain; run time equal or better. The
 gap predates this round. Plan: `.agents/docs/optimized-compile-speed-plan.md`.
+
+## 2026-11-25 — Per-block pipeline restructuring: S1-S3 kept, S4-S5 dropped
+
+The user approved `.agents/docs/block-pipeline-restructuring-design.md` as
+recommended (S1-S5 in one round, S6 after; D1 and D2 undecided). Workspace
+`.agents-workspace/tmp/blockpipe-20261125/`, base 1e8ed7a; not landed.
+
+**Kept** (compile-private, byte-identical): per-pass answers for the
+register-list and empty entry-layout lookups (`passMemo` in `tableMemo`),
+one template fragment emitter per pass, fragment bodies built in place in
+the pass's fragment arena (one copy and one spill-slot scan fewer per
+block), and each direct edge planned once with its register list converted
+once per pass.
+
+**Rejected or dropped:**
+- Removing the frame-based defers of `allocateAndEmitMode` and
+  `selectProgramBuffers` (about 1.4% on 32-block chains): the 100-op
+  straight-line chain became 3.3% slower. Go compiled selection's closures
+  worse without them (one hot closure +40% flat time, a helper no longer
+  inlined). Escape analysis did not change; only code generation did.
+- A branch in `allocateAndEmitMode` taking the register setup from a
+  per-pass record: -5% on `loops`, but large straight-line programs +0.6%
+  to +1.8% (vectors, scopes, many-vars, fp, sha256-simd outside control),
+  again from code generation of the function. Moving the per-pass state
+  into the lookups it calls kept the gain and removed the cost.
+- A first version of that lookup cache never filled: the existing
+  per-scratch memo answered first, so the pass cache was set only on its
+  slow path. The ABBA measured "no cache" (loops +1.7%) until a profile
+  showed the memo lookups still costing 0.38 s.
+- Zeroing the template emitter on every scratch release cost tiny +0.8%
+  (about 40 ns, pointer-bearing clear); it is now cleared only when a pass
+  set it up.
+- S4 (one walk after resolution) and S5 (fewer selection walks): profile
+  ceilings below 1%.
+
+**Verification:** listings (gen 0:300, six targets, both tiers, six
+configurations) 0 of 389,052 rows differ on every tree; gates pass (root,
+backend, tagged, poison, vets with 386); checker sweep 310,488 compiles,
+outcomes identical to base. Compile package tests pass in all three
+configurations on the final tree.
+
+**Compile time** (CPU 19, fresh process, ABBA, 8 cycles): optimized loops
+-4.2%, nested-loops -3.7%, deep-scope-loops -4.9%, many-vars-loop -2.9%,
+outer-values -3.7%, small -1.8%, nest0 -2.5%, clamp -1.3%, fp64loop -0.9%;
+the straight-line cells and the baseline tier within control; allocations
+equal base. Against Cranelift (jitbench, core 5): loop 1.96x to 1.91x,
+pressure 1.57x to 1.55x, collatz 2.29x to 2.20x, fp 1.88x to 1.84x. The
+design expected 12-20% from S1-S5; profile shares did not convert into
+saved time.
+
+**Lesson:** in `allocateAndEmitMode` and `selectProgramBuffers`, edits that
+look free change code generation by 1-3%; time every edit there on large
+straight-line programs, and prefer changes in the functions they call.
+
+## 2026-11-25 — S6 replaced by in-place threading; promotion rarely creates cross-block values
+
+**Decision:** S6 (promotion emits the label parameters it creates, so
+threading has nothing left to do) was not built. Promotion creates no
+cross-block uses on any `workload.All()` program or jitbench kernel:
+- on the kernels, the per-block policy keeps every loop-carried Var in its
+  home, and the cross-block values come from the front end;
+- where promotion fires (scopes, many-vars, deep-scopes), its output stays
+  within blocks.
+
+Only straight chains of non-loop blocks (the BenchmarkBlocks chain, where
+the 18% preparation share was measured) take that path.
+
+**Alternatives:**
+- Full fusion was rejected: at most 5% on that one shape, with the risk
+  that promotion's output decides homes.
+- A pre-filter for "promotion will reject every Var" was rejected: the
+  rejection comes from the liveness walk reaching a loop header, which has
+  no exact cheap test.
+
+**Kept (candidate, not landed): threading rewrites promotion's output in
+place.** Threading's time was two thirds `makeslice` for the output copy.
+Promotion's output is owned, and its instruction slice usually has spare
+capacity, so `threadCrossBlockValues(p, owned)` moves instructions up from
+the last block back, replaces exits, Vars and steps one by one, and skips
+clones. The inserted instructions' types are read first, because an
+unreachable block's zeros may name values defined later in the layout.
+
+**Tests and bug class:** an in-place rewrite reading moved data. The first
+test of the later-definition case passed with the fault planted, three
+times:
+- the Builder folded the Concat;
+- it sank and rematerialised the Splat;
+- `ProgramBuilder` dropped the unreachable block.
+
+The fault shows only when an instruction moves onto the value's old slot
+before the dead block reads its type, so the test needs a kept instruction
+ahead of the value (a load feeding a `VLoad`).
+
+**Verification:**
+- **Listings:** 0 of 389,052 rows differ.
+- **Gates:** all pass.
+- **Checker sweep:** identical to base (310,488).
+- **Allocations:** equal.
+
+**Results against S1-S3:**
+- optimized BenchmarkBlocks: n32 -1.4..-2.2%, n8 -0.8..-3.0%;
+- single-block cells and the baseline tier within ±1.2%;
+- jitbench kernels within ±0.7% on core 19.
+
+**Benchmark note:** with gates running on cores 6-9, core 5 (same big
+cluster) read base 4-8% slower and pressure +3.7%. Time on core 19 with
+15-18 idle while other jobs use 6-9.

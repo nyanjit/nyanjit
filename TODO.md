@@ -1825,3 +1825,26 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
 - [ ] `optimized` compile 1.6-2.3x slower than Cranelift speed on loop
   kernels: plan `.agents/docs/optimized-compile-speed-plan.md`; levers 2-5
   approved 2026-11-24, lever 1 (an `ir` entry point) and the target open.
+
+## Per-block pipeline restructuring: follow-ups (2026-11-25)
+
+- [x] Land S1-S3 and in-place threading: landed 2026-11-25 (8ee93f4).
+- [ ] S6 as designed was not built: promotion creates no cross-block values
+  on the measured programs (see the design doc, "S6 as implemented"). What
+  is left in preparation:
+  - the reseal (D2);
+  - a promotion pass that promotes nothing (3-4% on the loop kernels);
+  - the Builder's own seal (5.7%), which validates the program again before
+    threading.
+- [ ] D1: the selection verifier is 5% of a 32-block compile (k = 2) and
+  runs in production. Keep it, or move it to tagged and test builds.
+- [ ] D2: seal-once `ir` entry point, or rely on S6.
+- [ ] Write barriers: `bulkBarrierPreWrite` is 11% of a 32-block compile,
+  from copying and clearing `machine.Instruction` values (three pointer
+  fields) along the pipeline. A pointer-free form for the control path is
+  the largest remaining compile-internal lever.
+- [ ] `allocateAndEmitMode` and `selectProgramBuffers` lose 1-3% to small
+  edits through code generation (see JOURNAL 2026-11-25); splitting them
+  into smaller functions would make them cheaper to change.
+- [ ] The jitbench `tiny` kernel is +0.2% after the round (within the CPU 19
+  control); recheck at landing.
