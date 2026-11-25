@@ -111,7 +111,7 @@ The opcodes, branch conditions and byte orders are defined in package `op`, whic
 
 | Opcode | Operands | Result | Semantics |
 |---|---|---|---|
-| `OpParam` | none | scalar `w` | The next entry parameter: the k-th `OpParam` in instruction order is parameter k. In a control program, every `OpParam` must be in the entry block's segment, and that step's `Arity` counts them. Vector parameters are invalid. A 128-bit parameter is two consecutive 64-bit parameters, low first. |
+| `OpParam` | none | scalar `w` | The next entry parameter: the k-th `OpParam` in instruction order is parameter k. In a control program, every `OpParam` must be in the entry block's segment, that step's `Arity` counts them, and no edge may enter the entry block (§5.2). Vector parameters are invalid. A 128-bit parameter is two consecutive 64-bit parameters, low first. |
 | `OpConst` | `Imm`, optional `Symbol` | scalar `w` | The constant `Imm`, which must fit in `w` bits. With `Symbol` set, the value is supplied at compile time from `compile.Func.Constants`, or when a template is linked. `ir.MathPi4Symbol` is provided by the compiler when unbound: this process's table, or in a `ContextExternal` function a copy embedded in its code, whose template then refuses a link-time binding for the symbol. |
 | `OpLabelParam` | `Imm` = parameter index | the label parameter's type | Parameter `Imm` of the label that begins this block (§5.2). `EntryReg` must be 0 or -1. |
 
@@ -379,6 +379,7 @@ Label parameters belong to raw IR (`ProgramBuilder`, or a `Program` filled in di
 Two rules apply:
 - The entry label takes no parameters.
 - A block with parameters needs at least one incoming edge, to any of its labels.
+- In a function with entry parameters (`Arity > 0`), no edge enters the entry block: its `OpParam`s read the arguments as passed. A loop that starts at the top of the function needs its own header label after the entry block.
 
 **Scope boundaries.** When the program has Vars, every edge's target label must belong to the scope active at the end of the jumping segment (`LabelScopes[l] == ScopeAt(step.End)`), so a branch can't cross a scope boundary. Programs without Vars don't check `LabelScopes`.
 

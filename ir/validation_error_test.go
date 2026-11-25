@@ -66,6 +66,25 @@ func TestValidationErrorLocatesRule(t *testing.T) {
 				},
 			}
 		}, -1, 0, "entry label 0"},
+		{"entry edge", func(t *testing.T) *ir.Program {
+			b := n.NewBuilder()
+			x := b.ParamNative()
+			yes, no := b.NewLabel(), b.NewLabel()
+			b.Branch(b.Compare(x, ir.BranchEqual, b.ConstNative(1)), yes)
+			b.Jump(no)
+			b.Bind(yes)
+			b.Return(b.ConstNative(1))
+			b.Bind(no)
+			b.Return(b.ConstNative(2))
+			p := finish(t, b)
+			// The false edge goes back to the entry block instead.
+			for i := range p.Control.Steps {
+				if p.Control.Steps[i].Term == ir.TermBranch {
+					p.Control.Steps[i].Other = p.Control.Steps[0].Label
+				}
+			}
+			return p
+		}, -1, 0, "enters the entry block"},
 		{"label parameter", func(*testing.T) *ir.Program {
 			return &ir.Program{
 				Instructions: []ir.Instruction{{Op: ir.OpLabelParam, Bits: 64, Imm: 3}},

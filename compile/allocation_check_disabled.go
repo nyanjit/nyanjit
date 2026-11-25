@@ -4,7 +4,6 @@ package compile
 
 import (
 	"github.com/moriyoshi/nyanjit/backend/regalloc"
-	"github.com/moriyoshi/nyanjit/ir"
 )
 
 const allocationCheckEnabled = false
@@ -45,8 +44,7 @@ func checkBaselineAllocationFrame(*baselineEngine, []bPhys, int) error { return 
 
 func allocationCheckFailure(error) bool { return false }
 
-func allocationEntryEdgeFinding(machineTarget, ir.Label) error { return nil }
-func checkBlockEntries(*Emitter, machineTarget) error          { return nil }
+func checkBlockEntries(*Emitter, machineTarget) error { return nil }
 
 func (*allocationChecker) allocationResult(err error) error { return err }
 func (*allocationChecker) recordedError() error             { return nil }

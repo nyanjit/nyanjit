@@ -760,6 +760,11 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 				return invalidRule("label %d has %d parameters but no incoming edge", label, count)
 			}
 		}
+		// The entry block's OpParams read the arguments where the ABI put
+		// them, which no edge restores.
+		if spec.Arity > 0 && incoming[0] != 0 {
+			return invalidRule("an edge enters the entry block, which reads the %d entry parameters", spec.Arity)
+		}
 		if len(outer) != 0 {
 			graph := newBlockGraph(control)
 			dom := newDominance(graph)

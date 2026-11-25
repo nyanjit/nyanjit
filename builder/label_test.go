@@ -164,3 +164,32 @@ func TestZeroBuilderLabels(t *testing.T) {
 		t.Fatalf("Bind of another zero Builder's label = %v", err)
 	}
 }
+
+// A loop headed at the top of a function with parameters re-enters the
+// entry block, whose Param no edge restores; Finish rejects it.
+func TestEntryHeaderWithParamRejected(t *testing.T) {
+	b := NewBuilder()
+	head, done := b.NewLabel(), b.NewLabel()
+	if err := b.Bind(head); err != nil {
+		t.Fatal(err)
+	}
+	x, _ := b.Param()
+	one, _ := b.Const(1)
+	y, _ := b.Sub(x, one)
+	zero, _ := b.CompareImmediate(y, ir.BranchEqual, 0)
+	if err := b.Branch(zero, done); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Jump(head); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Bind(done); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Return(y); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Finish(); !errors.Is(err, ir.ErrInvalidProgram) {
+		t.Fatalf("Finish = %v, want ErrInvalidProgram", err)
+	}
+}

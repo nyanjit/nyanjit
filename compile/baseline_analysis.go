@@ -132,17 +132,12 @@ func (e *baselineEngine) analyze() error {
 			a.order[s]++
 		}
 	}
-	if a.predStart[1] != 0 && e.hasEntryParams() {
-		return baselineUnsupported("an edge to the entry block of a function with parameters")
-	}
 	// The dominator tree is built on the first dominance query that needs
 	// it: values passed between blocks through Vars, or defined in the
 	// entry block, need none.
 	a.dominators = false
 	return e.analyzeUses()
 }
-
-func (e *baselineEngine) hasEntryParams() bool { return len(e.params) != 0 }
 
 // entryLoops reports whether edges enter the entry block, which a label
 // bound before the first instruction makes a loop header. Such a function

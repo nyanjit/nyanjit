@@ -1813,9 +1813,6 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		if label < 0 || int(label) >= len(e.blockOf) || len(args) != len(e.entry(label).slots) {
 			return edge, nil // emitEdgeArgs rejects it
 		}
-		if e.blockOf[label] == 0 && e.source.Arity != 0 {
-			return edge, allocationEntryEdgeFinding(target, label)
-		}
 		entry := e.entry(label)
 		edge.check = newAllocationEdgeCheckerFromSnapshot(target, stream, args, currentHomes, currentSlots, entry.registers, entry.slots, entry.words, currentAllocationSnapshot)
 		edge.check.checkEntry(allocationLabelEntries[label])

@@ -1131,14 +1131,6 @@ func checkBlockEntries(e *Emitter, t machineTarget) error {
 	return nil
 }
 
-// allocationEntryEdgeFinding reports an edge into the entry block of a
-// function with entry parameters: the block reads them where the ABI put
-// them, and no edge restores them.
-func allocationEntryEdgeFinding(t machineTarget, label ir.Label) error {
-	allocationCheckTotals.findings.Add(1)
-	return fmt.Errorf("%w: %s: the edge to label %d enters the entry block, whose entry parameters no edge restores", errAllocationCheck, t.Architecture(), label)
-}
-
 // A failing speculative allocation is discarded normally. A checker finding
 // becomes fatal only if that allocation would otherwise return usable code.
 func (c *allocationChecker) allocationResult(err error) error {
