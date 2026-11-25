@@ -1839,19 +1839,20 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
 - [ ] D1: the selection verifier is 5% of a 32-block compile (k = 2) and
   runs in production. Keep it, or move it to tagged and test builds.
 - [x] D2: landed 2026-11-25 with the existing `ir.Analyze`, no new API.
-- [ ] Write barriers (2026-11-25): mostly the cost of measuring with
+- [x] Write barriers (2026-11-25): mostly the cost of measuring with
   `GOMAXPROCS=1`, see JOURNAL. GC time against `GOGC=off`:
   - one P: 10-18% on the jitbench kernels;
   - two Ps: 5-9%.
 
-  The lever is bytes per compile, not pointer-free copies. Pool threading's
-  output in the compile scratch (15-29% of the bytes; a probe gave
-  -1.2..-2.7% at one P). That needs the `Unit` to stop keeping the lowering
-  fields that would point into reused scratch, checked with the poison
-  build. The Builder's sealed program (25% of the bytes) must stay: the
-  `Unit` re-lowers from it for `ListingSymbolic`.
+  The lever is bytes per compile, not pointer-free copies. Pooling
+  threading's output landed 2026-11-25 (22c184c, JOURNAL 2026-11-25):
+  -1.3..-2.1% where it applies, 14-29% fewer bytes. Large programs that
+  never thread were +1-3% on CPU 19 with equal instruction counts, a
+  code-placement effect accepted at landing. The Builder's sealed program (25% of the
+  bytes) must stay: the `Unit` re-lowers from it for `ListingSymbolic`.
 - [ ] `allocateAndEmitMode` and `selectProgramBuffers` lose 1-3% to small
-  edits through code generation (see JOURNAL 2026-11-25); splitting them
-  into smaller functions would make them cheaper to change.
+  edits (see JOURNAL 2026-11-25). Those results had no instruction counts;
+  the pooled threading output showed the same size of change from code
+  placement alone. Count `inst_retired` before splitting them.
 - [ ] The jitbench `tiny` kernel is +0.2% after the round (within the CPU 19
   control); recheck at landing.

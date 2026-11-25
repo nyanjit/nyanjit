@@ -5077,3 +5077,122 @@ one-P benchmark and would change public `machine` types. A probe that
 reused one buffer for threading's output instructions (single goroutine,
 timing only) cut bytes by 14-29% and time by 1.2-2.7% at one P. The
 Cranelift comparison runs nyanjit at one P, so it charges the full GC cost.
+
+## 2026-11-25 — Pooling threading's output: faster where it applies, not landed
+
+**Change** (scratch tree `.agents-workspace/tmp/wb-20261125/work`):
+- Threading writes its output instructions into a pooled buffer
+  (`threadedStorage`).
+- `Lower` releases each input it lowered, on success, on error and on the
+  promotion retry.
+- A `Unit` keeps only `origin`, `promoted`, `arity` and `paramBits`. Its
+  two `source.ParameterTypes` reads moved to `origin`, which every rewrite
+  shares.
+- The scratch-poison build overwrites released instructions.
+
+**Bug the gates caught:** the poison constant `-1 << 40` overflows `int`
+on 386. The default 64-bit builds and every 64-bit gate passed; only
+`GOARCH=386 go vet` caught it, because the dead poison branch still
+type-checks. Fixed with `-1 << 30`.
+
+**Verification:**
+- **Listings:** 0 of 389,052 rows differ. The run renders each listing
+  after later compiles may reuse the buffer.
+- **Gates:** all pass after the fix.
+- **Checker sweep:** identical (310,488).
+- **Poison suite:** passes.
+
+**Results:**
+- **Where it applies** (programs with cross-block values):
+  - jitbench loop -2.1%, pressure -1.8%, collatz -1.3%, fp -1.8% (core 5),
+    with bytes per compile down 14-29%;
+  - CPU 19: outer-values -1.5% (bytes -26%).
+- **Elsewhere** (CPU 19, fresh process, ABBA, 8 cycles):
+  - Optimized cells that never thread and allocate the same bytes were
+    slower in 8 of 8 quartets: loops +2.4%, deep-scope-loops +3.0%, chain
+    +1.4%, fp +1.4%, pressure +1.3%, clamp +1.5%, fp64loop +1.2%,
+    nested-loops +1.1%, scopes +0.9%.
+  - Baseline tier within control.
+
+**Looking for the cause** (core 19, ABBA, fbench):
+- **Controls:**
+  - `release` emptied: just as slow (+0.8..+1.9%).
+  - Base padded late in the package: ±0.4%.
+  - Base padded early so `lowerPass` sits at post's address: ±0.9%.
+  - The same change with the pool code in a late file (another layout):
+    still +0.2..+2.3%.
+- **Profiles** (20 s each): every phase keeps its share of the time, and the
+  new code does not appear.
+
+The slowdown is therefore uniform, not added work. It looks
+micro-architectural, but that is unproven: `perf` is locked on the host
+(`perf_event_paranoid` 4), so instruction counts are unavailable. Not
+landed, because large programs must not slow down.
+
+## 2026-11-25 — Pooled threading output: equal instructions, lost cycles (perf counts)
+
+`perf` became available (`perf_event_paranoid` 2). Counts are taken on core
+19's PMU (`armv8_pmuv3_1`), per compile, on the "loops" workload, which
+never threads.
+
+**Same work.** Setup removed by differencing a 3 s and a 1 s run:
+- loops: instructions -0.4% (post) and 0.0% (post2, the same change with
+  the pool code in a late file);
+- cycles +0.7% and +1.2%.
+
+`-gcflags=-m` shows identical inlining outside the changed files; only
+`init` closures are renumbered.
+
+**Where the cycles go** (base -> post, per compile):
+
+| event | change |
+|---|---|
+| instructions | +0.7% |
+| cycles | +1.8% |
+| front-end stalls | +3.8% |
+| back-end stalls | +2.1% |
+| branch mispredicts | +0.8% |
+| L1 i-cache refills | -0.9% |
+| L1 i-TLB refills | 2.1k -> 50.7k |
+
+The host uses 4 KB pages, and program text gets no huge pages. The refills
+land in `selectProgramBuffers`, `allocateAndEmitMode`, `bodyMode` and
+`lowerPass`.
+
+**The i-TLB is only part of it:**
+
+| build | i-TLB refills | cycles |
+|---|---|---|
+| base | 2.1k | 0 |
+| pad24 | 1.5k | -0.1% |
+| pad200 | 16.8k | -0.4% |
+| early17 | 0.8k | -0.6% |
+| release-off control | 17.1k | +1.2% |
+| post | 51.9k | +1.1% |
+| post2 | 39.9k | +3.3% |
+
+At a few cycles a refill, the i-TLB explains about 0.6% at most. The rest
+is other front-end effects of code placement.
+
+**Conclusion:** the slowdown is micro-architectural layout sensitivity of
+this binary on this host, not work the change adds. The same mechanism
+plausibly produced some of the earlier "small edits in the giant functions
+cost 1-3%" results (JOURNAL 2026-11-25, S1-S3), which were attributed to
+code generation without instruction counts.
+
+**Method:** when a change slows code it does not execute, compare
+`inst_retired` before concluding. Equal instructions with more cycles is
+layout.
+
+
+## 2026-11-25 — Pooled threading output landed
+
+The user chose to land the pooled threading output after the instruction
+counts above. Accepted with it: the +1-3% on large programs that never
+thread, which retire the same instructions and lose the cycles to code
+placement. Rejected: dropping it to keep those cells at their old time,
+since the next unrelated edit can move that placement either way.
+
+What landed (22c184c) is the verified `wb-20261125/work` change, unchanged: listings
+0 of 389,052 differ, the gates and the poison build pass (with the 386
+poison constant fix), and the checker sweep is identical.
