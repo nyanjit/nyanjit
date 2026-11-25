@@ -5530,3 +5530,51 @@ calls are left out.
 - Gates: tests, checker, scratch-poison, vet amd64/386; QEMU compile (4
   shards), scenariofuzz and varfuzz on amd64, 386, riscv64, ppc64le
   (power10, plus the compile suite on power8) and loong64 all pass.
+
+## 2026-11-26 — Stage 4 first part: address folds at the baseline tier (arm64)
+
+An `OpAdd` (64-bit) whose only use is the address of the next record, a
+native-order load or store of the same block, is no longer lowered where it
+stands: the access encodes `[base, #disp]` for a constant second operand
+(LDR/STR unsigned scaled, or LDUR/STUR within -256..255) or `[base, index]`
+for a register one, as one `pkMemory` record. The forms are the existing
+public encoders (`LoadOffset`, `StoreOffset`, `LoadAddress`,
+`StoreAddress`, and `NarrowMemory` with `OpLoadOffset`/`OpLoadAddress` for 8,
+16 and 32 bits, FP data included); no API change. Arm64 only so far
+(`baselineAddressFolder`, implemented by arm64BaselineArch); Harden skips it.
+The frame checker maps `pkMemory` as it maps loads and stores.
+
+**Compile cost.** The first version cost chain +2.2% and pressure +1.8%
+instructions with unchanged listings: an interface assertion per `OpAdd`,
+then checks that pass on every add of an add chain (the next record reads
+it first), then a `memory` flag that grew `opShape` from 8 to 9 bytes and
+slowed every shape lookup (+0.9% on fp). The front end now marks an add
+`rfAddress` when the next record is a load or store at it, so lowering tests
+one flag bit: tiny +0.27%, chain +0.2%, pressure +0.15%, fp +0.05..0.24%,
+scopes and many-vars +0.03% (perf instruction counts, core 19, two runs;
+loops varies ±1.5% run to run from GC in both builds). jitbench kernels'
+baseline listings are unchanged.
+
+**wao bench.wasm, baseline tier, arm64** (core 5, ABBA, 8 runs; HEAD
+093ef31): calls 482.5 -> 438.0 ms (-9.2%), memory 281.7 -> 254.5 (-9.7%),
+vector 300.7 -> 295.1 (-1.9%), sqlite 2,340 -> 2,201 (-5.9%); text
+4,036,996 -> 3,621,120 bytes (-10%). Against the optimized tier: calls 1.16,
+memory 1.21, sqlite 1.16, vector 0.97.
+
+**Listings** (scenario corpus, six targets, both tiers): only arm64 baseline
+rows changed (6,786: conf 5,375, wao 1,391, wl 20), no new errors; the
+optimized tier and the other five targets identical. Six sampled rows lose
+only `add`s, and in wao/sql/684 also the `movz`s that built displacements
+above 4095 (13) with two spills changing form.
+
+**Tests.** `TestBaselineAddressFoldListing` (20 folded accesses of every
+width, scaled, unscaled and indexed, and the 40000 displacement kept as an
+add) fails at HEAD with 0. `TestBaselineAddressFolds` runs the program at
+both tiers on equal memory and compares results and memory; it catches
+three planted encoder faults (index scale 8, narrow displacements with
+the low bit cleared, 64-bit displacements off by 8). `TestAllocationCheckerDisabledProgramLayout`
+needed the engine's new `folder` field in its mirror.
+
+Gates: tests, checker, scratch-poison, vet amd64/386; QEMU compile (4
+shards), scenariofuzz and varfuzz on amd64, 386, riscv64, ppc64le (power10,
+plus the compile suite on power8) and loong64 all pass.
