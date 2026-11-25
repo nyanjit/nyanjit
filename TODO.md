@@ -1852,5 +1852,19 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
   edits (see JOURNAL 2026-11-25). Those results had no instruction counts;
   the pooled threading output showed the same size of change from code
   placement alone. Count `inst_retired` before splitting them.
+- [ ] Target (user, 2026-11-25): optimized-tier compile time at or below
+  Cranelift `speed` on the jitbench kernels (ratio 1.0; today 1.4-2.1 on
+  the loop kernels). See JOURNAL 2026-11-25 "Target set"; the direction
+  (rebuild on the baseline engine, or restructure the optimized pipeline)
+  awaits the user. Direction A chosen and its design approved
+  (`.agents/docs/optimized-on-baseline-design.md`).
+- [ ] Optimized-on-baseline: wao is 26-44% slower at the baseline tier
+  (JOURNAL 2026-11-25 "Stage 0"), mostly spills in large functions (f77: 7.3
+  times the stack stores). Stages 1-4 do not cover it; add an
+  allocation-quality stage before the wao gate (D4).
+- [ ] Gate scripts: check that each build tag matches a file (for example
+  `go list -tags nyanjit_scratch_poison -f '{{.GoFiles}}' ./compile` lists
+  `scratch_poison.go`); a wrong tag ran four rounds' poison gates as normal
+  builds (JOURNAL 2026-11-25 "Correction").
 - [ ] The jitbench `tiny` kernel is +0.2% after the round (within the CPU 19
   control); recheck at landing.

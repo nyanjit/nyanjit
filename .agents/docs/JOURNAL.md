@@ -5292,3 +5292,166 @@ which the harness's address mask does not cover. A new check in
 `checkPromotion` compares the promoter's lists with `VarUses`; dropping
 Sets from them fails 8 promotion tests. Gates pass in normal, checker,
 poison and race builds; vet on amd64 and 386.
+
+## 2026-11-25 — Target set: optimized tier at Cranelift `speed` compile time
+
+The user set the target ratio to 1.0 ("It's nyanjit that is too slow"). The
+optimized tier is 1.4-2.1 times Cranelift `speed` on the loop kernels.
+
+Measured on HEAD (core 5, one process per kernel, compile including IR
+construction; Cranelift from the README's last full run):
+
+| kernel | baseline | optimized | Cranelift speed | baseline run | optimized run |
+|---|---|---|---|---|---|
+| loop | 3.9 µs | 28.6 µs | 15.8 µs | 2.57 ms | 2.57 ms |
+| pressure | 11.0 µs | 91.7 µs | 63.5 µs | 1.29 ms | 1.29 ms |
+| collatz | 6.4 µs | 50.4 µs | 24.1 µs | 10.09 ms | 8.99 ms |
+| fp | 9.1 µs | 59.2 µs | 34.3 µs | 1.75 ms | 1.38 ms |
+
+The optimized tier compiles 6.7-8.4 times slower than the baseline tier.
+Its code is no faster on loop and pressure, and 11% (collatz) and 21% (fp)
+faster on the others. The baseline tier compiles 2.6-5.8 times faster than
+Cranelift `speed`.
+
+The loop kernel's optimized profile is flat: the per-block pass 52%
+(allocation 16%, selection 7%, compaction, flag elision, relaxation, edge
+plans), preparation about 15%, validation 6%, Var homes 6%, malloc and GC
+about 17% across them. This round's levers gave 1-5% each; a factor of 2
+needs a different structure, not more of them.
+
+## 2026-11-25 — Where the optimized tier's run-time advantage comes from
+
+First step of direction A (user: "Start A with that first step"): rebuild the
+optimized tier on the baseline engine, keeping only optimizations that pay
+for themselves. Listings and run times on arm64, HEAD
+(`.agents-workspace/tmp/par-20261125/`).
+
+**jitbench kernels:**
+- loop and pressure: identical code apart from register names; equal run time.
+- collatz (optimized 11% faster): two local peepholes, `and` + `cmp #0` as
+  `ands`, and `mul` by 3 as `add x, y, y, lsl #1` (no `movz #3`).
+- fp (optimized 21% faster): loop-invariant FP constants in registers
+  (constant homes). With `NYANJIT_INTERNAL_LOOP_HOMES=0` the optimized run
+  is 1.67 ms (1.376 with homes, baseline 1.75); the rest is a dead `cset`
+  and small encodings. Homes cost about 0.4 µs of optimized compile.
+
+**fbench run kernels** (optimized vs baseline, per call): clamp 9.6 vs 38.0
+µs, fp64loop/fp32loop/fp64wide 30.6 vs 56.8, nest1 30.7 vs 56.9,
+pressureloop 215 vs 232, nestedloop 30.8 vs 29.7, nest0 9.6 vs 4.3; calls,
+short1 and wshort1 equal.
+
+**Baseline weaknesses seen:**
+1. FP-valued Vars live in GP homes: each iteration moves the loop-carried
+   value with `fmov D0, X14` ... `fmov X14, D0` (fp64loop, nest1, clamp).
+2. FP literals reloaded from the pool on every use in a loop.
+3. FP compares materialized (`fcmp; cset; cmp #0; b.ne`) instead of
+   branching on the flags, with a dead `cset`.
+4. Integer peepholes missing (`ands` fusion, small-constant multiply).
+
+**Cost on the optimized side:** nest0, whose inner loop runs 0 trips, is
+2.2 times slower optimized, because constant homes are written on every
+outer iteration.
+
+Open: pressureloop's 7%, and the real consumer (wao) across tiers. The
+design work was handed to a subagent (Fable) at the user's request.
+
+## 2026-11-25 — Optimized tier on the baseline engine: design approved
+
+The design written by the Fable subagent
+(`.agents/docs/optimized-on-baseline-design.md`) was approved as
+recommended: D1 one engine with two levels, both tier identifiers kept; D2
+native SIMD ported later as its own design, SSA pipeline kept until then;
+D3 `Unit.RegisterScopes` implemented from the sealed origin; D4 delete the
+SSA pipeline after a wao gate; D5 stage 1 on arm64, amd64 and loong64
+first; D6 working budget 0.5x Cranelift `speed`, 1.0x hard gate; D7 stage 1
+and 1b in `TierBaseline` too. Rejected alternatives are in the design's
+section 7. Stages 0 and 1 started.
+
+Verified before forwarding: `pinVars` votes a pinned part's bank from
+`OpSet` sources only (`compile/baseline_alloc.go`), and the prototype's raw
+run times (`fable-design-20261125/out/votes-run.txt`) match its table.
+
+## 2026-11-25 — Correction: the "poison build" runs of four rounds used a wrong tag
+
+The scratch-poison build's tag is `nyanjit_scratch_poison`
+(`compile/scratch_poison.go`). The gate scripts written this session for
+D1 (`d1-20261125`), the entry-edge rule (`entryrule-20261125`), the no-op
+promotion round (`np-20261125`) and the land check of the pooled threading
+output used `-tags nyanjit_poison`, which matches no file: those runs were
+ordinary builds. The entries above that say "the poison build passes" for
+f3ae626, ff25334 and ce72d99 rest on them.
+
+Rerun with the right tag on HEAD (e12a4f6, which contains all of them) plus
+the stage 1 change of the optimized-on-baseline design: `go test
+-tags nyanjit_scratch_poison ./...` passes. The earlier gate scripts of
+ledger-20261124, ctspeed-20261124 and blockpipe-20261125 use the right tag.
+How it went unnoticed: a build tag that matches nothing is not an error, and
+the run passes exactly like the normal one.
+
+## 2026-11-25 — Stage 0: wao bench.wasm at both tiers
+
+Measured by a subagent on copies (wao tree untouched; WAO_TIER patch in the
+copy), NyanJIT e12a4f6, arm64 core 5, GOMAXPROCS=1, ABBA 3 rounds, best of
+5 (`.agents-workspace/tmp/wao-tiers-20261125/report.md`):
+
+| | optimized | baseline | baseline/optimized |
+|---|---:|---:|---:|
+| calls ms | 379.2 | 481.5 | 1.27 |
+| memory ms | 211.0 | 303.4 | 1.44 |
+| vector ms | 305.0 | 304.6 | 1.00 |
+| sqlite ms | 1891.8 | 2378.5 | 1.26 |
+| lower.Compile s | 3.007 | 0.879 | 0.29 |
+| text bytes | 3,649,116 | 5,129,412 | 1.41 |
+
+All 1,128 functions lower at the baseline tier (no LimitError, no fallback).
+f77, SQLite's large function, is 2.19 times the code and 7.3 times the
+stack stores at the baseline tier (39,217 against 5,355).
+
+What this changes: the jitbench kernels had shown the baseline's code close
+to the optimized tier's; on a real consumer it is 26-44% slower, and the
+gap is register pressure in large functions (spills), calls, and memory
+addressing, not only the FP weaknesses. The design's stages 1-4 do not
+address spill volume; the wao gate (D4) needs an allocation-quality stage.
+wao's vector bench does not use NyanJIT vectors (wao lowers v128 itself), so
+it cannot gate D2.
+
+## 2026-11-25 — Stage 1 and 1b: Var banks by use, FP loads and stores (baseline engine)
+
+Built in `.agents-workspace/tmp/oob-20261125/work` (`clean/` = HEAD + the
+change), not landed.
+
+**Stage 1** (`pinVars`, arm64, amd64 and loong64 per D5; riscv64, ppc64le
+and 386 keep the old rule): each Get votes for the bank its consumer reads,
+and a constant initial value votes neither way. Without FP operations
+(`fpArith`) the old rule runs, since nothing could vote FP.
+**Stage 1b** (arm64, `baselineModel.fpMemory`): a 32- or 64-bit native-order
+load whose first use reads the FP bank, or sets a part pinned to an FP
+register, loads into an FP register; a value held in an FP register is
+stored from there. A load feeding a Set and a Get feeding a store vote
+neither way.
+
+**Run time at the baseline tier** (fbench, CPU 19, ABBA 3 rounds; core 5
+was taken by the wao measurement): fp64loop 56.8 -> 29.6 µs (-48%), nest1
+-48%, coldcall and hotcall -48%, clamp 38.0 -> 9.9 µs (-74%; optimized tier
+9.6), pressureloop -12.6%, short1 and wshort1 -7%, nestedloop 0. nest0
++4.6% on CPU 19 at equal instructions and cycles (perf, core 12): layout.
+jitbench kernels (core 5, quiet cluster): run times unchanged (their Vars
+are integers).
+
+**Compile:** FP programs -2.3..-3.8% instructions (fewer moves); integer
+programs within ±0.3% after gating on `fpArith` (a first version cost the
+`scopes` compile +5.4% instructions in the vote loop); jitbench fp +1.1%.
+
+**Listings** (scenario corpus, six targets, both tiers): 386, riscv64 and
+ppc64le identical; optimized tier identical (three arm64 gm/Go/Plat rows
+vary with process history, identical when run alone); baseline tier
+changed 44 arm64, 5 amd64 and 23 loong64 rows, all wao SQLite corpus
+functions. Witness `wao/sql/38` on arm64: the FP Var moves to D8
+(callee-saved), stored directly, 68 fewer instructions, smaller frame.
+
+**Tests:** `TestBaselineFPVarBanks` (no FP-to-general move in the loop on
+arm64, amd64, loong64, with a constant and a loaded addend) and
+`TestBaselineFPLoads` fail on HEAD (7 failures) and pass with the change.
+Gates: tests, checker, scratch-poison, vet amd64/386; QEMU compile (4
+shards), scenariofuzz and varfuzz on amd64, 386, riscv64, ppc64le (power10,
+plus the compile suite on power8) and loong64 all pass.
