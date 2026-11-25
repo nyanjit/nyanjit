@@ -1684,8 +1684,10 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 	if nativeOrder != ir.ByteOrderLittleEndian && nativeOrder != ir.ByteOrderBigEndian {
 		return machine.SelectedProgram{}, backend.ErrInvalidFunction
 	}
-	if err := verifySelectedProgram(ops, program, result, maxArgs, target.RegisterBits(), nativeOrder, buffers); err != nil {
-		return machine.SelectedProgram{}, err
+	if selectionVerifyEnabled {
+		if err := verifySelectedProgram(ops, program, result, maxArgs, target.RegisterBits(), nativeOrder, buffers); err != nil {
+			return machine.SelectedProgram{}, err
+		}
 	}
 	return program, nil
 }

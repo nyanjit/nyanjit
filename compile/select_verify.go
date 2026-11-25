@@ -15,6 +15,11 @@ import (
 // errLoweringMismatch means instruction selection changed IR semantics.
 var errLoweringMismatch = errors.New("nyanjit: lowered instructions do not match the builder")
 
+// selectionVerifyEnabled runs verifySelectedProgram after every selection.
+// It is 8-17% of a straight-line compile, so production builds skip it; the
+// checker build (nyanjit_alloc_check) and the package's own tests run it.
+var selectionVerifyEnabled = allocationCheckEnabled
+
 // verifySelectedProgram interprets both sides of instruction selection with
 // deterministic scalar inputs and a byte-addressed native-memory model. It is
 // a compile-time guard against incorrect rewrites. Fragments with calls or
