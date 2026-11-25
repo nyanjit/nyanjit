@@ -92,10 +92,16 @@ type baselineAllocState struct {
 	endCur   []uint32
 	weight   []uint32
 	fpVotes  []int32
-	touched  []int32
-	cached   []int32 // parts cached at block entry
-	pinGP    []int8  // pinOrder's buffers
-	pinFP    []int8
+	// partIn holds, per block, the Var parts some path from its entry
+	// reads before setting (pwords words each); with pwords 0 every part
+	// counts as live.
+	pwords      int
+	partIn      []uint64
+	partExposed []int32 // partLiveness's (block, part) pairs
+	touched     []int32
+	cached      []int32 // parts cached at block entry
+	pinGP       []int8  // pinOrder's buffers
+	pinFP       []int8
 
 	paramVal []uint32 // current block's OpLabelParam values
 
@@ -301,8 +307,18 @@ func (e *baselineEngine) voteGetUses(r *bRec) {
 // the heaviest to callee-saved registers.
 func (e *baselineEngine) pinVars() {
 	a := &e.alloc
+	a.pwords = 0
 	if len(e.partVar) == 0 || e.hasGoCall {
 		return
+	}
+	// Part liveness (partLiveness) matters only where edges carry parts.
+	live := len(a.rpo) > 1
+	if live {
+		pw := (len(e.partVar) + 63) / 64
+		a.partIn = growUint64(a.partIn, 2*len(e.blocks)*pw)
+		clear(a.partIn)
+		a.partExposed = a.partExposed[:0]
+		a.pwords = pw
 	}
 	architecture := targetArchitecture(e.options)
 	// Where enabled, a part's bank follows its uses too: each Get votes for
@@ -337,6 +353,9 @@ func (e *baselineEngine) pinVars() {
 			}
 			p := v.part + int32(r.imm)
 			a.weight[p] += w
+			if live {
+				e.markPart(int32(b), p, r.op == ir.OpSet)
+			}
 			if r.op == ir.OpSet {
 				if src := &e.recs[r.a]; src.fl&rfDefFP != 0 {
 					a.fpVotes[p]++
@@ -378,6 +397,86 @@ func (e *baselineEngine) pinVars() {
 		}
 	}
 	a.touched = order[:0]
+	if live {
+		e.partLiveness()
+	}
+}
+
+// markPart records an access to Var part p in block b for partLiveness:
+// a Set kills the part, and a Get before any Set exposes it.
+func (e *baselineEngine) markPart(b, p int32, set bool) {
+	a := &e.alloc
+	pw := a.pwords
+	n := len(e.blocks) * pw
+	at, bit := int(b)*pw+int(p/64), uint64(1)<<(p%64)
+	if set {
+		a.partIn[n+at] |= bit
+	} else if a.partIn[n+at]&bit == 0 && a.partIn[at]&bit == 0 {
+		a.partIn[at] |= bit
+		a.partExposed = append(a.partExposed, b, p)
+	}
+}
+
+// partLiveness computes which Var parts are live into each block, so that
+// an edge need not store, and an entry state need not keep, a part that
+// every path from the target sets before reading. pinVars has marked the
+// blocks that read a part before setting it (partExposed) and those that set
+// it; from each of the former the walk marks predecessors until one sets the
+// part, so its cost follows the parts' live ranges. Pinned parts are never
+// stored on edges and are left out. With a Go call, which
+// may read Var homes, pinVars leaves every part live.
+func (e *baselineEngine) partLiveness() {
+	a := &e.alloc
+	pw, n := a.pwords, len(e.blocks)
+	live, kill := a.partIn[:n*pw], a.partIn[n*pw:]
+	exposed := a.partExposed
+	work := a.stack[:0]
+	for x := 0; x < len(exposed); x += 2 {
+		p := exposed[x+1]
+		if a.pinReg[p] >= 0 {
+			continue
+		}
+		w, bit := int(p/64), uint64(1)<<(p%64)
+		work = append(work[:0], exposed[x])
+		for len(work) != 0 {
+			b := work[len(work)-1]
+			work = work[:len(work)-1]
+			for _, q := range a.preds[a.predStart[b]:a.predStart[b+1]] {
+				at := int(q)*pw + w
+				if kill[at]&bit != 0 || live[at]&bit != 0 {
+					continue
+				}
+				live[at] |= bit
+				work = append(work, q)
+			}
+		}
+	}
+	a.stack, a.partExposed = work[:0], exposed[:0]
+}
+
+// partLiveIn reports whether unpinned Var part p may be read in block t
+// before a Set.
+func (e *baselineEngine) partLiveIn(t, p int32) bool {
+	a := &e.alloc
+	if a.pwords == 0 {
+		return true
+	}
+	return a.partIn[int(t)*a.pwords+int(p/64)]&(1<<(p%64)) != 0
+}
+
+// partLiveOut reports whether a successor of block b may read unpinned Var
+// part p before a Set.
+func (e *baselineEngine) partLiveOut(b, p int32) bool {
+	if e.alloc.pwords == 0 {
+		return true
+	}
+	var buf [2]int32
+	for _, s := range e.successors(int(b), &buf) {
+		if e.partLiveIn(s, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // pinFree is the number of allocatable registers per bank that pinning
@@ -711,6 +810,9 @@ func (e *baselineEngine) nextUses(b int32) {
 	}
 	if blk.term != ir.TermReturn && blk.term != ir.TermTailCall {
 		e.forEachEndPart(b, func(p int32) {
+			if !e.partLiveOut(b, p) {
+				return
+			}
 			c := a.pseudo(p)
 			if a.pstamp[p] == a.stamp {
 				c = a.endCur[p]
@@ -1032,7 +1134,7 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 		}
 	}
 	e.forEachEndPart(a.block, func(p int32) {
-		if !e.partActive(p, tb.first) {
+		if !e.partLiveIn(t, p) || !e.partActive(p, tb.first) {
 			return
 		}
 		c := a.varCur[p]

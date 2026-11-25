@@ -501,7 +501,7 @@ func (e *baselineEngine) terminate(b int32) error {
 	// Homes that edges may overwrite are vacated before any branch, so
 	// every path sees the same locations.
 	e.forEachEndPart(b, func(p int32) {
-		if a.varDirty[p] {
+		if a.varDirty[p] && e.partLiveOut(b, p) {
 			e.vacate(p)
 		}
 	})
@@ -637,7 +637,7 @@ func (e *baselineEngine) edge(b, t int32, args []uint32) {
 	}
 	// Dirty parts the target keeps in their homes are stored.
 	e.forEachEndPart(b, func(p int32) {
-		if !a.varDirty[p] || !e.partActive(p, tb.first) {
+		if !a.varDirty[p] || !e.partLiveIn(t, p) || !e.partActive(p, tb.first) {
 			return
 		}
 		for _, en := range a.states[tb.stateStart : tb.stateStart+tb.stateN] {
