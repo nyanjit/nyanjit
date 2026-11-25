@@ -1836,8 +1836,11 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
   - a promotion pass that promotes nothing (3-4% on the loop kernels);
   - the Builder's own seal (5.7%), which validates the program again before
     threading.
-- [ ] D1: the selection verifier is 5% of a 32-block compile (k = 2) and
-  runs in production. Keep it, or move it to tagged and test builds.
+- [x] D1: the selection verifier cost 6-18% of straight-line optimized
+  compiles (JOURNAL 2026-11-25). Landed 2026-11-25 (f3ae626): it runs in the checker
+  build (`nyanjit_alloc_check`) and package compile's tests, not in
+  production. Consumers that want it, such as wao's runs, build with the
+  checker tag.
 - [x] D2: landed 2026-11-25 with the existing `ir.Analyze`, no new API.
 - [x] Write barriers (2026-11-25): mostly the cost of measuring with
   `GOMAXPROCS=1`, see JOURNAL. GC time against `GOGC=off`:

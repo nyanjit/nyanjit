@@ -1,7 +1,9 @@
 # Optimized tier: per-block pipeline restructuring (design proposal, 2026-11-24)
 
 Status: approved 2026-11-25 as recommended (S1-S5 in one round, S6 after;
-D1 not decided). S1-S3 and an in-place threading step (in place of S6)
+D1 decided later that day: always on only if it costs nothing; it cost
+6-18% of straight-line compiles, so it moved to the checker build and the
+package's tests). S1-S3 and an in-place threading step (in place of S6)
 landed 2026-11-25 (8ee93f4); S4 and S5 dropped. D2 approved and landed
 2026-11-25 without a new API: the existing `ir.Analyze` serves (see the
 JOURNAL entry of that day). See "As implemented" and "S6 as implemented" at the end. Scope: the optimized tier's control-flow

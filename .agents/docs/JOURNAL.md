@@ -5196,3 +5196,33 @@ since the next unrelated edit can move that placement either way.
 What landed (22c184c) is the verified `wb-20261125/work` change, unchanged: listings
 0 of 389,052 differ, the gates and the poison build pass (with the 386
 poison constant fix), and the checker sweep is identical.
+
+## 2026-11-25 — D1: the selection verifier costs 6-18% of straight-line compiles
+
+The user's rule for D1: keep the verifier always on if it does not harm
+performance. It does. Measured against the same tree with the call
+removed (`d1-20261125/`):
+- **Instructions** (perf, per compile): chain -17.0%, pressure -13.9%,
+  fp -11.0%, tiny -7.7%, the 32-block chains -6.3%; programs with Vars,
+  calls or vectors, which the verifier skips, within ±1%.
+- **Time** (CPU 19 ABBA, 8/8 quartets): pressure -17.6%, chain -16.2%, fp
+  -12.1%, tiny -5.8%; loop kernels within ±0.8% at equal instructions
+  (layout); baseline tier unchanged. BenchmarkBlocks optimized k0-k8:
+  -3.5..-8.0% (core 5).
+
+The design's profile shares (3.3% at k = 2, nearly 0 on the jitbench
+kernels) understated it: the jitbench kernels are loops with Vars, which
+the verifier skips.
+
+**Landed (f3ae626, user: "Land it with the docs"):** `selectionVerifyEnabled` follows the checker build
+(`nyanjit_alloc_check`), and an `init` in a `_test.go` file turns it on for
+package compile's tests (both test packages). Gates pass in normal,
+checker and poison builds; vet on amd64 and 386.
+
+**Coverage check:** a planted selection fault (a scaled add selected as a
+subtract) fails 4 compile tests, all through the verifier. With the test
+hook removed as well, nothing in `./compile` catches it; only the test
+that asserts the verifier ran fails. Without the verifier, faults of this
+class reach production unless a test or checker build runs them; other
+packages' tests (scenariofuzz, varfuzz, irconform) get it only under the
+checker tag.
