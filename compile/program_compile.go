@@ -175,12 +175,25 @@ func validatedSourceInto(program ir.Input, view *ir.Program) (*programFacts, err
 }
 
 // threadedSource returns program with its cross-block uses threaded through
-// label parameters (see threadCrossBlockValues), sealed, and its analysis.
-// An owned program is rewritten in place.
+// label parameters (see threadCrossBlockValues) and its analysis. An owned
+// program is rewritten in place.
+//
+// Threading a validated program gives a valid one, so its result is analyzed
+// without validation. An owned program is promotion's output, which nothing
+// has validated: its result is sealed, which validates both rewrites, and a
+// failure lowers the source unpromoted. The checker build validates every
+// threaded program.
 func threadedSource(program *ir.Program, owned bool) (*ir.Program, *programFacts, error) {
 	threaded, err := threadCrossBlockValues(program, owned)
 	if err != nil {
 		return nil, nil, err
+	}
+	if !owned && !allocationCheckEnabled {
+		facts, err := ir.Analyze(threaded)
+		if err != nil {
+			return nil, nil, fmt.Errorf("threading cross-block values: %w: %w", ErrInvalidFunction, err)
+		}
+		return threaded, facts, nil
 	}
 	sealed, err := ir.SealOwned(threaded)
 	if err != nil {
