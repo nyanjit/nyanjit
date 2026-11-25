@@ -45,6 +45,7 @@ const (
 	rfSymbol         // OpConst: imm indexes symbols
 	rfDefFP          // the result belongs in the floating-point bank
 	rfEffect         // call: imm indexes effects
+	rfAddress        // OpAdd: the next record is a load or store at this address
 )
 
 // bRec is one instruction in the baseline's compact form (32 bytes, no
@@ -128,7 +129,9 @@ type baselineEngine struct {
 	options compileOptions
 	f       Func
 	arch    baselineArch
-	m       baselineModel
+	// folder is arch when it folds address computations into accesses.
+	folder baselineAddressFolder
+	m      baselineModel
 
 	recs        []bRec
 	vblock      []uint32
@@ -214,10 +217,10 @@ func newBaselineEngine(t *resolvedTarget, f Func) (*baselineEngine, error) {
 	}
 	e.reset()
 	e.target, e.f, e.arch = t, f, arch
-	e.archID = archOther
+	e.archID, e.folder = archOther, nil
 	switch arch.(type) {
 	case arm64BaselineArch:
-		e.archID = archARM64
+		e.archID, e.folder = archARM64, arm64BaselineArch{}
 	case amd64BaselineArch:
 		e.archID = archAMD64
 	}
@@ -648,14 +651,25 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		e.memRead, e.memWrite = true, true
 	case ir.OpLoad8, ir.OpLoad16, ir.OpLoad32, ir.OpLoad64:
 		e.memRead, e.loads = true, true
+		e.markAddress(id, r, b)
 	case ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpStore64:
 		e.memWrite, e.stores = true, true
+		e.markAddress(id, r, b)
 	case ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap, ir.OpFence:
 		if err := e.atomic(id, ins); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// markAddress marks the OpAdd just before access r (record id of block b)
+// rfAddress when r reads it as its address: lowering may fold it into the
+// access (foldsIntoNext).
+func (e *baselineEngine) markAddress(id int, r *bRec, b int32) {
+	if p := r.a; e.folder != nil && p+1 == uint32(id) && e.recs[p].op == ir.OpAdd && e.vblock[p] == uint32(b) {
+		e.recs[p].fl |= rfAddress
+	}
 }
 
 // terminator records the segment's step.

@@ -42,6 +42,11 @@ const (
 	// address, w bits; sub: 1 for the long form.
 	pkTable
 	pkAlign // raw nop padding before a loop header
+	// pkMemory is a load or store (IR opcode sub, w bits, native byte order)
+	// that absorbed its address computation: a is the loaded or stored
+	// register, b the base and c an index register, or noReg with the
+	// displacement in imm.
+	pkMemory
 )
 
 // bPhys is one physical operation (16 bytes). Registers use the engine's
@@ -99,7 +104,15 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 		return nil
 	}
 	if shape.simple && !e.m.wide {
+		if r.fl&rfAddress != 0 && e.foldsIntoNext(i, r) {
+			// The next record absorbs this address (lowerFoldedMemory).
+			a.folded = i
+			return nil
+		}
 		return e.lowerSimple(i, r, shape, k)
+	}
+	if a.folded != noValue && r.a == a.folded {
+		return e.lowerFoldedMemory(i, r, k)
 	}
 	var src [3]int8
 	lock := uint64(0)
@@ -838,4 +851,89 @@ func (e *baselineEngine) foldable(r *bRec, k int, imm uint64) bool {
 		return amd64BaselineArch{}.foldable(r, k, imm)
 	}
 	return e.arch.foldable(r, k, imm)
+}
+
+// baselineAddressFolder is implemented by an architecture whose loads and
+// stores take a base plus a displacement or an index register. memoryFold
+// reports whether memory record r may address base+disp, or base+index when
+// indexed.
+type baselineAddressFolder interface {
+	memoryFold(r *bRec, disp uint64, indexed bool) bool
+}
+
+// foldsIntoNext reports whether OpAdd record i is an address that only the
+// next record, a load or store, reads, and that the access can absorb: a
+// constant second operand as its displacement, or a register second operand
+// as its index. The front end has marked i rfAddress: the next record is a
+// load or store at address i.
+func (e *baselineEngine) foldsIntoNext(i uint32, r *bRec) bool {
+	a := &e.alloc
+	blk := &e.blocks[a.block]
+	c := i + 1
+	if c >= blk.end || r.bits != 64 || e.options.Harden || a.vs[i].next != c {
+		return false
+	}
+	f, m := e.folder, &e.recs[c]
+	if m.b == i && (m.op == ir.OpStore8 || m.op == ir.OpStore16 || m.op == ir.OpStore32 || m.op == ir.OpStore64) {
+		return false
+	}
+	if a.nu[3*int(c-blk.first)] != noValue {
+		return false
+	}
+	if e.isConst(r.b) {
+		if e.recs[r.b].fl&rfSymbol != 0 {
+			return false
+		}
+		return f.memoryFold(m, e.recs[r.b].imm, false)
+	}
+	return !e.isConst(r.a) && f.memoryFold(m, 0, true)
+}
+
+// lowerFoldedMemory lowers load or store record i, whose address is the
+// deferred OpAdd e.alloc.folded, as one pkMemory.
+func (e *baselineEngine) lowerFoldedMemory(i uint32, r *bRec, k int) error {
+	a := &e.alloc
+	add := a.folded
+	a.folded = noValue
+	ar := &e.recs[add]
+	ka := 3 * int(add-e.blocks[a.block].first)
+	lock := uint64(0)
+	base := e.use(ar.a, bankGP, &lock)
+	index, disp := noReg, uint64(0)
+	if e.isConst(ar.b) {
+		disp = e.recs[ar.b].imm
+	} else {
+		index = e.use(ar.b, bankGP, &lock)
+	}
+	store := r.op == ir.OpStore8 || r.op == ir.OpStore16 || r.op == ir.OpStore32 || r.op == ir.OpStore64
+	data := noReg
+	if store {
+		bank := bankGP
+		if r.fpu&(1<<1) != 0 || e.fpStoreValue(r, r.b) {
+			bank = bankFP
+		}
+		data = e.use(r.b, bank, &lock)
+	}
+	// The address's operands advance first: a store may store one of them.
+	e.advance(ar.a, a.nu[ka])
+	if ar.b != ar.a {
+		e.advance(ar.b, a.nu[ka+1])
+	}
+	e.advance(r.a, a.nu[k])
+	if store {
+		e.advance(r.b, a.nu[k+1])
+	} else {
+		bank := bankGP
+		if r.fl&rfDefFP != 0 || e.fpLoad(i, r) {
+			bank = bankFP
+		}
+		data = e.def(i, bank, 0)
+	}
+	p := e.slot()
+	p.k, p.sub, p.w, p.a, p.b, p.c, p.imm = pkMemory, uint8(r.op), r.bits, data, base, index, disp
+	p.sz = uint8(e.arch.size(e, p))
+	if !store {
+		e.defined(i)
+	}
+	return nil
 }

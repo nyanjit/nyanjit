@@ -77,6 +77,10 @@ type baselineAllocState struct {
 	dominators bool
 	crossUses  []uint64
 
+	// folded is an OpAdd of the current block that the next record, a load
+	// or store, absorbs (foldsIntoNext), or noValue.
+	folded uint32
+
 	regVal [64]uint32
 	free   uint64 // free allocatable registers
 	used   uint64 // registers written
@@ -892,6 +896,7 @@ func (e *baselineEngine) enterBlock(b int32) {
 	a := &e.alloc
 	blk := &e.blocks[b]
 	a.regVal = emptyRegVal
+	a.folded = noValue
 	a.free = e.m.allocatable &^ a.pinned
 	a.poolFree = append(a.poolFree[:0], a.pool...)
 	if b != 0 || e.entryLoops() {

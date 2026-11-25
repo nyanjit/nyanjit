@@ -52,6 +52,7 @@ type originalBaselineEngine struct {
 	options compileOptions
 	f       Func
 	arch    baselineArch
+	folder  baselineAddressFolder
 	m       baselineModel
 
 	recs        []bRec

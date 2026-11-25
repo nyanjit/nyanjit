@@ -154,7 +154,7 @@ func checkBaselineAllocationFrame(e *baselineEngine, code []bPhys, slots int) er
 				o.words = 1
 			}
 			o.incoming = e.target.architecture == "386" && p.imm >= i386Incoming
-		case pkOp, pkOpImm:
+		case pkOp, pkOpImm, pkMemory:
 			if ir.Opcode(p.sub).ProducesValue() {
 				o.ins.Op = machine.OpBinary
 			}
