@@ -111,7 +111,7 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 			continue
 		}
 		bank := bankGP
-		if r.fpu&(1<<j) != 0 || e.m.wide && e.valueBits(v) == 64 {
+		if r.fpu&(1<<j) != 0 || e.m.wide && e.valueBits(v) == 64 || j == 1 && (r.op == ir.OpStore32 || r.op == ir.OpStore64) && e.fpStoreValue(r, v) {
 			bank = bankFP
 		}
 		src[j] = e.use(v, bank, &lock)
@@ -125,7 +125,7 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 	dst := noReg
 	if shape.value {
 		bank := bankGP
-		if r.fl&rfDefFP != 0 {
+		if r.fl&rfDefFP != 0 || (r.op == ir.OpLoad32 || r.op == ir.OpLoad64) && e.fpLoad(i, r) {
 			bank = bankFP
 		}
 		dst = e.def(i, bank, 0)
@@ -149,6 +149,46 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 		e.defined(i)
 	}
 	return nil
+}
+
+// fpMemoryAccess reports whether r is a 32- or 64-bit access in native
+// byte order that may move its data through an FP register.
+func (e *baselineEngine) fpMemoryAccess(r *bRec) bool {
+	switch r.op {
+	case ir.OpLoad32, ir.OpLoad64, ir.OpStore32, ir.OpStore64:
+		return e.m.fpMemory && ir.ByteOrder(r.ord) != ir.ByteOrderBigEndian
+	}
+	return false
+}
+
+// fpLoad reports whether load i defines its value in the FP bank: its
+// first use reads it there, or sets a part pinned to an FP register.
+func (e *baselineEngine) fpLoad(i uint32, r *bRec) bool {
+	if r.op != ir.OpLoad32 && r.op != ir.OpLoad64 || !e.fpMemoryAccess(r) {
+		return false
+	}
+	a := &e.alloc
+	if a.vs[i].fl&vfFPUse != 0 {
+		return true
+	}
+	next := a.vs[i].next
+	if blk := &e.blocks[a.block]; blk.vars && next < blk.end {
+		if u := &e.recs[next]; u.op == ir.OpSet && u.a == i {
+			pin := a.pinReg[e.vars[u.x].part+int32(u.imm)]
+			return pin >= 0 && regBank(pin) == bankFP
+		}
+	}
+	return false
+}
+
+// fpStoreValue reports whether store r takes its value v from the FP
+// register that holds it.
+func (e *baselineEngine) fpStoreValue(r *bRec, v uint32) bool {
+	if r.op != ir.OpStore32 && r.op != ir.OpStore64 || !e.fpMemoryAccess(r) {
+		return false
+	}
+	reg := e.alloc.vs[v].reg
+	return reg >= 0 && regBank(reg) == bankFP
 }
 
 // copyValue lowers a copy (a resolved OpGet or repeated label parameter

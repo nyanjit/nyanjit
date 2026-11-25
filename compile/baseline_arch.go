@@ -68,6 +68,11 @@ type baselineModel struct {
 	// call's argument moves that such a conversion may use.
 	singleABI  bool
 	singleTemp int8
+	// fpMemory marks a target whose 32- and 64-bit loads and stores in
+	// native byte order take an FP data register: a load whose first use
+	// reads the FP bank loads into it, and a value already in an FP
+	// register is stored from there.
+	fpMemory bool
 }
 
 // baselineArch is the architecture-specific part of the baseline engine:

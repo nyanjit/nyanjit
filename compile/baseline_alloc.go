@@ -274,6 +274,29 @@ func growInt8(s []int8, n int) []int8 {
 	return s[:n]
 }
 
+// voteGetUses counts each Var Get that r reads toward the bank r reads it
+// in: for the FP bank when bit k of r.fpu is set, against it otherwise. A
+// store's value and, in pinVars, a load's result vote neither way where
+// memory accesses take FP registers (fpMemoryAccess).
+func (e *baselineEngine) voteGetUses(r *bRec) {
+	ops := [3]uint32{r.a, r.b, r.c}
+	for k := range int(baselineShapes[r.op].operands) {
+		g := &e.recs[ops[k]]
+		if g.op != ir.OpGet || e.vars[g.x].immutable {
+			continue
+		}
+		p := e.vars[g.x].part + int32(g.imm)
+		switch {
+		case r.fpu&(1<<k) != 0:
+			e.alloc.fpVotes[p]++
+		case k == 1 && e.fpMemoryAccess(r):
+			// A store takes its value from either bank.
+		default:
+			e.alloc.fpVotes[p]--
+		}
+	}
+}
+
 // pinVars weighs Var parts by their accesses, scaled by loop depth, and pins
 // the heaviest to callee-saved registers.
 func (e *baselineEngine) pinVars() {
@@ -282,6 +305,12 @@ func (e *baselineEngine) pinVars() {
 		return
 	}
 	architecture := targetArchitecture(e.options)
+	// Where enabled, a part's bank follows its uses too: each Get votes for
+	// the bank its consumer reads, and a constant initial value is neutral.
+	// Otherwise only the sources of Sets vote, so a Var set from a constant
+	// and read by FP operations stays in a general register. Without FP
+	// operations nothing votes for the FP bank, and the rules agree.
+	byUse := e.fpArith && !e.m.wide && (architecture == "arm64" || architecture == "amd64" || architecture == "loong64")
 	for b := range e.blocks {
 		blk := &e.blocks[b]
 		if !blk.reach {
@@ -297,6 +326,9 @@ func (e *baselineEngine) pinVars() {
 				}
 			}
 			if r.op != ir.OpGet && r.op != ir.OpSet {
+				if byUse {
+					e.voteGetUses(r)
+				}
 				continue
 			}
 			v := &e.vars[r.x]
@@ -306,9 +338,9 @@ func (e *baselineEngine) pinVars() {
 			p := v.part + int32(r.imm)
 			a.weight[p] += w
 			if r.op == ir.OpSet {
-				if e.recs[r.a].fl&rfDefFP != 0 {
+				if src := &e.recs[r.a]; src.fl&rfDefFP != 0 {
 					a.fpVotes[p]++
-				} else {
+				} else if !byUse || src.op != ir.OpConst && !e.fpMemoryAccess(src) {
 					a.fpVotes[p]--
 				}
 			}

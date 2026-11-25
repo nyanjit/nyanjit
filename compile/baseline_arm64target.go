@@ -107,7 +107,7 @@ func (arm64BaselineArch) model(o compileOptions) baselineModel {
 					calleeSavedGP: arm64SavedGP, calleeSavedFP: arm64SavedFP,
 					params: arm64ParamsC, results: [2]int8{0, 1},
 					transit: arm64X16, cycle: arm64X17, scratchFP: arm64V31,
-					callTarget: arm64X16,
+					callTarget: arm64X16, fpMemory: true,
 				}
 				if goEntry == 1 {
 					m.params = arm64ParamsGo
