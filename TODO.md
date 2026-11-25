@@ -1825,7 +1825,10 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
   on the measured programs (see the design doc, "S6 as implemented"). What
   is left in preparation:
   - the reseal (D2, done);
-  - a promotion pass that promotes nothing (3-4% on the loop kernels);
+  - a promotion pass that promotes nothing: 3.5-3.7% on the loop kernels,
+    0.8-2.3% after ce72d99 (JOURNAL 2026-11-25). The rest is the per-Var
+    liveness walks; sharing one block graph between promotion and threading
+    would remove more;
   - the Builder's own seal (5.7%), which validates the program again before
     threading.
 - [x] D1: the selection verifier cost 6-18% of straight-line optimized

@@ -5246,3 +5246,49 @@ branch retargeted to the entry label; `Lower` must also reject it) and
 `TestEntryHeaderWithParamRejected` in builder (`Bind(head)`, `Param`,
 jump back). Both fail with the rule disabled. Gates pass in normal,
 checker and poison builds; vet on amd64 and 386.
+
+## 2026-11-25 — No-op Var promotion: fixed costs cut
+
+On the jitbench loop kernels every Var is loop-carried, so the per-block
+policy keeps all of them in homes, yet promotion cost 3.5-3.7% of the
+compile (against `NYANJIT_INTERNAL_VAR_PROMOTION=0`; perf: +2.2% and +3.2%
+instructions on loop and pressure). Landed ce72d99 (user: "Land it with the
+docs").
+
+**Rejected:** a cheap pre-check that skips promotion when no Var can be
+promoted. Rejection needs liveness into loop headers, which needs the
+block graph and the walk the pass already does.
+
+**What changed** (decisions unchanged):
+- the pooled promoter is reset field by field; assigning the whole struct
+  copied every list header with a write barrier while GC marked (17% of
+  promotion in the microbenchmark);
+- control steps are scanned by pointer;
+- when every Var keeps its home, `build` returns before phi cleanup and
+  `checkOrder`;
+- FP state is looked up after the liveness walk, only for parts nothing
+  else rejected: the floating analysis is no longer built for these
+  programs (fp: 188 -> 170 allocations);
+- the promoter collects its own Var access lists in pooled scratch instead
+  of the analysis' `VarUses`, which allocates and which nothing else on the
+  optimized tier reads for these programs (scoped programs' slot layout
+  still builds it);
+- the CallGo scan joins that pass.
+
+**Results:**
+- promotion alone (microbenchmark, core 5): loop 492 -> 356 ns, pressure
+  1666 -> 1402, collatz 768 -> 593, fp 672 -> 500;
+- kernels (core 5): fp -2.1%, loop -1.2%, pressure -1.0%, collatz -0.5%,
+  tiny +0.1%; gap to promotion off 0.8-2.3%;
+- CPU 19 ABBA: small loop kernels -0.4..-1.4% (fp64loop, clamp,
+  nestedloop, nest0, pressureloop at 8/8), large workloads within control;
+  baseline tiny +0.48% at equal instructions (+0.14%, it never runs
+  promotion): layout.
+
+**Verification:** listings on six targets show no code difference. Five
+arm64 `gm/Go/Plat` rows of scenario 7 differ between two runs of the
+same binary: they load a per-process address into X0 with movz/movk,
+which the harness's address mask does not cover. A new check in
+`checkPromotion` compares the promoter's lists with `VarUses`; dropping
+Sets from them fails 8 promotion tests. Gates pass in normal, checker,
+poison and race builds; vet on amd64 and 386.
