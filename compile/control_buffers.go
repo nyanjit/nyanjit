@@ -6,8 +6,8 @@ import (
 
 // No control buffer escapes into the final physical program.
 type controlBuffers struct {
-	history                      struct{ fragments, fragmentMeasures, exportSlots, exportHomes, results, positions, incoming, resultRegisters, resultWords, resultWordCounts, flagReports, bound, labels, steps, blockOf, entries, labelClasses machine.BufferHistory }
-	fragments                    [][]physicalInsn
+	history                      struct{ fragments, fragmentMeasures, exportSlots, exportHomes, results, positions, incoming, resultRegisters, resultWords, resultWordCounts, flagReports, edgePlans, bound, labels, steps, blockOf, entries, labelClasses machine.BufferHistory }
+	fragments                    [][]locatedInsn
 	fragmentMeasures             [][]fragmentMeasure
 	exportSlots                  []map[int]int
 	exportHomes                  []map[int]exportLocation
@@ -16,23 +16,26 @@ type controlBuffers struct {
 	resultWords                  [][2]physReg
 	resultWordCounts             []uint8
 	flagReports                  []flagState
+	edgePlans                    []plannedEdge
 	bound, labels                []bool
 	steps                        []emissionStep
 	blockOf                      []int
 	entries                      []blockEntry
 	labelClasses                 []int32 // see labelClasses
-	// A pass's segment ops and segments, its fragment copies, the fragment
-	// bodies they are copied from and its fragment emitters. They live
-	// until the pass ends; the arenas keep their last chunk.
+	// A pass's segment ops and segments, its fragment bodies, which the
+	// fragment emitters build in place, their measures and the fragment
+	// emitters. They live until the pass ends; the arenas keep their last
+	// chunk.
 	arenas struct {
-		history   struct{ ops, segments, fragments, measures, bodies, emitters machine.BufferHistory }
+		history   struct{ ops, segments, fragments, measures, emitters machine.BufferHistory }
 		ops       []instruction
 		segments  []builderSegment
-		fragments []physicalInsn
+		fragments []locatedInsn
 		measures  []fragmentMeasure
-		bodies    []locatedInsn
 		emitters  []physicalEmitter
 	}
+	// template is the emitter a pass copies its fragment emitters from.
+	template physicalEmitter
 	// The export maps a pass takes, kept for the next pass, the number it
 	// took and the most entries one held.
 	maps struct {
@@ -68,11 +71,11 @@ func (b *controlBuffers) mapBytes() int {
 func (b *controlBuffers) retained(arenaLimit int) (int, bool) {
 	total := b.mapBytes()
 	big := false
-	for _, n := range []int{bufferBytes(b.fragments), bufferBytes(b.fragmentMeasures), bufferBytes(b.exportSlots), bufferBytes(b.exportHomes), bufferBytes(b.results), bufferBytes(b.positions), bufferBytes(b.incoming), bufferBytes(b.resultRegisters), bufferBytes(b.resultWords), bufferBytes(b.resultWordCounts), bufferBytes(b.flagReports), bufferBytes(b.bound), bufferBytes(b.labels), bufferBytes(b.steps), bufferBytes(b.blockOf), bufferBytes(b.entries), bufferBytes(b.labelClasses), bufferBytes(b.arenas.ops), bufferBytes(b.arenas.segments), bufferBytes(b.arenas.emitters)} {
+	for _, n := range []int{bufferBytes(b.fragments), bufferBytes(b.fragmentMeasures), bufferBytes(b.exportSlots), bufferBytes(b.exportHomes), bufferBytes(b.results), bufferBytes(b.positions), bufferBytes(b.incoming), bufferBytes(b.resultRegisters), bufferBytes(b.resultWords), bufferBytes(b.resultWordCounts), bufferBytes(b.flagReports), bufferBytes(b.edgePlans), bufferBytes(b.bound), bufferBytes(b.labels), bufferBytes(b.steps), bufferBytes(b.blockOf), bufferBytes(b.entries), bufferBytes(b.labelClasses), bufferBytes(b.arenas.ops), bufferBytes(b.arenas.segments), bufferBytes(b.arenas.emitters)} {
 		total += n
 		big = big || n > scratchBufferLimit
 	}
-	for _, n := range []int{bufferBytes(b.arenas.fragments), bufferBytes(b.arenas.measures), bufferBytes(b.arenas.bodies)} {
+	for _, n := range []int{bufferBytes(b.arenas.fragments), bufferBytes(b.arenas.measures)} {
 		total += n
 		big = big || n > arenaLimit
 	}
@@ -82,13 +85,17 @@ func (b *controlBuffers) retained(arenaLimit int) (int, bool) {
 // arenasLarge reports whether the fragment or body arena exceeds
 // scratchBufferLimit, the demand recurring large lowerings keep.
 func (b *controlBuffers) arenasLarge() bool {
-	return bufferBytes(b.arenas.fragments) > scratchBufferLimit || bufferBytes(b.arenas.measures) > scratchBufferLimit || bufferBytes(b.arenas.bodies) > scratchBufferLimit
+	return bufferBytes(b.arenas.fragments) > scratchBufferLimit || bufferBytes(b.arenas.measures) > scratchBufferLimit
 }
 func (b *controlBuffers) release(poison bool) {
+	// A set-up emitter has a size function; most compiles never set one.
+	if b.template.size != nil {
+		b.template = physicalEmitter{}
+	}
 	if poison {
 		for _, buf := range b.fragments[:cap(b.fragments)] {
 			for i := range buf[:cap(buf)] {
-				buf[:cap(buf)][i] = physicalInsn{Op: 255}
+				buf[:cap(buf)][i] = locatedInsn{ins: physicalInsn{Op: 255}, pc: -0x5a5a}
 			}
 		}
 		for _, m := range b.exportSlots[:cap(b.exportSlots)] {
@@ -127,13 +134,10 @@ func (b *controlBuffers) release(poison bool) {
 	a := &b.arenas
 	if poison {
 		for i := range a.fragments[:cap(a.fragments)] {
-			a.fragments[:cap(a.fragments)][i] = physicalInsn{Op: 255}
+			a.fragments[:cap(a.fragments)][i] = locatedInsn{ins: physicalInsn{Op: 255}, pc: -0x5a5a}
 		}
 		for i := range a.measures[:cap(a.measures)] {
 			a.measures[:cap(a.measures)][i] = unmeasuredFragment
-		}
-		for i := range a.bodies[:cap(a.bodies)] {
-			a.bodies[:cap(a.bodies)][i] = locatedInsn{ins: physicalInsn{Op: 255}, pc: -0x5a5a}
 		}
 		for i := range a.ops[:cap(a.ops)] {
 			a.ops[:cap(a.ops)][i] = instruction{Op: 255, A: -0x5a5a, B: -0x5a5a, C: -0x5a5a}
@@ -141,12 +145,11 @@ func (b *controlBuffers) release(poison bool) {
 	} else {
 		clear(a.fragments[:cap(a.fragments)])
 		clear(a.measures[:cap(a.measures)])
-		clear(a.bodies[:cap(a.bodies)])
 		clear(a.ops[:cap(a.ops)])
 	}
 	clear(a.segments[:cap(a.segments)])
 	clear(a.emitters[:cap(a.emitters)])
-	a.ops, a.segments, a.fragments, a.bodies, a.emitters = a.ops[:0], a.segments[:0], a.fragments[:0], a.bodies[:0], a.emitters[:0]
+	a.ops, a.segments, a.fragments, a.emitters = a.ops[:0], a.segments[:0], a.fragments[:0], a.emitters[:0]
 	a.measures = a.measures[:0]
 	clear(b.fragments[:cap(b.fragments)])
 	clear(b.fragmentMeasures[:cap(b.fragmentMeasures)])
@@ -154,6 +157,7 @@ func (b *controlBuffers) release(poison bool) {
 	clear(b.exportHomes[:cap(b.exportHomes)])
 	clear(b.steps[:cap(b.steps)])
 	clear(b.entries[:cap(b.entries)])
+	clear(b.edgePlans[:cap(b.edgePlans)])
 	b.fragments = b.fragments[:0]
 	b.fragmentMeasures = b.fragmentMeasures[:0]
 	b.exportSlots = b.exportSlots[:0]
@@ -161,6 +165,7 @@ func (b *controlBuffers) release(poison bool) {
 	b.steps = b.steps[:0]
 	b.blockOf = b.blockOf[:0]
 	b.entries = b.entries[:0]
+	b.edgePlans = b.edgePlans[:0]
 	if poison {
 		for _, v := range [][]int{b.results, b.positions, b.incoming, b.blockOf} {
 			v = v[:cap(v)]
@@ -177,8 +182,8 @@ func (b *controlBuffers) release(poison bool) {
 	}
 }
 
-// decay drops buffers over their limit (arenaLimit for the fragment and body
-// arenas, see retained) or with excess capacity for their recent demand.
+// decay drops buffers over their limit (arenaLimit for the fragment and
+// measure arenas, see retained) or with excess capacity for their recent demand.
 func (b *controlBuffers) decay(arenaLimit int) {
 	b.maps.homes, b.maps.slots, b.maps.peak = nil, nil, 0
 	decayBuffer(&b.fragments, &b.history.fragments)
@@ -192,6 +197,7 @@ func (b *controlBuffers) decay(arenaLimit int) {
 	decayBuffer(&b.resultWords, &b.history.resultWords)
 	decayBuffer(&b.resultWordCounts, &b.history.resultWordCounts)
 	decayBuffer(&b.flagReports, &b.history.flagReports)
+	decayBuffer(&b.edgePlans, &b.history.edgePlans)
 	decayBuffer(&b.bound, &b.history.bound)
 	decayBuffer(&b.labels, &b.history.labels)
 	decayBuffer(&b.steps, &b.history.steps)
@@ -202,6 +208,5 @@ func (b *controlBuffers) decay(arenaLimit int) {
 	decayBuffer(&b.arenas.segments, &b.arenas.history.segments)
 	decayBufferWithin(&b.arenas.fragments, &b.arenas.history.fragments, arenaLimit)
 	decayBufferWithin(&b.arenas.measures, &b.arenas.history.measures, arenaLimit)
-	decayBufferWithin(&b.arenas.bodies, &b.arenas.history.bodies, arenaLimit)
 	decayBuffer(&b.arenas.emitters, &b.arenas.history.emitters)
 }

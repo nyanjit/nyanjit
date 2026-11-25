@@ -101,7 +101,7 @@ func preparedSource(source *ir.Program, sourceFacts *programFacts, promote bool,
 			return nil, nil, nil, nil, false, err
 		}
 	}
-	crossBlock := false // snapshot is known to have cross-block uses
+	crossBlock := false // snapshot is promotion's own output, with cross-block uses
 	if promote && len(snapshot.Variables) != 0 && !tables {
 		next := promoteVariables(snapshot, facts, promotionPolicyFor(options))
 		switch {
@@ -120,7 +120,7 @@ func preparedSource(source *ir.Program, sourceFacts *programFacts, promote bool,
 		}
 	}
 	if crossBlock || hasCrossBlockUses(snapshot) {
-		if snapshot, facts, err = threadedSource(snapshot); err != nil {
+		if snapshot, facts, err = threadedSource(snapshot, crossBlock); err != nil {
 			if promoted && promotionRetry(err) {
 				return preparedSource(source, sourceFacts, false, options)
 			}
@@ -176,8 +176,9 @@ func validatedSourceInto(program ir.Input, view *ir.Program) (*programFacts, err
 
 // threadedSource returns program with its cross-block uses threaded through
 // label parameters (see threadCrossBlockValues), sealed, and its analysis.
-func threadedSource(program *ir.Program) (*ir.Program, *programFacts, error) {
-	threaded, err := threadCrossBlockValues(program)
+// An owned program is rewritten in place.
+func threadedSource(program *ir.Program, owned bool) (*ir.Program, *programFacts, error) {
+	threaded, err := threadCrossBlockValues(program, owned)
 	if err != nil {
 		return nil, nil, err
 	}

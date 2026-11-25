@@ -6,25 +6,22 @@ import (
 )
 
 // leaseControlArenas runs one lowering's control pass demanding n fragment
-// and body elements, keeping the arenas as the control emitter does.
+// elements, keeping the arena as the control emitter does.
 func leaseControlArenas(s *compileScratch, n int) {
 	s.machine.Reset()
 	s.selection.reset()
 	a := &s.control.arenas
 	a.fragments = keepArena(a.fragments[:0], &a.history.fragments, n)
-	a.bodies = keepArena(a.bodies[:0], &a.history.bodies, n)
 }
 
-func largeControlArenas(s *compileScratch) (fragments, bodies bool) {
-	a := &s.control.arenas
-	return bufferBytes(a.fragments) > scratchBufferLimit, bufferBytes(a.bodies) > scratchBufferLimit
+func largeControlArenas(s *compileScratch) bool {
+	return bufferBytes(s.control.arenas.fragments) > scratchBufferLimit
 }
 
-// controlArenaDemand returns an element count that puts both arenas over
-// scratchBufferLimit.
+// controlArenaDemand returns an element count that puts the fragment arena
+// over scratchBufferLimit.
 func controlArenaDemand(s *compileScratch) int {
-	a := &s.control.arenas
-	return scratchBufferLimit/int(min(unsafe.Sizeof(a.fragments[0]), unsafe.Sizeof(a.bodies[0]))) + 1
+	return scratchBufferLimit/int(unsafe.Sizeof(s.control.arenas.fragments[0])) + 1
 }
 
 func TestScratchRecurringLargeLoweringKeepsControlArenas(t *testing.T) {
@@ -32,17 +29,17 @@ func TestScratchRecurringLargeLoweringKeepsControlArenas(t *testing.T) {
 	large := controlArenaDemand(s)
 	leaseControlArenas(s, large)
 	putCompileScratch(s)
-	if f, b := largeControlArenas(s); f || b {
+	if largeControlArenas(s) {
 		t.Fatal("a one-off large lowering pinned its control arenas")
 	}
 	leaseControlArenas(s, large)
 	putCompileScratch(s)
-	if f, b := largeControlArenas(s); !f || !b {
-		t.Fatalf("a recurring large lowering lost its control arenas (fragments %v, bodies %v)", f, b)
+	if !largeControlArenas(s) {
+		t.Fatal("a recurring large lowering lost its control arenas")
 	}
 	kept := &s.control.arenas.fragments[:1][0]
 	leaseControlArenas(s, large)
-	if &s.control.arenas.fragments[:1][0] != kept || cap(s.control.arenas.bodies) < large {
+	if &s.control.arenas.fragments[:1][0] != kept {
 		t.Fatal("the next large lowering regrew its control arenas")
 	}
 	putCompileScratch(s)
@@ -54,7 +51,7 @@ func TestScratchRecurringLargeLoweringKeepsControlArenas(t *testing.T) {
 	// of the fourfold decay band.
 	small := 0
 	for ; small < 64; small++ {
-		if f, b := largeControlArenas(s); !f && !b {
+		if !largeControlArenas(s) {
 			break
 		}
 		leaseControlArenas(s, 16)
@@ -71,7 +68,7 @@ func TestScratchRecurringLargeLoweringKeepsControlArenas(t *testing.T) {
 	}
 	leaseControlArenas(s, large)
 	putCompileScratch(s)
-	if f, b := largeControlArenas(s); f || b {
+	if largeControlArenas(s) {
 		t.Fatal("a large lowering after the recurrence window pinned its control arenas")
 	}
 }
@@ -99,12 +96,12 @@ func TestScratchRecurringControlArenasPoisonExpiredBorrows(t *testing.T) {
 	putCompileScratch(s)
 	leaseControlArenas(s, large)
 	old := carve(&s.control.arenas.fragments, 1)[:1]
-	old[0] = physicalInsn{Op: 1}
+	old[0] = locatedInsn{ins: physicalInsn{Op: 1}}
 	putCompileScratch(s)
-	if f, b := largeControlArenas(s); !f || !b {
+	if !largeControlArenas(s) {
 		t.Fatal("recurring control arenas were not kept")
 	}
-	if old[0].Op != 255 {
+	if old[0].ins.Op != 255 {
 		t.Fatal("kept control arenas did not poison expired borrows")
 	}
 }

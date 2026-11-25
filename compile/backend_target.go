@@ -105,11 +105,31 @@ func newMachineEmitterIn(e *physicalEmitter, options compileOptions, scratch ...
 	e.harden = options.Harden
 	e.embedTables = options.external
 	e.withholdPreserved = options.withholdPreserved
-	if len(scratch) > 0 && scratch[0] != nil {
-		options := machine.StreamOptions{Size: e.size, ModifiedFlags: e.modifiedFlags, FlagFacts: e.flagFacts}
-		e.stream = scratch[0].machine.Stream(options)
+	if len(scratch) > 0 {
+		e.attachScratch(scratch[0])
 	}
 	return e
+}
+
+// attachScratch gives e a stream from scratch's workspace, when scratch is
+// not nil.
+func (e *physicalEmitter) attachScratch(scratch *compileScratch) {
+	if scratch != nil {
+		e.stream = scratch.machine.Stream(machine.StreamOptions{Size: e.size, ModifiedFlags: e.modifiedFlags, FlagFacts: e.flagFacts})
+	}
+}
+
+// shareAsTemplate prepares a new emitter, before its first use, to be
+// copied: an append to a copy's save lists then reallocates instead of
+// writing into the lists the copies share.
+func (e *physicalEmitter) shareAsTemplate() {
+	e.entrySaves = slices.Clip(e.entrySaves)
+	e.entryFloatSaves = slices.Clip(e.entryFloatSaves)
+	e.entryResources = slices.Clip(e.entryResources)
+	e.allocatedSaves = slices.Clip(e.allocatedSaves)
+	e.entryMoves = slices.Clip(e.entryMoves)
+	e.floatResult = slices.Clip(e.floatResult)
+	e.literalArena = slices.Clip(e.literalArena)
 }
 
 func newMachineAssembler(options compileOptions, kind emissionKind) machineAssembler {

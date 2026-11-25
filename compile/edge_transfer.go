@@ -16,13 +16,25 @@ type edgeTransferPlan struct {
 	slots         int
 }
 
-func planEdgeTransfer(ids []int, destinationRegisters, destinationSlots []int,
-	homes map[int]exportLocation, registers []physReg, preferredScratch physReg) (edgeTransferPlan, error) {
-	var availableBuffer [64]int
-	available := availableBuffer[:0]
+// plannedEdge is an edge's transfer plan, kept from sizing for emission.
+type plannedEdge struct {
+	plan edgeTransferPlan
+	ok   bool
+}
+
+// edgeRegisterNumbers appends registers to dst in the form planEdgeTransfer
+// reads, which a pass converts once for all its edges.
+func edgeRegisterNumbers(dst []int, registers []physReg) []int {
 	for _, register := range registers {
-		available = append(available, int(register))
+		dst = append(dst, int(register))
 	}
+	return dst
+}
+
+// planEdgeTransfer plans an edge's transfer with the registers available
+// (see edgeRegisterNumbers).
+func planEdgeTransfer(ids []int, destinationRegisters, destinationSlots []int,
+	homes map[int]exportLocation, available []int, preferredScratch physReg) (edgeTransferPlan, error) {
 	plan, err := regalloc.PlanEdgeTransfer(ids, destinationRegisters, destinationSlots,
 		homes, available, int(preferredScratch))
 	return edgeTransferPlan{

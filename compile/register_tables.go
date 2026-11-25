@@ -34,7 +34,26 @@ type tableMemo struct {
 		ok    bool
 	}
 	nextEntry int
+	// pass answers a control pass's repeated lookups; see passMemo.
+	pass passMemo
 }
+
+// passMemo answers the lookups that a control pass repeats for each block
+// without building their keys: within a pass the target and the options
+// are fixed, so a lookup repeats while the home plan does. lowerPass begins
+// and ends it; outside a pass it is inactive and answers nothing.
+type passMemo struct {
+	active                      bool
+	plan                        *machine.HomePlan
+	allocation, preserved       []physReg
+	hasAllocation, hasPreserved bool
+	// noParams is the entry layout of a block without parameters.
+	noParams    abiEntryLayout
+	hasNoParams bool
+}
+
+func (p *passMemo) begin() { *p = passMemo{active: true} }
+func (p *passMemo) end()   { *p = passMemo{} }
 
 // These are read-only views. Three-index slices make append allocate before
 // writing, while the table avoids rebuilding a target's register lists.
@@ -45,6 +64,19 @@ func cachedAllocationRegisters(t machineTarget, p *machine.HomePlan, stack ...ab
 // memoAllocationRegisters is cachedAllocationRegisters, first asking memo
 // when it is not nil.
 func memoAllocationRegisters(memo *tableMemo, t machineTarget, p *machine.HomePlan, stack ...abi.StackPractice) []physReg {
+	if memo != nil && memo.pass.hasAllocation && memo.pass.plan == p {
+		return memo.pass.allocation
+	}
+	out := memoAllocationRegistersKeyed(memo, t, p, stack...)
+	if memo != nil && memo.pass.active {
+		memo.pass.plan, memo.pass.allocation, memo.pass.hasAllocation = p, out, true
+	}
+	return out
+}
+
+// memoAllocationRegistersKeyed is memoAllocationRegisters by the list's
+// full key.
+func memoAllocationRegistersKeyed(memo *tableMemo, t machineTarget, p *machine.HomePlan, stack ...abi.StackPractice) []physReg {
 	key := registerListKey{workspace: t.WorkspaceRegister(), excludeWorkspace: len(stack) > 0 && stack[0] == abi.StackNoUse}
 	count := t.Registers().Len()
 	if p != nil {
@@ -83,6 +115,19 @@ func cachedPreservedRegisters(t machineTarget) []physReg { return memoPreservedR
 // memoPreservedRegisters is cachedPreservedRegisters, first asking memo
 // when it is not nil.
 func memoPreservedRegisters(memo *tableMemo, t machineTarget) []physReg {
+	if memo != nil && memo.pass.hasPreserved {
+		return memo.pass.preserved
+	}
+	out := memoPreservedRegistersKeyed(memo, t)
+	if memo != nil && memo.pass.active {
+		memo.pass.preserved, memo.pass.hasPreserved = out, true
+	}
+	return out
+}
+
+// memoPreservedRegistersKeyed is memoPreservedRegisters by the list's full
+// key.
+func memoPreservedRegistersKeyed(memo *tableMemo, t machineTarget) []physReg {
 	key := registerListKey{architecture: t.Architecture(), extraBP: t.ABIFlavor() == abi.C && t.ManagedFrameLimit() == 0}
 	if t.Registers().Len() > len(key.registers) {
 		return buildPreservedAllocatable(t)

@@ -60,7 +60,7 @@ func checkEdgeSlotOrder(t *testing.T, src, dst []int, temps int) {
 		}
 		homes[i] = h
 	}
-	plan, err := planEdgeTransfer(ids, regs, dst, homes, []physReg{3, 4, 5}, 5)
+	plan, err := planEdgeTransfer(ids, regs, dst, homes, []int{3, 4, 5}, 5)
 	if err != nil {
 		t.Fatal(err)
 	}

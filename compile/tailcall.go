@@ -17,9 +17,9 @@ import (
 
 // tailCallCut is the index of the call that ends a tail-call fragment, its
 // last OpCallC, or len(fragment) when it has none.
-func tailCallCut(fragment []physicalInsn) int {
+func tailCallCut(fragment []locatedInsn) int {
 	for n := len(fragment) - 1; n >= 0; n-- {
-		if fragment[n].Op == machine.OpCallC {
+		if fragment[n].ins.Op == machine.OpCallC {
 			return n
 		}
 	}

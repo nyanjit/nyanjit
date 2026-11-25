@@ -8,7 +8,7 @@ import (
 // terminalFloatBranch recognizes an FP comparison whose boolean is used only
 // by the next predicate. ARM64 can discard the boolean through WZR. AMD64
 // keeps SETcc but reuses UCOMISx's flags instead of testing the boolean again.
-func terminalFloatBranch(arch string, ops []instruction, result int, resultReg physReg, fragment []physicalInsn, branch emissionStep) (condition ir.BranchCondition, discard, valid bool) {
+func terminalFloatBranch(arch string, ops []instruction, result int, resultReg physReg, fragment []locatedInsn, branch emissionStep) (condition ir.BranchCondition, discard, valid bool) {
 	node := branch.predicate
 	for node != nil && node.Kind == ir.PredicateNot {
 		node = node.Left
@@ -25,7 +25,7 @@ func terminalFloatBranch(arch string, ops []instruction, result int, resultReg p
 			}
 		}
 	}
-	last := &fragment[len(fragment)-1]
+	last := &fragment[len(fragment)-1].ins
 	if last.Op != machine.OpFloatCompare || last.A != resultReg || last.Imm != ops[result].Imm || last.Bits != ops[result].Bits {
 		return 0, false, false
 	}
@@ -52,7 +52,7 @@ func terminalFloatBranch(arch string, ops []instruction, result int, resultReg p
 // trailingTreeFloatBranch postpones only the fragment's final comparison.
 // All other instructions remain before the predicate, so a short-circuit edge
 // cannot skip a side effect or invalidate another exported value.
-func trailingTreeFloatBranch(arch string, ops []instruction, result int, homes map[int]exportLocation, fragment []physicalInsn, branch emissionStep) (*ir.PredicateExpr, ir.BranchCondition, bool) {
+func trailingTreeFloatBranch(arch string, ops []instruction, result int, homes map[int]exportLocation, fragment []locatedInsn, branch emissionStep) (*ir.PredicateExpr, ir.BranchCondition, bool) {
 	root := branch.predicate
 	if root == nil || len(ops) == 0 || len(fragment) == 0 || (arch != "arm64" && arch != "amd64") {
 		return nil, 0, false
@@ -75,7 +75,7 @@ func trailingTreeFloatBranch(arch string, ops []instruction, result int, homes m
 			}
 		}
 	}
-	ins := fragment[len(fragment)-1]
+	ins := fragment[len(fragment)-1].ins
 	home, ok := homes[id]
 	if !ok || home.Register < 0 || ins.Op != machine.OpFloatCompare || int(ins.A) != home.Register || ins.Bits != ops[id].Bits || ins.Imm != ops[id].Imm {
 		return nil, 0, false
@@ -138,11 +138,11 @@ type floatPairBranch struct {
 	nodes       [2]*ir.PredicateExpr
 	comparisons [2]physicalInsn
 	conditions  [2]ir.BranchCondition
-	setup       []physicalInsn
+	setup       []locatedInsn
 	cut         int
 }
 
-func selectFloatPair(arch string, ops []instruction, homes map[int]exportLocation, fragment []physicalInsn, branch emissionStep, variableHomes *machine.HomePlan) (p floatPairBranch, ok bool) {
+func selectFloatPair(arch string, ops []instruction, homes map[int]exportLocation, fragment []locatedInsn, branch emissionStep, variableHomes *machine.HomePlan) (p floatPairBranch, ok bool) {
 	if arch != "arm64" && arch != "amd64" || len(ops) == 0 || ops[len(ops)-1].Op != ir.OpFCompare || len(fragment) < 2 || branch.predicate == nil {
 		return
 	}
@@ -203,13 +203,13 @@ func selectFloatPair(arch string, ops []instruction, homes map[int]exportLocatio
 		return exists && h.Register >= 0 && i.Op == machine.OpFloatCompare && int(i.A) == h.Register && i.Imm == ops[id].Imm && i.Bits == ops[id].Bits
 	}
 	last := len(fragment) - 1
-	if !matches(fragment[last], ids[1]) {
+	if !matches(fragment[last].ins, ids[1]) {
 		return p, false
 	}
 	first := -1
 	for i := last - 1; i >= 0; i-- {
-		if fragment[i].Op == machine.OpFloatCompare {
-			if !matches(fragment[i], ids[0]) {
+		if fragment[i].ins.Op == machine.OpFloatCompare {
+			if !matches(fragment[i].ins, ids[0]) {
 				return p, false
 			}
 			first = i
@@ -222,10 +222,10 @@ func selectFloatPair(arch string, ops []instruction, homes map[int]exportLocatio
 	// The backward walk proves each postponed definition feeds the second compare
 	// (possibly through another postponed move), and only approved opcodes move.
 	var needed [256]bool
-	needed[fragment[last].B] = true
-	needed[fragment[last].C] = true
+	needed[fragment[last].ins.B] = true
+	needed[fragment[last].ins.C] = true
 	for i := last - 1; i > first; i-- {
-		ins := fragment[i]
+		ins := fragment[i].ins
 		switch ins.Op {
 		case machine.OpConst, machine.OpLiteralLoad, machine.OpMove, machine.OpFloatMove:
 		case machine.OpVector:
@@ -255,7 +255,7 @@ func selectFloatPair(arch string, ops []instruction, homes map[int]exportLocatio
 	}
 	p.cut = first
 	p.setup = fragment[first+1 : last]
-	p.comparisons = [2]physicalInsn{fragment[first], fragment[last]}
+	p.comparisons = [2]physicalInsn{fragment[first].ins, fragment[last].ins}
 	for i := range p.comparisons {
 		ins := p.comparisons[i]
 		if arch == "arm64" {

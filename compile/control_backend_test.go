@@ -25,13 +25,13 @@ func TestPlanEdgeTransferSnapshotsStackSwap(t *testing.T) {
 		1: {Register: -1, Slot: 1},
 	}
 	plan, err := planEdgeTransfer([]int{0, 1}, []int{-1, -1}, []int{1, 0},
-		homes, registers, newMachineTarget(controlOptions).ScratchRegister())
+		homes, edgeRegisterNumbers(nil, registers), newMachineTarget(controlOptions).ScratchRegister())
 	requireControlOK(t, err)
 	if len(plan.snapshots) != 1 || plan.slots != 1 {
 		t.Fatalf("stack swap plan = %+v, want one cycle-breaking snapshot", plan)
 	}
 	if !edgeCanUseHomes([]int{0, 1}, []int{-1, -1}, []int{1, 0},
-		[]int{0, 1}, []exportLocation{homes[0], homes[1]}, registers,
+		[]int{0, 1}, []exportLocation{homes[0], homes[1]}, edgeRegisterNumbers(nil, registers),
 		newMachineTarget(controlOptions).ScratchRegister()) {
 		t.Fatal("stack swap unexpectedly selected the staged edge path")
 	}
@@ -51,7 +51,7 @@ func TestPlanEdgeTransferPreservesScratchSource(t *testing.T) {
 	last := len(registers)
 	ids[last], destinations[last], slots[last] = last, -1, 1
 	homes[last] = exportLocation{Register: -1, Slot: 0}
-	plan, err := planEdgeTransfer(ids, destinations, slots, homes, registers, target.ScratchRegister())
+	plan, err := planEdgeTransfer(ids, destinations, slots, homes, edgeRegisterNumbers(nil, registers), target.ScratchRegister())
 	requireControlOK(t, err)
 	if plan.scratchSave < 0 || plan.slots != 1 {
 		t.Fatalf("scratch source plan = %+v, want one saved register", plan)
@@ -66,7 +66,7 @@ func TestPlanEdgeTransferSnapshotsRegisterDestinationSource(t *testing.T) {
 		1: {Register: int(registers[1]), Slot: -1},
 	}
 	plan, err := planEdgeTransfer([]int{0, 1}, []int{int(registers[0]), -1}, []int{-1, 0},
-		homes, registers, target.ScratchRegister())
+		homes, edgeRegisterNumbers(nil, registers), target.ScratchRegister())
 	requireControlOK(t, err)
 	if _, ok := plan.snapshots[0]; !ok {
 		t.Fatalf("source-overwrite plan = %+v, want slot 0 snapshot", plan)

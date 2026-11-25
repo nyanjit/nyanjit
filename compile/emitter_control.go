@@ -294,6 +294,7 @@ func (e *Emitter) lower(options compileOptions, kind emissionKind) (emissionArti
 
 func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emissionArtifact, abi.EmissionReport, error) {
 	var edgeRegisterBuffer [64]physReg
+	var allRegisterBuffer, edgeAvailableBuffer [64]int
 	// The temps are large; only a pass without a scratch workspace makes its
 	// own.
 	var allocationBuffers *allocationTemps
@@ -302,6 +303,9 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	} else {
 		allocationBuffers = new(allocationTemps)
 	}
+	// The blocks repeat their register and entry lookups.
+	allocationBuffers.tables.pass.begin()
+	defer allocationBuffers.tables.pass.end()
 	if err := validateEmissionTarget(options, kind); err != nil {
 		return emissionArtifact{}, abi.EmissionReport{}, err
 	}
@@ -343,6 +347,8 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		return emissionArtifact{}, abi.EmissionReport{}, ErrUnsupported
 	}
 	immediates := predicateImmediates{target: target, size: emitter.(*physicalEmitter).size, homes: e.homePlan, stack: options.Stack, harden: options.Harden}
+	// edgeCanUseHomes plans with every register.
+	allRegisters := edgeRegisterNumbers(allRegisterBuffer[:0], target.Registers().AppendTo(edgeRegisterBuffer[:0]))
 	wideReturn, scalarReturn := false, false
 	maxLogicalSlots := 0
 	// Label slots are written by edges even when the destination fragment never
@@ -423,18 +429,11 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		fragmentMeasures = resetBufferTracked(&buffers.fragmentMeasures, &buffers.history.fragmentMeasures, len(e.steps))
 	}
 	buffers.maps.homesUsed, buffers.maps.slotsUsed = 0, 0
-	// Fragment copies live until the pass assembles them; they share chunks.
-	fragmentArena := buffers.arenas.fragments[:0]
+	// Fragment emitters build their bodies in place in fragmentArena, where
+	// they live until the pass assembles them; they share chunks.
+	fragmentArena := &buffers.arenas.fragments
+	*fragmentArena = (*fragmentArena)[:0]
 	measureArena := buffers.arenas.measures[:0]
-	// Each fragment's body is copied into fragments before the next fragment
-	// emitter builds one, so the bodies share one buffer.
-	var bodyBuffer *[]locatedInsn
-	if e.scratch != nil {
-		bodyBuffer = &buffers.arenas.bodies
-	} else {
-		bodyBuffer = new([]locatedInsn)
-	}
-	*bodyBuffer = (*bodyBuffer)[:0]
 	// Fragment emitters live until the pass ends; they share chunks that
 	// double up to 16 emitters, so a stale pointer to one keeps little else
 	// alive.
@@ -447,24 +446,33 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		// the next pass; they are released with it.
 		defer func() {
 			a := &buffers.arenas
-			a.fragments = keepArena(fragmentArena, &a.history.fragments, fragmentInsns)
+			a.fragments = keepArena(a.fragments, &a.history.fragments, fragmentInsns)
 			a.measures = keepArena(measureArena, &a.history.measures, measuredInsns)
-			a.bodies = keepArena(*bodyBuffer, &a.history.bodies, cap(*bodyBuffer))
 			a.emitters = keepArena(emitterChunk, &a.history.emitters, emitterCount)
 		}()
 	}
 	var fragmentLoopHomes *loopConstantHomes
+	// Fragment emitters start as copies of one emitter set up for options.
+	fragmentTemplate := &buffers.template
+	templateReady := false
 	leaseFragmentEmitter := func() machineEmitter {
+		if !templateReady {
+			if newMachineEmitterIn(fragmentTemplate, options) == nil {
+				return nil
+			}
+			fragmentTemplate.shareAsTemplate()
+			templateReady = true
+		}
 		if len(emitterChunk) == cap(emitterChunk) {
 			emitterChunk = make([]physicalEmitter, 0, min(16, max(2, 2*cap(emitterChunk))))
 		}
 		emitterCount++
 		emitterChunk = emitterChunk[:len(emitterChunk)+1]
-		emitter := newMachineEmitterIn(&emitterChunk[len(emitterChunk)-1], options, e.scratch)
-		if emitter != nil {
-			emitter.(*physicalEmitter).bodyBuffer = bodyBuffer
-			emitter.(*physicalEmitter).loopHomes = fragmentLoopHomes
-		}
+		emitter := &emitterChunk[len(emitterChunk)-1]
+		*emitter = *fragmentTemplate
+		emitter.attachScratch(e.scratch)
+		emitter.bodyArena = fragmentArena
+		emitter.loopHomes = fragmentLoopHomes
 		return emitter
 	}
 	exportSlots := resetBufferTracked(&buffers.exportSlots, &buffers.history.exportSlots, len(e.steps))
@@ -543,11 +551,8 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				frame = max(frame, physical.stackBytes)
 				emitter.(*physicalEmitter).callAreaBytes = max(emitter.(*physicalEmitter).callAreaBytes, physical.callAreaBytes)
 				fragmentInsns += physical.code.count()
-				fragments[id] = carve(&fragmentArena, physical.code.count())
-				for n := range physical.code.count() {
-					fragments[id] = append(fragments[id], physical.code.at(n))
-				}
-				maxLogicalSlots = max(maxLogicalSlots, referencedSpillSlots(fragments[id], target.RegisterBits()))
+				fragments[id] = fragmentBody(fragmentArena, &physical.code)
+				maxLogicalSlots = max(maxLogicalSlots, locatedSpillSlots(fragments[id], target.RegisterBits()))
 			})
 		if err != nil {
 			return emissionArtifact{}, abi.EmissionReport{}, err
@@ -765,7 +770,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		}
 		if directJump && (err != nil ||
 			!edgeCanUseHomes(e.steps[id+1].args, e.entry(e.steps[id+1].label).registers, e.entry(e.steps[id+1].label).slots,
-				program.Exports, physical.exportHomes, target.Registers().AppendTo(edgeRegisterBuffer[:0]), target.ScratchRegister())) {
+				program.Exports, physical.exportHomes, allRegisters, target.ScratchRegister())) {
 			s := step.segment
 			program, err = selectProgramExports(s.ops, s.leaves, s.arity, s.result, s.exports, target, e.scratch)
 			if err != nil {
@@ -787,9 +792,9 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			(options.Harden || !predicateFullyDecidedByFlags(e.steps[id+1].predicate, stepOps(step), physical.flags, target.Architecture())) &&
 				!predicateCanUseRegisterHomes(e.steps[id+1].predicate, program.Exports, physical.exportHomes, immediates) ||
 			!edgeCanUseHomes(e.steps[id+1].args, e.entry(e.steps[id+1].label).registers, e.entry(e.steps[id+1].label).slots,
-				program.Exports, physical.exportHomes, target.Registers().AppendTo(edgeRegisterBuffer[:0]), target.ScratchRegister()) ||
+				program.Exports, physical.exportHomes, allRegisters, target.ScratchRegister()) ||
 			!edgeCanUseHomes(e.steps[id+1].otherArgs, e.entry(e.steps[id+1].other).registers, e.entry(e.steps[id+1].other).slots,
-				program.Exports, physical.exportHomes, target.Registers().AppendTo(edgeRegisterBuffer[:0]), target.ScratchRegister())) {
+				program.Exports, physical.exportHomes, allRegisters, target.ScratchRegister())) {
 			s := step.segment
 			program, err = selectProgramExports(s.ops, s.leaves, s.arity, s.result, s.exports, target, e.scratch)
 			if err != nil {
@@ -901,21 +906,12 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		}
 		emitter.(*physicalEmitter).callAreaBytes = max(emitter.(*physicalEmitter).callAreaBytes, physical.callAreaBytes)
 		fragmentInsns += physical.code.count()
-		fragments[id] = carve(&fragmentArena, physical.code.count())
+		fragments[id] = fragmentBody(fragmentArena, &physical.code)
 		if fragmentMeasures != nil {
 			measuredInsns += physical.code.count()
 			fragmentMeasures[id] = carve(&measureArena, physical.code.count())
 			for n := range physical.code.count() {
 				fragmentMeasures[id] = append(fragmentMeasures[id], physical.fragmentMeasure(n))
-			}
-		}
-		for n := range physical.code.count() {
-			ins := physical.code.at(n)
-			fragments[id] = append(fragments[id], ins)
-			if ins.Op == pSpill || ins.Op == pReload || ins.Op == pSaveLink || ins.Op == pRestoreLink || ins.Op == pSaveCFloat || ins.Op == pRestoreCFloat {
-				if ins.Slot+1 > maxLogicalSlots {
-					maxLogicalSlots = ins.Slot + 1
-				}
 			}
 		}
 		if dropBranchMask {
@@ -924,7 +920,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				fragmentMeasures[id] = fragmentMeasures[id][:len(fragmentMeasures[id])-1]
 			}
 		}
-		maxLogicalSlots = max(maxLogicalSlots, referencedSpillSlots(fragments[id], target.RegisterBits()))
+		maxLogicalSlots = max(maxLogicalSlots, locatedSpillSlots(fragments[id], target.RegisterBits()))
 		for _, slot := range physical.exportSlots {
 			if slot+1 > maxLogicalSlots {
 				maxLogicalSlots = slot + 1
@@ -961,6 +957,10 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		}
 		edgeScratch = edgeRegisters[0]
 	}
+	edgeAvailable := edgeRegisterNumbers(edgeAvailableBuffer[:0], edgeRegisters)
+	// Sizing plans each direct edge and keeps the plan for emission, at
+	// 2*id+side.
+	edgePlans := resetBufferTracked(&buffers.edgePlans, &buffers.history.edgePlans, 2*len(e.steps))
 	edgeTempBase := maxLogicalSlots
 	edgeTempSlots := 0
 	// convertBinary32 converts binary32 values leaving an FP home for an
@@ -1021,12 +1021,13 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		default:
 			continue
 		}
-		for _, edge := range edges {
+		for side, edge := range edges {
 			plan, err := planEdgeTransfer(edge.args, e.entry(edge.label).registers, e.entry(edge.label).slots,
-				exportHomes[id-1], edgeRegisters, edgeScratch)
+				exportHomes[id-1], edgeAvailable, edgeScratch)
 			if err != nil {
 				return emissionArtifact{}, abi.EmissionReport{}, err
 			}
+			edgePlans[2*id+side] = plannedEdge{plan: plan, ok: true}
 			if plan.slots > edgeTempSlots {
 				edgeTempSlots = plan.slots
 			}
@@ -1186,7 +1187,9 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	var floatTreeCompare physicalInsn
 	var floatTreeCondition ir.BranchCondition
 	var floatPair floatPairBranch
-	emitEdgeArgs := func(label ir.Label, ids []int) error {
+	// emitEdgeArgs emits the moves of an edge to label passing ids; planned,
+	// when not nil, is the edge's plan from sizing.
+	emitEdgeArgs := func(label ir.Label, ids []int, planned *plannedEdge) error {
 		if len(ids) == 0 {
 			return nil
 		}
@@ -1195,8 +1198,14 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		}
 		entry := e.entry(label)
 		if currentHomes != nil {
-			plan, err := planEdgeTransfer(ids, entry.registers, entry.slots,
-				currentHomes, edgeRegisters, edgeScratch)
+			var plan edgeTransferPlan
+			var err error
+			if planned != nil && planned.ok {
+				plan = planned.plan
+			} else {
+				plan, err = planEdgeTransfer(ids, entry.registers, entry.slots,
+					currentHomes, edgeAvailable, edgeScratch)
+			}
 			if err != nil || plan.slots > edgeTempSlots {
 				return fmt.Errorf("edge to label %d needs %d temporary slots (available %d; transfer error %v): %w", label, plan.slots, edgeTempSlots, err, ErrBackendLimit)
 			}
@@ -1511,8 +1520,8 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			}
 			if pairIndex >= 0 {
 				if pairIndex == 1 {
-					for _, ins := range floatPair.setup {
-						stream.append(ins)
+					for n := range floatPair.setup {
+						stream.append(floatPair.setup[n].ins)
 					}
 				}
 				stream.append(floatPair.comparisons[pairIndex])
@@ -1847,7 +1856,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		if side == 1 {
 			label, args = e.steps[id].other, e.steps[id].otherArgs
 		}
-		if err := emitEdgeArgs(label, args); err != nil {
+		if err := emitEdgeArgs(label, args, &edgePlans[2*id+side]); err != nil {
 			return err
 		}
 		edgeLoopHomes(label).write(stream, target)
@@ -1859,7 +1868,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		if err != nil {
 			return err
 		}
-		if err := emitEdgeArgs(label, args); err != nil {
+		if err := emitEdgeArgs(label, args, nil); err != nil {
 			return err
 		}
 		edgeLoopHomes(label).write(stream, target)
@@ -1915,7 +1924,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 						floatPair = floatPairBranch{}
 						floatTreeNode, floatTreeCondition, ok = trailingTreeFloatBranch(target.Architecture(), currentOps, currentResult, currentHomes, fragment, e.steps[id+1])
 						if ok {
-							floatTreeCompare = fragment[len(fragment)-1]
+							floatTreeCompare = fragment[len(fragment)-1].ins
 							if target.Architecture() == "arm64" {
 								floatTreeCompare.A = 31
 							}
@@ -1930,8 +1939,8 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			}
 			if allocationCheckEnabled {
 				count := 0
-				for _, ins := range fragment {
-					if allocationCallOp(ins) {
+				for n := range fragment {
+					if allocationCallOp(fragment[n].ins) {
 						count++
 					}
 				}
@@ -1941,7 +1950,8 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				}
 				allocationFinalCalls = append(allocationFinalCalls, calls[:count]...)
 			}
-			for n, ins := range fragment {
+			for n := range fragment {
+				ins := fragment[n].ins
 				if floatBranchValid && floatBranchDiscard && n == len(fragment)-1 {
 					ins.A = 31 // WZR discards CSET, retaining FCMP's NZCV.
 					stream.append(ins)
@@ -2458,7 +2468,7 @@ func (p predicateImmediates) reserve(node *ir.PredicateExpr, homes []exportLocat
 // Keep the direct path when its parallel copies require no more temporary
 // slots than staging all exported values would require.
 func edgeCanUseHomes(ids []int, destinationRegisters, destinationSlots []int, exports []int,
-	homes []exportLocation, registers []physReg, scratch physReg) bool {
+	homes []exportLocation, available []int, scratch physReg) bool {
 	if len(ids) != len(destinationRegisters) || len(ids) != len(destinationSlots) || len(exports) != len(homes) {
 		return false
 	}
@@ -2471,7 +2481,7 @@ func edgeCanUseHomes(ids []int, destinationRegisters, destinationSlots []int, ex
 	for i, value := range exports {
 		byValue[value] = homes[i]
 	}
-	plan, err := planEdgeTransfer(ids, destinationRegisters, destinationSlots, byValue, registers, scratch)
+	plan, err := planEdgeTransfer(ids, destinationRegisters, destinationSlots, byValue, available, scratch)
 	return err == nil && plan.slots <= len(exports)
 }
 

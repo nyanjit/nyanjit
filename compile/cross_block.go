@@ -62,17 +62,20 @@ type crossBlockBlock struct {
 	start, end  int // original instruction range
 	succ        []int
 	reachable   bool
-	uses        []int // values from other blocks referred to here, sorted
-	live        []int // live-in values; the parameters added to the block
-	inserted    int   // instructions inserted at the block start
-	zeros       []int // unreachable blocks: values replaced by zero constants, sorted
-	zeroAt      []int // new index of each zero
-	firstInsert int   // new index of the first inserted instruction
+	uses        []int     // values from other blocks referred to here, sorted
+	live        []int     // live-in values; the parameters added to the block
+	inserted    int       // instructions inserted at the block start
+	zeros       []int     // unreachable blocks: values replaced by zero constants, sorted
+	zeroAt      []int     // new index of each zero
+	types       []ir.Type // in place: types of the live values or zeros, read first
+	firstInsert int       // new index of the first inserted instruction
 }
 
 // threadCrossBlockValues returns p with cross-block uses threaded through label
-// parameters. p is a validated program and is not modified.
-func threadCrossBlockValues(p *ir.Program) (*ir.Program, error) {
+// parameters. p is a validated program. Unless owned is set, p is not
+// modified; an owned p, such as promotion's output, which nothing else
+// refers to, is rewritten in place where its storage allows.
+func threadCrossBlockValues(p *ir.Program, owned bool) (*ir.Program, error) {
 	control := p.Control
 	var labelBuffer [16]int
 	labelBlock := labelBuffer[:0]
@@ -361,9 +364,21 @@ func threadCrossBlockValues(p *ir.Program) (*ir.Program, error) {
 	}
 	out := &ir.Program{
 		ParameterTypes: p.ParameterTypes, Finalizers: p.Finalizers, Arity: p.Arity, Result: p.Result, StackAreas: p.StackAreas,
-		Instructions: make([]ir.Instruction, 0, len(p.Instructions)+shiftBefore[len(blocks)]),
-		ScopeExits:   make([]ir.ScopeExit, len(p.ScopeExits)),
-		Variables:    make([]ir.Variable, len(p.Variables)),
+	}
+	// An owned program's instructions move up in place, from the last block
+	// back, so no instruction is overwritten before it is read; its exits,
+	// variables and steps are replaced one by one, each after it is read.
+	total := len(p.Instructions) + shiftBefore[len(blocks)]
+	if owned {
+		out.ScopeExits, out.Variables = p.ScopeExits, p.Variables
+		if total <= cap(p.Instructions) {
+			out.Instructions = p.Instructions[:total]
+		}
+	} else {
+		out.ScopeExits, out.Variables = make([]ir.ScopeExit, len(p.ScopeExits)), make([]ir.Variable, len(p.Variables))
+	}
+	if out.Instructions == nil {
+		out.Instructions = make([]ir.Instruction, total)
 	}
 	if p.Result >= 0 {
 		out.Result = newIndex(p.Result)
@@ -379,11 +394,12 @@ func threadCrossBlockValues(p *ir.Program) (*ir.Program, error) {
 	for label, b := range labelBlock {
 		labelParamBase[b] = control.Params[label]
 	}
-	newControl := &ir.Control{
-		Labels: append([]bool(nil), control.Labels...), LabelScopes: append([]int(nil), control.LabelScopes...),
-		Params: append([]int(nil), control.Params...), ParamBits: make([][]uint8, len(control.Labels)),
-		Steps: make([]ir.ControlStep, len(control.Steps)),
+	newControl := &ir.Control{Labels: control.Labels, LabelScopes: control.LabelScopes, Params: control.Params, Steps: control.Steps}
+	if !owned {
+		newControl.Labels, newControl.LabelScopes = append([]bool(nil), control.Labels...), append([]int(nil), control.LabelScopes...)
+		newControl.Params, newControl.Steps = append([]int(nil), control.Params...), make([]ir.ControlStep, len(control.Steps))
 	}
+	newControl.ParamBits = make([][]uint8, len(control.Labels))
 	typed := len(control.ParamTypes) != 0
 	for _, block := range blocks {
 		for _, id := range block.live {
@@ -434,44 +450,52 @@ func threadCrossBlockValues(p *ir.Program) (*ir.Program, error) {
 			}
 		}
 	}
-	// Instructions.
+	// Instructions. The inserted instructions' types are read first: a
+	// block's parameters and zeros may be defined later in the layout, where
+	// an owned program has already been rewritten.
+	inserted := func(b int) []int {
+		if blocks[b].reachable {
+			return blocks[b].live
+		}
+		return blocks[b].zeros
+	}
+	inPlace := len(p.Instructions) != 0 && &out.Instructions[0] == &p.Instructions[0]
+	var insertArena []ir.Type
+	if inPlace {
+		insertArena = make([]ir.Type, 0, shiftBefore[len(blocks)])
+	}
+	typeOf := func(b, k, id int) ir.Type {
+		if inPlace {
+			return blocks[b].types[k]
+		}
+		return p.Instructions[id].ValueType()
+	}
 	for b := range blocks {
 		block := &blocks[b]
-		block.firstInsert = len(out.Instructions)
-		if block.reachable {
-			for k, id := range block.live {
-				t := p.Instructions[id].ValueType()
-				param := ir.Instruction{Op: ir.OpLabelParam, Imm: uint64(labelParamBase[b] + k), Bits: t.LaneBits}
-				if t.Kind != ir.ScalarKind {
-					param.Type = t
-				}
-				if t.Kind == ir.MaskKind {
-					param.Bits = 64
-				}
-				out.Instructions = append(out.Instructions, param)
-			}
-		} else {
-			for _, id := range block.zeros {
-				t := p.Instructions[id].ValueType()
-				block.zeroAt = append(block.zeroAt, len(out.Instructions))
-				switch t.Kind {
-				case ir.ScalarKind:
-					out.Instructions = append(out.Instructions, ir.Instruction{Op: ir.OpConst, Bits: t.LaneBits})
-				case ir.VectorKind:
-					out.Instructions = append(out.Instructions, ir.Instruction{Op: ir.OpVZero, Type: t, Bits: t.LaneBits})
-				case ir.MaskKind:
-					vector := maskVector[t.Lanes]
-					zero := len(out.Instructions)
-					out.Instructions = append(out.Instructions,
-						ir.Instruction{Op: ir.OpVZero, Type: vector, Bits: vector.LaneBits},
-						ir.Instruction{Op: ir.OpVCompare, A: zero, B: zero, Imm: uint64(ir.BranchNotEqual), Type: t, Bits: vector.LaneBits})
-					block.zeroAt[len(block.zeroAt)-1] = zero + 1
-				}
+		if inPlace {
+			block.types = carve(&insertArena, len(inserted(b)))
+			for _, id := range inserted(b) {
+				block.types = append(block.types, p.Instructions[id].ValueType())
 			}
 		}
-		for index := block.start; index < block.end; index++ {
+		block.firstInsert = block.start + shiftBefore[b]
+		if !block.reachable {
+			at := block.firstInsert
+			for k, id := range block.zeros {
+				t := typeOf(b, k, id)
+				if t.Kind == ir.MaskKind {
+					at++
+				}
+				block.zeroAt = append(block.zeroAt, at)
+				at++
+			}
+		}
+	}
+	for b := len(blocks) - 1; b >= 0; b-- {
+		block := &blocks[b]
+		for index := block.end - 1; index >= block.start; index-- {
 			ins := p.Instructions[index]
-			if ins.Args != nil || ins.Data != nil || ins.Effect != nil {
+			if !owned && (ins.Args != nil || ins.Data != nil || ins.Effect != nil) {
 				ins = ins.Clone()
 			}
 			switch ins.Op {
@@ -491,7 +515,37 @@ func threadCrossBlockValues(p *ir.Program) (*ir.Program, error) {
 					ins.A = local(b, ins.A)
 				}
 			}
-			out.Instructions = append(out.Instructions, ins)
+			out.Instructions[index+shiftBefore[b+1]] = ins
+		}
+		at := block.firstInsert
+		if block.reachable {
+			for k, id := range block.live {
+				t := typeOf(b, k, id)
+				param := ir.Instruction{Op: ir.OpLabelParam, Imm: uint64(labelParamBase[b] + k), Bits: t.LaneBits}
+				if t.Kind != ir.ScalarKind {
+					param.Type = t
+				}
+				if t.Kind == ir.MaskKind {
+					param.Bits = 64
+				}
+				out.Instructions[at] = param
+				at++
+			}
+			continue
+		}
+		for k, id := range block.zeros {
+			switch t := typeOf(b, k, id); t.Kind {
+			case ir.ScalarKind:
+				out.Instructions[at] = ir.Instruction{Op: ir.OpConst, Bits: t.LaneBits}
+			case ir.VectorKind:
+				out.Instructions[at] = ir.Instruction{Op: ir.OpVZero, Type: t, Bits: t.LaneBits}
+			case ir.MaskKind:
+				vector := maskVector[t.Lanes]
+				out.Instructions[at] = ir.Instruction{Op: ir.OpVZero, Type: vector, Bits: vector.LaneBits}
+				at++
+				out.Instructions[at] = ir.Instruction{Op: ir.OpVCompare, A: at - 1, B: at - 1, Imm: uint64(ir.BranchNotEqual), Type: t, Bits: vector.LaneBits}
+			}
+			at++
 		}
 	}
 	// Control steps.

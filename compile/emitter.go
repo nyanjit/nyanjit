@@ -2,7 +2,6 @@ package compile
 
 import (
 	"math/bits"
-	"slices"
 
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/machine"
@@ -138,10 +137,10 @@ type physicalEmitter struct {
 	entryResources      []entryResourceSave
 	entrySavesForCalls  bool
 	goReturnOffset      int // 386 Go ABI result slot above the entry SP; zero disables it
-	// bodyBuffer, when set, backs body results, which then keep their
-	// instructions located and stay valid only until the next body built
-	// with the same buffer.
-	bodyBuffer *[]locatedInsn
+	// bodyArena, when set, backs body results: each body's located
+	// instructions are carved from it and stay valid as long as the arena's
+	// chunks are.
+	bodyArena *[]locatedInsn
 	// literalArena backs scalar literal data, which the physical program
 	// keeps.
 	literalArena []byte
@@ -423,13 +422,12 @@ func (e *physicalEmitter) bodyMode(result physReg, slots int, copyResult bool) (
 	if !onlineAllocation {
 		program.fragmentStream = stream
 	}
-	if e.bodyBuffer != nil {
-		insns := slices.Grow((*e.bodyBuffer)[:0], len(stream.Instructions()))
+	if e.bodyArena != nil {
+		insns := carve(e.bodyArena, len(stream.Instructions()))
 		for n, ins := range stream.Instructions() {
 			insns = append(insns, locatedInsn{ins: ins, pc: program.codeBytes})
 			program.codeBytes += stream.SizeAt(n)
 		}
-		*e.bodyBuffer = insns
 		program.code.located = insns
 		return program, nil
 	}

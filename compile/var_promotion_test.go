@@ -1,6 +1,8 @@
 package compile
 
 import (
+	"reflect"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -38,10 +40,11 @@ func checkPromotion(t *testing.T, p *ir.Program, inputs [][]uint64) map[string]i
 		kept[name] = len(promoted.Variables)
 		candidates := []*ir.Program{promoted}
 		if hasCrossBlockUses(promoted) {
-			threaded, err := threadCrossBlockValues(promoted)
+			threaded, err := threadCrossBlockValues(promoted, false)
 			if err != nil {
 				t.Fatalf("%s: threading: %v", name, err)
 			}
+			checkThreadOwned(t, promoted)
 			candidates = append(candidates, threaded)
 		}
 		for _, c := range candidates {
@@ -65,6 +68,64 @@ func checkPromotion(t *testing.T, p *ir.Program, inputs [][]uint64) map[string]i
 		}
 	}
 	return kept
+}
+
+// checkThreadOwned checks that threading an owned copy of p, in place or
+// into new storage, gives what threading p into new storage gives.
+func checkThreadOwned(t *testing.T, p *ir.Program) {
+	t.Helper()
+	want, err := threadCrossBlockValues(p.Clone(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, spare := range []bool{true, false} {
+		owned := p.Clone()
+		if spare {
+			owned.Instructions = slices.Grow(owned.Instructions, len(owned.Instructions))
+		}
+		first := &owned.Instructions[0]
+		got, err := threadCrossBlockValues(owned, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if inPlace := &got.Instructions[0] == first; inPlace != spare {
+			t.Errorf("spare capacity %v: threaded in place %v", spare, inPlace)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("spare capacity %v: owned threading differs:\n got %+v\nwant %+v", spare, got, want)
+		}
+	}
+}
+
+// An unreachable block passes zeros for its successor's parameters, which
+// may be defined later in the layout than the block itself; threading in
+// place must read their types before it moves them.
+func TestThreadOwnedLaterDefinition(t *testing.T) {
+	b := builder.NewBuilder()
+	address := must(b.Param())
+	reach, dead, join := b.NewLabel(), b.NewLabel(), b.NewLabel()
+	mustDo(b.Jump(reach))
+	mustDo(b.Bind(dead))
+	mustDo(b.Jump(join))
+	mustDo(b.Bind(reach))
+	// v's old position comes after the block's first instruction, which
+	// moves onto it before the dead block reads v's type.
+	v := must(b.VLoad(ir.Vec(2, 64), must(b.Load64(address))))
+	mustDo(b.Jump(join))
+	mustDo(b.Bind(join))
+	mustDo(b.Return(must(b.ExtractLane(v, 1))))
+	sealed, err := ir.Seal(codegenFinish(t, b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, _, err := validatedSource(sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasCrossBlockUses(view) {
+		t.Fatal("no cross-block uses")
+	}
+	checkThreadOwned(t, view)
 }
 
 func TestPromoteDiamond(t *testing.T) {

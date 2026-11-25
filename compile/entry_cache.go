@@ -28,6 +28,18 @@ func cachedEntryLayout(t machineTarget, words []int) (abiEntryLayout, error) {
 // memoEntryLayout is cachedEntryLayout, first asking memo when it is not
 // nil.
 func memoEntryLayout(memo *tableMemo, t machineTarget, words []int) (abiEntryLayout, error) {
+	if len(words) == 0 && memo != nil && memo.pass.hasNoParams {
+		return memo.pass.noParams, nil
+	}
+	v, err := memoEntryLayoutKeyed(memo, t, words)
+	if err == nil && len(words) == 0 && memo != nil && memo.pass.active {
+		memo.pass.noParams, memo.pass.hasNoParams = v, true
+	}
+	return v, err
+}
+
+// memoEntryLayoutKeyed is memoEntryLayout by the layout's full key.
+func memoEntryLayoutKeyed(memo *tableMemo, t machineTarget, words []int) (abiEntryLayout, error) {
 	if len(words) > 16 {
 		return entryLayout(t, words)
 	}
