@@ -168,11 +168,14 @@ type variablePromoter struct {
 // reaches the promoted program.
 type promotionScratch struct {
 	labelBlock, post, counts, slab, work, stamps, order, weight []int
-	accesses, live, defs, unreachable, visit, kept, mark        []int
-	stack                                                       []promotionFrame
-	isFailed                                                    []bool
-	load                                                        promotionLoad
-	loopHomes                                                   loopHomeScratch
+	// uses holds each Var's Gets and Sets in program order, from
+	// useStart[v] to useStart[v+1].
+	uses, useStart                                       []int
+	accesses, live, defs, unreachable, visit, kept, mark []int
+	stack                                                []promotionFrame
+	isFailed                                             []bool
+	load                                                 promotionLoad
+	loopHomes                                            loopHomeScratch
 }
 
 type promotionFrame struct{ b, next int }
@@ -183,13 +186,11 @@ var promoterPool = sync.Pool{New: func() any { return new(variablePromoter) }}
 // capacity of its earlier lists.
 func newVariablePromoter(p *ir.Program, facts *programFacts, policy promotionPolicy) *variablePromoter {
 	pr := promoterPool.Get().(*variablePromoter)
-	*pr = variablePromoter{
-		p: p, facts: facts, n: len(p.Instructions), policy: policy,
-		blocks: pr.blocks[:0], blockAt: pr.blockAt, order: pr.order, rpo: pr.rpo,
-		headers: pr.headers[:0], loopOf: pr.loopOf, loopParent: pr.loopParent,
-		keyBase: pr.keyBase, keyVar: pr.keyVar[:0], keyPart: pr.keyPart[:0], keyType: pr.keyType[:0],
-		getRepl: pr.getRepl, phis: pr.phis[:0], phiUsers: pr.phiUsers[:0], scratch: pr.scratch,
-	}
+	// Fields are reset one by one: assigning the whole struct would copy
+	// every list header, with a write barrier each while GC marks.
+	pr.p, pr.facts, pr.n, pr.policy = p, facts, len(p.Instructions), policy
+	pr.blocks, pr.headers, pr.phis, pr.phiUsers = pr.blocks[:0], pr.headers[:0], pr.phis[:0], pr.phiUsers[:0]
+	pr.keyVar, pr.keyPart, pr.keyType = pr.keyVar[:0], pr.keyPart[:0], pr.keyType[:0]
 	return pr
 }
 
@@ -215,9 +216,11 @@ func promoteVariables(p *ir.Program, facts *programFacts, policy promotionPolicy
 	for v := range promote {
 		promote[v] = true
 	}
-	pinCallGoTargets(p, promote, policy.addressBits)
 	pr := newVariablePromoter(p, facts, policy)
 	defer pr.release()
+	if pr.collectUses() {
+		pinCallGoTargets(p, promote, policy.addressBits)
+	}
 	pr.buildBlocks()
 	// The policy keeps Vars in homes as it goes; only a Var whose values
 	// would be read before their definition in layout needs another pass.
@@ -293,7 +296,8 @@ func (pr *variablePromoter) buildBlocks() {
 	if blocks := len(control.Steps) - len(control.Labels); cap(pr.blocks) < blocks {
 		pr.blocks = make([]promotionBlock, 0, blocks)
 	}
-	for index, step := range control.Steps {
+	for index := range control.Steps {
+		step := &control.Steps[index]
 		if step.IsLabel {
 			labelBlock[step.Label] = len(pr.blocks)
 			continue
@@ -544,7 +548,7 @@ func (pr *variablePromoter) build(promote []bool) (failed []int) {
 		// Accesses of this part in program order, including the capture's
 		// definition at its scope entry.
 		accesses = accesses[:0]
-		for _, pos := range pr.facts.VarUses(v) {
+		for _, pos := range pr.varUses(v) {
 			if int(p.Instructions[pos].Imm) == part {
 				accesses = append(accesses, pos)
 			}
@@ -553,7 +557,6 @@ func (pr *variablePromoter) build(promote []bool) (failed []int) {
 		// cannot promote stops the walk at the first block that shows it.
 		work, live = work[:0], live[:0]
 		bad := false
-		floating := pr.floatValued(key, accesses)
 		if pr.policy.loopCarried && len(pr.headers) != 0 {
 			pr.markLoops(key, accesses, &load)
 		}
@@ -561,7 +564,7 @@ func (pr *variablePromoter) build(promote []bool) (failed []int) {
 			pr.liveStamp[b] = key
 			work = append(work, b)
 			live = append(live, b)
-			if floating || load.header[b] && (!pr.policy.loopCarried || load.accessed[b] != key) ||
+			if load.header[b] && (!pr.policy.loopCarried || load.accessed[b] != key) ||
 				pr.policy.blockCapacity > 0 && load.blocks[b][0] >= pr.policy.blockCapacity {
 				bad = true
 			}
@@ -607,6 +610,11 @@ func (pr *variablePromoter) build(promote []bool) (failed []int) {
 				}
 				markLive(pred)
 			}
+		}
+		// FP state that crosses a block stays in its home; the lookup waits
+		// until nothing cheaper has rejected the part.
+		if !bad && len(live) != 0 && pr.floatValued(key, accesses) {
+			bad = true
 		}
 		if !bad {
 			bad = !pr.admit(key, accesses, live, &load)
@@ -705,9 +713,16 @@ func (pr *variablePromoter) build(promote []bool) (failed []int) {
 			fail(v)
 		}
 	}
+	if len(kept) == promotedVars(promote) {
+		// Every Var keeps its home: nothing below would be used.
+		for _, v := range kept {
+			pr.keyBase[v] = -1
+		}
+		return nil
+	}
 	for _, v := range kept {
 		pr.keyBase[v] = -1
-		for _, pos := range pr.facts.VarUses(v) {
+		for _, pos := range pr.varUses(v) {
 			pr.getRepl[pos] = -1
 		}
 	}
@@ -720,6 +735,58 @@ func (pr *variablePromoter) build(promote []bool) (failed []int) {
 	return pr.checkOrder()
 }
 
+// collectUses fills the Var access lists that varUses returns. They hold
+// what the analysis' VarUses holds, without its allocations: nothing but
+// promotion reads them on the optimized tier. It reports whether p has a
+// CallGo, whose target pinCallGoTargets may have to keep.
+func (pr *variablePromoter) collectUses() (callGo bool) {
+	p := pr.p
+	start := resetBuffer(&pr.scratch.useStart, len(p.Variables)+1)
+	total := 0
+	for id := range p.Instructions {
+		switch p.Instructions[id].Op {
+		case ir.OpGet, ir.OpSet:
+			start[p.Instructions[id].Variable+1]++
+			total++
+		case ir.OpCallGo:
+			callGo = true
+		}
+	}
+	for v := range p.Variables {
+		start[v+1] += start[v]
+	}
+	uses := resetBuffer(&pr.scratch.uses, total)
+	// Fill through a moving cursor per Var, then restore the starts.
+	for id := range p.Instructions {
+		if op := p.Instructions[id].Op; op == ir.OpGet || op == ir.OpSet {
+			v := p.Instructions[id].Variable
+			uses[start[v]] = id
+			start[v]++
+		}
+	}
+	for v := len(p.Variables); v > 0; v-- {
+		start[v] = start[v-1]
+	}
+	start[0] = 0
+	return callGo
+}
+
+// varUses returns the Gets and Sets of Var v in program order.
+func (pr *variablePromoter) varUses(v int) []int {
+	return pr.scratch.uses[pr.scratch.useStart[v]:pr.scratch.useStart[v+1]]
+}
+
+// promotedVars counts the Vars that promote selects.
+func promotedVars(promote []bool) int {
+	n := 0
+	for _, ok := range promote {
+		if ok {
+			n++
+		}
+	}
+	return n
+}
+
 // keyOrder returns the promoted parts, those accessed most often inside
 // loops first, then in Var order.
 func (pr *variablePromoter) keyOrder() []int {
@@ -730,7 +797,7 @@ func (pr *variablePromoter) keyOrder() []int {
 		if len(pr.headers) == 0 {
 			continue
 		}
-		for _, pos := range pr.facts.VarUses(pr.keyVar[key]) {
+		for _, pos := range pr.varUses(pr.keyVar[key]) {
 			if pr.loopOf[pr.blockAt[pos]] >= 0 {
 				weight[key]++
 			}

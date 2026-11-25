@@ -34,6 +34,15 @@ func checkPromotion(t *testing.T, p *ir.Program, inputs [][]uint64) map[string]i
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The promoter's access lists are the analysis' VarUses.
+	pr := newVariablePromoter(view, facts, promotionPolicies["block"])
+	pr.collectUses()
+	for v := range view.Variables {
+		if !slices.Equal(pr.varUses(v), facts.VarUses(v)) {
+			t.Fatalf("Var %d: promoter uses %v, analysis %v", v, pr.varUses(v), facts.VarUses(v))
+		}
+	}
+	pr.release()
 	kept := map[string]int{}
 	for name, policy := range promotionPolicies {
 		promoted := promoteVariables(view, facts, policy)
