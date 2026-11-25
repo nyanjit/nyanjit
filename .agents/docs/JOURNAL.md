@@ -5455,3 +5455,78 @@ arm64, amd64, loong64, with a constant and a loaded addend) and
 Gates: tests, checker, scratch-poison, vet amd64/386; QEMU compile (4
 shards), scenariofuzz and varfuzz on amd64, 386, riscv64, ppc64le (power10,
 plus the compile suite on power8) and loong64 all pass.
+
+## 2026-11-25 — Allocation-quality stage: where wao's baseline gap is, and Var-part liveness
+
+**Correction to "Stage 0".** The claim that spills in large functions
+dominate wao's baseline gap came from static counts, and the static counts
+were dominated by cold code. In f77, 28,763 of its 31,952 stack stores before
+unconditional jumps sit in stubs that jump to the trap blocks (bounds and
+stack checks that call the trap handler and return). They cost code size,
+not loop time.
+
+**Method.** `perf record -e cycles:u` on bench-<tier>.bin (one workload per
+run, core 5), with samples attributed to wao functions through
+`Desc.FuncOffsets` (a copy-only `WAO_OFFSETS` patch to the wao copy;
+`wao_<id>_text` symbol + offset). calls is f24 alone (99.9%), memory is
+f1053 alone, sqlite is f412 24%, f77 23%, f340 9%, then f1034, f864, f131.
+Instructions were grouped by kind and weighted by samples per basic block.
+
+**Where the baseline loses** (samples, baseline minus optimized, sqlite
+run): missing address folds (`add x, base, #imm` then `ldr [x]`) f412
++1340, f77 +1131, f1034 +411, f131 +316, f864 +294, f340 +247; stack
+traffic f77 +1736, f340 +764, elsewhere small. In memory's f1053 loop:
+address folds, FP literals reloaded per use, `fcmp; cset; cmp; b`, and
+`mov #20; mul` against `madd`. In calls' f24: address folds, `mov x17,
+#-1314; cmp` against `cmn #0x522`, and the context moving between x0 and
+x21 around each call. So stages 2-4 cover most of the hot-path gap; the
+allocation share is f77 and f340.
+
+**Rejected: pinning function-wide cross-block values.** f77 has 61 Var
+parts and 4,991 cross-block values; the context parameter, the memory base
+and the memory size are live into about 6,700 of its 6,716 blocks and are
+reloaded from their homes (3,471 and 2,115 static loads of two slots).
+Ranking such values with Var parts by blocks that read them and pinning
+the winners to the same registers cut f77's other stack loads 8,192 ->
+5,385, but sqlite ran 2,413 -> 2,490 ms (+3.3%, ABBA, 8 runs): pinned
+values displace Vars, and in f340 the entry states already kept the base
+and size in registers, so pinning only cost two Vars their registers. A
+first version also showed `growUint32` dropping the Var weights when it
+reallocated (caught by TestLoopConstantHomesScope). Diff kept in
+`.agents-workspace/tmp/alq-20261125/a1-*.diff`.
+
+**Landed candidate: Var-part liveness.** An edge stored every dirty
+unpinned part the target did not keep in a register, and an entry state
+kept every cached part, whether or not any path from the target reads it.
+A backward liveness of Var parts per block now lets edges skip dead parts,
+entry states leave them out, and a block keep a part's end content only
+when a successor reads it. pinVars marks, in its existing pass over
+records, the blocks that set each part and those that read it before
+setting it; from each of the latter a walk marks predecessors until one
+sets the part. Pinned parts, single-block functions and functions with Go
+calls are left out.
+
+- Compile cost: a dense fixed point over all parts cost `loops` (802
+  scoped Var parts, 3,201 blocks) +17% instructions; the sparse walk
+  +6.6%; folding the scan into pinVars and skipping pinned parts (its two
+  function-wide Vars) +0.7%; moving the marking out of pinVars' loop (the
+  extra locals cost single-block `scopes` +0.8%) gives tiny +0.1%, loops
+  +1.1%, scopes +0.3%, many-vars +0.2%, chain, fp and pressure within
+  ±0.1% (perf instruction counts, core 19).
+- wao (arm64, bench.wasm): text 5,124,292 -> 4,036,996 bytes (-21%); f77
+  114,530 -> 75,342 instructions, its edge stores 31,952 -> 1,050. Run time
+  (core 5, ABBA, 8 runs): sqlite 2,413 -> 2,341 ms (-3.0%), memory 291.0 ->
+  281.7 (-3.2%), vector 305.3 -> 300.6 (-1.5%), calls 481.8 -> 482.4
+  (unchanged). Against the optimized tier: sqlite 1.24, memory 1.33, calls
+  1.27.
+- Listings (scenario corpus, six targets, both tiers): optimized tier
+  identical (the three arm64 gm/Go/Plat rows that vary with process
+  history, identical when run alone); baseline rows changed: arm64 2,240,
+  amd64 2,484, 386 1,618, riscv64 2,170, ppc64le 1,988, loong64 2,167, all
+  shorter in eleven sampled rows, by dead Var-home stores and their edge
+  stubs. jitbench kernels' baseline listings unchanged.
+- Test: `TestBaselineDeadPartsOnEdges` (a trap block whose state an edge
+  before a call fixes) fails at HEAD for 12 and 20 Vars and passes.
+- Gates: tests, checker, scratch-poison, vet amd64/386; QEMU compile (4
+  shards), scenariofuzz and varfuzz on amd64, 386, riscv64, ppc64le
+  (power10, plus the compile suite on power8) and loong64 all pass.

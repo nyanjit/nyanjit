@@ -268,6 +268,13 @@ loong64 only when the function has FP operations; 1b is arm64 only
 tier on calls, memory and SQLite, mostly from spills in large functions,
 which stages 1-4 do not address.
 
+Allocation-quality stage (2026-11-25, inserted before stage 2): a wao
+profile (JOURNAL 2026-11-25 "Allocation-quality stage") showed the stage 0
+"spills" were mostly cold trap-path stubs. Var-part liveness (edges skip
+parts no path from the target reads) cut wao's baseline text 21% and its
+run time 1.5-3.2%; pinning function-wide values was measured and
+rejected. Address folds (stage 4) are the largest remaining hot-path gap.
+
 ### Stage 2: pinned constants
 
 Section 2.4 item 2. Gate: `fp` run time within 2% of the optimized tier's

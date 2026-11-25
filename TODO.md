@@ -1858,10 +1858,14 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
   (rebuild on the baseline engine, or restructure the optimized pipeline)
   awaits the user. Direction A chosen and its design approved
   (`.agents/docs/optimized-on-baseline-design.md`).
-- [ ] Optimized-on-baseline: wao is 26-44% slower at the baseline tier
-  (JOURNAL 2026-11-25 "Stage 0"), mostly spills in large functions (f77: 7.3
-  times the stack stores). Stages 1-4 do not cover it; add an
-  allocation-quality stage before the wao gate (D4).
+- [ ] Optimized-on-baseline: wao is 24-33% slower at the baseline tier
+  after Var-part liveness (sqlite 1.24, memory 1.33, calls 1.27; JOURNAL
+  2026-11-25 "Allocation-quality stage"). The profile puts most of the
+  hot-path gap in stage 4's address folds, then FP literals and compares
+  (stages 2-3) and compare immediates; the allocation share left is f77's
+  and f340's reloads of function-wide values (pinning them displaced Vars
+  and lost 3.3%) and the context moving between x0 and x21 around calls in
+  f24.
 - [ ] Gate scripts: check that each build tag matches a file (for example
   `go list -tags nyanjit_scratch_poison -f '{{.GoFiles}}' ./compile` lists
   `scratch_poison.go`); a wrong tag ran four rounds' poison gates as normal
