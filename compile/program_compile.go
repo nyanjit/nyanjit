@@ -37,6 +37,20 @@ type loweringInput struct {
 	homes    *machine.HomePlan
 	facts    *programFacts
 	scratch  *compileScratch
+	// threaded holds the threaded program's instructions, which Lower
+	// returns to its pool once the input is done (see release).
+	threaded *threadedStorage
+}
+
+// release ends the lowering of in: a Unit keeps only origin, promoted,
+// arity and paramBits, so the lowered program is dropped and the threaded
+// instructions go back to their pool. Nothing may read in's other fields
+// afterwards.
+func (in *loweringInput) release() {
+	storage := in.threaded
+	in.source, in.fallbackSource, in.code, in.leaves, in.control, in.resultParts = nil, nil, nil, nil, nil, nil
+	in.facts, in.homes, in.threaded = nil, nil, nil
+	putThreadedStorage(storage)
 }
 
 // inputFromProgram plans Var homes for program as written, without Var
@@ -63,8 +77,10 @@ func makeLoweringInput(program ir.Input, deferHomes, promote bool, options ...co
 		selectedOptions = options[0]
 	}
 	paramBits := facts.EntryParamBits()
-	snapshot, facts, original, vectorOperations, promoted, err := preparedSource(snapshot, facts, promote, selectedOptions)
+	var threaded *threadedStorage
+	snapshot, facts, original, vectorOperations, promoted, err := preparedSource(snapshot, facts, promote, selectedOptions, &threaded)
 	if err != nil {
+		putThreadedStorage(threaded)
 		return nil, err
 	}
 	var homes *machine.HomePlan
@@ -76,7 +92,7 @@ func makeLoweringInput(program ir.Input, deferHomes, promote bool, options ...co
 		source: snapshot, fallbackSource: original, origin: &input.view, homes: homes, facts: facts,
 		code: snapshot.Instructions, leaves: snapshot.ScopeExits, vectorOperations: vectorOperations,
 		arity: snapshot.Arity, result: snapshot.Result, resultParts: snapshot.ResultParts,
-		paramBits: paramBits, promoted: promoted,
+		paramBits: paramBits, promoted: promoted, threaded: threaded,
 	}
 	if snapshot.Control != nil {
 		input.control = snapshot.Control
@@ -89,8 +105,9 @@ func makeLoweringInput(program ir.Input, deferHomes, promote bool, options ...co
 // legalization. A promoted program that threading or legalization rejects,
 // for example one that carries more values across blocks than the budget
 // allows, is prepared again without promotion: promotion changes code
-// quality, never what lowering accepts.
-func preparedSource(source *ir.Program, sourceFacts *programFacts, promote bool, options compileOptions) (snapshot *ir.Program, facts *programFacts, original *ir.Program, operations []abi.VectorOperation, promoted bool, err error) {
+// quality, never what lowering accepts. Threading takes its instructions
+// from *storage, which it fills from the pool on first use.
+func preparedSource(source *ir.Program, sourceFacts *programFacts, promote bool, options compileOptions, storage **threadedStorage) (snapshot *ir.Program, facts *programFacts, original *ir.Program, operations []abi.VectorOperation, promoted bool, err error) {
 	if err := checkStackAreas(source.StackAreas, source.Instructions, options); err != nil {
 		return nil, nil, nil, nil, false, err
 	}
@@ -120,9 +137,12 @@ func preparedSource(source *ir.Program, sourceFacts *programFacts, promote bool,
 		}
 	}
 	if crossBlock || hasCrossBlockUses(snapshot) {
-		if snapshot, facts, err = threadedSource(snapshot, crossBlock); err != nil {
+		if *storage == nil {
+			*storage = getThreadedStorage()
+		}
+		if snapshot, facts, err = threadedSource(snapshot, crossBlock, *storage); err != nil {
 			if promoted && promotionRetry(err) {
-				return preparedSource(source, sourceFacts, false, options)
+				return preparedSource(source, sourceFacts, false, options, storage)
 			}
 			return nil, nil, nil, nil, false, err
 		}
@@ -131,7 +151,7 @@ func preparedSource(source *ir.Program, sourceFacts *programFacts, promote bool,
 	snapshot, operations, err = legalizeVectors(snapshot, options)
 	if err != nil {
 		if promoted && promotionRetry(err) {
-			return preparedSource(source, sourceFacts, false, options)
+			return preparedSource(source, sourceFacts, false, options, storage)
 		}
 		return nil, nil, nil, nil, false, err
 	}
@@ -183,8 +203,8 @@ func validatedSourceInto(program ir.Input, view *ir.Program) (*programFacts, err
 // has validated: its result is sealed, which validates both rewrites, and a
 // failure lowers the source unpromoted. The checker build validates every
 // threaded program.
-func threadedSource(program *ir.Program, owned bool) (*ir.Program, *programFacts, error) {
-	threaded, err := threadCrossBlockValues(program, owned)
+func threadedSource(program *ir.Program, owned bool, storage *threadedStorage) (*ir.Program, *programFacts, error) {
+	threaded, err := threadCrossBlockValues(program, owned, storage)
 	if err != nil {
 		return nil, nil, err
 	}

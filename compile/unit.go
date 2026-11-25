@@ -108,34 +108,40 @@ func Lower(t Target, program ir.Input, f Func) (*Unit, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := validateEntryFloats(input.origin, input.paramBits, options.Floats); err != nil {
+	// Every exit releases the input it lowered (see loweringInput.release).
+	fail := func(err error) (*Unit, error) {
+		input.release()
 		return nil, err
 	}
+	if err := validateEntryFloats(input.origin, input.paramBits, options.Floats); err != nil {
+		return fail(err)
+	}
 	if err := checkTailCalls(input.source, f, targetArchitecture(options)); err != nil {
-		return nil, err
+		return fail(err)
 	}
 	boundary := f.Context.boundary()
 	if boundary != boundaryExternal {
 		if err := validateCallableInput(input, options, boundary); err != nil {
-			return nil, err
+			return fail(err)
 		}
 	}
 	u, err := lowerUnitInput(input, options, kind, boundary)
 	if allocationCheckEnabled && allocationCheckFailure(err) {
-		return nil, err
+		return fail(err)
 	}
 	if err != nil && input.promoted && promotionRetry(err) {
 		// Promotion changes code quality, never what Lower accepts: a
 		// promoted program that exceeds a limit, for example the frame of
 		// a deep loop nest that carries every Var through every header,
 		// lowers with Var homes instead.
+		input.release()
 		if input, err = inputForLowering(program, false, options); err != nil {
 			return nil, err
 		}
 		u, err = lowerUnitInput(input, options, kind, boundary)
 	}
 	if err != nil {
-		return nil, err
+		return fail(err)
 	}
 	if kind == emitLayoutText && options.ManagedCalls {
 		for _, ins := range input.code {
@@ -144,9 +150,15 @@ func Lower(t Target, program ir.Input, f Func) (*Unit, error) {
 	}
 	if allocationCheckEnabled {
 		if checkErr := checkAllocationUnit(u); checkErr != nil {
-			return nil, checkErr
+			return fail(checkErr)
 		}
 	}
+	// A narrow-memory retry gives the unit an input of its own, which may
+	// share the threaded instructions.
+	if u.input != input {
+		u.input.release()
+	}
+	input.release()
 	return u, nil
 }
 
@@ -364,7 +376,7 @@ func (u *Unit) Template() (*execution.Template, error) {
 				u.templateErr = err
 				return
 			}
-			u.executable = newExecutableTemplate(emission, u.view, u.input.arity, u.input.paramBits, u.input.source.ParameterTypes, u.input.origin.Finalizers, u.options.ABI, false, false, true, nil, u.options.Harden)
+			u.executable = newExecutableTemplate(emission, u.view, u.input.arity, u.input.paramBits, u.input.origin.ParameterTypes, u.input.origin.Finalizers, u.options.ABI, false, false, true, nil, u.options.Harden)
 			return
 		}
 		// Lower already checked the program against its call context.
@@ -400,7 +412,7 @@ func (u *Unit) Template() (*execution.Template, error) {
 			u.templateErr = err
 			return
 		}
-		u.executable = newExecutableTemplate(emission, u.view, u.input.arity, u.input.paramBits, u.input.source.ParameterTypes, u.input.origin.Finalizers, u.options.ABI, boundary == boundaryForeign, boundary == boundaryManaged, false, targets, u.options.Harden)
+		u.executable = newExecutableTemplate(emission, u.view, u.input.arity, u.input.paramBits, u.input.origin.ParameterTypes, u.input.origin.Finalizers, u.options.ABI, boundary == boundaryForeign, boundary == boundaryManaged, false, targets, u.options.Harden)
 	})
 	return u.executable, u.templateErr
 }

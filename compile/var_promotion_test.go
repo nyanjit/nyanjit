@@ -40,7 +40,7 @@ func checkPromotion(t *testing.T, p *ir.Program, inputs [][]uint64) map[string]i
 		kept[name] = len(promoted.Variables)
 		candidates := []*ir.Program{promoted}
 		if hasCrossBlockUses(promoted) {
-			threaded, err := threadCrossBlockValues(promoted, false)
+			threaded, err := threadCrossBlockValues(promoted, false, nil)
 			if err != nil {
 				t.Fatalf("%s: threading: %v", name, err)
 			}
@@ -74,7 +74,7 @@ func checkPromotion(t *testing.T, p *ir.Program, inputs [][]uint64) map[string]i
 // into new storage, gives what threading p into new storage gives.
 func checkThreadOwned(t *testing.T, p *ir.Program) {
 	t.Helper()
-	want, err := threadCrossBlockValues(p.Clone(), false)
+	want, err := threadCrossBlockValues(p.Clone(), false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func checkThreadOwned(t *testing.T, p *ir.Program) {
 			owned.Instructions = slices.Grow(owned.Instructions, len(owned.Instructions))
 		}
 		first := &owned.Instructions[0]
-		got, err := threadCrossBlockValues(owned, true)
+		got, err := threadCrossBlockValues(owned, true, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

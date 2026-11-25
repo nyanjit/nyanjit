@@ -34,8 +34,16 @@ func checkSealedLoweringBorrowsFactsWithoutCloning(t *testing.T, p *ir.SealedPro
 	if _, err := u.Listing(); err != nil {
 		t.Fatal(err)
 	}
-	if !sameIRStorage(u.input.source, source) || u.input.facts != facts {
+	input, err := inputForLowering(p, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameIRStorage(input.source, source) || input.facts != facts {
 		t.Fatal("lowering copied sealed storage or analyses")
+	}
+	// The unit keeps only the borrowed origin, to lower again.
+	if !sameIRStorage(u.input.origin, source) || u.input.source != nil || u.input.facts != nil {
+		t.Fatal("unit keeps the lowered program, or copied the origin")
 	}
 	raw := p.Clone()
 	if raw == source {

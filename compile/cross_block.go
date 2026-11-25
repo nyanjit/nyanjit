@@ -3,6 +3,7 @@ package compile
 import (
 	"fmt"
 	"slices"
+	"sync"
 
 	"github.com/moriyoshi/nyanjit/ir"
 )
@@ -74,8 +75,9 @@ type crossBlockBlock struct {
 // threadCrossBlockValues returns p with cross-block uses threaded through label
 // parameters. p is a validated program. Unless owned is set, p is not
 // modified; an owned p, such as promotion's output, which nothing else
-// refers to, is rewritten in place where its storage allows.
-func threadCrossBlockValues(p *ir.Program, owned bool) (*ir.Program, error) {
+// refers to, is rewritten in place where its storage allows. Otherwise the
+// instructions go to storage when it is not nil.
+func threadCrossBlockValues(p *ir.Program, owned bool, storage *threadedStorage) (*ir.Program, error) {
 	control := p.Control
 	var labelBuffer [16]int
 	labelBlock := labelBuffer[:0]
@@ -378,7 +380,7 @@ func threadCrossBlockValues(p *ir.Program, owned bool) (*ir.Program, error) {
 		out.ScopeExits, out.Variables = make([]ir.ScopeExit, len(p.ScopeExits)), make([]ir.Variable, len(p.Variables))
 	}
 	if out.Instructions == nil {
-		out.Instructions = make([]ir.Instruction, total)
+		out.Instructions = storage.instructions(total)
 	}
 	if p.Result >= 0 {
 		out.Result = newIndex(p.Result)
@@ -720,4 +722,42 @@ func remapPredicate(root *ir.PredicateExpr, memo map[*ir.PredicateExpr]*ir.Predi
 		}
 	}
 	return out
+}
+
+// threadedStorage holds a threaded program's instructions between
+// lowerings. Every instruction is written before it is read, so a reused
+// buffer needs no clearing.
+type threadedStorage struct{ insns []ir.Instruction }
+
+var threadedStorages = sync.Pool{New: func() any { return new(threadedStorage) }}
+
+func getThreadedStorage() *threadedStorage { return threadedStorages.Get().(*threadedStorage) }
+
+// instructions returns n instructions of s, or new ones for a nil s.
+func (s *threadedStorage) instructions(n int) []ir.Instruction {
+	if s == nil {
+		return make([]ir.Instruction, n)
+	}
+	if cap(s.insns) < n {
+		s.insns = make([]ir.Instruction, n)
+	}
+	return s.insns[:n]
+}
+
+// putThreadedStorage returns s to the pool. The poison build overwrites the
+// instructions first, so a reader that outlives the lowering sees garbage.
+func putThreadedStorage(s *threadedStorage) {
+	if s == nil {
+		return
+	}
+	if scratchPoison {
+		all := s.insns[:cap(s.insns)]
+		for i := range all {
+			all[i] = ir.Instruction{Op: ^ir.Opcode(0), A: -1 << 30, B: -1 << 30, C: -1 << 30, Bits: 0xff}
+		}
+	}
+	if bufferBytes(s.insns) > scratchBufferLimit {
+		s.insns = nil
+	}
+	threadedStorages.Put(s)
 }
