@@ -1865,7 +1865,16 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
   (`mov x17, #-1314; cmp` against `cmn`), `mov #k; mul` against `madd`, the
   reloads of function-wide values in f77 and f340 (pinning them displaced
   Vars and lost 3.3%) and the context moving between x0 and x21 around
-  calls in f24. Address folds are arm64 only: amd64 and loong64 next (D5).
+  calls in f24. Address folds cover arm64, amd64 and loong64 (JOURNAL
+  2026-11-26 "Address folds on amd64 and loong64"); their run time on amd64
+  and loong64 is unmeasured (arm64 host). riscv64, ppc64le and 386 do not
+  fold yet.
+- [ ] loong64 baseline compile cost: the byte assembler formats each
+  instruction's listing text during native emission (`ByteAssembler.describe`
+  in `backend/target/loong64`), 99% of the baseline's allocations
+  (sha256-scalar: about 95,000 per compile, against about 900 on amd64 and
+  arm64; JOURNAL 2026-11-26 "Address folds on amd64 and loong64"). Keep the
+  text for the listing path only.
 - [ ] Gate scripts: check that each build tag matches a file (for example
   `go list -tags nyanjit_scratch_poison -f '{{.GoFiles}}' ./compile` lists
   `scratch_poison.go`); a wrong tag ran four rounds' poison gates as normal

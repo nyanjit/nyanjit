@@ -5578,3 +5578,77 @@ needed the engine's new `folder` field in its mirror.
 Gates: tests, checker, scratch-poison, vet amd64/386; QEMU compile (4
 shards), scenariofuzz and varfuzz on amd64, 386, riscv64, ppc64le (power10,
 plus the compile suite on power8) and loong64 all pass.
+
+## 2026-11-26 — Address folds on amd64 and loong64 at the baseline tier
+
+Stage 4's address folds (arm64, same day) now cover amd64 and loong64, the
+D5 order. The front end, `foldsIntoNext` and `lowerFoldedMemory` are
+unchanged; each target implements `memoryFold` and encodes `pkMemory`
+through one shared `baselineEncodeMemory`. It was arm64's encoder: the three
+assemblers already share `LoadOffset`, `StoreOffset`, `LoadAddress`,
+`StoreAddress` and `NarrowMemory` with `OpLoadOffset`/`OpLoadAddress`, so
+neither target needed encoder work and no API changed.
+
+- amd64: any displacement in a signed 32-bit field, or an unscaled index
+  (`[base + index*1]`). The folded form is `mov`/`movzx`/narrow store with
+  the memory operand.
+- loong64: a signed 12-bit displacement (`ld.d r, disp(base)`), or `ldx`/`stx`
+  with an index. A larger displacement keeps its add, as on arm64 above
+  4095*size. `pkMemory` is always 4 bytes.
+- Both refuse big-endian accesses wider than a byte, as arm64 does. Neither
+  sets `fpMemory`, so folded accesses carry general-register data only.
+
+**Compile cost.** amd64 first sized `pkMemory` by encoding it once into the
+scratch assembler: sha256-scalar +1.8% instructions. `amd64FoldedMemorySize`
+now computes it (REX, the MOVZX escape or the 0x66 prefix, ModRM, SIB,
+displacement); `TestAMD64FoldedMemorySize` compares it with the encoder for
+every op, data/base/index register and displacement class, and catches a
+planted fault (no REX for a byte store from SPL..DIL: 480 mismatches).
+Baseline-tier compile instructions per compile (perf, core 19, two runs,
+`fbench -arch`; foreign targets compile as `ContextExternal`):
+
+| target | sha256-scalar | loops | calls | chain |
+|---|---|---|---|---|
+| amd64 | -2.02% | +1.06% | -0.34% | +0.03% |
+| loong64 | -4.61% | -0.18% | -0.99% | -0.29% |
+| arm64 (encoder moved) | +0.10..0.43% | -1.58..+2.06% | -0.06% | -0.01% |
+
+`loops` varies ±1.5% run to run from GC in both builds. Static baseline
+instructions for sha256-scalar: amd64 35,470 -> 32,110, loong64 36,755 ->
+33,395 (-9.5%); loops, calls and many-vars-loop unchanged, vectors -24.
+
+Run time on amd64 and loong64 was not measured: the host is arm64, and QEMU
+timings say nothing.
+
+**Listings** (scenario corpus, 64,842 rows per target, both tiers): amd64
+and loong64 change 6,786 baseline rows each and no optimized row; their
+error rows are identical. 386, ppc64le and riscv64 are byte-identical; arm64
+too, apart from two optimized-tier `gm/Go/Plat` rows that match when run
+alone (row history, as before). Sampled rows lose only the add: `lea RAX,
+[RDI + 3]; mov EAX, dword ptr [RAX]` becomes `mov EAX, dword ptr [RDI + 3]`,
+`addi.d r4, r4, 3; ld.wu r4, 0(r4)` becomes `ld.wu r4, 3(r4)`.
+
+**Tests.** `TestBaselineAddressFoldListing` now checks three targets: arm64
+20, amd64 21, loong64 19 folded accesses (loong64 keeps 4096 and 40000 as
+adds). HEAD gives 0 on amd64 and loong64. `TestBaselineAddressFolds` adds a
+raw-IR program with big-endian 64-, 32- and 16-bit loads and stores at
+single-use addresses. Dropping the big-endian check from `memoryFold` fails
+it on all three targets (arm64 natively, amd64 and loong64 under QEMU); the
+arm64 check had no test before.
+
+**Consumer.** wao's `lower` tests, built for amd64 against the change and
+run under QEMU: `TestSpecSuiteBaselineTier` 50,028 passed, 0 failed, and
+`TestTailCallSuite` 84 passed, the same as HEAD. Both need
+`NYANJIT_VMEM_KB=unlimited`: the Wasm memory reservation fails under the
+24 GB default. wao does not run compiled Wasm on loong64.
+
+Found on the way: loong64's byte assembler formats each instruction's
+listing text during native emission (`describe`), 99% of the baseline's
+allocations (sha256-scalar: about 95,000 per compile, against about 900 on
+amd64 and arm64). Pre-existing; in TODO.
+
+Gates: tests, checker, scratch-poison (one wall-clock flake in
+`TestVariableSlotsSortScaling/wide` under load; it passes alone three times
+on both trees, and the compile packages pass on a rerun), vet amd64/386;
+QEMU compile (4 shards), scenariofuzz and varfuzz on amd64, 386, riscv64,
+ppc64le (power10, plus the compile suite on power8) and loong64 all pass.

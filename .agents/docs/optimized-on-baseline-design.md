@@ -302,8 +302,12 @@ byte-identical.
 Address folds, as implemented (2026-11-26, arm64): the front end marks an
 `OpAdd` followed by a load or store at it; lowering skips the add when the
 access is its only use and encodes `[base, #disp]` or `[base, index]`. wao:
-calls -9.2%, memory -9.7%, sqlite -5.9%; compile within +0.3%. Not yet:
-amd64 and loong64, `ands`, multiply by constants.
+calls -9.2%, memory -9.7%, sqlite -5.9%; compile within +0.3%. amd64 and
+loong64 followed the same day through the shared `baselineEncodeMemory`
+(amd64 any signed 32-bit displacement, loong64 a signed 12-bit one, both
+with an unscaled index); sha256-scalar compiles 2.0% and 4.6% faster with
+9.5% fewer instructions. Not yet: riscv64, ppc64le and 386, `ands`,
+multiply by constants.
 
 ### Stage 5: the tier switch
 
