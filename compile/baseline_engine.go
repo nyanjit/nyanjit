@@ -53,7 +53,7 @@ const (
 type bRec struct {
 	imm     uint64
 	a, b, c uint32
-	x       uint32 // OpGet/OpSet: Variable; calls: start in args
+	x       uint32 // OpGet/OpSet: Variable; calls: start in args; OpConst: 1 + alloc.consts index, or 0
 	n       uint16 // calls: argument count
 	op      ir.Opcode
 	bits    uint8

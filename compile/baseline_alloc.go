@@ -106,6 +106,12 @@ type baselineAllocState struct {
 	cached      []int32 // parts cached at block entry
 	pinGP       []int8  // pinOrder's buffers
 	pinFP       []int8
+	// consts are the constants read in the FP bank inside loops, by value
+	// (at most maxPinConsts). pinVars tags each counted OpConst record's x
+	// with 1 + its index.
+	consts    []bConst
+	pinKeys   []uint64               // pinVars's candidates
+	constHash [2 * maxPinConsts]int8 // 1 + consts index by imm, open addressing
 
 	paramVal []uint32 // current block's OpLabelParam values
 
@@ -139,6 +145,21 @@ type baselineAllocState struct {
 	cmp, cmpBlock, cmpAt int32
 	cmpCond              ir.BranchCondition
 }
+
+// bConst is a constant that FP operations read inside loops: its value,
+// its weight from those uses, a record that defines it, and the register
+// pinVars pinned it to.
+type bConst struct {
+	imm    uint64
+	weight uint32
+	rec    uint32
+	bits   uint8
+	reg    int8
+}
+
+// maxPinConsts bounds the constants pinVars considers; the registers run
+// out first.
+const maxPinConsts = 32
 
 // pseudo returns the value ID of Var part p's entry content.
 func (a *baselineAllocState) pseudo(p int32) uint32 { return a.nrec + uint32(p) }
@@ -312,11 +333,20 @@ func (e *baselineEngine) voteGetUses(r *bRec) {
 func (e *baselineEngine) pinVars() {
 	a := &e.alloc
 	a.pwords = 0
-	if len(e.partVar) == 0 || e.hasGoCall {
+	a.consts = a.consts[:0]
+	// Constants read in the FP bank inside loops compete with the Vars for
+	// pinned registers, which the entry block loads once (pinConsts).
+	consts := e.archID == archARM64 && e.fpArith && !e.options.Harden && !e.m.wide
+	if len(e.partVar) == 0 && !consts || e.hasGoCall {
 		return
 	}
+	if consts {
+		a.constHash = [2 * maxPinConsts]int8{}
+	}
+	// Without parts only the constants inside loops count.
+	noParts := len(e.partVar) == 0
 	// Part liveness (partLiveness) matters only where edges carry parts.
-	live := len(a.rpo) > 1
+	live := len(a.rpo) > 1 && !noParts
 	if live {
 		pw := (len(e.partVar) + 63) / 64
 		a.partIn = growUint64(a.partIn, 2*len(e.blocks)*pw)
@@ -333,7 +363,7 @@ func (e *baselineEngine) pinVars() {
 	byUse := e.fpArith && !e.m.wide && (architecture == "arm64" || architecture == "amd64" || architecture == "loong64")
 	for b := range e.blocks {
 		blk := &e.blocks[b]
-		if !blk.reach {
+		if !blk.reach || noParts && blk.depth == 0 {
 			continue
 		}
 		w := uint32(1) << (3 * min(uint32(blk.depth), 5))
@@ -348,6 +378,9 @@ func (e *baselineEngine) pinVars() {
 			if r.op != ir.OpGet && r.op != ir.OpSet {
 				if byUse {
 					e.voteGetUses(r)
+				}
+				if consts && r.fpu != 0 && w >= 8 {
+					e.countConsts(r, w)
 				}
 				continue
 			}
@@ -369,13 +402,23 @@ func (e *baselineEngine) pinVars() {
 			}
 		}
 	}
-	order := a.touched[:0]
-	for p := range e.partVar {
-		if a.weight[p] >= 8 {
-			order = append(order, int32(p))
+	// Candidates by weight, heaviest first, ties in ID order: part p has ID
+	// p and constant k ID parts+k. Each key is the inverted weight above
+	// the ID.
+	parts := len(e.partVar)
+	keys := a.pinKeys[:0]
+	for p := range parts {
+		if w := a.weight[p]; w >= 8 {
+			keys = append(keys, uint64(^w)<<32|uint64(p))
 		}
 	}
-	slices.SortStableFunc(order, func(x, y int32) int { return int(a.weight[y]) - int(a.weight[x]) })
+	for k := range a.consts {
+		if w := a.consts[k].weight; w >= 8 {
+			keys = append(keys, uint64(^w)<<32|uint64(parts+k))
+		}
+	}
+	slices.Sort(keys)
+	a.pinKeys = keys
 	gp, fp := 0, 0
 	reserve := 0
 	pinGP, pinFP := e.m.calleeSavedGP, e.m.calleeSavedFP
@@ -386,7 +429,21 @@ func (e *baselineEngine) pinVars() {
 		a.pinFP = e.pinOrder(bankFP, e.m.calleeSavedFP, a.pinFP)
 		pinGP, pinFP = a.pinGP, a.pinFP
 	}
-	for _, p := range order {
+	for _, key := range keys {
+		p := int32(uint32(key))
+		if int(p) >= parts {
+			// The pinned register must not receive an FP argument.
+			for fp < len(pinFP)-reserve && e.floatEntry.floats != 0 && slices.Contains(e.floatEntry.params, pinFP[fp]) {
+				fp++
+			}
+			if fp < len(pinFP)-reserve {
+				c := &a.consts[int(p)-parts]
+				c.reg = pinFP[fp]
+				a.pinned |= regBit(c.reg)
+				fp++
+			}
+			continue
+		}
 		if a.fpVotes[p] > 0 {
 			if fp < len(pinFP)-reserve {
 				a.pinReg[p] = pinFP[fp]
@@ -400,9 +457,70 @@ func (e *baselineEngine) pinVars() {
 			a.pinned |= regBit(r)
 		}
 	}
-	a.touched = order[:0]
 	if live {
 		e.partLiveness()
+	}
+}
+
+// countConsts tags the non-symbol constants that r, inside a loop, reads
+// in the FP bank with their entries in a.consts and adds w to their
+// weights.
+func (e *baselineEngine) countConsts(r *bRec, w uint32) {
+	a := &e.alloc
+	ops := [3]uint32{r.a, r.b, r.c}
+	for k := range int(baselineShapes[r.op].operands) {
+		v := ops[k]
+		if r.fpu&(1<<k) == 0 || v >= a.nrec {
+			continue
+		}
+		c := &e.recs[v]
+		if c.op != ir.OpConst || c.fl&rfSymbol != 0 {
+			continue
+		}
+		if c.x == 0 {
+			h := (c.imm * 0x9e3779b97f4a7c15) >> 58
+			for {
+				x := a.constHash[h]
+				if x == 0 {
+					if len(a.consts) == maxPinConsts {
+						break
+					}
+					a.consts = append(a.consts, bConst{imm: c.imm, rec: v, bits: c.bits, reg: noReg})
+					a.constHash[h] = int8(len(a.consts))
+					c.x = uint32(len(a.consts))
+					break
+				}
+				if k := &a.consts[x-1]; k.imm == c.imm && k.bits == c.bits {
+					c.x = uint32(x)
+					break
+				}
+				h = (h + 1) % (2 * maxPinConsts)
+			}
+			if c.x == 0 {
+				continue
+			}
+		}
+		a.consts[c.x-1].weight += w
+	}
+}
+
+// pinnedConst returns the register pinVars pinned constant v to, or noReg.
+func (e *baselineEngine) pinnedConst(v uint32) int8 {
+	if v < e.alloc.nrec {
+		if c := &e.recs[v]; c.op == ir.OpConst && c.x != 0 {
+			return e.alloc.consts[c.x-1].reg
+		}
+	}
+	return noReg
+}
+
+// pinConsts loads the pinned constants in the entry block, ahead of its
+// label: loops that branch back to the entry do not reload them.
+func (e *baselineEngine) pinConsts() {
+	for _, c := range e.alloc.consts {
+		if c.reg >= 0 {
+			e.constant(c.reg, c.rec)
+		}
 	}
 }
 
@@ -899,6 +1017,9 @@ func (e *baselineEngine) enterBlock(b int32) {
 	a.folded = noValue
 	a.free = e.m.allocatable &^ a.pinned
 	a.poolFree = append(a.poolFree[:0], a.pool...)
+	if b == 0 {
+		e.pinConsts()
+	}
 	if b != 0 || e.entryLoops() {
 		// The entry block's label follows the prologue.
 		e.put(bPhys{k: pkLabel, imm: uint64(blk.label)})
@@ -1428,6 +1549,12 @@ func (e *baselineEngine) use(v uint32, bank uint8, lock *uint64) int8 {
 		a.used |= regBit(t)
 		*lock |= regBit(t)
 		return t
+	}
+	if bank == bankFP && len(a.consts) != 0 {
+		if r := e.pinnedConst(v); r >= 0 {
+			*lock |= regBit(r)
+			return r
+		}
 	}
 	r := e.allocReg(bank, *lock, -1, false)
 	e.load(r, v)
