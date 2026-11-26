@@ -738,7 +738,10 @@ func arm64EncodeOp(a arm64Encoder, p *bPhys) error {
 	case ir.OpFToSigned, ir.OpFToUnsigned:
 		a.FloatConvert(machine.Instruction{Op: machine.OpFloatToInt, Arithmetic: o, Bits: w, Disp: uint64(p.d), Imm: p.imm, A: d, B: s0})
 	case ir.OpFCompare:
-		a.FloatCompare(op.FloatCondition(p.imm), uint8(p.d), d, s0, s1)
+		if p.imm&arm64FlagsOnly != 0 {
+			d = 31 // WZR: FCMP alone
+		}
+		a.FloatCompare(op.FloatCondition(p.imm&^arm64FlagsOnly), uint8(p.d), d, s0, s1)
 	case ir.OpFProductError:
 		v31 := breg(arm64V31)
 		a.Float(machine.Instruction{Op: machine.OpFloatBits, Arithmetic: op.OpXor, Bits: 64, A: v31, B: s2})
@@ -888,6 +891,21 @@ func (arm64BaselineArch) floatBranch(e *baselineEngine, r *bRec, between []bPhys
 		}
 	}
 	return arm64FloatBranch[r.imm].c, true
+}
+
+// arm64FlagsOnly marks an FP compare record whose boolean no one reads: it
+// encodes as FCMP alone.
+const arm64FlagsOnly = 1 << 32
+
+// deferrable: the conditions arm64FloatBranch decides with one B.cond.
+func (arm64BaselineArch) deferrable(r *bRec) bool {
+	return r.imm < uint64(len(arm64FloatBranch)) && arm64FloatBranch[r.imm].ok
+}
+
+// flagsCompare emits FCMP x, y for compare r.
+func (arm64BaselineArch) flagsCompare(e *baselineEngine, r *bRec, x, y int8) op.BranchCondition {
+	e.put(bPhys{k: pkOp, sub: uint8(ir.OpFCompare), w: r.bits, a: e.m.transit, b: x, c: y, d: int8(e.valueBits(r.a)), imm: r.imm | arm64FlagsOnly, sz: 4})
+	return arm64FloatBranch[r.imm].c
 }
 
 // compareFlags: CompareSet's CMP decides the condition, swapped when a

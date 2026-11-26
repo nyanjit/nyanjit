@@ -2,6 +2,7 @@ package compile
 
 import (
 	"math/bits"
+	"slices"
 
 	"github.com/moriyoshi/nyanjit/backend"
 	"github.com/moriyoshi/nyanjit/backend/abi"
@@ -116,6 +117,10 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 	}
 	if a.folded != noValue && r.a == a.folded {
 		return e.lowerFoldedMemory(i, r, k)
+	}
+	if r.fl&rfDeferred != 0 {
+		// The branch leaf that tests it emits the compare (branchCompare).
+		return nil
 	}
 	var src [3]int8
 	lock := uint64(0)
@@ -558,6 +563,9 @@ func (e *baselineEngine) terminate(b int32) error {
 		if to == a.next && other != a.next {
 			to, other, toArgs, otherArgs, negate = other, to, otherArgs, toArgs, true
 		}
+		if e.deferFloat {
+			e.loadDeferred(blk.pred)
+		}
 		// A hardened bounds check clamps on its success edge's own path.
 		clamp := e.clampsIndex(blk)
 		// The taken edge: straight to its block, or through a stub that
@@ -693,6 +701,15 @@ func (e *baselineEngine) branchCompare(n *bPred, t, f, next int32) {
 	// for targets that compare 64-bit values as pairs.
 	w, cond := e.valueBits(n.value), n.cond
 	e.branches = true
+	if n.value < e.alloc.nrec && e.recs[n.value].fl&rfDeferred != 0 {
+		r := &e.recs[n.value]
+		c := e.arch.(baselineDeferredCompare).flagsCompare(e, r, int8(uint8(r.x)), int8(uint8(r.x>>8)))
+		if n.cond == ir.BranchEqual {
+			c ^= 1
+		}
+		e.jumpIf(c, t, f, next)
+		return
+	}
 	if c, ok := e.fusedFloatBranch(n); ok {
 		e.jumpIf(c, t, f, next)
 		return
@@ -757,6 +774,107 @@ func (e *baselineEngine) fusedFloatBranch(n *bPred) (ir.BranchCondition, bool) {
 		c ^= 1
 	}
 	return c, true
+}
+
+// maxDeferred bounds the deferred compares of one branch.
+const maxDeferred = 4
+
+// deferCompares marks rfDeferred the FP compares of block b that one leaf
+// of its branch tests against zero, which no edge passes and no later
+// block reads, and gives their operands uses at the terminator. The
+// backward pass keeps the mark where that leaf is the compare's only use;
+// the leaf then emits the compare (loadDeferred, branchCompare). The
+// operands' registers are locked together until the branch, so at most
+// pinFree of them need one: pinning leaves that many unpinned.
+func (e *baselineEngine) deferCompares(b int32) {
+	a := &e.alloc
+	blk := &e.blocks[b]
+	d := e.arch.(baselineDeferredCompare)
+	n := 0
+	var held [pinFree]uint32 // operands that need a register
+	nheld := 0
+	work := append(a.stack[:0], blk.pred)
+	for len(work) != 0 && n < maxDeferred {
+		p := &e.preds[work[len(work)-1]]
+		work = work[:len(work)-1]
+		switch p.kind {
+		case ir.PredicateCompare:
+		case ir.PredicateNot:
+			work = append(work, p.left)
+			continue
+		default:
+			work = append(work, p.right, p.left)
+			continue
+		}
+		v := p.value
+		if p.withValue || p.imm != 0 || p.cond != ir.BranchNotEqual && p.cond != ir.BranchEqual || v < blk.first || v >= blk.end {
+			continue
+		}
+		r := &e.recs[v]
+		if r.op != ir.OpFCompare || r.fl&rfDeferred != 0 || !d.deferrable(r) || a.liveOutHas(v) ||
+			slices.Contains(e.args[blk.argStart:blk.argStart+blk.nArgs], v) || slices.Contains(e.args[blk.argOther:blk.argOther+blk.nOther], v) {
+			continue
+		}
+		uses := 0
+		e.predicateUses(blk.pred, func(x uint32) error {
+			if x == v {
+				uses++
+			}
+			return nil
+		})
+		if uses != 1 {
+			continue
+		}
+		need := nheld
+		for _, x := range [2]uint32{r.a, r.b} {
+			if e.pinnedConst(x) < 0 && !slices.Contains(held[:need], x) {
+				if need == len(held) {
+					need = -1
+					break
+				}
+				held[need] = x
+				need++
+			}
+		}
+		if need < 0 {
+			continue
+		}
+		nheld = need
+		r.fl |= rfDeferred
+		n++
+		for _, x := range [2]uint32{r.a, r.b} {
+			e.touch(x, blk.end)
+			a.vs[x].fl |= vfFPUse
+		}
+	}
+	a.stack = work[:0]
+}
+
+// loadDeferred puts the operands of the deferred compares that predicate
+// root tests in FP registers, under one lock, before the edges are planned;
+// each compare's x records them for branchCompare.
+func (e *baselineEngine) loadDeferred(root int32) {
+	a := &e.alloc
+	lock := uint64(0)
+	work := append(a.stack[:0], root)
+	for len(work) != 0 {
+		p := &e.preds[work[len(work)-1]]
+		work = work[:len(work)-1]
+		switch p.kind {
+		case ir.PredicateCompare:
+			if v := p.value; v < a.nrec && e.recs[v].fl&rfDeferred != 0 {
+				r := &e.recs[v]
+				x := e.use(r.a, bankFP, &lock)
+				y := e.use(r.b, bankFP, &lock)
+				r.x = uint32(uint8(x)) | uint32(uint8(y))<<8
+			}
+		case ir.PredicateNot:
+			work = append(work, p.left)
+		default:
+			work = append(work, p.right, p.left)
+		}
+	}
+	a.stack = work[:0]
 }
 
 // predicateOperand returns a general register holding v without changing

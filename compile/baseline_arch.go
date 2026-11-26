@@ -173,6 +173,16 @@ type baselineFloatBrancher interface {
 	floatBranch(e *baselineEngine, r *bRec, between []bPhys) (op.BranchCondition, bool)
 }
 
+// baselineDeferredCompare is implemented by an architecture that can emit
+// an FP compare at the branch leaf that tests it, keeping only the flags.
+// deferrable reports whether compare r's condition decides a branch from
+// one flags test; flagsCompare emits r on FP registers x and y and returns
+// the condition that holds when r does.
+type baselineDeferredCompare interface {
+	deferrable(r *bRec) bool
+	flagsCompare(e *baselineEngine, r *bRec, x, y int8) op.BranchCondition
+}
+
 // baselineEncoder is the output of an encoding pass: bytes or a listing.
 type baselineEncoder interface {
 	AssembledSize() int

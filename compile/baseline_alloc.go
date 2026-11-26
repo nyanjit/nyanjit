@@ -915,6 +915,9 @@ func (e *baselineEngine) nextUses(b int32) {
 			e.touch(v, T)
 		}
 		e.predicateUses(blk.pred, func(v uint32) error { e.touch(v, T); return nil })
+		if e.deferFloat {
+			e.deferCompares(b)
+		}
 	case ir.TermReturn:
 		e.touch(blk.result, T)
 		if blk.parts {
@@ -950,6 +953,12 @@ func (e *baselineEngine) nextUses(b int32) {
 		r := &e.recs[i]
 		k := 3 * int(i-blk.first)
 		shape := &baselineShapes[r.op]
+		if r.fl&rfDeferred != 0 {
+			if vs[i].next == T {
+				continue // its operands' uses are at the terminator
+			}
+			r.fl &^= rfDeferred
+		}
 		// A repeated operand shares its first occurrence's next use.
 		if n := shape.operands; n != 0 {
 			if v := r.a; vstamp[v] == stamp {

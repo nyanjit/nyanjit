@@ -48,12 +48,13 @@ type originalPhysicalProgram struct {
 }
 
 type originalBaselineEngine struct {
-	target  *resolvedTarget
-	options compileOptions
-	f       Func
-	arch    baselineArch
-	folder  baselineAddressFolder
-	m       baselineModel
+	target     *resolvedTarget
+	options    compileOptions
+	f          Func
+	arch       baselineArch
+	folder     baselineAddressFolder
+	deferFloat bool
+	m          baselineModel
 
 	recs        []bRec
 	vblock      []uint32

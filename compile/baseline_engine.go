@@ -46,6 +46,7 @@ const (
 	rfDefFP          // the result belongs in the floating-point bank
 	rfEffect         // call: imm indexes effects
 	rfAddress        // OpAdd: the next record is a load or store at this address
+	rfDeferred       // OpFCompare: its branch leaf emits it (deferCompares)
 )
 
 // bRec is one instruction in the baseline's compact form (32 bytes, no
@@ -131,7 +132,10 @@ type baselineEngine struct {
 	arch    baselineArch
 	// folder is arch when it folds address computations into accesses.
 	folder baselineAddressFolder
-	m      baselineModel
+	// deferFloat means branch leaves emit the FP compares they test alone
+	// (deferCompares); not under Harden.
+	deferFloat bool
+	m          baselineModel
 
 	recs        []bRec
 	vblock      []uint32
@@ -228,6 +232,7 @@ func newBaselineEngine(t *resolvedTarget, f Func) (*baselineEngine, error) {
 	}
 	_, e.literals = arch.(baselineLiteralArch)
 	e.options = t.options(f)
+	e.deferFloat = e.archID == archARM64 && !e.options.Harden
 	e.m = arch.model(e.options)
 	if e.archID == archARM64 {
 		// Fresh options still carry the target's exact CPU and feature slices.
