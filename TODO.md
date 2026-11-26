@@ -1861,7 +1861,7 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
 - [ ] Optimized-on-baseline: wao is 16-21% slower at the baseline tier on
   arm64 after Var-part liveness and address folds (calls 1.16, memory 1.21,
   sqlite 1.16; JOURNAL 2026-11-26 "Stage 4 first part"). Left from the
-  profile: FP literals and compares (stages 2-3), compare immediates
+  profile: FP compares (stage 3; FP literals in loops pinned by stage 2), compare immediates
   (`mov x17, #-1314; cmp` against `cmn`), `mov #k; mul` against `madd`, the
   reloads of function-wide values in f77 and f340 (pinning them displaced
   Vars and lost 3.3%) and the context moving between x0 and x21 around
@@ -1869,6 +1869,17 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
   2026-11-26 "Address folds on amd64 and loong64"); their run time on amd64
   and loong64 is unmeasured (arm64 host). riscv64, ppc64le and 386 do not
   fold yet.
+- [ ] Pinned FP constants (stage 2, JOURNAL 2026-11-26 "Stage 2: pinned FP
+  constants"): arm64 only. Open: amd64 and loong64 (a 64-bit FP constant
+  costs a GP materialization and a move there; measure first, amd64 can use
+  a memory operand); uses at depth 0 of a pinned key still load the
+  literal; a binary64 and a binary32 constant with equal bits take two
+  registers; GP constants that do not fold (`mov x17, #-1314; cmp`) are not
+  pinned.
+- [ ] `TestVariableSlotsSortScaling/wide` (optimized tier) failed twice at
+  about 66x in full instrumented `./compile` runs (poison, alloc_check), once
+  on a tree without the stage 2 change; it passes alone and on reruns. Make
+  its timing robust to the heap the earlier tests leave.
 - [ ] loong64 baseline compile cost: the byte assembler formats each
   instruction's listing text during native emission (`ByteAssembler.describe`
   in `backend/target/loong64`), 99% of the baseline's allocations

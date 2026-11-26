@@ -5652,3 +5652,91 @@ Gates: tests, checker, scratch-poison (one wall-clock flake in
 on both trees, and the compile packages pass on a rerun), vet amd64/386;
 QEMU compile (4 shards), scenariofuzz and varfuzz on amd64, 386, riscv64,
 ppc64le (power10, plus the compile suite on power8) and loong64 all pass.
+
+## 2026-11-26 — Stage 2: pinned FP constants at the baseline tier (arm64)
+
+Section 2.4 item 2 of the optimized-on-baseline design. Constants that FP
+operations read inside loops now compete with the Vars for pinned
+registers; the entry block loads each pinned constant once, ahead of its
+label, and `use` returns the pinned register for an FP read of that value.
+
+- `pinVars` counts, at loop depth >= 1, each non-symbol `OpConst` that an
+  operation reads in the FP bank, under its (value, bits) key, with the
+  block's weight 8^depth. Keys live in `alloc.consts` (at most 32, through a
+  64-slot open-addressed table); the counted record's `x` holds 1 + its key.
+- Parts and keys are ordered together by weight (ties in ID order, as the
+  stable sort ordered the parts) and take the FP pin registers in turn. A
+  key never takes an FP parameter register (`Func.Floats`); with calls only
+  callee-saved registers pin, as for Vars. Pinned registers are reserved
+  like a pinned Var's.
+- Only arm64, not under `Harden`, not the 386 wide model. Uses at depth 0
+  keep their literal loads, so straight-line code pays nothing.
+
+Rejected on the way: a map from key to entry (the `fp` workload compiled
+4.5-12% slower with an unchanged listing: every FP constant use went
+through the map, and `pinVars` walked functions without Vars); a linear
+search (quadratic in distinct keys: pressureloop +11%); a `SortStableFunc`
+over closures (+2.4% on pressureloop). The candidates now sort as packed
+`uint64` keys (inverted weight above the ID), which gives the stable
+sort's order. Pinning constants only in call-free functions was measured
+and dropped: every wao function that pins a constant has calls, so that
+variant's bench binary is byte-identical to HEAD's.
+
+**Run time, arm64** (core 5, `GOMAXPROCS=1`, ABBA):
+
+| kernel | HEAD | pinned | optimized tier |
+|---|---:|---:|---:|
+| jitbench `fp` | 1.744 ms | 1.375 ms (-21%) | 1.377 ms |
+| fbench `clamp` | 9.99 us | 9.53 us (-4.5%) | 9.67 us |
+| fp64loop, fp32loop, nest1, pressureloop | | unchanged | |
+| `nest0` | 4.29 us | 6.40 us | 9.59 us |
+
+The `fp` gate of stage 2 (within 2% of the optimized tier) is met; its loop
+is now the optimized tier's except for the `cset` that stage 3 removes.
+`nest0` is code placement: its zero-trip outer loop runs the same
+instructions, and HEAD padded at entry by 4-16 bytes runs 6.39-6.40 us (20
+or 24 bytes: 4.29 us). `pressureloop` is latency-bound on its 24-add chain;
+its loads leave the loop and three callee-saved saves enter the prologue.
+
+**wao bench.wasm, baseline tier, arm64** (core 19, ABBA, 8 runs, equal
+checksums): calls 438.5 -> 438.4 ms, memory 254.7 -> 245.5 (-3.6%), vector
+295.4 -> 295.4, sqlite 2,189 -> 2,205 (+0.7%). Six functions change (text
++96 bytes). Instruction counts: memory 6,642M -> 6,151M (-7.4%, cycles
+-3.7%); sqlite 46,361M -> 46,392M (+0.07%) with cycles +0.5..0.8% and 1%
+run-to-run spread, so the sqlite change is placement after f77 shrank by
+64 bytes.
+
+**Compile cost** (perf instruction counts per compile, core 19, two runs):
+tiny -0.05%, chain +0.00%, pressure +0.08%, fp (straight-line, 4,009 FP
+constants) +0.06%, loops +0.17%, sha256-scalar -0.10%, clamp -0.13%, fpk
++1.2%, pressureloop +7.7% (24 pinned constants, about 470 instructions
+each, mostly the code it changes).
+
+**Listings** (scenario corpus, six targets, both tiers): 3,451 arm64
+baseline rows change (gen 3,279, scenario 144, wao 18, conf 10); no
+`Harden` row, no optimized row, no other target, and the error rows are
+identical.
+
+**Tests.** `TestBaselinePinnedConstListing` (arm64): no literal load inside
+a loop, for a loop with Vars and a loop headed by the entry block; HEAD has
+13 and 3. `TestBaselinePinnedConsts` runs, at both tiers, 10 and 40
+constants, 30 constants with six FP parameters, and 12 constants across a
+call to a baseline-tier callee that keeps 28 FP values live. Planted faults,
+each caught: pins on FP parameter registers (fp-args), caller-saved pins
+with calls (call), pinned registers left allocatable (many, fp-args), the
+loads after the entry label (listing, entry). The first callee was libc's
+`labs` and then an optimized-tier one; neither writes the caller-saved FP
+registers, and the call fault passed both.
+
+Found on the way: `TestVariableSlotsSortScaling/wide` (optimized tier)
+failed twice in full instrumented package runs at about 66x, once on a tree
+without this change; it passes alone and on reruns. In TODO.
+
+Gates: tests, checker, scratch-poison, vet amd64/386; QEMU compile (4
+shards), scenariofuzz and varfuzz on amd64, 386, riscv64, ppc64le (power10,
+plus the compile suite on power8) and loong64. The first QEMU run failed
+`TestBaselinePinnedConsts` on 386 only through the test's own setup: the
+optimized tier needs more than `bfStack`'s 240 bytes for the loop, and the
+generated caller's frame holds two stack-passed doubles, not six. The test
+now gives the loops 4 KiB and passes two FP parameters on 386; it passes on
+all six targets, and the two parameter and call faults are still caught.

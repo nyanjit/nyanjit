@@ -284,6 +284,16 @@ and under the stage's budget share (estimate: below 0.5 us). Targets: on
 amd64 a literal is a memory operand (`addsd xmm, [rip+disp]`), so pinning
 may not pay; measure before enabling it there.
 
+Pinned constants, as implemented (2026-11-26, arm64): `pinVars` counts FP
+reads of constants inside loops by (value, bits), at most 32 keys, and
+orders them with the Var parts by weight; the entry block loads the pinned
+ones ahead of its label, and `use` returns the register. Keys skip FP
+parameter registers; with calls they take callee-saved ones. jitbench `fp`
+1.744 -> 1.375 ms (optimized 1.377), wao memory -3.6% (instructions
+-7.4%), sqlite +0.7% from placement; compile flat where nothing pins,
+pressureloop +7.7% with 24 pinned constants. Not yet: amd64 and loong64,
+depth-0 uses, GP constants.
+
 ### Stage 3: deferred compares and flags-only FP compare
 
 Section 2.4 item 3 (a) and (b). Gates: `fp-base.s` loses the dead `cset`;
