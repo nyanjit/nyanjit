@@ -1861,7 +1861,8 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
 - [ ] Optimized-on-baseline: wao is 16-21% slower at the baseline tier on
   arm64 after Var-part liveness and address folds (calls 1.16, memory 1.21,
   sqlite 1.16; JOURNAL 2026-11-26 "Stage 4 first part"). Left from the
-  profile: FP compares (stage 3; FP literals in loops pinned by stage 2), compare immediates
+  profile (FP compares deferred and FP literals in loops pinned on arm64 by
+  stages 3 and 2): compare immediates
   (`mov x17, #-1314; cmp` against `cmn`), `mov #k; mul` against `madd`, the
   reloads of function-wide values in f77 and f340 (pinning them displaced
   Vars and lost 3.3%) and the context moving between x0 and x21 around
@@ -1876,6 +1877,11 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
   literal; a binary64 and a binary32 constant with equal bits take two
   registers; GP constants that do not fold (`mov x17, #-1314; cmp`) are not
   pinned.
+- [ ] Deferred FP compares (stage 3, JOURNAL 2026-11-26 "Stage 3: deferred
+  FP compares"): arm64 only. Open: integer compares (design section 2.4
+  item 3; most of wao's remaining branches); amd64 and loong64; no test
+  catches one lock per leaf instead of one per branch in `loadDeferred`
+  (it needs a reload at the branch to evict another leaf's operand).
 - [ ] `TestVariableSlotsSortScaling/wide` (optimized tier) failed twice at
   about 66x in full instrumented `./compile` runs (poison, alloc_check), once
   on a tree without the stage 2 change; it passes alone and on reruns. Make

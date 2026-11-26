@@ -5740,3 +5740,82 @@ optimized tier needs more than `bfStack`'s 240 bytes for the loop, and the
 generated caller's frame holds two stack-passed doubles, not six. The test
 now gives the loops 4 KiB and passes two FP parameters on 386; it passes on
 all six targets, and the two parameter and call faults are still caught.
+
+## 2026-11-26 — Stage 3: deferred FP compares at the baseline tier (arm64)
+
+Section 2.4 item 3 of the optimized-on-baseline design, (a) and (b) in one
+mechanism. An `OpFCompare` that a single leaf of its block's branch tests
+against zero (Eq/Ne), that no edge passes and no later block reads, is
+deferred: lowering skips it at its position, and the leaf emits `fcmp`
+alone (the WZR form of `FloatCompare`) right before its `b.cond`. An
+`And`/`Or` of FP compares now branches on each compare's flags, and a fused
+branch no longer leaves a dead `cset`.
+
+- `nextUses`, while linking the terminator's uses, marks such compares
+  `rfDeferred` (`deferCompares`) and gives their operands uses at the
+  terminator; the backward pass keeps the mark only where the leaf is the
+  compare's sole use, and otherwise the compare lowers as before with its
+  operands live a little longer.
+- `terminate` puts the deferred compares' operands in FP registers under
+  one lock (`loadDeferred`) before it plans the edges, which emit nothing
+  on the main path, so the registers hold them at the branch.
+- At most 4 compares per branch, and at most `pinFree` operands that need a
+  register (pinned constants do not): pinning leaves that many unpinned, so
+  the loads always find registers. A compare beyond either bound is
+  materialized as before.
+- Only arm64 (`baselineDeferredCompare`), only conditions one `b.cond`
+  decides (`arm64FloatBranch`), not under `Harden`.
+
+Rejected on the way: rewriting the fused compare's record in place to the
+flags-only form (part (a) alone). Deferral covers every case it did. The
+first deferral had no operand budget: eight operands locked at once found
+no register to evict (a panic the shape-6 test reached).
+
+**Run time, arm64** (core 5, `GOMAXPROCS=1`, ABBA): fbench `clamp` 9.54 ->
+8.53 us (-10.6%; optimized tier 9.67 us), its code 144 -> 128 bytes; its
+loop is now the optimized tier's `fcmp; b.mi; fcmp; b.lt`. jitbench `fp`
+1.376 -> 1.376 ms (the `cset` was off the critical path; the loop is now
+the optimized tier's instruction for instruction). fp64loop, nest1 and
+cmp4k unchanged.
+
+**wao bench.wasm, baseline tier, arm64**: core 19, ABBA, 4+4
+runs, equal checksums: calls 438.2 -> 438.2 ms, memory 245.4 -> 213.3
+(-13.1%), vector 295.4 -> 295.3, sqlite 2,203 -> 2,195 (-0.4%); text -96
+bytes. Memory runs 10.7% fewer instructions (6,151M -> 5,495M) and 13%
+fewer cycles: its particle loop branches on FP compares. Before the run the
+96-byte change suggested no effect; the instruction count shows the bytes
+removed sit in the loop.
+
+**Compile cost** (perf instruction counts per compile, core 19, two runs):
+tiny +0.23..0.36%, chain +0.19..0.22%, pressure +0.05..0.18%, fp -0.12%,
+loops +2.0% (±1.5% run to run), clamp -1.5%, fpk +0.55%, cmp4k -0.32%,
+sha256-scalar -0.27%, calls +0.02%. Moving the flag test in `lowerRecord`
+after the simple-record path took pressure from +0.18% to +0.05%; chain's
+remaining +0.2% spreads over functions the change does not touch.
+
+**Listings** (scenario corpus, six targets, both tiers): 129 arm64 rows change: 126
+baseline (conf 126) and 3 optimized-tier `gm/Go/Plat` rows that match when
+run alone (row history). No other target, no `Harden` row, and the error
+rows are identical.
+
+**Tests.** `TestBaselineDeferredCompareListing` (arm64): no `cset` for `Or`,
+`And`/`Not` and `IsZero` leaves, one for a compare also used as a value;
+HEAD has 2 in each. `TestBaselineDeferredCompares` runs seven predicate
+shapes for all 14 FP conditions on ordered, equal, signed-zero, infinite
+and NaN inputs at both tiers. Planted faults: the Eq leaf's negation
+dropped (wrong results), the sole-use check skipped and the operands' uses
+at the terminator dropped (both "value has no location"), and the operand
+budget removed ("no register to evict"), each caught. Not caught: one lock
+per leaf instead of one per branch. That needs a reload at the branch to
+evict another leaf's operand, and the allocator evicts values with later
+uses, or clean ones, first; four constructed shapes never reloaded an
+operand over another.
+
+Gates: tests, checker, scratch-poison, vet amd64/386; QEMU compile (4
+shards), scenariofuzz and varfuzz on amd64, 386, riscv64, ppc64le (power10,
+plus the compile suite on power8) and loong64. The first QEMU run failed
+only `TestBaselineDeferredCompares`, on amd64, 386 and ppc64le: the
+optimized tier's frames for the pressure shapes (5 and 6) exceed the stack
+`Code.Call` provides there (640 bytes, 240 on 386). Off arm64 those shapes
+now keep 4 FP values live, and 386 skips them; the test passes on all six
+targets, and arm64's shapes, which the faults above ran, are unchanged.

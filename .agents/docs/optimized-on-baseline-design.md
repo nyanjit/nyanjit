@@ -301,6 +301,18 @@ Section 2.4 item 3 (a) and (b). Gates: `fp-base.s` loses the dead `cset`;
 stage 4; the predicate fuzz (`compile/predicate_fuzz_test.go`) and the
 scenario suites pass; `Harden` listings byte-identical.
 
+Deferred compares, as implemented (2026-11-26, arm64): `nextUses` marks an
+`OpFCompare` that one Eq/Ne leaf of its block's branch tests, that no edge
+passes and no later block reads (`deferCompares`), and gives its operands
+uses at the terminator; the mark stays only where the leaf is the sole use.
+`terminate` loads the operands under one lock before planning the edges,
+and the leaf emits the flags-only `fcmp` right before its `b.cond`. At most
+4 compares and `pinFree` register operands per branch; not under `Harden`.
+fbench `clamp` 9.54 -> 8.53 us (optimized 9.67), jitbench `fp` unchanged
+(the dead `cset` is gone), wao memory -13.1% (instructions -10.7%); compile
+within 0.4% except loops +2.0% (noise band 1.5%). Not yet: integer
+compares, amd64 and loong64.
+
 ### Stage 4: deferred single-use producers and integer peepholes
 
 `ands` fusion, multiply by small constants, and address-displacement folding
