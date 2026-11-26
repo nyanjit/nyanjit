@@ -260,7 +260,7 @@ func (loong64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 		if n := loong64OpSize(p); n >= 0 {
 			return n
 		}
-	case pkJump, pkJumpIf, pkCall, pkSyscall, pkRet:
+	case pkJump, pkJumpIf, pkCall, pkSyscall, pkRet, pkMemory:
 		return 4
 	case pkJumpIfLong:
 		return 8
@@ -392,6 +392,20 @@ func loong64OpSize(p *bPhys) int {
 		}
 	}
 	return -1
+}
+
+// memoryFold reports whether access r encodes with a displacement disp
+// (a signed 12-bit field) or with an unscaled index register when indexed
+// (ldx/stx). Only native byte order folds.
+func (loong64BaselineArch) memoryFold(r *bRec, disp uint64, indexed bool) bool {
+	switch r.op {
+	case ir.OpLoad8, ir.OpStore8:
+	default:
+		if op.ByteOrder(r.ord) == op.ByteOrderBigEndian {
+			return false
+		}
+	}
+	return indexed || int64(disp) >= -2048 && int64(disp) <= 2047
 }
 
 func (loong64BaselineArch) longBranch(p *bPhys, pc, target int) bool {
@@ -639,6 +653,8 @@ func loong64EncodeOne(e *baselineEngine, a *targetloong64.ByteAssembler, p *bPhy
 			return a.FloatMemory(machine.Instruction{Op: machine.OpFloatReload, Bits: 64, A: breg(p.a), Slot: int(p.imm)})
 		}
 		a.Reload(breg(p.a), int(p.imm))
+	case pkMemory:
+		return baselineEncodeMemory(a, p)
 	case pkOp, pkOpImm:
 		a.SetPC(pc)
 		return loong64EncodeOp(a, p)

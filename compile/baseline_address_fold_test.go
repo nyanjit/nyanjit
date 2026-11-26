@@ -51,31 +51,46 @@ func addressFoldProgram(t *testing.T) *ir.SealedProgram {
 	return program
 }
 
-// TestBaselineAddressFoldListing checks that on arm64 the baseline folds
-// each single-use address into its access: 20 accesses address a base plus
-// a displacement or an index, and only the displacement beyond every form
-// (40000) keeps its add.
+// TestBaselineAddressFoldListing checks that the baseline folds each
+// single-use address into its access. Of the 21 accesses, the ones whose
+// displacement the target cannot encode keep their add: on arm64 40000, on
+// loong64 4096 and 40000 (a signed 12-bit field). The pattern's groups
+// capture the base register; the stack pointer's accesses are the frame's.
 func TestBaselineAddressFoldListing(t *testing.T) {
-	target, err := compile.NewTarget(compile.TargetSpec{Architecture: "arm64", Tier: compile.TierBaseline})
-	if err != nil {
-		t.Fatal(err)
-	}
-	u, err := compile.Lower(target, addressFoldProgram(t), compile.Func{ABI: abi.C})
-	if err != nil {
-		t.Fatal(err)
-	}
-	listing, err := u.Listing()
-	if err != nil {
-		t.Fatal(err)
-	}
-	folded := regexp.MustCompile(`\s(ldu?r[bh]?|stu?r[bh]?) [XW]\d+, \[X\d+, (#-?\d+|X\d+)\]$`)
-	n := 0
-	for _, line := range strings.Split(listing, "\n") {
-		if folded.MatchString(line) {
-			n++
+	for _, c := range []struct {
+		arch, sp string
+		folded   *regexp.Regexp
+		want     int
+	}{
+		{"arm64", "SP", regexp.MustCompile(`\s(?:ldu?r[bh]?|stu?r[bh]?) [XW]\d+, \[(\w+), (?:#-?\d+|X\d+)\]$`), 20},
+		{"amd64", "RSP", regexp.MustCompile(`\s(?:mov|movzx) .*ptr \[(\w+) (?:[+-] [1-9]\d*|\+ \w+\*1)\]`), 21},
+		{"loong64", "r3", regexp.MustCompile(`\s(?:ld|st)x?\.[bhwd]u? r\d+, (?:-?[1-9]\d*\((r\d+)\)|(r\d+), r\d+)$`), 19},
+	} {
+		target, err := compile.NewTarget(compile.TargetSpec{Architecture: c.arch, Tier: compile.TierBaseline})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if n != 20 {
-		t.Errorf("%d folded accesses, want 20:\n%s", n, listing)
+		f := compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 1 << 14}}
+		u, err := compile.Lower(target, addressFoldProgram(t), f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listing, err := u.Listing()
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, line := range strings.Split(listing, "\n") {
+			m := c.folded.FindStringSubmatch(line)
+			if m == nil {
+				continue
+			}
+			if base := strings.Join(m[1:], ""); base != c.sp {
+				n++
+			}
+		}
+		if n != c.want {
+			t.Errorf("%s: %d folded accesses, want %d:\n%s", c.arch, n, c.want, listing)
+		}
 	}
 }

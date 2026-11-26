@@ -512,7 +512,7 @@ func arm64EncodeFast(e *baselineEngine, a *targetarm64.ByteAssembler, p *bPhys, 
 func arm64EncodeOne(e *baselineEngine, a arm64Encoder, p *bPhys, pc int, labels []int32) error {
 	switch p.k {
 	case pkMemory:
-		return arm64EncodeMemory(a, p)
+		return baselineEncodeMemory(a, p)
 	case pkLabel:
 	case pkMove:
 		if p.a == p.b {
@@ -947,47 +947,4 @@ func (arm64BaselineArch) memoryFold(r *bRec, disp uint64, indexed bool) bool {
 		return true
 	}
 	return int64(disp) >= -256 && int64(disp) <= 255 || disp <= 4095*size && disp%size == 0
-}
-
-// arm64EncodeMemory encodes a pkMemory record.
-func arm64EncodeMemory(a arm64Encoder, p *bPhys) error {
-	o := ir.Opcode(p.sub)
-	d, b, c := breg(p.a), breg(p.b), breg(p.c)
-	indexed := p.c != noReg
-	switch o {
-	case ir.OpLoad64:
-		if indexed {
-			a.LoadAddress(d, b, c, 1, 0)
-		} else {
-			a.LoadOffset(d, b, p.imm)
-		}
-		return nil
-	case ir.OpStore64:
-		if indexed {
-			a.StoreAddress(b, c, d, 1, 0)
-		} else {
-			a.StoreOffset(b, d, p.imm)
-		}
-		return nil
-	}
-	i := machine.Instruction{Bits: 32, ByteOrder: op.ByteOrderNative, Imm: 1, Disp: p.imm}
-	switch o {
-	case ir.OpLoad8, ir.OpStore8:
-		i.Bits = 8
-	case ir.OpLoad16, ir.OpStore16:
-		i.Bits = 16
-	}
-	switch o {
-	case ir.OpLoad8, ir.OpLoad16, ir.OpLoad32:
-		i.Op, i.A, i.B, i.C = machine.OpLoadOffset, d, b, c
-		if indexed {
-			i.Op, i.Disp = machine.OpLoadAddress, 0
-		}
-	default:
-		i.Op, i.A, i.B = machine.OpStoreOffset, b, d
-		if indexed {
-			i.Op, i.B, i.C, i.Disp = machine.OpStoreAddress, c, d, 0
-		}
-	}
-	return a.NarrowMemory(i)
 }

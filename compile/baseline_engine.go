@@ -222,7 +222,9 @@ func newBaselineEngine(t *resolvedTarget, f Func) (*baselineEngine, error) {
 	case arm64BaselineArch:
 		e.archID, e.folder = archARM64, arm64BaselineArch{}
 	case amd64BaselineArch:
-		e.archID = archAMD64
+		e.archID, e.folder = archAMD64, amd64BaselineArch{}
+	case loong64BaselineArch:
+		e.folder = loong64BaselineArch{}
 	}
 	_, e.literals = arch.(baselineLiteralArch)
 	e.options = t.options(f)

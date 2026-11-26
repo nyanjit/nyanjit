@@ -3,7 +3,10 @@ package compile
 import (
 	"math/bits"
 
+	"github.com/moriyoshi/nyanjit/backend"
 	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/moriyoshi/nyanjit/backend/op"
 	"github.com/moriyoshi/nyanjit/ir"
 )
 
@@ -887,6 +890,60 @@ func (e *baselineEngine) foldsIntoNext(i uint32, r *bRec) bool {
 		return f.memoryFold(m, e.recs[r.b].imm, false)
 	}
 	return !e.isConst(r.a) && f.memoryFold(m, 0, true)
+}
+
+// baselineMemoryEncoder is the assembler part that encodes a pkMemory
+// record; the arm64, amd64 and loong64 assemblers share its signatures.
+type baselineMemoryEncoder interface {
+	LoadOffset(backend.Register, backend.Register, uint64)
+	StoreOffset(backend.Register, backend.Register, uint64)
+	LoadAddress(backend.Register, backend.Register, backend.Register, uint64, uint64)
+	StoreAddress(backend.Register, backend.Register, backend.Register, uint64, uint64)
+	NarrowMemory(machine.Instruction) error
+}
+
+// baselineEncodeMemory encodes a pkMemory record: base plus displacement, or
+// base plus an unscaled index.
+func baselineEncodeMemory(a baselineMemoryEncoder, p *bPhys) error {
+	o := ir.Opcode(p.sub)
+	d, b, c := breg(p.a), breg(p.b), breg(p.c)
+	indexed := p.c != noReg
+	switch o {
+	case ir.OpLoad64:
+		if indexed {
+			a.LoadAddress(d, b, c, 1, 0)
+		} else {
+			a.LoadOffset(d, b, p.imm)
+		}
+		return nil
+	case ir.OpStore64:
+		if indexed {
+			a.StoreAddress(b, c, d, 1, 0)
+		} else {
+			a.StoreOffset(b, d, p.imm)
+		}
+		return nil
+	}
+	i := machine.Instruction{Bits: 32, ByteOrder: op.ByteOrderNative, Imm: 1, Disp: p.imm}
+	switch o {
+	case ir.OpLoad8, ir.OpStore8:
+		i.Bits = 8
+	case ir.OpLoad16, ir.OpStore16:
+		i.Bits = 16
+	}
+	switch o {
+	case ir.OpLoad8, ir.OpLoad16, ir.OpLoad32:
+		i.Op, i.A, i.B, i.C = machine.OpLoadOffset, d, b, c
+		if indexed {
+			i.Op, i.Disp = machine.OpLoadAddress, 0
+		}
+	default:
+		i.Op, i.A, i.B = machine.OpStoreOffset, b, d
+		if indexed {
+			i.Op, i.B, i.C, i.Disp = machine.OpStoreAddress, c, d, 0
+		}
+	}
+	return a.NarrowMemory(i)
 }
 
 // lowerFoldedMemory lowers load or store record i, whose address is the

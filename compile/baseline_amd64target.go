@@ -58,6 +58,10 @@ type amd64Encoder interface {
 	Store64(backend.Register, backend.Register)
 	Load8(backend.Register, backend.Register)
 	Store8(backend.Register, backend.Register)
+	LoadOffset(backend.Register, backend.Register, uint64)
+	StoreOffset(backend.Register, backend.Register, uint64)
+	LoadAddress(backend.Register, backend.Register, backend.Register, uint64, uint64)
+	StoreAddress(backend.Register, backend.Register, backend.Register, uint64, uint64)
 	NarrowMemory(machine.Instruction) error
 	Atomic(machine.Instruction) error
 	Barrier(machine.Barrier) error
@@ -493,6 +497,10 @@ func (x amd64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 		if n := amd64FastOpSize(p); n != 0 {
 			return n
 		}
+	case pkMemory:
+		if n := amd64FoldedMemorySize(p); n != 0 {
+			return n
+		}
 	}
 	// Measure the rest by encoding them once.
 	asm := e.emit.amd64.scratch(e)
@@ -556,6 +564,38 @@ func amd64MemSize(base int8, extra int) int {
 	n := 3 + extra
 	if base&7 == 4 || base&7 == 5 {
 		n++
+	}
+	return n
+}
+
+// amd64FoldedMemorySize sizes a pkMemory record with general-register data
+// without encoding it: the assembler's MOV, MOVZX or narrow store with a
+// base+displacement or base+index operand. It returns 0 for FP data.
+func amd64FoldedMemorySize(p *bPhys) int {
+	o, data, base, index := ir.Opcode(p.sub), p.a, p.b, p.c
+	if data >= fpBase {
+		return 0
+	}
+	indexed := index != noReg
+	n := 2 // opcode, ModRM
+	switch o {
+	case ir.OpLoad8, ir.OpLoad16:
+		n++ // MOVZX escape
+	case ir.OpStore16:
+		n++ // operand-size prefix
+	}
+	if o == ir.OpLoad64 || o == ir.OpStore64 || data >= 8 || base >= 8 || indexed && index >= 8 || o == ir.OpStore8 && data >= 4 {
+		n++ // REX
+	}
+	if indexed || base&7 == 4 {
+		n++ // SIB
+	}
+	switch {
+	case p.imm == 0 && base&7 != 5:
+	case int64(p.imm) >= -128 && int64(p.imm) <= 127:
+		n++
+	default:
+		n += 4
 	}
 	return n
 }
@@ -635,6 +675,20 @@ func amd64FastOpSize(p *bPhys) int {
 		return 4
 	}
 	return 0
+}
+
+// memoryFold reports whether access r encodes with a displacement disp
+// (a signed 32-bit field) or with an unscaled index register when indexed.
+// Only native byte order folds.
+func (amd64BaselineArch) memoryFold(r *bRec, disp uint64, indexed bool) bool {
+	switch r.op {
+	case ir.OpLoad8, ir.OpStore8:
+	default:
+		if op.ByteOrder(r.ord) == op.ByteOrderBigEndian {
+			return false
+		}
+	}
+	return indexed || int64(disp) >= -1<<31 && int64(disp) <= 1<<31-1
 }
 
 // longBranch is never true: every amd64 branch uses its rel32 form.
@@ -870,6 +924,8 @@ func amd64EncodeOne(e *baselineEngine, a amd64Encoder, p *bPhys, pc int, labels 
 			return a.FloatMemory(machine.Instruction{Op: machine.OpFloatReload, A: breg(p.a), Slot: int(p.imm)})
 		}
 		a.Reload(breg(p.a), int(p.imm))
+	case pkMemory:
+		return baselineEncodeMemory(a, p)
 	case pkOp, pkOpImm:
 		return amd64EncodeOp(e, a, p)
 	case pkBarrier, pkClamp:
