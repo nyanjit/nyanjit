@@ -191,7 +191,8 @@ optimized tier's or documented:
 
 - spill words: `maxSpillSlots` (4096) minus the platform frame words and Go
   homes (`baseline_arm64target.go:143-147`), one slot per Var part for the
-  whole function (no sibling sharing);
+  whole function (no sibling sharing; pinned registers are shared since
+  2026-11-28);
 - branch range: arm64 conditional branches relax to long forms
   (`baseline_emit.go:275-300`), unconditional jumps are limited at 2^27
   bytes (`:312-325`), ppc64le at 2^23 instructions (`baseline_ppc64target.go:946`);
@@ -376,6 +377,13 @@ a branch or select takes its flags; a 64-bit multiply by 2^k+1 is
 (optimized 9.02): the stage 4 gate holds. wao sqlite -1.2%, cycles -0.9%
 (calls 1.019, memory 0.905, vector 0.950, sqlite 0.994 the optimized
 tier), text -0.4%; compile flat. amd64 is a follow-up (TODO).
+
+Shared pinned registers (2026-11-28, all targets): where the Var parts
+pinVars would pin outnumber the registers, parts whose live blocks do not
+overlap share one. fbench loops (800 scoped loops) 5.68 -> 1.69 us
+(optimized 3.21); wao unchanged. The fbench sweep leaves pressure and
+many-vars above the optimized tier, which need scheduling and
+rematerialization.
 
 ### Stage 5: the tier switch
 

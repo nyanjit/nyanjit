@@ -6381,3 +6381,88 @@ Gates: tests, alloc-check, scratch-poison, vet (amd64, 386); the new tests
 and the address-fold, reserve, cold-call and call-join tests under QEMU
 on amd64, 386 (listing only), riscv64, ppc64le (power10, power8) and
 loong64.
+
+## 2026-11-28 — Baseline Vars live in different blocks share pinned registers
+
+A sweep of the fbench run kernels at the baseline tier against the
+optimized tier (arm64, core 19, four alternating rounds, equal results)
+after the stage 4 peepholes. The baseline was at or below the optimized
+tier (ratio 1.01 or less) on 31 of 34 kernels, among them callloop
+(0.24), coldcall, hotcall and bothcall (0.53), the workload fp (0.12),
+chain (0.62) and small (0.79); calls is compile-only, and vectors and the
+two sha256 workloads do not run in the harness. Three were well above it:
+- loops 1.75, a sequence of 800 scoped loops: each scope's counter took
+  its own pinned register until they ran out, and the rest waited in their
+  homes (3,144 stack loads and stores);
+- pressure 3.55: 4,000 values all computed before an XOR chain reads them.
+  The optimized tier's scheduling places each XOR after its value, which a
+  forward pass in program order cannot do;
+- many-vars 1.73: 1,000 Vars set from `x + i` and all live together. The
+  optimized tier rematerializes their initial values instead of spilling.
+pressure and many-vars need scheduling and rematerialization, which the
+baseline engine does not do; this entry fixes loops. That the optimized
+tier runs callloop 4 times and fp 8 times slower was not looked into.
+
+Now, when the Var parts that `pinVars` would pin outnumber a bank's
+registers (`pinShortage`), part liveness runs for every part before
+pinning, and each part spans the lowest to the highest block index it is
+live into or set in (`partSpans`). A part takes the first register already
+pinned whose parts span no block it spans, before a new one (`pinPart`).
+Per register, a bitset over blocks records the spans taken; once all of a
+bank's registers are taken, a second bitset of the blocks where every
+register is taken rejects a part at once. Constants, and registers skipped
+because they receive FP arguments, hold every block. A call that stores
+the pinned registers it clobbers (`pinAround`) stores and reloads each
+register once, at its first part's home (`pinnedAround`).
+
+Within a block, a Set to a pinned register already moves the register's
+other occupant to a temporary if it has a later use there (`setVar`); the
+block spans keep a shared register from holding two parts at any block
+boundary.
+
+Rejected: sharing by Var scope (`partActive`'s regions) instead of
+liveness. It is exact for the Builder's scoped Vars but misses wao, whose
+locals are function-wide; liveness covers both.
+
+**Run time** (arm64 baseline tier, core 19, ABBA, four rounds, equal
+results): loops 5,684 -> 1,685 ns (optimized 3,207), deep-scope-loops
+5,251 -> 1,818 ns (optimized 5,742; it has the same scoped loops and was
+already below the optimized tier). nested-loops (800 nested loops, all
+counters live together) and many-vars-loop keep byte-identical code;
+small and chain within ±0.2%. jitbench at the baseline tier: compile and
+run time of tiny, chain1000, loop, pressure, collatz and fp within noise.
+wao bench.wasm: 0 of 1,128 functions change, text identical.
+
+**Compile cost** (instructions per compile, arm64 baseline tier): loops
+-6.1%, deep-scope-loops -9.7%, many-vars-loop +1.5%, nested-loops +5.6%
+(the liveness walk of the outer counters that are pinned, which span nearly
+every block; pinned parts were not walked before); pressure, chain, tiny
+and sha256-scalar within ±0.1%; wao's whole compile 888 against 891 ms
+(medians of six, GOMAXPROCS=1). A first version that
+visited every live bit for the spans and tried every register for each
+part cost nested-loops +31% and many-vars-loop +10.6%.
+
+**Listings** (scenario corpus, six targets, both tiers): only wl/loops and
+wl/deep-scope-loops change, at the baseline tier on every target (12 to 24
+rows per target, hardened ones included); no status changes.
+
+**Tests.** `TestBaselinePinShareListing` (arm64): an outer loop around 40
+scoped inner loops, GP and FP, keeps no Var in memory (HEAD: 107 and 115
+stack accesses). `TestBaselinePinShare` runs it with 12 and 40 inner
+loops, GP and FP, with and without two cold calls, at both tiers against
+each other. Its Vars v, read at the outer loop's start and kept live only
+by the back edge, and c, live out of the block that sets the next inner
+loop's counter on a path that skips that loop, are what the span faults
+break. `TestPinSpanBits` checks the span bitsets at word boundaries.
+Planted faults: spans from set blocks only, and from live-in blocks only,
+fail the run test (48 mismatches each); a constant's register left
+shareable fails it (24); storing one register in `pinnedAround` hangs it
+(the outer counter is clobbered); a span's last or first block left out
+fails `TestPinSpanBits`. Caught by none: the full-row bitset computed with
+OR instead of AND, which only rejects more parts (compile cost and code,
+not correctness); the tests never fill a bank.
+
+Gates: tests, alloc-check, scratch-poison, vet (amd64, 386); the new tests
+and the cold-call, reserve, call-join, address-fold, part-liveness and
+AND/multiply tests under QEMU on amd64, 386, riscv64, ppc64le (power10,
+power8) and loong64.

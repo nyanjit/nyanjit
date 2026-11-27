@@ -1871,6 +1871,16 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
   (JOURNAL 2026-11-27 "Baseline ANDS and shifted-add multiplies on
   arm64"): calls 1.019, memory 0.905, vector 0.950, sqlite 0.994. calls is
   f24 alone, whose remaining differences were measured before.
+  The fbench run kernels (JOURNAL 2026-11-28 "Baseline Vars live in
+  different blocks share pinned registers"): the baseline is at or below
+  the optimized tier on 31 of 34 and, since shared pinned registers, on
+  loops too. Left above it:
+  - pressure 3.55: an XOR chain that reads 4,000 values computed before
+    it; the optimized tier schedules each XOR after its value;
+  - many-vars 1.73: 1,000 Vars from `x + i` live together; the optimized
+    tier rematerializes them.
+  Neither shape is in wao. The optimized tier runs callloop 4 times and the
+  workload fp 8 times slower than the baseline; not looked into.
   Left from the profiles (JOURNAL 2026-11-26 "Integer compare peepholes"
   and "f77 stack traffic"):
   - f24's loop iteration is 19 instructions against 15: the back edge's
@@ -1913,6 +1923,14 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
   2026-11-26 "Address folds on amd64 and loong64"), for OpAdd and, since
   2026-11-27, OpAddScaled by 1; their run time on amd64 and loong64 is
   unmeasured (arm64 host). riscv64, ppc64le and 386 do not fold yet.
+- [ ] Shared pinned registers (JOURNAL 2026-11-28 "Baseline Vars live in
+  different blocks share pinned registers"): a part's span is a range of
+  block indexes, so a part live in two distant blocks holds its register
+  in every block between; the liveness walk now covers the parts that get pinned too
+  (nested-loops compiles 5.6% slower with identical code); no test fills a
+  bank, so the bitset of fully taken blocks is untested (a fault there
+  only rejects more parts). Homes are still one slot per part (see "Share
+  sibling Var storage in the baseline tier").
 - [ ] Pinned FP constants (stage 2, JOURNAL 2026-11-26 "Stage 2: pinned FP
   constants"): arm64 only. Open: amd64 and loong64 (a 64-bit FP constant
   costs a GP materialization and a move there; measure first, amd64 can use
