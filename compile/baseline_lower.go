@@ -337,6 +337,20 @@ func (e *baselineEngine) callEffect(r *bRec) (abi.CallEffect, error) {
 	return effect, nil
 }
 
+// pinnedAround stores (pkSpill) or reloads (pkReload) each Var part pinned
+// to a register in regs at its home.
+func (e *baselineEngine) pinnedAround(k uint8, regs uint64) {
+	if regs == 0 {
+		return
+	}
+	a := &e.alloc
+	for p := range e.partVar {
+		if r := a.pinReg[p]; r >= 0 && regs&regBit(r) != 0 {
+			e.put(bPhys{k: k, a: r, imm: uint64(e.varHomeOf(int32(p)))})
+		}
+	}
+}
+
 // call lowers an outbound call or system call.
 func (e *baselineEngine) call(i uint32, r *bRec) error {
 	a := &e.alloc
@@ -443,6 +457,13 @@ func (e *baselineEngine) call(i uint32, r *bRec) error {
 		}
 		e.evict(reg)
 	}
+	// Pinned Vars in registers the call writes wait in their homes
+	// (coldCalls).
+	pinned := uint64(0)
+	if a.pinAround {
+		pinned = a.pinned & over & bankMaskGP
+		e.pinnedAround(pkSpill, pinned)
+	}
 	for k, v := range args {
 		if floats != 0 {
 			e.addFloatMove(int16(dsts[k]), v, e.floatMoveFlags(dsts[k], v, true))
@@ -487,6 +508,7 @@ func (e *baselineEngine) call(i uint32, r *bRec) error {
 			e.unbind(reg)
 		}
 	}
+	e.pinnedAround(pkReload, pinned)
 	for j, v := range args {
 		dup := false
 		for q := 0; q < j; q++ {

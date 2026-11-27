@@ -107,6 +107,7 @@ type baselineAllocState struct {
 	touched     []int32
 	cached      []int32 // parts cached at block entry
 	pinGP       []int8  // pinOrder's buffers
+	pinAround   bool    // calls store and reload the pinned registers they clobber (coldCalls)
 	pinFP       []int8
 	// consts are the constants read in the FP bank inside loops, by value
 	// (at most maxPinConsts). pinVars tags each counted OpConst record's x
@@ -428,8 +429,16 @@ func (e *baselineEngine) pinVars() {
 	gp, fp := 0, 0
 	reserve := 0
 	pinGP, pinFP := e.m.calleeSavedGP, e.m.calleeSavedFP
+	a.pinAround = false
 	if e.hasCall {
 		reserve = 3
+		if e.coldCalls() {
+			// As without calls, but no argument register: the calls' own
+			// moves fill them.
+			a.pinGP = e.pinOrder(bankGP, e.m.calleeSavedGP, a.pinGP)
+			a.pinGP = slices.DeleteFunc(a.pinGP, func(r int8) bool { return slices.Contains(e.m.params, r) })
+			pinGP, a.pinAround = a.pinGP, true
+		}
 	} else if !e.m.wide {
 		a.pinGP = e.pinOrder(bankGP, e.m.calleeSavedGP, a.pinGP)
 		a.pinFP = e.pinOrder(bankFP, e.m.calleeSavedFP, a.pinFP)
@@ -626,11 +635,48 @@ func (e *baselineEngine) partLiveOut(b, p int32) bool {
 // leaves for operands and temporaries.
 const pinFree = 5
 
+// baselineColdCalls is the most calls a function may make, all outside
+// loops, for its pinned Vars to take caller-saved registers (coldCalls).
+const baselineColdCalls = 4
+
+// coldCalls reports whether the function's pinned general registers follow
+// pinOrder although it calls: on arm64, when it makes at most
+// baselineColdCalls C calls, all outside loops and none with its own
+// effect. Each call then stores the pinned registers it clobbers to their
+// Vars' homes and reloads them after it: at most one store and one reload
+// per register for each call that runs, where callee-saved registers cost a
+// save and a restore in every invocation. Functions whose only calls are on
+// error paths call none of them in most invocations.
+func (e *baselineEngine) coldCalls() bool {
+	if e.archID != archARM64 || e.hasSyscall || e.hasGoCall || e.m.wide {
+		return false
+	}
+	n := 0
+	for b := range e.blocks {
+		blk := &e.blocks[b]
+		if !blk.calls || !blk.reach {
+			continue
+		}
+		if blk.depth != 0 {
+			return false
+		}
+		for i := blk.first; i < blk.end; i++ {
+			if r := &e.recs[i]; r.op == ir.OpCallC {
+				if n++; n > baselineColdCalls || r.fl&rfEffect != 0 {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
 // pinOrder returns the registers of bank that may hold pinned Vars in a
-// function without calls, in the order Vars take them: caller-saved
-// registers first, which need no saving because no call clobbers them, then
-// the callee-saved ones. Entry parameter and result registers, and those the
-// model reserves for fixed-register operations, are left out.
+// function without calls, or with cold ones (coldCalls), in the order Vars
+// take them: caller-saved registers first, which need no saving in the
+// prologue, then the callee-saved ones. Entry parameter and result
+// registers, and those the model reserves for fixed-register operations, are
+// left out.
 func (e *baselineEngine) pinOrder(bank uint8, saved []int8, buf []int8) []int8 {
 	all := e.m.allocatable & bankMask(bank)
 	m := all &^ e.m.pinAvoid &^ regBit(e.m.results[0]) &^ regBit(e.m.results[1])
