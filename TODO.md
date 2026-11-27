@@ -1863,10 +1863,14 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
   "Baseline entry states at call joins keep only the parts the join
   reads"), inline epilogues (JOURNAL 2026-11-27 "Baseline returns carry
   small epilogues"), cold-call pins (JOURNAL 2026-11-27 "Baseline Vars
-  take caller-saved registers when the calls are cold") and the smaller
+  take caller-saved registers when the calls are cold"), the smaller
   callee-saved reserve (JOURNAL 2026-11-27 "Baseline Vars take all but one
-  callee-saved register in functions that call, on arm64"): calls 1.018,
-  memory 1.007, vector 0.965, sqlite 1.022.
+  callee-saved register in functions that call, on arm64"), scaled
+  address folds (JOURNAL 2026-11-27 "Baseline accesses fold
+  OpAddScaled-by-1 addresses") and ANDS and shifted-add multiplies
+  (JOURNAL 2026-11-27 "Baseline ANDS and shifted-add multiplies on
+  arm64"): calls 1.019, memory 0.905, vector 0.950, sqlite 0.994. calls is
+  f24 alone, whose remaining differences were measured before.
   Left from the profiles (JOURNAL 2026-11-26 "Integer compare peepholes"
   and "f77 stack traffic"):
   - f24's loop iteration is 19 instructions against 15: the back edge's
@@ -1885,8 +1889,20 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
     tier (JOURNAL 2026-11-27). Jump tables for f77's dispatch were tried and
     are time-neutral: the misses stay;
   - `sxtb x; ubfx` against `sxtb w` in f340 and f412 (needs a 32-bit form
-    the arm64 assemblers do not export), `add; ldrb [x]` against
-    `ldrb [x, x]` in f340, `mov #k; mul` against `madd`;
+    the arm64 assemblers do not export), `mov #k; mul` against `madd`;
+  - wao reads an i32 local as `CastUnsigned(Get v)`, used by the bounds
+    check and, past its branch, by the address: the baseline copies it
+    (`mov x3, x20`) for the next block, where the optimized tier reads the
+    pinned register. Treating the cast as the engine's copy did not reach
+    the next block and cost a move elsewhere (f864 +16 bytes);
+  - OpAddScaled by the access size (`[x, x, lsl #k]` on arm64, `*k` on
+    amd64) does not fold; wao does not build it.
+  - amd64's baseline tier still emits `and; cmp 0; jnz` and `mov 3; imul`
+    in collatz, where the optimized tier has `and; jnz` and
+    `lea [x+x*2]`. AND sets ZF there, but each AND form the encoder picks
+    must be checked to set it before an OpAnd may be the flag source.
+    Run time unmeasured (arm64 host). On arm64 a 32-bit multiply by 2^k+1
+    stays MUL: `Scaled` is 64-bit only and would leave the upper half set.
   - f412 and f77 move by 2-3% with placement alone (byte-identical code when
     only the code before them changes), which hides changes smaller than
     that in their run time.
@@ -1894,9 +1910,9 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
   Compare immediates by `cmn` and `cbz`/`cbnz` were tried and are correct
   (text -2.4%) but measured time-neutral once placement was held fixed;
   not landed (`.agents-workspace/tmp/icmp-20261126/work`). Address folds cover arm64, amd64 and loong64 (JOURNAL
-  2026-11-26 "Address folds on amd64 and loong64"); their run time on amd64
-  and loong64 is unmeasured (arm64 host). riscv64, ppc64le and 386 do not
-  fold yet.
+  2026-11-26 "Address folds on amd64 and loong64"), for OpAdd and, since
+  2026-11-27, OpAddScaled by 1; their run time on amd64 and loong64 is
+  unmeasured (arm64 host). riscv64, ppc64le and 386 do not fold yet.
 - [ ] Pinned FP constants (stage 2, JOURNAL 2026-11-26 "Stage 2: pinned FP
   constants"): arm64 only. Open: amd64 and loong64 (a 64-bit FP constant
   costs a GP materialization and a move there; measure first, amd64 can use

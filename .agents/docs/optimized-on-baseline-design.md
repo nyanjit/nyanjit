@@ -328,8 +328,8 @@ calls -9.2%, memory -9.7%, sqlite -5.9%; compile within +0.3%. amd64 and
 loong64 followed the same day through the shared `baselineEncodeMemory`
 (amd64 any signed 32-bit displacement, loong64 a signed 12-bit one, both
 with an unscaled index); sha256-scalar compiles 2.0% and 4.6% faster with
-9.5% fewer instructions. Not yet: riscv64, ppc64le and 386, `ands`,
-multiply by constants.
+9.5% fewer instructions. Not yet: riscv64, ppc64le and 386. `ands` and
+multiplies by constants: see "ANDS and shifted-add multiplies" below.
 
 Call-join entry states (2026-11-26, all targets; outside the staged plan,
 found by measuring f77's stack traffic): where another predecessor of a
@@ -361,6 +361,21 @@ values live across a call instead of three, and pins Vars to the rest.
 wao sqlite -2.2%, cycles -1.5% (1.040 -> 1.022 the optimized tier), text
 +0.25%; compile flat. Caller-saved overflow pins, stored and reloaded at
 every call, were measured and not taken.
+
+Scaled address folds (2026-11-27, arm64, amd64, loong64; outside the
+staged plan): an OpAddScaled by 1 just before its only access folds into it
+as an OpAdd does, as base and index or displacement. wao builds every
+address this way. wao memory -9.7%, vector -1.6%, sqlite -1.3% (calls
+1.019, memory 0.909, vector 0.950, sqlite 1.009 the optimized tier), text
+-2.0%; compile flat.
+
+ANDS and shifted-add multiplies (2026-11-27, arm64): a 32- or 64-bit
+OpAnd is the block's flag source as an OpCompare is, and becomes ANDS when
+a branch or select takes its flags; a 64-bit multiply by 2^k+1 is
+`add x, y, y, lsl #k`, the optimized tier's rule. collatz 10.05 -> 9.04 ms
+(optimized 9.02): the stage 4 gate holds. wao sqlite -1.2%, cycles -0.9%
+(calls 1.019, memory 0.905, vector 0.950, sqlite 0.994 the optimized
+tier), text -0.4%; compile flat. amd64 is a follow-up (TODO).
 
 ### Stage 5: the tier switch
 

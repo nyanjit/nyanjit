@@ -6258,3 +6258,126 @@ the cold-call pins off.
 Gates: tests, alloc-check, scratch-poison, vet (amd64, 386); the new tests
 and the cold-call and call-join tests under QEMU on amd64, 386,
 riscv64, ppc64le (power10, power8) and loong64.
+
+## 2026-11-27 — Baseline accesses fold OpAddScaled-by-1 addresses
+
+The address folds (JOURNAL 2026-11-26) take an OpAdd just before a load or
+store into the access. wao forms every memory address as
+`OpAddScaled(base, index, 1)`, so none of its indexed accesses folded:
+`add x3, x2, x3, lsl #0; ldr w21, [x3]` where the optimized tier has `ldr
+w20, [x25, x0]`. Found in f864 (sqlite, +11.6% cycles against the
+optimized tier) from wao's dumped IR, which a scratch test lowers as wao
+does, byte for byte.
+
+Now `markAddress` also marks an OpAddScaled whose scale is 1, and lowering
+tests the mark before the simple-operation path, since OpAddScaled is not
+one (OpAdd always is, so its folds are unchanged). `foldsIntoNext` and
+`lowerFoldedMemory` read the base from A and the index or displacement
+from B for both. It applies wherever an address folder exists: arm64,
+amd64 and loong64.
+
+**Run time, wao bench.wasm, baseline tier, arm64** (core 19, ABBA, equal
+checksums): three rounds memory -9.72%, vector -1.63%, sqlite -1.44%,
+cycles -1.83%, calls +0.08%; again with the final tree, two rounds: memory
+-9.70%, vector -1.59%, sqlite -1.28%, cycles -1.64%, calls +0.01%. Against
+the optimized tier in that run: calls 1.019, memory 0.909, vector 0.950,
+sqlite 1.009; over the four the baseline runs 0.23% fewer cycles. Text
+3,457,056 -> 3,387,444 bytes (-2.0%); 970 of 1,128 functions change. amd64
+and loong64 run time is unmeasured (arm64 host).
+
+**Rejected: a widening OpCastUnsigned as a copy.** wao reads an i32 local
+as `CastUnsigned(Get v)` and uses the result twice (bounds check and
+address); the baseline holds 32-bit values zero-extended on arm64, so the
+cast is a `mov` into a new register. Turning it into the engine's copy, so
+uses in the block read the source, removed the moves only within the
+block: the address use sits past the bounds check's branch, in the next
+block, where the copy is materialized anyway. And when the source was a
+fresh value used again later, the allocator moved the source away before
+overwriting its register: f864 grew 16 bytes.
+
+**Compile cost** (instructions per compile, arm64 baseline tier): all
+twelve kernels within 0.21% but loops +0.60% (which swings ±1.3% between
+runs).
+
+**Listings** (scenario corpus, six targets, both tiers): 1,212 baseline
+rows change on each of arm64, amd64 and loong64; riscv64, ppc64le, 386 and
+the optimized tier are byte-identical; no status changes.
+
+**Tests.** `scaledFoldProgram` has eight accesses at OpAddScaled
+addresses. Five fold: by 1 with an index (a 64- and a 32-bit load, a
+32-bit store) or a constant (a 16-bit load at 24, a 64-bit store at 4000).
+Three do not: by 8, an address read twice (an 8-bit load), and its second
+use (an 8-bit store) not just after it. `TestBaselineAddressFoldListing`
+counts five folds on arm64 and amd64 and four on loong64 (its 12-bit field
+refuses 4000); `TestBaselineAddressFolds` runs it at both tiers on equal
+memory. In f340 `add; ldrb [x]` became `ldrb [x, x]` (TODO item).
+Planted faults: marking only OpAdd fails the listing test on all three;
+folding any scale fails both (six folds; three of four indexes wrong, the
+index 0 cannot tell scales apart).
+
+Gates: tests, alloc-check, scratch-poison, vet (amd64, 386); the fold,
+reserve, cold-call and call-join tests under QEMU on amd64, 386 (listing
+only), riscv64, ppc64le (power10, power8) and loong64.
+
+## 2026-11-27 — Baseline ANDS and shifted-add multiplies on arm64
+
+The jitbench run kernels at the baseline tier against the optimized tier
+(arm64, core 19): loop, pressure and fp equal, collatz 10.05 against 9.02
+ms (+11%), where stage 4's gate is 2%. Its inner loop has the two
+peepholes JOURNAL 2026-11-25 named and nothing else: `and x1, x15, #1;
+cmp x1, #0; b.ne` where the optimized tier has `ands; b.ne`, and `movz x1,
+#3; mul` where it has `add x4, x2, x2, lsl #1`.
+
+Now, on arm64:
+- a 32- or 64-bit OpAnd lowered by `lowerSimple` becomes the block's flag
+  source as an OpCompare does (`a.cmp`, condition Ne). When
+  `fusedCompare` hands its flags to a branch on the value against zero, or
+  to an OpSelect on it, the AND's record is marked (`arm64SetFlags` in its
+  `d`) and encodes as ANDS. The existing rule that nothing after it may
+  change the flags (`flagsKept`) still decides; an AND that no branch
+  takes stays AND. Not under Harden, whose compares set their own flags;
+- a 64-bit OpMul by a constant 2^k+1 (in B) folds as an immediate and
+  encodes as `add x, y, y, lsl #k` (`Scaled`), as the optimized tier's
+  `scaledMultiply` does. 32-bit multiplies stay MUL: the 64-bit ADD would
+  leave the upper half set, against the baseline's zero-extended 32-bit
+  values.
+
+collatz's listing is now the optimized tier's instruction for instruction.
+
+**Run time** (core 19, ABBA, equal checksums). jitbench at the baseline
+tier, two rounds: collatz 10.05 -> 9.04 ms (optimized 9.02); loop,
+pressure and fp unchanged. wao bench.wasm, baseline tier, three rounds:
+sqlite -1.22% (every pair), cycles -0.88%, instructions -0.16%, memory
+-0.49%, vector -0.09%, calls 0.00%. Against the optimized tier, two
+rounds: calls 1.019, memory 0.905, vector 0.950, sqlite 0.994. Text
+3,387,444 -> 3,374,484 bytes (-0.38%); 526 of 1,128 functions change.
+calls is f24 alone (1.9% more cycles); what remains there, `cmn` and the
+context's moves, was measured before (JOURNAL 2026-11-26 and 2026-11-27).
+
+**Compile cost** (instructions per compile, arm64 baseline tier): -0.34
+to +0.35%; chain (which multiplies by 3), pressure and sha256-scalar are
+the +0.34-0.35%.
+
+**Listings** (scenario corpus, six targets, both tiers): 1,518 arm64
+baseline rows change, none hardened; the other five targets and the
+optimized tier are byte-identical; no status changes.
+
+**Tests.** `TestBaselineAndMulListing` (arm64): an AND by a register or by
+1, 0xff00 or 0x80000000, at 32 and 64 bits, tested for zero and nonzero,
+also used past the branch, or selected on, emits ANDS and no `cmp #0`;
+with an ADD of the AND between it and the branch, it does not; under
+Harden none does. Multiplies by 2, 3, 5, 9, 2^32+1 and 2^63+1 are one
+shifted ADD with no constant; by 6 and 7, and at 32 bits by 3 and 5, MUL.
+`TestBaselineAndMul` runs the same shapes and 14 factors at both widths
+and both tiers against Go. Planted faults: ANDS left unmarked (the branch
+reads stale flags) fails both tests, as do passing the factor instead of
+factor-1 to `Scaled` and folding 32-bit multiplies; Eq for the AND's
+condition fails the run test. Removing the Harden check fails neither:
+the hardened branch never fuses (`fusedCompareBranch`), and in the select
+shapes the blinded constants' code sits between the AND and the select.
+The check stays as a guard.
+
+Gates: tests, alloc-check, scratch-poison, vet (amd64, 386); the new tests
+and the address-fold, reserve, cold-call and call-join tests under QEMU
+on amd64, 386 (listing only), riscv64, ppc64le (power10, power8) and
+loong64.
