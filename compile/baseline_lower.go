@@ -337,16 +337,18 @@ func (e *baselineEngine) callEffect(r *bRec) (abi.CallEffect, error) {
 	return effect, nil
 }
 
-// pinnedAround stores (pkSpill) or reloads (pkReload) each Var part pinned
-// to a register in regs at its home.
+// pinnedAround stores (pkSpill) or reloads (pkReload) each register in regs
+// at the home of the first Var part pinned to it: parts that share a
+// register (pinPart) are live in different blocks.
 func (e *baselineEngine) pinnedAround(k uint8, regs uint64) {
-	if regs == 0 {
-		return
-	}
 	a := &e.alloc
 	for p := range e.partVar {
+		if regs == 0 {
+			return
+		}
 		if r := a.pinReg[p]; r >= 0 && regs&regBit(r) != 0 {
 			e.put(bPhys{k: k, a: r, imm: uint64(e.varHomeOf(int32(p)))})
+			regs &^= regBit(r)
 		}
 	}
 }

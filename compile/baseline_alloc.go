@@ -115,6 +115,15 @@ type baselineAllocState struct {
 	consts    []bConst
 	pinKeys   []uint64               // pinVars's candidates
 	constHash [2 * maxPinConsts]int8 // 1 + consts index by imm, open addressing
+	// spanLo and spanHi bound, per Var part, the blocks it is live in or
+	// set by. pinOcc holds, per pinned register in pinVars's order, the
+	// blocks its parts span, then per bank the blocks where every register
+	// is taken (pinPart).
+	spanLo, spanHi []int32
+	pinOcc         []uint64
+	pinBW          int      // words per pinOcc row
+	pinFullOK      [2]bool  // per bank, whether pinOcc's full row is kept
+	spanSeen       []uint64 // partSpans's buffer
 
 	paramVal []uint32 // current block's OpLabelParam values
 
@@ -450,37 +459,201 @@ func (e *baselineEngine) pinVars() {
 		a.pinFP = e.pinOrder(bankFP, e.m.calleeSavedFP, a.pinFP)
 		pinGP, pinFP = a.pinGP, a.pinFP
 	}
+	// Where the candidates outnumber the registers, parts whose blocks do
+	// not overlap share one (pinPart).
+	share := live && pinShortage(keys, parts, a.fpVotes, len(pinGP)-reserve, len(pinFP)-reserve)
+	if share {
+		e.partLiveness()
+		e.partSpans()
+		bw := (len(e.blocks) + 63) / 64
+		a.pinBW, a.pinFullOK = bw, [2]bool{}
+		a.pinOcc = growUint64(a.pinOcc, (len(pinGP)+len(pinFP)+2)*bw)
+		clear(a.pinOcc)
+	}
 	for _, key := range keys {
 		p := int32(uint32(key))
 		if int(p) >= parts {
 			// The pinned register must not receive an FP argument.
 			for fp < len(pinFP)-reserve && e.floatEntry.floats != 0 && slices.Contains(e.floatEntry.params, pinFP[fp]) {
+				if share {
+					e.pinWhole(len(pinGP) + fp)
+				}
 				fp++
 			}
 			if fp < len(pinFP)-reserve {
 				c := &a.consts[int(p)-parts]
 				c.reg = pinFP[fp]
 				a.pinned |= regBit(c.reg)
+				if share {
+					e.pinWhole(len(pinGP) + fp)
+				}
 				fp++
 			}
 			continue
 		}
 		if a.fpVotes[p] > 0 {
-			if fp < len(pinFP)-reserve {
-				a.pinReg[p] = pinFP[fp]
-				fp++
-			}
-		} else if gp < len(pinGP)-reserve {
-			a.pinReg[p] = pinGP[gp]
-			gp++
+			e.pinPart(p, pinFP, &fp, len(pinFP)-reserve, share, bankFP, len(pinGP))
+		} else {
+			e.pinPart(p, pinGP, &gp, len(pinGP)-reserve, share, bankGP, 0)
 		}
 		if r := a.pinReg[p]; r >= 0 {
 			a.pinned |= regBit(r)
 		}
 	}
 	if live {
-		e.partLiveness()
+		if !share {
+			e.partLiveness()
+		}
+		e.partFirstReads()
 	}
+}
+
+// pinShortage reports whether the Var parts and constants among keys that
+// pinVars would place in a bank outnumber its gp or fp registers.
+func pinShortage(keys []uint64, parts int, fpVotes []int32, gp, fp int) bool {
+	for _, key := range keys {
+		p := int(uint32(key))
+		if p >= parts || fpVotes[p] > 0 {
+			fp--
+		} else {
+			gp--
+		}
+	}
+	return gp < 0 || fp < 0
+}
+
+// pinPart pins Var part p to the next of the bank's registers regs, *n of
+// which are taken, while fewer than limit are. With share, it takes the
+// first taken register whose parts span no block p spans instead, if one
+// does. The bank's registers' spans start at row base of pinOcc; the two
+// rows after all registers' hold, per bank, the blocks where every
+// register is taken, kept once all limit registers are.
+func (e *baselineEngine) pinPart(p int32, regs []int8, n *int, limit int, share bool, bank uint8, base int) {
+	a := &e.alloc
+	if !share {
+		if *n < limit {
+			a.pinReg[p] = regs[*n]
+			*n++
+		}
+		return
+	}
+	bw, lo, hi := a.pinBW, a.spanLo[p], a.spanHi[p]
+	row := func(j int) []uint64 { return a.pinOcc[j*bw:][:bw] }
+	fullRow := len(a.pinOcc)/bw - 2 + int(bank)
+	j := -1
+	if *n < limit || !a.pinFullOK[bank] || spanFree(row(fullRow), lo, hi) {
+		for k := range *n {
+			if spanFree(row(base+k), lo, hi) {
+				j = k
+				break
+			}
+		}
+	}
+	if j < 0 {
+		if *n >= limit {
+			return
+		}
+		j = *n
+		*n++
+	}
+	spanMark(row(base+j), lo, hi)
+	a.pinReg[p] = regs[j]
+	if *n >= limit {
+		// Every register is taken: the full row follows their spans,
+		// over p's span or, the first time, every block.
+		from, to := int(lo/64), int(hi/64)
+		if !a.pinFullOK[bank] {
+			from, to, a.pinFullOK[bank] = 0, bw-1, true
+		}
+		full := row(fullRow)
+		for w := from; w <= to; w++ {
+			m := ^uint64(0)
+			for k := range *n {
+				m &= a.pinOcc[(base+k)*bw+w]
+			}
+			full[w] = m
+		}
+	}
+}
+
+// pinWhole marks pinOcc row j as taken in every block: a constant, or a
+// register left out, which no part may share.
+func (e *baselineEngine) pinWhole(j int) {
+	a := &e.alloc
+	occ := a.pinOcc[j*a.pinBW:][:a.pinBW]
+	for w := range occ {
+		occ[w] = ^uint64(0)
+	}
+}
+
+// partSpans bounds, for every Var part, the blocks partLiveness found it
+// live into, or that set it, by the lowest and highest block index. A
+// part's pinned register is in use only there. A part in no block spans
+// them all.
+func (e *baselineEngine) partSpans() {
+	a := &e.alloc
+	parts := len(e.partVar)
+	pw, n := a.pwords, len(e.blocks)
+	a.spanLo = growInt32(a.spanLo, parts)
+	a.spanHi = growInt32(a.spanHi, parts)
+	for p := range parts {
+		a.spanLo[p], a.spanHi[p] = 0, int32(n-1)
+	}
+	live, kill := a.partIn[:n*pw], a.partIn[n*pw:]
+	// Each bound is the first block, from that end, whose bits name the
+	// part; seen holds the parts already bounded.
+	seen := growUint64(a.spanSeen, pw)
+	for _, hi := range [2]bool{false, true} {
+		clear(seen)
+		for i := range n {
+			b := i
+			if hi {
+				b = n - 1 - i
+			}
+			for w := range pw {
+				in := live[b*pw+w] | kill[b*pw+w]
+				for m := in &^ seen[w]; m != 0; m &= m - 1 {
+					p := w*64 + bits.TrailingZeros64(m)
+					if hi {
+						a.spanHi[p] = int32(b)
+					} else {
+						a.spanLo[p] = int32(b)
+					}
+				}
+				seen[w] |= in
+			}
+		}
+	}
+	a.spanSeen = seen
+}
+
+// spanFree reports whether bits lo to hi of occ are all clear.
+func spanFree(occ []uint64, lo, hi int32) bool {
+	for w := lo / 64; w <= hi/64; w++ {
+		if occ[w]&spanMask(w, lo, hi) != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// spanMark sets bits lo to hi of occ.
+func spanMark(occ []uint64, lo, hi int32) {
+	for w := lo / 64; w <= hi/64; w++ {
+		occ[w] |= spanMask(w, lo, hi)
+	}
+}
+
+// spanMask returns the bits of word w that lie in lo to hi.
+func spanMask(w, lo, hi int32) uint64 {
+	m := ^uint64(0)
+	if w == lo/64 {
+		m <<= uint(lo % 64)
+	}
+	if w == hi/64 {
+		m &= ^uint64(0) >> uint(63-hi%64)
+	}
+	return m
 }
 
 // countConsts tags the non-symbol constants that r, inside a loop, reads
@@ -566,7 +739,8 @@ func (e *baselineEngine) markPart(b, p int32, set bool) {
 // blocks that read a part before setting it (partExposed) and those that set
 // it; from each of the former the walk marks predecessors until one sets the
 // part, so its cost follows the parts' live ranges. Pinned parts are never
-// stored on edges and are left out. With a Go call, which
+// stored on edges and are left out, except that pinVars runs it before
+// pinning where parts may share registers (partSpans). With a Go call, which
 // may read Var homes, pinVars leaves every part live.
 func (e *baselineEngine) partLiveness() {
 	a := &e.alloc
@@ -594,6 +768,16 @@ func (e *baselineEngine) partLiveness() {
 			}
 		}
 	}
+	a.stack = work[:0]
+}
+
+// partFirstReads ends partLiveness's use of partExposed: with a call, the
+// second half of partIn then holds the parts each block reads first.
+func (e *baselineEngine) partFirstReads() {
+	a := &e.alloc
+	pw, n := a.pwords, len(e.blocks)
+	kill := a.partIn[n*pw:]
+	exposed := a.partExposed
 	if e.hasCall {
 		// The parts each block reads first, for callJoin's entry states.
 		clear(kill)
@@ -602,7 +786,7 @@ func (e *baselineEngine) partLiveness() {
 			kill[int(exposed[x])*pw+int(p/64)] |= 1 << (p % 64)
 		}
 	}
-	a.stack, a.partExposed = work[:0], exposed[:0]
+	a.partExposed = exposed[:0]
 }
 
 // partReadFirst reports whether block t itself may read Var part p before
