@@ -546,6 +546,9 @@ func (e *baselineEngine) terminate(b int32) error {
 		}
 		if a.next >= 0 {
 			e.put(bPhys{k: pkJump, imm: uint64(a.epilogue)})
+			a.returns++
+		} else {
+			a.fallRet = true
 		}
 	case ir.TermJump:
 		e.edge(b, blk.to, e.args[blk.argStart:blk.argStart+blk.nArgs])

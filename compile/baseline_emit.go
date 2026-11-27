@@ -196,6 +196,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	e.stack.zero(e, add)
 	// The body follows the prologue in place.
 	pro = a.main[start:]
+	body := len(pro)
 	add(bPhys{k: pkLabel, imm: uint64(a.epilogue)})
 	slot = saveBase
 	for m := saved; m != 0; m &= m - 1 {
@@ -221,6 +222,9 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	if full := a.main[:cap(a.main)]; start >= len(full) || &pro[0] != &full[start] {
 		// The epilogue or the stubs outgrew main: keep the larger buffer.
 		a.main = pro[:0]
+	}
+	if a.returns != 0 {
+		pro = e.inlineEpilogue(pro, body)
 	}
 	if e.options.Harden {
 		pro = e.insertBarriers(pro, a.epilogue)
@@ -410,6 +414,38 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	}
 	storage.unit = Unit{baseline: u, view: baselineReport{u}, options: e.options, boundary: u.boundary}
 	return &storage.unit, nil
+}
+
+// baselineInlineEpilogue is the largest epilogue, in bytes, that each
+// return carries in place of a jump to the shared one: up to six restores
+// on arm64.
+const baselineInlineEpilogue = 36
+
+// inlineEpilogue gives each return that jumps to the epilogue, which starts
+// at pro[body], its own copy when the epilogue is small, and drops the
+// shared one when no block falls into it.
+func (e *baselineEngine) inlineEpilogue(pro []bPhys, body int) []bPhys {
+	a := &e.alloc
+	end, size := body+1, 0
+	for ; pro[end].k != pkRet; end++ {
+		size += int(pro[end].sz)
+	}
+	end++
+	if size += int(pro[end-1].sz); size > baselineInlineEpilogue {
+		return pro
+	}
+	epi := pro[body+1 : end]
+	out := a.inlined[:0]
+	for i := range pro {
+		p := &pro[i]
+		if p.k == pkJump && p.imm == uint64(a.epilogue) {
+			out = append(out, epi...)
+		} else if i < body || i >= end || a.fallRet {
+			out = append(out, *p)
+		}
+	}
+	a.inlined = out
+	return out
 }
 
 // baselineUnitStorage allocates a baseline Unit together with its code.

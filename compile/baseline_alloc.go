@@ -127,7 +127,10 @@ type baselineAllocState struct {
 	next     int32 // next reachable block in layout, or -1
 	labels   int32
 	epilogue int32
+	returns  int32 // returns that jump to the epilogue
+	fallRet  bool  // the last block returns into the epilogue
 	out      *[]bPhys
+	inlined  []bPhys // finish's copy with each return's own epilogue
 	main     []bPhys
 	reserve  int // records reserved for the prologue at the start of main
 	stubs    []bPhys
@@ -270,6 +273,7 @@ func (e *baselineEngine) allocate() error {
 	}
 	a.labels = int32(len(e.blocks))
 	a.epilogue = e.newLabel()
+	a.returns, a.fallRet = 0, false
 	a.tails = a.tails[:0]
 	a.fcmp, a.fcmpBlock = -1, -1
 	a.cmp, a.cmpBlock = -1, -1
