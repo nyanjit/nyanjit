@@ -43,7 +43,7 @@ func bigEndianFoldProgram() *ir.Program {
 // TestBaselineAddressFolds runs the folded accesses at both tiers on equal
 // memory and compares the results and the memory written.
 func TestBaselineAddressFolds(t *testing.T) {
-	for _, program := range []ir.Input{addressFoldProgram(t), bigEndianFoldProgram()} {
+	for _, program := range []ir.Input{addressFoldProgram(t), bigEndianFoldProgram(), scaledFoldProgram()} {
 		testAddressFolds(t, program)
 	}
 }

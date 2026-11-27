@@ -45,7 +45,7 @@ const (
 	rfSymbol         // OpConst: imm indexes symbols
 	rfDefFP          // the result belongs in the floating-point bank
 	rfEffect         // call: imm indexes effects
-	rfAddress        // OpAdd: the next record is a load or store at this address
+	rfAddress        // OpAdd or OpAddScaled by 1: the next record is a load or store at this address
 	rfDeferred       // OpFCompare: its branch leaf emits it (deferCompares)
 )
 
@@ -671,12 +671,14 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 	return nil
 }
 
-// markAddress marks the OpAdd just before access r (record id of block b)
-// rfAddress when r reads it as its address: lowering may fold it into the
-// access (foldsIntoNext).
+// markAddress marks the OpAdd, or OpAddScaled by 1, just before access r
+// (record id of block b) rfAddress when r reads it as its address: lowering
+// may fold it into the access (foldsIntoNext).
 func (e *baselineEngine) markAddress(id int, r *bRec, b int32) {
-	if p := r.a; e.folder != nil && p+1 == uint32(id) && e.recs[p].op == ir.OpAdd && e.vblock[p] == uint32(b) {
-		e.recs[p].fl |= rfAddress
+	if p := r.a; e.folder != nil && p+1 == uint32(id) && e.vblock[p] == uint32(b) {
+		if q := &e.recs[p]; q.op == ir.OpAdd || q.op == ir.OpAddScaled && q.imm == 1 {
+			q.fl |= rfAddress
+		}
 	}
 }
 

@@ -107,12 +107,12 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 		e.lowerStackAddress(i, r)
 		return nil
 	}
+	if r.fl&rfAddress != 0 && !e.m.wide && e.foldsIntoNext(i, r) {
+		// The next record absorbs this address (lowerFoldedMemory).
+		a.folded = i
+		return nil
+	}
 	if shape.simple && !e.m.wide {
-		if r.fl&rfAddress != 0 && e.foldsIntoNext(i, r) {
-			// The next record absorbs this address (lowerFoldedMemory).
-			a.folded = i
-			return nil
-		}
 		return e.lowerSimple(i, r, shape, k)
 	}
 	if a.folded != noValue && r.a == a.folded {
@@ -1007,11 +1007,11 @@ type baselineAddressFolder interface {
 	memoryFold(r *bRec, disp uint64, indexed bool) bool
 }
 
-// foldsIntoNext reports whether OpAdd record i is an address that only the
-// next record, a load or store, reads, and that the access can absorb: a
-// constant second operand as its displacement, or a register second operand
-// as its index. The front end has marked i rfAddress: the next record is a
-// load or store at address i.
+// foldsIntoNext reports whether record i, an OpAdd or an OpAddScaled by 1,
+// is an address that only the next record, a load or store, reads, and that
+// the access can absorb: a constant second operand as its displacement, or a
+// register second operand as its index. The front end has marked i
+// rfAddress: the next record is a load or store at address i.
 func (e *baselineEngine) foldsIntoNext(i uint32, r *bRec) bool {
 	a := &e.alloc
 	blk := &e.blocks[a.block]
@@ -1090,7 +1090,7 @@ func baselineEncodeMemory(a baselineMemoryEncoder, p *bPhys) error {
 }
 
 // lowerFoldedMemory lowers load or store record i, whose address is the
-// deferred OpAdd e.alloc.folded, as one pkMemory.
+// deferred address e.alloc.folded, as one pkMemory.
 func (e *baselineEngine) lowerFoldedMemory(i uint32, r *bRec, k int) error {
 	a := &e.alloc
 	add := a.folded
