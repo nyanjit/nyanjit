@@ -158,9 +158,16 @@ func (arm64BaselineArch) foldable(r *bRec, k int, imm uint64) bool {
 	switch r.op {
 	case ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor:
 		return (targetarm64.Policy{}).CanBinaryImmediate(r.op, arm64OpWidth(r.bits), imm)
+	case ir.OpMul:
+		// x*(2^k+1) is ADD x, x, LSL #k.
+		return r.bits == 64 && imm > 1 && (imm-1)&(imm-2) == 0
 	}
 	return false
 }
+
+// arm64SetFlags in the d of an OpAnd record selects ANDS: a branch or select
+// reads its flags (fusedCompare).
+const arm64SetFlags = 1
 
 func arm64OpWidth(w uint8) uint8 {
 	if w <= 32 {
@@ -489,8 +496,13 @@ func arm64EncodeFast(e *baselineEngine, a *targetarm64.ByteAssembler, p *bPhys, 
 			switch o := ir.Opcode(p.sub); o {
 			case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor:
 				// The engine emits every compare right before its branch, so an
-				// operation's flags are never read: use the flag-free forms.
-				a.BinaryNoFlags(o, w, breg(p.a), breg(p.b), breg(p.c))
+				// operation's flags are never read but an ANDS's: use the
+				// flag-free forms.
+				if p.d == arm64SetFlags {
+					a.Binary(o, w, breg(p.a), breg(p.b), breg(p.c))
+				} else {
+					a.BinaryNoFlags(o, w, breg(p.a), breg(p.b), breg(p.c))
+				}
 				return nil
 			case ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic:
 				a.Shift(o, w, breg(p.a), breg(p.b), uint8(p.imm))
@@ -501,7 +513,10 @@ func arm64EncodeFast(e *baselineEngine, a *targetarm64.ByteAssembler, p *bPhys, 
 		if w := p.w; w >= 32 {
 			switch o := ir.Opcode(p.sub); o {
 			case ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor:
-				arm64BinaryImmediate(a, o, w, breg(p.a), breg(p.b), p.imm)
+				arm64BinaryImmediate(a, o, w, breg(p.a), breg(p.b), p.imm, p.d == arm64SetFlags)
+				return nil
+			case ir.OpMul:
+				a.Scaled(breg(p.a), breg(p.b), breg(p.b), p.imm-1, 0)
 				return nil
 			}
 		}
@@ -624,9 +639,14 @@ func arm64EncodeOp(a arm64Encoder, p *bPhys) error {
 	x16, x17 := breg(arm64X16), breg(arm64X17)
 	switch o {
 	case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor:
-		if p.k == pkOpImm {
-			arm64BinaryImmediate(a, o, bw, d, s0, p.imm)
-		} else {
+		switch {
+		case p.k == pkOpImm && o == ir.OpMul:
+			a.Scaled(d, s0, s0, p.imm-1, 0)
+		case p.k == pkOpImm:
+			arm64BinaryImmediate(a, o, bw, d, s0, p.imm, p.d == arm64SetFlags)
+		case p.d == arm64SetFlags:
+			a.Binary(o, bw, d, s0, s1)
+		default:
 			a.BinaryNoFlags(o, bw, d, s0, s1)
 		}
 		if w < 32 && (o == ir.OpAdd || o == ir.OpSub || o == ir.OpMul) {
@@ -822,11 +842,11 @@ func arm64EncodeOp(a arm64Encoder, p *bPhys) error {
 	return nil
 }
 
-// arm64BinaryImmediate encodes an operation whose flags are never read. A
-// flag-free ADD, SUB or AND immediate cannot write XZR (register 31 names SP
-// there), so that case keeps the flag-setting form.
-func arm64BinaryImmediate(a arm64Encoder, o ir.Opcode, w uint8, d, s backend.Register, imm uint64) {
-	if d == 31 {
+// arm64BinaryImmediate encodes an operation whose flags are read only when
+// flags is set. A flag-free ADD, SUB or AND immediate cannot write XZR
+// (register 31 names SP there), so that case keeps the flag-setting form.
+func arm64BinaryImmediate(a arm64Encoder, o ir.Opcode, w uint8, d, s backend.Register, imm uint64, flags bool) {
+	if d == 31 || flags {
 		a.BinaryImmediate(o, w, d, s, imm)
 		return
 	}

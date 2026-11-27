@@ -147,7 +147,8 @@ type baselineAllocState struct {
 	// tails are the tail-call epilogues, by 386 argument words (§9).
 	tails []bTailEpilogue
 	// cmp is the last OpCompare lowered in block cmpBlock, by a target
-	// whose code leaves flags deciding cmpCond; its code ends at main[cmpAt].
+	// whose code leaves flags deciding cmpCond, or on arm64 the last OpAnd,
+	// whose ANDS would; its code ends at main[cmpAt].
 	cmp, cmpBlock, cmpAt int32
 	cmpCond              ir.BranchCondition
 }

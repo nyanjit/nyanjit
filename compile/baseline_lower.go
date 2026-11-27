@@ -974,6 +974,11 @@ func (e *baselineEngine) lowerSimple(i uint32, r *bRec, shape *opShape, k int) e
 		}
 		if e.archID == archARM64 {
 			p.sz = uint8(arm64FastOpSize(p))
+			if r.op == ir.OpAnd && r.bits >= 32 && !e.options.Harden && a.out == &a.main {
+				// A test of the result against zero may read the flags of
+				// ANDS (fusedCompare).
+				a.cmp, a.cmpBlock, a.cmpAt, a.cmpCond = int32(i), a.block, int32(len(a.main)), op.BranchNotEqual
+			}
 		} else {
 			p.sz = uint8(amd64BaselineArch{}.size(e, p))
 		}

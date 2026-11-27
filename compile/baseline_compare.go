@@ -54,8 +54,8 @@ func (e *baselineEngine) noteCompare(i uint32, r *bRec, dst int8, src [3]int8) {
 }
 
 // fusedCompare returns the condition that decides value v from the live
-// flags: v is the last OpCompare of the block and nothing since has changed
-// the flags.
+// flags: v is the last OpCompare (or arm64 OpAnd) of the block and nothing
+// since has changed the flags.
 func (e *baselineEngine) fusedCompare(v uint32) (op.BranchCondition, bool) {
 	a := &e.alloc
 	if a.cmp < 0 || v != uint32(a.cmp) || a.cmpBlock != a.block || a.out != &a.main {
@@ -63,6 +63,10 @@ func (e *baselineEngine) fusedCompare(v uint32) (op.BranchCondition, bool) {
 	}
 	if !e.arch.(baselineCompareFlags).flagsKept(a.main[a.cmpAt:]) {
 		return 0, false
+	}
+	if e.recs[v].op == ir.OpAnd {
+		// arm64: the AND, noted by lowerSimple, sets the flags.
+		a.main[a.cmpAt-1].d = arm64SetFlags
 	}
 	return a.cmpCond, true
 }
