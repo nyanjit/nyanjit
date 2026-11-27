@@ -1862,9 +1862,11 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
   the optimized tier, after call-join entry states (JOURNAL 2026-11-26
   "Baseline entry states at call joins keep only the parts the join
   reads"), inline epilogues (JOURNAL 2026-11-27 "Baseline returns carry
-  small epilogues") and cold-call pins (JOURNAL 2026-11-27 "Baseline Vars
-  take caller-saved registers when the calls are cold"): calls 1.015,
-  memory 1.00, vector 0.96, sqlite about 1.04.
+  small epilogues"), cold-call pins (JOURNAL 2026-11-27 "Baseline Vars
+  take caller-saved registers when the calls are cold") and the smaller
+  callee-saved reserve (JOURNAL 2026-11-27 "Baseline Vars take all but one
+  callee-saved register in functions that call, on arm64"): calls 1.018,
+  memory 1.007, vector 0.965, sqlite 1.022.
   Left from the profiles (JOURNAL 2026-11-26 "Integer compare peepholes"
   and "f77 stack traffic"):
   - f24's loop iteration is 19 instructions against 15: the back edge's
@@ -1874,7 +1876,11 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
     cmp` against `cmn`, and the zero extension of the call result before a
     32-bit use, which the optimized tier drops;
   - sqlite's gap is f340 (cycles +17% before the cold-call pins, -7% since)
-    and f412 (+5.6%; its loop body, not yet compared block by block), not
+    and f412 (+6%: it has 17 Var parts and a call in its hot loop; the
+    optimized tier keeps about 16 in registers and saves about 10 around
+    each call, the baseline pins 8 since the smaller reserve and leaves the
+    rest in their homes; caller-saved overflow pins stored at every call
+    cost text +9.5 to +18% and gained less), not
     f77, which runs fewer instructions and cycles than at the optimized
     tier (JOURNAL 2026-11-27). Jump tables for f77's dispatch were tried and
     are time-neutral: the misses stay;
@@ -1928,6 +1934,15 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
   paths. FP Vars keep callee-saved registers. A value read before a cold
   call and used after it still moves to a callee-saved register, which then
   costs a save in every invocation.
+- [ ] Callee-saved reserve (JOURNAL 2026-11-27 "Baseline Vars take all but
+  one callee-saved register in functions that call, on arm64"): arm64 only;
+  the other targets keep three free (amd64's C ABI has five callee-saved
+  general registers here, where the trade differs; measure before
+  changing).
+  wao memory and vector moved +0.2 to +0.3% in f1053, whose hot loop is the
+  same code in other registers (placement, unexplained beyond that).
+  Caller-saved overflow pins would pay only with a per-call liveness of
+  pinned parts, storing and reloading the ones live across each call.
 - [ ] Inline epilogues (JOURNAL 2026-11-27 "Baseline returns carry small
   epilogues"): the 36-byte cap was chosen on arm64, and run time is
   measured there only. The restores are one load each; paired loads and

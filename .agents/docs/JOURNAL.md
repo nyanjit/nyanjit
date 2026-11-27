@@ -6175,3 +6175,86 @@ them.
 Gates: tests, alloc-check, scratch-poison, vet amd64/386, wao's lower
 suite; the new tests and the call-join and epilogue tests under QEMU on
 amd64, 386, riscv64, ppc64le and loong64.
+
+## 2026-11-27 — Baseline Vars take all but one callee-saved register in functions that call, on arm64
+
+After the cold-call pins, sqlite stayed the largest gap at the baseline tier
+on arm64 (1.04x the optimized tier). Cycle samples against the optimized
+tier: f412 +1,507, f340 +979, f1034 +718, f864 +387, f77 -930.
+
+**f412.** Its hot loop calls a host function in every iteration. It has 17
+Var parts; `pinVars` pinned 6 (x19-x24: nine callee-saved registers less
+`reserve = 3`, which keeps three free for values live across a call), so
+heavy parts (weights 24,705, 12,292, 8,321 ...) live in their homes: `ldr
+x16, [sp, #96]; cmp; b.eq` where the optimized tier has `cbz w11`, and four
+stores on the loop path. The optimized tier keeps about 16 Vars in
+registers and stores and reloads about 10 caller-saved ones around each of
+f412's 12 calls. A scratch test that lowers wao's dumped f412 JSON as wao
+does reproduces its bytes, and printed the weights and pins.
+
+**Measured (wao bench.wasm, baseline tier, arm64, core 19, ABBA, equal
+checksums; env-gated variants of one tree):**
+
+| variant | sqlite | cycles | text |
+|---|---:|---:|---:|
+| reserve 2 | -0.65% | -0.50% | +0.11% |
+| reserve 1 | -2.15%, -1.66% | -1.34%, -1.12% | +0.25% |
+| reserve 0 | -1.87% | -1.28% | +1.00% |
+| reserve 3, 4 caller-saved overflow pins | -1.31% | -0.76% | +9.5% |
+| reserve 3, 8 overflow pins | +1.58% | +1.13% | +18.0% |
+| reserve 1, 8 overflow pins | -0.97% | -0.61% | +16.9% |
+
+Overflow pins: past the callee-saved registers, the heaviest remaining
+parts took caller-saved registers other than the argument registers, and
+each call stored and reloaded them (`pinnedAround`). That is the optimized
+tier's shape in f412 (3,424 against its 3,264 bytes), but every call in the
+program pays the stores and reloads, live or not; the baseline has no
+per-call liveness of pinned parts to skip them. Rejected.
+
+Now, on arm64, a function whose calls are not cold (`coldCalls`) keeps one
+callee-saved register free instead of three, in both banks; cold functions
+and the other targets are unchanged. Values live across a call take the
+free callee-saved register, then memory.
+
+Confirmation, base against the change, three rounds: sqlite -2.23%,
+cycles -1.47%, instructions -0.32%; calls 0.00%, memory +0.26%, vector
++0.20%. Against the optimized tier in one run: sqlite 1.040 -> 1.022,
+calls 1.018, memory 1.007, vector 0.965. Text 3,448,384 -> 3,457,056
+(+0.25%). memory and vector both run f1053 alone, whose hot loop is the
+same code in other registers with fewer stack accesses (113 against 54
+samples on `[sp]` instructions with at least 20 samples); the extra samples sit on the same stall
+`cmp` after `add #0x14`, split differently: placement, as with f412 and
+f77 before. In sqlite the samples moved most in f77 (-6.6%) and f340
+(-5.7%) (one profile on a loaded host); f412 moved -1.1% and is still 6% above the optimized tier.
+
+**Compile cost** (instructions per compile, arm64 baseline tier): tiny,
+chain, pressure, cmp4k, sha256-scalar, calls, coldcall, hotcall and
+bothcall within 0.22%; fp +3.54% in the first run, then +0.06% and +0.15%
+(a low base sample); clamp +0.50%, -0.04%, -0.22%; loops, which makes no
+call, -1.32%, +0.62%, +1.34%.
+
+**Listings** (scenario corpus, six targets, both tiers): 2,045 arm64
+baseline rows change; every other target and the optimized tier are
+byte-identical; no status changes.
+
+**Tests.** `TestBaselineCallReserveListing` (arm64): a loop over eight Vars
+and a counter that calls in every iteration saves eight callee-saved
+registers, the pinned Vars; with three reserved it saves seven, six Vars
+and the counter's register across the call.
+`TestBaselineCallReserve` runs 4, 7, 8, 9 and 12 Vars with 0, 1, 2 and 4
+values kept across the call at both tiers, through a baseline caller that
+keeps ten values across its own call, with a callee that writes the
+caller-saved registers. Planted faults: reserve 3 fails the listing test;
+skipping the eviction of a general value live across the call, or moving
+it to a register the call writes, panics in the engine ("value has no
+location") on the run test's shapes.
+
+The listing tests' count of callee-saved stores compared register names as
+strings, so `X2,` fell between `X19,` and `X28,`: with reserve 3 the new
+test counted a Var home's `str X2` and passed. `calleeSavedStores` parses
+the number; `TestBaselineColdCallListing` uses it too and still fails with
+the cold-call pins off.
+
+Gates: tests, alloc-check, scratch-poison, vet (amd64, 386); the new tests
+and the cold-call and call-join tests under QEMU on amd64, 386,
+riscv64, ppc64le (power10, power8) and loong64.

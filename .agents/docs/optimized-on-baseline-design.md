@@ -355,6 +355,13 @@ each call stores and reloads the pinned registers it writes
 -0.7%; compile flat. Jump tables at the baseline tier were measured
 time-neutral and not taken.
 
+Callee-saved reserve (2026-11-27, arm64; outside the staged plan): a
+function whose calls are not cold keeps one callee-saved register free for
+values live across a call instead of three, and pins Vars to the rest.
+wao sqlite -2.2%, cycles -1.5% (1.040 -> 1.022 the optimized tier), text
++0.25%; compile flat. Caller-saved overflow pins, stored and reloaded at
+every call, were measured and not taken.
+
 ### Stage 5: the tier switch
 
 `TierOptimized` builds a baseline engine with the stage 2-4 work enabled
