@@ -1858,15 +1858,25 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
   (rebuild on the baseline engine, or restructure the optimized pipeline)
   awaits the user. Direction A chosen and its design approved
   (`.agents/docs/optimized-on-baseline-design.md`).
-- [ ] Optimized-on-baseline: wao is 16-21% slower at the baseline tier on
-  arm64 after Var-part liveness and address folds (calls 1.16, memory 1.21,
-  sqlite 1.16; JOURNAL 2026-11-26 "Stage 4 first part"). Left from the
-  profile (FP compares deferred and FP literals in loops pinned on arm64 by
-  stages 3 and 2): compare immediates
-  (`mov x17, #-1314; cmp` against `cmn`), `mov #k; mul` against `madd`, the
-  reloads of function-wide values in f77 and f340 (pinning them displaced
-  Vars and lost 3.3%) and the context moving between x0 and x21 around
-  calls in f24. Address folds cover arm64, amd64 and loong64 (JOURNAL
+- [ ] Optimized-on-baseline: wao at the baseline tier on arm64, against
+  the optimized tier, after call-join entry states (JOURNAL 2026-11-26
+  "Baseline entry states at call joins keep only the parts the join
+  reads"): calls 1.15, memory 1.00, vector 0.96, sqlite 1.06. Left from
+  the profiles (JOURNAL 2026-11-26 "Integer compare peepholes" and "f77
+  stack traffic"):
+  - calls is f24 alone: the context moves between x0 and x21 around the
+    call, and the hot path returns through an edge stub (`mov x0, x21; b`);
+  - f77 reloads two function-wide values, the memory base and the context,
+    at each use (726 and 369 samples; pinning such values in f77 and f340
+    displaced Vars and lost 3.3%);
+  - f77's opcode dispatch is a binary compare tree where the optimized tier
+    has a jump table (about 700 samples, most of the extra branch misses);
+  - `sxtb x; ubfx` against `sxtb w` in f340 and f412 (needs a 32-bit form
+    the arm64 assemblers do not export), `mov #k; mul` against `madd`.
+
+  Compare immediates by `cmn` and `cbz`/`cbnz` were tried and are correct
+  (text -2.4%) but measured time-neutral once placement was held fixed;
+  not landed (`.agents-workspace/tmp/icmp-20261126/work`). Address folds cover arm64, amd64 and loong64 (JOURNAL
   2026-11-26 "Address folds on amd64 and loong64"); their run time on amd64
   and loong64 is unmeasured (arm64 host). riscv64, ppc64le and 386 do not
   fold yet.
@@ -1879,9 +1889,18 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
   pinned.
 - [ ] Deferred FP compares (stage 3, JOURNAL 2026-11-26 "Stage 3: deferred
   FP compares"): arm64 only. Open: integer compares (design section 2.4
-  item 3; most of wao's remaining branches); amd64 and loong64; no test
+  item 3; little to gain on wao, where they already fuse with their branch,
+  JOURNAL 2026-11-26 "Integer compare peepholes"); amd64 and loong64; no test
   catches one lock per leaf instead of one per branch in `loadDeferred`
   (it needs a reload at the branch to evict another leaf's operand).
+- [ ] Call-join entry states (JOURNAL 2026-11-26 "Baseline entry states at
+  call joins keep only the parts the join reads"): the rule runs on every
+  target, but run time is measured on arm64 only. No test catches dropping
+  callee-saved parts as well (it costs stores on the other path, not the
+  reloads the listing test counts). Cross-block values keep every live-in
+  register (the same rule for them was slower). Joins without a call stay
+  as they are: a rule by predecessor count also changed call-free joins
+  and slowed memory.
 - [ ] `TestVariableSlotsSortScaling/wide` (optimized tier) failed twice at
   about 66x in full instrumented `./compile` runs (poison, alloc_check), once
   on a tree without the stage 2 change; it passes alone and on reruns. Make

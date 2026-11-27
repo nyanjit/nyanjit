@@ -5819,3 +5819,191 @@ optimized tier's frames for the pressure shapes (5 and 6) exceed the stack
 `Code.Call` provides there (640 bytes, 240 on 386). Off arm64 those shapes
 now keep 4 FP values live, and 386 skips them; the test passes on all six
 targets, and arm64's shapes, which the faults above ran, are unchanged.
+
+## 2026-11-26 — Integer compare peepholes at the baseline tier: no run-time gain on arm64
+
+After stage 3, the next candidate was deferring integer compares (design
+section 2.4 item 3). A profile of wao at the baseline tier (`cycles:u` on
+core 5, samples mapped through `Desc.FuncOffsets`) showed it would pay
+little: integer compares already fuse with their branch, and the dumped
+hot functions keep few `cset`s (f77 141, optimized tier 103). Tier gaps,
+core 19, ABBA: calls 438.4 / 380.0 ms (1.15x), memory 213.4 / 211.5
+(1.01x), vector 295.4 / 305.5 (0.97x), sqlite 2,201 / 1,898 (1.16x).
+
+Tried instead, in `.agents-workspace/tmp/icmp-20261126/work`:
+- a predicate's 64-bit constant operand in -4095..-1 compares as an
+  immediate (`cmn`), as `CompareImmediate` already did; `branchCompare`
+  tested the constant's `uint64` against 4095;
+- arm64 tests a value against zero for Eq/Ne with `cbz`/`cbnz` (a
+  `pkJumpIf` with `w` 64 and the register in `b`; same reach and long form
+  as `b.cond`). Not under `Harden`.
+
+Both are correct: a run test over the 10 integer conditions, 11 constants
+around the immediate bounds and 39 inputs against a Go reference and the
+optimized tier, and a listing test HEAD fails. wao text -2.4% (3,620,704 ->
+3,533,916 bytes), calls 3.1% fewer instructions. Compile cost flat
+(-0.3..+0.2%; loops -1.3% within noise).
+
+Run time did not follow: calls 438.4 -> 451.8 ms (+3.0%, cycles +3.0%,
+branch misses equal), sqlite +1..4% (noisy), memory -1.1%. A probe that
+emits a `nop` in place of each removed instruction (text and every
+function offset equal to HEAD) runs at HEAD's speed: calls 438.7, sqlite
+2,200, memory 215.6. So the slowdown is placement (f24 moves from offset
+3104 to 3072), and with placement fixed the removed `mov #imm` and `cmp #0`
+cost nothing measurable on the X925. Entry padding was not a usable probe
+here: f24 recurses, so the padding runs on every call (both builds ~500 ms),
+and shifting all functions equally kept f24's phase.
+
+Where the gap is instead: calls is f24 alone (99.9% of samples), whose
+baseline code moves the context between x0 and x21 around the call and
+returns through an edge stub (`mov x0, x21; b`) on the hot path. sqlite's
+f77 (24% of samples, 1.40x the optimized tier's samples) loses mostly to
+stack traffic: `ldr [sp]` 3,099 vs 1,723 samples, `str [sp]` 1,134 vs 895,
+and `cmp` 2,274 vs 998 behind the reloads. Its opcode dispatch is a binary
+compare tree at the baseline tier and a jump table at the optimized tier
+(about 700 samples in the trees; branch misses +10.5% overall, about 5% of
+the cycle gap). f340 and f412 have `sxtb x; ubfx x, #0, #32` where the
+optimized tier has `sxtb w` (one instruction; the 32-bit form needs an
+encoder method the arm64 assemblers do not export).
+
+Not landed.
+
+## 2026-11-26 — f77 stack traffic at the baseline tier, by cause
+
+Measurement only (user: "Start with f77's stack traffic measurement"). A
+probe copy of HEAD (`.agents-workspace/tmp/f77-20261126/probe`) tags every
+`pkSpill`/`pkReload` with its context (operand reload, register-pressure
+eviction, call-site eviction, call arguments, Var write-back, vacate, edge
+moves, branch-compare operand, frame save) and, for reloads, the context
+that stored the value, and each slot with its kind (cross-block value home,
+Var part home, block-local pool). A harness lowers wao's dumped f77 IR
+(`WAO_DUMP_DIR`) as wao does (`ABI C, ContextExternal, StackPlatform
+60000`), requires the code to equal the dump byte for byte, and writes the
+accesses with their offsets; samples come from the sqlite profile (core 5,
+`cycles:u`, `Desc.FuncOffsets`).
+
+f77, baseline tier: 21,549 static stack accesses (optimized tier 13,063),
+4,233 of its 10,490 samples on them (40%; optimized 2,618 of 7,495). The
+1,615-sample difference is 54% of f77's gap, and f77 is 48% of sqlite's.
+By cause, samples on the access itself:
+
+- Var parts at edges and write-backs: 1,881 (loads at edges 1,062, stores
+  at edges 342, write-backs 477). About 780 sit around calls: f77 has 814
+  calls, and join blocks after a conditional call keep up to 12 Var parts
+  in caller-saved registers (x4-x15), so the call path writes them back
+  before `blr` and reloads them after it (part of the post-call samples is
+  return latency). About 1,100 are elsewhere, mostly the back edges of the
+  interpreter loop: about 190 opcode paths each reload about 9 parts that
+  the loop head's entry state keeps in registers.
+- Two function-wide cross-block values, the memory base (slot 54, sp+440)
+  and the context (slot 52, sp+424), evicted under pressure and reloaded at
+  each use: 1,973 and 3,276 static loads, 726 and 369 samples. The
+  optimized tier keeps its hot values in callee-saved registers.
+- Var reads from home 278, other pressure spills 270, branch-compare
+  operands 373 (mostly the same two values), call arguments and frame
+  saves under 20 each.
+
+## 2026-11-26 — Baseline entry states at joins: loop heads are not wao's problem, joins after calls are
+
+Follow-up to "f77 stack traffic at the baseline tier, by cause" (user: look
+into loop heads first). The probe now also logs every edge's moves against
+its target's entry state (`.agents-workspace/tmp/f77-20261126`).
+
+Loop heads in layout order carry little of it: f77 has 256 back edges into
+123 headers with 1,303 loads, against 6,101 loads on forward edges. The
+interpreter's continue block (b7250, 251 incoming edges, 17 parts in its
+state, 1,855 loads) is a forward join, and joins with 2-7 predecessors carry
+3,800 loads; f412, f1034 and f1053 have 2-67 back-edge loads in all.
+
+`fixState` fixes a block's entry state from the first arriving edge's
+registers: every live-in cached Var part in a register stays in one. At a
+join whose other predecessor calls, those caller-saved registers are dead on
+that path, so it reloads every part after the call (and stored the dirty ones
+before it), whether the join reads them or not.
+
+Experiment (`.agents-workspace/tmp/lh-20261126/work`, env-gated): an entry
+state keeps a cached part only if the block reads it before setting it
+(`partReadFirst`, from the exposure pinVars already records), either at
+blocks with at least k predecessors (`ZZJOIN=k`) or, in caller-saved
+registers, at blocks another predecessor of which contains a call (`ZZCJ`).
+Dropping a part from a state is always valid: edges store dirty parts the
+target keeps in their homes. wao, baseline tier, core 19, ABBA, equal
+checksums (HEAD / k=2 / k=3 / k=8 / call rule):
+
+- sqlite 2,208 / 1,987 / 2,006 / 2,218 / 2,012 ms (optimized tier 1,898);
+  instructions 46,392M / 43,281M / 43,369M / 46,732M / 43,491M, cycles
+  -10% / -9.2% / +0.5% / -8.5%;
+- memory 213.4 / 216.9 / 212.3 / 213.5 / 212.4 (k=2 +4.5% instructions;
+  k=3 and the call rule +1.5% instructions, -0.5% cycles);
+- calls and vector unchanged; text 3,620,704 -> 3,423,296 / 3,439,328 /
+  3,618,272 / 3,420,672 bytes. f77 275,456 -> 215,264 bytes with the call
+  rule (optimized tier 209,440).
+
+k=8, which covers only the 251-way interpreter join, gains nothing: the win
+is the small joins after conditional calls. The fbench kernels' listings
+are identical under every rule (their Vars are pinned).
+
+## 2026-11-26 — Baseline entry states at call joins keep only the parts the join reads
+
+Follows "Baseline entry states at joins: loop heads are not wao's problem,
+joins after calls are" (user: "make them happen").
+
+`fixState` fixes a block's entry state from the first arriving edge. Now,
+when another predecessor of the block contains a call (`callJoin`), a cached
+Var part in a caller-saved register stays in the state only if the block
+itself reads it before setting it (`partReadFirst`); the others stay in
+their homes. The front end marks blocks that contain a call
+(`bBlock.calls`, where it records the call), and `partLiveness` refills the
+second half of `partIn`, which pinVars used for the parts each block sets,
+with the parts each block reads first (from `partExposed`), only in
+functions with calls. Leaving a part out of a state is always valid: an
+edge stores the dirty parts its target keeps in their homes.
+
+Rejected:
+- the same rule for cross-block values (a live-in value in a caller-saved
+  register kept only if the block uses it, from the liveness `gen` bits):
+  wao text +1.4%, calls 438 -> 463 ms (+5.5%), sqlite about +3.5%. A call
+  moves live values into free callee-saved registers rather than storing
+  them, so the call path often needed only a move, which the rule turned
+  into a store and a reload on the next edge;
+- a rule by predecessor count (k >= 2, 3 or 8): k=3 matched the call rule
+  on sqlite but also changes call-free joins, k=2 slowed memory by 1.6%,
+  and k=8 (the 251-way interpreter join alone) gained nothing.
+
+**Run time, wao bench.wasm, baseline tier, arm64** (core 19, ABBA, 4+4
+runs, equal checksums): calls 438.3 -> 438.3 ms, memory 213.3 -> 212.4
+(-0.4%), vector 295.2 -> 294.4 (-0.3%), sqlite 2,202 -> 2,012 (-8.6%;
+optimized tier 1,898, so 1.16x -> 1.06x). sqlite runs 6.3% fewer
+instructions and 8.5% fewer cycles. Text 3,620,704 -> 3,420,672 bytes
+(-5.5%); f77 275,456 -> 215,264 (optimized tier 209,440). The fbench
+kernels' listings are unchanged (their Vars are pinned). wao's lower suite
+(spec suite at both tiers) passes against the change.
+
+**Compile cost** (instructions per compile, core 19, two runs): tiny
+-0.17/+0.17%, chain -0.02%, pressure 0.00%, fp +0.06%, loops +0.32/-0.96%,
+clamp +0.19/+0.02%, sha256-scalar -0.18%, calls 0.00%, coldcall
++0.34/+0.30%, hotcall +0.26/+0.46%, bothcall -0.58/+0.02%. A first
+version rebuilt the read-first bits in every function with parts: cmp4k
++1.28%, now -0.26% with the rebuild only where the function calls.
+
+**Listings** (scenario corpus, six targets, both tiers): only baseline
+rows change (arm64 1,207, amd64 1,596, 386 122, riscv64 1,081, ppc64le
+982, loong64 1,081, including Harden rows; the Go-managed rows, where
+every part stays live, do not), plus the 3 arm64 optimized-tier `gm/Go`
+rows that differ by row history; no status changes.
+
+**Tests.** `TestBaselineCallJoinListing` (arm64): in a loop with 20 Vars
+and a conditional call, the call path reloads at most one register from
+the stack (HEAD 15); in straight-line code whose join reads Var 5, the
+call path reloads at most one (HEAD 12) and the join reads Var 5 from a
+register. `TestBaselineCallJoins` runs both shapes at both tiers with a
+baseline-tier callee that writes the caller-saved registers. Planted
+faults: the rule off and the read-first test dropped (the listing test),
+and an edge that skips storing the dirty parts a call join keeps in their
+homes (17 wrong results in the run test), each caught. Not caught:
+dropping callee-saved parts too, which costs stores on the other path but
+no reloads these shapes count.
+
+Gates: tests, checker, scratch-poison, vet amd64/386; QEMU compile (4
+shards), scenariofuzz and varfuzz on amd64, 386, riscv64, ppc64le (power10,
+plus the compile suite on power8) and loong64.

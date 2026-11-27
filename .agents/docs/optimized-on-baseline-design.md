@@ -331,6 +331,16 @@ with an unscaled index); sha256-scalar compiles 2.0% and 4.6% faster with
 9.5% fewer instructions. Not yet: riscv64, ppc64le and 386, `ands`,
 multiply by constants.
 
+Call-join entry states (2026-11-26, all targets; outside the staged plan,
+found by measuring f77's stack traffic): where another predecessor of a
+block contains a call, `fixState` keeps a Var part in a caller-saved
+register only if the block reads it before setting it (`callJoin`,
+`partReadFirst`), so the call path no longer reloads every cached part
+after its call. wao sqlite -8.6% (1.16x -> 1.06x the optimized tier), text
+-5.5%; compile within 0.5%. Cross-block values keep their registers: a
+call moves them into free callee-saved registers, and the same rule made
+wao slower.
+
 ### Stage 5: the tier switch
 
 `TierOptimized` builds a baseline engine with the stage 2-4 work enabled
