@@ -341,6 +341,12 @@ after its call. wao sqlite -8.6% (1.16x -> 1.06x the optimized tier), text
 call moves them into free callee-saved registers, and the same rule made
 wao slower.
 
+Inline epilogues (2026-11-27, all targets; outside the staged plan): a
+return before the last block carries its own epilogue, as the optimized
+tier's do, when the epilogue is at most 36 bytes; `finish` makes the one
+copy of the stream. wao calls -12.0% (1.15x -> 1.015x the optimized tier),
+sqlite -1.0%, text +0.8%; compile flat.
+
 ### Stage 5: the tier switch
 
 `TierOptimized` builds a baseline engine with the stage 2-4 work enabled

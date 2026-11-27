@@ -1861,11 +1861,16 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
 - [ ] Optimized-on-baseline: wao at the baseline tier on arm64, against
   the optimized tier, after call-join entry states (JOURNAL 2026-11-26
   "Baseline entry states at call joins keep only the parts the join
-  reads"): calls 1.15, memory 1.00, vector 0.96, sqlite 1.06. Left from
-  the profiles (JOURNAL 2026-11-26 "Integer compare peepholes" and "f77
-  stack traffic"):
-  - calls is f24 alone: the context moves between x0 and x21 around the
-    call, and the hot path returns through an edge stub (`mov x0, x21; b`);
+  reads") and inline epilogues (JOURNAL 2026-11-27 "Baseline returns carry
+  small epilogues"): calls 1.015, memory 1.00, vector 0.96, sqlite 1.05.
+  Left from the profiles (JOURNAL 2026-11-26 "Integer compare peepholes"
+  and "f77 stack traffic"):
+  - f24's loop iteration is 19 instructions against 15: the back edge's
+    stub moving the context from x21 to x0 (moving it to x21 at entry or at
+    the call join was slower, JOURNAL 2026-11-27), `sub w0; ...; mov x1, x0`
+    where the optimized tier computes the call argument in place, `movn;
+    cmp` against `cmn`, and the zero extension of the call result before a
+    32-bit use, which the optimized tier drops;
   - f77 reloads two function-wide values, the memory base and the context,
     at each use (726 and 369 samples; pinning such values in f77 and f340
     displaced Vars and lost 3.3%);
@@ -1904,7 +1909,19 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
 - [ ] `TestVariableSlotsSortScaling/wide` (optimized tier) failed twice at
   about 66x in full instrumented `./compile` runs (poison, alloc_check), once
   on a tree without the stage 2 change; it passes alone and on reruns. Make
-  its timing robust to the heap the earlier tests leave.
+  its timing robust to the heap the earlier tests leave. With inline
+  epilogues (JOURNAL 2026-11-27) it failed in 3 of 4 full uninstrumented
+  runs at 65x: the small case ran faster (27 against 61.6 µs), the large
+  one took the same 1.75 ms.
+- [ ] Inline epilogues (JOURNAL 2026-11-27 "Baseline returns carry small
+  epilogues"): the 36-byte cap was chosen on arm64, and run time is
+  measured there only. The restores are one load each; paired loads and
+  stores (`ldp`/`stp` on arm64) would halve the epilogue and the prologue.
+  Also measured in that round and not taken up: a cross-block value live
+  out of a block that calls prefers a callee-saved register where it is
+  defined, as `liveAcrossCall` does within a block: wao text -2.1%, calls
+  -0.2%, sqlite about -1% on a loaded host. Measure it on a quiet host with
+  instruction counts.
 - [ ] loong64 baseline compile cost: the byte assembler formats each
   instruction's listing text during native emission (`ByteAssembler.describe`
   in `backend/target/loong64`), 99% of the baseline's allocations

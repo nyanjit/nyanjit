@@ -6007,3 +6007,84 @@ no reloads these shapes count.
 Gates: tests, checker, scratch-poison, vet amd64/386; QEMU compile (4
 shards), scenariofuzz and varfuzz on amd64, 386, riscv64, ppc64le (power10,
 plus the compile suite on power8) and loong64.
+
+## 2026-11-27 — Baseline returns carry small epilogues
+
+wao's calls benchmark was 1.15x the optimized tier at the baseline tier
+after the call-join entry states, and it is f24 alone: a recursive loop
+whose invocations are mostly leaves. Per invocation the baseline ran 30
+instructions on the leaf path (optimized 29) and 19 per loop iteration
+(optimized 15). On calls it ran 7.6% more instructions, 15% more cycles and
+22% more branches than the optimized tier. The extra branches were one per
+leaf invocation, the jump from the return to the shared epilogue, and one
+per iteration, the back edge's stub that moves the context from x21 to x0.
+
+Now a return before the last block carries its own epilogue in place of
+the jump, when the epilogue is at most 36 bytes (six restores on arm64,
+`baselineInlineEpilogue`). The return counts itself (`returns`); `finish`
+copies the stream once into a reused buffer (`inlineEpilogue`), and drops
+the shared epilogue when no block falls into it (`fallRet`). The optimized
+tier writes the epilogue at every return.
+
+**Run time, wao bench.wasm, baseline tier, arm64** (core 19, ABBA, 4+4
+runs, equal checksums): calls 438.4 -> 385.6 ms (-12.0%; optimized tier
+380, so 1.15x -> 1.015x), sqlite 2,008 -> 1,988 (-1.0%), memory 212.5 and
+vector 294.3 unchanged. calls runs 2.2% fewer instructions, 11.5% fewer
+cycles and 12.9% fewer branches. Text 3,420,672 -> 3,446,752 bytes
+(+0.8%). wao's lower suite (spec suite at both tiers) passes.
+
+The cap, by epilogue length in records (text; calls, vector, sqlite in
+ms): none 3,420,672, 438.4, 294.5, ~2,007; at most 6 records +0.27%,
+386.2, 294.5, ~2,007; 8 records (the 36 bytes) +0.8%, 385.9, 294.5,
+~1,983; no cap +3.6%, 385.8, 295.9, ~1,971. Every cap keeps calls' gain;
+the cap of 8 keeps most of sqlite's for a fifth of the text.
+
+Rejected, for f24's context moves:
+- at a call join, a live-in value the first edge holds in a caller-saved
+  register gets a callee-saved one in the entry state: text -7.3%, but
+  calls 438 -> 476 ms (+8.7%). f24's join after its first call is reached
+  mostly around the call (an interrupt check), and that path now went
+  through an out-of-line stub (`mov x21, x0; b`, 717 samples);
+- a parameter live out of a block that calls moves into a callee-saved
+  register at entry (as the optimized tier does): no stub, the loop
+  iteration down to 17 instructions, but calls +1.3% (instructions +0.5%,
+  cycles +1.3%): the move runs in every leaf invocation, which never
+  needed it. Together with inline epilogues it was slower than inline
+  epilogues alone (calls 391 against 387 ms).
+
+**Compile cost** (instructions per compile, core 19, two runs): tiny
+-0.08%, chain -0.01%, pressure +0.01%, fp -0.08%, loops +0.80% (reruns
+-1.75%, -0.39%; listing unchanged), clamp +0.07%, cmp4k -0.60%,
+sha256-scalar -0.11%, calls +0.03%, coldcall -0.09%, hotcall +0.05%,
+bothcall +0.05%.
+
+**Listings** (scenario corpus, six targets, both tiers): only baseline
+rows change (arm64 4,568, amd64 4,630, 386 8,117, riscv64 3,685, ppc64le
+4,423, loong64 4,026, of 64,842 each; Go-managed and Harden rows included;
+riscv64 and loong64 Harden rows reject functions with labels and stay
+unchanged); no status changes; the optimized tier is byte-identical.
+
+**Tests.** `TestBaselineInlineEpilogueListing` (arm64): an early return
+with one value across a call carries its own `ret` (HEAD 1 return), eight
+values across the call keep the shared epilogue, and a loop whose exit
+returns mid-layout ends with its back edge (HEAD: a shared epilogue
+follows). `TestBaselineInlineEpilogues` runs the shapes at both tiers
+through a baseline-tier caller that keeps ten values across its call, in
+callee-saved registers and in its frame. Planted faults: the inline copy
+without the restores (12 wrong results), without the frame leave (the
+test hangs until its timeout), and the shared epilogue dropped although
+the last block falls into it (SIGILL), each caught. Called directly from Go,
+the first two pass: the entry trampoline saves and restores the
+callee-saved registers itself, so only a JIT caller sees them.
+
+`TestVariableSlotsSortScaling/wide` (optimized tier) failed in 3 of 4 full
+`./compile` runs with the change and 0 of 3 without: the large case takes
+1.75 ms in both, and the small case went from 61.6 to 27 µs, which crosses
+the 64x bound. It passes alone.
+
+Gates: tests, alloc-check, scratch-poison, vet amd64/386; QEMU compile (4
+shards), scenariofuzz and varfuzz on amd64, 386, riscv64, ppc64le (power10,
+plus the compile suite on power8) and loong64. The first QEMU run failed
+the new run test on 386 only, in the test: a 64-bit argument takes two
+words there (now `execution.Words` and `CallPair`, as in
+`TestBaselineCallJoins`); the new tests then passed on all five targets.
