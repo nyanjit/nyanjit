@@ -1861,8 +1861,10 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
 - [ ] Optimized-on-baseline: wao at the baseline tier on arm64, against
   the optimized tier, after call-join entry states (JOURNAL 2026-11-26
   "Baseline entry states at call joins keep only the parts the join
-  reads") and inline epilogues (JOURNAL 2026-11-27 "Baseline returns carry
-  small epilogues"): calls 1.015, memory 1.00, vector 0.96, sqlite 1.05.
+  reads"), inline epilogues (JOURNAL 2026-11-27 "Baseline returns carry
+  small epilogues") and cold-call pins (JOURNAL 2026-11-27 "Baseline Vars
+  take caller-saved registers when the calls are cold"): calls 1.015,
+  memory 1.00, vector 0.96, sqlite about 1.04.
   Left from the profiles (JOURNAL 2026-11-26 "Integer compare peepholes"
   and "f77 stack traffic"):
   - f24's loop iteration is 19 instructions against 15: the back edge's
@@ -1871,13 +1873,17 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
     where the optimized tier computes the call argument in place, `movn;
     cmp` against `cmn`, and the zero extension of the call result before a
     32-bit use, which the optimized tier drops;
-  - f77 reloads two function-wide values, the memory base and the context,
-    at each use (726 and 369 samples; pinning such values in f77 and f340
-    displaced Vars and lost 3.3%);
-  - f77's opcode dispatch is a binary compare tree where the optimized tier
-    has a jump table (about 700 samples, most of the extra branch misses);
+  - sqlite's gap is f340 (cycles +17% before the cold-call pins, -7% since)
+    and f412 (+5.6%; its loop body, not yet compared block by block), not
+    f77, which runs fewer instructions and cycles than at the optimized
+    tier (JOURNAL 2026-11-27). Jump tables for f77's dispatch were tried and
+    are time-neutral: the misses stay;
   - `sxtb x; ubfx` against `sxtb w` in f340 and f412 (needs a 32-bit form
-    the arm64 assemblers do not export), `mov #k; mul` against `madd`.
+    the arm64 assemblers do not export), `add; ldrb [x]` against
+    `ldrb [x, x]` in f340, `mov #k; mul` against `madd`;
+  - f412 and f77 move by 2-3% with placement alone (byte-identical code when
+    only the code before them changes), which hides changes smaller than
+    that in their run time.
 
   Compare immediates by `cmn` and `cbz`/`cbnz` were tried and are correct
   (text -2.4%) but measured time-neutral once placement was held fixed;
@@ -1913,6 +1919,15 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
   epilogues (JOURNAL 2026-11-27) it failed in 3 of 4 full uninstrumented
   runs at 65x: the small case ran faster (27 against 61.6 µs), the large
   one took the same 1.75 ms.
+- [ ] Cold-call pins (JOURNAL 2026-11-27 "Baseline Vars take caller-saved
+  registers when the calls are cold"): arm64 only; the other targets keep
+  callee-saved pins in functions that call. The limit of 4 calls was chosen
+  within about 0.4% of noise. Each call stores and reloads every pinned
+  register it writes, live or not: storing only parts live after the call,
+  and skipping a reload the function's return follows, would trim the error
+  paths. FP Vars keep callee-saved registers. A value read before a cold
+  call and used after it still moves to a callee-saved register, which then
+  costs a save in every invocation.
 - [ ] Inline epilogues (JOURNAL 2026-11-27 "Baseline returns carry small
   epilogues"): the 36-byte cap was chosen on arm64, and run time is
   measured there only. The restores are one load each; paired loads and

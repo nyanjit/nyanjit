@@ -347,6 +347,14 @@ tier's do, when the epilogue is at most 36 bytes; `finish` makes the one
 copy of the stream. wao calls -12.0% (1.15x -> 1.015x the optimized tier),
 sqlite -1.0%, text +0.8%; compile flat.
 
+Cold-call pins (2026-11-27, arm64; outside the staged plan): a function
+whose calls are at most four C calls outside loops pins its general Vars
+to caller-saved registers first, as a function without calls does, and
+each call stores and reloads the pinned registers it writes
+(`coldCalls`, `pinnedAround`). wao sqlite -0.6 to -1.2%, cycles -0.4 to
+-0.7%; compile flat. Jump tables at the baseline tier were measured
+time-neutral and not taken.
+
 ### Stage 5: the tier switch
 
 `TierOptimized` builds a baseline engine with the stage 2-4 work enabled

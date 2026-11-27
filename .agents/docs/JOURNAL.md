@@ -6088,3 +6088,90 @@ plus the compile suite on power8) and loong64. The first QEMU run failed
 the new run test on 386 only, in the test: a 64-bit argument takes two
 words there (now `execution.Words` and `CallPair`, as in
 `TestBaselineCallJoins`); the new tests then passed on all five targets.
+
+## 2026-11-27 — Baseline Vars take caller-saved registers when the calls are cold; jump tables do not pay
+
+wao's sqlite was the largest gap left at the baseline tier on arm64 (1.05x
+the optimized tier). TODO named f77's opcode dispatch, a compare tree where
+the optimized tier has a jump table, as the source of most extra branch
+misses.
+
+**Jump tables, measured and dropped.** A dense switch lowered to
+`machine.OpJumpTable` at the baseline tier (arm64, the optimized tier's
+thresholds, compare trees when hardened; the index and temporary are
+registers free at the terminator; a table longer than a record's 8-bit size
+continues in data records). sqlite: instructions -0.8%, branches -4.1%,
+mispredictions -0.3%, cycles flat; ABBA against HEAD sqlite +0.15%. In f77
+the table sits on a dependent chain (`ldrb; csel; ldrsw; add; br`) that
+costs what the compares cost, and the misses stay. Not landed
+(`.agents-workspace/tmp/jt-20261127/jt-and-cold.diff`, with the gates of
+the experiment).
+
+**Where sqlite's gap is.** Counters on sqlite (core 19): optimized 41.21G
+instructions, 7.42G cycles, 41.8M mispredictions; baseline 43.27G, 7.83G,
+43.6M. The mispredictions differ by 4%, about 0.5% of the cycles. Per
+function (instructions in millions, cycle samples at 100,003): f340 5,139
+against 4,214 and 8,115 against 6,930 (+17%); f412 11,938 against 10,885
+and 20,333 against 19,252 (+5.6%); f864 cycles +10%. f77 is faster at the
+baseline tier: 7,324 against 7,829 million instructions, 13,923 against
+15,072 samples. Placement moves f412 and f77 by 2-3% when only the code
+before them changes: their code is byte-identical across such builds.
+
+**f340** is a varint decoder with one call, a host call on its error path.
+`pinVars` pinned its six Vars to x19-x24 because the function calls, so
+every invocation (about 60 million) saved and restored six registers, 12 of
+its extra instructions. The optimized tier keeps them in caller-saved
+registers and saves them around the call.
+
+Now, on arm64, a function whose calls are at most `baselineColdCalls` (4) C
+calls, all outside loops, none with its own effect and no system or Go
+call, pins its general Vars in `pinOrder`'s order (caller-saved first) minus
+the argument registers (`coldCalls`). Each call stores the pinned registers
+it writes to their Vars' homes before its argument moves and reloads them
+after it (`pinnedAround`): at most a store and a reload per register for
+each call that runs, where callee-saved registers cost a save and a restore
+in every invocation. FP Vars keep callee-saved registers.
+
+**Run time, wao bench.wasm, baseline tier, arm64** (core 19, ABBA, equal
+checksums): sqlite -0.74%, -0.61% and -1.16% in three rounds (the last on a
+loaded host, 2,070 -> 2,046 ms), cycles -0.42%, -0.53%, -0.72%,
+instructions -1.61%; calls, memory and vector unchanged. In f340 cycles
+-7% (8,170 -> 7,610 samples), and its entry path now matches the optimized
+tier's but for `sxtb x; ubfx` against `sxtb w` and an unfolded `add; ldrb`.
+Text 3,446,752 -> 3,448,384 bytes (+0.05%). By the limit (sqlite, cycles):
+1 call -0.25%, -0.45%; 4 -0.61%, -0.53%; 8 -0.76%, -0.56% (text +0.4%);
+counting call blocks instead of calls, at most 4, -0.32%, -0.39%. Without a
+limit text grows 2.1% for no further gain. wao's lower suite passes.
+
+Jump tables and cold-call pins together: sqlite -0.70%, cycles -0.47%: the
+tables add nothing.
+
+A measurement slip: the first comparisons used the f24 round's
+`bench-epi.bin` as HEAD, which was built before the 36-byte epilogue cap
+(text 3,545,280); the uncapped epilogues run sqlite 0.6-0.9% faster, which
+made the jump tables look 0.9% slower. All numbers above are against a
+build of HEAD.
+
+**Compile cost** (instructions per compile, core 19): tiny, chain,
+pressure, fp, clamp, cmp4k, sha256-scalar, coldcall, hotcall and bothcall
+within 0.2%; calls +0.11% (+0.61% before `coldCalls` stopped counting at
+the limit); loops, which makes no call, -0.47%, +1.57%, +1.12% and -1.73%
+in four runs.
+
+**Listings** (scenario corpus, six targets, both tiers): 302 arm64 baseline
+rows change; every other target and the optimized tier are byte-identical;
+no status changes.
+
+**Tests.** `TestBaselineColdCallListing` (arm64): four pinned Vars and one
+call outside the loop save no callee-saved register and reload after the
+call; with five calls the Vars stay in callee-saved registers.
+`TestBaselineColdCalls` runs 1, 2, 4 and 5 calls at both tiers, with a
+callee that writes the caller-saved registers, through a baseline caller
+that keeps ten values across its call. Planted faults: no reload (18 wrong
+results), no store (18). Storing only the registers the call clobbers by
+its effect compiled to the same code: the overwritten set already holds
+them.
+
+Gates: tests, alloc-check, scratch-poison, vet amd64/386, wao's lower
+suite; the new tests and the call-join and epilogue tests under QEMU on
+amd64, 386, riscv64, ppc64le and loong64.
