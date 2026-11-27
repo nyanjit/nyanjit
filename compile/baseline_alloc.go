@@ -336,7 +336,8 @@ func (e *baselineEngine) voteGetUses(r *bRec) {
 }
 
 // pinVars weighs Var parts by their accesses, scaled by loop depth, and pins
-// the heaviest to callee-saved registers.
+// the heaviest to callee-saved registers. In a function that calls, a few
+// of them stay free for values live across a call.
 func (e *baselineEngine) pinVars() {
 	a := &e.alloc
 	a.pwords = 0
@@ -438,6 +439,10 @@ func (e *baselineEngine) pinVars() {
 			a.pinGP = e.pinOrder(bankGP, e.m.calleeSavedGP, a.pinGP)
 			a.pinGP = slices.DeleteFunc(a.pinGP, func(r int8) bool { return slices.Contains(e.m.params, r) })
 			pinGP, a.pinAround = a.pinGP, true
+		} else if e.archID == archARM64 {
+			// Vars take all but one of arm64's callee-saved registers;
+			// values live across a call take the rest, then memory.
+			reserve = 1
 		}
 	} else if !e.m.wide {
 		a.pinGP = e.pinOrder(bankGP, e.m.calleeSavedGP, a.pinGP)

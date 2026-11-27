@@ -50,24 +50,15 @@ func coldCallBuild(callee uintptr, calls int) func(*n.Builder) {
 // no callee-saved register in the prologue, and stores and reloads them
 // around each call; with more calls they stay in callee-saved registers.
 func TestBaselineColdCallListing(t *testing.T) {
-	saves := func(l string) int {
-		k := 0
-		for _, s := range strings.Split(l, "\n") {
-			if f := strings.Fields(s); len(f) >= 3 && f[1] == "str" && f[2] >= "X19," && f[2] <= "X28," {
-				k++
-			}
-		}
-		return k
-	}
 	l := callJoinListing(t, coldCallBuild(0x1000, 1))
-	if k := saves(l); k != 0 {
+	if k := calleeSavedStores(l); k != 0 {
 		t.Errorf("one call: %d callee-saved registers saved, want 0:\n%s", k, l)
 	}
 	if !strings.Contains(l, "blr X16\n") || !strings.Contains(l[strings.Index(l, "blr X16"):], "ldr X1") {
 		t.Errorf("one call: no pinned register reloaded after the call:\n%s", l)
 	}
 	l = callJoinListing(t, coldCallBuild(0x1000, 5))
-	if k := saves(l); k < 4 {
+	if k := calleeSavedStores(l); k < 4 {
 		t.Errorf("five calls: %d callee-saved registers saved, want the four Vars':\n%s", k, l)
 	}
 }
