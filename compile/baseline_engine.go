@@ -81,6 +81,7 @@ type bBlock struct {
 	fixed              bool
 	deflt              bool // entry state fixed before any edge arrived
 	vars               bool // the block reads or writes Vars or label parameters
+	calls              bool // the block contains a call
 	idom, rpo          int32
 	pre, post          int32
 	stateStart, stateN int32
@@ -651,7 +652,7 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 			r.imm = uint64(len(e.effects))
 			e.effects = append(e.effects, ins.Effect.Clone())
 		}
-		e.hasCall = true
+		e.hasCall, e.blocks[len(e.blocks)-1].calls = true, true
 		e.hasFunctionCall = e.hasFunctionCall || ins.Op != ir.OpSyscall
 		e.hasGoCall = e.hasGoCall || ins.Op == ir.OpCallGo
 		e.hasSyscall = e.hasSyscall || ins.Op == ir.OpSyscall

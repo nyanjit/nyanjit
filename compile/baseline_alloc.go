@@ -98,7 +98,9 @@ type baselineAllocState struct {
 	fpVotes  []int32
 	// partIn holds, per block, the Var parts some path from its entry
 	// reads before setting (pwords words each); with pwords 0 every part
-	// counts as live.
+	// counts as live. Its second half holds, per block, the parts the
+	// block sets while pinVars marks them, then those the block itself
+	// reads before setting (partLiveness, partReadFirst).
 	pwords      int
 	partIn      []uint64
 	partExposed []int32 // partLiveness's (block, part) pairs
@@ -573,7 +575,22 @@ func (e *baselineEngine) partLiveness() {
 			}
 		}
 	}
+	if e.hasCall {
+		// The parts each block reads first, for callJoin's entry states.
+		clear(kill)
+		for x := 0; x < len(exposed); x += 2 {
+			p := exposed[x+1]
+			kill[int(exposed[x])*pw+int(p/64)] |= 1 << (p % 64)
+		}
+	}
 	a.stack, a.partExposed = work[:0], exposed[:0]
+}
+
+// partReadFirst reports whether block t itself may read Var part p before
+// a Set.
+func (e *baselineEngine) partReadFirst(t, p int32) bool {
+	a := &e.alloc
+	return a.partIn[(len(e.blocks)+int(t))*a.pwords+int(p/64)]&(1<<(p%64)) != 0
 }
 
 // partLiveIn reports whether unpinned Var part p may be read in block t
@@ -1268,6 +1285,10 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 			}
 		}
 	}
+	// Where another predecessor calls, the parts the block does not read
+	// first stay out of caller-saved registers: that path would reload
+	// each of them after its call (callJoin).
+	join := e.callJoin(t)
 	e.forEachEndPart(a.block, func(p int32) {
 		if !e.partLiveIn(t, p) || !e.partActive(p, tb.first) {
 			return
@@ -1278,12 +1299,30 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 		}
 		s := &a.vs[c]
 		if s.reg >= 0 && taken&regBit(s.reg) == 0 && a.pinned&regBit(s.reg) == 0 {
+			if join && e.m.saved&regBit(s.reg) == 0 && !e.partReadFirst(t, p) {
+				return
+			}
 			taken |= regBit(s.reg)
 			a.states = append(a.states, bEntry{kind: ePart, id: uint32(p), loc: int16(s.reg)})
 		}
 	})
 	tb.stateN = int32(len(a.states)) - tb.stateStart
 	tb.fixed = true
+}
+
+// callJoin reports whether a predecessor of block t other than the current
+// block contains a call, with part liveness computed.
+func (e *baselineEngine) callJoin(t int32) bool {
+	a := &e.alloc
+	if a.pwords == 0 || !e.hasCall {
+		return false
+	}
+	for _, q := range a.preds[a.predStart[t]:a.predStart[t+1]] {
+		if q != a.block && e.blocks[q].calls {
+			return true
+		}
+	}
+	return false
 }
 
 // homeOf returns cross-block value v's home slot, assigning it on first
