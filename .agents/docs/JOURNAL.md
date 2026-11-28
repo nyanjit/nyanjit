@@ -6660,3 +6660,65 @@ overlapped a QEMU job on core 19, moved the same kernels by up to ±2.7%
 (loops -2.65%), so these are within the method's noise. wao and
 jitbench do not set the option, so their code and run time do not
 change.
+
+## 2026-11-28 — Baseline unit contracts: managed-frame errors, engine pool decay, symbolic listings
+
+Three of the contract differences the tier-switch triage found (C1, C3,
+C4; `sw-20261128/triage/triage.md`) are fixed or documented at the
+baseline tier, which has them at HEAD too:
+- C3: `baselineUnit.templateFor` checked the host before the managed
+  frame, so a cross-target Go-managed unit whose frame is over the
+  target's managed limit returned the host's ErrUnsupported instead of
+  `LimitError{Kind: LimitFrameBytes}`. The frame rules
+  (`managedFrameError`) now run first, as in `Unit.Template`.
+  TestLimitErrorFrameBytes checks both tiers (the old order fails it with
+  "native emission requires the host Linux architecture").
+- C4: `baselineEngine.recycle` returned every engine below 2^20 records to
+  the Target's pool with all its buffers, so a steady trickle of tiny
+  compiles kept reusing, and so retaining, one giant compile's engine
+  (9.58 MB in TestGiantCompileScratchDecays). An engine now keeps a
+  high-water mark of records per compile (`demand`) that decays by a
+  sixteenth per compile, as the Target scratch pool's does, and recycle
+  drops an engine whose record capacity exceeds 8,192 (256 KiB of
+  records) and four times that mark. Retained: 9,576,568 -> 48 bytes. A
+  large lowering that recurs within 15 smaller ones still reuses its
+  engine (723 KB allocated against 14.2 MB once the engine is dropped,
+  after 40). TestGiantCompileScratchDecays checks both tiers;
+  TestBaselineEngineKeepsRecurringDemand the reuse, on a Target spec no
+  other test uses and with the collector off: Targets are cached by
+  spec, so their engine pools are shared with earlier tests, and a
+  collection empties a pool; its first version failed in the full suite
+  and under QEMU for both reasons. The allocation checker adds about 6.3
+  MB to each large lowering, so the test asks for less than half of the
+  rebuilt engine's bytes, not a quarter. Planted faults: no decay fails
+  both tests; keeping only engines within one times the mark fails the
+  reuse test. The new field also needed the layout test's mirror of the
+  engine (`originalBaselineEngine`).
+- C1: the baseline tier's `Listing` renders Go-managed C-call gateways
+  symbolically on every host and for every target, and equals
+  `ListingSymbolic`; its gateway address loads have a fixed length, so
+  the offsets still match the template (arm64: the last `ret` at 0xb4 of
+  184 code bytes). The user chose "Docs follow the code": the Unit.Listing
+  and ListingSymbolic comments, README (`compile.Lower`, cross-target
+  units, `Unit.ListingSymbolic`), docs/sealed-programs.md and
+  docs/dual-tier-design.md now scope the concrete-gateway and
+  cross-target ErrUnsupported statements to the optimized tier.
+  TestBaselineManagedGatewayListing checks the baseline behaviour on six
+  targets.
+
+C2 (RegisterScopes of TierBaseline units) is a property of the switch
+prototype, which sets the program for every baseline unit; it is handled
+with the switch.
+
+Rejected for C4: dropping the engine's buffers one by one, as the Target
+pool does; the engine's buffers grow together with its records, so the
+record capacity stands for all of them, and a new engine costs one
+allocation of each.
+
+Gates: tests, alloc-check, scratch-poison, vet (arm64, amd64, 386); the
+changed tests, the managed and gateway tests and the round 1 and 2
+baseline tests under QEMU on amd64, 386, riscv64, loong64 and ppc64le.
+
+**Compile cost** (wao's whole compile at the baseline tier, GOMAXPROCS=1,
+core 19, ABBA, medians of six): 872.0 ms before, 876.3 ms after, within
+the runs' 850-886 ms spread; the output binary is byte-identical.

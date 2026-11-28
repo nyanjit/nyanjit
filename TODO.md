@@ -1943,6 +1943,11 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
     operation into the transit register (one instruction, against the
     XOR chain and compare before);
   - amd64 run time unmeasured (arm64 host).
+- [ ] Tier switch, C2 of the triage (`sw-20261128/triage/triage.md`): the
+  switch prototype sets `u.baseline.program` for every engine-lowered
+  unit, so TierBaseline units start answering RegisterScopes, which
+  docs/dual-tier-design.md and TestBaselineUnitViews say returns
+  ErrUnsupported. Set it only for TierOptimized units.
 - [ ] PreferCompactLoops at the baseline tier (JOURNAL 2026-11-28
   "PreferCompactLoops at the baseline tier"): amd64 LOOP is not ported.
   The optimized tier emits it only for `dec rcx ; jnz` after moving a

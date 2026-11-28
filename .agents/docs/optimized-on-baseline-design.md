@@ -395,6 +395,13 @@ decrement-branch peepholes for the switch. wao: 119 functions change,
 text -0.03%; run time equal to HEAD once placement is held fixed (sqlite
 +0.5% from f77 moving the functions after it); compile flat.
 
+Unit contracts (2026-11-28, from the switch triage): the baseline
+Template checks a managed frame before the host (C3), its engine pool
+sheds engines sized for past demand (C4), and the documents scope the
+concrete-gateway Listing to the optimized tier, the baseline Listing
+being symbolic for every target (C1). C2 (RegisterScopes of TierBaseline
+units) belongs to the switch.
+
 PreferCompactLoops (2026-11-28): the baseline engine honours it as the
 optimized tier does, with CBZ/CBNZ (arm64) and BEQZ/BNEZ (loong64) for
 countdowns and CTR loops on ppc64le (`ctrLoops`, a pass over the
