@@ -44,6 +44,7 @@ var round12ManagedFixtures = []string{"loong64-managed-frame.json", "loong64-man
 // An ordinary managed plan can lower successfully above the managed-frame
 // limit; only callable-template construction used to reject it.
 func TestRound12ManagedNarrowFrameRetry(t *testing.T) {
+	WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's narrow-memory frame retry
 	// The fixtures' frames come from their Var homes.
 	withoutVarPromotion(t)
 	spec := TargetSpec{Architecture: "loong64"}
@@ -117,6 +118,7 @@ func TestRound12ManagedNarrowFrameRetry(t *testing.T) {
 // 386-1720001128 fits a 128-byte frame only through the byte plan under
 // either allocator; each allocator also retries one managed fixture.
 func TestRound12NarrowMemoryRetryStatistics(t *testing.T) {
+	WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's narrow-memory retry
 	// The fixtures' frames come from their Var homes.
 	withoutVarPromotion(t)
 	managed := 0

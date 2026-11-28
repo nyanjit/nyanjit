@@ -11,6 +11,7 @@ import (
 )
 
 func TestNestedCCall386(t *testing.T) {
+	WithSSAPipeline(t) // SSA pipeline: pins the SSA pipeline's 386 call frame layout
 	f := Func{ABI: abi.C, Stack: StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 65536}}
 	foreign := f
 	foreign.Context = ContextForeign

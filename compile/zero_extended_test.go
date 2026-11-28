@@ -12,6 +12,7 @@ import (
 )
 
 func TestNarrowedExpansionsDoNotRepeatMasks(t *testing.T) {
+	WithSSAPipeline(t) // SSA pipeline: reads the SSA unit's physical code
 	for _, arch := range []string{"amd64", "arm64", "riscv64", "loong64", "ppc64le"} {
 		for _, op := range []ir.Opcode{ir.OpRotateLeftBy, ir.OpShiftRightArithmeticBy, ir.OpCompare, ir.OpRotateLeft} {
 			if op == ir.OpRotateLeft && arch != "ppc64le" {
@@ -108,6 +109,7 @@ func TestARM64ImmediateShiftZeroExtension(t *testing.T) {
 }
 
 func TestARM64ImmediateShiftMasks(t *testing.T) {
+	WithSSAPipeline(t) // SSA pipeline: reads the SSA unit's physical code
 	for _, op := range []ir.Opcode{ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight} {
 		p := &ir.Program{Arity: 1, Result: 2, Instructions: []ir.Instruction{
 			{Op: ir.OpParam, Bits: 32},

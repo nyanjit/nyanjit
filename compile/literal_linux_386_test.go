@@ -15,6 +15,7 @@ import (
 )
 
 func Test386LiteralPoolRebinding(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has 386 FP literal pool loads (TODO.md)
 	for _, w := range []uint8{32, 64} {
 		for _, stack := range []abi.StackPractice{abi.StackNoUse, abi.StackPlatform} {
 			for _, flavor := range []abi.Flavor{abi.C, abi.Go} {

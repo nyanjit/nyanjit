@@ -94,6 +94,7 @@ func TestARM64LSEProfileExecutesBothTiers(t *testing.T) {
 }
 
 func TestARM64LSECASPreservesEarlierArithmetic(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has flags kept across an LSE CAS (TODO.md)
 	if !cpu.ARM64.HasATOMICS {
 		t.Skip("host lacks LSE")
 	}

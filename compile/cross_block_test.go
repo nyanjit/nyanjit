@@ -39,6 +39,7 @@ func outerChain(values, blocks int) *ir.SealedProgram {
 }
 
 func TestCrossBlockThreadingBudget(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's cross-block threading budget
 	target, err := compile.NewTarget(compile.TargetSpec{})
 	if err != nil {
 		t.Fatal(err)

@@ -75,6 +75,7 @@ func zzCallerRef(mem []uintptr, np int, count, called uintptr) uintptr {
 }
 
 func TestVarEdgeAcrossForeignCall(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has 386 frames within Code.Call's 240-byte limit (TODO.md)
 	mem, values := zzMemory()
 	base := uintptr(unsafe.Pointer(&mem[0]))
 	cp := zzEarly(14).Clone()

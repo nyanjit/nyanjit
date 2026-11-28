@@ -676,7 +676,10 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		e.hasFunctionCall = e.hasFunctionCall || ins.Op != ir.OpSyscall
 		e.hasGoCall = e.hasGoCall || ins.Op == ir.OpCallGo
 		e.hasSyscall = e.hasSyscall || ins.Op == ir.OpSyscall
-		e.memRead, e.memWrite = true, true
+		// A call with its own effect accesses memory only as it says; a
+		// system call always may.
+		e.memRead = e.memRead || ins.Effect == nil || ins.Effect.MayReadMemory || ins.Op == ir.OpSyscall
+		e.memWrite = e.memWrite || ins.Effect == nil || ins.Effect.MayWriteMemory || ins.Op == ir.OpSyscall
 	case ir.OpLoad8, ir.OpLoad16, ir.OpLoad32, ir.OpLoad64:
 		e.memRead, e.loads = true, true
 		e.markAddress(id, r, b)

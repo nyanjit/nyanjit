@@ -59,6 +59,7 @@ var i386LEABuilds = []struct {
 // TestI386AdditionWithDeadFlagsUsesLEA checks the listings of
 // i386LEABuilds.
 func TestI386AdditionWithDeadFlagsUsesLEA(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has LEA for additions with dead flags (TODO.md)
 	for _, c := range i386LEABuilds {
 		u := lower386(t, compile.TierOptimized, func(b *n.Builder) { c.build(b, b.ParamBits(c.w), b.ParamBits(c.w)) }, compile.Func{ABI: abi.C})
 		listing, err := u.Listing()
@@ -91,6 +92,7 @@ func i386LEARows(listing string) []string {
 // a MOV for a narrowing, became MOVZX, and on 386 both compute the same
 // results.
 func TestI386DeadFlagElisionOnlySelectsLEA(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's dead-flag elision
 	type kernel struct {
 		name  string
 		w     uint8

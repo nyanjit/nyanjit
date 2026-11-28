@@ -18,6 +18,7 @@ func scratchPrograms() []*ir.SealedProgram {
 	return []*ir.SealedProgram{workload.Tiny(0), workload.Small(0), workload.Chain(53), workload.Scopes(17), workload.Loops(19), workload.FP(13)}
 }
 func TestScratchConcurrentCompiles(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline: encodes through the SSA unit
 	if runtime.GOOS != "linux" || !compile.HostBackend() {
 		t.Skip("no native backend")
 	}
@@ -95,6 +96,7 @@ func TestScratchConcurrentCompiles(t *testing.T) {
 	wg.Wait()
 }
 func TestScratchReuseAndGCLeaveLazyOutputsOwned(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline: encodes through the SSA unit
 	if runtime.GOOS != "linux" || !compile.HostBackend() {
 		t.Skip("no native backend")
 	}

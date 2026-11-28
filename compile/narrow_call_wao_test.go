@@ -15,6 +15,7 @@ import (
 var narrowCallWao1055 []byte
 
 func TestNarrowCallARM64BranchOnly(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has arm64 W-form branches on narrow call results (TODO.md)
 	var p ir.Program
 	if err := json.Unmarshal(narrowCallWao1055, &p); err != nil {
 		t.Fatal(err)

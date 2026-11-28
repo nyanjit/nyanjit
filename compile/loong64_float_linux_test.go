@@ -109,6 +109,7 @@ func loongFloatEqual(width uint8, got, want uint64) bool {
 }
 
 func TestLoong64FloatingArithmeticAndFMA(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has loong64 FP leaves without the general transit register (TODO.md)
 	for _, w := range []uint8{32, 64} {
 		values := []uint64{0, 0x8000000000000000, math.Float64bits(1), math.Float64bits(-3.5), 1, 0x8000000000000001, 0x7fefffffffffffff, 0x0010000000000000, 0x000fffffffffffff, 0x7ff0000000000000, 0xfff0000000000000, 0x7ff8000000000001, 0x7ff0000000000001}
 		if w == 32 {
@@ -164,6 +165,7 @@ func TestLoong64FloatingArithmeticAndFMA(t *testing.T) {
 	}
 }
 func TestLoong64FMAContraction(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has FMA contraction (TODO.md)
 	for _, w := range []uint8{32, 64} {
 		for _, staged := range []bool{false, true} {
 			b := nyanjit.NewBuilder()

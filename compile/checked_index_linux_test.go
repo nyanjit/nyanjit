@@ -140,6 +140,7 @@ func TestCheckedIndexDirtyUpper32Bits(t *testing.T) {
 }
 
 func TestCheckedIndexNarrowSpillReload(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline: its fixture needs the SSA pipeline's spill homes
 	for _, width := range []uint8{8, 16, 32} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			b := n.NewBuilder()

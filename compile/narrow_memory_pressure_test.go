@@ -89,6 +89,7 @@ func TestNarrowMemoryHardenedAMD64ShiftPressure(t *testing.T) {
 // plan with far fewer stack accesses than the byte-store fallback that fits
 // 128.
 func TestNarrowMemorySmallFrameRegression(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's narrow-memory frame retry
 	// The fixtures' frames come from their Var homes. With Vars promoted,
 	// the ppc64le program fits 128 bytes using volatile registers only.
 	compile.WithoutVarPromotion(t)

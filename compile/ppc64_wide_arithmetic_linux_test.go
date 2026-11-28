@@ -18,6 +18,7 @@ import (
 )
 
 func TestPPC64WideNativeCarryChainsAndProducts(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has ppc64le native carry chains (TODO.md)
 	cpu, _ := ppc64.HostCPU()
 	for _, op := range []string{"add", "sub", "mul"} {
 		b := nyanjit.NewBuilder()
@@ -201,6 +202,7 @@ func TestPPC64SharedCarryIsMaterialized(t *testing.T) {
 }
 
 func TestPPC64WideHighWordResultFlags(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has ppc64le branches on wide high-word flags (TODO.md)
 	cpu, _ := ppc64.HostCPU()
 	for _, subtract := range []bool{false, true} {
 		b := nyanjit.NewBuilder()

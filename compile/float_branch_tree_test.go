@@ -17,6 +17,7 @@ import (
 )
 
 func TestFloatPredicateTreeTrailingCompare(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has fused float predicate trees (TODO.md)
 	for _, arch := range []string{"arm64", "amd64"} {
 		for _, bits := range []uint8{32, 64} {
 			for cond := ir.FloatEqual; cond <= ir.FloatUnorderedEqual; cond++ {
@@ -130,6 +131,7 @@ func TestFloatPredicateTreeTrailingCompare(t *testing.T) {
 }
 
 func TestFloatPredicateTreeKeepsSharedBoolean(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has fused float predicate trees (TODO.md)
 	for _, arch := range []string{"arm64", "amd64"} {
 		for _, shape := range []string{"successor", "later", "other-leaf"} {
 			t.Run(arch+"/"+shape, func(t *testing.T) {
@@ -214,6 +216,7 @@ func TestFloatPredicateTreeKeepsSharedBoolean(t *testing.T) {
 }
 
 func TestFloatPredicateTreeKeepFlagWrites(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has fused float predicate trees (TODO.md)
 	for _, arch := range []string{"arm64", "amd64"} {
 		for _, keep := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/keep=%v", arch, keep), func(t *testing.T) {

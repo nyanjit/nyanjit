@@ -252,6 +252,7 @@ func Test386CdeclManagedMixedCallback(t *testing.T) {
 }
 
 func Test386CdeclGoWorkspace(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline: its fixture needs the SSA pipeline's workspace spills
 	b := nyanjit.NewBuilder()
 	a, w, c := b.ParamNative(), b.ParamBits(64), b.ParamNative()
 	b.Return(b.Add(b.Add(b.CastUnsigned(a, 64), w), b.CastUnsigned(c, 64)))

@@ -55,7 +55,7 @@ load their fixed operands from scheduler-managed homes or incoming argument
 slots. The old paired carry/multiply visitors canonicalize to the shared
 `OpWordCarry` / `OpMulHigh` path.
 
-Only EAX..EBX have byte registers on 386. The optimized tier's allocators
+Only EAX..EBX have byte registers on 386. The SSA pipeline's allocators
 prefer them, when one is free, for 8-bit results that are masked, values
 stored with an 8-bit store or narrowed to 8 bits, and SETcc destinations; an
 8-bit store of a value in ESI, EDI or EBP copies it into a free byte register
@@ -178,7 +178,7 @@ Separate opcodes follow the existing 8/64-bit representation and prevent the
 memory width from being confused with a value's physical register width.
 Lowering uses byte operations when a target cannot directly handle an access,
 and can retry with a byte expansion when the native plan exceeds its register
-or frame budget. The optimized tier's graph remapper preserves block edges,
+or frame budget. The SSA pipeline's graph remapper preserves block edges,
 scope metadata and memory ordering. All supported targets are little-endian;
 invalid byte-order enums remain errors. Selected/physical narrow operations use
 a materialized address register; 64-bit folded-address visitors retain their
@@ -228,7 +228,7 @@ FP arguments take independent sequences except as noted.
 | 386 | cdecl stack words / x87 ST(0) | ABI0 stack words / result slot | `OpX87Result`; FLD quiets a signaling NaN |
 
 v1 marks at most 8 arguments and passes none on the stack except on 386.
-The optimized tier lowers an entry's body with the integer layout and moves
+The SSA pipeline lowers an entry's body with the integer layout and moves
 arguments and the result at the boundary; calls move marked arguments from
 memory or literals straight into their FP registers. A Go-managed C call
 with float passing calls a generated ContextForeign adapter through the
@@ -304,7 +304,7 @@ sign-extend, zero-extend afterwards, and their 32-bit compare-and-swap compares
 with a sign-extended copy of the expected value. The RISC-V reservation loops
 are constrained LR/SC loops. Both tiers select arm64 LSE when the resolved
 CPU profile enables `lse`; explicit ARMv8.0 baseline profiles retain exclusive
-loops. LSE CAS preserves NZCV, and the optimized tier can retain earlier
+loops. LSE CAS preserves NZCV, and the SSA pipeline can retain earlier
 arithmetic facts across it. RISC-V Zabha/Zacas are not selected.
 
 ## System calls

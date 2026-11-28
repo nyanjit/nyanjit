@@ -26,6 +26,7 @@ func Test386FloatCopiesKeepABIWords(t *testing.T) {
 }
 
 func Test386FPVarLoopStaysInXMM(t *testing.T) {
+	WithSSAPipeline(t) // SSA pipeline until the baseline engine has 386 FP Var residency in XMM (TODO.md)
 	for _, w := range []uint8{32, 64} {
 		for _, stack := range []abi.StackPractice{abi.StackNoUse, abi.StackPlatform} {
 			t.Run(fmt.Sprintf("width%d/stack%d", w, stack), func(t *testing.T) {
@@ -174,6 +175,7 @@ func Test386UnusedOuterFPHomeOnlySpillsUnderPressure(t *testing.T) {
 }
 
 func Test386FloatLiteralInstructionBudget(t *testing.T) {
+	WithSSAPipeline(t) // SSA pipeline until the baseline engine has 386 FP literal pool loads (TODO.md)
 	b := builder.NewBuilder()
 	x := must(b.Param())
 	c := must(b.Float64(1.25))

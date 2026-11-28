@@ -10,6 +10,7 @@ import (
 )
 
 func TestCrossTargetUnitsRejectHostRuntimeGateways(t *testing.T) {
+	WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's concrete gateways
 	p := &ir.Program{Result: 1, Instructions: []ir.Instruction{{Op: ir.OpConst, Bits: 64, Imm: 0x1234}, {Op: ir.OpCallC, Bits: 64, Args: []int{0}}}}
 	for _, arch := range []string{"amd64", "386", "arm64", "riscv64", "loong64", "ppc64le"} {
 		if runtime.GOOS == "linux" && runtime.GOARCH == arch {

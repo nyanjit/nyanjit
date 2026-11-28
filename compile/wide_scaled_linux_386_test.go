@@ -13,6 +13,7 @@ import (
 )
 
 func TestWideScaled386(t *testing.T) {
+	WithSSAPipeline(t) // SSA pipeline until the baseline engine has 386 shifts for 64-bit scaled multiplies (TODO.md)
 	for _, scale := range []uint64{0, 1, 2, 3, 4, 5, 8, 9, 13, 16, 32, 64, 1 << 31, 1 << 63, 0xffffffff, ^uint64(0)} {
 		for _, keepBase := range []bool{false, true} {
 			b := builder.NewBuilder()

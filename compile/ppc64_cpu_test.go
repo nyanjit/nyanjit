@@ -49,6 +49,7 @@ func ppc64LevelSpec(architecture string, level abi.PPC64CPU) compile.TargetSpec 
 }
 
 func TestPPC64CPUAssemblyFusion(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has ppc64le MADDLD fusion (TODO.md)
 	for _, arch := range []string{"ppc64le"} {
 		for _, level := range []abi.PPC64CPU{0, 8, 9, 10} {
 			for _, width := range []uint8{8, 16, 32, 64} {

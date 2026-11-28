@@ -46,17 +46,20 @@ func NewStream(t Target, f Func) (*Stream, error) {
 	if f.Context > ContextExternal {
 		return nil, fmt.Errorf("unknown call context %d: %w: %w", f.Context, abi.ErrInvalidSpec, ErrInvalidFunction)
 	}
-	s := &Stream{target: t, f: f}
 	if t.resolved().spec.Tier == TierBaseline {
-		engine, err := newBaselineEngine(t.resolved(), f)
-		if err != nil {
-			return nil, err
-		}
-		s.baseline = engine
-		return s, nil
+		return newBaselineStream(t, f)
 	}
-	s.recorder = getSegmentRecorder()
-	return s, nil
+	return &Stream{target: t, f: f, recorder: getSegmentRecorder()}, nil
+}
+
+// newBaselineStream starts lowering a function with the baseline engine,
+// at either tier.
+func newBaselineStream(t Target, f Func) (*Stream, error) {
+	engine, err := newBaselineEngine(t.resolved(), f)
+	if err != nil {
+		return nil, err
+	}
+	return &Stream{target: t, f: f, baseline: engine}, nil
 }
 
 // Segment consumes the function's next segment in layout order. It does not

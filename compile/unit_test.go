@@ -139,6 +139,7 @@ func checkUnitConcurrentOutputs(t *testing.T, p *ir.SealedProgram) {
 }
 
 func TestUnitManagedGatewayOffsets(t *testing.T) {
+	WithSSAPipeline(t) // SSA pipeline: reads the SSA unit's emission
 	if runtime.GOOS != "linux" || !hostBackend() {
 		t.Skip("no native backend")
 	}

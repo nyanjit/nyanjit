@@ -15,6 +15,7 @@ import (
 )
 
 func TestARM64NarrowAndLogicalImmediates(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has arm64 32-bit immediates for signed literals (TODO.md)
 	type binaryOp func(*builder.Builder, builder.Value, builder.Value) (builder.Value, error)
 	for _, test := range []struct {
 		name, mnemonic string

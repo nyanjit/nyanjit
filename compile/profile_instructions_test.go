@@ -10,6 +10,7 @@ import (
 )
 
 func TestProfileInstructionSelection(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has riscv64 Zbb ANDN (TODO.md)
 	for _, tc := range []struct {
 		arch           string
 		extensions     []string

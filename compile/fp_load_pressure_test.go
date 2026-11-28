@@ -3,6 +3,7 @@ package compile_test
 import (
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -39,30 +40,37 @@ func TestFPLoadPressureClobbers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		tg, err := compile.NewTarget(compile.TargetSpec{Architecture: arch})
-		if err != nil {
-			t.Fatal(err)
-		}
-		u, err := compile.Lower(tg, p, compile.Func{ABI: abi.C, Context: compile.ContextForeign, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}})
-		if err != nil {
-			t.Errorf("%s: %v", arch, err)
-			continue
-		}
-		l, _ := u.Listing()
-		reported := u.Report().ClobberedFPRegisters()
-		if len(reported) < 2 {
-			t.Errorf("%s: pressure report has only %v", arch, reported)
-		}
-		if arch == "arm64" {
-			loads := regexp.MustCompile(`ldr D([0-9]+),`).FindAllStringSubmatch(l, -1)
-			for _, load := range loads {
-				name := "V" + load[1]
-				if !slices.Contains(reported, name) {
-					t.Errorf("%s load is missing from %s", name, strings.Join(reported, ","))
-				}
+		for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
+			tg, err := compile.NewTarget(compile.TargetSpec{Architecture: arch, Tier: tier})
+			if err != nil {
+				t.Fatal(err)
 			}
-			if len(loads) < 8 {
-				t.Errorf("pressure case produced only %d FP loads", len(loads))
+			u, err := compile.Lower(tg, p, compile.Func{ABI: abi.C, Context: compile.ContextForeign, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}})
+			if err != nil {
+				t.Errorf("%s tier %d: %v", arch, tier, err)
+				continue
+			}
+			l, _ := u.Listing()
+			reported := u.Report().ClobberedFPRegisters()
+			if len(reported) < 2 {
+				t.Errorf("%s: pressure report has only %v", arch, reported)
+			}
+			if arch == "arm64" {
+				loads := regexp.MustCompile(`ldr D([0-9]+),`).FindAllStringSubmatch(l, -1)
+				for _, load := range loads {
+					// D8-D15 are callee-saved: a load into one is reported, or
+					// the function saves the register and restores it.
+					name := "V" + load[1]
+					if n, _ := strconv.Atoi(load[1]); n >= 8 && n <= 15 && regexp.MustCompile(`(str|stp) [^\n]*\bD`+load[1]+`\b`).MatchString(l) {
+						continue
+					}
+					if !slices.Contains(reported, name) {
+						t.Errorf("%s load is missing from %s", name, strings.Join(reported, ","))
+					}
+				}
+				if len(loads) < 8 {
+					t.Errorf("pressure case produced only %d FP loads", len(loads))
+				}
 			}
 		}
 	}

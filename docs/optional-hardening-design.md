@@ -4,9 +4,11 @@
 bounds-edge speculation protection. It defaults to false. A `Unit` retains its
 randomized lowering choices, so its listing and bytes describe the same body.
 Separate compilations may produce different bytes and resource reports.
-Both tiers implement it with the same guarantees and acceptance rules. This
-document describes the optimized tier's code; [the dual-tier design](dual-tier-design.md)
-§13 describes the baseline tier's.
+Both tiers implement it with the same guarantees and acceptance rules. The
+protections below hold for the code of the baseline engine, which both tiers
+use for programs without vector operations, and of the SSA pipeline; they
+differ in register choice, and the SSA pipeline also places a barrier at the
+function entry and at the start of a joined block.
 
 | Target | Blinding and randomized mapping | Control-flow programs with Harden |
 | --- | --- | --- |

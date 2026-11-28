@@ -70,6 +70,7 @@ func i386NarrowKernel(w uint8, build func(b *n.Builder, x, y n.Value) n.Value, t
 // the operation's mask after the parameters' two. On 386 the results match
 // Go, returned directly, across a block and passed to a C call.
 func TestI386NarrowAfterMask(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has 386 zero-extension elision after masks (TODO.md)
 	extension := regexp.MustCompile(`^(?:movzx (E\w+), \w+|and (E\w+), 0xff(?:ff)?)$`)
 	// repeated returns a zero extension of the register the line before
 	// zero-extended.

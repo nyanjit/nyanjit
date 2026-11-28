@@ -14,6 +14,7 @@ import (
 // NZCV, and keeps ADDS, SUBS and ANDS whose flags a branch, a select or a
 // carry reuses instead of a compare.
 func TestARM64DeadFlagArithmeticDropsSBit(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's dead-flag elision
 	type kernel struct {
 		name  string
 		build func(*n.Builder)

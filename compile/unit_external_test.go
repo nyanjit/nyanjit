@@ -11,6 +11,7 @@ import (
 )
 
 func TestUnitListingTemplateOffsets(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline: reads the SSA unit's physical code
 	workloads := []struct {
 		name string
 		p    *ir.SealedProgram
@@ -32,10 +33,12 @@ func TestUnitListingTemplateOffsets(t *testing.T) {
 }
 
 func TestUnitReportListingAreLazyAndDetached(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline: reads the SSA unit's emission
 	compile.CheckUnitReportListingAreLazyAndDetached(t, workload.Chain(40).Clone())
 }
 
 func TestUnitConcurrentOutputs(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline: reads the SSA unit's emission
 	if runtime.GOOS != "linux" || !compile.HostBackend() {
 		t.Skip("no native backend")
 	}

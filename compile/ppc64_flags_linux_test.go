@@ -67,6 +67,7 @@ func assertNoPPCCompare(t *testing.T, listing string) {
 }
 
 func TestPPC64CRResultPredicates(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has ppc64le branches on record-form CR0 (TODO.md)
 	cpu, _ := ppc64.HostCPU()
 	for _, width := range []uint8{8, 16, 32, 64} {
 		mask := ^uint64(0) >> (64 - width)
@@ -129,6 +130,7 @@ func TestPPC64CRResultPredicates(t *testing.T) {
 }
 
 func TestPPC64XERCarryAndBorrowPredicates(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has ppc64le branches on XER carries (TODO.md)
 	cpu, _ := ppc64.HostCPU()
 	for _, width := range []uint8{8, 16, 32, 64} {
 		mask := ^uint64(0) >> (64 - width)
@@ -186,6 +188,7 @@ func TestPPC64XERCarryAndBorrowPredicates(t *testing.T) {
 }
 
 func TestPPC64ComposedZeroSignCarryPredicates(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has ppc64le branches on record-form CR0 and XER carries (TODO.md)
 	cpu, _ := ppc64.HostCPU()
 	for _, width := range []uint8{32, 64} {
 		if width == 32 && cpu == abi.PPC64Power8 {
@@ -219,6 +222,7 @@ func TestPPC64ComposedZeroSignCarryPredicates(t *testing.T) {
 }
 
 func TestPPC64DecrementLoopReusesCR0(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has ppc64le branches on record-form CR0 (TODO.md)
 	cpu, _ := ppc64.HostCPU()
 	// Raw IR: the countdown is a block parameter.
 	r := newRawIR()
@@ -278,6 +282,7 @@ func TestPPC64FlagsInvalidateAfterShift(t *testing.T) {
 }
 
 func TestPPC64ImmediateBorrowWidthRules(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has ppc64le branches on XER carries (TODO.md)
 	cpu, _ := ppc64.HostCPU()
 	for _, width := range []uint8{8, 16, 32, 64} {
 		mask := ^uint64(0) >> (64 - width)
@@ -340,6 +345,7 @@ func TestPPC64CallInvalidatesArithmeticFlags(t *testing.T) {
 }
 
 func TestPPC64LogicalOperationPreservesCarryPredicate(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has ppc64le branches on XER carries (TODO.md)
 	cpu, _ := ppc64.HostCPU()
 	b := nyanjit.NewBuilder()
 	x, y, maskValue := b.Param(), b.Param(), b.Param()
@@ -382,6 +388,7 @@ func TestPPC64TruncatingSignExtensionDoesNotReuseOldZero(t *testing.T) {
 }
 
 func TestPPC64ComparePreservesIndependentCarry(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has ppc64le branches on XER carries (TODO.md)
 	cpu, _ := ppc64.HostCPU()
 	b := nyanjit.NewBuilder()
 	x, y, threshold := b.Param(), b.Param(), b.Param()

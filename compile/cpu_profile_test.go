@@ -13,6 +13,7 @@ import (
 )
 
 func TestCPUProfileCrossEmission(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has FMA contraction (TODO.md)
 	b := nyanjit.NewBuilder()
 	x, y, z := b.Param(), b.Param(), b.Param()
 	b.Return(x.FMul(y).FAdd(z))
@@ -61,6 +62,7 @@ func TestCPUProfileNativeGate(t *testing.T) {
 }
 
 func TestCPUProfileCompatibilityOptions(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has FMA contraction (TODO.md)
 	b := nyanjit.NewBuilder()
 	x, y, z := b.Param(), b.Param(), b.Param()
 	b.Return(x.FMul(y).FAdd(z))

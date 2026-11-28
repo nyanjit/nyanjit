@@ -268,6 +268,7 @@ func TestScopedWideVarSnapshot(t *testing.T) {
 }
 
 func TestScopedVarWorkspacePressure(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's Var homes
 	b := n.NewBuilder()
 	outer := make([]n.Var, 16)
 	for i := range outer {

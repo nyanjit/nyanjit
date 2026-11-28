@@ -10,6 +10,7 @@ import (
 )
 
 func TestSealedLoweringBorrowsFactsWithoutCloning(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline: reads the SSA unit's lowering input
 	compile.CheckSealedLoweringBorrowsFactsWithoutCloning(t, workload.Loops(80))
 }
 
@@ -18,6 +19,7 @@ func TestSealedConcurrentLoweringsKeepFactsImmutable(t *testing.T) {
 }
 
 func TestSealedNativeTemplate(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline: encodes through the SSA unit
 	if runtime.GOOS != "linux" || !compile.HostBackend() {
 		t.Skip("no native backend")
 	}

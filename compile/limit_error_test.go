@@ -26,6 +26,7 @@ func limitError(t *testing.T, err error, kind compile.LimitKind) *compile.LimitE
 }
 
 func TestLimitErrorSpillWords(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's spill-word limit
 	// Home storage counts every declared Var; promoted Vars do not use it.
 	compile.WithoutVarPromotion(t)
 	_, err := lowerUnit(workload.ManyVars(4000), compile.TargetSpec{Architecture: "amd64"}, compile.Func{ABI: abi.C})

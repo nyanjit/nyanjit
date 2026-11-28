@@ -2,6 +2,8 @@ package compile_test
 
 import (
 	"errors"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -28,25 +30,82 @@ func TestHardenControlBarrierPerTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := compile.Func{Context: compile.ContextExternal, Harden: true, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
-	for _, c := range []struct{ arch, barrier, clamp string }{
-		{"amd64", "lfence", ".byte 48 0f 43 c1"}, // CMOVAE RAX, RCX
-		{"arm64", "dsb sy", "csel"},
-		{"ppc64le", "ori r31, r31, 0", "isel r3, r3, r4, 0"},
-		{"riscv64", "", ""},
-		{"loong64", "", ""},
-	} {
-		listing, err := lowerListing(p, compile.TargetSpec{Architecture: c.arch}, f)
-		if c.barrier == "" {
-			if !errors.Is(err, compile.ErrUnsupported) {
-				t.Errorf("%s: hardened control flow accepted without a speculation barrier: %v", c.arch, err)
+	for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
+		for _, arch := range []string{"amd64", "arm64", "ppc64le", "riscv64", "loong64"} {
+			listing, err := lowerListing(p, compile.TargetSpec{Architecture: arch, Tier: tier}, f)
+			if arch == "riscv64" || arch == "loong64" {
+				if !errors.Is(err, compile.ErrUnsupported) {
+					t.Errorf("%s tier %d: hardened control flow accepted without a speculation barrier: %v", arch, tier, err)
+				}
+				continue
 			}
-			continue
-		}
-		if err != nil {
-			t.Fatalf("%s: %v", c.arch, err)
-		}
-		if n := strings.Count(listing, c.barrier); n < 2 || !strings.Contains(listing, c.clamp) {
-			t.Errorf("%s: %d barriers, clamp %v:\n%s", c.arch, n, strings.Contains(listing, c.clamp), listing)
+			if err != nil {
+				t.Fatalf("%s tier %d: %v", arch, tier, err)
+			}
+			if n, clamp := hardenedBounds(arch, listing); n < 2 || clamp == "" {
+				t.Errorf("%s tier %d: %d barriers, clamp %q:\n%s", arch, tier, n, clamp, listing)
+			}
 		}
 	}
+}
+
+// x86Registers names the registers of a ModRM reg field with REX.R on amd64,
+// and without it on 386.
+var x86Registers = [2][]string{
+	{"EAX", "ECX", "EDX", "EBX", "ESP", "EBP", "ESI", "EDI"},
+	{"RAX", "RCX", "RDX", "RBX", "RSP", "RBP", "RSI", "RDI", "R8", "R9", "R10", "R11", "R12", "R13", "R14", "R15"},
+}
+
+var (
+	cmovae = regexp.MustCompile(`\.byte (4[0-9a-f] )?0f 43 ([0-9a-f]{2})$`)
+	csel   = regexp.MustCompile(`csel (X\d+), X\d+, X\d+, lo$`)
+	isel   = regexp.MustCompile(`isel (r\d+), r\d+, r\d+, 0$`)
+)
+
+// clampRow returns the register that row, a listing row of arch, writes when
+// it is a bounds clamp: CMOVAE on amd64 and 386 (which the listing spells as
+// bytes), CSEL ..., lo on arm64 and ISEL ..., 0 on ppc64le.
+func clampRow(arch, row string) (string, bool) {
+	row = strings.TrimSpace(row)
+	switch arch {
+	case "amd64", "386":
+		m := cmovae.FindStringSubmatch(row)
+		if m == nil || arch == "386" && m[1] != "" {
+			return "", false
+		}
+		modrm, _ := strconv.ParseUint(m[2], 16, 8)
+		reg := int(modrm>>3) & 7
+		if arch == "386" {
+			return x86Registers[0][reg], true
+		}
+		if m[1] != "" {
+			rex, _ := strconv.ParseUint(strings.TrimSpace(m[1]), 16, 8)
+			reg |= int(rex>>2&1) << 3
+		}
+		return x86Registers[1][reg], true
+	case "arm64":
+		if m := csel.FindStringSubmatch(row); m != nil {
+			return m[1], true
+		}
+	case "ppc64le":
+		if m := isel.FindStringSubmatch(row); m != nil {
+			return m[1], true
+		}
+	}
+	return "", false
+}
+
+// hardenedBounds counts the speculation barriers in a hardened listing of
+// arch and returns the register its first bounds clamp writes, or "".
+func hardenedBounds(arch, listing string) (barriers int, clamp string) {
+	barrier := map[string]string{"amd64": "lfence", "386": "lfence", "arm64": "dsb sy", "ppc64le": "ori r31, r31, 0"}[arch]
+	for _, row := range strings.Split(listing, "\n") {
+		if strings.HasSuffix(strings.TrimSpace(row), barrier) {
+			barriers++
+		}
+		if r, ok := clampRow(arch, row); ok && clamp == "" {
+			clamp = r
+		}
+	}
+	return barriers, clamp
 }

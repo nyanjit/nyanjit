@@ -11,6 +11,7 @@ import (
 )
 
 func TestARM64MulAddResultWidth(t *testing.T) {
+	WithSSAPipeline(t) // SSA pipeline until the baseline engine has arm64 MADD W fusion (TODO.md)
 	for _, width := range []uint8{32, 64} {
 		p := &ir.Program{Arity: 3, Result: 5, Instructions: []ir.Instruction{
 			{Op: ir.OpParam, Bits: width}, {Op: ir.OpParam, Bits: width}, {Op: ir.OpParam, Bits: width},
@@ -66,6 +67,7 @@ func TestARM64MulAddResultWidth(t *testing.T) {
 }
 
 func TestARM64WordSignResultWidth(t *testing.T) {
+	WithSSAPipeline(t) // SSA pipeline until the baseline engine has arm64 W-form sign extensions (TODO.md)
 	for _, from := range []uint64{8, 16} {
 		for _, result := range []uint8{32, 64} {
 			p := &ir.Program{Arity: 1, Result: 2, Instructions: []ir.Instruction{

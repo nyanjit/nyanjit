@@ -165,6 +165,7 @@ func TestCrossAssemblyCallsUseTargetABI(t *testing.T) {
 }
 
 func TestCrossAssemblyAMD64FMAFeatures(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has FMA contraction (TODO.md)
 	for _, explicit := range []bool{false, true} {
 		b := nyanjit.NewBuilder()
 		x, y, z := b.ParamBits(64), b.ParamBits(64), b.ParamBits(64)

@@ -386,6 +386,7 @@ func TestPPC64LargeImmediateAndConditionalBranch(t *testing.T) {
 }
 
 func TestPPC64IndexedAddressingAndSpecialReportSnapshots(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has ppc64le indexed address folds (TODO.md)
 	memory, err := execution.Scratch(32)
 	if err != nil {
 		t.Fatal(err)

@@ -71,7 +71,7 @@ Carry and overflow comparisons retain `HasAnchor` and `Anchor`. A target can
 still reuse arithmetic flags when the comparison stays in the original
 segment. Moving a comparison to a later block can lose flag reuse and add
 operand transfers. Code size depends on block layout, allocation and target
-behavior as well as comparison count. In the optimized tier, values that
+behavior as well as comparison count. In the SSA pipeline, values that
 stay live across the new decision blocks can need more registers, larger
 frames and extra transfers. Code can shrink overall while individual
 programs grow several-fold, especially on 386; the baseline tier can shrink

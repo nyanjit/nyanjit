@@ -99,6 +99,7 @@ func TestFragmentMeasurePreservesAuxiliaryFlagWriters(t *testing.T) {
 }
 
 func TestFinishedUnitsDoNotRetainFragmentStreams(t *testing.T) {
+	WithSSAPipeline(t) // SSA pipeline: reads the SSA unit's fragment stream
 	for _, arch := range []string{"386", "amd64", "arm64", "riscv64", "loong64", "ppc64le"} {
 		target, err := NewTarget(TargetSpec{Architecture: arch, Tier: TierOptimized})
 		if err != nil {

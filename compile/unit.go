@@ -2,6 +2,7 @@ package compile
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"sync"
 
@@ -51,6 +52,11 @@ const (
 	boundaryExternal
 )
 
+// optimizedSSA lowers every TierOptimized program through the SSA pipeline,
+// as the tier did before it took the baseline engine.
+// NYANJIT_INTERNAL_OPTIMIZED=ssa sets it for a run.
+var optimizedSSA = os.Getenv("NYANJIT_INTERNAL_OPTIMIZED") == "ssa"
+
 // Lower selects, allocates, and lays out a program once for t, without
 // encoding bytes or registering runtime metadata. Report, Listing and
 // Template are lazy views of that one result.
@@ -90,7 +96,16 @@ func Lower(t Target, program ir.Input, f Func) (*Unit, error) {
 		return nil, ErrInvalidFunction
 	}
 	if t.resolved().spec.Tier == TierBaseline {
-		return lowerBaseline(t, program, f)
+		return lowerBaseline(t, program, f, true)
+	}
+	// TierOptimized lowers with the baseline engine where it can. Programs
+	// with vector operations, which the SSA pipeline lowers natively, and
+	// any the engine refuses (a limit, an operation it does not implement)
+	// take the SSA pipeline, whose result and errors are the tier's.
+	if !optimizedSSA && !t.resolved().ssa {
+		if u, err := lowerBaseline(t, program, f, false); err == nil || allocationCheckEnabled && allocationCheckFailure(err) {
+			return u, err
+		}
 	}
 	if len(f.Constants) != 0 {
 		bound, err := bindSymbols(program, f.Constants)
@@ -300,7 +315,10 @@ func (u *Unit) ListingSymbolic() (string, error) {
 // (LimitArguments) for too many entry parameters.
 func (u *Unit) RegisterScopes() ([]ScopeRegisterUsage, error) {
 	if u != nil && u.baseline != nil {
-		return nil, fmt.Errorf("RegisterScopes of a TierBaseline unit: %w", ErrUnsupported)
+		if u.baseline.program == nil {
+			return nil, fmt.Errorf("RegisterScopes of a TierBaseline unit: %w", ErrUnsupported)
+		}
+		return registerScopes(u.baseline.program, u.baseline.options)
 	}
 	if u == nil || u.optimizedUnit == nil || u.input == nil {
 		return nil, ErrInvalidFunction

@@ -253,6 +253,7 @@ func loopConstantRebuilds(listing string) (all, afterCall int) {
 // admitted loop: no FP constant is rebuilt in the loop except right after a
 // call, where all three are. Without homes every iteration rebuilds them.
 func TestLoopConstantHomesInstalled(t *testing.T) {
+	WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's loop constant homes
 	spec := TargetSpec{Architecture: "arm64", Tier: TierOptimized}
 	for _, c := range homeLoopShapes {
 		// The edge into a second loop is laid out inside the first, so its
@@ -285,6 +286,7 @@ func TestLoopConstantHomesInstalled(t *testing.T) {
 // outside their scope: loops whose every iteration calls, hardened code, the
 // baseline tier and the other targets.
 func TestLoopConstantHomesScope(t *testing.T) {
+	WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's loop constant homes
 	arm64 := TargetSpec{Architecture: "arm64", Tier: TierOptimized}
 	type config struct {
 		name string
@@ -491,6 +493,7 @@ func loopToLoopProgram(t *testing.T) *ir.SealedProgram {
 // get homes. With the allocation checker on, the check of A's exit edge must
 // accept B's home writes there.
 func TestLoopConstantHomesLoopToLoop(t *testing.T) {
+	WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's loop constant homes
 	with, without := homeListings(t, loopToLoopProgram(t), TargetSpec{Architecture: "arm64", Tier: TierOptimized}, homeLoopFunc(homeLoopPlain, false))
 	if with == without || strings.Count(with, "fmov D29, #") != 2 {
 		t.Errorf("both loops should hold a home in D29:\n%s", with)

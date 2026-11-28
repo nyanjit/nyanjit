@@ -77,6 +77,10 @@ type baselineUnit struct {
 	reportOnce       sync.Once
 	report           abi.Report
 	native           bool
+	// program is the source a TierOptimized unit from Lower was lowered
+	// from, for RegisterScopes; nil at TierBaseline, which does not report
+	// register scopes, and for a Stream's.
+	program ir.Input
 
 	listingOnce  sync.Once
 	listing      string
@@ -647,7 +651,7 @@ func (u *baselineUnit) templateFor(view abi.Report) (*execution.Template, error)
 
 // lowerBaseline lowers a program in the baseline tier by feeding its
 // segments to a Stream.
-func lowerBaseline(t Target, program ir.Input, f Func) (*Unit, error) {
+func lowerBaseline(t Target, program ir.Input, f Func, scalarize bool) (*Unit, error) {
 	if len(f.Constants) != 0 {
 		bound, err := bindSymbols(program, f.Constants)
 		if err != nil {
@@ -661,8 +665,11 @@ func lowerBaseline(t Target, program ir.Input, f Func) (*Unit, error) {
 		return nil, err
 	}
 	source := &view
+	if !scalarize && programHasVectors(source) {
+		return nil, errBaselineVectors
+	}
 	var vectorOperations []abi.VectorOperation
-	s, err := NewStream(t, f)
+	s, err := newBaselineStream(t, f)
 	if err != nil {
 		return nil, err
 	}
@@ -679,7 +686,7 @@ func lowerBaseline(t Target, program ir.Input, f Func) (*Unit, error) {
 			return nil, lerr
 		}
 		source, vectorOperations = scalar, ops
-		if s, err = NewStream(t, f); err != nil {
+		if s, err = newBaselineStream(t, f); err != nil {
 			return nil, err
 		}
 		err = programSegments(source, s.Segment)
@@ -692,8 +699,15 @@ func lowerBaseline(t Target, program ir.Input, f Func) (*Unit, error) {
 		return nil, err
 	}
 	u.baseline.vectorOperations = vectorOperations
+	if t.resolved().spec.Tier == TierOptimized {
+		u.baseline.program = program
+	}
 	return u, nil
 }
+
+// errBaselineVectors is lowerBaseline's refusal of a program with vector
+// operations at TierOptimized, which lowers them natively.
+var errBaselineVectors = fmt.Errorf("vector program: %w", ErrUnsupported)
 
 func programHasVectors(p *ir.Program) bool {
 	for i := range p.Instructions {

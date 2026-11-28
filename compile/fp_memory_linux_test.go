@@ -179,6 +179,7 @@ var fpLoadListing = map[string]*regexp.Regexp{
 // The same loaded bits feed FP arithmetic and a direct store. The sentinel
 // checks both the FP register representation and the exact store width.
 func TestFPDataMemoryExactBits(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has FP data loads and stores on amd64, loong64 and ppc64le (TODO.md)
 	total, bad := 0, 0
 	for _, width := range []uint8{32, 64} {
 		for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {

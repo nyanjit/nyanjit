@@ -16,6 +16,7 @@ import (
 )
 
 func TestAMD64BinaryImmediateSelectionAndExecution(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has amd64 immediate operand forms (TODO.md)
 	type binaryOp func(*builder.Builder, builder.Value, builder.Value) (builder.Value, error)
 	for _, test := range []struct {
 		name, mnemonic string

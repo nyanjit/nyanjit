@@ -15,6 +15,7 @@ import (
 )
 
 func TestScopedSpillBudgetReportsStorageLimit(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's scoped spill budget
 	// Home storage counts simultaneous regions; promoted Vars do not use it.
 	compile.WithoutVarPromotion(t)
 	tests := []struct {
@@ -77,6 +78,7 @@ func siblingScopeVars(n int) *ir.SealedProgram {
 // MaxSpillSlots values cross one edge by dominance beside 200 Vars, so
 // lowering threads them through as label parameters.
 func TestLabelParameterSpillBudgetReportsStorageLimit(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's label-parameter storage limit
 	// The Vars fill home storage.
 	compile.WithoutVarPromotion(t)
 	b := nyanjit.NewBuilder()

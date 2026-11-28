@@ -66,6 +66,7 @@ func TestRISCV64MulAddReusesDeadBase(t *testing.T) {
 }
 
 func TestRISCV64IndexedLoadReusesDeadBase(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has riscv64 indexed loads that reuse a dead base (TODO.md)
 	policy := riscv64.NewPolicy(abi.C, abi.StackNoUse)
 	for position := 0; position < 2; position++ {
 		if !policy.CanReuse(machine.SelectedInstruction{Op: machine.SelectedLoadAddress}, position) {

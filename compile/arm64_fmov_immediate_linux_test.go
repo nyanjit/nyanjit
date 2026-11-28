@@ -104,6 +104,7 @@ func TestARM64FMOVImmediateDifferential(t *testing.T) {
 }
 
 func TestARM64FMOVImmediateFloatPair(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has FMOV #imm8 float constants (TODO.md)
 	for _, width := range []uint8{32, 64} {
 		for _, and := range []bool{false, true} {
 			b := n.NewBuilder()
@@ -173,6 +174,7 @@ func TestARM64FMOVImmediateFloatPair(t *testing.T) {
 }
 
 func TestARM64FMOVImmediateReportedClobber(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has FMOV #imm8 float constants (TODO.md)
 	b := n.NewBuilder()
 	x := b.ParamBits(64)
 	b.Return(b.FAdd(x, b.Float64(1)))

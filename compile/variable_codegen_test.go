@@ -125,6 +125,7 @@ func listingLoop(t *testing.T, text string) []string {
 	return nil
 }
 func TestVarSumListingMatchesLabelLoop(t *testing.T) {
+	WithSSAPipeline(t) // SSA pipeline until the baseline engine has arm64 CBZ and CBNZ zero tests (TODO.md)
 	for _, arch := range []string{"amd64", "arm64", "riscv64", "ppc64le"} {
 		t.Run(arch, func(t *testing.T) {
 			spec := TargetSpec{Architecture: arch}
@@ -172,6 +173,7 @@ func TestVarSumListingMatchesLabelLoop(t *testing.T) {
 	}
 }
 func TestFPVarAndLabelHomes(t *testing.T) {
+	WithSSAPipeline(t) // SSA pipeline until the baseline engine has riscv64 FP Var residency (TODO.md)
 	for _, arch := range []string{"amd64", "arm64", "riscv64", "ppc64le"} {
 		spec := TargetSpec{Architecture: arch}
 		f := Func{Stack: StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 8192}}

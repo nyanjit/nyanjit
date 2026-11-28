@@ -38,14 +38,18 @@ type TargetSpec struct {
 type Tier uint8
 
 const (
-	// TierOptimized is the optimizing tier: SSA IR, selection, Var
-	// promotion and whole-function register allocation. It is the zero
-	// value.
+	// TierOptimized is the zero value. Lower lowers with the baseline
+	// engine, as TierBaseline does, and passes programs with vector
+	// operations, which it lowers natively, and programs the engine refuses
+	// (a backend limit, an operation it does not implement) to the SSA
+	// pipeline: SSA IR, selection, Var promotion and whole-function register
+	// allocation. A Stream at this tier records for the SSA pipeline.
 	TierOptimized Tier = 0
-	// TierBaseline compiles without building SSA. It records each
-	// function in a compact form, computes liveness once and allocates and
-	// encodes in one forward pass. It compiles about ten times faster than
-	// TierOptimized, with slower and larger code. NewTarget returns an error
+	// TierBaseline compiles without building SSA, with the baseline engine
+	// alone. It records each function in a compact form, computes liveness
+	// once and allocates and encodes in one forward pass; it scalarizes
+	// vector operations, and its limits are the engine's. A Stream at this
+	// tier lowers each block as it arrives. NewTarget returns an error
 	// wrapping ErrUnsupported for an architecture without a baseline tier.
 	TierBaseline Tier = 1
 )
@@ -141,6 +145,9 @@ type resolvedTarget struct {
 	// keepFlagWrites skips dead-flag elision. Only tests set it, to compare
 	// against the flag-writing forms.
 	keepFlagWrites bool
+	// ssa lowers TierOptimized programs through the SSA pipeline only, as
+	// optimizedSSA does for every target. Only tests set it (KeepFlagWrites).
+	ssa bool
 }
 
 var (

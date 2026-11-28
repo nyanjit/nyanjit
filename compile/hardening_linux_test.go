@@ -3,7 +3,6 @@
 package compile_test
 
 import (
-	"bytes"
 	"encoding/binary"
 	"errors"
 	"math"
@@ -153,25 +152,19 @@ func TestHardenControlEmitsClampAndBarrier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	template, err := lowerTemplate(p, compile.TargetSpec{}, compile.Func{Context: compile.ContextExternal, Harden: true, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	code, err := template.Bytes(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	barrier, clamp := []byte{0x0f, 0xae, 0xe8}, []byte{0x0f, 0x43, 0xc1}
-	switch runtime.GOARCH {
-	case "arm64":
-		barrier = []byte{0x9f, 0x3f, 0x03, 0xd5, 0xdf, 0x3f, 0x03, 0xd5}
-		clamp = []byte{0x00, 0x30, 0x81, 0x9a}
-	case "ppc64le":
-		barrier = []byte{0x00, 0x00, 0xff, 0x63} // ori r31, r31, 0
-		clamp = []byte{0x1e, 0x20, 0x63, 0x7c}   // isel r3, r3, r4, lt
-	}
-	if bytes.Count(code, barrier) < 2 || !bytes.Contains(code, clamp) {
-		t.Fatalf("missing bounds dependency/barriers: %x", code)
+	f := compile.Func{Context: compile.ContextExternal, Harden: true, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
+	for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
+		spec := compile.TargetSpec{Tier: tier}
+		if _, err := lowerTemplate(p, spec, f); err != nil {
+			t.Fatal(err)
+		}
+		listing, err := lowerListing(p, spec, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, clamp := hardenedBounds(runtime.GOARCH, listing); n < 2 || clamp == "" {
+			t.Fatalf("tier %d: missing bounds dependency/barriers (%d barriers, clamp %q):\n%s", tier, n, clamp, listing)
+		}
 	}
 }
 
@@ -384,47 +377,44 @@ func TestHardenControlReportIncludesClampedArgument(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, err := lowerUnit(p, compile.TargetSpec{Architecture: "amd64"}, compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 640}, Harden: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The clamp selects the index or zero in RAX (CMOVAE RAX, RCX) and
-	// writes the result back where the index lives: the C argument register
-	// RSI, a copy of it, or, when RAX or RCX holds the copy, that register's
-	// save slot, which the clamp's restore reloads.
-	listing, err := u.Listing()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var rows []string
-	for _, line := range strings.Split(listing, "\n") {
-		if _, instruction, ok := strings.Cut(line, "  "); ok {
-			rows = append(rows, instruction)
+	for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
+		u, err := lowerUnit(p, compile.TargetSpec{Architecture: "amd64", Tier: tier}, compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 640}, Harden: true})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	clamped := ""
-	saved := map[string]string{} // the register last stored to each slot
-	for i, row := range rows {
-		if slot, register, ok := strings.Cut(strings.TrimPrefix(row, "mov qword ptr "), ", "); ok && strings.HasPrefix(row, "mov qword ptr [RSP") {
-			saved[slot] = register
+		// The clamp (CMOVAE) writes the index register, or a register whose
+		// value the next row moves back where the index lives; either way
+		// the register the index ends in is written and reported.
+		listing, err := u.Listing()
+		if err != nil {
+			t.Fatal(err)
 		}
-		if row != ".byte 48 0f 43 c1" || i+1 == len(rows) {
-			continue
+		var rows []string
+		for _, line := range strings.Split(listing, "\n") {
+			if _, instruction, ok := strings.Cut(line, "  "); ok {
+				rows = append(rows, instruction)
+			}
 		}
-		destination, source, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(rows[i+1], "mov "), "qword ptr "), ", ")
-		if source != "RAX" {
+		clamped := ""
+		for i, row := range rows {
+			destination, ok := clampRow("amd64", row)
+			if !ok {
+				continue
+			}
+			if i+1 < len(rows) {
+				if back, source, ok := strings.Cut(strings.TrimPrefix(rows[i+1], "mov "), ", "); ok && source == destination {
+					destination = back
+				}
+			}
+			clamped = destination
 			break
 		}
-		if register := saved[destination]; register == "RAX" || register == "RCX" {
-			destination = register
+		if clamped == "" || strings.Contains(clamped, "[") {
+			t.Fatalf("tier %d: no register clamp in:\n%s", tier, listing)
 		}
-		clamped = destination
-	}
-	if clamped == "" || strings.Contains(clamped, "[") {
-		t.Fatalf("no register clamp write-back in:\n%s", listing)
-	}
-	if !slices.Contains(u.Report().ClobberedRegisters(), clamped) {
-		t.Fatalf("clamped index register %s missing from clobbers: %v\n%s", clamped, u.Report().ClobberedRegisters(), listing)
+		if !slices.Contains(u.Report().ClobberedRegisters(), clamped) {
+			t.Fatalf("tier %d: clamped index register %s missing from clobbers: %v\n%s", tier, clamped, u.Report().ClobberedRegisters(), listing)
+		}
 	}
 }
 
@@ -505,23 +495,19 @@ func TestHardenConstantBoundEmitsClamp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	template, err := lowerTemplate(p, compile.TargetSpec{}, compile.Func{Context: compile.ContextExternal, Harden: true, ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 240}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	code, err := template.Bytes(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	clamp := []byte{0x0f, 0x43, 0xc1}
-	switch runtime.GOARCH {
-	case "arm64":
-		clamp = []byte{0, 0x30, 0x81, 0x9a}
-	case "ppc64le":
-		clamp = []byte{0x1e, 0x20, 0x63, 0x7c} // isel r3, r3, r4, lt
-	}
-	if !bytes.Contains(code, clamp) {
-		t.Fatal("constant bounds edge omitted clamp")
+	f := compile.Func{Context: compile.ContextExternal, Harden: true, ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 240}}
+	for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
+		spec := compile.TargetSpec{Tier: tier}
+		if _, err := lowerTemplate(p, spec, f); err != nil {
+			t.Fatal(err)
+		}
+		listing, err := lowerListing(p, spec, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, clamp := hardenedBounds(runtime.GOARCH, listing); clamp == "" {
+			t.Fatalf("tier %d: constant bounds edge omitted clamp:\n%s", tier, listing)
+		}
 	}
 }
 

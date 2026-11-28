@@ -31,8 +31,8 @@ func (b *Builder) Set(v Var, x Value)    // x must have v's type
 
 A `Var` is declared with a required initial value, so every `Get` reads a defined value. Declarations belong to the owning scope’s entry sequence, before its first branch; this prevents a path from bypassing initialization without undefined-read analysis. `Get` and `Set` are valid anywhere inside the owning scope, including nested scopes and blocks bound after the declaration. They are rejected after the owning scope's `Leave`. A value returned by `Get` is an ordinary value, usable in the blocks it dominates; later `Set` calls do not change it.
 
-The optimized tier may promote Vars to SSA values or retain homes; the baseline
-tier keeps homes cached in registers. Both preserve the same snapshot and scope
+The SSA pipeline may promote Vars to SSA values or retain homes; the baseline
+engine, which both tiers use, keeps homes cached in registers. Both preserve the same snapshot and scope
 semantics. A capture is an immutable variable of the enclosing scope. Raw IR
 records variable types and owning scopes, and Validate rejects out-of-scope use.
 

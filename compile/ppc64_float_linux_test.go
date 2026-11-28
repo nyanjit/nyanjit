@@ -113,6 +113,7 @@ func ppcFloatEqual(width uint8, got, want uint64) bool {
 }
 
 func TestPPC64FloatingArithmeticAndFMA(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has ppc64le FP register choice and FMA contraction (TODO.md)
 	for _, width := range []uint8{32, 64} {
 		values := []uint64{0, 0x8000000000000000, math.Float64bits(1), math.Float64bits(-3.5), math.Float64bits(1.0 / 3), math.Float64bits(1e100), math.Float64bits(1e-100), 1, 0x8000000000000001, 0x7fefffffffffffff, 0x0010000000000000, 0x000fffffffffffff, 0x7ff0000000000000, 0xfff0000000000000, 0x7ff8000000000001, 0x7ff0000000000001}
 		if width == 32 {
@@ -181,6 +182,7 @@ func TestPPC64FloatingArithmeticAndFMA(t *testing.T) {
 }
 
 func TestPPC64DeferredMultiplyAddContractsWithOneRounding(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has FMA contraction (TODO.md)
 	for _, width := range []uint8{32, 64} {
 		for _, form := range []string{"explicit", "multiply first", "multiply second", "staged"} {
 			t.Run(fmt.Sprintf("%d/%s", width, form), func(t *testing.T) {

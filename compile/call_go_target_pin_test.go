@@ -37,6 +37,7 @@ func callGoThroughNarrowCast(t *testing.T) *ir.SealedProgram {
 // word size decided this, so 386 code emitted on a 64-bit host differed from
 // 386's own, and 64-bit code emitted on a 386 host differed from theirs.
 func TestCallGoTargetPinUsesTargetWidth(t *testing.T) {
+	WithSSAPipeline(t) // SSA pipeline: pins an SSA listing frozen on a 386 host
 	withVarPromotion(t)
 	sealed := callGoThroughNarrowCast(t)
 	if sealed.Instructions()[1].Op != ir.OpSet || sealed.Instructions()[2].Op != ir.OpGet {

@@ -78,6 +78,7 @@ var i386SpillPattern = regexp.MustCompile(`\nmov dword ptr \[ESP \+ \d+\], E\w+\
 // ESI or EDI with the AND masks, spilling nothing to make room. Both compute
 // Go's result on 386.
 func TestI386BytePreference(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has 386 byte registers (TODO.md)
 	f := compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 1 << 14}}
 	inByte := regexp.MustCompile(`\nshl E[ABCD]X, 1\nmovzx E[ABCD]X, [ABCD]L\n(.*\n)*add E[ABCD]X, E\w+\nmovzx E[ABCD]X, [ABCD]L\n(.*\n)*shr E[ABCD]X, 2\nmovzx E[ABCD]X, [ABCD]L\n`)
 	inOther := regexp.MustCompile(`\nshl E(SI|DI), 1\nand E(SI|DI), 0xff\n(.*\n)*add E(SI|DI), E\w+\nand E(SI|DI), 0xff\n(.*\n)*shr E(SI|DI), 2\nand E(SI|DI), 0xff\n`)
@@ -144,6 +145,7 @@ func i386BigEndianStore16() (*ir.SealedProgram, error) {
 // the byte registers copies it into a free one instead of borrowing EAX or
 // ECX around a spill. On 386 the stored bytes are big-endian.
 func TestI386ByteStore(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has 386 byte stores (TODO.md)
 	p, err := i386BigEndianStore16()
 	if err != nil {
 		t.Fatal(err)

@@ -43,6 +43,7 @@ func TestARM64MutableParameterUsesResultRegister(t *testing.T) {
 }
 
 func TestReturnedVariableUsesResultRegister(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's Var promotion
 	accumulate := n.NewBuilder()
 	params := []n.Value{accumulate.ParamBits(64), accumulate.ParamBits(64), accumulate.ParamBits(64)}
 	sum := accumulate.Var(accumulate.ConstBits(64, 0))

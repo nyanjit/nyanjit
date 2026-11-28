@@ -56,6 +56,7 @@ func i386MaskKernel(w uint8, build func(b *n.Builder, x, y n.Value) n.Value, rea
 // branch keeps the AND that sets it, with no compare; the baseline masks
 // with MOVZX in both cases. On 386 every kernel computes Go's result.
 func TestI386MaskListings(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has 386 AND as the flag source (TODO.md)
 	values := []uint64{0, 1, 2, 0x5a, 0x7f, 0x80, 0xff, 0x100, 0x7fff, 0x8000, 0xffff, 0x1234}
 	movzx := regexp.MustCompile(`\nmovzx E\w+, \w+\n`)
 	read := regexp.MustCompile(`\nand (E\w+), 0x(ff|ffff)\nj(e|nz?) `)

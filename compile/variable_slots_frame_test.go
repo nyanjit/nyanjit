@@ -54,6 +54,7 @@ var variableSlotManagedFeat []byte
 var variableSlotManagedFlat []byte
 
 func TestVariableSlotsManagedFrame(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has sibling Var slot sharing (TODO.md)
 	for _, c := range []struct {
 		source    []byte
 		arch      string

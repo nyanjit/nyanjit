@@ -85,6 +85,7 @@ var flag386Builds = []struct {
 // TestI386FlagListings lowers flag386Builds for 386 at the optimized tier:
 // the branch reads the flags of the arithmetic.
 func TestI386FlagListings(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has 386 branches on arithmetic flags (TODO.md)
 	funcs := []compile.Func{
 		{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 1 << 14}},
 		{ABI: abi.C},

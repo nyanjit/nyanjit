@@ -9,6 +9,7 @@ import (
 )
 
 func TestFPResidencyChainKeepsValuesInFPRegisters(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has amd64 FP value residency (TODO.md)
 	for _, arch := range []string{"amd64", "386", "arm64", "riscv64", "loong64", "ppc64le"} {
 		b := nyanjit.NewBuilder()
 		x := b.Param()

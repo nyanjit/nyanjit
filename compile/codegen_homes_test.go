@@ -140,6 +140,7 @@ func rotatedLoop(perm []int, float bool) *ir.SealedProgram {
 // the labels it passes through, so a body whose parameters are the head's
 // rotated by one compiles to the same size as one in the head's order.
 func TestLabelHomesFollowValues(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's label homes
 	for _, arch := range codegenTargets {
 		for _, float := range []bool{false, true} {
 			for _, k := range []int{6, 14} {
@@ -206,6 +207,7 @@ func labelChain(values, blocks int) *ir.SealedProgram {
 // and parameter past the registers (two words each for 386 pairs), more than
 // the spill storage limit.
 func TestLabelSlotsShared(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has sibling label slot sharing (TODO.md)
 	for _, arch := range codegenTargets {
 		frame := func(blocks int) int {
 			target, err := compile.NewTarget(compile.TargetSpec{Architecture: arch})

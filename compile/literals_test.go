@@ -10,6 +10,7 @@ import (
 )
 
 func TestFloatLiteralPoolListings(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has 386 FP literal pool loads (TODO.md)
 	for _, arch := range []string{"amd64", "386", "arm64", "riscv64", "loong64", "ppc64le"} {
 		for _, w := range []uint8{32, 64} {
 			b := nyanjit.NewBuilder()

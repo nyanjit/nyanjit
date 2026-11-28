@@ -30,6 +30,7 @@ func float386Bits(w uint8, x float64) uint64 {
 }
 
 func Test386ScalarFloat(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has exact 386 XMM clobber reports (TODO.md)
 	for _, w := range []uint8{32, 64} {
 		for _, stack := range []abi.StackPractice{abi.StackNoUse, abi.StackPlatform} {
 			for _, flavor := range []abi.Flavor{abi.C, abi.Go} {

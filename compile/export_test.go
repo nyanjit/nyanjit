@@ -30,14 +30,26 @@ type CompileScratch = compileScratch
 func (s *CompileScratch) Retained() int { return s.retained }
 
 // KeepFlagWrites resolves spec into a target that lowers without dead-flag
-// elision, so instructions keep their flag-writing forms. It is not cached.
+// elision, so instructions keep their flag-writing forms; dead-flag elision
+// is the SSA pipeline's, so TierOptimized lowers through it. It is not
+// cached.
 func KeepFlagWrites(spec TargetSpec) (Target, error) {
 	t, err := resolveTarget(spec)
 	if err != nil {
 		return nil, err
 	}
-	t.keepFlagWrites = true
+	t.keepFlagWrites, t.ssa = true, true
 	return t, nil
+}
+
+// WithSSAPipeline lowers TierOptimized programs through the SSA pipeline for
+// the rest of t, for tests of that pipeline's mechanisms and of its
+// peepholes the baseline engine does not have yet. Tests that use it must
+// not run in parallel.
+func WithSSAPipeline(t interface{ Cleanup(func()) }) {
+	old := optimizedSSA
+	optimizedSSA = true
+	t.Cleanup(func() { optimizedSSA = old })
 }
 
 // EncodedBytes returns u's unlinked machine code.

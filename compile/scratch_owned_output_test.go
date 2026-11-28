@@ -16,6 +16,7 @@ import (
 // program aliasing scratch would hold the later lowerings' instructions (or,
 // with nyanjit_scratch_poison, poison) instead of its own.
 func TestScratchReuseLeavesUnitPhysicalOwned(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline: reads the SSA unit's physical code
 	programs := []*ir.SealedProgram{workload.Chain(53), workload.FP(13), workload.Loops(19), workload.Scopes(17), workload.Pressure(24)}
 	f := compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 65536}}
 	for _, arch := range []string{"386", "amd64", "arm64", "riscv64", "ppc64le", "loong64"} {
@@ -57,6 +58,7 @@ func TestScratchReuseLeavesUnitPhysicalOwned(t *testing.T) {
 // Finishing the literal pool appends its data instruction to the owned
 // program, which reserves room for it instead of being copied.
 func TestLiteralPoolFinishKeepsProgramStorage(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline: reads the SSA unit's program storage
 	f := compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 65536}}
 	target, err := compile.NewTarget(compile.TargetSpec{Architecture: "arm64"})
 	if err != nil {

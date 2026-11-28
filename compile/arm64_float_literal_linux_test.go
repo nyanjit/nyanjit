@@ -180,6 +180,7 @@ func TestARM64FloatConstantAcrossCallAndLoop(t *testing.T) {
 }
 
 func TestARM64FloatConstantPoolForms(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has MOVI #0 and FMOV #imm8 float constants (TODO.md)
 	for _, tc := range []struct {
 		name string
 		bits uint8

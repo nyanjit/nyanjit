@@ -12,6 +12,7 @@ import (
 )
 
 func TestConstantMultiplyUsesAddressArithmetic(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has LEA and shifted-add multiplies by 3, 5 and 9 (TODO.md)
 	for _, arch := range []string{"amd64", "arm64", "386"} {
 		for _, factor := range []uint64{3, 5, 9} {
 			for _, reverse := range []bool{false, true} {

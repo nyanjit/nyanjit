@@ -68,6 +68,7 @@ func switchListing(t *testing.T, arch string, tier compile.Tier, harden bool, pr
 // without a branch; Harden and the baseline tier keep compare trees, so
 // they emit no indirect jump.
 func TestSwitchJumpTableListings(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's jump tables
 	dense := switchProgram(t, 32, 16, 16, func(i int) int { return i })
 	for arch, sequence := range switchSequences {
 		t.Run(arch, func(t *testing.T) {
@@ -104,6 +105,7 @@ func TestSwitchJumpTableListings(t *testing.T) {
 // Below the thresholds, and for a 64-bit selector on 386, the optimized
 // tier keeps a compare tree.
 func TestSwitchJumpTableThresholds(t *testing.T) {
+	compile.WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's jump tables
 	cases := []struct {
 		name    string
 		program *ir.SealedProgram

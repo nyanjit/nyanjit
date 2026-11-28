@@ -349,6 +349,7 @@ func TestLoopAlignmentX86Nops(t *testing.T) {
 }
 
 func TestLoopAlignmentHardenedBarriers(t *testing.T) {
+	WithSSAPipeline(t) // SSA pipeline: reads the SSA unit's physical code
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
 	n := pb.Param(entry, ir.Scalar(64))

@@ -10,8 +10,8 @@ except hardened entries, whose placement is only 16-byte aligned.
 
 | Tier | Use |
 |------|-----|
-| `compile.TierOptimized` | More compilation work to improve generated code. |
-| `compile.TierBaseline` | Faster compilation with different allocation and code-selection tradeoffs. |
+| `compile.TierOptimized` | `compile.Lower` lowers with the baseline engine; programs with vector operations, which it lowers natively, and programs the engine refuses (a backend limit or an operation it does not implement) take the SSA pipeline. A Stream at this tier records for the SSA pipeline. |
+| `compile.TierBaseline` | The baseline engine alone, for Lower and Streams: vector operations are scalarized, and the engine's limits are the tier's. A Stream lowers each block as it arrives. |
 
 Both tiers support amd64, arm64, 386, riscv64, loong64 and ppc64le. They share value, scope, Var and operation semantics. Generated code and resource use can differ; a valid program can hit a tier-specific backend limit. See the [README performance tables](../README.md#performance) for measurements.
 
@@ -50,7 +50,7 @@ Segment storage may be reused after Segment returns. The compiler retains neithe
 
 ## Results and limits
 
-Both tiers return a `compile.Unit` with Report, Listing and Template operations. Reports describe actual code; byte identity between tiers is not promised. Baseline RegisterScopes returns ErrUnsupported. At the optimized tier, managed cross-target listings require ListingSymbolic because concrete runtime gateways belong to the target process; the baseline tier's Listing is always symbolic (its gateway loads have a fixed length, so offsets still match the template) and works for any target.
+Both tiers return a `compile.Unit` with Report, Listing and Template operations. Reports describe actual code; byte identity between tiers is not promised. RegisterScopes of a TierBaseline unit returns ErrUnsupported. When the SSA pipeline lowers a unit, managed cross-target listings require ListingSymbolic because concrete runtime gateways belong to the target process; the baseline engine's Listing is always symbolic (its gateway loads have a fixed length, so offsets still match the template) and works for any target.
 
 Both tiers support ContextGoManaged and the same [hardening guarantees](optional-hardening-design.md), subject to target restrictions. Baseline vectors/masks use scalar legalization. Hardened control flow is unsupported on riscv64/loong64; 386 lacks FMA and 128-bit results. A baseline Stream rejects raw vector/mask label parameters. Frame requirements differ and must satisfy execution limits at Template/Bind.
 

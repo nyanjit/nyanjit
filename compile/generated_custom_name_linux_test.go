@@ -13,6 +13,7 @@ import (
 )
 
 func TestGeneratedGoCallCustomNameRejected(t *testing.T) {
+	WithSSAPipeline(t) // SSA pipeline: encodes through the SSA unit
 	if !goregister.Supported() {
 		t.Skip("registration disabled")
 	}
