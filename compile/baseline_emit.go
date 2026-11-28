@@ -160,8 +160,9 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		s.sizeErr = false
 		return nil, fmt.Errorf("baseline: an operation does not encode: %w", ErrBackendLimit)
 	}
-	// Callee-saved registers the body writes are saved in the frame.
-	saved := a.used & e.calleeSavedMask()
+	// Callee-saved registers the body writes, or its calls clobber (a call
+	// whose effect says so), are saved in the frame.
+	saved := (a.used | a.callers) & e.calleeSavedMask()
 	saveBase := a.nslots
 	slots := int(a.nslots) + bits.OnesCount64(saved)
 	if slots > e.m.spillLimit {
