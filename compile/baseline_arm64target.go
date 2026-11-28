@@ -72,6 +72,7 @@ type arm64Encoder interface {
 	Literal(machine.Instruction) error
 	Jump(int)
 	JumpIfForm(op.BranchCondition, int, bool)
+	BranchZero(backend.Register, uint8, bool, int, bool)
 	CallC()
 	Syscall()
 	FrameEnter(int)
@@ -585,6 +586,11 @@ func arm64EncodeOne(e *baselineEngine, a arm64Encoder, p *bPhys, pc int, labels 
 		target := pc
 		if labels != nil {
 			target = int(labels[p.imm])
+		}
+		if p.d != 0 {
+			// compactZeroBranch: CBZ or CBNZ.
+			a.BranchZero(breg(p.b), p.w, p.sub == uint8(ir.BranchNotEqual), target, p.k == pkJumpIfLong)
+			return nil
 		}
 		a.JumpIfForm(op.BranchCondition(p.sub), target, p.k == pkJumpIfLong)
 	case pkCall:

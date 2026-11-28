@@ -410,6 +410,10 @@ func (loong64BaselineArch) memoryFold(r *bRec, disp uint64, indexed bool) bool {
 
 func (loong64BaselineArch) longBranch(p *bPhys, pc, target int) bool {
 	d := target - pc
+	if p.d != 0 {
+		// BEQZ and BNEZ reach ±4 MiB.
+		return d < -(1<<22) || d >= 1<<22
+	}
 	return d < -(1<<17) || d >= 1<<17
 }
 
@@ -674,6 +678,11 @@ func loong64EncodeOne(e *baselineEngine, a *targetloong64.ByteAssembler, p *bPhy
 		target := pc
 		if labels != nil {
 			target = int(labels[p.imm])
+		}
+		if p.d != 0 {
+			// compactZeroBranch: BEQZ or BNEZ.
+			a.BranchZeroRange(breg(p.b), 64, p.sub == uint8(ir.BranchNotEqual), target, p.k == pkJumpIfLong, false)
+			return nil
 		}
 		a.JumpIfRange(op.BranchCondition(p.sub), target, p.k == pkJumpIfLong, false)
 	case pkCall:

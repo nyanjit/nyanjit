@@ -302,7 +302,7 @@ func (x ppc64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 			return 32
 		}
 		return 28
-	case pkSpill, pkReload, pkCmp, pkJump, pkJumpIf, pkRet:
+	case pkSpill, pkReload, pkCmp, pkJump, pkJumpIf, pkRet, pkSetCount:
 		return 4
 	case pkCmpImm:
 		if int64(p.imm) >= 0 {
@@ -597,6 +597,8 @@ func (ppc64BaselineArch) adjustReport(u *baselineUnit, r *abi.EmissionReport) {
 		switch p.k {
 		case pkCmp, pkCmpImm:
 			cr |= 1
+		case pkSetCount:
+			ctr = true
 		case pkCall:
 			lr, ctr, carry, fpscr = true, true, true, true
 			cr |= 1<<0 | 1<<1 | 1<<5 | 1<<6 | 1<<7
@@ -951,6 +953,19 @@ func ppc64EncodeOne(e *baselineEngine, o *ppcOut, ps []bPhys, i int, pc int, lab
 		if labels != nil {
 			target = int(labels[p.imm])
 		}
+		if p.d == ctrBranch {
+			// BDNZ; the long form is BDZ over a B.
+			if p.k == pkJumpIf {
+				o.emit(ppcI{Op: targetppc64.Bc, BO: 16, Imm: int64(target - pc)})
+				return nil
+			}
+			if d := target - pc - 4; d < -(1<<25) || d > 1<<25-4 {
+				return &LimitError{Kind: LimitBranchRange, Needed: d / 4, Limit: 1 << 23, Arch: "ppc64le", Detail: "baseline branch"}
+			}
+			o.emit(ppcI{Op: targetppc64.Bc, BO: 18, Imm: 8})
+			o.emit(ppcI{Op: targetppc64.B, Imm: int64(target - pc - 4)})
+			return nil
+		}
 		cond := op.BranchCondition(p.sub)
 		if p.k == pkJumpIf {
 			bo, bi := ppcBranchBits(cond)
@@ -993,6 +1008,8 @@ func ppc64EncodeOne(e *baselineEngine, o *ppcOut, ps []bPhys, i int, pc int, lab
 		o.expand(e, machine.Instruction{Op: machine.OpTailCall, Imm: p.imm})
 	case pkRet:
 		o.emit(ppcI{Op: targetppc64.Blr})
+	case pkSetCount:
+		o.emit(ppcI{Op: targetppc64.Mtctr, A: gr(p.a)})
 	case pkFloatABI:
 		// FPRs pass binary32 in double format.
 		if p.a >= fpBase {

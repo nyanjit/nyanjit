@@ -234,6 +234,9 @@ func (e *baselineEngine) finish() (*Unit, error) {
 			return nil, checkErr
 		}
 	}
+	if e.options.PreferCompactLoops && e.target.architecture == "ppc64le" {
+		pro = e.ctrLoops(pro)
+	}
 	loopPadding := false
 	if e.options.LoopAlignment != 0 {
 		s.labels = growInt32(s.labels, int(a.labels))

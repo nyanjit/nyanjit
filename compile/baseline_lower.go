@@ -51,6 +51,8 @@ const (
 	// register, b the base and c an index register, or noReg with the
 	// displacement in imm.
 	pkMemory
+	// pkSetCount moves a into ppc64le's CTR for a countdown loop (ctrLoops).
+	pkSetCount
 )
 
 // bPhys is one physical operation (16 bytes). Registers use the engine's
@@ -749,6 +751,11 @@ func (e *baselineEngine) branchCompare(n *bPred, t, f, next int32) {
 		e.jumpIf(c, t, f, next)
 		return
 	}
+	if e.compactZeroBranch(n) {
+		left := e.predicateOperand(n.value, e.m.transit)
+		e.zeroJumpIf(n.cond, w, left, t, f, next)
+		return
+	}
 	if c, ok := e.fusedCompareBranch(n); ok {
 		e.jumpIf(c, t, f, next)
 		return
@@ -784,6 +791,33 @@ func (e *baselineEngine) jumpIf(cond ir.BranchCondition, t, f, next int32) {
 		e.put(bPhys{k: pkJumpIf, sub: uint8(cond ^ 1), imm: uint64(f)})
 	default:
 		e.put(bPhys{k: pkJumpIf, sub: uint8(cond), imm: uint64(t)})
+		e.put(bPhys{k: pkJump, imm: uint64(f)})
+	}
+}
+
+// compactZeroBranch reports whether leaf n, a zero test of a decrement by
+// one, branches on the register with PreferCompactLoops (arm64 CBZ and
+// CBNZ, loong64 BEQZ and BNEZ), as machine.FuseZeroLoops does: the
+// decrement then sets no flags.
+func (e *baselineEngine) compactZeroBranch(n *bPred) bool {
+	if !e.options.PreferCompactLoops || e.archID != archARM64 && e.target.architecture != "loong64" ||
+		n.withValue || n.imm != 0 || n.cond != ir.BranchEqual && n.cond != ir.BranchNotEqual || n.value >= e.alloc.nrec {
+		return false
+	}
+	r := &e.recs[n.value]
+	return r.op == ir.OpSub && (r.bits == 32 || r.bits == 64) && e.immediateIs(r.b, 1)
+}
+
+// zeroJumpIf is jumpIf for a test of register v (w bits) against zero:
+// cond is BranchEqual or BranchNotEqual. Its records carry d = 1.
+func (e *baselineEngine) zeroJumpIf(cond ir.BranchCondition, w uint8, v int8, t, f, next int32) {
+	switch next {
+	case f:
+		e.put(bPhys{k: pkJumpIf, sub: uint8(cond), w: w, b: v, d: 1, imm: uint64(t)})
+	case t:
+		e.put(bPhys{k: pkJumpIf, sub: uint8(cond ^ 1), w: w, b: v, d: 1, imm: uint64(f)})
+	default:
+		e.put(bPhys{k: pkJumpIf, sub: uint8(cond), w: w, b: v, d: 1, imm: uint64(t)})
 		e.put(bPhys{k: pkJump, imm: uint64(f)})
 	}
 }
