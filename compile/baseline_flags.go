@@ -102,7 +102,7 @@ func (e *baselineEngine) arithmeticFlagBranch(n *bPred) (op.BranchCondition, boo
 	zeroSign := true
 	switch {
 	case !n.withValue && n.imm == 0:
-		v, _ := e.flagAlias(n.value)
+		v, extends := e.flagAlias(n.value)
 		if v != src {
 			return 0, false
 		}
@@ -110,6 +110,12 @@ func (e *baselineEngine) arithmeticFlagBranch(n *bPred) (op.BranchCondition, boo
 		case ir.BranchEqual, ir.BranchNotEqual:
 			c = n.cond
 		case ir.BranchLess, ir.BranchGreaterEqual:
+			// A predicate reads the register image, which zero-extends a
+			// narrow value: only a sign extension to 64 bits puts the
+			// operation's sign in the image's.
+			if s.bits < 64 && !extends {
+				return 0, false
+			}
 			// arm64 encodes some 32-bit AND immediates in the 64-bit form,
 			// whose N is bit 63.
 			if e.archID == archARM64 && s.op == ir.OpAnd && s.bits == 32 && a.main[a.cmpAt-1].k == pkOpImm {
@@ -123,8 +129,11 @@ func (e *baselineEngine) arithmeticFlagBranch(n *bPred) (op.BranchCondition, boo
 			return 0, false
 		}
 	case s.op == ir.OpSub && n.value == s.a && e.valueBits(n.value) == s.bits &&
+		(s.bits == 64 || n.cond == ir.BranchEqual || n.cond == ir.BranchNotEqual || n.cond >= ir.BranchBelow) &&
 		(n.withValue && n.other == s.b || !n.withValue && a.main[a.cmpAt-1].k == pkOpImm && e.immediateIs(s.b, uint64(n.imm))):
-		// SUB sets the flags of CMP a, b.
+		// SUB sets the flags of CMP a, b. The compare reads the register
+		// images, which order narrow values as unsigned: a narrow SUB
+		// decides only equality and the unsigned conditions.
 		c, zeroSign = n.cond, false
 	case s.op == ir.OpAdd && n.withValue && n.value == src && (n.other == s.a || n.other == s.b) &&
 		(n.cond == ir.BranchBelow || n.cond == ir.BranchAboveEqual) &&
@@ -212,8 +221,14 @@ func (e *baselineEngine) overflowLeaf(n *bPred, blk *bBlock) (op.BranchCondition
 		if n.withValue || n.imm != 0 || n.cond != ir.BranchLess && n.cond != ir.BranchGreaterEqual || !in(n.value) {
 			return 0, false
 		}
+		// A narrow test reads the sign extension of the AND: the register
+		// image of the AND itself is never negative.
 		v := n.value
-		if r := &e.recs[v]; r.op == ir.OpSignExtend && uint8(r.imm) == w && w < 64 {
+		if w < 64 {
+			r := &e.recs[v]
+			if r.op != ir.OpSignExtend || uint8(r.imm) != w || r.bits != 64 {
+				return 0, false
+			}
 			v = r.a
 		}
 		if !in(v) {

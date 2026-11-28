@@ -122,23 +122,25 @@ func TestNarrowSignedZeroComparisons(t *testing.T) {
 				if runtime.GOOS != "linux" {
 					continue
 				}
-				for _, f := range []compile.Func{
-					{ABI: abi.C},
-					{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 240}},
-					{ABI: abi.Go},
-					{ABI: abi.Go, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 240}},
-				} {
-					code, err := nyanjit.Compile(program, compile.TargetSpec{}, f)
-					if err != nil {
-						t.Fatalf("%v %+v: %v", c, f, err)
-					}
-					for _, x := range []uint32{0, 1, 0x7ffffffe, 0x7fffffff, 0x80000000, 0xfffffffe, 0xffffffff} {
-						lo, hi, err := code.CallPair(execution.Words(x)...)
-						if got, want := execution.Wide(lo, hi), c.want(x, registerBits); err != nil || got != want {
-							t.Errorf("%v ABI%d stack%d: f(%#x) = %#x, %v; want %#x", c, f.ABI, f.Stack.Practice, x, execution.Wide(lo, hi), err, c.want(x, registerBits))
+				for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
+					for _, f := range []compile.Func{
+						{ABI: abi.C},
+						{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 240}},
+						{ABI: abi.Go},
+						{ABI: abi.Go, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 240}},
+					} {
+						code, err := nyanjit.Compile(program, compile.TargetSpec{Tier: tier}, f)
+						if err != nil {
+							t.Fatalf("%v tier %d %+v: %v", c, tier, f, err)
 						}
+						for _, x := range []uint32{0, 1, 0x7ffffffe, 0x7fffffff, 0x80000000, 0xfffffffe, 0xffffffff} {
+							lo, hi, err := code.CallPair(execution.Words(x)...)
+							if got, want := execution.Wide(lo, hi), c.want(x, registerBits); err != nil || got != want {
+								t.Errorf("%v tier %d ABI%d stack%d: f(%#x) = %#x, %v; want %#x", c, tier, f.ABI, f.Stack.Practice, x, execution.Wide(lo, hi), err, c.want(x, registerBits))
+							}
+						}
+						code.Close()
 					}
-					code.Close()
 				}
 			}
 		}
