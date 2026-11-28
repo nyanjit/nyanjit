@@ -8,6 +8,7 @@ import (
 
 	"github.com/moriyoshi/nyanjit/backend"
 	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/moriyoshi/nyanjit/backend/op"
 	"github.com/moriyoshi/nyanjit/ir"
 )
 
@@ -47,6 +48,7 @@ const (
 	rfEffect         // call: imm indexes effects
 	rfAddress        // OpAdd or OpAddScaled by 1: the next record is a load or store at this address
 	rfDeferred       // OpFCompare: its branch leaf emits it (deferCompares)
+	rfFlagOnly       // an overflow test's value that its branch decides from flags (markOverflowLeaves)
 )
 
 // bRec is one instruction in the baseline's compact form (32 bytes, no
@@ -99,10 +101,15 @@ type bPred struct {
 	imm         int64
 	value       uint32
 	other       uint32
+	anchor      uint32 // with hasAnchor: the arithmetic value whose flags the comparison mirrors
 	left, right int32
 	kind        ir.PredicateKind
 	cond        ir.BranchCondition
 	withValue   bool
+	hasAnchor   bool
+	// flagOnly: an overflow test that flagCond decides (markOverflowLeaves).
+	flagOnly bool
+	flagCond op.BranchCondition
 }
 
 type bVar struct {
@@ -894,6 +901,9 @@ func (e *baselineEngine) predicateNode(n *ir.PredicateExpr, end int, left, right
 		p.value = uint32(n.Value)
 		if n.WithValue {
 			p.other = uint32(n.Other)
+		}
+		if n.HasAnchor && n.Anchor >= 0 && n.Anchor < end {
+			p.anchor, p.hasAnchor = uint32(n.Anchor), true
 		}
 	case ir.PredicateAnd, ir.PredicateOr:
 		if left < 0 || right < 0 {

@@ -53,33 +53,44 @@ func (e *baselineEngine) noteCompare(i uint32, r *bRec, dst int8, src [3]int8) {
 	}
 }
 
-// fusedCompare returns the condition that decides value v from the live
-// flags: v is the last OpCompare (or arm64 OpAnd) of the block and nothing
-// since has changed the flags.
+// fusedCompare returns the condition that holds from the live flags exactly
+// when value v is nonzero: v is the block's flag source, its last OpCompare
+// or the arithmetic noteFlagSource noted, and nothing since has changed the
+// flags.
 func (e *baselineEngine) fusedCompare(v uint32) (op.BranchCondition, bool) {
 	a := &e.alloc
 	if a.cmp < 0 || v != uint32(a.cmp) || a.cmpBlock != a.block || a.out != &a.main {
 		return 0, false
 	}
-	if !e.arch.(baselineCompareFlags).flagsKept(a.main[a.cmpAt:]) {
+	r := e.recs[v].op
+	if r == ir.OpMul || !e.arch.(baselineCompareFlags).flagsKept(a.main[a.cmpAt:]) {
+		// IMUL's ZF does not follow its result.
 		return 0, false
 	}
-	if e.recs[v].op == ir.OpAnd {
-		// arm64: the AND, noted by lowerSimple, sets the flags.
-		a.main[a.cmpAt-1].d = arm64SetFlags
+	if r != ir.OpCompare {
+		e.markFlagSource(true)
 	}
 	return a.cmpCond, true
 }
 
-// fusedCompareBranch returns the condition that decides predicate leaf n,
-// a test of an OpCompare value against zero, from the flags of that compare.
+// fusedCompareBranch returns the condition that decides predicate leaf n
+// from the flags of the block's flag source: a test of an OpCompare value
+// against zero, or a leaf the arithmetic's flags decide
+// (arithmeticFlagBranch).
 func (e *baselineEngine) fusedCompareBranch(n *bPred) (ir.BranchCondition, bool) {
-	if e.options.Harden || n.withValue || n.imm != 0 || n.cond != ir.BranchNotEqual && n.cond != ir.BranchEqual {
+	if e.options.Harden {
 		return 0, false
 	}
-	c, ok := e.fusedCompare(n.value)
-	if ok && n.cond == ir.BranchEqual {
-		c ^= 1
+	a := &e.alloc
+	if a.cmp >= 0 && e.recs[a.cmp].op == ir.OpCompare {
+		if n.withValue || n.imm != 0 || n.cond != ir.BranchNotEqual && n.cond != ir.BranchEqual {
+			return 0, false
+		}
+		c, ok := e.fusedCompare(n.value)
+		if ok && n.cond == ir.BranchEqual {
+			c ^= 1
+		}
+		return c, ok
 	}
-	return c, ok
+	return e.arithmeticFlagBranch(n)
 }

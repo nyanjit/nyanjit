@@ -948,14 +948,20 @@ var arm64SwappedCondition = [...]op.BranchCondition{
 	op.BranchBelowEqual: op.BranchAboveEqual, op.BranchAbove: op.BranchBelow,
 }
 
-// flagsKept: moves, constant and literal loads, and spills and reloads of
-// one instruction leave the flags.
+// flagsKept: moves, constant and literal loads, casts, spills and reloads
+// of one instruction, and the branches and labels of a predicate leave the
+// flags.
 func (arm64BaselineArch) flagsKept(records []bPhys) bool {
 	for i := range records {
 		switch p := &records[i]; p.k {
-		case pkMove, pkConst, pkLiteral:
+		case pkMove, pkConst, pkLiteral, pkJumpIf, pkJumpIfLong, pkJump, pkLabel:
 		case pkSpill, pkReload:
 			if p.sz != 4 {
+				return false
+			}
+		case pkOp:
+			// UBFM, SBFM and MOV.
+			if o := ir.Opcode(p.sub); o != ir.OpCastUnsigned && o != ir.OpSignExtend {
 				return false
 			}
 		default:

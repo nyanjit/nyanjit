@@ -72,6 +72,10 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 	shape := &baselineShapes[r.op]
 	k := 3 * int(i-e.blocks[a.block].first)
 	if shape.pure && a.vs[i].next == noValue {
+		if r.fl&rfFlagOnly != 0 {
+			// Its operands' uses were never linked (nextUses).
+			return nil
+		}
 		// Dead pure value: no code, only its operands advance.
 		ops := [3]uint32{r.a, r.b, r.c}
 		for j := 0; j < int(shape.operands); j++ {
@@ -728,6 +732,10 @@ func (e *baselineEngine) branchCompare(n *bPred, t, f, next int32) {
 	// for targets that compare 64-bit values as pairs.
 	w, cond := e.valueBits(n.value), n.cond
 	e.branches = true
+	if n.flagOnly {
+		e.overflowBranch(n, t, f, next)
+		return
+	}
 	if n.value < e.alloc.nrec && e.recs[n.value].fl&rfDeferred != 0 {
 		r := &e.recs[n.value]
 		c := e.arch.(baselineDeferredCompare).flagsCompare(e, r, int8(uint8(r.x)), int8(uint8(r.x>>8)))
@@ -976,14 +984,11 @@ func (e *baselineEngine) lowerSimple(i uint32, r *bRec, shape *opShape, k int) e
 		}
 		if e.archID == archARM64 {
 			p.sz = uint8(arm64FastOpSize(p))
-			if r.op == ir.OpAnd && r.bits >= 32 && !e.options.Harden && a.out == &a.main {
-				// A test of the result against zero may read the flags of
-				// ANDS (fusedCompare).
-				a.cmp, a.cmpBlock, a.cmpAt, a.cmpCond = int32(i), a.block, int32(len(a.main)), op.BranchNotEqual
-			}
 		} else {
 			p.sz = uint8(amd64BaselineArch{}.size(e, p))
 		}
+		// A branch or select may read the operation's flags.
+		e.noteFlagSource(i, r)
 	default:
 		if err := e.arch.lower(e, r, dst, src); err != nil {
 			return err

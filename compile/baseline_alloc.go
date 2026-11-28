@@ -1171,6 +1171,7 @@ func (e *baselineEngine) nextUses(b int32) {
 		for _, v := range e.args[blk.argOther : blk.argOther+blk.nOther] {
 			e.touch(v, T)
 		}
+		e.markOverflowLeaves(b, T)
 		e.predicateUses(blk.pred, func(v uint32) error { e.touch(v, T); return nil })
 		if e.deferFloat {
 			e.deferCompares(b)
@@ -1215,6 +1216,15 @@ func (e *baselineEngine) nextUses(b int32) {
 				continue // its operands' uses are at the terminator
 			}
 			r.fl &^= rfDeferred
+		}
+		if r.fl&rfFlagOnly != 0 {
+			if vs[i].next == T || vs[i].next == noValue {
+				// Only the overflow test reads it, from the flags: no code,
+				// and its operands get no use here (lowerRecord skips it).
+				vs[i].next = noValue
+				continue
+			}
+			r.fl &^= rfFlagOnly
 		}
 		// A repeated operand shares its first occurrence's next use.
 		if n := shape.operands; n != 0 {

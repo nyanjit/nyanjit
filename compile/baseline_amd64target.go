@@ -49,6 +49,8 @@ type amd64Encoder interface {
 	BinaryImmediate(op.Opcode, uint8, backend.Register, backend.Register, uint64)
 	BinaryNoFlags(op.Opcode, uint8, backend.Register, backend.Register, backend.Register)
 	BinaryImmediateNoFlags(op.Opcode, uint8, backend.Register, backend.Register, uint64)
+	Decrement(backend.Register, backend.Register)
+	Increment(backend.Register, backend.Register)
 	Narrow(backend.Register, backend.Register, uint8)
 	SignExtend(backend.Register, backend.Register, uint8)
 	Shift(op.Opcode, uint8, backend.Register, backend.Register, uint8)
@@ -616,7 +618,10 @@ func amd64FastOpSize(p *bPhys) int {
 	switch o := ir.Opcode(p.sub); o {
 	case ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpMul:
 		if p.k == pkOpImm {
-			if w >= 32 && d != l && (o == ir.OpAdd || o == ir.OpSub) {
+			if amd64IncDec(p) {
+				return mov(d, l) + 3
+			}
+			if w >= 32 && d != l && (o == ir.OpAdd || o == ir.OpSub) && p.d == 0 {
 				if disp, ok := amd64LeaDisp(o, w, p.imm); ok {
 					return amd64LeaImmSize(w, d, l, disp)
 				}
@@ -630,7 +635,7 @@ func amd64FastOpSize(p *bPhys) int {
 			}
 			return n
 		}
-		if o == ir.OpAdd && w >= 32 && d != l && d != r {
+		if o == ir.OpAdd && w >= 32 && d != l && d != r && p.d == 0 {
 			return amd64LeaRegSize(w, d, l, r)
 		}
 		n := 0
@@ -856,7 +861,7 @@ func amd64EncodeFast(e *baselineEngine, a *targetamd64.ByteAssembler, p *bPhys, 
 			if w < 32 {
 				break
 			}
-			if o == ir.OpAdd && d != l && d != r {
+			if o == ir.OpAdd && d != l && d != r && p.d == 0 {
 				a.BinaryNoFlags(o, w, d, l, r)
 				return nil
 			}
@@ -874,7 +879,14 @@ func amd64EncodeFast(e *baselineEngine, a *targetamd64.ByteAssembler, p *bPhys, 
 			d, l := breg(p.a), breg(p.b)
 			switch o := ir.Opcode(p.sub); o {
 			case ir.OpAdd, ir.OpSub:
-				if d != l {
+				switch {
+				case amd64IncDec(p) && o == ir.OpSub:
+					a.Decrement(d, l)
+					return nil
+				case amd64IncDec(p):
+					a.Increment(d, l)
+					return nil
+				case d != l && p.d == 0:
 					if _, ok := amd64LeaDisp(o, w, p.imm); ok {
 						a.BinaryImmediateNoFlags(o, w, d, l, p.imm)
 						return nil
@@ -1013,7 +1025,14 @@ func amd64EncodeOp(e *baselineEngine, a amd64Encoder, p *bPhys) error {
 	switch o {
 	case ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpMul:
 		if p.k == pkOpImm {
-			if w >= 32 && d != s0 && (o == ir.OpAdd || o == ir.OpSub) {
+			switch {
+			case amd64IncDec(p) && o == ir.OpSub:
+				a.Decrement(d, s0)
+				return nil
+			case amd64IncDec(p):
+				a.Increment(d, s0)
+				return nil
+			case w >= 32 && d != s0 && (o == ir.OpAdd || o == ir.OpSub) && p.d == 0:
 				if _, ok := amd64LeaDisp(o, w, p.imm); ok {
 					a.BinaryImmediateNoFlags(o, w, d, s0, p.imm)
 					return nil
@@ -1025,7 +1044,7 @@ func amd64EncodeOp(e *baselineEngine, a amd64Encoder, p *bPhys) error {
 			}
 			return nil
 		}
-		if o == ir.OpAdd && w >= 32 && d != s0 && d != s1 {
+		if o == ir.OpAdd && w >= 32 && d != s0 && d != s1 && p.d == 0 {
 			a.BinaryNoFlags(o, w, d, s0, s1)
 			return nil
 		}
@@ -1327,14 +1346,26 @@ func (amd64BaselineArch) compareFlags(e *baselineEngine, r *bRec, dst int8, src 
 	return op.BranchCondition(r.imm), true
 }
 
-// flagsKept: moves, spills, reloads and literal loads leave the flags.
+// flagsKept: moves, spills, reloads, literal loads, the MOV, MOVZX and
+// MOVSX of casts, and the branches and labels of a predicate leave the
+// flags.
 func (amd64BaselineArch) flagsKept(records []bPhys) bool {
 	for i := range records {
-		switch records[i].k {
-		case pkMove, pkSpill, pkReload, pkLiteral:
+		switch p := &records[i]; p.k {
+		case pkMove, pkSpill, pkReload, pkLiteral, pkJumpIf, pkJump, pkLabel:
+		case pkOp:
+			if o := ir.Opcode(p.sub); o != ir.OpCastUnsigned && o != ir.OpSignExtend {
+				return false
+			}
 		default:
 			return false
 		}
 	}
 	return true
+}
+
+// amd64IncDec reports whether flag-setting record p, a 64-bit addition or
+// subtraction of 1 whose readers need only ZF and SF, encodes as INC or DEC.
+func amd64IncDec(p *bPhys) bool {
+	return p.d == amd64SetZeroSign && p.w == 64 && p.imm == 1 && (ir.Opcode(p.sub) == ir.OpAdd || ir.Opcode(p.sub) == ir.OpSub)
 }
