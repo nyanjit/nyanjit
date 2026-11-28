@@ -6722,3 +6722,71 @@ baseline tests under QEMU on amd64, 386, riscv64, loong64 and ppc64le.
 **Compile cost** (wao's whole compile at the baseline tier, GOMAXPROCS=1,
 core 19, ABBA, medians of six): 872.0 ms before, 876.3 ms after, within
 the runs' 850-886 ms spread; the output binary is byte-identical.
+
+## 2026-11-28 — Baseline flag branches misread narrow signed tests
+
+Bug class: round 1's flag branches (eaee652) let a 32-bit operation's flags
+decide predicates that read the 64-bit register image, at the baseline tier
+on arm64 and amd64. A predicate compares a narrow value through its
+zero-extended register image (docs/ir.md; the baseline compares the full
+register, `CompareRegister`/`CompareImmediate`), so on 64-bit targets:
+- a signed test of a 32-bit result against zero is never negative, but the
+  branch read SF/N of the 32-bit operation;
+- a signed comparison of a 32-bit SUB's operands orders the images as
+  unsigned, but the branch read the SUB's signed flags;
+- the overflow shape without its sign extension (`(a^s)&(b^s) < 0` at 32
+  bits) is never true, but it was matched as Builder.Overflow.
+Raw-IR programs only: the Builder sign-extends narrow values before a signed
+compare and before its overflow test, so its programs take the flags through
+the sign extension, which is correct.
+
+Fix (`arithmeticFlagBranch`, `overflowLeaf`): a sign test of a narrow source
+needs a sign extension to 64 bits as the alias; a narrow SUB decides only
+equality and the unsigned conditions; a narrow overflow shape needs its
+sign extension. Builder programs keep every fusion (the round 1 listing
+test is unchanged).
+
+Which layer caught it: TestNarrowSignedZeroComparisons (root package), a
+raw-IR test of exactly this rule, once the tier switch ran it on the engine;
+it only ran at the default tier, so it never saw the baseline tier. It now
+runs at both tiers: 48 wrong results at the baseline tier on HEAD, none on
+the commit before round 1 (b60f78c) or with the fix. Round 1's own tests
+missed it because they build with the Builder, and its planted faults never
+removed the sign-extension requirement, which the code did not have. New:
+`TestBaselineFlagBranchNarrowImage` runs raw-IR 32-bit SUB comparisons
+under all ten conditions, sign tests of sums and both overflow shapes
+against irinterp; without the fix it fails all three paths (sub-compare
+under the four signed conditions, add-zero under Less and GreaterEqual,
+both overflow shapes).
+
+Effect: the scenario corpus listings are byte-identical on all six targets
+at both tiers (no corpus program has the shape), and wao's 1,128 functions
+are byte-identical (wasm's signed compares sign-extend first). Gates:
+tests, alloc-check, scratch-poison, vet; the flag-branch and narrow tests
+under QEMU on amd64, 386, riscv64, loong64 and ppc64le.
+
+## 2026-11-28 — Baseline C entries save callee-saved registers their calls clobber
+
+Bug class: the baseline engine saved only the callee-saved registers its
+body writes (`a.used`), not those a call clobbers (`a.callers`). A call
+whose `ir.CallEffect` says the callee clobbers a callee-saved register
+(arm64 X19 in the review fixture) therefore returned to the entry's caller
+with that register changed. Standard C and Go call effects never list a
+callee-saved register the engine allocates, so only custom effects are
+affected: the scenario corpus listings are byte-identical on all six
+targets with the fix.
+
+Fix (`finish`): the frame saves `(used | callers)` within the callee-saved
+registers the engine allocates. A custom effect that clobbers a callee-saved
+register the engine never allocates (riscv64 X8, X9) is still not saved:
+the baseline reports X9 as clobbered; the SSA pipeline, whose check covers
+allocatable registers only, neither saves it nor reports it (TODO).
+
+Which layer caught it: the allocation checker, in
+TestReviewPreflightScopesAppendIntoCachedEffect ("X19 lost entry
+callee-saved register contents"), once the tier switch lowered that
+TierOptimized test with the engine; the test never ran at TierBaseline, and
+without the checker's build tag nothing looks at the saved set. New:
+`TestBaselineCallEffectSavesCalleeSaved` checks the report and, on arm64,
+the save and restore in the listing, on five targets; without the fix the
+arm64 listing check fails.

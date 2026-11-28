@@ -1956,6 +1956,14 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
   counts. Port it only if a consumer asks; LOOP is slower than DEC/JNZ on
   current Intel cores. The CTR pass's register check is conservative (any
   field naming the counter counts).
+- [ ] Callee-saved registers outside the allocator (JOURNAL 2026-11-28
+  "Baseline C entries save callee-saved registers their calls clobber"): a
+  custom call effect that clobbers a callee-saved register the allocator
+  never uses (riscv64 X8 and X9) is not saved by either pipeline: the
+  baseline engine saves only the callee-saved registers it allocates (and
+  reports X9 as clobbered), and the SSA pipeline's check covers allocatable
+  registers only (its report omits X9, so it claims the register is
+  preserved). Reject such an effect, or save the register.
 - [ ] Pinned FP constants (stage 2, JOURNAL 2026-11-26 "Stage 2: pinned FP
   constants"): arm64 only. Open: amd64 and loong64 (a 64-bit FP constant
   costs a GP materialization and a move there; measure first, amd64 can use
