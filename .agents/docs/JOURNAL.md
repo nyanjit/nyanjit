@@ -6790,3 +6790,98 @@ without the checker's build tag nothing looks at the saved set. New:
 `TestBaselineCallEffectSavesCalleeSaved` checks the report and, on arm64,
 the save and restore in the listing, on five targets; without the fix the
 arm64 listing check fails.
+
+## 2026-11-28 — TierOptimized lowers with the baseline engine
+
+Stage 5 of the optimized-on-baseline design, with the user's decisions (all
+six targets; fall back to the SSA pipeline on any engine error and for
+programs with vector operations; the four-group test split):
+- `compile.Lower` at TierOptimized runs `lowerBaseline` without
+  scalarization first. A program with vector operations is refused
+  (`errBaselineVectors`) and, like any engine error, falls through to the
+  SSA pipeline, whose result and errors are the tier's. Under the
+  allocation checker an engine check failure is returned, not hidden by the
+  fallback.
+- The engine's stage 2-4 work already runs at both tiers, so an
+  engine-lowered TierOptimized unit has the TierBaseline unit's code; the
+  tiers differ in the fallback, vector scalarization and RegisterScopes.
+- RegisterScopes of an engine-lowered TierOptimized unit runs the
+  preflight on the program it keeps (`baselineUnit.program`, set only at
+  TierOptimized: C2 of the triage); TierBaseline units return
+  ErrUnsupported as documented.
+- A call with its own effect (`ir.CallEffect`) marks the engine's report
+  as reading or writing memory only as the effect says, as the SSA
+  pipeline's report does (TestCallCWithEffectCopiesAndUsesSummary).
+- Streams (and the Emitter) at TierOptimized still record for the SSA
+  pipeline: a Stream consumes segments once, so it could not fall back.
+- `optimizedSSA` (`NYANJIT_INTERNAL_OPTIMIZED=ssa` for a run) and the test
+  helper `compile.WithSSAPipeline(t)` lower TierOptimized through the SSA
+  pipeline; `KeepFlagWrites` targets take it too, since dead-flag elision
+  is the SSA pipeline's.
+
+Rejected: switching Streams as well (no fallback for vector or refused
+functions, which a Stream cannot replay); a per-Target test opt-in (an
+uncached Target with the flag) beside the package switch, which no test
+needed once every opt-in was a non-parallel test.
+
+**Tests** (native arm64 isolated runs, then the full compile package
+under QEMU on the other five targets):
+- group 1, guarantees rewritten to hold at both tiers: the four hardening
+  tests (barriers and a CMOVAE/CSEL/ISEL clamp matched by any register,
+  the clamped register in the clobbers), TestOnesCountFPClobbersAgreeAcrossTiers
+  (386 XMM0-XMM3 scratch filtered at both tiers),
+  TestUnreachableFlagsAreRemovedFromReport (FlagsClobbered exactly when
+  the listing writes flags), TestFPLoadPressureClobbers (a load into
+  D8-D15 that the function saves is not a clobber),
+  TestNativeArithmeticPredicateFlags (never both the arithmetic and a
+  compare), TestManagedLeafPreservesAllocatedRegisters (pressure reaches
+  at least half the listed callee-saved registers) and the root
+  package's TestNarrowSignedZeroComparisons;
+- group 2, the ported peepholes, pass unchanged: the flag-branch family
+  and PreferCompactLoops (TestCompactZeroCountdownExecution, the ppc64le
+  CTR tests);
+- group 3, SSA mechanisms and limits, opt in (40 tests): the SSA unit's
+  internals, its spill, threading and narrow-retry limits, loop constant
+  homes, dead-flag elision, jump tables, Var promotion, label homes, its
+  concrete gateways and frozen SSA listings;
+- group 4, SSA peepholes the engine lacks, opt in with a TODO entry each
+  (59 tests, TODO "TierOptimized on the baseline engine").
+Two group 4 tests are a contract change, not a peephole: on 386,
+TestNarrowMemoryDataPressure and TestVarEdgeAcrossForeignCall build
+336-byte frames, over `Code.Call`'s 240-byte limit, where the SSA
+pipeline's fit; Lower succeeds and the call fails (TODO).
+
+The switch also exposed the narrow-image miscompile of the baseline flag
+branches (JOURNAL "Baseline flag branches misread narrow signed tests").
+
+**Performance.** jitbench (core 19, ABBA, -r 5), TierOptimized before ->
+after (TierBaseline): compile tiny 5.16 -> 2.58 us (1.71), chain1000
+1,682 -> 462 (225), loop 30.8 -> 8.1 (4.3), pressure 94.3 -> 22.2 (12.1),
+collatz 52.4 -> 12.8 (6.9), fp 61.8 -> 15.4 (9.9): 0.35-0.53x Cranelift
+`speed`, against the design's budget of 0.5x (loop and collatz slightly
+over). Run time within the host's noise (loop 2.63 -> 2.71 ms, its runs
+spanning 2.66-2.88 under load; pressure, collatz and fp within 0.1%). The
+optimized tier compiles 1.5 to 2 times slower than TierBaseline because a
+bound Builder seals a program for Lower instead of streaming (TODO). wao
+bench.wasm at TierOptimized (ABBA, three rounds): calls +1.8%, memory
+-9.5%, vector -5.1%, sqlite -0.9%, cycles -1.5%, instructions +0.5%; the
+binary is byte-identical to the TierBaseline build (no wao function falls
+back). README's Performance tables were measured again for both NyanJIT
+columns (`instrument/jitbench/run.sh`-style, core 19, minimum of two
+runs): optimized compile tiny 2.33, chain1000 450, loop 7.49, pressure
+21.9, collatz 12.3, fp 14.9 us, 2.0 to 7.1 times faster than Cranelift
+`speed`; run loop 2.61, pressure 1.29, collatz 9.01, fp 1.38 ms.
+
+The switch's gates exposed a second baseline-tier bug, fixed with the
+first (JOURNAL "Baseline C entries save callee-saved registers their calls
+clobber"). A planted fault that drops the bounds clamp fails the rewritten
+hardening tests at both tiers on amd64, arm64 and ppc64le.
+
+Gates: tests (default, and the whole suite again with
+`NYANJIT_INTERNAL_OPTIMIZED=ssa`), alloc-check, scratch-poison (one
+timing-ratio failure of TestVariableSlotsSortScaling, an SSA pipeline test,
+under load from parallel gates; it fails 5 of 120 runs alone on the
+commit before the switch and 2 of 120 after),
+vet (arm64, amd64, 386); the root, builder, compile, varfuzz and
+scenariofuzz packages in full under QEMU on amd64, 386, riscv64, loong64
+and ppc64le (compile also on power8).

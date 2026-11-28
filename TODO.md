@@ -1943,11 +1943,13 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
     operation into the transit register (one instruction, against the
     XOR chain and compare before);
   - amd64 run time unmeasured (arm64 host).
-- [ ] Tier switch, C2 of the triage (`sw-20261128/triage/triage.md`): the
+- [x] Tier switch, C2 of the triage (`sw-20261128/triage/triage.md`): the
   switch prototype sets `u.baseline.program` for every engine-lowered
   unit, so TierBaseline units start answering RegisterScopes, which
   docs/dual-tier-design.md and TestBaselineUnitViews say returns
   ErrUnsupported. Set it only for TierOptimized units.
+  Done with the switch (JOURNAL 2026-11-28 "TierOptimized lowers with the
+  baseline engine").
 - [ ] PreferCompactLoops at the baseline tier (JOURNAL 2026-11-28
   "PreferCompactLoops at the baseline tier"): amd64 LOOP is not ported.
   The optimized tier emits it only for `dec rcx ; jnz` after moving a
@@ -2031,3 +2033,90 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
   builds (JOURNAL 2026-11-25 "Correction").
 - [ ] The jitbench `tiny` kernel is +0.2% after the round (within the CPU 19
   control); recheck at landing.
+
+## TierOptimized on the baseline engine: follow-ups (2026-11-28)
+
+JOURNAL 2026-11-28 "TierOptimized lowers with the baseline engine".
+`compile.Lower` at TierOptimized lowers with the baseline engine and passes
+programs with vector operations, and programs the engine refuses, to the
+SSA pipeline. Tests of SSA peepholes the engine does not have opt into the
+SSA pipeline with `compile.WithSSAPipeline(t)` and a comment naming the
+peephole; porting one removes its opt-ins.
+
+- [ ] SSA peepholes and allocation choices the baseline engine lacks, with
+  the tests that opt in for them:
+  - arm64: FMOV #imm8 and MOVI #0 float constants
+    (`TestARM64FMOVImmediateFloatPair`, `TestARM64FMOVImmediateReportedClobber`,
+    `TestARM64FloatConstantPoolForms`); flags kept across an LSE CAS
+    (`TestARM64LSECASPreservesEarlierArithmetic`); 32-bit immediates for
+    signed literals (`TestARM64NarrowAndLogicalImmediates`); W-form sign
+    extensions and MADD (`TestARM64WordSignResultWidth`,
+    `TestARM64MulAddResultWidth`); CBZ/CBNZ zero tests outside
+    PreferCompactLoops (`TestVarSumListingMatchesLabelLoop`) and W-form
+    branches on narrow call results (`TestNarrowCallARM64BranchOnly`);
+    fused float predicate trees (`TestFloatPredicateTreeKeepFlagWrites`,
+    `TestFloatPredicateTreeKeepsSharedBoolean`,
+    `TestFloatPredicateTreeTrailingCompare`);
+  - amd64: LEA for additions with dead flags
+    (`TestAMD64AdditionWithDeadFlagsUsesLEA`) and multiplies by 3, 5 and 9
+    (`TestConstantMultiplyUsesAddressArithmetic`); immediate operand forms
+    (`TestAMD64BinaryImmediateSelectionAndExecution`,
+    `TestAMD64NarrowBinaryImmediates`); carries kept across INC and DEC
+    (`TestAMD64CarrySurvivesDecrement`); branches on 8- and 16-bit flags
+    (`TestSignedArithmeticFlagsAcrossWidening`); FP value residency
+    (`TestFPResidencyChainKeepsValuesInFPRegisters`);
+  - 386: FP Vars in XMM (`Test386FPVarLoopStaysInXMM`); the FP literal pool
+    (`Test386FloatLiteralInstructionBudget`, `TestFloatLiteralPoolListings`,
+    `Test386LiteralPoolRebinding`); LEA for dead-flag additions
+    (`TestI386AdditionWithDeadFlagsUsesLEA`); byte registers and stores
+    (`TestI386BytePreference`, `TestI386ByteStore`); branches on arithmetic
+    flags and AND (`TestI386FlagListings`, `TestI386MaskListings`);
+    zero-extension elision after masks (`TestI386NarrowAfterMask`); shifts
+    for 64-bit scaled multiplies (`TestWideScaled386`); immediate forms
+    (`Test386BinaryImmediateSelectionAndExecution`); exact XMM clobber
+    reports (`Test386ScalarFloat`; the engine reports XMM0-XMM3 scratch);
+  - ppc64le: branches on record-form CR0 and XER carries
+    (`TestPPC64CRResultPredicates`, `TestPPC64DecrementLoopReusesCR0`,
+    `TestPPC64XERCarryAndBorrowPredicates`, `TestPPC64ImmediateBorrowWidthRules`,
+    `TestPPC64LogicalOperationPreservesCarryPredicate`,
+    `TestPPC64ComparePreservesIndependentCarry`,
+    `TestPPC64ComposedZeroSignCarryPredicates`,
+    `TestPPC64WideHighWordResultFlags`); native carry chains
+    (`TestPPC64WideNativeCarryChainsAndProducts`); MADDLD
+    (`TestPPC64CPUAssemblyFusion`); indexed address folds
+    (`TestPPC64IndexedAddressingAndSpecialReportSnapshots`); FP register
+    choice (`TestPPC64FloatingArithmeticAndFMA`);
+  - riscv64: Zbb ANDN (`TestProfileInstructionSelection`); FP Var residency
+    (`TestFPVarAndLabelHomes`); indexed loads that reuse a dead base
+    (`TestRISCV64IndexedLoadReusesDeadBase`);
+  - loong64: FP leaves without the general transit register
+    (`TestLoong64FloatingArithmeticAndFMA`);
+  - all targets: FMA contraction (`TestCPUProfileCompatibilityOptions`,
+    `TestCPUProfileCrossEmission`, `TestCrossAssemblyAMD64FMAFeatures`,
+    `TestLoong64FMAContraction`,
+    `TestPPC64DeferredMultiplyAddContractsWithOneRounding`); FP data loads
+    and stores off arm64 (`TestFPDataMemoryExactBits`); the inline math
+    instruction budgets on riscv64 and loong64
+    (`TestInlineMathInstructionBudgets`); sibling Var and label slot
+    sharing (`TestVariableSlotsManagedFrame`, `TestLabelSlotsShared`; see
+    "Share sibling Var storage in the baseline tier").
+- [ ] 386 frames and `Code.Call`: `Code.Call` on 386 runs a frame of at most
+  240 bytes. The engine's frames are larger than the SSA pipeline's for
+  some programs (336 against at most 240 bytes in `TestNarrowMemoryDataPressure`
+  and `TestVarEdgeAcrossForeignCall`), so a TierOptimized program that ran
+  through `Code.Call` before the switch can fail there now; Lower succeeds
+  and the error comes from the call. The two tests opt into the SSA
+  pipeline. Open: whether TierOptimized falls back for such frames, or the
+  engine's 386 frames shrink.
+- [ ] Streams at TierOptimized still record for the SSA pipeline, and a
+  Builder bound to a TierOptimized Target seals a program and lowers it, so
+  the tier compiles a Builder's function 1.5 to 2 times slower than
+  TierBaseline streams it (jitbench tiny 2.58 against 1.71 us, chain1000
+  462 against 225). Streaming into the engine while keeping the program
+  for the SSA fallback would close most of it.
+- [ ] Jump tables: TierOptimized lowers switches as compare trees outside
+  the SSA pipeline (baseline jump tables were measured time-neutral on wao
+  and dropped, JOURNAL 2026-11-27).
+- [ ] The fbench run kernels above the former optimized tier, now
+  TierOptimized's own: pressure 3.55 and many-vars 1.73 (see
+  "Optimized-on-baseline" above).

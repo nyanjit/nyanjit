@@ -410,6 +410,21 @@ not ported. The option's group 2 tests pass on the switch prototype.
 
 ### Stage 5: the tier switch
 
+Done 2026-11-28 (JOURNAL "TierOptimized lowers with the baseline engine"),
+on all six targets: `compile.Lower` at TierOptimized lowers with the engine
+and falls back to the SSA pipeline for programs with vector operations and
+on any engine error; Streams at TierOptimized stay on the SSA pipeline. The
+engine's stage 2-4 work was already on at both tiers, so the tiers differ
+only in the fallback, vector scalarization and RegisterScopes. jitbench:
+compile 2.0x (tiny) to 4.2x faster than the SSA tier (0.35-0.53x Cranelift `speed`),
+run time within noise; wao 1.5% fewer cycles (memory -9.5%, vector -5.1%,
+sqlite -0.9%, calls +1.8%). Tests split as agreed: guarantee tests run at
+both tiers, tests of SSA mechanisms and of peepholes the engine lacks opt
+into the SSA pipeline (`compile.WithSSAPipeline`, TODO "TierOptimized on the
+baseline engine").
+
+The plan as written before the switch:
+
 `TierOptimized` builds a baseline engine with the stage 2-4 work enabled
 (`compileOptions` carries the level; no exported change). `TierBaseline` keeps
 today's work set plus whatever D7 decides. The jitbench gate: every kernel's
