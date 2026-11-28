@@ -215,11 +215,14 @@ func (u *Unit) Report() abi.Report {
 	return u.view
 }
 
-// Listing renders this unit's exact physical layout. It returns
-// ErrUnsupported for a cross-target unit whose Go-managed C calls need the
-// target host's gateways. When Template is available,
+// Listing renders this unit's exact physical layout. At the optimized tier it
+// returns ErrUnsupported for a cross-target unit whose Go-managed C calls need
+// the target host's gateways. When Template is available,
 // both outputs use the same PCs and expansions, including concrete runtime
 // gateways. Lower rejects cross-target programs whose gateways need the host.
+// At the baseline tier a gateway's address load has a fixed length, so
+// Listing names the gateways as ListingSymbolic does, for any target and on
+// any host, at the template's PCs.
 // The compatibility EmitAssembly entry point always uses symbolic gateways,
 // including on the native target, so its listings can differ from this method.
 func (u *Unit) Listing() (string, error) {
@@ -260,8 +263,8 @@ func (u *Unit) renderListing() {
 
 // ListingSymbolic renders the function with symbolic names for Go/C runtime
 // gateways instead of their host addresses, so it describes the code the same
-// way on every host. Without managed C calls it equals Listing. Its errors
-// are Lower's.
+// way on every host. Without managed C calls, and at the baseline tier, it
+// equals Listing. Its errors are Lower's.
 func (u *Unit) ListingSymbolic() (string, error) {
 	if u != nil && u.baseline != nil {
 		return u.Listing()

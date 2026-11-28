@@ -169,6 +169,10 @@ type baselineEngine struct {
 	predWork    []predFrame
 	usedSymbols map[string]bool
 
+	// demand is the recent high-water mark of records per compile, which
+	// decays by a sixteenth per compile (recycle).
+	demand int
+
 	returns         int
 	partsReturns    int
 	hasVector       bool
@@ -273,14 +277,23 @@ func (e *baselineEngine) reset() {
 	e.stack.reset()
 }
 
+// baselineDecayRecords is the record capacity (256 KiB of records) above
+// which recycle sheds an engine sized for past demand.
+const baselineDecayRecords = 8192
+
 // recycle returns the engine to its Target's pool. Large engines are dropped
-// so one huge function does not pin its buffers.
+// so one huge function does not pin its buffers, and so is an engine whose
+// records outgrow four times its recent demand, as the Target scratch pool
+// sheds buffers: otherwise a steady trickle of small compiles keeps reusing,
+// and so retaining, the buffers of one large one.
 func (e *baselineEngine) recycle() {
 	if e == nil || e.target == nil {
 		return
 	}
 	t := e.target
-	if cap(e.recs) > 1<<20 {
+	e.demand -= e.demand / 16
+	e.demand = max(e.demand, len(e.recs))
+	if c := cap(e.recs); c > 1<<20 || c > baselineDecayRecords && c > 4*e.demand {
 		return
 	}
 	for i := range e.effects {

@@ -50,7 +50,7 @@ Segment storage may be reused after Segment returns. The compiler retains neithe
 
 ## Results and limits
 
-Both tiers return a `compile.Unit` with Report, Listing and Template operations. Reports describe actual code; byte identity between tiers is not promised. Baseline RegisterScopes returns ErrUnsupported. Managed cross-target listings can require ListingSymbolic because concrete runtime gateways belong to the target process.
+Both tiers return a `compile.Unit` with Report, Listing and Template operations. Reports describe actual code; byte identity between tiers is not promised. Baseline RegisterScopes returns ErrUnsupported. At the optimized tier, managed cross-target listings require ListingSymbolic because concrete runtime gateways belong to the target process; the baseline tier's Listing is always symbolic (its gateway loads have a fixed length, so offsets still match the template) and works for any target.
 
 Both tiers support ContextGoManaged and the same [hardening guarantees](optional-hardening-design.md), subject to target restrictions. Baseline vectors/masks use scalar legalization. Hardened control flow is unsupported on riscv64/loong64; 386 lacks FMA and 128-bit results. A baseline Stream rejects raw vector/mask label parameters. Frame requirements differ and must satisfy execution limits at Template/Bind.
 

@@ -402,25 +402,32 @@ func ppc64ManagedReport(u *baselineUnit, r *abi.EmissionReport) {
 	}
 }
 
-// managedTemplate builds a Go-managed unit's Template, checking the frame
-// against the target's managed-frame rules as Unit.Template does.
-func (u *baselineUnit) managedTemplate(view abi.Report) (*execution.Template, error) {
+// managedFrameError checks a Go-managed unit's frame against the target's
+// managed-frame rules, as Unit.Template does before it checks the host.
+func (u *baselineUnit) managedFrameError() error {
 	target := newMachineTarget(u.options)
 	if target == nil {
-		return nil, ErrUnsupported
+		return ErrUnsupported
 	}
 	limit := target.ManagedFrameLimit()
 	report := u.frameReport()
 	switch {
 	case limit == 0:
-		return nil, fmt.Errorf("%s has no managed frame support: %w", target.Architecture(), ErrBackendLimit)
+		return fmt.Errorf("%s has no managed frame support: %w", target.Architecture(), ErrBackendLimit)
 	case report.WorkspaceBytes != 0:
-		return nil, fmt.Errorf("managed entry requires %d workspace bytes: %w", report.WorkspaceBytes, ErrBackendLimit)
+		return fmt.Errorf("managed entry requires %d workspace bytes: %w", report.WorkspaceBytes, ErrBackendLimit)
 	case report.StackBytes > limit:
-		return nil, &LimitError{Kind: LimitFrameBytes, Needed: report.StackBytes, Limit: limit, Arch: target.Architecture(), Detail: "managed frame"}
+		return &LimitError{Kind: LimitFrameBytes, Needed: report.StackBytes, Limit: limit, Arch: target.Architecture(), Detail: "managed frame"}
 	case report.StackBytes == 0 && u.facts.hasFunctionCall:
-		return nil, fmt.Errorf("managed calls require a nonempty frame: %w", ErrBackendLimit)
+		return fmt.Errorf("managed calls require a nonempty frame: %w", ErrBackendLimit)
 	}
+	return nil
+}
+
+// managedTemplate builds a Go-managed unit's Template once its frame has
+// passed managedFrameError and the host its checks.
+func (u *baselineUnit) managedTemplate(view abi.Report) (*execution.Template, error) {
+	report := u.frameReport()
 	if u.managed.err != nil {
 		return nil, u.managed.err
 	}

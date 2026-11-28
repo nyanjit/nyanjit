@@ -43,3 +43,26 @@ func TestCrossTargetUnitsRejectHostRuntimeGateways(t *testing.T) {
 		}
 	}
 }
+
+// TestBaselineManagedGatewayListing checks that a baseline unit's Listing of
+// Go-managed C calls is the symbolic one on every target, the host included.
+func TestBaselineManagedGatewayListing(t *testing.T) {
+	p := &ir.Program{Result: 1, Instructions: []ir.Instruction{{Op: ir.OpConst, Bits: 64, Imm: 0x1234}, {Op: ir.OpCallC, Bits: 64, Args: []int{0}}}}
+	f := Func{Context: ContextGoManaged, AssumePointerFree: true, Stack: StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 65536}}
+	for _, arch := range []string{"amd64", "386", "arm64", "riscv64", "loong64", "ppc64le"} {
+		u, err := lowerUnit(p, TargetSpec{Architecture: arch, Tier: TierBaseline}, f)
+		if err != nil {
+			t.Fatalf("%s: %v", arch, err)
+		}
+		listing, err := u.Listing()
+		if err != nil {
+			t.Fatalf("%s listing: %v", arch, err)
+		}
+		if symbolic, err := u.ListingSymbolic(); err != nil || symbolic != listing {
+			t.Fatalf("%s: ListingSymbolic differs (%v):\n%s\n%s", arch, err, symbolic, listing)
+		}
+		if !u.Report().HasFunctionCalls() {
+			t.Fatalf("%s: no call in the report", arch)
+		}
+	}
+}

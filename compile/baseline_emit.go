@@ -618,6 +618,14 @@ func (u *baselineUnit) renderListing() {
 
 func (u *baselineUnit) templateFor(view abi.Report) (*execution.Template, error) {
 	u.templateOnce.Do(func() {
+		// As in Unit.Template, a managed frame is checked before the host,
+		// so its limits report the same error on any host.
+		if u.boundary == boundaryManaged {
+			if err := u.managedFrameError(); err != nil {
+				u.templateErr = err
+				return
+			}
+		}
 		// As in Unit.encoded, only external code skips the host checks.
 		if u.boundary != boundaryExternal {
 			if err := validateEmissionTarget(u.options, emitNative); err != nil {

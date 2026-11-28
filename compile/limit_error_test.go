@@ -96,10 +96,13 @@ func TestLimitErrorFrameBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	fn := compile.Func{ABI: abi.C, Context: compile.ContextGoManaged, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}, AssumePointerFree: true}
-	_, err = lowerTemplate(p, compile.TargetSpec{Architecture: "386"}, fn)
-	limit := limitError(t, err, compile.LimitFrameBytes)
-	if limit.Arch != "386" || limit.Limit != 240 || limit.Needed <= limit.Limit {
-		t.Fatalf("%+v", limit)
+	// Both tiers check the managed frame before the host.
+	for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
+		_, err = lowerTemplate(p, compile.TargetSpec{Architecture: "386", Tier: tier}, fn)
+		limit := limitError(t, err, compile.LimitFrameBytes)
+		if limit.Arch != "386" || limit.Limit != 240 || limit.Needed <= limit.Limit {
+			t.Fatalf("tier %d: %+v", tier, limit)
+		}
 	}
 }
 

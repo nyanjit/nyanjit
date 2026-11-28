@@ -80,6 +80,8 @@ type originalBaselineEngine struct {
 	predWork    []predFrame
 	usedSymbols map[string]bool
 
+	demand int
+
 	returns         int
 	partsReturns    int
 	hasVector       bool
