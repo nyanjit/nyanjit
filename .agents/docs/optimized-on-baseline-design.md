@@ -385,6 +385,16 @@ overlap share one. fbench loops (800 scoped loops) 5.68 -> 1.69 us
 many-vars above the optimized tier, which need scheduling and
 rematerialization.
 
+Flag branches on arithmetic (2026-11-28, arm64 and amd64): an OpAdd or
+OpSub (and OpAnd on amd64) is the flag source as an OpCompare is, and a
+branch leaf its flags decide reads them: zero and sign tests of the
+result or an alias, comparisons of a SUB's operands, carries, and
+Builder.Overflow of add, sub and (amd64) 64-bit mul, whose XOR chain then
+emits nothing. These port the SSA pipeline's overflow, alias and
+decrement-branch peepholes for the switch. wao: 119 functions change,
+text -0.03%; run time equal to HEAD once placement is held fixed (sqlite
++0.5% from f77 moving the functions after it); compile flat.
+
 ### Stage 5: the tier switch
 
 `TierOptimized` builds a baseline engine with the stage 2-4 work enabled

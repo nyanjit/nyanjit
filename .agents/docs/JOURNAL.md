@@ -6466,3 +6466,107 @@ Gates: tests, alloc-check, scratch-poison, vet (amd64, 386); the new tests
 and the cold-call, reserve, call-join, address-fold, part-liveness and
 AND/multiply tests under QEMU on amd64, 386, riscv64, ppc64le (power10,
 power8) and loong64.
+
+## 2026-11-28 — Baseline branches on the flags of arithmetic (arm64, amd64)
+
+The baseline tier's flag source (`a.cmp`), an OpCompare or, on arm64, an
+OpAnd, now also covers a 32- or 64-bit OpAdd and OpSub on arm64 and amd64,
+an OpAnd on amd64, and on amd64 a 64-bit OpMul for overflow tests only
+(`noteFlagSource`, `baseline_flags.go`). A branch leaf reads the flags,
+and the source's code is marked to set them (`markFlagSource`: ADDS,
+SUBS, ANDS on arm64; on amd64 the ALU forms rather than LEA, and DEC or
+INC for a 64-bit ±1 when only ZF and SF are read), where the leaf is
+(`arithmeticFlagBranch`):
+- a zero test of the source or of an alias (a same-width OpCastUnsigned,
+  one OpSignExtend from the source's width): ZF; a signed Less or
+  GreaterEqual against zero: SF (BranchSign and BranchNotSign);
+- a comparison of an OpSub's operands at its width, by register or by the
+  immediate the SUB folded: the SUB's flags are CMP's;
+- the carry test s < a of s = a + b: CF on amd64, C on arm64;
+- Builder.Overflow of an OpAdd or OpSub (32 or 64 bits), and on amd64
+  of a 64-bit OpMul (`overflowLeaf`, the shape of overflowShape): OF or V.
+  The test's XOR, AND and sign-extension records, when the test is their
+  only use, are flag-only (`rfFlagOnly`): nextUses links no uses for them
+  and lowering emits nothing. The branch reads the anchor's flags when it
+  is still the flag source and they are kept, and otherwise recomputes the
+  operation into the transit register (`overflowBranch`).
+Values the branches between leaves do not touch keep the flags:
+`flagsKept` now also accepts labels, jumps, conditional jumps and
+same-width casts. Hardened code compares as before.
+
+These are the SSA pipeline's overflow branch, compound predicates over
+aliases and decrement-branch peepholes, ported for the tier switch (the
+user's "Port the peepholes"); their tests TestOverflowBranchReadsFlag,
+TestCompoundPredicateOverAliasesKeepsFlagBranches,
+TestDecrementBranchUsesResult, TestARM64DeadFlagArithmeticDropsSBit and
+TestSignedArithmeticFlagsAcrossWidening pass on a prototype of the switch
+(arm64).
+
+Restrictions found by the differential and the tests:
+- arm64 encodes a 32-bit AND with 0xffffffff (and other masks) in the
+  64-bit form, whose N is bit 63, so a 32-bit AND by an immediate is no
+  sign source (varfuzz's legacy corpus caught it, 8 failures, bisected
+  with environment toggles);
+- the listing encoder (`amd64EncodeOp`) chose LEA independently of the
+  fast path and had to honour the mark too;
+- the 32-bit signed comparison of a SUB's operands never fuses: the
+  Builder sign-extends its operands first, so the leaf's values are not
+  the SUB's;
+- a 64-bit +1 that feeds a carry test stays ADD (INC leaves CF).
+arm64 encodes ADD #-k as SUB #k and the reverse; the flags are the same,
+so the immediate check needs no arm64 exception (a planted fault that
+drops it changes nothing).
+Every amd64 AND form the baseline picks is the ALU AND (`83 /4`, `81 /4`,
+`21`), which sets ZF and SF, so amd64 OpAnd needed no form check.
+
+Not reused: the optimized tier's flag machinery (`flag_*.go`), which runs
+on SSA values; the baseline tier keeps one record walk.
+
+**Run time** (arm64, core 19, ABBA, three rounds): wao bench.wasm, 119 of
+1,128 functions change, text 3,374,484 -> 3,373,460 bytes; calls, memory
+and vector within ±0.1%, sqlite +0.71% (cycles +0.56%) with 0.0008% fewer
+instructions. The hot sqlite functions are byte-identical except f77,
+which shrinks by 64 bytes and moves every later function. A probe that
+puts a move where each removed compare was (every function before f1121
+at HEAD's offset) runs at HEAD's speed (second run of three variants:
+sqlite HEAD 1,889.4, probe 1,889.5, final 1,899.3 ms; cycles -0.09% and
++0.30%), so the sqlite cost is placement, and the removed compares and
+XOR chains cost nothing measurable on wao. jitbench at the baseline tier: run time of
+tiny, chain1000, loop, pressure, collatz and fp within noise; collatz was
+already fused on arm64 (ANDS).
+
+**Compile cost** (instructions per compile, arm64 baseline tier): tiny
+-0.33%, chain +0.35%, pressure -0.12%, loops +0.13%, nested-loops -0.08%,
+deep-scope-loops -5.0%, many-vars-loop -1.7%, sha256-scalar -2.6% (fewer
+instructions emitted). jitbench compile time: chain1000 +1.3%, collatz +3%
+(noisy pairs), the others within ±1%.
+
+**Listings** (scenario corpus, six targets, both tiers): only the
+baseline tier on arm64 (1,058 rows, 332 programs) and amd64 (1,796 rows,
+854 programs) changes; no hardened row and no status changes; 386,
+riscv64, ppc64le and loong64 byte-identical.
+
+**Tests.** `TestBaselineFlagBranchListing` (arm64 and amd64 listings,
+plain and hardened) and `TestBaselineFlagBranch` (run at the baseline
+tier, plain and hardened where the target hardens control flow, against
+irinterp, 17 inputs per parameter) cover 20 shapes, 15 of them at 32 and
+64 bits: zero, sign, alias, SUB compare by register and immediate, carry,
+overflow of add, sub and mul, each also with values between the
+arithmetic and the branch that become the flag source (an integer
+compare) or clobber the flags (an XOR on amd64, a float compare on
+arm64). Planted faults, all caught: no mark (2,590 to 3,211
+mismatches), flags not checked as kept (7 arm64, 241 amd64), overflow
+conditions swapped (3,825), a zero extension taken as an alias (100), a
+flag-only record lowered (panic), INC/DEC for a carry (272 amd64; listing
+on arm64), the arm64 32-bit AND sign rule dropped (168 arm64), the
+overflow anchor's flags reused without the kept check (29 each), the SUB
+immediate not compared (34 each). Three were missed by the first version
+of the tests, whose clobbering values were themselves flag sources or
+whose sums were dead and so recomputed; the cases were changed until each
+fault failed.
+
+Gates: tests, alloc-check, scratch-poison, vet (arm64, amd64, 386); the
+new tests and the AND/multiply, call-join, cold-call, pin-share,
+address-fold, decrement, compare and select tests under QEMU on amd64,
+386, riscv64, ppc64le (power10, power8) and loong64 (the run test is
+excluded on 386, whose 64-bit parameters take two words).

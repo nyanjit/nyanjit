@@ -1907,11 +1907,10 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
     the next block and cost a move elsewhere (f864 +16 bytes);
   - OpAddScaled by the access size (`[x, x, lsl #k]` on arm64, `*k` on
     amd64) does not fold; wao does not build it.
-  - amd64's baseline tier still emits `and; cmp 0; jnz` and `mov 3; imul`
-    in collatz, where the optimized tier has `and; jnz` and
-    `lea [x+x*2]`. AND sets ZF there, but each AND form the encoder picks
-    must be checked to set it before an OpAnd may be the flag source.
-    Run time unmeasured (arm64 host). On arm64 a 32-bit multiply by 2^k+1
+  - amd64's baseline tier still emits `mov 3; imul` in collatz, where the
+    optimized tier has `lea [x+x*2]`; its `and; cmp 0; jnz` is `and; jnz`
+    since 2026-11-28 (every baseline AND form is the ALU AND, which sets
+    ZF). Run time unmeasured (arm64 host). On arm64 a 32-bit multiply by 2^k+1
     stays MUL: `Scaled` is 64-bit only and would leave the upper half set.
   - f412 and f77 move by 2-3% with placement alone (byte-identical code when
     only the code before them changes), which hides changes smaller than
@@ -1931,6 +1930,19 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
   bank, so the bitset of fully taken blocks is untested (a fault there
   only rejects more parts). Homes are still one slot per part (see "Share
   sibling Var storage in the baseline tier").
+- [ ] Flag branches on arithmetic (JOURNAL 2026-11-28 "Baseline branches on
+  the flags of arithmetic (arm64, amd64)"): arm64 and amd64 only. Open:
+  - the SSA pipeline's flag peepholes not ported yet, whose tests opt into
+    that pipeline at the tier switch: the flags of an LSE CAS (arm64),
+    CBZ/CBNZ for zero tests (the UnreachableFlags report), and 386's flag
+    branches (`TestI386FlagListings`);
+  - OR and XOR set ZF and SF on amd64 but are no flag sources (`xor; cmp
+    0; je` remains); a 32-bit signed comparison of a SUB's operands never
+    fuses, because the Builder sign-extends them first;
+  - an overflow test whose anchor's flags are gone recomputes the
+    operation into the transit register (one instruction, against the
+    XOR chain and compare before);
+  - amd64 run time unmeasured (arm64 host).
 - [ ] Pinned FP constants (stage 2, JOURNAL 2026-11-26 "Stage 2: pinned FP
   constants"): arm64 only. Open: amd64 and loong64 (a 64-bit FP constant
   costs a GP materialization and a move there; measure first, amd64 can use
