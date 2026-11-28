@@ -180,7 +180,7 @@ backward pass already computes.
 | values live across calls in callee-saved registers | `def(..., preferSaved)` when `liveAcrossCall` (`baseline_alloc.go:1395-1419`) | present |
 | native SIMD (`vector_*.go`, about 3,400 lines with the legalizer) | scalarized (`baseline_vectors.go`) | decision D2 |
 | `Unit.RegisterScopes` (ppc64le CTR loop report) | `ErrUnsupported` (`unit.go:299-301`) | decision D3 |
-| ppc64le `PreferCompactLoops` (`mtctr`/`bdnz`) | none | gap; port if the ppc64le consumer needs it |
+| `PreferCompactLoops` (ppc64le `mtctr`/`bdnz`, arm64 CBNZ, loong64 BNEZ, amd64 LOOP) | `ctrLoops`, `compactZeroBranch` (2026-11-28) | ported, except amd64 LOOP (TODO) |
 
 ### 2.6 Capability gaps and limits of the baseline today
 
@@ -394,6 +394,12 @@ emits nothing. These port the SSA pipeline's overflow, alias and
 decrement-branch peepholes for the switch. wao: 119 functions change,
 text -0.03%; run time equal to HEAD once placement is held fixed (sqlite
 +0.5% from f77 moving the functions after it); compile flat.
+
+PreferCompactLoops (2026-11-28): the baseline engine honours it as the
+optimized tier does, with CBZ/CBNZ (arm64) and BEQZ/BNEZ (loong64) for
+countdowns and CTR loops on ppc64le (`ctrLoops`, a pass over the
+physical records with targetppc64's FuseLoops conditions). amd64 LOOP is
+not ported. The option's group 2 tests pass on the switch prototype.
 
 ### Stage 5: the tier switch
 

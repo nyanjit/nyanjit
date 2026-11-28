@@ -6570,3 +6570,93 @@ new tests and the AND/multiply, call-join, cold-call, pin-share,
 address-fold, decrement, compare and select tests under QEMU on amd64,
 386, riscv64, ppc64le (power10, power8) and loong64 (the run test is
 excluded on 386, whose 64-bit parameters take two words).
+
+## 2026-11-28 — PreferCompactLoops at the baseline tier
+
+The baseline engine ignored `Func.PreferCompactLoops`; it now selects the
+optimized tier's compact countdown branches (the user's "Port it", for the
+tier switch):
+- arm64 and loong64: a zero test of a 32- or 64-bit decrement by one
+  branches on the register, CBZ/CBNZ or BEQZ/BNEZ, as
+  machine.FuseZeroLoops does (`compactZeroBranch`, `zeroJumpIf`). It is
+  checked before round 1's flag branches, so the decrement stays SUB and
+  sets no flags. The branch is a pkJumpIf with d = 1 and the register in
+  b, so the layout's long forms apply unchanged (CBZ over a B on arm64;
+  loong64's BEQZ/BNEZ reach ±4 MiB before they go long).
+- ppc64le: CTR loops (`ctrLoops`, `baseline_ctr.go`), a pass over the
+  function's physical records before loop padding and layout, with
+  targetppc64's FuseLoops conditions: the latch is `addi c, c, -1 ;
+  cmpdi c, 0 ; bne header` (records that leave c alone may sit between
+  the decrement and the compare); the body neither touches c nor
+  calls, tail-calls, returns or holds another CTR loop; no branch enters
+  the body from outside, leaves it early, or goes back to the header
+  other than the latch. The loop becomes `header: mtctr c ; body: ... ;
+  bdnz body ; li c, 0` (a new pkSetCount record; BDNZ is a pkJumpIf with
+  d = 2, whose long form is BDZ over a B). c is never R0, R1, R11 or
+  R12 (forms that read R0 as zero, the stack pointer, the expansions'
+  scratch registers). The report lists CTR as clobbered when a loop
+  uses it. CR0 is dead across records at the baseline tier, so the
+  dropped compare strands no reader.
+- riscv64 already branches on the register (`bne x, x0`); amd64 and 386
+  are unchanged.
+
+Not ported: amd64 LOOP. The optimized tier emits it only for `dec rcx ;
+jnz` with the counter a label parameter it moves to RCX; it does not
+reach the plain countdown shape either (`dec rax ; cmp ; jnz`), no test
+checks it, and at the baseline tier it would need counters steered into
+RCX, which the amd64 pins avoid (`pinAvoid`) for shift counts. LOOP is
+also slower than DEC/JNZ on current Intel cores.
+
+With the tier switch prototype on top, TestCompactZeroCountdownExecution
+(arm64), TestLoong64Countdown and the three ppc64le CTR tests
+(execution and counter restoration, counter used by the body, long
+branch; under QEMU) pass on TierOptimized lowered by the engine, whose
+listings equal the baseline tier's.
+
+**Tests.** `TestBaselineCompactLoopsListing` (arm64, loong64, ppc64le,
+amd64, riscv64 listings with and without the option) and
+`TestBaselineCompactLoops` (run at the baseline tier with and without
+the option, plain and hardened where control flow hardens, against
+irinterp: the sum and the counter after the loop, nine counts) cover
+ten loops: 64- and 32-bit counts, a body that reads the counter, an
+early exit, a nested loop (only the inner one takes CTR), a side entry
+into the latch, a second back edge that skips the decrement, a count by
+two (from even counts only), and a body of 9,000 additions (BDZ over a
+B). `TestBaselineCompactLoopsKeepCallsAndCounters`
+checks that a Var countdown whose body calls, or reads the counter,
+keeps its compare on ppc64le. Planted faults, all caught (arm64
+natively, ppc64le and loong64 under QEMU): the body's counter check
+dropped (listings; 7 wrong results on ppc64le), calls allowed (the call
+test), early exits allowed (listings; 4 wrong), side entries allowed
+(listings; the ppc64le run hangs), a second back edge allowed (listings;
+6 wrong), no `li c, 0` after the loop (16 wrong), BDNZ's long form as
+BDNZ over a B (listings; 8 wrong), CBZ/CBNZ inverted on arm64 (65 wrong)
+and BEQZ/BNEZ on loong64 (65), any decrement step taken for CTR
+(listings; 4 wrong). The first versions of the side-entry and step
+shapes did not form the latch the pass matches (the layout put the latch
+first, or moved the sum on the back edge), and missed their faults until
+the shapes changed.
+
+Gates: tests, alloc-check, scratch-poison, vet (arm64, amd64, 386); the
+new tests, the CTR, countdown and compact-counter tests and the round 1
+and earlier baseline tests under QEMU on amd64, 386, riscv64, loong64
+and ppc64le (power10, power8).
+
+**Listings** (scenario corpus, six targets, both tiers, with a
+`nat/C/Plat/Compact` variant added to the harness, against round 1):
+only Compact rows at the baseline tier change, on arm64 (8 programs:
+wl/outer-values, wl/outer-values-threaded at two sizes and the four
+64- and 32-bit conf/flags dec-zero eq/ne cases), loong64 (the same 8)
+and ppc64le (the 4 outer-values rows); no status changes; amd64, 386 and
+riscv64 byte-identical; without the option every row is identical.
+Those programs run correctly with the option on arm64, ppc64le and
+loong64 (the dec cases' inputs, 15 inputs per outer-values size).
+
+**Compile cost** (instructions per compile, arm64 baseline tier, round 1
+against round 2, the option off, core 19 quiet): tiny +0.02%, pressure
+-0.31%, nested-loops -0.08%, chain -0.90%, sha256-scalar +0.59%, loops
+-2.27%. The round adds one check per branch leaf; a first run, which
+overlapped a QEMU job on core 19, moved the same kernels by up to ±2.7%
+(loops -2.65%), so these are within the method's noise. wao and
+jitbench do not set the option, so their code and run time do not
+change.

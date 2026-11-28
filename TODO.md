@@ -1943,6 +1943,14 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
     operation into the transit register (one instruction, against the
     XOR chain and compare before);
   - amd64 run time unmeasured (arm64 host).
+- [ ] PreferCompactLoops at the baseline tier (JOURNAL 2026-11-28
+  "PreferCompactLoops at the baseline tier"): amd64 LOOP is not ported.
+  The optimized tier emits it only for `dec rcx ; jnz` after moving a
+  label-parameter counter to RCX, and no test checks it; the baseline
+  would need to steer counters into RCX, which its pins avoid for shift
+  counts. Port it only if a consumer asks; LOOP is slower than DEC/JNZ on
+  current Intel cores. The CTR pass's register check is conservative (any
+  field naming the counter counts).
 - [ ] Pinned FP constants (stage 2, JOURNAL 2026-11-26 "Stage 2: pinned FP
   constants"): arm64 only. Open: amd64 and loong64 (a 64-bit FP constant
   costs a GP materialization and a move there; measure first, amd64 can use
