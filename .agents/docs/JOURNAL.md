@@ -7052,3 +7052,78 @@ under Not or not; lowered on arm64 and amd64 at both tiers) and
 Planted faults: the fix reverted (280 of 384 lowerings panic), the
 other-leaf check dropped (120), the use check dropped (160); the run test
 fails on each.
+
+## 2026-11-30 — TierBaseline Streams check every IR rule with Func.CheckSegments
+
+Follow-up to TODO "The baseline engine does not check what ir.Seal
+checks". The user chose engine checks over an exported ir checker, a
+narrower contract or sealing at TierBaseline; when their cost came in at
+1.1 to 1.5 times the compile time, not the few percent estimated, they
+chose to put the checks behind a switch, `Func.CheckSegments bool`
+(approved signature).
+
+Design: `streamChecker` (compile/stream_check.go) ports ir's rules
+(validateProgram, validateVariables, the control and predicate rules,
+vectors, atomics, calls) to segments as they arrive. The engine calls it
+for each instruction after recording it: until the engine scalarizes
+vectors, the checker reads operand widths and opcodes from the engine's
+records, and skips what the engine checks (operands precede their use and
+are values; dominance at Unit). From the first vector on, it keeps its own
+value table and checks the source code before the engine scalarizes it.
+Segment, step and scope-exit rules run before the engine's terminator, so
+its limits do not hide a violation; label types (as the recorder derives
+them), edges, entry edges, captures and step-operand dominance are checked
+at Unit. Where ir has no segments, it follows the Segment contract: a
+mutable Var arrives no later than its declaring segment (ProgramSegments
+lists every Var on the first segment), a scope's exit in the segment that
+leaves it.
+
+Rejected:
+- A separate pass over each segment before the engine: chain 1.35x, and a
+  quadratic capture check made deep-scopes 7x. Fused and linear, the
+  checks cost what the table below shows.
+- Always on: the cost below.
+- An exported per-segment checker in ir, or recording and sealing at
+  TierBaseline (1.3 to 1.9 times): see the TODO item.
+
+Effect: TierBaseline stream compile time against HEAD (core 19, ABBA,
+three rounds): without CheckSegments 0.94 to 1.02 (noise); with it calls
+1.06, fp 1.08, chain 1.14, pressure 1.11, nested-loops 1.06, loops 1.30,
+many-vars 1.31, scopes 1.35, deep-scopes 1.52, sha256 and vectors 1.02 to
+1.05. The Var, scope and label tracking alone is 1.28 to 1.46 on the
+Var-heavy workloads. Lower's listings are byte-identical on all six
+targets (scenario listing harness, 37,886 rows each).
+
+Equivalence: a mutation differential (stream corpus, two mutators, one
+held out while tuning; arm64, amd64 and 386; about 110,000 streams each)
+finds no stream that sealing rejects and the checked Stream accepts
+(before: 43,000 per run), and none that sealing accepts and it rejects
+as invalid. 190 to 360 per run are rejected with ErrUnsupported or a
+backend limit first: the engine meets a gap before the checker reaches
+the violation, which the Stream documentation now says.
+
+Findings:
+- ir.Instruction.IsVector omitted OpVShuffle, OpVExtendUnsigned and
+  OpVExtendSigned, so ir.Validate checked a scalar-typed one as a scalar
+  operation and accepted it, and both tiers then rejected it as invalid.
+  Fixed; the ir tests built these operations from vector inputs only,
+  whose scalar use another rule rejects, so none saw it. The mutation
+  differential did.
+- The baseline vector path rejected valid programs whose vector Vars ride
+  on the first segment (ProgramSegments) with ErrInvalidFunction; it now
+  returns ErrUnsupported, as for its other gaps.
+- The unbound labels a TierBaseline Stream accepted were unreferenced
+  gaps in the label numbering: a jump to an unbound label is rejected
+  already.
+
+Tests: `TestStreamCheckSegmentsMatchesSeal` (the differential, four
+mutations of each kind per program, arm64 and 386, 2.2 s; one in -short),
+`TestStreamCheckSegmentsCaptures` (every earlier value as a capture's
+initial value, with its scope entry's Args), `TestStreamVectorVarListedEarly`,
+and scalar-typed shuffles and extends in the ir validation tests (they
+fail with the IsVector fix reverted). Three hand-written stream test
+segments gained the `Step.Arity` sealing requires. Planted faults: an
+unused-Args rule, the edge-type rule and the Var access-shape rule
+dropped each fail the differential test; the capture-type rule dropped
+fails only the captures test, which needed a narrow earlier value to
+reach it.

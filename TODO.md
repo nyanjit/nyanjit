@@ -2137,7 +2137,7 @@ peephole; porting one removes its opt-ins.
   does (next item). jitbench 0.86-0.97x (tiny 2.07, chain1000 391 us); the
   tier is now 1.3 to 1.9 times slower than TierBaseline, the rest being
   the recording (20% of chain1000) and validation (21%).
-- [ ] The baseline engine does not check what ir.Seal checks, though the
+- [x] The baseline engine does not check what ir.Seal checks, though the
   Stream documentation says Segment and Unit check what they receive
   (JOURNAL 2026-11-29). Of 213,619 mutated segment streams (workloads and
   irconform, three targets) that sealing rejects, TierBaseline Streams
@@ -2147,6 +2147,19 @@ peephole; porting one removes its opt-ins.
   TierOptimized Streams seal and are not affected. Checking in the engine
   what sealing checks would also let TierOptimized Streams skip the
   whole-program validation (21% of chain1000's compile).
+  Done 2026-11-30 (JOURNAL "TierBaseline Streams check every IR rule with
+  Func.CheckSegments"): exact checks cost too much to run always, so
+  `Func.CheckSegments` (approved) turns them on, and the Stream
+  documentation says a TierBaseline Stream otherwise checks what the
+  engine relies on.
+- [ ] `Func.CheckSegments` costs 1.02 to 1.5 times a TierBaseline Stream's
+  compile time (JOURNAL 2026-11-30): 1.06 to 1.14 on straight-line code,
+  1.3 to 1.5 on functions with many Vars and scopes, where the Var, scope
+  and label tracking alone is 1.28 to 1.46. Folding the Var and scope rules
+  into the engine's own Get, Set and scope handling would remove most of
+  the second. The checker could also stand in for the whole-program
+  validation of TierOptimized Streams on the engine path (it costs about
+  60% of ir.Validate on chain); they still seal for the SSA fallback.
 - [x] The arm64 and amd64 baseline engines panic on valid programs, at both
   tiers ("baseline: value 3 has no location"; HEAD's `compile.Lower` too):
   an overflow test the engine fuses into its branch (an OpMul's high
