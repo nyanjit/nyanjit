@@ -166,10 +166,10 @@ func (e *baselineEngine) immediateIs(v uint32, imm uint64) bool {
 }
 
 // markOverflowLeaves marks the leaves of block b's predicate that test
-// Builder.Overflow of an arithmetic value (overflowLeaf), before
-// nextUses links their uses: the value each tests becomes rfFlagOnly, and
-// the operands the branch may recompute the flags from are used at the
-// terminator T.
+// Builder.Overflow of an arithmetic value (overflowLeaf), after the edge
+// arguments' uses and before nextUses links the others: the values each
+// tests become rfFlagOnly, and the operands the branch may recompute the
+// flags from are used at the terminator T.
 func (e *baselineEngine) markOverflowLeaves(b int32, T uint32) {
 	if e.options.Harden || e.archID != archARM64 && e.archID != archAMD64 {
 		return
@@ -182,18 +182,25 @@ func (e *baselineEngine) markOverflowLeaves(b int32, T uint32) {
 		}
 		n.flagCond, n.flagOnly = cond, true
 		// The test's values: those only it reads emit no code (nextUses).
+		// One that is live out, an edge argument or another leaf's operand
+		// is used at T as the test's own operands are, so it is not marked.
+		mark := func(v uint32) {
+			if e.alloc.vs[v].next == noValue && !e.otherLeafReads(blk.pred, n, v) {
+				e.recs[v].fl |= rfFlagOnly
+			}
+		}
 		v := n.value
-		e.recs[v].fl |= rfFlagOnly
+		mark(v)
 		if r := &e.recs[v]; r.op == ir.OpSignExtend {
 			v = r.a
-			e.recs[v].fl |= rfFlagOnly
+			mark(v)
 		}
 		if and := &e.recs[v]; and.op == ir.OpAnd {
-			e.recs[and.a].fl |= rfFlagOnly
-			e.recs[and.b].fl |= rfFlagOnly
+			mark(and.a)
+			mark(and.b)
 		}
 		if n.withValue {
-			e.recs[n.other].fl |= rfFlagOnly
+			mark(n.other)
 		}
 		s := &e.recs[n.anchor]
 		e.touch(s.a, T)
@@ -268,6 +275,16 @@ func (e *baselineEngine) overflowLeaf(n *bPred, blk *bBlock) (op.BranchCondition
 		return machine.BranchNotOverflow, true
 	}
 	return 0, false
+}
+
+// otherLeafReads reports whether a comparison leaf of predicate root other
+// than n reads value v.
+func (e *baselineEngine) otherLeafReads(root int32, n *bPred, v uint32) bool {
+	reads := false
+	e.predicateLeaves(root, func(m *bPred) {
+		reads = reads || m != n && (m.value == v || m.withValue && m.other == v)
+	})
+	return reads
 }
 
 // predicateLeaves calls f for each comparison leaf of predicate root.

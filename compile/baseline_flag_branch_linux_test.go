@@ -128,3 +128,39 @@ func TestBaselineFlagBranchNarrowImage(t *testing.T) {
 		code.Close()
 	}
 }
+
+// TestBaselineOverflowValueUsesRun runs overflowUseCases at both tiers
+// against the IR interpreter.
+func TestBaselineOverflowValueUsesRun(t *testing.T) {
+	inputs := []uint64{0, 1, 2, 5, 0x7fffffff, 0x80000000, 0xffffffff, 1 << 32, 3 << 31, 1<<63 - 1, 1 << 63, ^uint64(0)}
+	for _, c := range overflowUseCases() {
+		mask := ^uint64(0) >> (64 - c.bits)
+		for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
+			code, err := n.Compile(c.prog, compile.TargetSpec{Tier: tier}, compile.Func{ABI: abi.C})
+			if err != nil {
+				t.Fatalf("%s %v: %v", c.name, tier, err)
+			}
+			for _, x := range inputs {
+				for _, y := range inputs {
+					x, y := x&mask, y&mask
+					want, err := irinterp.Run(c.prog, []uint64{x, y}, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					lo, hi, err := code.CallPair(execution.Words(x, y)...)
+					if err != nil {
+						t.Fatal(err)
+					}
+					got := uint64(lo)
+					if strconv.IntSize == 32 {
+						got |= uint64(hi) << 32
+					}
+					if got != want.Lo {
+						t.Errorf("%s %v (%#x, %#x) = %#x, want %#x", c.name, tier, x, y, got, want.Lo)
+					}
+				}
+			}
+			code.Close()
+		}
+	}
+}

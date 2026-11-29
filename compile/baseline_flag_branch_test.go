@@ -194,3 +194,126 @@ func TestBaselineFlagBranchListing(t *testing.T) {
 		}
 	}
 }
+
+// overflowUseCase is a raw-IR overflow test, the branch's predicate, whose
+// own value pick is also read elsewhere: the successor returns it, as a
+// block argument (use 0) or by dominance (use 1), or a second leaf of the
+// predicate compares it (use 2).
+type overflowUseCase struct {
+	name string
+	bits uint8
+	prog *ir.SealedProgram
+}
+
+// overflowUseCases are the overflow shapes markOverflowLeaves fuses, of
+// OpMul (its high product and sign word), OpAdd and OpSub (their XORs and
+// AND, and at 32 bits the sign extension), with each value used elsewhere.
+func overflowUseCases() []overflowUseCase {
+	var cases []overflowUseCase
+	for _, shape := range []struct {
+		name   string
+		op     ir.Opcode
+		bits   uint8
+		values int
+	}{{"mul", ir.OpMul, 64, 2}, {"add", ir.OpAdd, 64, 3}, {"sub", ir.OpSub, 64, 3}, {"add", ir.OpAdd, 32, 4}, {"sub", ir.OpSub, 32, 4}} {
+		for pick := 0; pick < shape.values; pick++ {
+			for use := 0; use < 3; use++ {
+				for _, not := range []bool{false, true} {
+					name := fmt.Sprintf("%s%d/value=%d/use=%d/not=%v", shape.name, shape.bits, pick, use, not)
+					cases = append(cases, overflowUseCase{name, shape.bits, overflowUseProgram(shape.op, shape.bits, pick, use, not)})
+				}
+			}
+		}
+	}
+	return cases
+}
+
+func overflowUseProgram(op ir.Opcode, w uint8, pick, use int, not bool) *ir.SealedProgram {
+	r := newRawIR()
+	pb := r.pb
+	entry := pb.Entry()
+	x, y := pb.Param(entry, ir.Scalar(w)), pb.Param(entry, ir.Scalar(w))
+	s := r.op(entry, op, w, x, y)
+	var values []int
+	p := &ir.PredicateExpr{Kind: ir.PredicateCompare, HasAnchor: true, Anchor: s}
+	switch op {
+	case ir.OpMul:
+		high := r.op(entry, ir.OpMulHighSigned, w, x, y)
+		sign := pb.Append(entry, ir.Instruction{Op: ir.OpShiftRightArithmetic, Bits: w, A: s, Imm: 63})
+		values = []int{high, sign}
+		p.Condition, p.Value, p.WithValue, p.Other = ir.BranchNotEqual, high, true, sign
+	default:
+		first, second := r.op(entry, ir.OpXor, w, x, s), r.op(entry, ir.OpXor, w, y, s)
+		if op == ir.OpSub {
+			first, second = r.op(entry, ir.OpXor, w, x, y), r.op(entry, ir.OpXor, w, x, s)
+		}
+		both := r.op(entry, ir.OpAnd, w, first, second)
+		values = []int{first, second, both}
+		if w < 64 {
+			both = pb.Append(entry, ir.Instruction{Op: ir.OpSignExtend, Bits: 64, A: both, Imm: uint64(w)})
+			values = append(values, both)
+		}
+		p.Condition, p.Value = ir.BranchLess, both
+	}
+	v, vw := values[pick], w
+	if pick == 3 {
+		vw = 64
+	}
+	if not {
+		p = &ir.PredicateExpr{Kind: ir.PredicateNot, Left: p}
+	}
+	if use == 2 {
+		p = &ir.PredicateExpr{Kind: ir.PredicateOr, Left: p, Right: &ir.PredicateExpr{Kind: ir.PredicateCompare, Condition: ir.BranchEqual, Value: v, Immediate: 5}}
+	}
+	wide := func(b ir.Block, v int) int {
+		if vw == 64 {
+			return v
+		}
+		return pb.Append(b, ir.Instruction{Op: ir.OpCastUnsigned, Bits: 64, A: v})
+	}
+	var yes ir.Block
+	var args []int
+	switch use {
+	case 0:
+		yes, args = pb.NewBlock(ir.Scalar(vw)), []int{v}
+		pb.Return(yes, wide(yes, pb.BlockParam(yes, 0)))
+	case 1:
+		yes = pb.NewBlock()
+		pb.Return(yes, wide(yes, v))
+	default:
+		yes = pb.NewBlock()
+		pb.Return(yes, r.constant(yes, 64, 1))
+	}
+	no := pb.NewBlock()
+	pb.Branch(entry, p, yes, args, no, nil)
+	pb.Return(no, r.constant(no, 64, 7))
+	return r.seal()
+}
+
+// TestBaselineOverflowValueUses lowers overflowUseCases on arm64 and amd64
+// at both tiers: a value the fused overflow test reads that is also used
+// elsewhere keeps its code (it lost it, and lowering panicked, before
+// 2026-11-29).
+func TestBaselineOverflowValueUses(t *testing.T) {
+	cases := overflowUseCases()
+	for _, arch := range []string{"arm64", "amd64"} {
+		for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
+			target, err := compile.NewTarget(compile.TargetSpec{Architecture: arch, Tier: tier})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, c := range cases {
+				func() {
+					defer func() {
+						if r := recover(); r != nil {
+							t.Errorf("%s %s %v: panic: %v", c.name, arch, tier, r)
+						}
+					}()
+					if _, err := compile.Lower(target, c.prog, compile.Func{ABI: abi.C}); err != nil {
+						t.Errorf("%s %s %v: %v", c.name, arch, tier, err)
+					}
+				}()
+			}
+		}
+	}
+}
