@@ -6944,3 +6944,73 @@ tests' SSA opt-ins are removed and both pass on 386 under QEMU.
 Gates: tests, alloc-check, scratch-poison, vet (arm64, amd64, 386); the
 root and compile packages in full under QEMU on amd64, 386, riscv64,
 loong64 and ppc64le.
+
+## 2026-11-29 — TierOptimized Streams lower with the engine as segments arrive
+
+Follow-up to the tier switch (TODO "Streams at TierOptimized still record
+for the SSA pipeline"). A TierOptimized Stream recorded its segments,
+sealed the program at Unit and called Lower, which split the program into
+segments again for the engine. Profile of jitbench chain1000 at that tier:
+building the program from the recording 16%, ir validation 15%,
+re-splitting and re-lowering in Lower 7%, recording 10%.
+
+Decision: at TierOptimized a Stream feeds each segment to the engine (with
+`wholeProgram` set, so vector operations refuse instead of scalarizing) and
+to the recorder. An engine error drops the engine and recording goes on.
+Unit seals the recording first, whose errors are the ones Lower's callers
+saw, then takes the engine's unit when Lower would keep it (no engine
+error, frame within Bind's limit), with the sealed program bound to the
+Func's constants for RegisterScopes; otherwise it calls Lower on the sealed
+program, as before. The recorder hands tables of 64 KiB or more to the
+program and copies smaller ones, which stay pooled.
+
+Rejected:
+- Skipping the whole-program validation (the first version, 0.70x chain1000
+  and 0.83x tiny). A mutation differential (workloads and irconform, 40
+  mutations each, arm64, amd64 and 386; 328,410 streams) found 81,095 that
+  the old path rejected and the engine lowered. Sealing stays until the
+  engine checks what sealing does (TODO).
+- Keeping the recording in the unit and sealing it on the first
+  RegisterScopes: it costs the pool, so every Stream regrows its tables.
+- Handing every table to the program: pressure, collatz and fp 3-5% slower
+  than before, the pool losing small tables. Copying every table: chain1000
+  unchanged. The 64 KiB threshold keeps both gains. A taken table keeps its
+  unused growth capacity, which the unit then retains where the old copy
+  was exact: none for a function of one segment, up to about two thirds of
+  the table at 64 KiB for one of many segments, less for larger tables.
+
+Effect: jitbench compile at TierOptimized, core 19, ABBA against HEAD:
+tiny 0.88x, chain100 0.89x, chain1000 0.86x, loop 0.94x, pressure 0.97x,
+collatz 0.95x, fp 0.97x; TierBaseline unchanged. Final run: tiny 2.07,
+chain1000 391, loop 6.93, pressure 21.2, collatz 11.6, fp 14.2 us (2.1 to
+8.1 times faster than Cranelift `speed`; 1.3 to 1.9 times TierBaseline).
+What is left over TierBaseline is validation (21% of chain1000, 11% of
+collatz) and recording (20%, 5%).
+
+Equivalence: the mutation differential gives byte-identical outcomes
+against HEAD (errors, listing hashes, frame sizes, RegisterScopes) for all
+328,410 streams; every workload built through a bound Builder at both sizes
+on all six targets equals Finish+Lower in listing, report, RegisterScopes
+and errors (192 of 192, including the vector and frame fallbacks).
+
+Findings outside this change, in TODO:
+- TierBaseline Streams lower 114,511 of the 213,619 mutated streams that
+  sealing rejects (99,523 with a value in an unused field, 14,988 breaking
+  a rule), though the Stream documentation says they are checked.
+- The arm64 and amd64 engines panic on valid programs at both tiers: a
+  value of an overflow test the engine fuses into its branch (a 64-bit
+  multiply's high product or sign word, an add's or sub's XOR or AND) that
+  a successor also uses ("value 3 has no location"). HEAD's Lower panics
+  on them too.
+
+Tests: `TestStreamOptimizedValidatesAsLower` (an operand on OpParam and an
+undefined result are validation errors at Unit on arm64, amd64 and 386);
+`TestStreamOptimizedMatchesLower` also on 386 (2,670 programs). Planted
+faults: returning the engine's unit before sealing fails the first;
+dropping the frame check fails the second (amd64 label-chain-40); not
+falling back after an engine error fails the second (vector programs).
+
+Gates: tests, scratch-poison and vet (arm64, amd64, 386); alloc-check
+except TestVariableSlotsSortScaling, the known timing flake, which passes
+3 of 3 alone; the root and compile packages in full under QEMU on amd64,
+386, riscv64, loong64 and ppc64le.

@@ -2125,12 +2125,36 @@ peephole; porting one removes its opt-ins.
     like registers, they could be, since such a parameter is dead outside
     its block (cross-block parameters use the slot as their home);
   - a function that fits neither pipeline's frame compiles twice.
-- [ ] Streams at TierOptimized still record for the SSA pipeline, and a
+- [x] Streams at TierOptimized still record for the SSA pipeline, and a
   Builder bound to a TierOptimized Target seals a program and lowers it, so
   the tier compiles a Builder's function 1.5 to 2 times slower than
   TierBaseline streams it (jitbench tiny 2.58 against 1.71 us, chain1000
   462 against 225). Streaming into the engine while keeping the program
   for the SSA fallback would close most of it.
+  Done 2026-11-29 (JOURNAL "TierOptimized Streams lower with the engine as
+  segments arrive"): the engine lowers each segment as it arrives and the
+  recording is still sealed, since the engine does not check what sealing
+  does (next item). jitbench 0.86-0.97x (tiny 2.07, chain1000 391 us); the
+  tier is now 1.3 to 1.9 times slower than TierBaseline, the rest being
+  the recording (20% of chain1000) and validation (21%).
+- [ ] The baseline engine does not check what ir.Seal checks, though the
+  Stream documentation says Segment and Unit check what they receive
+  (JOURNAL 2026-11-29). Of 213,619 mutated segment streams (workloads and
+  irconform, three targets) that sealing rejects, TierBaseline Streams
+  lower 114,511: 99,523 carry a value in a field the operation does not
+  use, and 14,988 break a rule (operand widths, undefined or undominated
+  values, unbound labels, Vars out of scope, edge fields on returns).
+  TierOptimized Streams seal and are not affected. Checking in the engine
+  what sealing checks would also let TierOptimized Streams skip the
+  whole-program validation (21% of chain1000's compile).
+- [ ] The arm64 and amd64 baseline engines panic on valid programs, at both
+  tiers ("baseline: value 3 has no location"; HEAD's `compile.Lower` too):
+  an overflow test the engine fuses into its branch (an OpMul's high
+  product against its sign word on amd64, an OpAdd's or OpSub's XORs and
+  AND on both) whose value is also passed to a successor, or read by
+  another leaf of the predicate. The value gets no code. irconform
+  `control/overflow-mul-64-check` with the overflow block's Result set to
+  3 or 4 is one. Raw IR only: the Builder never shares those values.
 - [ ] Jump tables: TierOptimized lowers switches as compare trees outside
   the SSA pipeline (baseline jump tables were measured time-neutral on wao
   and dropped, JOURNAL 2026-11-27).

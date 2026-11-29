@@ -416,7 +416,9 @@ and falls back to the SSA pipeline for programs with vector operations and
 on any engine error (and, from the follow-up "TierOptimized keeps frames
 Bind accepts", for a goroutine-stack entry whose engine frame Bind refuses
 when the SSA pipeline's fits); Streams at TierOptimized stay on the SSA
-pipeline. The
+pipeline (from 2026-11-29, "TierOptimized Streams lower with the engine as
+segments arrive", the engine lowers each segment as it arrives while the
+recording is sealed for validation and the fallback). The
 engine's stage 2-4 work was already on at both tiers, so the tiers differ
 only in the fallback, vector scalarization and RegisterScopes. jitbench:
 compile 2.0x (tiny) to 4.2x faster than the SSA tier (0.35-0.53x Cranelift `speed`),
