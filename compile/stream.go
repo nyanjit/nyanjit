@@ -16,9 +16,10 @@ import (
 //
 // For a TierBaseline Target, Segment converts each segment to the baseline's
 // compact form and keeps no ir.Instruction. For a TierOptimized Target,
-// Segment records the segment and Unit lowers the whole program as Lower
-// does; the same segments then give output identical to Lower's for the
-// concatenated program.
+// Segment does the same and also records the segment; Unit seals the
+// recording, so it rejects what ir.Seal rejects, and lowers it through the
+// SSA pipeline where Lower would. The same segments then give output
+// identical to Lower's for the concatenated program.
 //
 // Segment and Unit check what they receive. Rule violations return an error
 // wrapping ErrInvalidFunction, located by a *ir.ValidationError with a
@@ -49,7 +50,17 @@ func NewStream(t Target, f Func) (*Stream, error) {
 	if t.resolved().spec.Tier == TierBaseline {
 		return newBaselineStream(t, f)
 	}
-	return &Stream{target: t, f: f, recorder: getSegmentRecorder()}, nil
+	s := &Stream{target: t, f: f, recorder: getSegmentRecorder()}
+	if !optimizedSSA && !t.resolved().ssa {
+		// The engine lowers as the segments arrive, as Lower's does; a
+		// function it refuses, or one with vector operations, lowers from
+		// the recording.
+		if engine, err := newBaselineEngine(t.resolved(), f); err == nil {
+			engine.wholeProgram = true
+			s.baseline = engine
+		}
+	}
+	return s, nil
 }
 
 // newBaselineStream starts lowering a function with the baseline engine,
@@ -80,10 +91,16 @@ func (s *Stream) Segment(seg *ir.Segment) error {
 		return s.err
 	}
 	var err error
-	if s.baseline != nil {
-		err = s.baseline.segment(seg)
-	} else {
+	if s.recorder != nil {
 		err = s.recorder.segment(seg)
+	}
+	if err == nil && s.baseline != nil {
+		err = s.baseline.segment(seg)
+		if err != nil && s.recorder != nil {
+			// At TierOptimized the recording lowers instead.
+			s.baseline.recycle()
+			s.baseline, err = nil, nil
+		}
 	}
 	if err != nil {
 		s.err = err
@@ -110,31 +127,51 @@ func (s *Stream) Unit() (*Unit, error) {
 	if s.err != nil {
 		return nil, s.err
 	}
-	if s.baseline != nil {
-		u, err := s.baseline.unit()
-		if err == nil && s.baseline.vectors != nil {
-			u.baseline.vectorOperations = s.baseline.vectors.l.reports
-		}
-		s.baseline.recycle()
-		s.baseline = nil
+	if s.recorder != nil {
+		u, err := s.optimizedUnit()
 		s.err = err
 		return u, err
 	}
-	program, err := s.recorder.program()
+	u, err := s.baseline.unit()
+	if err == nil && s.baseline.vectors != nil {
+		u.baseline.vectorOperations = s.baseline.vectors.l.reports
+	}
+	s.baseline.recycle()
+	s.baseline = nil
+	s.err = err
+	return u, err
+}
+
+// optimizedUnit ends a TierOptimized Stream. The recording is sealed first,
+// so the function is rejected as ir.Seal would reject it. The engine's unit
+// is the result when Lower would keep it; otherwise Lower lowers the sealed
+// program.
+func (s *Stream) optimizedUnit() (*Unit, error) {
+	program, err := s.recorder.sealed()
 	putSegmentRecorder(s.recorder)
 	s.recorder = nil
 	if err != nil {
-		s.err = err
+		if s.baseline != nil {
+			s.baseline.recycle()
+			s.baseline = nil
+		}
 		return nil, err
 	}
-	sealed, err := ir.SealOwned(program)
-	if err != nil {
-		s.err = invalidSource(err)
-		return nil, s.err
+	if s.baseline != nil {
+		u, err := s.baseline.unit()
+		s.baseline.recycle()
+		s.baseline = nil
+		if err == nil && !u.baseline.exceedsGoroutineStack(s.f) {
+			u.baseline.program = ir.Input(program)
+			if len(s.f.Constants) != 0 {
+				if u.baseline.program, err = bindSymbols(program, s.f.Constants); err != nil {
+					return nil, err
+				}
+			}
+			return u, nil
+		}
 	}
-	u, err := Lower(s.target, sealed, s.f)
-	s.err = err
-	return u, err
+	return Lower(s.target, program, s.f)
 }
 
 // segmentRecorder concatenates segments into an ir.Program for the
@@ -143,7 +180,8 @@ func (s *Stream) Unit() (*Unit, error) {
 // come from the edges that target it and the OpLabelParam reads of its block.
 //
 // Its tables are pooled scratch: program copies them to exact-size storage
-// the program owns, and putSegmentRecorder clears them for the next Stream.
+// the program owns, or takes the large ones, and putSegmentRecorder clears
+// them for the next Stream.
 type segmentRecorder struct {
 	instructions []ir.Instruction
 	variables    []ir.Variable
@@ -201,13 +239,25 @@ func putSegmentRecorder(r *segmentRecorder) {
 // ownedInts copies src into r.ints, keeping nil for an empty source.
 func (r *segmentRecorder) ownedInts(src []int) []int { return carveCopy(&r.ints, src) }
 
-// owned returns an exact-size copy of a recorder table, or nil when it is
-// empty, as appending to a nil table gave.
-func owned[T any](src []T) []T {
+// recordTakeBytes is the size from which program takes a recorder table
+// instead of copying it: copying a large table costs more than growing a
+// new one in the next Stream.
+const recordTakeBytes = 64 << 10
+
+// recorded returns a recorder table for the program to own: the table
+// itself, clipped, when it is large, which the recorder then drops, and an
+// exact-size copy otherwise. An empty table gives nil, as appending to a
+// nil table gave.
+func recorded[T any](table *[]T) []T {
+	src := *table
 	if len(src) == 0 {
 		return nil
 	}
-	return append(make([]T, 0, len(src)), src...)
+	if bufferBytes(src) < recordTakeBytes {
+		return append(make([]T, 0, len(src)), src...)
+	}
+	*table = nil
+	return src[:len(src):len(src)]
 }
 
 func (r *segmentRecorder) segment(seg *ir.Segment) error {
@@ -292,6 +342,21 @@ func (r *segmentRecorder) segment(seg *ir.Segment) error {
 	return nil
 }
 
+// sealed seals the recorded program, as Unit's callers pass it to Lower.
+func (r *segmentRecorder) sealed() (*ir.SealedProgram, error) {
+	program, err := r.program()
+	if err != nil {
+		return nil, err
+	}
+	sealed, err := ir.SealOwned(program)
+	if err != nil {
+		return nil, invalidSource(err)
+	}
+	return sealed, nil
+}
+
+// program builds the recorded program, with the recorder's instruction,
+// Var, scope-exit, stack-area and step tables taken or copied (recorded).
 func (r *segmentRecorder) program() (*ir.Program, error) {
 	if r.segments == 0 {
 		return nil, fmt.Errorf("function has no segments: %w", ErrInvalidFunction)
@@ -303,8 +368,8 @@ func (r *segmentRecorder) program() (*ir.Program, error) {
 		}
 	}
 	p := &ir.Program{
-		Instructions: owned(r.instructions), Variables: owned(r.variables), ScopeExits: owned(r.exits),
-		Arity: arity, Result: -1, StackAreas: owned(r.stackAreas),
+		Instructions: recorded(&r.instructions), Variables: recorded(&r.variables), ScopeExits: recorded(&r.exits),
+		Arity: arity, Result: -1, StackAreas: recorded(&r.stackAreas),
 	}
 	if len(r.paramTypes) != 0 {
 		p.ParameterTypes = r.paramTypes
@@ -341,7 +406,7 @@ func (r *segmentRecorder) program() (*ir.Program, error) {
 		r.bindings = append(r.bindings, 1)
 		r.labelScope = append(r.labelScope, 0)
 	} else {
-		steps = owned(r.steps)
+		steps = recorded(&r.steps)
 	}
 	for l := 0; l < n; l++ {
 		if r.bindings[l] == 0 {
@@ -383,8 +448,8 @@ func (r *segmentRecorder) program() (*ir.Program, error) {
 			blockLabels = append(blockLabels, step.Label)
 			continue
 		}
-		for pos := step.Start; pos < step.End && pos < len(r.instructions); pos++ {
-			ins := &r.instructions[pos]
+		for pos := step.Start; pos < step.End && pos < len(p.Instructions); pos++ {
+			ins := &p.Instructions[pos]
 			if ins.Op != ir.OpLabelParam || ins.Imm > 1<<20 {
 				continue
 			}
@@ -399,8 +464,8 @@ func (r *segmentRecorder) program() (*ir.Program, error) {
 			return
 		}
 		for i, a := range args {
-			if a >= 0 && a < len(r.instructions) {
-				setType(l, i, r.instructions[a].ValueType(), false)
+			if a >= 0 && a < len(p.Instructions) {
+				setType(l, i, p.Instructions[a].ValueType(), false)
 			}
 		}
 		if len(args) > len(types[l]) {

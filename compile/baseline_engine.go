@@ -194,7 +194,8 @@ type baselineEngine struct {
 	emit    baselineEmitState
 	managed baselineGoTargets
 	// vectors scalarizes the segments from the first vector on, unless
-	// wholeProgram: lowerBaseline then scalarizes the program instead.
+	// wholeProgram: lowerBaseline then scalarizes the program instead, and
+	// a TierOptimized Stream lowers its recording.
 	vectors      *baselineVectors
 	wholeProgram bool
 	// stack holds the stack areas (baseline_stack.go).

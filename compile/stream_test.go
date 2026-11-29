@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/moriyoshi/nyanjit/backend/abi"
@@ -67,7 +68,7 @@ func streamCorpus(t *testing.T) []streamCase {
 // with a program's segments lowers it exactly as Lower does.
 func TestStreamOptimizedMatchesLower(t *testing.T) {
 	cases := streamCorpus(t)
-	for _, arch := range []string{"arm64", "amd64"} {
+	for _, arch := range []string{"arm64", "amd64", "386"} {
 		target, err := compile.NewTarget(compile.TargetSpec{Architecture: arch})
 		if err != nil {
 			t.Fatal(err)
@@ -115,5 +116,54 @@ func TestStreamOptimizedMatchesLower(t *testing.T) {
 			same++
 		}
 		t.Logf("%s: %d of %d programs identical, %d rejected identically", arch, same, len(cases), failed)
+	}
+}
+
+// TestStreamOptimizedValidatesAsLower checks that a TierOptimized Stream
+// rejects a function whose program fails validation, as Lower's callers
+// see from ir.Seal, also where the baseline engine alone would lower it: an
+// operand in a field the operation does not use, and a return of a value
+// that is not defined.
+func TestStreamOptimizedValidatesAsLower(t *testing.T) {
+	var segs []ir.Segment
+	if err := compile.ProgramSegments(sealedView(workload.Chain(4)), func(s *ir.Segment) error {
+		c := *s
+		c.Code = slices.Clone(s.Code)
+		segs = append(segs, c)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(segs) != 1 || segs[0].Code[0].Op != ir.OpParam {
+		t.Fatalf("Chain(4) gives %d segments, want one starting with OpParam", len(segs))
+	}
+	mutations := []struct {
+		name   string
+		mutate func(*ir.Segment)
+	}{
+		{"operand on OpParam", func(s *ir.Segment) { s.Code[0].A = 1 }},
+		{"undefined result", func(s *ir.Segment) { s.Step.Result = len(s.Code) + 2 }},
+	}
+	for _, arch := range []string{"arm64", "amd64", "386"} {
+		target, err := compile.NewTarget(compile.TargetSpec{Architecture: arch})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range mutations {
+			seg := segs[0]
+			seg.Code = slices.Clone(seg.Code)
+			m.mutate(&seg)
+			s, err := compile.NewStream(target, compile.Func{ABI: abi.C})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Segment(&seg); err != nil {
+				t.Fatalf("%s %s: Segment: %v", arch, m.name, err)
+			}
+			var ve *ir.ValidationError
+			if _, err := s.Unit(); !errors.Is(err, compile.ErrInvalidFunction) || !errors.As(err, &ve) {
+				t.Errorf("%s %s: Unit returned %v, want a validation error", arch, m.name, err)
+			}
+		}
 	}
 }
