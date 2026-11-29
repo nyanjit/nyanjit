@@ -2147,7 +2147,7 @@ peephole; porting one removes its opt-ins.
   TierOptimized Streams seal and are not affected. Checking in the engine
   what sealing checks would also let TierOptimized Streams skip the
   whole-program validation (21% of chain1000's compile).
-- [ ] The arm64 and amd64 baseline engines panic on valid programs, at both
+- [x] The arm64 and amd64 baseline engines panic on valid programs, at both
   tiers ("baseline: value 3 has no location"; HEAD's `compile.Lower` too):
   an overflow test the engine fuses into its branch (an OpMul's high
   product against its sign word on amd64, an OpAdd's or OpSub's XORs and
@@ -2155,6 +2155,9 @@ peephole; porting one removes its opt-ins.
   another leaf of the predicate. The value gets no code. irconform
   `control/overflow-mul-64-check` with the overflow block's Result set to
   3 or 4 is one. Raw IR only: the Builder never shares those values.
+  Done 2026-11-29 (JOURNAL "A fused overflow test's values used
+  elsewhere keep their code"): markOverflowLeaves leaves such a value
+  unmarked; listings unchanged elsewhere.
 - [ ] Jump tables: TierOptimized lowers switches as compare trees outside
   the SSA pipeline (baseline jump tables were measured time-neutral on wao
   and dropped, JOURNAL 2026-11-27).

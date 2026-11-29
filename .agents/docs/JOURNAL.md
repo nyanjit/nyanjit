@@ -7014,3 +7014,41 @@ Gates: tests, scratch-poison and vet (arm64, amd64, 386); alloc-check
 except TestVariableSlotsSortScaling, the known timing flake, which passes
 3 of 3 alone; the root and compile packages in full under QEMU on amd64,
 386, riscv64, loong64 and ppc64le.
+
+## 2026-11-29 — A fused overflow test's values used elsewhere keep their code
+
+Found by the Builder-streaming round's mutation differential (TODO). On
+arm64 and amd64 the baseline engine fuses Builder.Overflow's shape into the
+branch: markOverflowLeaves makes the test's values rfFlagOnly, and nextUses
+emits no code for one whose only use is at the terminator. But edge
+arguments are used at the terminator too, and so are the other leaves of
+the predicate: a value the test reads that a successor also uses (as a
+block argument, or by dominance, which threading turns into one) or that
+another leaf compares lost its code, and the edge or the leaf panicked
+("baseline: value 3 has no location"). Both tiers, HEAD's `compile.Lower`
+included; the values are an OpMul's high product and sign word (amd64), and
+an OpAdd's or OpSub's XORs, AND and 32-bit sign extension (both). Raw IR
+only: the Builder does not share the values of its Overflow expansion, and
+no `opt` pass merges equal values. No test layer caught it: the flag-branch
+tests and irconform build through the Builder, and the scenario and
+listing corpora never use these values elsewhere.
+
+Fix: markOverflowLeaves, which runs after the edge arguments' uses and
+live-out marks, marks a value only when it has no use yet and no other leaf
+of the predicate reads it. Such a value is computed as before; the branch
+still reads the flags. Rejected: deciding in nextUses from the next use
+alone, which cannot tell the test's own use at the terminator from an
+edge's; counting uses at the terminator, which costs every block for a
+shape only overflow tests have.
+
+Effect: listings byte-identical against HEAD on all six targets, both
+tiers (scenario listing harness, 37,886 rows each); compile time unchanged
+by construction (the check runs only for a fused overflow leaf).
+
+Tests: `TestBaselineOverflowValueUses` (96 raw-IR programs: each value of
+each shape, passed as a block argument, by dominance or to a second leaf,
+under Not or not; lowered on arm64 and amd64 at both tiers) and
+`TestBaselineOverflowValueUsesRun` (the same against the IR interpreter).
+Planted faults: the fix reverted (280 of 384 lowerings panic), the
+other-leaf check dropped (120), the use check dropped (160); the run test
+fails on each.
