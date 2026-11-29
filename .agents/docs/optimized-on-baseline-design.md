@@ -413,7 +413,10 @@ not ported. The option's group 2 tests pass on the switch prototype.
 Done 2026-11-28 (JOURNAL "TierOptimized lowers with the baseline engine"),
 on all six targets: `compile.Lower` at TierOptimized lowers with the engine
 and falls back to the SSA pipeline for programs with vector operations and
-on any engine error; Streams at TierOptimized stay on the SSA pipeline. The
+on any engine error (and, from the follow-up "TierOptimized keeps frames
+Bind accepts", for a goroutine-stack entry whose engine frame Bind refuses
+when the SSA pipeline's fits); Streams at TierOptimized stay on the SSA
+pipeline. The
 engine's stage 2-4 work was already on at both tiers, so the tiers differ
 only in the fallback, vector scalarization and RegisterScopes. jitbench:
 compile 2.0x (tiny) to 4.2x faster than the SSA tier (0.35-0.53x Cranelift `speed`),

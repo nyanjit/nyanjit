@@ -6885,3 +6885,62 @@ commit before the switch and 2 of 120 after),
 vet (arm64, amd64, 386); the root, builder, compile, varfuzz and
 scenariofuzz packages in full under QEMU on amd64, 386, riscv64, loong64
 and ppc64le (compile also on power8).
+
+## 2026-11-28 — TierOptimized keeps frames Bind accepts
+
+Follow-up to the tier switch (TODO "386 frames and `Code.Call`"). Two 386
+tests that ran through `Code.Call` at TierOptimized before the switch failed
+there after it: the engine's frame was 336 bytes, over the 240 bytes Bind
+accepts for a goroutine-stack entry on 386, where the SSA pipeline's was 128
+and at most 240. Lower succeeded, so the switch's fallback (engine errors)
+never ran.
+
+Why the engine's frames are larger, counted per allocation site:
+- TestVarEdgeAcrossForeignCall: 24 slots are entry-state slots of label
+  parameters (four blocks of 15 parameters), 16 block-local spills. Entry
+  slots are never shared between blocks.
+- TestNarrowMemoryDataPressure: 39 block-local spill slots, 40 values live
+  at once. 386 engine slots are 8 bytes for every value, so 34 or more
+  spilled 32-bit values cannot fit in 240 bytes whatever the sharing.
+
+Decision: at TierOptimized, an entry for a goroutine stack (any context but
+ContextForeign and ContextExternal) whose engine frame and call space exceed
+Bind's limit (640 bytes, 240 on 386; the README's stack paragraph) is
+lowered again by the SSA pipeline, and the SSA unit is taken when its frame
+fits; otherwise the engine's unit stays. Under the allocation checker a
+check failure of the retry is returned.
+
+Rejected:
+- 4-byte 386 slots for narrow values. That alone fits both tests (40 slots
+  of 4 bytes), but "engine slots are 8 bytes on every target" is an engine
+  invariant that stack areas, Templates, the allocation checker, x87
+  scratch and the XMM spill widths rely on (TODO).
+- Sharing entry-state slots of block-local parameters between blocks: it
+  does not fit the second test.
+- Taking the SSA unit whenever the engine's frame is over the limit (the
+  first version): 4,536 corpus rows changed, mostly to SSA units whose
+  frames do not fit either, for no gain and the SSA pipeline's compile
+  time.
+
+Effect: the scenario corpus listings change in 176 rows of the six targets
+(arm64 51, amd64 14, 386 13, riscv64 33, ppc64le 43, loong64 22): the
+scaling workloads (pressure/2000, many-vars/500 and 2000, 386 loops/2000
+and 8000) and Go-managed `calls+vars+big` programs. Every changed row equals
+the same tree's listing with `NYANJIT_INTERNAL_OPTIMIZED=ssa`, except that
+the hardened ones differ in blinding constants only: the harness seeds
+crypto/rand per row, and the engine draws its keys first. wao is unchanged
+by construction (ContextExternal only). jitbench compile time at
+TierOptimized is unchanged (core 19, ABBA: tiny 2.27-2.42 against
+2.30-2.44 us, loop and collatz overlapping).
+
+Tests: `TestOptimizedGoroutineStackFrameFallsBack` (raw-IR 32-bit loads, all
+live, cross-lowered for 386): a 40-load function at TierOptimized fits 240
+bytes where the engine's frame does not, stays on the engine in
+ContextForeign, and 8- and 200-load functions keep the engine's listing (200
+fits neither). Planted faults: no fallback fails the 40-load case; taking
+the SSA unit without its frame check fails the 200-load case. The two
+tests' SSA opt-ins are removed and both pass on 386 under QEMU.
+
+Gates: tests, alloc-check, scratch-poison, vet (arm64, amd64, 386); the
+root and compile packages in full under QEMU on amd64, 386, riscv64,
+loong64 and ppc64le.

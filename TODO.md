@@ -2100,7 +2100,7 @@ peephole; porting one removes its opt-ins.
     (`TestInlineMathInstructionBudgets`); sibling Var and label slot
     sharing (`TestVariableSlotsManagedFrame`, `TestLabelSlotsShared`; see
     "Share sibling Var storage in the baseline tier").
-- [ ] 386 frames and `Code.Call`: `Code.Call` on 386 runs a frame of at most
+- [x] 386 frames and `Code.Call`: `Code.Call` on 386 runs a frame of at most
   240 bytes. The engine's frames are larger than the SSA pipeline's for
   some programs (336 against at most 240 bytes in `TestNarrowMemoryDataPressure`
   and `TestVarEdgeAcrossForeignCall`), so a TierOptimized program that ran
@@ -2108,6 +2108,23 @@ peephole; porting one removes its opt-ins.
   and the error comes from the call. The two tests opt into the SSA
   pipeline. Open: whether TierOptimized falls back for such frames, or the
   engine's 386 frames shrink.
+  Done 2026-11-28 by the fallback (JOURNAL "TierOptimized keeps frames Bind
+  accepts"): a goroutine-stack entry whose engine frame Bind refuses takes
+  the SSA pipeline's unit when that one fits, on every target; the two
+  tests run on the engine's tier again.
+- [ ] Smaller baseline frames, which would leave the fallback above to fewer
+  functions (176 corpus rows on the six targets take it, all scaling
+  workloads and Go-managed `calls+vars+big` programs):
+  - 386 slots are 8 bytes for every value ("Engine slots are 8 bytes on
+    every target", baseline_stack.go), so a 32-bit value takes twice the
+    SSA pipeline's frame space; 4-byte slots for narrow values touch stack
+    areas, Templates, the allocation checker, x87 scratch and XMM spill
+    widths;
+  - entry-state slots of block-local label parameters are never shared
+    between blocks (24 of the 40 slots in `TestVarEdgeAcrossForeignCall`);
+    like registers, they could be, since such a parameter is dead outside
+    its block (cross-block parameters use the slot as their home);
+  - a function that fits neither pipeline's frame compiles twice.
 - [ ] Streams at TierOptimized still record for the SSA pipeline, and a
   Builder bound to a TierOptimized Target seals a program and lowers it, so
   the tier compiles a Builder's function 1.5 to 2 times slower than
