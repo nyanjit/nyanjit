@@ -87,7 +87,6 @@ func TestNarrowMemoryRoundTrip(t *testing.T) {
 // Data accesses are aligned, so this also executes every native narrow opcode
 // on strict-alignment targets. Stores consume reloaded narrow operands.
 func TestNarrowMemoryDataPressure(t *testing.T) {
-	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has 386 frames within Code.Call's 240-byte limit (TODO.md)
 	for _, flavor := range []abi.Flavor{abi.C, abi.Go} {
 		for _, bits := range []uint8{16, 32} {
 			t.Run(fmt.Sprintf("abi%d/bits%d", flavor, bits), func(t *testing.T) {

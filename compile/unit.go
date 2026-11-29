@@ -101,12 +101,30 @@ func Lower(t Target, program ir.Input, f Func) (*Unit, error) {
 	// TierOptimized lowers with the baseline engine where it can. Programs
 	// with vector operations, which the SSA pipeline lowers natively, and
 	// any the engine refuses (a limit, an operation it does not implement)
-	// take the SSA pipeline, whose result and errors are the tier's.
+	// take the SSA pipeline, whose result and errors are the tier's. A
+	// goroutine-stack entry whose engine frame Bind refuses takes the SSA
+	// pipeline's unit if that one's frame fits.
 	if !optimizedSSA && !t.resolved().ssa {
-		if u, err := lowerBaseline(t, program, f, false); err == nil || allocationCheckEnabled && allocationCheckFailure(err) {
+		u, err := lowerBaseline(t, program, f, false)
+		if err == nil && u.baseline.exceedsGoroutineStack(f) {
+			s, err := lowerSSA(t, program, f)
+			if err == nil && !exceedsGoroutineStack(f, u.baseline.architecture, s.report.StackBytes+s.report.CallStackBytes) {
+				return s, nil
+			}
+			if err != nil && allocationCheckEnabled && allocationCheckFailure(err) {
+				return nil, err
+			}
+			return u, nil
+		}
+		if err == nil || allocationCheckEnabled && allocationCheckFailure(err) {
 			return u, err
 		}
 	}
+	return lowerSSA(t, program, f)
+}
+
+// lowerSSA lowers a TierOptimized program through the SSA pipeline.
+func lowerSSA(t Target, program ir.Input, f Func) (*Unit, error) {
 	if len(f.Constants) != 0 {
 		bound, err := bindSymbols(program, f.Constants)
 		if err != nil {

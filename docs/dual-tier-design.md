@@ -10,7 +10,7 @@ except hardened entries, whose placement is only 16-byte aligned.
 
 | Tier | Use |
 |------|-----|
-| `compile.TierOptimized` | `compile.Lower` lowers with the baseline engine; programs with vector operations, which it lowers natively, and programs the engine refuses (a backend limit or an operation it does not implement) take the SSA pipeline. A Stream at this tier records for the SSA pipeline. |
+| `compile.TierOptimized` | `compile.Lower` lowers with the baseline engine; programs with vector operations, which it lowers natively, and programs the engine refuses (a backend limit or an operation it does not implement) take the SSA pipeline, as does a goroutine-stack entry whose engine frame is over the limit `Bind` enforces (640 bytes, 240 on 386) when the SSA pipeline's frame fits. A Stream at this tier records for the SSA pipeline. |
 | `compile.TierBaseline` | The baseline engine alone, for Lower and Streams: vector operations are scalarized, and the engine's limits are the tier's. A Stream lowers each block as it arrives. |
 
 Both tiers support amd64, arm64, 386, riscv64, loong64 and ppc64le. They share value, scope, Var and operation semantics. Generated code and resource use can differ; a valid program can hit a tier-specific backend limit. See the [README performance tables](../README.md#performance) for measurements.

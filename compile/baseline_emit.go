@@ -486,6 +486,28 @@ func baselineEncodeError(err error) error {
 	return fmt.Errorf("baseline encoding: %w: %w", ErrBackendLimit, err)
 }
 
+// exceedsGoroutineStack reports whether u's frame and outgoing call space
+// exceed what a Template's Bind accepts for f (see exceedsGoroutineStack).
+func (u *baselineUnit) exceedsGoroutineStack(f Func) bool {
+	r := u.frameReport()
+	return exceedsGoroutineStack(f, u.architecture, r.StackBytes+r.CallStackBytes)
+}
+
+// exceedsGoroutineStack reports whether f is an entry for a goroutine stack
+// (a context other than ContextForeign and ContextExternal) whose stack use
+// exceeds what a Template's Bind accepts: 640 bytes, 240 on 386
+// (execution.NewCode).
+func exceedsGoroutineStack(f Func, architecture string, bytes int) bool {
+	if f.Context == ContextForeign || f.Context == ContextExternal {
+		return false
+	}
+	limit := 640
+	if architecture == "386" {
+		limit = 240
+	}
+	return bytes > limit
+}
+
 // frameReport is the part of the report a Template needs: the entry and
 // result layout and the stack the code uses.
 func (u *baselineUnit) frameReport() abi.EmissionReport {

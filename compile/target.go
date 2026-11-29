@@ -43,7 +43,9 @@ const (
 	// operations, which it lowers natively, and programs the engine refuses
 	// (a backend limit, an operation it does not implement) to the SSA
 	// pipeline: SSA IR, selection, Var promotion and whole-function register
-	// allocation. A Stream at this tier records for the SSA pipeline.
+	// allocation. A goroutine-stack entry whose engine frame exceeds what
+	// Bind accepts takes the SSA pipeline's unit when that frame fits. A
+	// Stream at this tier records for the SSA pipeline.
 	TierOptimized Tier = 0
 	// TierBaseline compiles without building SSA, with the baseline engine
 	// alone. It records each function in a compact form, computes liveness
