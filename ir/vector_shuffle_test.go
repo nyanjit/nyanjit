@@ -43,6 +43,14 @@ func TestShuffleValidation(t *testing.T) {
 		{"bits", false, func(p *ir.Program) { p.Instructions[2].Bits = 16 }},
 		{"imm", false, func(p *ir.Program) { p.Instructions[2].Imm = 1 }},
 		{"mask", false, func(p *ir.Program) { p.Instructions[2].Type = ir.Mask(4); p.Instructions[2].Bits = 1 }},
+		// Without a Type, of scalar inputs, the shuffle is still a vector
+		// operation.
+		{"scalar", false, func(p *ir.Program) {
+			for i := range 3 {
+				p.Instructions[i].Type, p.Instructions[i].Bits = ir.Type{}, 32
+			}
+			p.Instructions[0].Op, p.Instructions[1].Op = ir.OpConst, ir.OpConst
+		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			p := shuffleProgram(typ, []byte{3, 2, 5, 4})
@@ -93,7 +101,13 @@ func TestExtendValidation(t *testing.T) {
 				}
 			})
 		}
-		p := extendProgram(ir.Vec(4, 16), ir.Vec(4, 32), op, 0)
+		// Of a scalar, without a Type, the extend is still a vector
+		// operation.
+		p := &ir.Program{Result: 1, Instructions: []ir.Instruction{{Op: ir.OpConst, Bits: 32}, {Op: op, Bits: 64, A: 0}}}
+		if err := p.Validate(); !errors.Is(err, ir.ErrInvalidProgram) {
+			t.Fatalf("%v of a scalar accepted: %v", op, err)
+		}
+		p = extendProgram(ir.Vec(4, 16), ir.Vec(4, 32), op, 0)
 		p.Instructions[1].Data = []byte{0}
 		if err := p.Validate(); !errors.Is(err, ir.ErrInvalidProgram) {
 			t.Fatalf("%v accepted Data: %v", op, err)

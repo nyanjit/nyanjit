@@ -80,7 +80,7 @@ func TestBaselineStreamContract(t *testing.T) {
 		// A use that its definition does not dominate.
 		s, _ = compile.NewStream(tt, f)
 		segs := []ir.Segment{
-			{Code: []ir.Instruction{{Op: ir.OpParam}}, Step: ir.ControlStep{Term: ir.TermBranch, End: 1,
+			{Code: []ir.Instruction{{Op: ir.OpParam}}, Step: ir.ControlStep{Term: ir.TermBranch, End: 1, Arity: 1,
 				Predicate: &ir.PredicateExpr{Kind: ir.PredicateCompare, Condition: ir.BranchEqual, Value: 0}, Values: []int{0}, To: 0, Other: 1}},
 			{Labels: []ir.Label{0}, Base: 1, Code: []ir.Instruction{{Op: ir.OpConst, Imm: 5}}, Step: ir.ControlStep{Term: ir.TermJump, Start: 1, End: 2, To: 2}},
 			{Labels: []ir.Label{1}, Base: 2, Step: ir.ControlStep{Term: ir.TermJump, Start: 2, End: 2, To: 2}},
@@ -96,7 +96,7 @@ func TestBaselineStreamContract(t *testing.T) {
 		}
 		// An unbound label.
 		s, _ = compile.NewStream(tt, f)
-		jump := ir.Segment{Code: []ir.Instruction{{Op: ir.OpParam}}, Step: ir.ControlStep{Term: ir.TermJump, End: 1, To: 7}}
+		jump := ir.Segment{Code: []ir.Instruction{{Op: ir.OpParam}}, Step: ir.ControlStep{Term: ir.TermJump, End: 1, To: 7, Arity: 1}}
 		if err := s.Segment(&jump); err != nil {
 			t.Fatal(err)
 		}

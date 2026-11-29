@@ -198,6 +198,9 @@ type baselineEngine struct {
 	// a TierOptimized Stream lowers its recording.
 	vectors      *baselineVectors
 	wholeProgram bool
+	// check, a TierBaseline Stream's checker, sees each source
+	// instruction as segment records it.
+	check *streamChecker
 	// stack holds the stack areas (baseline_stack.go).
 	stack baselineStack
 	// floatEntry is the entry's float passing, set by checkFloats.
@@ -274,7 +277,7 @@ func (e *baselineEngine) reset() {
 	e.hasVector, e.hasGoCall, e.hasCall, e.hasSyscall, e.hasTable = false, false, false, false, false
 	e.memRead, e.memWrite, e.fpArith = false, false, false
 	e.loads, e.stores, e.branches, e.hasFunctionCall = false, false, false, false
-	e.vectors, e.wholeProgram = nil, false
+	e.vectors, e.wholeProgram, e.check = nil, false, nil
 	e.stack.reset()
 }
 
@@ -308,7 +311,7 @@ func (e *baselineEngine) recycle() {
 		e.alloc.predStack = nil
 	}
 	e.target = nil
-	e.vectors = nil
+	e.vectors, e.check = nil, nil
 	if pool, ok := baselinePools.Load(t); ok {
 		pool.(*sync.Pool).Put(e)
 	}
@@ -390,13 +393,23 @@ var baselineValue = func() (v [256]bool) {
 // segment converts one segment to records.
 func (e *baselineEngine) segment(seg *ir.Segment) error {
 	e.stack.declare(len(e.blocks), seg.StackAreas)
+	// The Stream's checker reads each source instruction as the engine
+	// records it, or the source code before it is scalarized.
+	check, source := e.check, seg
 	if e.vectors != nil {
+		if check != nil {
+			if err := check.code(seg, 0); err != nil {
+				return err
+			}
+			check = nil
+		}
 		scalar, err := e.vectors.segment(e, seg, 0)
 		if err != nil {
 			return err
 		}
 		seg = scalar
 	}
+	src := seg
 	base := len(e.recs)
 	if seg.Base != base {
 		return baselineInvalid(-1, 0, "segment base %d does not continue at %d", seg.Base, base)
@@ -443,15 +456,34 @@ func (e *baselineEngine) segment(seg *ir.Segment) error {
 		e.vblock = slices.Grow(e.vblock, cap(e.recs)-len(e.vblock))
 	}
 	for i, code := 0, seg.Code; i < len(code); i++ {
-		if err := e.instruction(base+i, &code[i], b); err != nil {
+		err := e.instruction(base+i, &code[i], b)
+		if err == nil && check != nil {
+			// The record is the checker's: its operands precede it and
+			// are values, as ir requires.
+			err = check.next(base+i, &code[i])
+		}
+		if err != nil {
 			if err != errBaselineVector {
 				return err
+			}
+			if check != nil {
+				check.own()
+				if err := check.code(src, i); err != nil {
+					return err
+				}
+				check = nil
 			}
 			// The rest of the segment is recorded scalarized.
 			if seg, err = e.scalarRest(seg, i, b); err != nil {
 				return err
 			}
 			step, code, base, i = &seg.Step, seg.Code, seg.Base, -1
+		}
+	}
+	if e.check != nil {
+		// The checker's step rules come before the engine's limits.
+		if err := e.check.end(source); err != nil {
+			return err
 		}
 	}
 	for i := range seg.ScopeExits {

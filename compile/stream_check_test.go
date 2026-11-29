@@ -1,0 +1,677 @@
+package compile_test
+
+import (
+	"errors"
+	"fmt"
+	"math/rand"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/moriyoshi/nyanjit"
+	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/moriyoshi/nyanjit/compile"
+	"github.com/moriyoshi/nyanjit/instrument/irconform"
+	"github.com/moriyoshi/nyanjit/ir"
+)
+
+// checkedStream feeds segs, copied, to a TierBaseline Stream for target
+// with Func.CheckSegments and returns its error, or a panic as one.
+func checkedStream(target compile.Target, f compile.Func, segs []ir.Segment, check bool) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("panic: %v", r)
+		}
+	}()
+	f.CheckSegments = check
+	s, err := compile.NewStream(target, f)
+	if err != nil {
+		return err
+	}
+	for i := range segs {
+		seg := copySegment(&segs[i])
+		if err := s.Segment(&seg); err != nil {
+			return err
+		}
+	}
+	_, err = s.Unit()
+	return err
+}
+
+// checkAgainstSeal reports how a TierBaseline Stream with CheckSegments
+// fed segs disagrees with sealing their concatenation, or nil.
+func checkAgainstSeal(target compile.Target, f compile.Func, segs []ir.Segment) error {
+	sealed := compile.SealSegments(copySegments(segs))
+	got := checkedStream(target, f, segs, true)
+	var bad string
+	switch {
+	case got != nil && strings.HasPrefix(got.Error(), "panic"):
+		bad = "panics"
+	case sealed != nil && got == nil:
+		bad = "accepts what sealing rejects"
+	case sealed != nil && !errors.Is(got, compile.ErrInvalidFunction) && !errors.Is(got, compile.ErrUnsupported) && !errors.Is(got, compile.ErrBackendLimit):
+		bad = "rejects with an unexpected error"
+	case sealed == nil && errors.Is(got, compile.ErrInvalidFunction):
+		bad = "rejects what sealing accepts"
+	default:
+		return nil
+	}
+	return fmt.Errorf("the Stream %s: %v (sealing: %v)", bad, got, sealed)
+}
+
+// TestStreamCheckSegmentsCaptures points each capture of the scalar stream
+// corpus programs, and its scope entry's Args, at every earlier value:
+// whether its type fits only the capture rules decide, which the mutations
+// of TestStreamCheckSegmentsMatchesSeal rarely reach.
+func TestStreamCheckSegmentsCaptures(t *testing.T) {
+	target, err := compile.NewTarget(compile.TargetSpec{Architecture: "arm64", Tier: compile.TierBaseline})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A capture whose initial value could be a narrower one.
+	narrow := finished(t, func(b *nyanjit.Builder) {
+		x, y := b.Param(), b.Param()
+		low := b.CastUnsigned(x, 32)
+		b.Enter()
+		shifted := b.Add(x, b.CastUnsigned(low, 64))
+		b.Enter()
+		inner := b.Var(b.Mul(shifted, y))
+		loop, done := b.NewLabel(), b.NewLabel()
+		k := b.Var(b.Const(3))
+		b.Jump(loop)
+		b.Bind(loop)
+		b.Branch(b.IsZero(b.Get(k)), done)
+		b.Set(inner, b.Xor(b.Get(inner), shifted))
+		b.Set(k, b.Sub(b.Get(k), b.Const(1)))
+		b.Jump(loop)
+		b.Bind(done)
+		result := b.Get(inner)
+		b.Leave(result)
+		b.Leave(result)
+		b.Return(result)
+	})
+	cases := append(streamCorpus(t), streamCase{"narrow-capture", narrow, compile.Func{ABI: abi.C}})
+	tried := 0
+	for _, c := range cases {
+		if strings.Contains(c.name, "vector") {
+			continue
+		}
+		var segs []ir.Segment
+		if err := compile.ProgramSegments(sealedView(c.program), func(s *ir.Segment) error {
+			segs = append(segs, copySegment(s))
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for si := range segs {
+			for k, v := range segs[si].Variables {
+				if !v.Immutable {
+					continue
+				}
+				for x := 0; x < v.Declaration; x++ {
+					mut := copySegments(segs)
+					old := v.Initial[0]
+					mut[si].Variables[k].Initial[0] = x
+					for j := range mut {
+						if d := v.Declaration - mut[j].Base; d >= 0 && d < len(mut[j].Code) {
+							for n, a := range mut[j].Code[d].Args {
+								if a == old {
+									mut[j].Code[d].Args[n] = x
+								}
+							}
+						}
+					}
+					if err := checkAgainstSeal(target, c.f, mut); err != nil {
+						t.Errorf("%s: capture %d of value %d: %v", c.name, k, x, err)
+					}
+					tried++
+				}
+			}
+		}
+	}
+	if tried == 0 {
+		t.Fatal("no captures in the stream corpus")
+	}
+}
+
+// TestStreamCheckSegmentsMatchesSeal mutates the segments of every stream
+// corpus program and checks that a TierBaseline Stream with CheckSegments
+// rejects each stream that sealing its concatenation rejects, and returns
+// ErrInvalidFunction for no stream that sealing accepts. A rejected stream
+// may report ErrUnsupported or a backend limit first: the engine meets a
+// gap before the checker reaches the violation.
+func TestStreamCheckSegmentsMatchesSeal(t *testing.T) {
+	mutations := 4
+	if testing.Short() {
+		mutations = 1
+	}
+	cases := streamCorpus(t)
+	for _, arch := range []string{"arm64", "386"} {
+		target, err := compile.NewTarget(compile.TargetSpec{Architecture: arch, Tier: compile.TierBaseline})
+		if err != nil {
+			t.Fatal(err)
+		}
+		failures := 0
+		for ci, c := range cases {
+			var segs []ir.Segment
+			if err := compile.ProgramSegments(sealedView(c.program), func(s *ir.Segment) error {
+				segs = append(segs, copySegment(s))
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			rng := rand.New(rand.NewSource(int64(ci*7919 + len(arch))))
+			for m := -1; m < 2*mutations; m++ {
+				mut, desc := copySegments(segs), "unchanged"
+				switch {
+				case m >= mutations:
+					mut, desc = mutateShape(rng, mut)
+				case m >= 0:
+					mut, desc = mutateOperands(rng, mut)
+				}
+				if err := checkAgainstSeal(target, c.f, mut); err != nil {
+					if failures++; failures <= 10 {
+						t.Errorf("%s %s (%s): %v", arch, c.name, desc, err)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestStreamVectorVarListedEarly streams programs whose vector Vars ride on
+// the first segment, ahead of the segments that declare them, at
+// TierBaseline. The engine does not scalarize them there (ErrUnsupported),
+// and they are valid: no ErrInvalidFunction, with or without
+// CheckSegments. Lower lowers them.
+func TestStreamVectorVarListedEarly(t *testing.T) {
+	target, err := compile.NewTarget(compile.TargetSpec{Architecture: "arm64", Tier: compile.TierBaseline})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, c := range irconform.Cases() {
+		if !strings.HasPrefix(c.Name, "control/vector-var-scopes-") {
+			continue
+		}
+		p, err := c.Build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var segs []ir.Segment
+		if err := compile.ProgramSegments(sealedView(p), func(s *ir.Segment) error {
+			segs = append(segs, copySegment(s))
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		f := compile.Func{ABI: abi.C}
+		for _, check := range []bool{false, true} {
+			if err := checkedStream(target, f, segs, check); !errors.Is(err, compile.ErrUnsupported) || errors.Is(err, compile.ErrInvalidFunction) {
+				t.Errorf("%s check=%v: %v, want ErrUnsupported", c.Name, check, err)
+			}
+		}
+		if _, err := compile.Lower(target, p, f); err != nil {
+			t.Errorf("%s: Lower: %v", c.Name, err)
+		}
+		n++
+	}
+	if n == 0 {
+		t.Fatal("no vector-var-scopes cases")
+	}
+}
+
+func copySegment(s *ir.Segment) ir.Segment {
+	c := *s
+	c.Labels = slices.Clone(s.Labels)
+	c.Code = slices.Clone(s.Code)
+	for i := range c.Code {
+		c.Code[i].Args = slices.Clone(c.Code[i].Args)
+		c.Code[i].Data = slices.Clone(c.Code[i].Data)
+	}
+	c.Variables = slices.Clone(s.Variables)
+	for i := range c.Variables {
+		c.Variables[i].Initial = slices.Clone(c.Variables[i].Initial)
+	}
+	c.ScopeExits = slices.Clone(s.ScopeExits)
+	for i := range c.ScopeExits {
+		c.ScopeExits[i].Hidden = slices.Clone(c.ScopeExits[i].Hidden)
+		c.ScopeExits[i].Exports = slices.Clone(c.ScopeExits[i].Exports)
+	}
+	c.Step.Values = slices.Clone(s.Step.Values)
+	c.Step.Args = slices.Clone(s.Step.Args)
+	c.Step.OtherArgs = slices.Clone(s.Step.OtherArgs)
+	c.Step.ResultParts = slices.Clone(s.Step.ResultParts)
+	c.Step.Cases = slices.Clone(s.Step.Cases)
+	c.ParameterTypes = slices.Clone(s.ParameterTypes)
+	c.StackAreas = slices.Clone(s.StackAreas)
+	return c
+}
+
+func copySegments(segs []ir.Segment) []ir.Segment {
+	out := make([]ir.Segment, len(segs))
+	for i := range segs {
+		out[i] = copySegment(&segs[i])
+	}
+	return out
+}
+
+var mutationBits = []uint8{0, 1, 8, 16, 32, 64, 128}
+
+// mutateOperands changes one operand, opcode, width, Var, edge or label
+// field of segs and returns what it changed. A third of its calls change
+// another field instead (mutateFields).
+func mutateOperands(rng *rand.Rand, segs []ir.Segment) ([]ir.Segment, string) {
+	total := 0
+	for i := range segs {
+		total += len(segs[i].Code)
+	}
+	id := func() int { return rng.Intn(total+4) - 2 }
+	si := rng.Intn(len(segs))
+	s := &segs[si]
+	kind := rng.Intn(14)
+	if rng.Intn(3) == 0 {
+		return mutateFields(rng, segs)
+	}
+	if len(s.Code) == 0 && kind < 8 {
+		kind = 8 + rng.Intn(6)
+	}
+	switch kind {
+	case 0, 1:
+		k := rng.Intn(len(s.Code))
+		s.Code[k].A = id()
+		return segs, fmt.Sprintf("seg%d ins%d A", si, k)
+	case 2:
+		k := rng.Intn(len(s.Code))
+		s.Code[k].B = id()
+		return segs, fmt.Sprintf("seg%d ins%d B", si, k)
+	case 3:
+		k := rng.Intn(len(s.Code))
+		o := &segs[rng.Intn(len(segs))]
+		if len(o.Code) > 0 {
+			s.Code[k].Op = o.Code[rng.Intn(len(o.Code))].Op
+		}
+		return segs, fmt.Sprintf("seg%d ins%d Op", si, k)
+	case 4:
+		k := rng.Intn(len(s.Code))
+		s.Code[k].Bits = mutationBits[rng.Intn(len(mutationBits))]
+		return segs, fmt.Sprintf("seg%d ins%d Bits", si, k)
+	case 5:
+		k := rng.Intn(len(s.Code))
+		s.Code[k].Variable = rng.Intn(6) - 1
+		return segs, fmt.Sprintf("seg%d ins%d Variable", si, k)
+	case 6:
+		k := rng.Intn(len(s.Code))
+		s.Code[k].C = id()
+		return segs, fmt.Sprintf("seg%d ins%d C", si, k)
+	case 7:
+		k := rng.Intn(len(s.Code))
+		if len(s.Code[k].Args) > 0 {
+			s.Code[k].Args[rng.Intn(len(s.Code[k].Args))] = id()
+		} else {
+			s.Code[k].Args = append(s.Code[k].Args, id())
+		}
+		return segs, fmt.Sprintf("seg%d ins%d Args", si, k)
+	case 8:
+		s.Step.To = rng.Intn(8) - 1
+		return segs, fmt.Sprintf("seg%d To", si)
+	case 9:
+		s.Step.Result = id()
+		return segs, fmt.Sprintf("seg%d Result", si)
+	case 10:
+		if len(s.Step.Args) > 0 {
+			s.Step.Args[rng.Intn(len(s.Step.Args))] = id()
+		} else if len(s.Step.Values) > 0 {
+			s.Step.Values[rng.Intn(len(s.Step.Values))] = id()
+		} else {
+			s.Step.Term = ir.ControlTerm(rng.Intn(8))
+		}
+		return segs, fmt.Sprintf("seg%d step operand", si)
+	case 11:
+		s.Step.Term = ir.ControlTerm(rng.Intn(8))
+		return segs, fmt.Sprintf("seg%d Term", si)
+	case 12:
+		if len(segs) > 2 && si > 0 && si < len(segs)-1 {
+			// Drop a segment and rebase the rest.
+			n := len(s.Code)
+			out := append(segs[:si:si], segs[si+1:]...)
+			for i := si; i < len(out); i++ {
+				out[i].Base -= n
+				out[i].Step.Start -= n
+				out[i].Step.End -= n
+			}
+			return out, fmt.Sprintf("drop seg%d", si)
+		}
+		s.Step.Other = rng.Intn(8) - 1
+		return segs, fmt.Sprintf("seg%d Other", si)
+	default:
+		if len(s.Labels) > 0 {
+			s.Labels[0] = ir.Label(rng.Intn(8))
+		}
+		return segs, fmt.Sprintf("seg%d label", si)
+	}
+}
+
+// mutateFields changes an instruction field, a Var, a scope exit, a
+// predicate, a switch or a step field.
+func mutateFields(rng *rand.Rand, segs []ir.Segment) ([]ir.Segment, string) {
+	si := rng.Intn(len(segs))
+	s := &segs[si]
+	small := func() int { return rng.Intn(9) - 2 }
+	switch k := rng.Intn(16); {
+	case k < 8 && len(s.Code) > 0:
+		i := rng.Intn(len(s.Code))
+		ins := &s.Code[i]
+		switch k {
+		case 0:
+			ins.Imm = []uint64{0, 1, 7, 63, 64, 255, 256, 1 << 32, ^uint64(0)}[rng.Intn(9)]
+		case 1:
+			ins.Type = []ir.Type{{}, ir.Scalar(8), ir.Scalar(32), ir.Scalar(64), ir.Scalar(128), {Kind: ir.ScalarKind, Lanes: 2, LaneBits: 32}, {Kind: ir.VectorKind, Lanes: 4, LaneBits: 32}}[rng.Intn(7)]
+		case 2:
+			ins.Data = append(ins.Data, byte(rng.Intn(256)))
+		case 3:
+			ins.Symbol = "x"
+		case 4:
+			ins.EntryReg = small()
+		case 5:
+			ins.ByteOrder = ir.ByteOrder(rng.Intn(3))
+		case 6:
+			ins.Aligned = !ins.Aligned
+		default:
+			ins.Contract = !ins.Contract
+		}
+		return segs, fmt.Sprintf("seg%d ins%d more%d", si, i, k)
+	case k == 8 && len(s.Variables) > 0:
+		v := &s.Variables[rng.Intn(len(s.Variables))]
+		switch rng.Intn(5) {
+		case 0:
+			v.Type = []ir.Type{ir.Scalar(8), ir.Scalar(32), ir.Scalar(64), ir.Scalar(128), {}}[rng.Intn(5)]
+		case 1:
+			if len(v.Initial) > 0 {
+				v.Initial[0] += small()
+			}
+		case 2:
+			v.Region += small()
+		case 3:
+			v.Declaration += small()
+		default:
+			v.Immutable = !v.Immutable
+		}
+		return segs, fmt.Sprintf("seg%d var", si)
+	case k == 9 && len(s.ScopeExits) > 0:
+		x := &s.ScopeExits[rng.Intn(len(s.ScopeExits))]
+		switch rng.Intn(4) {
+		case 0:
+			x.Parent += small()
+		case 1:
+			x.Enter += small()
+		case 2:
+			if len(x.Exports) > 0 {
+				x.Exports[0] += small()
+			} else {
+				x.Exports = append(x.Exports, small())
+			}
+		default:
+			if len(x.Hidden) > 0 {
+				x.Hidden[0] += small()
+			} else {
+				x.Hidden = append(x.Hidden, small())
+			}
+		}
+		return segs, fmt.Sprintf("seg%d exit", si)
+	case k == 10:
+		if p := s.Step.Predicate; p != nil {
+			p.Condition = ir.BranchCondition(rng.Intn(14))
+			if rng.Intn(2) == 0 {
+				p.Immediate = int64(small())
+			}
+			if rng.Intn(3) == 0 {
+				p.WithValue = !p.WithValue
+			}
+		} else {
+			s.Step.Predicate = &ir.PredicateExpr{Kind: ir.PredicateCompare, Value: s.Step.Result}
+		}
+		return segs, fmt.Sprintf("seg%d pred", si)
+	case k == 11:
+		if len(s.Step.Cases) > 0 {
+			s.Step.Cases[0] = small()
+		} else if rng.Intn(2) == 0 {
+			s.Step.Cases = append(s.Step.Cases, 0)
+		} else {
+			s.Step.Selector = small()
+		}
+		return segs, fmt.Sprintf("seg%d cases", si)
+	case k == 12:
+		if len(s.Step.Values) > 0 {
+			s.Step.Values = s.Step.Values[:len(s.Step.Values)-1]
+		} else {
+			s.Step.Values = append(s.Step.Values, small())
+		}
+		return segs, fmt.Sprintf("seg%d values", si)
+	case k == 13:
+		s.Step.OtherArgs = append(s.Step.OtherArgs, small())
+		return segs, fmt.Sprintf("seg%d otherargs", si)
+	case k == 14 && len(s.Step.Args) > 0:
+		s.Step.Args = s.Step.Args[:len(s.Step.Args)-1]
+		return segs, fmt.Sprintf("seg%d args-", si)
+	default:
+		s.Step.Arity = small()
+		return segs, fmt.Sprintf("seg%d stepbits", si)
+	}
+}
+
+// mutateShape makes structural changes: operands moved across blocks or
+// forward, instructions transplanted or dropped, labels, OpParams, scope
+// markers and exits, terminators, edges and Var types.
+func mutateShape(rng *rand.Rand, segs []ir.Segment) ([]ir.Segment, string) {
+	total := 0
+	for i := range segs {
+		total += len(segs[i].Code)
+	}
+	si := rng.Intn(len(segs))
+	s := &segs[si]
+	pickIns := func() (*ir.Segment, int, bool) {
+		for range 8 {
+			o := &segs[rng.Intn(len(segs))]
+			if len(o.Code) > 0 {
+				return o, rng.Intn(len(o.Code)), true
+			}
+		}
+		return nil, 0, false
+	}
+	kind := rng.Intn(20)
+	switch kind {
+	case 0: // swap operands
+		if o, k, ok := pickIns(); ok {
+			ins := &o.Code[k]
+			ins.A, ins.B = ins.B, ins.A
+			return segs, "swapAB"
+		}
+	case 1: // transplant another instruction's shape, keeping operands
+		if o, k, ok := pickIns(); ok {
+			if p, j, ok := pickIns(); ok {
+				src := p.Code[j]
+				dst := &o.Code[k]
+				a, b, c := dst.A, dst.B, dst.C
+				*dst = src
+				dst.Args = append([]int(nil), src.Args...)
+				dst.A, dst.B, dst.C = a, b, c
+				return segs, "transplant"
+			}
+		}
+	case 2: // operand from a later value
+		if o, k, ok := pickIns(); ok {
+			id := o.Base + k + 1 + rng.Intn(3)
+			if id < total {
+				o.Code[k].A = id
+			}
+			return segs, "forward"
+		}
+	case 3: // operand from another segment's value
+		if o, k, ok := pickIns(); ok {
+			if p, j, ok := pickIns(); ok && p.Base+j < o.Base+k {
+				if rng.Intn(2) == 0 {
+					o.Code[k].A = p.Base + j
+				} else {
+					o.Code[k].B = p.Base + j
+				}
+			}
+			return segs, "crossblock"
+		}
+	case 4: // move a label
+		if si > 0 && len(s.Labels) > 0 {
+			o := &segs[rng.Intn(len(segs))]
+			o.Labels = append(o.Labels, s.Labels[0])
+			s.Labels = s.Labels[1:]
+			return segs, "movelabel"
+		}
+	case 5: // OpParam into a later segment
+		if si > 0 && len(s.Code) > 0 {
+			s.Code[rng.Intn(len(s.Code))] = ir.Instruction{Op: ir.OpParam, Bits: 64}
+			return segs, "lateparam"
+		}
+	case 6: // a Var's region or scope
+		for i := range segs {
+			if len(segs[i].Variables) > 0 {
+				v := &segs[i].Variables[rng.Intn(len(segs[i].Variables))]
+				if rng.Intn(2) == 0 {
+					v.Region = rng.Intn(4)
+				} else {
+					v.Scope = rng.Intn(4)
+				}
+				return segs, "varscope"
+			}
+		}
+	case 7: // scope markers
+		for i := range segs {
+			for k := range segs[i].Code {
+				ins := &segs[i].Code[k]
+				if (ins.Op == ir.OpScopeEnter || ins.Op == ir.OpScopeLeave) && rng.Intn(3) == 0 {
+					ins.Imm = uint64(rng.Intn(5))
+					return segs, "scopeimm"
+				}
+			}
+		}
+	case 8: // exits
+		for i := range segs {
+			if n := len(segs[i].ScopeExits); n > 0 {
+				x := &segs[i].ScopeExits[rng.Intn(n)]
+				switch rng.Intn(3) {
+				case 0:
+					x.Position += rng.Intn(3) - 1
+				case 1:
+					x.ID = rng.Intn(5)
+				default:
+					if n > 1 {
+						segs[i].ScopeExits[0], segs[i].ScopeExits[n-1] = segs[i].ScopeExits[n-1], segs[i].ScopeExits[0]
+					}
+				}
+				return segs, "exits"
+			}
+		}
+	case 9: // terminator kind
+		s.Step.Term = []ir.ControlTerm{ir.TermJump, ir.TermBranch, ir.TermReturn, ir.TermTailCall, ir.TermSwitch}[rng.Intn(5)]
+		return segs, "term"
+	case 10: // edge arguments
+		if len(s.Step.Args) > 1 {
+			s.Step.Args[0], s.Step.Args[1] = s.Step.Args[1], s.Step.Args[0]
+		} else if s.Base+len(s.Code) > 0 {
+			s.Step.Args = append(s.Step.Args, rng.Intn(s.Base+len(s.Code)))
+		}
+		return segs, "edgeargs"
+	case 11: // predicate operand shape
+		if p := s.Step.Predicate; p != nil {
+			if p.Kind == ir.PredicateCompare {
+				p.WithValue, p.Other = true, rng.Intn(s.Base+len(s.Code)+1)
+				if rng.Intn(2) == 0 {
+					p.HasAnchor, p.Anchor = true, rng.Intn(s.Base+len(s.Code)+1)
+				}
+			} else if p.Left != nil {
+				p.Left.Kind = ir.PredicateKind(rng.Intn(5))
+			}
+			return segs, "predshape"
+		}
+	case 12: // a label parameter's width or type
+		for i := range segs {
+			for k := range segs[i].Code {
+				ins := &segs[i].Code[k]
+				if ins.Op == ir.OpLabelParam && rng.Intn(2) == 0 {
+					if rng.Intn(2) == 0 {
+						ins.Bits = []uint8{8, 16, 32, 64}[rng.Intn(4)]
+					} else {
+						ins.Type = ir.Vec(4, 32)
+						ins.Bits = 32
+					}
+					return segs, "lparam"
+				}
+			}
+		}
+	case 13: // Var type to vector or mask, or a capture's initial value
+		for i := range segs {
+			for k := range segs[i].Variables {
+				if v := &segs[i].Variables[k]; v.Immutable && v.Declaration > 0 && rng.Intn(2) == 0 {
+					// The scope entry's Args carry the new value too.
+					old, x := v.Initial[0], rng.Intn(v.Declaration)
+					v.Initial[0] = x
+					for j := range segs {
+						if d := v.Declaration - segs[j].Base; d >= 0 && d < len(segs[j].Code) {
+							for n, a := range segs[j].Code[d].Args {
+								if a == old {
+									segs[j].Code[d].Args[n] = x
+								}
+							}
+						}
+					}
+					return segs, "capture"
+				}
+			}
+			if len(segs[i].Variables) > 0 {
+				v := &segs[i].Variables[rng.Intn(len(segs[i].Variables))]
+				v.Type = []ir.Type{ir.Vec(4, 32), ir.Mask(4), ir.Scalar(16)}[rng.Intn(3)]
+				return segs, "vartype"
+			}
+		}
+	case 14: // drop an instruction, rebasing
+		if len(s.Code) > 1 {
+			k := rng.Intn(len(s.Code))
+			s.Code = append(s.Code[:k:k], s.Code[k+1:]...)
+			s.Step.End--
+			for i := si + 1; i < len(segs); i++ {
+				segs[i].Base--
+				segs[i].Step.Start--
+				segs[i].Step.End--
+			}
+			return segs, "dropins"
+		}
+	case 15: // swap two segments' steps' destinations
+		if len(segs) > 2 {
+			o := &segs[rng.Intn(len(segs))]
+			s.Step.To, o.Step.To = o.Step.To, s.Step.To
+			return segs, "swapto"
+		}
+	case 16: // Bits on a value used elsewhere
+		if o, k, ok := pickIns(); ok {
+			o.Code[k].Bits = []uint8{0, 8, 16, 32, 64}[rng.Intn(5)]
+			return segs, "bits2"
+		}
+	case 17: // call arguments
+		for i := range segs {
+			for k := range segs[i].Code {
+				ins := &segs[i].Code[k]
+				if len(ins.Args) > 0 && rng.Intn(2) == 0 {
+					ins.Args = ins.Args[:rng.Intn(len(ins.Args))]
+					return segs, "callargs"
+				}
+			}
+		}
+	case 18: // ResultParts
+		if s.Step.Term == ir.TermReturn {
+			s.Step.ResultParts = []int{s.Step.Result, rng.Intn(s.Base + len(s.Code) + 1)}
+			return segs, "parts"
+		}
+	default: // Arity
+		s.Step.Arity++
+		return segs, "arity"
+	}
+	return segs, fmt.Sprintf("noop%d", kind)
+}

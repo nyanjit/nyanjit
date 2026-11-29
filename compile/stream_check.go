@@ -1,0 +1,1850 @@
+package compile
+
+import (
+	"fmt"
+	"reflect"
+	"slices"
+	"sync"
+
+	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/moriyoshi/nyanjit/ir"
+)
+
+// streamChecker checks the segments a TierBaseline Stream receives with
+// Func.CheckSegments against the rules ir.Seal applies to their
+// concatenation (docs/ir.md), as they arrive, so that the Stream rejects
+// what Seal would without recording the function. The engine calls it for
+// each instruction it records; the checker reads the engine's records for
+// the operands, and checks what the engine does not (the engine checks
+// that operands precede their use and are values, and dominance at Unit).
+// It keeps the few tables the rules that span segments need, which Unit
+// checks (finish).
+//
+// It follows the Segment contract where ir has no segments: a mutable Var
+// arrives no later than the segment that declares it (ProgramSegments lists
+// every Var on the first segment, a Builder on the declaring one, and a
+// capture on a later one), and a scope's exit arrives in the segment that
+// leaves it. The labels and their parameter types are those the recorder of
+// a TierOptimized Stream derives (segmentRecorder.program).
+type streamChecker struct {
+	// vals holds each value's type, or, while e is set, e's records do:
+	// before the engine scalarizes vectors, they have the source's IDs, and
+	// every value is a scalar of its record's width.
+	vals        []checkValue
+	e           *baselineEngine
+	n           int // values so far
+	segments    int
+	firstLabels bool
+	entryLabel  int
+	params      int
+	paramTypes  int // ParameterTypes entries on the first segment
+	// deferred is a step error of the first segment, which a function of
+	// that one returning segment does not have: it has no control, and its
+	// step gives only the Result and ResultParts kept here.
+	deferred error
+	result   int
+	parts    [2]int
+	nParts   int
+
+	binding   []int32 // label: its block + 1, or 0 while unbound
+	bindScope []int32 // label: the innermost scope where it is bound
+	blocks    []checkBlock
+	edges     []checkEdge
+	lparams   []checkLabelParam
+	ints      []int32
+	uses      []checkUse
+
+	vars    []checkVar
+	scopes  []checkScope  // entered scopes in order; 0 is the root
+	scopeOf map[int]int32 // scope ID: index in scopes, for IDs past dense
+	dense   []int32       // scope ID: index in scopes + 1, or 0
+	stack   []int32
+	left    []int32 // scopes the current segment leaves
+	waiting []int32 // Vars whose declaration is yet to come, by Declaration
+	exitPos int     // the Position of the last ScopeExit
+	exits   int
+	pending []checkSet
+
+	cur       int32 // the current segment's block
+	segParams int   // its OpParams
+
+	predicates                      int
+	state                           map[*ir.PredicateExpr]uint8
+	sizes                           map[*ir.PredicateExpr]int
+	wideReturn, scalarReturn, tails bool
+	areas, areaBytes                int
+	inputs                          [4]int
+}
+
+type checkValue struct {
+	typ   ir.Type // the instruction's Type field
+	width uint8   // Bits, or 64 for 0
+	op    ir.Opcode
+}
+
+// value reports whether the instruction produces a value.
+func (v checkValue) value() bool { return checkValues[v.op] }
+
+var checkValues = func() (t [256]bool) {
+	for o := range t {
+		t[o] = ir.Opcode(o).ProducesValue()
+	}
+	return
+}()
+
+// val returns value id's type.
+func (c *streamChecker) val(id int) checkValue {
+	if c.e != nil {
+		r := &c.e.recs[id]
+		return checkValue{width: r.bits, op: r.op}
+	}
+	return c.vals[id]
+}
+
+// own moves the value types from the engine's records to vals, before the
+// engine records scalarized code. The checker has checked what the engine
+// recorded.
+func (c *streamChecker) own() {
+	if c.e == nil {
+		return
+	}
+	c.vals = slices.Grow(c.vals[:0], c.n)
+	for i := range c.e.recs[:c.n] {
+		r := &c.e.recs[i]
+		c.vals = append(c.vals, checkValue{width: r.bits, op: r.op})
+	}
+	c.e = nil
+}
+
+// valueType is ir.Instruction.ValueType.
+func (v checkValue) valueType() ir.Type {
+	if v.typ != (ir.Type{}) {
+		return v.typ
+	}
+	return ir.Scalar(v.width)
+}
+
+type checkBlock struct {
+	start, end int32
+	endScope   int32 // the innermost scope at the block's end
+	labels     int32 // the block's labels are ints[labels:labels+nLabels]
+	nLabels    int32
+	term       ir.ControlTerm
+}
+
+// checkEdge is an edge to label from block, passing ints[args:args+n].
+type checkEdge struct {
+	label, block, args, n int32
+}
+
+// checkLabelParam is an OpLabelParam of block: parameter imm of type typ.
+type checkLabelParam struct {
+	block int32
+	imm   int32
+	typ   ir.Type
+}
+
+// checkUse is a use, by instruction at (or a step when at < 0) of block,
+// of value, defined in an earlier block.
+type checkUse struct {
+	value, at, block int32
+}
+
+type checkVar struct {
+	v                 ir.Variable // without Initial, which is ints[initial:initial+nInitial]
+	initial, nInitial int32
+	segment           int32
+}
+
+type checkScope struct {
+	id, parent      int // parent is the enclosing scope's ID
+	enter, position int // position is -1 until the scope is left
+	firstTerm       int
+	block           int32
+	args, nArgs     int32 // the OpScopeEnter's Args in ints
+	exited          bool
+}
+
+// checkSet is a declaration's Set the checker has yet to see.
+type checkSet struct {
+	pos, variable, part, value int
+}
+
+var streamCheckers = sync.Pool{New: func() any { return &streamChecker{scopeOf: map[int]int32{}} }}
+
+func getStreamChecker() *streamChecker {
+	c := streamCheckers.Get().(*streamChecker)
+	c.scopes = append(c.scopes[:0], checkScope{enter: -1, position: -1, firstTerm: -1})
+	c.stack = append(c.stack[:0], 0)
+	return c
+}
+
+func putStreamChecker(c *streamChecker) {
+	if cap(c.vals) > 1<<20 {
+		return
+	}
+	c.vals, c.blocks, c.edges, c.lparams, c.ints, c.uses = c.vals[:0], c.blocks[:0], c.edges[:0], c.lparams[:0], c.ints[:0], c.uses[:0]
+	c.binding, c.bindScope, c.pending, c.left, c.waiting = c.binding[:0], c.bindScope[:0], c.pending[:0], c.left[:0], c.waiting[:0]
+	clear(c.vars)
+	c.vars = c.vars[:0]
+	clear(c.scopeOf)
+	clear(c.dense)
+	c.dense = c.dense[:0]
+	clear(c.state)
+	clear(c.sizes)
+	c.segments, c.firstLabels, c.entryLabel, c.params, c.paramTypes = 0, false, 0, 0, 0
+	c.e, c.n = nil, 0
+	c.deferred, c.result, c.parts, c.nParts = nil, 0, [2]int{}, 0
+	c.exitPos, c.exits, c.predicates = 0, 0, 0
+	c.wideReturn, c.scalarReturn, c.tails = false, false, false
+	c.areas, c.areaBytes = 0, 0
+	streamCheckers.Put(c)
+}
+
+// checkInvalid reports a rule violation as Stream reports one.
+func checkInvalid(index int, o ir.Opcode, format string, args ...any) error {
+	return fmt.Errorf("%w: %w", ErrInvalidFunction, &ir.ValidationError{Index: index, Op: o, Rule: fmt.Sprintf(format, args...)})
+}
+
+// Field permissions of ir's instruction rules (ir.instructionFieldRules).
+type checkFields uint32
+
+const (
+	cfA checkFields = 1 << iota
+	cfB
+	cfC
+	cfImm
+	cfContract
+	cfEntryReg
+	cfVariable
+	cfData
+	cfSymbol
+	cfEffect
+	cfArgs
+	cfOrder
+	cfAligned
+	cfScope
+	cfConstant
+	cfLoad64
+	cfLoad8
+	cfVarAccess
+	cfLabelParam
+	cfParam
+)
+
+const checkOpcodeEnd = ir.OpFence + 1
+
+// checkSimple marks the integer operations of two same-width operands and
+// no other rule, which instruction checks inline.
+var checkSimple = func() (t [256]bool) {
+	for _, o := range []ir.Opcode{ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor} {
+		t[o] = true
+	}
+	return
+}()
+
+var checkFieldRules = func() (rules [256]checkFields) {
+	for o := ir.Opcode(0); o < checkOpcodeEnd; o++ {
+		flags := cfA
+		switch o {
+		case ir.OpParam, ir.OpLabelParam, ir.OpConst, ir.OpGet, ir.OpScopeEnter, ir.OpScopeLeave, ir.OpVConst, ir.OpVZero, ir.OpSyscall, ir.OpCallC, ir.OpCallGo, ir.OpFence:
+			flags &^= cfA
+		case ir.OpStackAddress:
+			flags = cfImm
+		}
+		switch o {
+		case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpAddScaled, ir.OpSelect, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMA, ir.OpFProductError, ir.OpMulHigh, ir.OpMulHighSigned, ir.OpFCompare, ir.OpCarryAdd, ir.OpBorrowSub, ir.OpAddWithCarry, ir.OpSubWithBorrow, ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy, ir.OpStore64, ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpVStore, ir.OpVInsert, ir.OpVInsertZero, ir.OpVCompare, ir.OpVCarrylessMul,
+			ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned,
+			ir.OpVShuffle, ir.OpCompare, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap:
+			flags |= cfB
+		}
+		switch o {
+		case ir.OpSelect, ir.OpFMA, ir.OpFProductError, ir.OpAddWithCarry, ir.OpSubWithBorrow, ir.OpAtomicCompareSwap:
+			flags |= cfC
+		}
+		switch o {
+		case ir.OpConst, ir.OpLabelParam, ir.OpGet, ir.OpSet, ir.OpScopeEnter, ir.OpScopeLeave, ir.OpAddScaled, ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight, ir.OpSignExtend, ir.OpVExtract, ir.OpVInsert, ir.OpVInsertZero, ir.OpVCompare, ir.OpVCarrylessMul,
+			ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned, ir.OpFToSigned, ir.OpFToUnsigned, ir.OpFCompare,
+			ir.OpVExtendUnsigned, ir.OpVExtendSigned, ir.OpCompare, ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap, ir.OpFence,
+			ir.OpCallC, ir.OpCallGo, ir.OpPrefetch:
+			flags |= cfImm
+		}
+		switch o {
+		case ir.OpFAdd:
+			flags |= cfContract
+		case ir.OpLabelParam:
+			flags |= cfEntryReg
+		case ir.OpGet, ir.OpSet:
+			flags |= cfVariable
+		case ir.OpVConst, ir.OpVShuffle:
+			flags |= cfData
+		case ir.OpConst:
+			flags |= cfSymbol
+		}
+		switch o {
+		case ir.OpCallC, ir.OpCallGo, ir.OpSyscall:
+			flags |= cfEffect | cfArgs
+		case ir.OpScopeEnter, ir.OpScopeLeave:
+			flags |= cfArgs | cfScope
+		}
+		switch o {
+		case ir.OpLoad64, ir.OpStore64, ir.OpLoad8, ir.OpStore8:
+			flags |= cfOrder
+		case ir.OpLoad16, ir.OpStore16, ir.OpLoad32, ir.OpStore32:
+			flags |= cfOrder | cfAligned
+		}
+		switch o {
+		case ir.OpConst:
+			flags |= cfConstant
+		case ir.OpLoad64:
+			flags |= cfLoad64
+		case ir.OpLoad8:
+			flags |= cfLoad8
+		case ir.OpGet, ir.OpSet, ir.OpScopeEnter, ir.OpScopeLeave:
+			flags |= cfVarAccess
+		case ir.OpLabelParam:
+			flags |= cfLabelParam
+		case ir.OpParam:
+			flags |= cfParam
+		}
+		rules[o] = flags
+	}
+	return
+}()
+
+// checkFieldRule is ir's validateInstructionFields: the field it returns
+// is set where the opcode does not use it.
+func checkFieldRule(i *ir.Instruction, fields checkFields) string {
+	switch {
+	case i.A != 0 && fields&cfA == 0 || i.B != 0 && fields&cfB == 0 || i.C != 0 && fields&cfC == 0 || i.Imm != 0 && fields&cfImm == 0:
+		return "operand/immediate"
+	case i.Contract && fields&cfContract == 0:
+		return "Contract"
+	case i.EntryReg != 0 && (fields&cfEntryReg == 0 || i.EntryReg != -1):
+		return "EntryReg"
+	case i.Variable != 0 && fields&cfVariable == 0:
+		return "Variable"
+	case len(i.Data) != 0 && fields&cfData == 0:
+		return "Data"
+	case i.Symbol != "" && fields&cfSymbol == 0:
+		return "Symbol"
+	case i.Effect != nil && fields&cfEffect == 0:
+		return "Effect"
+	case len(i.Args) != 0 && fields&cfArgs == 0:
+		return "Args"
+	case i.Aligned && fields&cfAligned == 0:
+		return "Aligned"
+	case !i.ByteOrder.Valid() || i.ByteOrder != ir.ByteOrderNative && fields&cfOrder == 0:
+		return "ByteOrder"
+	case fields&cfScope != 0 && (i.Type != (ir.Type{}) || i.Bits != 0):
+		return "scope marker shape"
+	}
+	return ""
+}
+
+// checkInputs returns the instruction's semantic inputs (ir's
+// ruleInputsInto), in dst.
+func checkInputs(fields checkFields, i *ir.Instruction, dst []int) []int {
+	if fields&cfArgs != 0 {
+		return i.Args
+	}
+	switch fields & (cfA | cfB | cfC) {
+	case cfA | cfB | cfC:
+		return append(dst, i.A, i.B, i.C)
+	case cfA | cfB:
+		return append(dst, i.A, i.B)
+	case cfA:
+		return append(dst, i.A)
+	}
+	return nil
+}
+
+// segment checks seg, the function's next segment.
+func (c *streamChecker) segment(seg *ir.Segment) error {
+	if err := c.begin(seg); err != nil {
+		return err
+	}
+	if err := c.code(seg, 0); err != nil {
+		return err
+	}
+	return c.end(seg)
+}
+
+// code checks seg's code from instruction from on.
+func (c *streamChecker) code(seg *ir.Segment, from int) error {
+	for i := from; i < len(seg.Code); i++ {
+		if err := c.next(seg.Base+i, &seg.Code[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// next checks instruction index of the current segment.
+func (c *streamChecker) next(index int, ins *ir.Instruction) error {
+	if ins.Op == ir.OpParam {
+		if c.cur != 0 {
+			return checkInvalid(index, ins.Op, "OpParam outside entry segment")
+		}
+		c.segParams++
+	}
+	return c.instruction(index, ins, c.cur)
+}
+
+// begin checks seg's structure, labels, stack areas and Vars, before its
+// code.
+func (c *streamChecker) begin(seg *ir.Segment) error {
+	base := c.n
+	step := &seg.Step
+	if seg.Base != base {
+		return checkInvalid(seg.Base, 0, "segment base %d does not continue at %d", seg.Base, base)
+	}
+	if step.IsLabel {
+		return checkInvalid(-1, 0, "segment step is a label step")
+	}
+	if step.Start != base || step.End != base+len(seg.Code) || step.LeaveStart != c.exits || step.LeaveEnd != c.exits+len(seg.ScopeExits) {
+		return checkInvalid(-1, 0, "segment %d step coordinates disagree with its code and scope exits", c.segments)
+	}
+	if c.deferred != nil {
+		return c.deferred
+	}
+	b := int32(len(c.blocks))
+	if b == 0 {
+		c.firstLabels = len(seg.Labels) != 0
+		if c.firstLabels {
+			c.entryLabel = int(seg.Labels[0])
+		}
+		c.paramTypes = len(seg.ParameterTypes)
+		for _, t := range seg.ParameterTypes {
+			if t != nil && t.Kind() != reflect.Struct && t.Kind() != reflect.Array && t.Kind() != reflect.Slice && t.Kind() != reflect.Pointer {
+				return checkInvalid(-1, 0, "parameter type %s is not a struct, array, slice or pointer", t)
+			}
+		}
+	} else if len(seg.Labels) == 0 {
+		return checkInvalid(seg.Base, 0, "segment %d binds no label", c.segments)
+	}
+	scope := int32(c.scopes[c.stack[len(c.stack)-1]].id)
+	labels := int32(len(c.ints))
+	for _, l := range seg.Labels {
+		if l < 0 {
+			return checkInvalid(-1, 0, "negative label %d", l)
+		}
+		for int(l) >= len(c.binding) {
+			c.binding = append(c.binding, 0)
+			c.bindScope = append(c.bindScope, 0)
+		}
+		if c.binding[l] != 0 {
+			return checkInvalid(-1, 0, "label %d bound twice", l)
+		}
+		c.binding[l], c.bindScope[l] = b+1, scope
+		c.ints = append(c.ints, int32(l))
+	}
+	c.blocks = append(c.blocks, checkBlock{start: int32(base), end: int32(step.End), labels: labels, nLabels: int32(len(seg.Labels)), term: step.Term})
+	for _, a := range seg.StackAreas {
+		if a.Bytes < 1 || a.Bytes > 1<<16 {
+			return checkInvalid(-1, 0, "stack area %d: size %d is not 1 to %d bytes", c.areas, a.Bytes, 1<<16)
+		}
+		switch a.Align {
+		case 1, 2, 4, 8, 16:
+		default:
+			return checkInvalid(-1, 0, "stack area %d: alignment %d is not 1, 2, 4, 8 or 16", c.areas, a.Align)
+		}
+		c.areas++
+		if c.areaBytes += a.Bytes; c.areaBytes > 1<<16 {
+			return checkInvalid(-1, 0, "stack areas need %d bytes, more than %d", c.areaBytes, 1<<16)
+		}
+	}
+	for i := range seg.Variables {
+		if err := c.declare(&seg.Variables[i], base); err != nil {
+			return err
+		}
+	}
+	if free := cap(c.vals) - len(c.vals); c.e == nil && free < len(seg.Code) {
+		c.vals = slices.Grow(c.vals, len(seg.Code))
+	}
+	c.cur, c.segParams = b, 0
+	return nil
+}
+
+// end checks the rest of seg once its code is checked.
+func (c *streamChecker) end(seg *ir.Segment) error {
+	b, step, segmentParameters := c.cur, &seg.Step, c.segParams
+	c.params += segmentParameters
+	// A Var may arrive before the segment that declares it (ProgramSegments
+	// lists every Var on the first segment).
+	for len(c.waiting) != 0 && c.vars[c.waiting[0]].v.Declaration < c.n {
+		k := int(c.waiting[0])
+		c.waiting = c.waiting[1:]
+		if err := c.declared(k); err != nil {
+			return err
+		}
+	}
+	c.blocks[b].endScope = int32(c.scopes[c.stack[len(c.stack)-1]].id)
+	if err := c.leaves(seg, b); err != nil {
+		return err
+	}
+	c.firstTerm(b, step)
+	c.segments++
+	err := c.step(step, b, segmentParameters)
+	if b == 0 && !c.firstLabels && step.Term == ir.TermReturn {
+		// A second segment makes these errors its.
+		c.deferred, c.result, c.nParts = err, step.Result, len(step.ResultParts)
+		copy(c.parts[:], step.ResultParts)
+		return nil
+	}
+	return err
+}
+
+// declare records Var v, listed in the segment at base.
+func (c *streamChecker) declare(v *ir.Variable, base int) error {
+	k := len(c.vars)
+	c.vars = append(c.vars, checkVar{v: *v, initial: int32(len(c.ints)), nInitial: int32(len(v.Initial)), segment: int32(c.segments)})
+	c.vars[k].v.Initial = nil
+	for _, x := range v.Initial {
+		c.ints = append(c.ints, int32(x))
+	}
+	if !v.Immutable {
+		// The declaring Sets would already be gone.
+		if v.Declaration < base {
+			return checkInvalid(-1, 0, "Var %d is declared before its segment", k)
+		}
+		for n, x := range v.Initial {
+			p := checkSet{pos: v.Declaration + n, variable: k, part: n, value: x}
+			at := len(c.pending)
+			for at > 0 && c.pending[at-1].pos > p.pos {
+				at--
+			}
+			c.pending = slices.Insert(c.pending, at, p)
+		}
+	}
+	at := len(c.waiting)
+	for at > 0 && c.vars[c.waiting[at-1]].v.Declaration > v.Declaration {
+		at--
+	}
+	c.waiting = slices.Insert(c.waiting, at, int32(k))
+	return nil
+}
+
+// initial returns Var k's initial values.
+func (c *streamChecker) initial(k int) []int32 {
+	v := &c.vars[k]
+	return c.ints[v.initial : v.initial+v.nInitial]
+}
+
+// declared checks Var k once the code up to its declaration is known.
+func (c *streamChecker) declared(k int) error {
+	cv := &c.vars[k]
+	v := &cv.v
+	n := c.n
+	s := c.scope(v.Region)
+	if !v.Type.Valid() || v.Declaration < 0 || v.Declaration >= n || s == nil || !c.inside(s, v.Declaration) || cv.nInitial == 0 {
+		return checkInvalid(-1, 0, "Var %d has invalid declaration or region", k)
+	}
+	if v.Immutable {
+		if v.Scope != s.parent || v.Region == 0 || v.Declaration != s.enter {
+			return checkInvalid(-1, 0, "Var %d: an immutable capture must belong to its region's parent scope and be declared at the scope entry", k)
+		}
+	} else if v.Scope != v.Region {
+		return checkInvalid(-1, 0, "Var %d: Scope %d differs from Region %d", k, v.Scope, v.Region)
+	}
+	expected := [2]ir.Type{v.Type}
+	parts := 1
+	if v.Type == ir.Scalar(128) {
+		expected, parts = [2]ir.Type{ir.Scalar(64), ir.Scalar(64)}, 2
+	}
+	if parts != int(cv.nInitial) {
+		return checkInvalid(-1, 0, "Var %d: %d initial values for type %+v", k, cv.nInitial, v.Type)
+	}
+	for i, x32 := range c.initial(k) {
+		x := int(x32)
+		if x < 0 || x >= v.Declaration || x >= n || c.val(x).valueType() != expected[i] || !c.val(x).value() {
+			return checkInvalid(-1, 0, "Var %d: initial value %d is not a preceding value of the Var's type", k, x)
+		}
+	}
+	if !v.Immutable {
+		if s.firstTerm >= 0 && s.firstTerm <= v.Declaration {
+			return checkInvalid(v.Declaration, 0, "Var %d must be declared in its scope entry sequence", k)
+		}
+	} else if enter := c.scope(v.Region); int(cv.segment) > c.blockOf(enter.enter) {
+		// A capture a later segment declares extends its scope entry's
+		// Args: the values are its inputs.
+		for _, x := range c.initial(k) {
+			if err := c.input(int(x), enter.enter, enter.block); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// scope returns the entered scope id, or nil.
+func (c *streamChecker) scope(id int) *checkScope {
+	if k := c.scopeIndex(id); k >= 0 {
+		return &c.scopes[k]
+	}
+	return nil
+}
+
+// checkDenseScopes bounds the scope IDs the dense table holds.
+const checkDenseScopes = 1 << 16
+
+// scopeIndex returns the index of the entered scope id, or -1.
+func (c *streamChecker) scopeIndex(id int) int {
+	switch {
+	case id == 0:
+		return 0
+	case id > 0 && id < len(c.dense):
+		return int(c.dense[id]) - 1
+	case id >= checkDenseScopes:
+		if k, ok := c.scopeOf[id]; ok {
+			return int(k)
+		}
+	}
+	return -1
+}
+
+// enterScope records scope id as entered, at index k of scopes.
+func (c *streamChecker) enterScope(id int, k int32) {
+	if id >= checkDenseScopes {
+		c.scopeOf[id] = k
+		return
+	}
+	for id >= len(c.dense) {
+		c.dense = append(c.dense, 0)
+	}
+	c.dense[id] = k + 1
+}
+
+// inside reports whether pos lies within scope s (ir's inside).
+func (c *streamChecker) inside(s *checkScope, pos int) bool {
+	if s.id == 0 {
+		return pos >= 0
+	}
+	return pos >= s.enter && (s.position < 0 || pos < s.position)
+}
+
+// blockOf returns the block holding value id, which precedes the current
+// segment's end.
+func (c *streamChecker) blockOf(id int) int {
+	lo, hi := 0, len(c.blocks)
+	for hi-lo > 1 {
+		mid := (lo + hi) / 2
+		if int(c.blocks[mid].start) <= id {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	return lo
+}
+
+// input checks that value id is available to the instruction at (a step
+// for at < 0) of block b: earlier in b, or in an earlier block, which Unit
+// checks dominates b.
+func (c *streamChecker) input(id, at int, b int32) error {
+	blk := &c.blocks[b]
+	if id >= int(blk.start) && id < int(blk.end) {
+		return nil
+	}
+	if id < 0 || id >= int(blk.start) {
+		if at >= 0 {
+			return checkInvalid(at, 0, "input %d is not defined before block %d..%d or in it", id, blk.start, blk.end)
+		}
+		return checkInvalid(-1, 0, "operand %d is not defined before the segment's end", id)
+	}
+	c.uses = append(c.uses, checkUse{value: int32(id), at: int32(at), block: b})
+	return nil
+}
+
+// instruction checks instruction index of block b.
+func (c *streamChecker) instruction(index int, ins *ir.Instruction, b int32) error {
+	o := ins.Op
+	if o >= checkOpcodeEnd {
+		return checkInvalid(index, o, "unused or invalid opcode")
+	}
+	fields := checkFieldRules[o]
+	if ins.EntryReg|ins.Variable|len(ins.Data)|len(ins.Symbol)|len(ins.Args) != 0 ||
+		ins.ByteOrder != ir.ByteOrderNative || ins.Effect != nil || ins.Contract || ins.Aligned || fields&cfScope != 0 {
+		if field := checkFieldRule(ins, fields); field != "" {
+			return checkInvalid(index, o, "unused or invalid %s", field)
+		}
+	} else if ins.A != 0 && fields&cfA == 0 || ins.B != 0 && fields&cfB == 0 || ins.C != 0 && fields&cfC == 0 || ins.Imm != 0 && fields&cfImm == 0 {
+		return checkInvalid(index, o, "unused or invalid operand/immediate")
+	}
+	width := ins.Bits
+	if width == 0 {
+		width = 64
+	}
+	if c.e == nil {
+		c.vals = append(c.vals, checkValue{typ: ins.Type, width: width, op: o})
+	}
+	c.n++
+	if checkSimple[o] && ins.Type == (ir.Type{}) && (ins.Bits == 0 || ins.Bits == 8 || ins.Bits == 16 || ins.Bits == 32 || ins.Bits == 64) && len(c.pending) == 0 {
+		// Plain integer arithmetic: two preceding scalar values of its
+		// width, the rules scalar applies to it.
+		a, bv := ins.A, ins.B
+		blk := &c.blocks[b]
+		if uint(a) < uint(index) && uint(bv) < uint(index) {
+			va, vb := c.val(a), c.val(bv)
+			if checkValues[va.op] && checkValues[vb.op] && va.width == width && vb.width == width &&
+				(va.typ == (ir.Type{}) || va.typ.Kind == ir.ScalarKind) && (vb.typ == (ir.Type{}) || vb.typ.Kind == ir.ScalarKind) &&
+				(c.e != nil || a >= int(blk.start) && bv >= int(blk.start)) {
+				return nil
+			}
+		}
+	}
+	// While e records the function, it has checked A, B and C, and it
+	// checks dominance at Unit.
+	var inputs []int
+	if c.e == nil || fields&cfArgs != 0 {
+		inputs = checkInputs(fields, ins, c.inputs[:0])
+		for _, id := range inputs {
+			if id < 0 || id >= index || !c.val(id).value() {
+				return checkInvalid(index, o, "uses non-value %d", id)
+			}
+			if err := c.input(id, index, b); err != nil {
+				return err
+			}
+		}
+	}
+	if len(c.pending) != 0 && c.pending[0].pos == index {
+		if err := c.declaration(index, ins); err != nil {
+			return err
+		}
+	}
+	switch {
+	case fields&cfLabelParam != 0:
+		if b == 0 {
+			// Outside control flow, or a parameter of the entry label.
+			return checkInvalid(index, o, "label parameter in the entry block")
+		}
+		if ins.Imm > 1<<20 {
+			return checkInvalid(index, o, "label parameter index %d out of range", ins.Imm)
+		}
+		c.lparams = append(c.lparams, checkLabelParam{block: b, imm: int32(ins.Imm), typ: ins.ValueType()})
+	case fields&cfConstant != 0:
+		if ins.Imm&^checkWidthMask(width) != 0 {
+			return checkInvalid(index, o, "constant exceeds width")
+		}
+	case fields&cfLoad64 != 0 && width != 64 || fields&cfLoad8 != 0 && width != 64 && width != 8:
+		return checkInvalid(index, o, "inconsistent load width")
+	case fields&cfVarAccess != 0:
+		return c.access(index, ins)
+	}
+	vector := ins.IsVector()
+	if !vector && c.e == nil {
+		for _, id := range inputs {
+			if k := c.val(id).typ.Kind; k != ir.InvalidKind && k != ir.ScalarKind {
+				return checkInvalid(index, o, "scalar operation cannot consume vector/mask value %d", id)
+			}
+		}
+	}
+	if vector {
+		return c.vector(index, ins)
+	}
+	return c.scalar(index, ins, width)
+}
+
+func checkWidthMask(bits uint8) uint64 {
+	if bits >= 64 {
+		return ^uint64(0)
+	}
+	return uint64(1)<<bits - 1
+}
+
+// declaration checks the mutable Vars' declaring Sets at index.
+func (c *streamChecker) declaration(index int, ins *ir.Instruction) error {
+	for len(c.pending) != 0 && c.pending[0].pos == index {
+		p := c.pending[0]
+		if ins.Op != ir.OpSet || ins.Variable != p.variable || ins.A != p.value || ins.Imm != uint64(p.part) {
+			return checkInvalid(index, ins.Op, "declaration of Var %d must Set part %d to initial value %d", p.variable, p.part, p.value)
+		}
+		c.pending = c.pending[1:]
+	}
+	return nil
+}
+
+// access checks OpGet, OpSet, OpScopeEnter and OpScopeLeave (ir's
+// validateVariables), whose other rules ir does not apply.
+func (c *streamChecker) access(index int, ins *ir.Instruction) error {
+	switch ins.Op {
+	case ir.OpScopeEnter:
+		id := int(ins.Imm)
+		if id <= 0 {
+			return checkInvalid(index, ins.Op, "scope %d entry does not match its ScopeExit or the enclosing scope", ins.Imm)
+		}
+		if c.scopeIndex(id) >= 0 {
+			return checkInvalid(index, ins.Op, "scope %d entry does not match its ScopeExit or the enclosing scope", ins.Imm)
+		}
+		parent := c.scopes[c.stack[len(c.stack)-1]].id
+		c.enterScope(id, int32(len(c.scopes)))
+		c.stack = append(c.stack, int32(len(c.scopes)))
+		args := int32(len(c.ints))
+		for _, x := range ins.Args {
+			c.ints = append(c.ints, int32(x))
+		}
+		c.scopes = append(c.scopes, checkScope{id: id, parent: parent, enter: index, position: -1, firstTerm: -1,
+			block: int32(len(c.blocks) - 1), args: args, nArgs: int32(len(ins.Args))})
+	case ir.OpScopeLeave:
+		top := c.stack[len(c.stack)-1]
+		if top == 0 || c.scopes[top].id != int(ins.Imm) {
+			return checkInvalid(index, ins.Op, "leave of scope %d does not close the innermost scope at its exit position", ins.Imm)
+		}
+		c.scopes[top].position = index + 1
+		c.stack = c.stack[:len(c.stack)-1]
+		c.left = append(c.left, top)
+	default:
+		if ins.Variable < 0 || ins.Variable >= len(c.vars) {
+			return checkInvalid(index, ins.Op, "Var %d out of range", ins.Variable)
+		}
+		v := &c.vars[ins.Variable].v
+		s := c.scope(v.Region)
+		if s == nil || s.id != 0 && (s.position >= 0 || s.enter > index) {
+			return checkInvalid(index, ins.Op, "Var %d accessed while its scope is not active", ins.Variable)
+		}
+		if index < v.Declaration {
+			return checkInvalid(index, ins.Op, "Var %d is out of scope", ins.Variable)
+		}
+		typ := v.Type
+		if typ == ir.Scalar(128) {
+			typ = ir.Scalar(64)
+			if ins.Imm > 1 {
+				return checkInvalid(index, ins.Op, "part %d of 128-bit Var %d", ins.Imm, ins.Variable)
+			}
+		} else if ins.Imm != 0 {
+			return checkInvalid(index, ins.Op, "part %d of single-part Var %d", ins.Imm, ins.Variable)
+		}
+		if ins.ValueType() != typ || ins.Bits != typ.LaneBits || ins.ByteOrder != ir.ByteOrderNative || ins.Contract || ins.Effect != nil || ins.Symbol != "" {
+			return checkInvalid(index, ins.Op, "access shape disagrees with Var %d's type, or carries unused fields", ins.Variable)
+		}
+		if ins.Op == ir.OpSet {
+			if index == v.Declaration+int(ins.Imm) && c.scopes[c.stack[len(c.stack)-1]].id != v.Scope {
+				return checkInvalid(index, ins.Op, "declaration of Var %d outside its scope", ins.Variable)
+			}
+			if v.Immutable || ins.A < 0 || ins.A >= index || c.val(ins.A).valueType() != typ {
+				return checkInvalid(index, ins.Op, "Set of Var %d needs a mutable Var and a preceding value of its type", ins.Variable)
+			}
+		}
+	}
+	return nil
+}
+
+// leaves checks the scope exits of segment seg, block b: one for each
+// scope its code leaves, in order (ir's ScopeExit rules).
+func (c *streamChecker) leaves(seg *ir.Segment, b int32) error {
+	for i := range seg.ScopeExits {
+		x := &seg.ScopeExits[i]
+		c.exits++
+		if x.Enter < 0 || x.Enter > x.Position || x.Position > c.n || x.ID <= 0 || x.Parent < 0 || x.Parent >= x.ID || x.Position < c.exitPos {
+			return checkInvalid(-1, 0, "scope %d: invalid ID, parent, bounds or exit order", x.ID)
+		}
+		c.exitPos = x.Position
+		s := c.scope(x.ID)
+		if s == nil || s.exited || s.enter != x.Enter || s.position != x.Position || s.parent != x.Parent || x.Position <= int(c.blocks[b].start) {
+			return checkInvalid(-1, 0, "scope %d: its exit does not match its entry and leave in this segment", x.ID)
+		}
+		s.exited = true
+		for f, ids := range [2][]int{x.Hidden, x.Exports} {
+			for _, id := range ids {
+				if id < 0 || id >= x.Position {
+					return checkInvalid(-1, 0, "scope %d: %s operand %d outside scope", x.ID, [2]string{"Hidden", "Exports"}[f], id)
+				}
+				if !c.val(id).value() {
+					return checkInvalid(-1, 0, "scope %d: %s operand %d cannot export/hide %s", x.ID, [2]string{"Hidden", "Exports"}[f], id, c.val(id).op)
+				}
+			}
+		}
+		for _, id := range x.Exports {
+			if err := c.input(id, -1, b); err != nil {
+				return err
+			}
+		}
+	}
+	// Every scope this segment left has its exit here.
+	for _, k := range c.left {
+		if s := &c.scopes[k]; !s.exited {
+			return checkInvalid(-1, 0, "scope %d: no ScopeExit in the segment that leaves it", s.id)
+		}
+	}
+	c.left = c.left[:0]
+	return nil
+}
+
+// firstTerm records the first block end in each scope, which ends its
+// entry sequence (ir's validateVariables).
+func (c *streamChecker) firstTerm(b int32, step *ir.ControlStep) {
+	blk := &c.blocks[b]
+	s := c.scope(int(blk.endScope))
+	end := int(blk.end)
+	if s == nil || end <= s.enter {
+		return
+	}
+	if s.id != 0 && step.Term == ir.TermJump && end == s.enter+1 {
+		return
+	}
+	if s.firstTerm < 0 {
+		s.firstTerm = end
+	}
+}
+
+// scalar checks the rules of a scalar instruction (ir's validateProgram).
+func (c *streamChecker) scalar(index int, ins *ir.Instruction, width uint8) error {
+	o := ins.Op
+	bad := func(format string, args ...any) error { return checkInvalid(index, o, format, args...) }
+	if ins.Type != (ir.Type{}) && ins.Type != (ir.Type{Kind: ir.ScalarKind, Lanes: 1, LaneBits: width}) {
+		return bad("Type disagrees with the scalar width")
+	}
+	if ins.Bits != 0 && ins.Bits != 8 && ins.Bits != 16 && ins.Bits != 32 && ins.Bits != 64 {
+		return bad("scalar width %d is not 8, 16, 32 or 64", ins.Bits)
+	}
+	in := func(id int) bool { return id >= 0 && id < index }
+	w := func(id int) uint8 { return c.val(id).width }
+	float := ins.Bits == 32 || ins.Bits == 64
+	switch o {
+	case ir.OpFSqrt:
+		if !float || !in(ins.A) || w(ins.A) != ins.Bits {
+			return bad("FSqrt needs one %d-bit input", ins.Bits)
+		}
+	case ir.OpFConvert:
+		if !float || !in(ins.A) || w(ins.A) != 96-ins.Bits {
+			return bad("FConvert needs a %d-bit input", 96-ins.Bits)
+		}
+	case ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned:
+		if !float || !in(ins.A) || w(ins.A) != 32 && w(ins.A) != 64 {
+			return bad("%v needs Bits 32 or 64 and a 32- or 64-bit input", o)
+		}
+		if (o == ir.OpFToSigned || o == ir.OpFToUnsigned) && (ins.Imm > 0xff || !ir.ConversionSemantics(ins.Imm).Valid()) {
+			return bad("conversion semantics %d is not defined", ins.Imm)
+		}
+	case ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned:
+		if ins.Imm > 0xff || !ir.DivisionSemantics(ins.Imm).Valid() {
+			return bad("division semantics %d is not defined", ins.Imm)
+		}
+	}
+	if o >= ir.OpAtomicLoad && o <= ir.OpFence {
+		if err := c.atomic(index, ins, width); err != nil {
+			return err
+		}
+	}
+	if checkFieldRules[o]&cfOrder != 0 {
+		if !in(ins.A) {
+			return bad("memory operation needs a preceding address")
+		}
+		if a := w(ins.A); a != 32 && a != 64 {
+			return bad("memory operation needs a 32- or 64-bit address")
+		}
+	}
+	if o == ir.OpStore64 && (!in(ins.B) || w(ins.B) != 64) {
+		return bad("Store64 needs a 64-bit value")
+	}
+	if bits := ins.NarrowMemoryBits(); bits != 0 {
+		if ins.Bits != bits || !in(ins.A) {
+			return bad("narrow memory operation needs Bits %d and a preceding address", bits)
+		}
+		if o == ir.OpStore16 || o == ir.OpStore32 {
+			if !in(ins.B) {
+				return bad("narrow store needs a preceding value")
+			}
+			if d := w(ins.B); d != bits && d != 64 {
+				return bad("narrow store value has %d bits; want %d or 64", d, bits)
+			}
+		}
+	} else if ins.Aligned {
+		return bad("Aligned on a non-narrow memory operation")
+	}
+	if o == ir.OpPrefetch {
+		if ins.Bits != 0 || !in(ins.A) || ins.Imm > 0xff || !ir.PrefetchKind(ins.Imm).Valid() {
+			return bad("Prefetch needs Bits 0, a preceding address and a PrefetchKind")
+		}
+		if a := w(ins.A); a != 32 && a != 64 {
+			return bad("Prefetch needs a 32- or 64-bit address")
+		}
+	}
+	switch o {
+	case ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMA, ir.OpFProductError:
+		if !float || !in(ins.A) || !in(ins.B) || w(ins.A) != ins.Bits || w(ins.B) != ins.Bits {
+			return bad("floating operation needs two %d-bit inputs", ins.Bits)
+		}
+	case ir.OpFCompare:
+		if !float || !in(ins.A) || !in(ins.B) || w(ins.A) != ins.Bits || w(ins.B) != ins.Bits {
+			return bad("float comparison needs two %d-bit inputs", ins.Bits)
+		}
+		if ins.Imm > uint64(ir.FloatUnorderedEqual) {
+			return bad("float condition %d is not defined", ins.Imm)
+		}
+	case ir.OpStackAddress:
+		if width != 32 && width != 64 || ins.Imm >= uint64(c.areas) {
+			return bad("StackAddress needs Bits 32 or 64 and a declared stack area")
+		}
+	}
+	if ins.Contract && c.val(ins.A).op != ir.OpFMul && c.val(ins.B).op != ir.OpFMul {
+		return bad("FAdd permits contraction without an FMul input")
+	}
+	if (o == ir.OpFMA || o == ir.OpFProductError) && (!in(ins.C) || w(ins.C) != ins.Bits) {
+		return bad("FMA needs a third %d-bit input", ins.Bits)
+	}
+	if o == ir.OpFProductError && ins.Bits != 64 {
+		return bad("FProductError needs 64-bit operands")
+	}
+	two := func() bool { return in(ins.A) && in(ins.B) && w(ins.A) == width && w(ins.B) == width }
+	switch o {
+	case ir.OpCompare:
+		if !two() {
+			return bad("comparison needs two %d-bit inputs", width)
+		}
+		if ins.Imm > uint64(ir.BranchAbove) {
+			return bad("branch condition %d is not defined", ins.Imm)
+		}
+	case ir.OpReverseBytes:
+		if width != 16 && width != 32 && width != 64 || !in(ins.A) || w(ins.A) != width {
+			return bad("ReverseBytes needs a 16-, 32- or 64-bit input of its width")
+		}
+	case ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight:
+		if ins.Imm >= uint64(width) {
+			return bad("shift or rotate count %d is not below the width %d", ins.Imm, width)
+		}
+	case ir.OpSignExtend:
+		if ins.Imm != 8 && ins.Imm != 16 && ins.Imm != 32 {
+			return bad("SignExtend source width %d is not 8, 16 or 32", ins.Imm)
+		}
+		if ins.Imm > uint64(width) || ins.Imm > uint64(w(ins.A)) {
+			return bad("SignExtend source width %d exceeds the result or input width", ins.Imm)
+		}
+	case ir.OpAddWithCarry, ir.OpSubWithBorrow, ir.OpCarryAdd, ir.OpBorrowSub:
+		if !two() || (o == ir.OpAddWithCarry || o == ir.OpSubWithBorrow) && (!in(ins.C) || w(ins.C) != width) {
+			return bad("word carry operation needs matching %d-bit inputs", width)
+		}
+	case ir.OpLeadingZeros, ir.OpTrailingZeros, ir.OpOnesCount:
+		if !in(ins.A) || w(ins.A) != width {
+			return bad("bit count needs a matching scalar width")
+		}
+	case ir.OpMulHigh, ir.OpMulHighSigned:
+		if !two() {
+			return bad("high multiply needs two %d-bit inputs", width)
+		}
+	case ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned:
+		if !two() {
+			return bad("division needs two %d-bit inputs", width)
+		}
+	}
+	if _, by := op.ShiftByOperation(o); by && (!in(ins.A) || !in(ins.B) || w(ins.A) != width || w(ins.B) > 64) {
+		return bad("variable shift needs a %d-bit input and a scalar unsigned count", width)
+	}
+	switch o {
+	case ir.OpCarryAdd, ir.OpBorrowSub, ir.OpMulHigh, ir.OpMulHighSigned, ir.OpFCompare, ir.OpCompare, ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned, ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy, ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpAddScaled, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpStore64, ir.OpStore8, ir.OpStore16, ir.OpStore32:
+		if !in(ins.A) || !in(ins.B) {
+			return bad("needs two preceding inputs")
+		}
+	case ir.OpSelect, ir.OpAddWithCarry, ir.OpSubWithBorrow, ir.OpFMA, ir.OpFProductError:
+		if !in(ins.A) || !in(ins.B) || !in(ins.C) {
+			return bad("needs three preceding inputs")
+		}
+	case ir.OpSet, ir.OpLeadingZeros, ir.OpTrailingZeros, ir.OpOnesCount, ir.OpReverseBytes, ir.OpFConvert, ir.OpFSqrt, ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned, ir.OpLoad64, ir.OpLoad8, ir.OpLoad16, ir.OpLoad32, ir.OpShiftRight, ir.OpCastUnsigned, ir.OpSignExtend,
+		ir.OpShiftLeft, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight:
+		if !in(ins.A) {
+			return bad("needs a preceding input")
+		}
+	case ir.OpSyscall, ir.OpCallC, ir.OpCallGo:
+		if len(ins.Args) == 0 {
+			return bad("call needs at least one argument")
+		}
+		if err := checkCallEffect(o, ins.Effect); err != nil {
+			return err
+		}
+		if ins.Imm != 0 {
+			if err := c.callFloats(index, ins, width); err != nil {
+				return err
+			}
+		}
+	}
+	// Ordinary integer arithmetic and immediate shifts do not implicitly
+	// truncate an operand of a different width.
+	var same [2]int
+	n := 0
+	switch o {
+	case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpAddScaled:
+		same, n = [2]int{ins.A, ins.B}, 2
+	case ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight:
+		same, n = [2]int{ins.A}, 1
+	case ir.OpSelect:
+		same, n = [2]int{ins.B, ins.C}, 2
+	}
+	for _, id := range same[:n] {
+		if got := w(id); got != width {
+			return bad("scalar operation needs %d-bit operands; value %d has %d bits", width, id, got)
+		}
+	}
+	return nil
+}
+
+// atomic is ir's validateAtomic.
+func (c *streamChecker) atomic(index int, ins *ir.Instruction, width uint8) error {
+	bad := func(format string, args ...any) error { return checkInvalid(index, ins.Op, format, args...) }
+	if ins.Imm > 0xff || !ir.MemoryOrder(ins.Imm).Valid() {
+		return bad("memory order %d is not defined", ins.Imm)
+	}
+	if ins.Op == ir.OpFence {
+		if ins.Bits != 0 || ins.Type != (ir.Type{}) {
+			return bad("Fence has no width or type")
+		}
+		return nil
+	}
+	if ins.A < 0 || ins.A >= index {
+		return bad("atomic operation needs a preceding address")
+	}
+	if a := c.val(ins.A).width; a != 32 && a != 64 {
+		return bad("atomic operation needs a 32- or 64-bit address")
+	}
+	if ins.Op == ir.OpAtomicStore && ins.Type != (ir.Type{}) {
+		return bad("AtomicStore defines no value")
+	}
+	operands := [2]int{ins.B, ins.C}
+	count := 1
+	switch ins.Op {
+	case ir.OpAtomicLoad:
+		count = 0
+	case ir.OpAtomicCompareSwap:
+		count = 2
+	}
+	for _, id := range operands[:count] {
+		if id < 0 || id >= index || c.val(id).width != width {
+			return bad("atomic operation needs %d-bit operands", width)
+		}
+	}
+	return nil
+}
+
+// callFloats is ir's validateCallFloats.
+func (c *streamChecker) callFloats(index int, ins *ir.Instruction, width uint8) error {
+	bad := func(format string, args ...any) error { return checkInvalid(index, ins.Op, format, args...) }
+	floats := abi.FloatPassing(ins.Imm)
+	arguments := len(ins.Args) - 1
+	switch {
+	case ins.Op == ir.OpSyscall:
+		return bad("system call has float passing")
+	case floats&abi.FloatResult32 != 0 && floats&abi.FloatResult64 != 0:
+		return bad("call marks both float result widths")
+	case arguments < 62 && uint64(floats)&(1<<62-1)>>arguments != 0:
+		return bad("call marks a float argument it does not pass")
+	case floats.ResultBits() != 0 && width != floats.ResultBits():
+		return bad("call with a %d-bit float result has %d bits", floats.ResultBits(), width)
+	}
+	for n, id := range ins.Args[1:] {
+		if a := c.val(id).width; floats.Argument(n) && a != 32 && a != 64 {
+			return bad("float argument %d has %d bits", n, a)
+		}
+	}
+	return nil
+}
+
+// checkCallEffect is ir's validateCallEffect.
+func checkCallEffect(o ir.Opcode, effect *abi.CallEffect) error {
+	if effect == nil {
+		return nil
+	}
+	bad := func(rule string) error { return checkInvalid(-1, 0, "%s effect %s", o, rule) }
+	switch {
+	case o == ir.OpSyscall:
+		return bad("is only supported on function calls")
+	case effect.Kind != abi.FunctionCall:
+		return bad("must describe a function call")
+	case o == ir.OpCallC && effect.ABI != abi.C, o == ir.OpCallGo && effect.ABI != abi.Go:
+		return bad("names a different ABI")
+	case effect.Architecture == "":
+		return bad("has no architecture")
+	case effect.NumberRegister != "":
+		return bad("has a system call number register")
+	case effect.ResultRegister == "" && len(effect.ResultLocation.Words) == 0:
+		return bad("describes no result")
+	case effect.ResultRegister == "":
+		return nil
+	}
+	for _, name := range effect.ClobberedRegisters {
+		if name == effect.ResultRegister {
+			return nil
+		}
+	}
+	for _, name := range effect.ClobberedFPRegisters {
+		if effect.Floats.ResultBits() != 0 && name == effect.ResultRegister {
+			return nil
+		}
+	}
+	return bad("does not clobber its result register")
+}
+
+// vector is ir's validateVectorInstruction.
+func (c *streamChecker) vector(index int, ins *ir.Instruction) error {
+	bad := func() error { return checkInvalid(index, ins.Op, "vector operation has invalid shape or operands") }
+	t := ins.ValueType()
+	if !t.Valid() || !ins.ByteOrder.Valid() || ins.ByteOrder != ir.ByteOrderNative && ins.Op != ir.OpVLoad && ins.Op != ir.OpVStore {
+		return bad()
+	}
+	for _, id := range ins.InputsInto(c.inputs[:0]) {
+		if id < 0 || id >= index {
+			return bad()
+		}
+	}
+	expected := t.LaneBits
+	if ins.Op == ir.OpLabelParam && t.Kind == ir.MaskKind {
+		expected = 64
+	}
+	if ins.Op != ir.OpVCompare && ins.Bits != expected {
+		return checkInvalid(index, ins.Op, "vector operation has Bits=%d, expected %d for type %+v", ins.Bits, expected, t)
+	}
+	input := func(id int) ir.Type { return c.val(id).valueType() }
+	address := func(id int) bool {
+		a := input(id)
+		return a.Kind == ir.ScalarKind && (a.LaneBits == 32 || a.LaneBits == 64)
+	}
+	ok := true
+	switch ins.Op {
+	case ir.OpLabelParam:
+		ok = t.Kind == ir.VectorKind || t.Kind == ir.MaskKind
+	case ir.OpVLoad:
+		ok = t.Kind == ir.VectorKind && address(ins.A)
+	case ir.OpVStore:
+		ok = t.Kind == ir.VectorKind && input(ins.B) == t && address(ins.A)
+	case ir.OpVSplat:
+		ok = t.Kind == ir.VectorKind && input(ins.A) == ir.Scalar(t.LaneBits)
+	case ir.OpVConst:
+		ok = t.Kind == ir.VectorKind && len(ins.Data) == int(t.Bits()/8)
+	case ir.OpVZero:
+		ok = t.Kind == ir.VectorKind
+	case ir.OpVExtract:
+		a := input(ins.A)
+		ok = a.Kind == ir.VectorKind && t == ir.Scalar(a.LaneBits) && ins.Imm < uint64(a.Lanes)
+	case ir.OpVInsert, ir.OpVInsertZero:
+		ok = t.Kind == ir.VectorKind && input(ins.A) == t && input(ins.B) == ir.Scalar(t.LaneBits) && ins.Imm < uint64(t.Lanes)
+	case ir.OpVCompare:
+		a := input(ins.A)
+		ok = a.Kind == ir.VectorKind && a == input(ins.B) && t == ir.Mask(a.Lanes) && ins.Bits == a.LaneBits && ins.Imm <= uint64(ir.BranchAbove)
+	case ir.OpVMaskBits:
+		a := input(ins.A)
+		ok = a.Kind == ir.MaskKind && t.Kind == ir.ScalarKind && t.LaneBits <= 64 && uint16(t.LaneBits) >= a.Lanes
+	case ir.OpVCarrylessMul:
+		ok = t.Kind == ir.VectorKind && t.LaneBits == 64 && t.Lanes%2 == 0 && input(ins.A) == t && input(ins.B) == t && ins.Imm <= 3
+	case ir.OpVShuffle:
+		ok = t.Kind == ir.VectorKind && input(ins.A) == t && input(ins.B) == t && len(ins.Data) == int(t.Lanes)
+		for _, lane := range ins.Data {
+			ok = ok && uint16(lane) < 2*t.Lanes
+		}
+	case ir.OpVExtendUnsigned, ir.OpVExtendSigned:
+		a := input(ins.A)
+		ok = t.Kind == ir.VectorKind && a.Kind == ir.VectorKind && 2*a.LaneBits == t.LaneBits &&
+			(a.Lanes == t.Lanes && ins.Imm == 0 || a.Lanes == 2*t.Lanes && ins.Imm <= 1)
+	case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor:
+		ok = t.Kind == ir.VectorKind && input(ins.A) == t && input(ins.B) == t
+	case ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight:
+		ok = t.Kind == ir.VectorKind && input(ins.A) == t
+	case ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy:
+		b := input(ins.B)
+		ok = t.Kind == ir.VectorKind && input(ins.A) == t && (b == t || b.Kind == ir.ScalarKind && b.LaneBits <= 64)
+	default:
+		ok = false
+	}
+	if !ok {
+		return bad()
+	}
+	return nil
+}
+
+// stepRule is ir's controlStepFieldRule for a segment's step.
+func stepRule(step *ir.ControlStep) string {
+	unset := func(label int) bool { return label == 0 || label == -1 }
+	switch {
+	case step.Term != ir.TermSwitch && (step.Selector != 0 || len(step.Cases) != 0):
+		return "switch-only fields on non-switch terminator"
+	case step.Term == ir.TermSwitch && !unset(step.Result):
+		return "Result on switch"
+	case step.Term != ir.TermBranch && (step.Predicate != nil || len(step.Values) != 0 || len(step.OtherArgs) != 0 || !unset(step.Other)):
+		return "branch-only fields on non-branch terminator"
+	case step.Term == ir.TermReturn && (len(step.Args) != 0 || !unset(step.To)):
+		return "edge fields on return"
+	case step.Term == ir.TermTailCall && (len(step.Args) == 0 || !unset(step.To)):
+		return "tail call without a target, or with an edge"
+	case step.Term != ir.TermReturn && len(step.ResultParts) != 0:
+		return "ResultParts on non-return terminator"
+	}
+	return ""
+}
+
+// step checks the step of block b, whose code has parameters OpParams.
+func (c *streamChecker) step(step *ir.ControlStep, b int32, parameters int) error {
+	if step.Term > ir.TermReturn && step.Term != ir.TermTailCall && step.Term != ir.TermSwitch {
+		return checkInvalid(-1, 0, "segment %d does not end with a jump, branch, return, switch or tail call", b)
+	}
+	if rule := stepRule(step); rule != "" {
+		return checkInvalid(-1, 0, "segment %d: %s", b, rule)
+	}
+	work, err := c.predicateWork(step.Predicate)
+	if err != nil {
+		return err
+	}
+	if c.predicates += work + len(step.Cases); c.predicates > ir.MaxPredicateNodes {
+		return predicateLimitError("program")
+	}
+	if step.Arity != parameters {
+		return checkInvalid(-1, 0, "segment %d: arity %d differs from segment parameter count %d", b, step.Arity, parameters)
+	}
+	value := func(id int, what string) error {
+		if err := c.input(id, -1, b); err != nil {
+			return err
+		}
+		if !c.val(id).value() {
+			return checkInvalid(-1, 0, "segment %d: %s %d references non-value opcode %s", b, what, id, c.val(id).op)
+		}
+		return nil
+	}
+	switch step.Term {
+	case ir.TermBranch:
+		if step.Predicate == nil {
+			return checkInvalid(-1, 0, "segment %d: predicate node 0: missing predicate", b)
+		}
+		if err := c.predicate(step, b); err != nil {
+			return err
+		}
+	case ir.TermSwitch:
+		if len(step.Cases) == 0 {
+			return checkInvalid(-1, 0, "segment %d: switch has no cases", b)
+		}
+		if err := value(step.Selector, "Selector"); err != nil {
+			return err
+		}
+		if t := c.val(step.Selector).valueType(); t.Kind != ir.ScalarKind || t.LaneBits > 64 {
+			return checkInvalid(step.Selector, 0, "segment %d: switch selector must be a scalar of at most 64 bits", b)
+		}
+	}
+	if step.Term != ir.TermJump && step.Term != ir.TermTailCall && step.Term != ir.TermSwitch {
+		if err := value(step.Result, "Result"); err != nil {
+			return err
+		}
+	}
+	if len(step.ResultParts) != 0 {
+		if step.Term != ir.TermReturn || len(step.ResultParts) != 2 || step.ResultParts[0] != step.Result || step.ResultParts[0] == step.ResultParts[1] {
+			return checkInvalid(-1, 0, "segment %d: ResultParts must be two distinct values starting with Result on a return", b)
+		}
+		for _, id := range step.ResultParts {
+			if err := value(id, "ResultParts operand"); err != nil {
+				return err
+			}
+			if c.val(id).valueType() != ir.Scalar(64) {
+				return checkInvalid(-1, 0, "segment %d: ResultParts operand %d must be a 64-bit scalar", b, id)
+			}
+		}
+	}
+	for f, ids := range [3][]int{step.Values, step.Args, step.OtherArgs} {
+		for _, id := range ids {
+			if err := value(id, [3]string{"Values", "Args", "OtherArgs"}[f]); err != nil {
+				return err
+			}
+		}
+	}
+	edge := func(label int, args []int) {
+		start := int32(len(c.ints))
+		for _, a := range args {
+			c.ints = append(c.ints, int32(a))
+		}
+		c.edges = append(c.edges, checkEdge{label: int32(label), block: b, args: start, n: int32(len(args))})
+	}
+	switch step.Term {
+	case ir.TermReturn:
+		if c.val(step.Result).valueType().Kind != ir.ScalarKind {
+			return checkInvalid(step.Result, 0, "segment %d: returned value must be a scalar", b)
+		}
+		if len(step.ResultParts) != 0 {
+			c.wideReturn = true
+		} else {
+			c.scalarReturn = true
+		}
+		if c.wideReturn && c.scalarReturn {
+			return checkInvalid(-1, 0, "segment %d: every return must be 128-bit (ResultParts) or none may be", b)
+		}
+	case ir.TermTailCall:
+		if t := c.val(step.Args[0]).valueType(); t.Kind != ir.ScalarKind || t.LaneBits != 32 && t.LaneBits != 64 {
+			return checkInvalid(-1, 0, "segment %d: tail call target %d must be a 32- or 64-bit scalar", b, step.Args[0])
+		}
+		for _, id := range step.Args[1:] {
+			if t := c.val(id).valueType(); t.Kind != ir.ScalarKind || t.LaneBits > 64 {
+				return checkInvalid(-1, 0, "segment %d: tail call argument %d must be a scalar of at most 64 bits", b, id)
+			}
+		}
+		c.tails = true
+	case ir.TermJump:
+		edge(step.To, step.Args)
+	case ir.TermBranch:
+		edge(step.To, step.Args)
+		edge(step.Other, step.OtherArgs)
+	case ir.TermSwitch:
+		edge(step.To, step.Args)
+		for _, l := range step.Cases {
+			edge(l, step.Args)
+		}
+	}
+	return nil
+}
+
+// predicateWork is ir's predicateWork: it rejects malformed predicates and
+// returns the expanded work.
+func (c *streamChecker) predicateWork(root *ir.PredicateExpr) (int, error) {
+	bad := func(index int, rule string) (int, error) {
+		return 0, checkInvalid(-1, 0, "predicate node %d: %s", index, rule)
+	}
+	if root == nil {
+		return 0, nil
+	}
+	if root.Kind == ir.PredicateCompare {
+		if root.Left != nil || root.Right != nil {
+			return bad(0, "comparison has children")
+		}
+		return 1, nil
+	}
+	if c.state == nil {
+		c.state, c.sizes = map[*ir.PredicateExpr]uint8{}, map[*ir.PredicateExpr]int{}
+	}
+	clear(c.state)
+	clear(c.sizes)
+	type frame struct {
+		node  *ir.PredicateExpr
+		done  bool
+		index int
+	}
+	work := []frame{{node: root}}
+	next := 0
+	for len(work) != 0 {
+		f := work[len(work)-1]
+		work = work[:len(work)-1]
+		n := f.node
+		if !f.done && n != nil && c.state[n] == 2 {
+			continue
+		}
+		if !f.done {
+			f.index = next
+			next++
+		}
+		if n == nil {
+			return bad(f.index, "missing child")
+		}
+		if f.done {
+			nodes := 1
+			if n.Kind != ir.PredicateCompare {
+				nodes += c.sizes[n.Left]
+				if n.Kind != ir.PredicateNot {
+					nodes += c.sizes[n.Right]
+				}
+			}
+			if nodes > ir.MaxPredicateNodes {
+				return 0, predicateLimitError("program")
+			}
+			c.sizes[n], c.state[n] = nodes, 2
+			continue
+		}
+		if c.state[n] == 1 {
+			return bad(f.index, "cycle")
+		}
+		if c.state[n] == 2 {
+			continue
+		}
+		c.state[n] = 1
+		work = append(work, frame{node: n, done: true, index: f.index})
+		switch n.Kind {
+		case ir.PredicateCompare:
+			if n.Left != nil || n.Right != nil {
+				return bad(f.index, "comparison has children")
+			}
+		case ir.PredicateNot:
+			if n.Right != nil {
+				return bad(f.index, "not has a right child")
+			}
+			work = append(work, frame{node: n.Left})
+		case ir.PredicateAnd, ir.PredicateOr:
+			work = append(work, frame{node: n.Right}, frame{node: n.Left})
+		default:
+			return bad(f.index, "unknown predicate kind")
+		}
+	}
+	return c.sizes[root], nil
+}
+
+// predicate is ir's validatePredicate for the branch of block b, whose
+// predicate predicateWork accepted.
+func (c *streamChecker) predicate(step *ir.ControlStep, b int32) error {
+	listed := func(id int) bool { return slices.Contains(step.Values, id) }
+	var members map[int]bool
+	if len(step.Values) > 8 {
+		members = make(map[int]bool, len(step.Values))
+		for _, id := range step.Values {
+			members[id] = true
+		}
+		listed = func(id int) bool { return members[id] }
+	}
+	compare := func(node *ir.PredicateExpr) error {
+		bad := func(rule string) error { return checkInvalid(-1, 0, "segment %d: predicate: %s", b, rule) }
+		if node.Condition > ir.BranchAbove {
+			return bad("unknown comparison condition")
+		}
+		operands := [3]int{node.Value, node.Other, node.Anchor}
+		for i, id := range operands {
+			if i == 1 && !node.WithValue || i == 2 && !node.HasAnchor {
+				continue
+			}
+			if err := c.input(id, -1, b); err != nil {
+				return err
+			}
+			if !listed(id) {
+				return bad(fmt.Sprintf("operand %d missing from step.Values", id))
+			}
+			if !c.val(id).value() {
+				return bad(fmt.Sprintf("operand %d references non-value opcode %s", id, c.val(id).op))
+			}
+		}
+		left := c.val(node.Value).valueType()
+		if left.Kind != ir.ScalarKind || left.LaneBits > 64 || node.WithValue && c.val(node.Other).valueType() != left || node.HasAnchor && c.val(node.Anchor).valueType().Kind != ir.ScalarKind {
+			return bad("incompatible operand types")
+		}
+		unsigned := node.Condition == ir.BranchEqual || node.Condition == ir.BranchNotEqual || node.Condition >= ir.BranchBelow
+		if !node.WithValue && unsigned && left.LaneBits < 64 && uint64(node.Immediate) >= uint64(1)<<left.LaneBits {
+			return bad(fmt.Sprintf("immediate %d is outside the %d-bit operand's range", node.Immediate, left.LaneBits))
+		}
+		return nil
+	}
+	root := step.Predicate
+	if root.Kind == ir.PredicateCompare {
+		return compare(root)
+	}
+	// predicateWork left every node of the DAG in state.
+	for node := range c.state {
+		if node.Kind == ir.PredicateCompare {
+			if err := compare(node); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// finish checks the rules that span segments once the function is
+// complete.
+func (c *streamChecker) finish() error {
+	n := c.n
+	if c.segments == 0 || n == 0 {
+		return checkInvalid(-1, 0, "program needs a nonnegative arity, instructions, and a Result in range")
+	}
+	if c.paramTypes != 0 && c.paramTypes != c.params {
+		return checkInvalid(-1, 0, "ParameterTypes has %d entries for arity %d", c.paramTypes, c.params)
+	}
+	for _, k := range c.waiting {
+		if err := c.declared(int(k)); err != nil {
+			return err
+		}
+	}
+	if len(c.pending) != 0 {
+		return checkInvalid(-1, 0, "Var %d: declaration runs past the program", c.pending[0].variable)
+	}
+	if len(c.stack) != 1 {
+		return checkInvalid(-1, 0, "scope entered without a matching leave")
+	}
+	if err := c.captures(); err != nil {
+		return err
+	}
+	if c.segments == 1 && !c.firstLabels {
+		switch c.blocks[0].term {
+		case ir.TermReturn:
+			return c.finishSingle()
+		case ir.TermTailCall:
+		default:
+			return checkInvalid(-1, 0, "a function of one segment must return")
+		}
+	}
+	labels := len(c.binding)
+	entry := c.entryLabel
+	if !c.firstLabels {
+		entry = labels
+		labels++
+		c.binding = append(c.binding, 1)
+		c.bindScope = append(c.bindScope, 0)
+	}
+	for l := 0; l < labels; l++ {
+		if c.binding[l] == 0 {
+			return fmt.Errorf("label %d is unbound: %w", l, ErrInvalidFunction)
+		}
+	}
+	types, err := c.labelTypes(labels)
+	if err != nil {
+		return err
+	}
+	// Labels of one block share its parameters; OpLabelParam reads them.
+	for b := range c.blocks {
+		blk := &c.blocks[b]
+		ls := c.ints[blk.labels : blk.labels+blk.nLabels]
+		if b == 0 && !c.firstLabels {
+			ls = []int32{int32(entry)}
+		}
+		for k := 1; k < len(ls); k++ {
+			if !slices.Equal(types[ls[k]], types[ls[k-1]]) {
+				return checkInvalid(-1, 0, "label %d is bound to the same block as an earlier label with different parameters", ls[k])
+			}
+		}
+	}
+	for _, p := range c.lparams {
+		blk := &c.blocks[p.block]
+		t := types[c.ints[blk.labels+blk.nLabels-1]]
+		if int(p.imm) >= len(t) || t[p.imm] != p.typ {
+			return checkInvalid(-1, ir.OpLabelParam, "label parameter %d disagrees with the label's ParamTypes", p.imm)
+		}
+	}
+	block := func(l int32) int32 { return c.binding[l] - 1 }
+	incoming := make([]int, len(c.blocks))
+	for _, e := range c.edges {
+		l := e.label
+		if l < 0 || int(l) >= labels {
+			return checkInvalid(-1, 0, "segment %d: jump target %d out of range", e.block, l)
+		}
+		if len(c.vars) > 0 && c.bindScope[l] != c.blocks[e.block].endScope {
+			return checkInvalid(-1, 0, "segment %d: branch to label %d leaves its scope", e.block, l)
+		}
+		if int(e.n) != len(types[l]) {
+			return checkInvalid(-1, 0, "segment %d: edge to label %d passes %d arguments for %d parameters", e.block, l, e.n, len(types[l]))
+		}
+		for i, a := range c.ints[e.args : e.args+e.n] {
+			if c.val(int(a)).valueType() != types[l][i] {
+				return checkInvalid(-1, 0, "segment %d: edge to label %d parameter %d has incompatible Type", e.block, l, i)
+			}
+		}
+		incoming[block(l)]++
+	}
+	if c.tails && c.wideReturn {
+		return checkInvalid(-1, 0, "a program with a tail call returns a scalar, not ResultParts")
+	}
+	for l := 0; l < labels; l++ {
+		if len(types[l]) > 0 && l == entry {
+			return checkInvalid(-1, 0, "entry label %d cannot take %d incoming parameters", l, len(types[l]))
+		}
+		if len(types[l]) > 0 && incoming[block(int32(l))] == 0 {
+			return checkInvalid(-1, 0, "label %d has %d parameters but no incoming edge", l, len(types[l]))
+		}
+	}
+	if c.params > 0 && incoming[0] != 0 {
+		return checkInvalid(-1, 0, "an edge enters the entry block, which reads the %d entry parameters", c.params)
+	}
+	return c.dominance(labels)
+}
+
+// finishSingle checks a function of one returning segment, which has no
+// control: its step gives only the Result.
+func (c *streamChecker) finishSingle() error {
+	n := c.n
+	r := c.result
+	if r < 0 || r >= n || !c.val(r).value() {
+		return checkInvalid(-1, 0, "Result %d must produce a value", r)
+	}
+	if c.nParts != 0 {
+		parts := c.parts
+		if c.nParts != 2 || parts[0] != r || parts[1] < 0 || parts[1] >= n || parts[0] == parts[1] {
+			return checkInvalid(-1, 0, "ResultParts must be two distinct in-range values starting with Result, outside control flow")
+		}
+		for _, id := range parts {
+			if !c.val(id).value() || c.val(id).valueType() != ir.Scalar(64) {
+				return checkInvalid(id, 0, "ResultParts operand must be a 64-bit scalar value")
+			}
+		}
+	}
+	if c.val(r).valueType().Kind != ir.ScalarKind {
+		return checkInvalid(r, 0, "program Result must be a scalar")
+	}
+	return nil
+}
+
+// labelTypes derives each label's parameter types as the recorder does
+// (segmentRecorder.program) and checks them as ir checks Control's tables.
+func (c *streamChecker) labelTypes(labels int) ([][]ir.Type, error) {
+	types := make([][]ir.Type, labels)
+	known := make([][]bool, labels)
+	set := func(l, i int, t ir.Type, force bool) {
+		for len(types[l]) <= i {
+			types[l] = append(types[l], ir.Type{})
+			known[l] = append(known[l], false)
+		}
+		if force || !known[l][i] {
+			types[l][i], known[l][i] = t, true
+		}
+	}
+	for _, p := range c.lparams {
+		blk := &c.blocks[p.block]
+		for _, l := range c.ints[blk.labels : blk.labels+blk.nLabels] {
+			set(int(l), int(p.imm), p.typ, true)
+		}
+	}
+	for _, e := range c.edges {
+		l := int(e.label)
+		if l < 0 || l >= labels {
+			continue
+		}
+		for i, a := range c.ints[e.args : e.args+e.n] {
+			set(l, i, c.val(int(a)).valueType(), false)
+		}
+	}
+	for l := range types {
+		for i, t := range types[l] {
+			bits := t.LaneBits
+			if t.Kind == ir.MaskKind {
+				bits = 64
+			}
+			if bits != 8 && bits != 16 && bits != 32 && bits != 64 {
+				return nil, checkInvalid(-1, 0, "label %d: parameter width %d is not 8, 16, 32 or 64", l, bits)
+			}
+			if !t.Valid() {
+				return nil, checkInvalid(-1, 0, "label %d parameter %d: ParamBits disagrees with ParamTypes", l, i)
+			}
+		}
+	}
+	return types, nil
+}
+
+// captures checks each scope entry's Args against its immutable Vars, with
+// those a later segment declares appended, as the recorder appends them.
+func (c *streamChecker) captures() error {
+	if len(c.scopes) == 1 {
+		return nil
+	}
+	// want[k] lists the initial values of scope k's immutable Vars, and
+	// extra[k] those the recorder appends to its entry, in Var order.
+	want := make([][]int32, len(c.scopes))
+	extra := make([][]int32, len(c.scopes))
+	for v := range c.vars {
+		cv := &c.vars[v]
+		if !cv.v.Immutable {
+			continue
+		}
+		if k := c.scopeIndex(cv.v.Region); k > 0 {
+			want[k] = append(want[k], c.initial(v)...)
+		}
+		// The scope entered at the Var's declaration, if any.
+		k, found := slices.BinarySearchFunc(c.scopes[1:], cv.v.Declaration, func(s checkScope, pos int) int { return s.enter - pos })
+		if found && int(cv.segment) > c.blockOf(cv.v.Declaration) {
+			extra[k+1] = append(extra[k+1], c.initial(v)...)
+		}
+	}
+	for k := 1; k < len(c.scopes); k++ {
+		s := &c.scopes[k]
+		args := c.ints[s.args : s.args+s.nArgs]
+		if len(args)+len(extra[k]) != len(want[k]) {
+			return checkInvalid(s.enter, ir.OpScopeEnter, "scope entry captures %d values; its immutable Vars need %d", len(args)+len(extra[k]), len(want[k]))
+		}
+		for i, x := range want[k] {
+			g := int32(-1)
+			if i < len(args) {
+				g = args[i]
+			} else {
+				g = extra[k][i-len(args)]
+			}
+			if g != x {
+				return checkInvalid(s.enter, ir.OpScopeEnter, "scope entry capture %d is %d; its immutable Var needs %d", i, g, x)
+			}
+		}
+	}
+	return nil
+}
+
+// dominance checks that each use of a value from an earlier block is in a
+// block the definition's block dominates (unreachable blocks are dominated
+// by every block).
+func (c *streamChecker) dominance(labels int) error {
+	if len(c.uses) == 0 {
+		return nil
+	}
+	nb := len(c.blocks)
+	succ := make([][]int32, nb)
+	for _, e := range c.edges {
+		succ[e.block] = append(succ[e.block], c.binding[e.label]-1)
+	}
+	// Reverse postorder from the entry.
+	order := make([]int32, 0, nb)
+	rpo := make([]int32, nb)
+	for i := range rpo {
+		rpo[i] = -1
+	}
+	type frame struct{ b, next int32 }
+	seen := make([]bool, nb)
+	stack := []frame{{0, 0}}
+	seen[0] = true
+	for len(stack) != 0 {
+		f := &stack[len(stack)-1]
+		if int(f.next) < len(succ[f.b]) {
+			s := succ[f.b][f.next]
+			f.next++
+			if !seen[s] {
+				seen[s] = true
+				stack = append(stack, frame{s, 0})
+			}
+			continue
+		}
+		order = append(order, f.b)
+		stack = stack[:len(stack)-1]
+	}
+	slices.Reverse(order)
+	for i, b := range order {
+		rpo[b] = int32(i)
+	}
+	preds := make([][]int32, nb)
+	for b := range succ {
+		for _, s := range succ[b] {
+			preds[s] = append(preds[s], int32(b))
+		}
+	}
+	idom := make([]int32, nb)
+	for i := range idom {
+		idom[i] = -1
+	}
+	idom[0] = 0
+	for changed := true; changed; {
+		changed = false
+		for _, b := range order[1:] {
+			d := int32(-1)
+			for _, p := range preds[b] {
+				if idom[p] < 0 {
+					continue
+				}
+				if d < 0 {
+					d = p
+					continue
+				}
+				x, y := p, d
+				for x != y {
+					for rpo[x] > rpo[y] {
+						x = idom[x]
+					}
+					for rpo[y] > rpo[x] {
+						y = idom[y]
+					}
+				}
+				d = x
+			}
+			if d != idom[b] {
+				idom[b], changed = d, true
+			}
+		}
+	}
+	dominates := func(a, b int32) bool {
+		if a == b || rpo[b] < 0 {
+			return true
+		}
+		if rpo[a] < 0 {
+			return false
+		}
+		for b != 0 && b != a {
+			b = idom[b]
+		}
+		return b == a
+	}
+	for _, u := range c.uses {
+		if dominates(int32(c.blockOf(int(u.value))), u.block) {
+			continue
+		}
+		if u.at >= 0 {
+			return checkInvalid(int(u.at), 0, "input %d is defined in a block that does not dominate this one", u.value)
+		}
+		return checkInvalid(-1, 0, "segment %d: operand %d is defined in a block that does not dominate this one", u.block, u.value)
+	}
+	return nil
+}

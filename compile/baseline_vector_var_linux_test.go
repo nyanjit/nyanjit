@@ -474,7 +474,7 @@ func TestBaselineStreamVectorErrors(t *testing.T) {
 			t.Fatal(err)
 		}
 		step := c.step
-		step.End = len(c.code)
+		step.End, step.Arity = len(c.code), 1
 		err = s.Segment(&ir.Segment{Code: c.code, Variables: c.vars, Step: step})
 		if err == nil {
 			_, err = s.Unit()

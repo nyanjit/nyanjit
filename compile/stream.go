@@ -21,12 +21,16 @@ import (
 // SSA pipeline where Lower would. The same segments then give output
 // identical to Lower's for the concatenated program.
 //
-// Segment and Unit check what they receive. Rule violations return an error
-// wrapping ErrInvalidFunction, located by a *ir.ValidationError with a
-// program-wide ID. Limits return ErrBackendLimit, or a *LimitError when the
-// limit is a number. Gaps in the baseline tier return ErrUnsupported. After
-// the first error, every later call returns it. A Stream is not safe for
-// concurrent use.
+// Segment and Unit check what they receive: at TierOptimized, or with
+// Func.CheckSegments, against every rule ir.Seal applies, and otherwise
+// against what the baseline engine relies on. A front end that passes IR it
+// does not trust sets CheckSegments or seals the program. Rule violations
+// return an error wrapping ErrInvalidFunction, located by a
+// *ir.ValidationError with a program-wide ID. Limits return ErrBackendLimit,
+// or a *LimitError when the limit is a number. Gaps in the baseline tier
+// return ErrUnsupported, and may come before a violation later in the
+// function. After the first error, every later call returns it. A Stream is
+// not safe for concurrent use.
 type Stream struct {
 	target   Target
 	f        Func
@@ -34,6 +38,7 @@ type Stream struct {
 	done     bool
 	recorder *segmentRecorder
 	baseline *baselineEngine
+	check    *streamChecker
 }
 
 // NewStream starts lowering a function entered as f describes, for t. It
@@ -48,7 +53,12 @@ func NewStream(t Target, f Func) (*Stream, error) {
 		return nil, fmt.Errorf("unknown call context %d: %w: %w", f.Context, abi.ErrInvalidSpec, ErrInvalidFunction)
 	}
 	if t.resolved().spec.Tier == TierBaseline {
-		return newBaselineStream(t, f)
+		s, err := newBaselineStream(t, f)
+		if err == nil && f.CheckSegments {
+			s.check = getStreamChecker()
+			s.check.e, s.baseline.check = s.baseline, s.check
+		}
+		return s, err
 	}
 	s := &Stream{target: t, f: f, recorder: getSegmentRecorder()}
 	if !optimizedSSA && !t.resolved().ssa {
@@ -91,7 +101,10 @@ func (s *Stream) Segment(seg *ir.Segment) error {
 		return s.err
 	}
 	var err error
-	if s.recorder != nil {
+	if s.check != nil {
+		err = s.check.begin(seg)
+	}
+	if err == nil && s.recorder != nil {
 		err = s.recorder.segment(seg)
 	}
 	if err == nil && s.baseline != nil {
@@ -108,8 +121,19 @@ func (s *Stream) Segment(seg *ir.Segment) error {
 			s.baseline.recycle()
 			s.baseline = nil
 		}
+		s.releaseCheck()
 	}
 	return err
+}
+
+func (s *Stream) releaseCheck() {
+	if s.check != nil {
+		if s.baseline != nil {
+			s.baseline.check = nil
+		}
+		putStreamChecker(s.check)
+		s.check = nil
+	}
 }
 
 // Unit ends the function and returns its Unit. It checks rules that span
@@ -131,6 +155,16 @@ func (s *Stream) Unit() (*Unit, error) {
 		u, err := s.optimizedUnit()
 		s.err = err
 		return u, err
+	}
+	if s.check != nil {
+		err := s.check.finish()
+		s.releaseCheck()
+		if err != nil {
+			s.baseline.recycle()
+			s.baseline = nil
+			s.err = err
+			return nil, err
+		}
 	}
 	u, err := s.baseline.unit()
 	if err == nil && s.baseline.vectors != nil {

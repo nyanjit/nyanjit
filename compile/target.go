@@ -403,6 +403,12 @@ type Func struct {
 	// point registers. Marked parameters must be 32- or 64-bit; a marked result
 	// requires every returned value to have that width.
 	Floats abi.FloatPassing
+	// CheckSegments makes a TierBaseline Stream check the segments it
+	// receives against every rule ir.Seal applies to the function, so it
+	// rejects what Seal would. Without it, the Stream checks only what the
+	// baseline engine relies on. A TierOptimized Stream always checks every
+	// rule; Lower ignores the field, since its program is sealed.
+	CheckSegments bool
 }
 
 // StackPolicy says where a function may keep spills and call frames.

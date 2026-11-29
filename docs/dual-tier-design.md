@@ -46,6 +46,8 @@ Raw IR front ends retain block parameters and edge arguments as specified in [th
 
 Create `compile.NewStream(target, functionOptions)`, send `*ir.Segment` blocks to `Stream.Segment`, then finish with `Stream.Unit`. IDs are program-wide coordinates and the complete stream follows Program's type, scope, dominance and control-flow rules. `builder.NewSegmentBuilder(stream.Segment)` provides Builder recording; call End before requesting the Stream's Unit.
 
+A TierOptimized Stream rejects what Seal rejects. A TierBaseline Stream checks what the baseline engine relies on; with Func.CheckSegments it checks every Program rule as the segments arrive, at 1.02 to 1.5 times its compile time, and rejects what Seal would. It may report ErrUnsupported or a backend limit for a gap it meets before a violation later in the function. Front ends whose segments may break the rules, such as raw-IR front ends fed by end users, set CheckSegments or seal the program and call Lower; Builders produce valid segments.
+
 Segment storage may be reused after Segment returns. The compiler retains neither the Segment nor its borrowed buffers; the Finalizers list is shared with the resulting program's Codes. Errors are sticky. Unit consumes the Stream; a second call returns ErrInvalidFunction. Consult Godoc for the current Segment fields.
 
 ## Results and limits

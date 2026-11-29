@@ -71,6 +71,9 @@ func (e *baselineEngine) scalarRest(seg *ir.Segment, k int, b int32) (*ir.Segmen
 // startVectors starts the scalarizer after the records so far, which stand
 // for themselves.
 func (e *baselineEngine) startVectors() {
+	if e.check != nil {
+		e.check.own()
+	}
 	options := e.options
 	options.Features = []string{}
 	arch := e.target.architecture
@@ -359,7 +362,7 @@ func (v *baselineVectors) vectorShape(ins *ir.Instruction) bool {
 func (v *baselineVectors) declare(k int, x *ir.Variable, end int) error {
 	l := &v.l
 	if x.Declaration < 0 || x.Declaration >= end {
-		return baselineInvalid(-1, 0, "Var %d is not declared in its segment", k)
+		return baselineUnsupported("vector Var %d listed before the segment that declares it", k)
 	}
 	ids := l.variableIDs[k]
 	for lane, dst := range ids {
@@ -394,7 +397,7 @@ func (v *baselineVectors) redeclare(e *baselineEngine, vars []ir.Variable, end i
 	for i := range vars {
 		x, bv := &vars[i], &e.vars[first+i]
 		if x.Declaration < 0 || x.Declaration >= end {
-			return baselineInvalid(-1, 0, "Var %d is not declared in its segment", first+i)
+			return baselineUnsupported("Var %d listed before the segment that declares it", first+i)
 		}
 		bv.decl = int32(v.l.boundary[x.Declaration])
 		for p, initial := range x.Initial {

@@ -106,6 +106,7 @@ type originalBaselineEngine struct {
 	// wholeProgram: lowerBaseline then scalarizes the program instead.
 	vectors      *baselineVectors
 	wholeProgram bool
+	check        *streamChecker
 	// stack holds the stack areas (baseline_stack.go).
 	stack baselineStack
 	// floatEntry is the entry's float passing, set by checkFloats.

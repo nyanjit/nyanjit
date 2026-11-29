@@ -45,7 +45,8 @@ func instructionInputsInto(opcode Opcode, a, b, c int, args, dst []int) []int {
 
 // IsVector reports a semantic vector operation, including scalar lane/mask results.
 func (i Instruction) IsVector() bool {
-	return i.Type.Kind == VectorKind || i.Type.Kind == MaskKind || i.Op >= OpVLoad && i.Op <= OpVInsertZero || i.Op == OpVCarrylessMul
+	return i.Type.Kind == VectorKind || i.Type.Kind == MaskKind || i.Op >= OpVLoad && i.Op <= OpVInsertZero ||
+		i.Op == OpVCarrylessMul || i.Op == OpVShuffle || i.Op == OpVExtendUnsigned || i.Op == OpVExtendSigned
 }
 
 func validateVectorInstruction(i Instruction, index int, ops []Instruction) error {
