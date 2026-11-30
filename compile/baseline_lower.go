@@ -536,13 +536,57 @@ func (e *baselineEngine) call(i uint32, r *bRec) error {
 			return nil
 		}
 		e.bind(i, res)
-		if r.bits < 64 {
+		if r.bits < 64 && !e.lowBitsOnly(i) {
 			// Integer call and syscall results carry only their declared low bits.
 			e.put(bPhys{k: pkOp, sub: uint8(ir.OpCastUnsigned), w: r.bits, a: res, b: res, d: 64})
 		}
 		e.defined(i)
 	}
 	return nil
+}
+
+// lowBitsOnly reports whether every use of 32-bit call result i, on arm64
+// or amd64, reads only its low 32 bits, so it need not be zero-extended:
+// 32-bit register-form arithmetic and logic, whose results are
+// zero-extended again, and native-order stores of at most 32 bits, all in
+// its block. Any other use, a constant operand (immediate forms), an
+// address fold or a flags-only use keeps the extension: the engine
+// otherwise reads narrow values as zero-extended registers.
+func (e *baselineEngine) lowBitsOnly(i uint32) bool {
+	if e.recs[i].bits != 32 || e.archID != archARM64 && e.archID != archAMD64 || e.options.Harden {
+		return false
+	}
+	a := &e.alloc
+	blk := &e.blocks[a.block]
+	for p := a.vs[i].next; p != noValue; {
+		if p >= blk.end {
+			return false // the terminator, a later block or live out
+		}
+		u := &e.recs[p]
+		k := 3 * int(p-blk.first)
+		if u.fl&(rfAddress|rfFlagOnly|rfDeferred) != 0 {
+			return false
+		}
+		switch u.op {
+		case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor:
+			if u.bits != 32 || e.isConst(u.a) || e.isConst(u.b) {
+				return false
+			}
+			if u.a == i {
+				p = a.nu[k]
+			} else {
+				p = a.nu[k+1]
+			}
+		case ir.OpStore8, ir.OpStore16, ir.OpStore32:
+			if u.a == i || u.b != i || u.ord != uint8(ir.ByteOrderNative) {
+				return false
+			}
+			p = a.nu[k+1]
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // terminate lowers the block's terminator and its edges.
@@ -766,7 +810,9 @@ func (e *baselineEngine) branchCompare(n *bPred, t, f, next int32) {
 		return
 	}
 	left := e.predicateOperand(n.value, e.m.transit)
-	if n.withValue && e.isConst(n.other) && e.recs[n.other].fl&rfSymbol == 0 && (e.recs[n.other].imm <= 4095 || !e.options.Harden && arm64ShiftedCompare(e.target.architecture, int64(e.recs[n.other].imm))) {
+	if n.withValue && e.isConst(n.other) && e.recs[n.other].fl&rfSymbol == 0 && (e.recs[n.other].imm <= 4095 || !e.options.Harden && arm64ShiftedCompare(e.target.architecture, int64(e.recs[n.other].imm)) ||
+		// A 64-bit constant of -4095 to -1 is the immediate a CMN takes.
+		!e.options.Harden && e.recs[n.other].bits == 64 && int64(e.recs[n.other].imm) >= -4095 && int64(e.recs[n.other].imm) < 0) {
 		// A small constant operand compares as an immediate.
 		e.put(bPhys{k: pkCmpImm, sub: uint8(cond), w: w, b: left, imm: e.recs[n.other].imm})
 	} else if n.withValue {

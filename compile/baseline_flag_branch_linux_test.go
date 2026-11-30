@@ -164,3 +164,37 @@ func TestBaselineOverflowValueUsesRun(t *testing.T) {
 		}
 	}
 }
+
+// TestBaselineCompareNegativeConstantRun runs compareConstantCases at the
+// baseline tier against the IR interpreter.
+func TestBaselineCompareNegativeConstantRun(t *testing.T) {
+	inputs := []uint64{0, 1, 4095, 4096, 1 << 31, 0xfffff000, 0xfffffade, 0xfffffffe, 0xffffffff, 1 << 32,
+		1<<63 - 1, 1 << 63, ^uint64(4096), ^uint64(4095), ^uint64(4094), 0xfffffffffffffade, ^uint64(0)}
+	for _, c := range compareConstantCases() {
+		p := c.program()
+		code, err := n.Compile(p, compile.TargetSpec{Tier: compile.TierBaseline}, compile.Func{ABI: abi.C})
+		if err != nil {
+			t.Fatalf("%v: %v", c, err)
+		}
+		mask := ^uint64(0) >> (64 - c.bits)
+		for _, x := range inputs {
+			x &= mask
+			want, err := irinterp.Run(p, []uint64{x}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lo, hi, err := code.CallPair(execution.Words(x)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := uint64(lo)
+			if strconv.IntSize == 32 {
+				got |= uint64(hi) << 32
+			}
+			if got != want.Lo {
+				t.Errorf("%v (%#x) = %d, want %d", c, x, got, want.Lo)
+			}
+		}
+		code.Close()
+	}
+}
