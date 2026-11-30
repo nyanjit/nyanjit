@@ -4367,6 +4367,34 @@ fault tried: the Builder never emits narrow call results, so only raw-IR
 tests with dirty callees see them. The review found F6 and F7; the
 follow-up added tests that catch them.
 
+## 2026-11-17 — wao on narrow call result uses
+
+wao's measurement of a5d0935 on bench.wasm (arm64, 1,128 functions), its
+64-bit call plus `OpCastUnsigned` form against `Bits 32` calls:
+
+| | castU | Bits 32 |
+|---|---|---|
+| code bytes | 3,639,680 | 3,634,124 |
+| `ubfx #0,#32` | 8,468 | 7,572 |
+
+On eaef26e the `Bits 32` form had been 1,469 extensions and 3.7 KB larger.
+403 functions changed and none grew; the castU form is byte-identical to
+f20be28. wao switched to `Bits 32`.
+
+Timing (CPUs 7-9, three interleaved rounds, best of 5, host heavily loaded):
+
+| ms | castU | Bits 32 |
+|---|---|---|
+| calls | 385.1 | 380.3 |
+| memory | 249.0 | 256.3 |
+| vector | 306.5 | 307.0 |
+| sqlite | 1,946-2,008 | 1,948-1,961 |
+
+SQLite varied by ±2% under the load, so it shows nothing. The memory +3% is
+placement: f1053's particle loop is the same instructions, moved 0x38 bytes
+earlier by 15 fewer extensions before it (loop head 0x4f58 -> 0x4f20, offset
+within 64 bytes 24 -> 32). The calls -1.3% is not attributed.
+
 ## 2026-11-18 — Opt-in loop header alignment
 
 Nothing aligned loop headers, so code placement swung benchmarks: wao saw an
