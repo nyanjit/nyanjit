@@ -7200,3 +7200,53 @@ Planted fault: skipping the checker's Unit checks fails the differential
 test at TierOptimized. Skipping the constant binding fails no test:
 these programs' register scopes do not depend on the bound values (tried
 0, 3, 2^47-1 and 2^64-9); the binding stays for equivalence with Lower.
+
+## 2026-11-30 — Baseline compares take negative 64-bit constants, and narrow call results skip unobserved extensions
+
+wao measured main (8c53247) against a5d0935: memory -25%, vector -5.6%,
+compile 3x faster (1.34 s to 0.44 s for bench.wasm), calls +2% from fib
+(f24). Two of its four f24 causes are fixed here, both gaps the baseline
+engine had against the SSA pipeline since TierOptimized moved to it:
+- wao's poll compares the stack pointer with a 64-bit constant of -1314.
+  branchCompare took a constant operand as an immediate only up to 4095,
+  so arm64 built it in X17 (`movn; cmp`) at all 3,398 poll sites of
+  bench.wasm, where the SSA pipeline used `cmn #1314`. A 64-bit constant of
+  -4095 to -1 is now an immediate (CMN on arm64, a sign-extended imm32 on
+  amd64; the other targets already compare predicate immediates in that
+  range), outside Harden. A 32-bit constant with the same low bits is a
+  large positive register image and still is not.
+- A 32-bit C or Go call or syscall result was zero-extended in place
+  after every call (`ubfx #0,#32`, `mov eax, eax`): bench.wasm has 7,572
+  with the SSA pipeline's rule (5232ca5) and 9,915 without. On arm64 and
+  amd64 the engine now skips it when every use, all in the call's block,
+  reads only the low 32 bits: 32-bit add, sub, mul, and, or and xor with
+  register operands, whose W forms (amd64: 32-bit forms and LEA) write
+  zero-extended results, and native-order stores of at most 32 bits.
+  Constant operands (immediate and scaled forms), address folds,
+  flags-only and deferred uses, terminator uses and live-out values keep
+  it: everything else reads narrow values as zero-extended registers.
+
+Rejected: porting 5232ca5's whole list (signed narrow compares, 32-bit
+unsigned and equality compares, casts down, cbz/cbnz): the engine compares
+64-bit register images (pkCmp is an X-form CMP), so compares would need
+W-form compare records first.
+
+Effect: the scenario listing harness changes 6 of 37,886 rows on arm64,
+amd64, 386, riscv64 and loong64 (none on ppc64le), all
+`conf/syscall/errno` (`movn X17, #0xffe; cmp X0, X17` becomes
+`cmn X0, #4095`); no row changes between compiling and failing. The
+corpus has no 32-bit call result with only such uses. Not measured on wao
+here; wao will remeasure calls.
+
+Tests: `TestBaselineCompareNegativeConstant` (arm64 and amd64 listings at
+both tiers; the baseline tier, since a refusal falls back to the SSA
+pipeline at TierOptimized) and `TestBaselineCompareNegativeConstantRun`
+(the same constants, 64- and 32-bit, six conditions, against the IR
+interpreter at the baseline tier), `TestBaselineNarrowCallResultUses`
+(extension dropped before add, and, or and a store, kept before a widening
+cast and a constant operand; fails 16 times at HEAD). Planted faults:
+dropping every 32-bit extension fails TestNarrowCallResult and three more
+narrow-result tests, whose callees leave the upper bits set; taking 32-bit
+constants just below 2^32 as immediates passed every test at TierOptimized
+(the engine refuses the encoding and the SSA pipeline lowers it) until the
+new tests ran at the baseline tier.

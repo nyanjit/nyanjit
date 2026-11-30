@@ -1888,7 +1888,11 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
     the call join was slower, JOURNAL 2026-11-27), `sub w0; ...; mov x1, x0`
     where the optimized tier computes the call argument in place, `movn;
     cmp` against `cmn`, and the zero extension of the call result before a
-    32-bit use, which the optimized tier drops;
+    32-bit use, which the optimized tier drops. The last two are done
+    (JOURNAL 2026-11-30 "Baseline compares take negative 64-bit constants,
+    and narrow call results skip unobserved extensions"); wao measured the
+    first as two extra taken branches per poll on the not-preempted path
+    (2026-11-30, calls +2% against a5d0935);
   - sqlite's gap is f340 (cycles +17% before the cold-call pins, -7% since)
     and f412 (+6%: it has 17 Var parts and a call in its hot loop; the
     optimized tier keeps about 16 in registers and saves about 10 around
