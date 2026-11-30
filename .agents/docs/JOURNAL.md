@@ -7127,3 +7127,48 @@ unused-Args rule, the edge-type rule and the Var access-shape rule
 dropped each fail the differential test; the capture-type rule dropped
 fails only the captures test, which needed a narrow earlier value to
 reach it.
+
+## 2026-11-30 — TierOptimized Streams check with the engine's checker instead of sealing
+
+Follow-up to the CheckSegments round (TODO "`Func.CheckSegments` costs
+..."). A TierOptimized Stream lowered with the engine as segments arrived
+but sealed its recording at Unit, which validates it as a whole: 21% of
+chain1000's compile time.
+
+Decision: while the engine lowers a TierOptimized Stream's segments, the
+stream checker runs with it, as for a TierBaseline Stream with
+CheckSegments. If the engine refuses the function (vectors, a limit, a
+gap), the checker goes with it and the recording is sealed as before. A
+checker error is the Stream's (streamChecker.err tells it from the
+engine's). At Unit, when the checker and the engine finish, the engine's
+unit keeps the recording unsealed, for RegisterScopes, which seals and
+validates it when called, binding Func.Constants first (unit.baseline
+constants) as Lower binds before lowering. A unit Lower would not keep on
+the engine lowers from the sealed recording.
+
+Rejected: binding the constants at Unit, as before (bindSymbols validates
+an unsealed program, which would put the cost back for functions with
+constants).
+
+Effect: TierOptimized compile time, core 19, ABBA against HEAD: jitbench
+tiny 0.99, chain100 0.91, chain1000 0.91, loop 0.94, pressure 0.95,
+collatz 0.98, fp 0.95; TierBaseline unchanged (0.99 to 1.01). Streams of
+the workloads (arm64): 0.81 to 0.98 for scalar code (scopes 0.81,
+deep-scopes 0.82, pressure 0.84, chain 0.89, many-vars 0.93, loops 0.96),
+1.00 to 1.02 for vector code, which still seals. The README's optimized
+compile column is scaled by these ratios (tiny 2.06, chain1000 355, loop
+6.54, pressure 20.1, collatz 11.4, fp 13.5 us).
+
+Equivalence: the 2026-11-29 mutation differential (stream corpus, both
+mutators, 40 per program, arm64, amd64 and 386; 328,410 TierOptimized
+streams) gives HEAD's outcome for every stream: identical listing hashes,
+frame sizes and RegisterScopes for those lowered, and the same error class
+(the checker's messages differ from ir's) for those rejected.
+
+Tests: `TestStreamCheckSegmentsMatchesSeal` now also runs at TierOptimized
+(arm64), `TestStreamOptimizedRegisterScopesBindConstants`, and
+`TestStreamOptimizedValidatesAsLower` accepts the rejection at Segment.
+Planted fault: skipping the checker's Unit checks fails the differential
+test at TierOptimized. Skipping the constant binding fails no test:
+these programs' register scopes do not depend on the bound values (tried
+0, 3, 2^47-1 and 2^64-9); the binding stays for equivalence with Lower.

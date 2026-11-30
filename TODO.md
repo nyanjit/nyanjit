@@ -2157,9 +2157,9 @@ peephole; porting one removes its opt-ins.
   1.3 to 1.5 on functions with many Vars and scopes, where the Var, scope
   and label tracking alone is 1.28 to 1.46. Folding the Var and scope rules
   into the engine's own Get, Set and scope handling would remove most of
-  the second. The checker could also stand in for the whole-program
-  validation of TierOptimized Streams on the engine path (it costs about
-  60% of ir.Validate on chain); they still seal for the SSA fallback.
+  the second, and would also speed up TierOptimized Streams, which run
+  the checker while their engine lowers (JOURNAL 2026-11-30 "TierOptimized
+  Streams check with the engine's checker instead of sealing").
 - [x] The arm64 and amd64 baseline engines panic on valid programs, at both
   tiers ("baseline: value 3 has no location"; HEAD's `compile.Lower` too):
   an overflow test the engine fuses into its branch (an OpMul's high
