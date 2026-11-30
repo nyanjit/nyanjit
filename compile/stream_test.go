@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/compile"
 	"github.com/moriyoshi/nyanjit/instrument/irconform"
@@ -157,13 +158,56 @@ func TestStreamOptimizedValidatesAsLower(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := s.Segment(&seg); err != nil {
-				t.Fatalf("%s %s: Segment: %v", arch, m.name, err)
+			err = s.Segment(&seg)
+			if err == nil {
+				_, err = s.Unit()
 			}
 			var ve *ir.ValidationError
-			if _, err := s.Unit(); !errors.Is(err, compile.ErrInvalidFunction) || !errors.As(err, &ve) {
-				t.Errorf("%s %s: Unit returned %v, want a validation error", arch, m.name, err)
+			if !errors.Is(err, compile.ErrInvalidFunction) || !errors.As(err, &ve) {
+				t.Errorf("%s %s: the Stream returned %v, want a validation error", arch, m.name, err)
 			}
+		}
+	}
+}
+
+// TestStreamOptimizedRegisterScopesBindConstants checks that a TierOptimized
+// Stream's unit, which keeps its recording unsealed, reports the register
+// scopes Lower's does with Func.Constants bound, and none for a binding
+// Lower rejects.
+func TestStreamOptimizedRegisterScopesBindConstants(t *testing.T) {
+	p := finished(t, func(b *nyanjit.Builder) {
+		x := b.Param()
+		b.Enter()
+		v := b.Var(b.Add(x, b.Symbol("k")))
+		loop, done := b.NewLabel(), b.NewLabel()
+		b.Jump(loop)
+		b.Bind(loop)
+		b.Branch(b.IsZero(b.Get(v)), done)
+		b.Set(v, b.Sub(b.Get(v), b.Symbol("k")))
+		b.Jump(loop)
+		b.Bind(done)
+		r := b.Get(v)
+		b.Leave(r)
+		b.Return(r)
+	})
+	for _, arch := range []string{"arm64", "amd64", "386"} {
+		target, err := compile.NewTarget(compile.TargetSpec{Architecture: arch})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := compile.Func{ABI: abi.C, Constants: map[string]uint64{"k": 3}}
+		want, err := compile.Lower(target, p, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := streamUnit(target, p, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ws, werr := want.RegisterScopes()
+		gs, gerr := got.RegisterScopes()
+		if werr != nil || gerr != nil || !reflect.DeepEqual(ws, gs) {
+			t.Errorf("%s: RegisterScopes %v (%v), want %v (%v)", arch, gs, gerr, ws, werr)
 		}
 	}
 }

@@ -16,10 +16,11 @@ import (
 //
 // For a TierBaseline Target, Segment converts each segment to the baseline's
 // compact form and keeps no ir.Instruction. For a TierOptimized Target,
-// Segment does the same and also records the segment; Unit seals the
-// recording, so it rejects what ir.Seal rejects, and lowers it through the
-// SSA pipeline where Lower would. The same segments then give output
-// identical to Lower's for the concatenated program.
+// Segment does the same, checks the segment as Func.CheckSegments does, and
+// also records it. Where the engine refuses the function, the recording is
+// sealed instead, so the Stream rejects what ir.Seal rejects, and Unit
+// lowers it through the SSA pipeline where Lower would. The same segments
+// then give output identical to Lower's for the concatenated program.
 //
 // Segment and Unit check what they receive: at TierOptimized, or with
 // Func.CheckSegments, against every rule ir.Seal applies, and otherwise
@@ -68,6 +69,10 @@ func NewStream(t Target, f Func) (*Stream, error) {
 		if engine, err := newBaselineEngine(t.resolved(), f); err == nil {
 			engine.wholeProgram = true
 			s.baseline = engine
+			// While the engine lowers, its checker stands in for the
+			// recording's validation.
+			s.check = getStreamChecker()
+			s.check.e, engine.check = engine, s.check
 		}
 	}
 	return s, nil
@@ -109,8 +114,10 @@ func (s *Stream) Segment(seg *ir.Segment) error {
 	}
 	if err == nil && s.baseline != nil {
 		err = s.baseline.segment(seg)
-		if err != nil && s.recorder != nil {
-			// At TierOptimized the recording lowers instead.
+		if err != nil && s.recorder != nil && (s.check == nil || s.check.err == nil) {
+			// At TierOptimized the recording lowers instead, and its seal
+			// checks it.
+			s.releaseCheck()
 			s.baseline.recycle()
 			s.baseline, err = nil, nil
 		}
@@ -181,6 +188,9 @@ func (s *Stream) Unit() (*Unit, error) {
 // is the result when Lower would keep it; otherwise Lower lowers the sealed
 // program.
 func (s *Stream) optimizedUnit() (*Unit, error) {
+	if s.check != nil {
+		return s.checkedUnit()
+	}
 	program, err := s.recorder.sealed()
 	putSegmentRecorder(s.recorder)
 	s.recorder = nil
@@ -206,6 +216,38 @@ func (s *Stream) optimizedUnit() (*Unit, error) {
 		}
 	}
 	return Lower(s.target, program, s.f)
+}
+
+// checkedUnit ends a TierOptimized Stream whose engine lowered every
+// segment, with the checker. The checker rejects what ir.Seal would, so the
+// engine's unit keeps the recording unsealed, for RegisterScopes; a function
+// Lower would not keep on the engine lowers from the sealed recording.
+func (s *Stream) checkedUnit() (*Unit, error) {
+	err := s.check.finish()
+	s.releaseCheck()
+	var program *ir.Program
+	if err == nil {
+		program, err = s.recorder.program()
+	}
+	putSegmentRecorder(s.recorder)
+	s.recorder = nil
+	if err != nil {
+		s.baseline.recycle()
+		s.baseline = nil
+		return nil, err
+	}
+	u, err := s.baseline.unit()
+	s.baseline.recycle()
+	s.baseline = nil
+	if err == nil && !u.baseline.exceedsGoroutineStack(s.f) {
+		u.baseline.program, u.baseline.constants = program, s.f.Constants
+		return u, nil
+	}
+	sealed, err := ir.SealOwned(program)
+	if err != nil {
+		return nil, invalidSource(err)
+	}
+	return Lower(s.target, sealed, s.f)
 }
 
 // segmentRecorder concatenates segments into an ir.Program for the

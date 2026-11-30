@@ -77,10 +77,12 @@ type baselineUnit struct {
 	reportOnce       sync.Once
 	report           abi.Report
 	native           bool
-	// program is the source a TierOptimized unit from Lower was lowered
-	// from, for RegisterScopes; nil at TierBaseline, which does not report
-	// register scopes, and for a Stream's.
-	program ir.Input
+	// program is the source a TierOptimized unit was lowered from, for
+	// RegisterScopes, nil at TierBaseline, which does not report register
+	// scopes. A Stream's is its recording, unsealed but checked, whose
+	// symbols constants binds when RegisterScopes seals it.
+	program   ir.Input
+	constants map[string]uint64
 
 	listingOnce  sync.Once
 	listing      string

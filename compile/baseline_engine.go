@@ -466,7 +466,7 @@ func (e *baselineEngine) segment(seg *ir.Segment) error {
 			if err != errBaselineVector {
 				return err
 			}
-			if check != nil {
+			if check != nil && !e.wholeProgram {
 				check.own()
 				if err := check.code(src, i); err != nil {
 					return err

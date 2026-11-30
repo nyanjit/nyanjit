@@ -336,7 +336,15 @@ func (u *Unit) RegisterScopes() ([]ScopeRegisterUsage, error) {
 		if u.baseline.program == nil {
 			return nil, fmt.Errorf("RegisterScopes of a TierBaseline unit: %w", ErrUnsupported)
 		}
-		return registerScopes(u.baseline.program, u.baseline.options)
+		program := u.baseline.program
+		if len(u.baseline.constants) != 0 {
+			bound, err := bindSymbols(program, u.baseline.constants)
+			if err != nil {
+				return nil, err
+			}
+			program = bound
+		}
+		return registerScopes(program, u.baseline.options)
 	}
 	if u == nil || u.optimizedUnit == nil || u.input == nil {
 		return nil, ErrInvalidFunction

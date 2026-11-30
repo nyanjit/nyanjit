@@ -135,8 +135,9 @@ func TestStreamCheckSegmentsCaptures(t *testing.T) {
 }
 
 // TestStreamCheckSegmentsMatchesSeal mutates the segments of every stream
-// corpus program and checks that a TierBaseline Stream with CheckSegments
-// rejects each stream that sealing its concatenation rejects, and returns
+// corpus program and checks that a TierBaseline Stream with CheckSegments,
+// and a TierOptimized Stream, which checks while its engine lowers, reject
+// each stream that sealing its concatenation rejects, and return
 // ErrInvalidFunction for no stream that sealing accepts. A rejected stream
 // may report ErrUnsupported or a backend limit first: the engine meets a
 // gap before the checker reaches the violation.
@@ -146,8 +147,12 @@ func TestStreamCheckSegmentsMatchesSeal(t *testing.T) {
 		mutations = 1
 	}
 	cases := streamCorpus(t)
-	for _, arch := range []string{"arm64", "386"} {
-		target, err := compile.NewTarget(compile.TargetSpec{Architecture: arch, Tier: compile.TierBaseline})
+	for _, config := range []struct {
+		arch string
+		tier compile.Tier
+	}{{"arm64", compile.TierBaseline}, {"386", compile.TierBaseline}, {"arm64", compile.TierOptimized}} {
+		arch := config.arch
+		target, err := compile.NewTarget(compile.TargetSpec{Architecture: arch, Tier: config.tier})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -171,7 +176,7 @@ func TestStreamCheckSegmentsMatchesSeal(t *testing.T) {
 				}
 				if err := checkAgainstSeal(target, c.f, mut); err != nil {
 					if failures++; failures <= 10 {
-						t.Errorf("%s %s (%s): %v", arch, c.name, desc, err)
+						t.Errorf("%s %v %s (%s): %v", arch, config.tier, c.name, desc, err)
 					}
 				}
 			}

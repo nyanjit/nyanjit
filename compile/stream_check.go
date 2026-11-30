@@ -12,9 +12,10 @@ import (
 )
 
 // streamChecker checks the segments a TierBaseline Stream receives with
-// Func.CheckSegments against the rules ir.Seal applies to their
-// concatenation (docs/ir.md), as they arrive, so that the Stream rejects
-// what Seal would without recording the function. The engine calls it for
+// Func.CheckSegments, and a TierOptimized Stream while its engine lowers
+// them, against the rules ir.Seal applies to their concatenation
+// (docs/ir.md), as they arrive, so that the Stream rejects what Seal would
+// without sealing the function. The engine calls it for
 // each instruction it records; the checker reads the engine's records for
 // the operands, and checks what the engine does not (the engine checks
 // that operands precede their use and are values, and dominance at Unit).
@@ -75,6 +76,9 @@ type streamChecker struct {
 	wideReturn, scalarReturn, tails bool
 	areas, areaBytes                int
 	inputs                          [4]int
+	// err is the first error next or end returned: one the engine passes
+	// on, which a TierOptimized Stream must not take for the engine's.
+	err error
 }
 
 type checkValue struct {
@@ -194,7 +198,7 @@ func putStreamChecker(c *streamChecker) {
 	clear(c.state)
 	clear(c.sizes)
 	c.segments, c.firstLabels, c.entryLabel, c.params, c.paramTypes = 0, false, 0, 0, 0
-	c.e, c.n = nil, 0
+	c.e, c.n, c.err = nil, 0, nil
 	c.deferred, c.result, c.parts, c.nParts = nil, 0, [2]int{}, 0
 	c.exitPos, c.exits, c.predicates = 0, 0, 0
 	c.wideReturn, c.scalarReturn, c.tails = false, false, false
@@ -389,7 +393,11 @@ func (c *streamChecker) next(index int, ins *ir.Instruction) error {
 		}
 		c.segParams++
 	}
-	return c.instruction(index, ins, c.cur)
+	if err := c.instruction(index, ins, c.cur); err != nil {
+		c.err = err
+		return err
+	}
+	return nil
 }
 
 // begin checks seg's structure, labels, stack areas and Vars, before its
@@ -469,6 +477,14 @@ func (c *streamChecker) begin(seg *ir.Segment) error {
 
 // end checks the rest of seg once its code is checked.
 func (c *streamChecker) end(seg *ir.Segment) error {
+	err := c.segmentEnd(seg)
+	if err != nil {
+		c.err = err
+	}
+	return err
+}
+
+func (c *streamChecker) segmentEnd(seg *ir.Segment) error {
 	b, step, segmentParameters := c.cur, &seg.Step, c.segParams
 	c.params += segmentParameters
 	// A Var may arrive before the segment that declares it (ProgramSegments
