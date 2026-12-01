@@ -1378,12 +1378,20 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
   OpVShuffle on Vec(16,8). wao's API order: reinterpret, float lanes,
   extend/narrow_sat, min/max, then shuffle and lane loads/stores.
   Next:
-  - step 2, item (a): control programs; vectors crossing blocks, vector
-    label parameters (the legalizer makes them lanes, baseline_vectors.go
-    rejects them), vector Vars (one 128-bit part with a 16-byte home, not
-    pinned to V8-V15 in functions that call), Streams (the engine's
-    per-segment legalizer runs with native false), and TierOptimized
-    keeping vector control programs on the engine;
+  - step 2, item (a), first milestone done (JOURNAL 2026-11-30 "Baseline
+    engine: native vectors across blocks, in label parameters and in
+    Vars"): compile.Lower keeps vectors of whole 128-bit pieces native in
+    control programs and Vars, at TierBaseline and (programs with control
+    flow or Vars, every ppc64le program) at TierOptimized. Left: Streams
+    (the engine's per-segment legalizer runs with native false, so a
+    Builder's streamed function scalarizes its vectors); masks across
+    blocks and in Vars (lanes); vectors whose width is not a multiple of
+    128 bits across blocks (lanes);
+  - native shifts and rotates of 8-, 16- and 64-bit lanes on arm64 and
+    amd64 (both encoders and the SSA pipeline do 32-bit lanes only): a
+    16x8 loop that rotates lanes runs 1.7x faster native than by lanes
+    but still extracts and inserts every lane for the rotate. FORMS rows,
+    need approval;
   - VConst: a 16-byte literal-pool entry (the engine's entries are 8 bytes),
     which it builds lane by lane for now;
   - the allocation checker (8-byte slots and 64-bit values) and Harden

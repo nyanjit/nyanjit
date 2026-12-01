@@ -7490,3 +7490,65 @@ engine", at the user's request.
 Gates: host suites (all packages, backend), the allocation-checker and
 poison builds, vet for six targets; under QEMU, root, compile and irconform
 for ppc64le at POWER8, POWER9 and POWER10.
+
+
+## 2026-11-30 — Baseline engine: native vectors across blocks, in label parameters and in Vars
+
+Step 2 of the native-vector plan (TODO "Native vectors for Wasm SIMD", wao's
+item (a)), first milestone: compile.Lower. No API.
+
+Design: in engine mode the legalizer keeps a vector of whole 128-bit pieces
+as pieces everywhere (vectorLegalizer.pieceType): a vector label parameter
+becomes one 128-bit parameter per piece (Control.ParamTypes typed, kept
+nil when no piece exists so other programs are unchanged), a vector Var one
+Var per piece, and label arguments, Var initial values and scope captures
+use the pieces (vectorLegalizer.parts). In native mode every vector value
+already has pieces: scalarized results are repacked with OpVZero and lane
+inserts. The engine records vector label parameters, Gets and Sets as the
+ordinary operations at 128 bits in the FP bank (vectorPlain), and a vector
+Var as one 128-bit part. Rejected: passing vector label parameters and
+Vars always through memory, which is simpler but loses the loop-carried
+register (the accumulator of a loop stays in V4 across the back edge).
+
+Engine changes for 128-bit values outside a block: isVector covers Var-part
+pseudo values; vector parts are never pinned (no register keeps a vector
+across calls; the entry states still carry them in registers); entry
+locations and Var homes take 16-byte slot pairs (pickLocation,
+varHomeOf); slot-to-slot copies move two words (copySlot); move cycles
+with a vector break through a 16-byte slot, not the FP scratch (ppc64le's
+is an FPR); Get copies and Set occupant moves carry the width; ppc64le
+entry states keep vectors out of v20-v31.
+
+Routing: TierOptimized keeps a vector program on the engine when it has
+control flow or Vars (the SSA pipeline scalarizes vectors there on every
+target) or is on ppc64le, and the engine has a native piece for it.
+
+Bug found by the new random test before landing: vacate moved a Var home's
+occupant to an 8-byte pool slot with a one-word copy, which for a vector
+gave a misaligned slot (an arm64 encoding error) and a torn copy.
+
+Tests: TestBaselineVectorLoops (loop-carried Var and pre-loop vectors,
+1-20 live, five types, both tiers, against irinterp);
+TestBaselineVectorControlRandom (240 seeds: loops, diamonds, swaps, Gets
+read after their Var changes, 30+ live vectors, calls to a nyanjit-compiled
+C function that keeps 30 vectors live, against the same program with
+VectorsOff). Planted faults on arm64: one-word slot copies, raw-width cycle
+moves, pinned vector parts, 8-byte Var homes and the vacate bug are caught;
+a raw-width Get copy changes no code for these programs (vectors never take
+that copy path) and stays defensive. The first generator caught only three
+of five faults (no clobbering callee, too few live vectors for slot
+parameters), so the callee and the shapes were added.
+
+Results: irconform's 17 control-program vector cases are now native on
+arm64, amd64 and ppc64le (736 of 856 vector programs in all). The listing
+harness changes exactly those 17 programs (170 rows per target, both
+tiers, no status changes) on amd64, arm64 and ppc64le; 386, riscv64 and
+loong64 (no LSX in its default profile) are byte-identical. A loop of four
+vector operations and a rotate (arm64, 1,000 iterations): 4x32 3.68 us
+native against 4.71 us by lanes at TierBaseline (5.84 us at TierOptimized
+by lanes); 16x8 17.3 us against 29.8 us, still dominated by the byte
+rotate, which has no native form yet.
+
+Gates (milestone): host suites, allocation-checker and poison builds, vet;
+under QEMU the compile package's vector tests and irconform on amd64,
+ppc64le (POWER8 and POWER10) and loong64 (guest LSX).
