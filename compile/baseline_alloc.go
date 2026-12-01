@@ -2,6 +2,7 @@ package compile
 
 import (
 	"fmt"
+	"math"
 	"math/bits"
 	"slices"
 
@@ -115,6 +116,20 @@ type baselineAllocState struct {
 	consts    []bConst
 	pinKeys   []uint64               // pinVars's candidates
 	constHash [2 * maxPinConsts]int8 // 1 + consts index by imm, open addressing
+	// vpins are the 128-bit constants that vector records build inside
+	// loops (at most maxPinVectors), by value. pinVars tags each counted
+	// bOpVConst or constant bOpVSplat record's x with 1 + its index.
+	vpins []bVectorPin
+	// vpinned has the bits of the pinned entries of vpins, and vvalid those
+	// whose registers hold their constants at this point of the code.
+	// placeVectorReloads fills vin, vstart and vend (per block) in vbuf.
+	vpinned, vvalid   uint16
+	vbuf              []uint16
+	vin, vstart, vend []uint16
+	vedge             []uint16 // per block, a branch's reloads on its edge to to, then to other
+	vprop, vpropStart []int32  // placeVectorReloads's successor lists
+	vpred, vpredStart []int32  // and predecessor lists
+	vonEdge           []uint16 // and the reloads on each predecessor's edge
 	// spanLo and spanHi bound, per Var part, the blocks it is live in or
 	// set by. pinOcc holds, per pinned register in pinVars's order, the
 	// blocks its parts span, then per bank the blocks where every register
@@ -179,6 +194,19 @@ type bConst struct {
 // maxPinConsts bounds the constants pinVars considers; the registers run
 // out first.
 const maxPinConsts = 32
+
+// bVectorPin is a 128-bit constant that vector records build inside loops:
+// its bits, its weight from those records, its literal (a vconsts index)
+// and the register pinVectors pinned it to.
+type bVectorPin struct {
+	lo, hi uint64
+	weight uint64
+	lit    uint32
+	reg    int8
+}
+
+// maxPinVectors bounds the vector constants pinVars considers.
+const maxPinVectors = 16
 
 // pseudo returns the value ID of Var part p's entry content.
 func (a *baselineAllocState) pseudo(p int32) uint32 { return a.nrec + uint32(p) }
@@ -358,7 +386,11 @@ func (e *baselineEngine) pinVars() {
 	// Constants read in the FP bank inside loops compete with the Vars for
 	// pinned registers, which the entry block loads once (pinConsts).
 	consts := e.archID == archARM64 && e.fpArith && !e.options.Harden && !e.m.wide
-	if len(e.partVar) == 0 && !consts || e.hasGoCall {
+	// So do vector constants, which the engines with a literal pool load
+	// once and reload after calls (pinVectors).
+	a.vpins, a.vpinned = a.vpins[:0], 0
+	vectors := e.vectorConsts && (e.archID == archARM64 || e.archID == archAMD64)
+	if len(e.partVar) == 0 && !consts && !vectors || e.hasGoCall {
 		return
 	}
 	if consts {
@@ -402,6 +434,9 @@ func (e *baselineEngine) pinVars() {
 				}
 				if consts && r.fpu != 0 && w >= 8 {
 					e.countConsts(r, w)
+				}
+				if vectors && blk.depth != 0 && (r.op == bOpVConst || r.op == bOpVSplat) {
+					e.countVector(r, e.vectorWeight(int32(b)))
 				}
 				continue
 			}
@@ -504,6 +539,9 @@ func (e *baselineEngine) pinVars() {
 		if r := a.pinReg[p]; r >= 0 {
 			a.pinned |= regBit(r)
 		}
+	}
+	if len(a.vpins) != 0 {
+		e.pinVectors()
 	}
 	if live {
 		if !share {
@@ -703,6 +741,524 @@ func (e *baselineEngine) countConsts(r *bRec, w uint32) {
 	}
 }
 
+// countVector tags vector record r, inside a loop, with its constant's entry
+// in a.vpins and adds w to its weight, if r builds a constant: a VConst, or
+// a splat of a non-symbol constant.
+func (e *baselineEngine) countVector(r *bRec, w uint64) {
+	a := &e.alloc
+	var lo, hi uint64
+	lit := noValue
+	if r.op == bOpVConst {
+		lo, hi, lit = e.vconsts[r.imm][0], e.vconsts[r.imm][1], uint32(r.imm)
+	} else {
+		if r.a >= a.nrec {
+			return
+		}
+		c := &e.recs[r.a]
+		if c.op != ir.OpConst || c.fl&rfSymbol != 0 {
+			return
+		}
+		lo = splatBits(c.imm, r.lane)
+		hi = lo
+	}
+	if r.x == 0 {
+		for k := range a.vpins {
+			if a.vpins[k].lo == lo && a.vpins[k].hi == hi {
+				r.x = uint32(k + 1)
+				break
+			}
+		}
+		if r.x == 0 {
+			if len(a.vpins) == maxPinVectors {
+				return
+			}
+			a.vpins = append(a.vpins, bVectorPin{lo: lo, hi: hi, lit: lit, reg: noReg})
+			r.x = uint32(len(a.vpins))
+		}
+	}
+	c := &a.vpins[r.x-1]
+	c.weight += w
+	if c.lit == noValue {
+		c.lit = lit
+	}
+}
+
+// vectorWeight is block b's weight for pinVectors: pinVars's, but growing
+// up to the deepest depth, and one loop level lower for a block that calls
+// and is reached only through a two-way branch whose other side stays in
+// the loop. Static branch prediction's call heuristic predicts such a
+// branch not taken (wao's yield blocks, slow paths); its loop exit
+// heuristic, which goes first, predicts a branch out of the loop not taken,
+// so a loop body that calls on every iteration keeps its weight.
+func (e *baselineEngine) vectorWeight(b int32) uint64 {
+	a := &e.alloc
+	blk := &e.blocks[b]
+	d := uint64(blk.depth)
+	if blk.calls && d != 0 && a.predStart[b+1]-a.predStart[b] == 1 {
+		var buf [2]int32
+		if succ := e.successors(int(a.preds[a.predStart[b]]), &buf); len(succ) == 2 {
+			other := succ[0]
+			if other == b {
+				other = succ[1]
+			}
+			if e.blocks[other].depth >= blk.depth {
+				d--
+			}
+		}
+	}
+	return 1 << (3 * d)
+}
+
+// splatBits returns a 64-bit word of lanes of the given width, each holding
+// the low bits of x.
+func splatBits(x uint64, lane uint8) uint64 {
+	if lane >= 64 {
+		return x
+	}
+	x &= 1<<lane - 1
+	for n := lane; n < 64; n *= 2 {
+		x |= x << n
+	}
+	return x
+}
+
+// pinVectors pins the heaviest vector constants to registers no call
+// argument or result uses (arm64 V16-V29, amd64 XMM8-XMM14), which keep no
+// vector across a call. The entry block loads them (pinConsts); after that a
+// register is reloaded only where its constant is next needed
+// (placeVectorReloads): after a call whose block reads it later, and on the
+// edges into blocks that need it where it may have been overwritten. A
+// constant is pinned when its records weigh at least as much as those
+// reloads, so pinning never adds loads; the FP bank keeps pinFree registers.
+func (e *baselineEngine) pinVectors() {
+	a := &e.alloc
+	var cost [maxPinVectors]uint64
+	e.placeVectorReloads(&cost)
+	regs := e.m.allocatable &^ a.pinned
+	switch e.archID {
+	case archARM64:
+		regs &= 0x3fff << (fpBase + 16)
+	case archAMD64:
+		regs &= 0x7f << (fpBase + 8)
+	}
+	if e.floatEntry.floats != 0 {
+		for _, r := range e.floatEntry.params {
+			regs &^= regBit(r)
+		}
+	}
+	fp := e.m.allocatable & bankMask(bankFP)
+	room := bits.OnesCount64(fp) - pinFree - bits.OnesCount64(a.pinned&fp)
+	a.vpinned = 0
+	for room > 0 && regs != 0 {
+		best := -1
+		for k := range a.vpins {
+			c := &a.vpins[k]
+			if c.reg < 0 && c.weight >= max(8, cost[k]) && (best < 0 || c.weight > a.vpins[best].weight) {
+				best = k
+			}
+		}
+		if best < 0 {
+			break
+		}
+		c := &a.vpins[best]
+		c.reg = int8(trailingZeros(regs))
+		regs &^= regBit(c.reg)
+		a.pinned |= regBit(c.reg)
+		a.vpinned |= 1 << best
+		room--
+		if c.lit == noValue {
+			c.lit = uint32(len(e.vconsts))
+			e.vconsts = append(e.vconsts, [2]uint64{c.lo, c.hi})
+		}
+	}
+}
+
+// placeVectorReloads decides, per block and per vector constant in a.vpins
+// (bit k for entry k), where a pinned register is reloaded, and adds each
+// constant's reload weight to cost. A call overwrites the registers; a
+// block reloads one after a call when it reads the constant later
+// (vectorReadsAfter). Otherwise a block that needs one (reads it before any
+// call, or passes on to a block that does) and may enter without it gets a
+// reload on an edge into it: at the end of the predecessor when that has
+// one successor, at the start of the block when it has one predecessor, on
+// the edge itself when the predecessor is a two-way branch, and otherwise
+// (a switch) where the weight is lower. A loop's need does not pass back
+// through the edges into it from outside, so a loop that only passes a
+// constant on to a later loop gets no reload, and the edge into the later
+// loop gets one. Reloads go in rounds, cheapest first and, at equal
+// weight, on edges from calling blocks first (a yield block before its
+// loop's header), each round satisfying the needs behind it. a.vin holds the
+// constants each block may rely on at entry, a.vstart and a.vend the
+// reloads at its start and before its terminator, and a.vedge a branch's
+// reloads on each of its edges.
+func (e *baselineEngine) placeVectorReloads(cost *[maxPinVectors]uint64) {
+	a := &e.alloc
+	n := len(e.blocks)
+	if cap(a.vbuf) < 10*n {
+		a.vbuf = make([]uint16, 10*n)
+	}
+	buf := a.vbuf[:10*n]
+	clear(buf)
+	a.vin, a.vstart, a.vend, a.vedge = buf[:n], buf[n:2*n], buf[2*n:3*n], buf[8*n:]
+	need, out, early, late, header := buf[3*n:4*n], buf[4*n:5*n], buf[5*n:6*n], buf[6*n:7*n], buf[7*n:8*n]
+	if !e.hasCall {
+		// Nothing overwrites the registers after the entry block loads
+		// them.
+		for b := range a.vin {
+			a.vin[b] = 0xffff
+		}
+		return
+	}
+	// Loops as block depth sees them: an edge back in layout order closes
+	// one, and its target is a header.
+	for _, b := range a.rpo {
+		for _, p := range a.preds[a.predStart[b]:a.predStart[b+1]] {
+			if e.blocks[p].reach && p >= b {
+				header[b] = 1
+				break
+			}
+		}
+	}
+	// prop lists, per block from propStart, the successors whose needs it
+	// takes on: none after a call, and not those its edge enters a loop at.
+	var sb [2]int32
+	a.vpropStart = growInt32(a.vpropStart, n+1)
+	prop := a.vprop[:0]
+	for b := range int32(n) {
+		a.vpropStart[b] = int32(len(prop))
+		if blk := &e.blocks[b]; blk.reach && !blk.calls {
+			for _, s := range e.successors(int(b), &sb) {
+				if header[s] == 0 || s <= b {
+					prop = append(prop, s)
+				}
+			}
+		}
+	}
+	a.vpropStart[n] = int32(len(prop))
+	a.vprop = prop
+	// pred lists, per block from predStart, its reachable predecessors,
+	// and onEdge what each one's branch reloads on its edge to the block.
+	a.vpredStart = growInt32(a.vpredStart, n+1)
+	pred := a.vpred[:0]
+	for b := range int32(n) {
+		a.vpredStart[b] = int32(len(pred))
+		for _, p := range a.preds[a.predStart[b]:a.predStart[b+1]] {
+			if e.blocks[p].reach {
+				pred = append(pred, p)
+			}
+		}
+	}
+	a.vpredStart[n] = int32(len(pred))
+	a.vpred = pred
+	if cap(a.vonEdge) < len(pred) {
+		a.vonEdge = make([]uint16, len(pred))
+	}
+	onEdge := a.vonEdge[:len(pred)]
+	clear(onEdge)
+	weight := e.vectorWeight
+	// Reads per block: early holds those before its first call (all of
+	// them without a call), late those after its last call.
+	for _, b := range a.rpo {
+		blk := &e.blocks[b]
+		suffix, seg, calls := e.vectorTail(b), uint16(0), false
+		for i := blk.end; i > blk.first; i-- {
+			r := &e.recs[i-1]
+			if !isVectorRecord(r.op) && r.op != bOpCopy && !isCallRecord(r.op) {
+				continue
+			}
+			if isCallRecord(r.op) {
+				if !calls {
+					late[b] = suffix
+				}
+				calls = true
+				for m := suffix; m != 0; m &= m - 1 {
+					cost[bits.TrailingZeros16(m)] += weight(b)
+				}
+				seg = 0
+			}
+			ops := e.vectorOperandBits(r)
+			suffix |= ops
+			seg |= ops
+		}
+		early[b] = suffix
+		if calls {
+			early[b] = seg
+		}
+	}
+	for {
+		// need: the constants a block reads before any call, or passes on
+		// to a successor that needs them, through no call and no reload. A
+		// loop's need stops at the edges into it from outside, which get
+		// the reload: once per entry, not in the loop before it.
+		for changed := true; changed; {
+			changed = false
+			for k := len(a.rpo) - 1; k >= 0; k-- {
+				b := a.rpo[k]
+				m := early[b]
+				for _, s := range prop[a.vpropStart[b]:a.vpropStart[b+1]] {
+					m |= need[s] &^ a.vend[b]
+				}
+				m &^= a.vstart[b]
+				if m != need[b] {
+					need[b], changed = m, true
+				}
+			}
+		}
+		// Availability, from the top: a block's constants at entry are
+		// those every predecessor leaves (the entry block also starts with
+		// all), and a block leaves those it entered with, or after a call
+		// those it reloaded, plus its end reloads.
+		for _, b := range a.rpo {
+			a.vin[b], out[b] = 0xffff, 0xffff
+		}
+		for changed := true; changed; {
+			changed = false
+			for _, b := range a.rpo {
+				in := uint16(0xffff)
+				for k := a.vpredStart[b]; k < a.vpredStart[b+1]; k++ {
+					in &= out[pred[k]] | onEdge[k]
+				}
+				in |= a.vstart[b]
+				o := in
+				if e.blocks[b].calls {
+					o = late[b]
+				}
+				o |= a.vend[b]
+				if in != a.vin[b] || o != out[b] {
+					a.vin[b], out[b], changed = in, o, true
+				}
+			}
+		}
+		// One round of reloads on the edges that miss a needed constant:
+		// the cheapest, and among them, in this order, those from calling
+		// blocks (all of them, as each starts a miss), one edge into a loop
+		// from outside, one other forward edge, or one back edge. A miss on
+		// a later kind may follow from one on an earlier, which then
+		// satisfies it.
+		edge := func(k, b int32) (p int32, miss uint16, w uint64, kind int, at int) {
+			p = pred[k]
+			miss = need[b] &^ (out[p] | onEdge[k])
+			if miss == 0 {
+				return p, 0, 0, 0, 0
+			}
+			switch {
+			case len(e.successors(int(p), &sb)) == 1:
+				at, w = atEnd, weight(p)
+			case a.predStart[b+1]-a.predStart[b] == 1:
+				at, w = atStart, weight(b)
+			case e.blocks[p].term == ir.TermBranch:
+				// On the edge itself: once per entry of b's loop when
+				// the edge enters it.
+				at, w = atEdge, min(weight(p), weight(b))
+				if header[b] != 0 && p < b {
+					w = max(weight(b)>>3, 1)
+				}
+			case weight(b) < weight(p):
+				at, w = atStart, weight(b)
+			default:
+				at, w = atEnd, weight(p)
+			}
+			switch {
+			case e.blocks[p].calls:
+				kind = 0
+			case p >= b:
+				kind = 3
+			case header[b] != 0:
+				kind = 1
+			default:
+				kind = 2
+			}
+			return p, miss, w, kind, at
+		}
+		// Sources (edges from calling blocks) no dearer than every other
+		// miss go in together; otherwise the cheapest other edge, by kind.
+		other, otherKind, cheapest := uint64(math.MaxUint64), 4, uint64(math.MaxUint64)
+		for _, b := range a.rpo {
+			for k := a.vpredStart[b]; k < a.vpredStart[b+1]; k++ {
+				_, miss, w, kind, _ := edge(k, b)
+				switch {
+				case miss == 0:
+				case kind == 0:
+					cheapest = min(cheapest, w)
+				case w < other || w == other && kind < otherKind:
+					other, otherKind = w, kind
+				}
+			}
+		}
+		if cheapest == math.MaxUint64 && otherKind == 4 {
+			return
+		}
+		source := cheapest <= other
+	place:
+		for _, b := range a.rpo {
+			for k := a.vpredStart[b]; k < a.vpredStart[b+1]; k++ {
+				p, miss, w, kind, at := edge(k, b)
+				if miss == 0 || kind == 0 && (!source || w > other) || kind != 0 && (source || w != other || kind != otherKind) {
+					continue
+				}
+				switch at {
+				case atStart:
+					a.vstart[b] |= miss
+				case atEnd:
+					a.vend[p] |= miss
+				default:
+					// A branch with both edges to b has both reload.
+					onEdge[k] |= miss
+					if e.blocks[p].to == b {
+						a.vedge[2*p] |= miss
+					}
+					if e.blocks[p].other == b {
+						a.vedge[2*p+1] |= miss
+					}
+				}
+				for m := miss; m != 0; m &= m - 1 {
+					cost[bits.TrailingZeros16(m)] += w
+				}
+				if kind != 0 {
+					break place
+				}
+			}
+		}
+	}
+}
+
+// Where placeVectorReloads puts a reload for an edge.
+const (
+	atEnd   = iota // before the predecessor's terminator
+	atStart        // at the start of the successor
+	atEdge         // in the branch's code for that edge alone
+)
+
+// vectorTail returns the vector constants block b reads at its end, in its
+// terminator's arguments or result. A Var that the block sets to one is
+// written back from its register, which validVector reloads if a call
+// overwrote it since.
+func (e *baselineEngine) vectorTail(b int32) uint16 {
+	blk := &e.blocks[b]
+	m := uint16(0)
+	for _, v := range e.args[blk.argStart : blk.argStart+blk.nArgs] {
+		m |= e.vectorBit(v)
+	}
+	for _, v := range e.args[blk.argOther : blk.argOther+blk.nOther] {
+		m |= e.vectorBit(v)
+	}
+	return m | e.vectorBit(blk.result) | e.vectorBit(blk.resultHi)
+}
+
+// vectorOperandBits returns the vector constants record r reads.
+func (e *baselineEngine) vectorOperandBits(r *bRec) uint16 {
+	ops := [3]uint32{r.a, r.b, r.c}
+	m := uint16(0)
+	for k := range int(baselineShapes[r.op].operands) {
+		m |= e.vectorBit(ops[k])
+	}
+	return m
+}
+
+// vectorBit returns the bit of the vector constant entry that record v
+// builds (countVector), or 0.
+func (e *baselineEngine) vectorBit(v uint32) uint16 {
+	if v < e.alloc.nrec {
+		if r := &e.recs[v]; r.x != 0 && (r.op == bOpVConst || r.op == bOpVSplat) {
+			return 1 << (r.x - 1)
+		}
+	}
+	return 0
+}
+
+// isCallRecord reports whether o is a call, which may overwrite every
+// pinned vector register.
+func isCallRecord(o ir.Opcode) bool {
+	return o == ir.OpCallC || o == ir.OpCallGo || o == ir.OpSyscall
+}
+
+// pinnedVector returns the register pinVectors pinned vector record v's
+// constant to, or noReg.
+func (e *baselineEngine) pinnedVector(v uint32) int8 {
+	if v < e.alloc.nrec {
+		if r := &e.recs[v]; r.x != 0 && (r.op == bOpVConst || r.op == bOpVSplat) {
+			return e.alloc.vpins[r.x-1].reg
+		}
+	}
+	return noReg
+}
+
+// fixedValue reports whether v needs no location of its own: a constant,
+// or a vector constant in its pinned register.
+func (e *baselineEngine) fixedValue(v uint32) bool {
+	return e.isConst(v) || e.alloc.vpinned != 0 && e.pinnedVector(v) >= 0
+}
+
+// reloadVectors loads the pinned vector constants of mask m (bits by
+// a.vpins entry) and marks them valid.
+func (e *baselineEngine) reloadVectors(m uint16) {
+	a := &e.alloc
+	m &= a.vpinned
+	for r := m; r != 0; r &= r - 1 {
+		c := &a.vpins[bits.TrailingZeros16(r)]
+		e.put(bPhys{k: pkLiteral, w: 128, a: c.reg, imm: uint64(c.lit)})
+		a.used |= regBit(c.reg)
+	}
+	a.vvalid |= m
+}
+
+// reloadEdge loads the pinned vector constants of mask m on one edge of the
+// current block's branch, without marking them valid: the other edge does
+// not run this code.
+func (e *baselineEngine) reloadEdge(m uint16) {
+	a := &e.alloc
+	for m &= a.vpinned &^ a.vvalid; m != 0; m &= m - 1 {
+		c := &a.vpins[bits.TrailingZeros16(m)]
+		e.put(bPhys{k: pkLiteral, w: 128, a: c.reg, imm: uint64(c.lit)})
+		a.used |= regBit(c.reg)
+	}
+}
+
+// afterCall updates the pinned vector constants after call i, which
+// overwrote the registers in over: those the block reads later
+// (vectorReadsAfter) are reloaded, the others become invalid.
+func (e *baselineEngine) afterCall(i uint32, over uint64) {
+	a := &e.alloc
+	lost := uint16(0)
+	for k, c := range a.vpins {
+		if c.reg >= 0 && over&regBit(c.reg) != 0 {
+			lost |= 1 << k
+		}
+	}
+	a.vvalid &^= lost
+	e.reloadVectors(lost & e.vectorReadsAfter(i))
+}
+
+// vectorReadsAfter returns the vector constants that the records after i in
+// its block, or the block's end, read.
+func (e *baselineEngine) vectorReadsAfter(i uint32) uint16 {
+	b := e.alloc.block
+	m := e.vectorTail(b)
+	for j := i + 1; j < e.blocks[b].end; j++ {
+		if r := &e.recs[j]; isVectorRecord(r.op) || r.op == bOpCopy {
+			m |= e.vectorOperandBits(r)
+		}
+	}
+	return m
+}
+
+// validVector returns the register of pinned vector constant v, reloading
+// it first if a call may have overwritten it since. Only use, inside a
+// block's straight-line code, marks the reload valid: a move's source may
+// be read on one edge's path only.
+func (e *baselineEngine) validVector(v uint32, mark bool) int8 {
+	a := &e.alloc
+	r := e.pinnedVector(v)
+	if bit := e.vectorBit(v); a.vvalid&bit == 0 {
+		c := &a.vpins[bits.TrailingZeros16(bit)]
+		e.put(bPhys{k: pkLiteral, w: 128, a: r, imm: uint64(c.lit)})
+		if mark {
+			a.vvalid |= bit
+		}
+	}
+	return r
+}
+
 // pinnedConst returns the register pinVars pinned constant v to, or noReg.
 func (e *baselineEngine) pinnedConst(v uint32) int8 {
 	if v < e.alloc.nrec {
@@ -720,6 +1276,9 @@ func (e *baselineEngine) pinConsts() {
 		if c.reg >= 0 {
 			e.constant(c.reg, c.rec)
 		}
+	}
+	if e.alloc.vpinned != 0 {
+		e.reloadVectors(0xffff)
 	}
 }
 
@@ -986,6 +1545,9 @@ func (e *baselineEngine) allocBlock(b int32) error {
 		if err := e.lowerRecord(i); err != nil {
 			return err
 		}
+	}
+	if a.vpinned != 0 {
+		e.reloadVectors(a.vend[b] &^ a.vvalid)
 	}
 	if err := e.terminate(b); err != nil {
 		return err
@@ -1306,6 +1868,10 @@ func (e *baselineEngine) enterBlock(b int32) {
 		// The entry block's label follows the prologue.
 		e.put(bPhys{k: pkLabel, imm: uint64(blk.label)})
 	}
+	if a.vpinned != 0 {
+		a.vvalid = a.vin[b] &^ a.vstart[b]
+		e.reloadVectors(a.vstart[b])
+	}
 	// Live-in values start in their homes unless the state says otherwise.
 	if a.words != 0 {
 		in := a.liveIn[int(b)*a.words : (int(b)+1)*a.words]
@@ -1315,7 +1881,7 @@ func (e *baselineEngine) enterBlock(b int32) {
 				word &= word - 1
 				v := a.cross[x]
 				a.vs[v].reg = noReg
-				if !e.isConst(v) && (blk.deflt || a.vs[v].fl&vfHome != 0) {
+				if !e.fixedValue(v) && (blk.deflt || a.vs[v].fl&vfHome != 0) {
 					// Every edge into the block stores the value
 					// unless the entry state keeps it in a register.
 					e.homeOf(v)
@@ -1732,7 +2298,7 @@ func (e *baselineEngine) clean(v uint32) bool {
 	if s.vpart >= 0 && a.varCur[s.vpart] == v && a.varDirty[s.vpart] {
 		return false
 	}
-	return e.isConst(v) || s.fl&vfStored != 0
+	return e.fixedValue(v) || s.fl&vfStored != 0
 }
 
 // evict moves the value in register r to memory if it is not already there.
@@ -1746,7 +2312,7 @@ func (e *baselineEngine) evict(r int8) {
 	if s.vpart >= 0 && a.varCur[s.vpart] == v && a.varDirty[s.vpart] {
 		e.writeBack(s.vpart)
 	}
-	if !e.isConst(v) && s.fl&vfStored == 0 {
+	if !e.fixedValue(v) && s.fl&vfStored == 0 {
 		if v < a.nrec && a.xid[v] >= 0 {
 			e.put(bPhys{k: pkSpill, w: e.valueBits(v), a: r, imm: uint64(e.homeOf(v))})
 			s.fl |= vfStored
@@ -1780,7 +2346,7 @@ func (e *baselineEngine) writeBack(p int32) {
 	// home, or homeOf would later reassign it while vfStored still claims
 	// the new home holds the value, and an edge would skip storing it.
 	cross := v < a.nrec && a.xid[v] >= 0
-	if s.fl&vfStored == 0 && !e.isConst(v) && !cross {
+	if s.fl&vfStored == 0 && !e.fixedValue(v) && !cross {
 		s.slot, s.fl = home, s.fl|vfStored
 		a.occupant[p] = v
 	}
@@ -1907,6 +2473,11 @@ func (e *baselineEngine) use(v uint32, bank uint8, lock *uint64) int8 {
 			return r
 		}
 	}
+	if bank == bankFP && a.vpinned != 0 && e.pinnedVector(v) >= 0 {
+		r := e.validVector(v, true)
+		*lock |= regBit(r)
+		return r
+	}
 	r := e.allocReg(bank, *lock|e.vectorLock(v), -1, false)
 	e.load(r, v)
 	e.bind(v, r)
@@ -1925,6 +2496,10 @@ func (e *baselineEngine) load(r int8, v uint32) {
 		}
 	case e.isConst(v):
 		e.constant(r, v)
+	case e.fixedValue(v):
+		if pr := e.validVector(v, false); pr != r {
+			e.put(bPhys{k: pkMove, w: 128, a: r, b: pr})
+		}
 	case s.fl&vfStored != 0:
 		e.put(bPhys{k: pkReload, w: e.valueBits(v), a: r, imm: uint64(s.slot)})
 	default:
@@ -1983,6 +2558,8 @@ func (e *baselineEngine) moveTo(dst int16, v uint32) {
 	case e.isConst(v):
 		e.constant(e.m.transit, v)
 		e.put(bPhys{k: pkSpill, a: e.m.transit, imm: slot})
+	case e.fixedValue(v):
+		e.put(bPhys{k: pkSpill, w: 128, a: e.validVector(v, false), imm: slot})
 	case s.fl&vfStored != 0:
 		if int64(s.slot) != int64(slot) {
 			e.copySlot(slot, uint64(s.slot), e.valueBits(v))
@@ -2070,6 +2647,9 @@ func (e *baselineEngine) location(v uint32) int16 {
 		return int16(s.reg)
 	case e.isConst(v):
 		return bConstLoc
+	case e.fixedValue(v):
+		// A pinned register is never a move's destination.
+		return int16(e.validVector(v, false))
 	case s.fl&vfStored != 0:
 		return int16(bSlotLoc + s.slot)
 	}

@@ -307,6 +307,9 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 	case bOpVConst:
 		r.imm = uint64(len(e.vconsts))
 		e.vconsts = append(e.vconsts, [2]uint64{binary.LittleEndian.Uint64(ins.Data), binary.LittleEndian.Uint64(ins.Data[8:])})
+		e.vectorConsts = true
+	case bOpVSplat:
+		e.vectorConsts = e.vectorConsts || e.recs[r.a].op == ir.OpConst
 	}
 	return nil
 }

@@ -103,6 +103,14 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 	case bOpCopy:
 		e.copyValue(i, r, k)
 		return nil
+	case bOpVConst, bOpVSplat:
+		if r.x != 0 && e.pinnedVector(i) >= 0 {
+			// Its pinned register holds it (pinVectors).
+			if r.op == bOpVSplat {
+				e.advance(r.a, a.nu[k])
+			}
+			return nil
+		}
 	case ir.OpSet:
 		e.setVar(i, r, k)
 		return nil
@@ -230,7 +238,7 @@ func (e *baselineEngine) copyValue(i uint32, r *bRec, k int) {
 	next := a.nu[k]
 	s := &a.vs[v]
 	switch {
-	case e.isConst(v):
+	case e.fixedValue(v):
 		// The copy is the constant.
 		*r = e.recs[v]
 	case s.reg >= 0 && next == noValue && a.regVal[s.reg] == v:
@@ -532,6 +540,9 @@ func (e *baselineEngine) call(i uint32, r *bRec) error {
 		}
 	}
 	e.pinnedAround(pkReload, pinned)
+	if a.vpinned != 0 {
+		e.afterCall(i, over)
+	}
 	for j, v := range args {
 		dup := false
 		for q := 0; q < j; q++ {
@@ -651,9 +662,15 @@ func (e *baselineEngine) terminate(b int32) error {
 		to, other := blk.to, blk.other
 		toArgs := e.args[blk.argStart : blk.argStart+blk.nArgs]
 		otherArgs := e.args[blk.argOther : blk.argOther+blk.nOther]
+		// Pinned vector constants reloaded on one edge (placeVectorReloads).
+		var toReload, otherReload uint16
+		if a.vpinned != 0 {
+			toReload, otherReload = a.vedge[2*b], a.vedge[2*b+1]
+		}
 		negate := false
 		if to == a.next && other != a.next {
 			to, other, toArgs, otherArgs, negate = other, to, otherArgs, toArgs, true
+			toReload, otherReload = otherReload, toReload
 		}
 		if e.deferFloat {
 			e.loadDeferred(blk.pred)
@@ -664,11 +681,12 @@ func (e *baselineEngine) terminate(b int32) error {
 		// holds its moves.
 		e.edge(b, to, toArgs)
 		taken := e.blocks[to].label
-		if len(a.moves) != 0 || clamp && !negate {
+		if len(a.moves) != 0 || clamp && !negate || toReload&a.vpinned&^a.vvalid != 0 {
 			stub := e.newLabel()
 			main := a.out
 			a.out = &a.stubs
 			e.put(bPhys{k: pkLabel, imm: uint64(stub)})
+			e.reloadEdge(toReload)
 			e.resolveMoves()
 			if clamp && !negate {
 				e.clampIndex(to, blk)
@@ -685,6 +703,7 @@ func (e *baselineEngine) terminate(b int32) error {
 		}
 		e.put(bPhys{k: pkLabel, imm: uint64(fall)})
 		e.edge(b, other, otherArgs)
+		e.reloadEdge(otherReload)
 		e.resolveMoves()
 		if clamp && negate {
 			e.clampIndex(other, blk)
@@ -745,7 +764,7 @@ func (e *baselineEngine) edge(b, t int32, args []uint32) {
 					s.fl &^= vfEntry
 					continue
 				}
-				if !e.isConst(v) && s.fl&vfStored == 0 {
+				if !e.fixedValue(v) && s.fl&vfStored == 0 {
 					e.addMove(int16(bSlotLoc+e.homeOf(v)), v)
 				}
 			}

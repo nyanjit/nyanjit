@@ -22,9 +22,10 @@ import (
 // in Vars across loops, diamonds and C calls, and reuse vectors defined
 // before the loop, at both tiers, against the same program with
 // VectorsOff, whose vectors are scalar lanes: the engine keeps them as
-// native 128-bit pieces across blocks. The callee clobbers every
-// caller-saved vector register, and the upper halves of the callee-saved
-// ones, as C allows.
+// native 128-bit pieces across blocks, and keeps the loop's vector
+// constants in pinned registers. The callee clobbers every caller-saved
+// vector register, and the upper halves of the callee-saved ones, as C
+// allows.
 func TestBaselineVectorControlRandom(t *testing.T) {
 	clobber := vectorClobberer(t)
 	defer clobber.Close()
@@ -39,7 +40,7 @@ func TestBaselineVectorControlRandom(t *testing.T) {
 	failures := 0
 	for seed := range seeds {
 		r := rand.New(rand.NewSource(int64(seed)))
-		g := newVectorProgramGen(r, callback)
+		g := newVectorProgramGen(r, rand.New(rand.NewSource(int64(seed)+1<<20)), callback)
 		p, err := testFinishRaw(g.b)
 		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
@@ -100,12 +101,18 @@ type vectorProgramGen struct {
 	callback uintptr
 	calls    bool
 	slots    int // vectors in the buffer
+	// consts draws, from its own source, the constants that the engine
+	// pins (pinVectors): splats of constants, and vector constants that
+	// repeat inside the loop and after it, after a call. seen holds their
+	// bytes.
+	consts *rand.Rand
+	seen   [][]byte
 }
 
 var randomVectorTypes = []ir.Type{ir.Vec(16, 8), ir.Vec(8, 16), ir.Vec(4, 32), ir.Vec(2, 64), ir.Vec(8, 32), ir.Vec(4, 64)}
 
-func newVectorProgramGen(r *rand.Rand, callback uintptr) *vectorProgramGen {
-	g := &vectorProgramGen{r: r, b: n.NewBuilder(), callback: callback}
+func newVectorProgramGen(r, consts *rand.Rand, callback uintptr) *vectorProgramGen {
+	g := &vectorProgramGen{r: r, b: n.NewBuilder(), callback: callback, consts: consts}
 	g.typ = randomVectorTypes[r.Intn(len(randomVectorTypes))]
 	g.size = int(g.typ.Bits() / 8)
 	g.calls = r.Intn(3) == 0
@@ -128,15 +135,52 @@ func newVectorProgramGen(r *rand.Rand, callback uintptr) *vectorProgramGen {
 	i := b.Var(count)
 	loop := b.NewLabel()
 	b.Bind(loop)
+	// A constant built where the loop starts, which every later block in
+	// it and the returning block may read.
+	head := g.constant()
+	if consts.Intn(2) == 0 {
+		v := g.vars[consts.Intn(len(g.vars))]
+		b.Set(v, b.Add(b.Get(v), head))
+	}
 	g.statements(2+r.Intn(8), i, at, nv+no, 0)
 	next := b.Sub(b.Get(i), b.ConstNative(1))
 	b.Set(i, next)
 	b.Branch(b.Compare(next, ir.BranchNotEqual, b.ConstNative(0)), loop)
+	if consts.Intn(2) == 0 {
+		// The returning block reads loop constants again, after a call
+		// when the program calls: the head constant's own value, and a new
+		// vector constant with a loop constant's bits.
+		if g.calls {
+			b.Set(g.scalar, b.Xor(b.Get(g.scalar), b.CastUnsigned(b.CallC(b.ConstNative(g.callback), b.ConstNative(5)), 64)))
+		}
+		v := g.vars[consts.Intn(len(g.vars))]
+		b.Set(v, b.Xor(b.Get(v), head))
+		b.Set(v, b.Sub(b.Get(v), b.ConstVector(g.typ, g.seen[consts.Intn(len(g.seen))])))
+	}
 	for k, v := range g.vars {
 		b.VStore(at(nv+no+4+k), b.Get(v))
 	}
 	b.Return(b.CastNative(b.Get(g.scalar)))
 	return g
+}
+
+// constant returns a vector constant: a splat of a constant, or a vector
+// constant, new or one the program already built.
+func (g *vectorProgramGen) constant() n.Value {
+	b, r := g.b, g.consts
+	if len(g.seen) != 0 && r.Intn(2) == 0 {
+		return b.ConstVector(g.typ, g.seen[r.Intn(len(g.seen))])
+	}
+	x := r.Uint64() >> (64 - g.typ.LaneBits)
+	data := make([]byte, g.size)
+	for k := range data {
+		data[k] = byte(x >> (8 * (k % int(g.typ.LaneBits/8))))
+	}
+	g.seen = append(g.seen, data)
+	if r.Intn(2) == 0 {
+		return b.Splat(g.typ, b.ConstBits(g.typ.LaneBits, x))
+	}
+	return b.ConstVector(g.typ, data)
 }
 
 func (g *vectorProgramGen) pick() n.Var { return g.vars[g.r.Intn(len(g.vars))] }
@@ -145,6 +189,9 @@ func (g *vectorProgramGen) pick() n.Var { return g.vars[g.r.Intn(len(g.vars))] }
 // loop, or a splat of the scalar Var.
 func (g *vectorProgramGen) operand() n.Value {
 	b := g.b
+	if g.consts.Intn(4) == 0 {
+		return g.constant()
+	}
 	switch k := g.r.Intn(5); {
 	case k == 0 && len(g.outer) != 0:
 		return g.outer[g.r.Intn(len(g.outer))]
@@ -162,6 +209,11 @@ func (g *vectorProgramGen) statements(count int, i n.Var, at func(int) n.Value, 
 	b, r := g.b, g.r
 	lanes := uint16(g.typ.Lanes)
 	for range count {
+		if g.consts.Intn(8) == 0 {
+			// A Var takes a pinned constant itself: its home and the
+			// loop's edges receive the pinned register.
+			b.Set(g.pick(), g.constant())
+		}
 		switch k := r.Intn(17); k {
 		case 15:
 			// Integer minimum and maximum.

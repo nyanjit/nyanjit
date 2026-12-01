@@ -160,8 +160,8 @@ type baselineEngine struct {
 	scopeStack []int32
 	labelBlock []int32
 	symbols    []string
-	// vconsts holds the data of vector constant records (bOpVConst), low
-	// word first.
+	// vconsts holds the data of vector constant records (bOpVConst) and
+	// of pinned splats of constants (pinVectors), low word first.
 	vconsts [][2]uint64
 	// vshuffles holds the lane indices of shuffle records (bOpVShuffle) as
 	// the target encoders take them (shuffleImmediates).
@@ -194,6 +194,7 @@ type baselineEngine struct {
 	hasFunctionCall bool
 	fpArith         bool
 	literals        bool // the architecture loads FP constants from a literal pool
+	vectorConsts    bool // a vector record builds a constant: a VConst or a splat of a constant (pinVectors)
 	archID          uint8
 
 	alloc   baselineAllocState
@@ -283,6 +284,7 @@ func (e *baselineEngine) reset() {
 	e.vars, e.partVar, e.scopes, e.scopeStack = e.vars[:0], e.partVar[:0], e.scopes[:0], e.scopeStack[:0]
 	e.labelBlock, e.symbols, e.effects, e.params = e.labelBlock[:0], e.symbols[:0], e.effects[:0], e.params[:0]
 	e.vconsts, e.vshuffles = e.vconsts[:0], e.vshuffles[:0]
+	e.vectorConsts = false
 	e.paramTypes, e.finalizers = nil, nil
 	clear(e.scopeIndex)
 	clear(e.predMemo)

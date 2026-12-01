@@ -99,6 +99,7 @@ type originalBaselineEngine struct {
 	hasFunctionCall bool
 	fpArith         bool
 	literals        bool // the architecture loads FP constants from a literal pool
+	vectorConsts    bool
 	archID          uint8
 
 	alloc   baselineAllocState
