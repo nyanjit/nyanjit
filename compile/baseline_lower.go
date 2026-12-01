@@ -242,13 +242,13 @@ func (e *baselineEngine) copyValue(i uint32, r *bRec, k int) {
 		return
 	case s.reg >= 0:
 		dst := e.def(i, regBank(s.reg), regBit(s.reg))
-		e.put(bPhys{k: pkMove, a: dst, b: s.reg})
+		e.put(bPhys{k: pkMove, w: e.valueBits(v), a: dst, b: s.reg})
 		e.advance(v, next)
 		e.defined(i)
 		return
 	default:
 		bank := bankGP
-		if a.vs[i].fl&vfFPUse != 0 || e.m.wide && r.bits == 64 {
+		if a.vs[i].fl&vfFPUse != 0 || e.m.wide && r.bits == 64 || r.bits == 128 {
 			bank = bankFP
 		}
 		dst := e.def(i, bank, 0)
@@ -271,8 +271,8 @@ func (e *baselineEngine) setVar(i uint32, r *bRec, k int) {
 		if a.vs[v].reg != pr {
 			if occ := a.regVal[pr]; occ != noValue {
 				if a.vs[occ].next != noValue && a.vstamp[occ] == a.stamp {
-					t := e.allocReg(regBank(pr), regBit(pr), -1, false)
-					e.put(bPhys{k: pkMove, a: t, b: pr})
+					t := e.allocReg(regBank(pr), regBit(pr)|e.vectorLock(occ), -1, false)
+					e.put(bPhys{k: pkMove, w: e.valueBits(occ), a: t, b: pr})
 					a.regVal[pr] = noValue
 					e.bind(occ, t)
 				} else {

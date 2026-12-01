@@ -521,20 +521,23 @@ func (e *baselineEngine) segment(seg *ir.Segment) error {
 }
 
 func (e *baselineEngine) variable(v *ir.Variable) error {
-	parts := uint8(1)
-	if v.Type.Kind != ir.ScalarKind || v.Type.Lanes != 1 {
+	parts, bits := uint8(1), min(v.Type.LaneBits, 64)
+	switch {
+	case e.nativeVectors && v.Type.Kind == ir.VectorKind && v.Type.Bits() == 128:
+		// One 128-bit part, which pinVars never pins.
+		bits = 128
+	case v.Type.Kind != ir.ScalarKind || v.Type.Lanes != 1:
 		if v.Type.Valid() {
 			return errBaselineVector
 		}
 		return baselineInvalid(-1, 0, "Var %d has an invalid type", len(e.vars))
-	}
-	if v.Type.LaneBits == 128 {
+	case v.Type.LaneBits == 128:
 		parts = 2
 	}
 	if len(v.Initial) != int(parts) {
 		return baselineInvalid(-1, 0, "Var %d: %d initial values for type %+v", len(e.vars), len(v.Initial), v.Type)
 	}
-	bv := bVar{region: int32(v.Region), decl: int32(v.Declaration), part: int32(len(e.partVar)), parts: parts, bits: min(v.Type.LaneBits, 64), immutable: v.Immutable}
+	bv := bVar{region: int32(v.Region), decl: int32(v.Declaration), part: int32(len(e.partVar)), parts: parts, bits: bits, immutable: v.Immutable}
 	for i, x := range v.Initial {
 		if x < 0 || x >= v.Declaration {
 			return baselineInvalid(-1, 0, "Var %d: initial value %d does not precede its declaration", len(e.vars), x)
@@ -562,6 +565,9 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 	if ins.Type != (ir.Type{}) && (ins.Type.Kind != ir.ScalarKind || ins.Type.Lanes != 1) || ins.Op >= ir.OpVLoad && ins.Op <= ir.OpVInsertZero || ins.Op == ir.OpVCarrylessMul {
 		e.hasVector = true
 		if e.nativeVectors {
+			if ins.Op == ir.OpLabelParam || ins.Op == ir.OpGet || ins.Op == ir.OpSet {
+				return e.vectorPlain(id, ins, b)
+			}
 			return e.vectorRecord(id, ins, b)
 		}
 		return errBaselineVector

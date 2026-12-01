@@ -1,0 +1,247 @@
+//go:build linux && (arm64 || amd64 || loong64 || ppc64le)
+
+package compile_test
+
+import (
+	"fmt"
+	"math/rand"
+	"slices"
+	"testing"
+	"unsafe"
+
+	n "github.com/moriyoshi/nyanjit"
+	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/moriyoshi/nyanjit/backend/execution"
+	"github.com/moriyoshi/nyanjit/compile"
+	"github.com/moriyoshi/nyanjit/ir"
+)
+
+// TestBaselineVectorControlRandom runs random programs that keep vectors
+// in Vars across loops, diamonds and C calls, and reuse vectors defined
+// before the loop, at both tiers, against the same program with
+// VectorsOff, whose vectors are scalar lanes: the engine keeps them as
+// native 128-bit pieces across blocks. The callee clobbers every
+// caller-saved vector register, and the upper halves of the callee-saved
+// ones, as C allows.
+func TestBaselineVectorControlRandom(t *testing.T) {
+	clobber := vectorClobberer(t)
+	defer clobber.Close()
+	callback, err := clobber.EntryAddress()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seeds := 240
+	if testing.Short() {
+		seeds = 60
+	}
+	failures := 0
+	for seed := range seeds {
+		r := rand.New(rand.NewSource(int64(seed)))
+		g := newVectorProgramGen(r, callback)
+		p, err := testFinishRaw(g.b)
+		if err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
+			for _, count := range []uintptr{1, 4} {
+				want, wantBuf := g.run(t, p, compile.TargetSpec{Tier: tier, Vectors: compile.VectorsOff()}, count)
+				got, gotBuf := g.run(t, p, compile.TargetSpec{Tier: tier}, count)
+				if got != want || !slices.Equal(gotBuf, wantBuf) {
+					if failures++; failures <= 10 {
+						t.Errorf("seed %d %v %v count %d: result %#x, want %#x; memory equal %v", seed, g.typ, tier, count, got, want, slices.Equal(gotBuf, wantBuf))
+					}
+				}
+			}
+		}
+	}
+}
+
+// vectorClobberer compiles a C function of x that keeps 30 vectors live,
+// so it writes every vector register the engine allocates, and returns a
+// lane of their combination.
+func vectorClobberer(t *testing.T) *execution.Code {
+	t.Helper()
+	b := n.NewBuilder()
+	x := b.CastUnsigned(b.ParamNative(), 32)
+	typ := ir.Vec(4, 32)
+	vs := make([]n.Value, 30)
+	for k := range vs {
+		vs[k] = b.Splat(typ, b.Add(x, b.ConstBits(32, uint64(k)*0x01010101)))
+	}
+	acc := vs[0]
+	for _, v := range vs[1:] {
+		acc = b.Xor(b.RotateLeft(acc, 1), v)
+	}
+	for _, v := range vs {
+		acc = b.Add(acc, v)
+	}
+	b.Return(b.CastNative(b.ExtractLane(acc, 2)))
+	p, err := testFinishRaw(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := n.Compile(p, compile.TargetSpec{Tier: compile.TierBaseline}, compile.Func{ABI: abi.C, Context: compile.ContextForeign, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 1 << 12}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return code
+}
+
+type vectorProgramGen struct {
+	r        *rand.Rand
+	b        *n.Builder
+	typ      ir.Type
+	size     int
+	vars     []n.Var
+	outer    []n.Value
+	scalar   n.Var
+	callback uintptr
+	calls    bool
+	slots    int // vectors in the buffer
+}
+
+var randomVectorTypes = []ir.Type{ir.Vec(16, 8), ir.Vec(8, 16), ir.Vec(4, 32), ir.Vec(2, 64), ir.Vec(8, 32), ir.Vec(4, 64)}
+
+func newVectorProgramGen(r *rand.Rand, callback uintptr) *vectorProgramGen {
+	g := &vectorProgramGen{r: r, b: n.NewBuilder(), callback: callback}
+	g.typ = randomVectorTypes[r.Intn(len(randomVectorTypes))]
+	g.size = int(g.typ.Bits() / 8)
+	g.calls = r.Intn(3) == 0
+	b := g.b
+	base, count := b.ParamNative(), b.ParamNative()
+	at := func(k int) n.Value { return b.Add(base, b.ConstNative(uintptr(k*g.size))) }
+	nv, no := 1+r.Intn(6), r.Intn(4)
+	if r.Intn(4) == 0 {
+		// More vectors than registers: label parameters in slots.
+		no = 30 + r.Intn(12)
+	}
+	g.slots = 2*nv + no + 4
+	for k := range nv {
+		g.vars = append(g.vars, b.Var(b.VLoad(g.typ, at(k))))
+	}
+	for k := range no {
+		g.outer = append(g.outer, b.VLoad(g.typ, at(nv+k)))
+	}
+	g.scalar = b.Var(b.ConstBits(64, r.Uint64()))
+	i := b.Var(count)
+	loop := b.NewLabel()
+	b.Bind(loop)
+	g.statements(2+r.Intn(8), i, at, nv+no, 0)
+	next := b.Sub(b.Get(i), b.ConstNative(1))
+	b.Set(i, next)
+	b.Branch(b.Compare(next, ir.BranchNotEqual, b.ConstNative(0)), loop)
+	for k, v := range g.vars {
+		b.VStore(at(nv+no+4+k), b.Get(v))
+	}
+	b.Return(b.CastNative(b.Get(g.scalar)))
+	return g
+}
+
+func (g *vectorProgramGen) pick() n.Var { return g.vars[g.r.Intn(len(g.vars))] }
+
+// operand returns a vector to combine: a Var, a vector loaded before the
+// loop, or a splat of the scalar Var.
+func (g *vectorProgramGen) operand() n.Value {
+	b := g.b
+	switch k := g.r.Intn(4); {
+	case k == 0 && len(g.outer) != 0:
+		return g.outer[g.r.Intn(len(g.outer))]
+	case k == 1:
+		return b.Splat(g.typ, b.CastUnsigned(b.Get(g.scalar), g.typ.LaneBits))
+	}
+	return b.Get(g.pick())
+}
+
+func (g *vectorProgramGen) statements(count int, i n.Var, at func(int) n.Value, stores, depth int) {
+	b, r := g.b, g.r
+	lanes := uint16(g.typ.Lanes)
+	for range count {
+		switch k := r.Intn(10); k {
+		case 8:
+			// A swap: a parallel-move cycle where both stay in registers.
+			x, y := g.pick(), g.pick()
+			a, c := b.Get(x), b.Get(y)
+			b.Set(x, c)
+			b.Set(y, a)
+		case 9:
+			// Gets still read after their Var changes.
+			x := g.pick()
+			a, c := b.Get(x), b.Get(x)
+			b.Set(x, b.Add(a, g.operand()))
+			b.Set(g.pick(), b.Xor(a, b.Get(x)))
+			b.Set(g.pick(), b.Sub(c, a))
+		case 0, 1:
+			x, y := b.Get(g.pick()), g.operand()
+			var z n.Value
+			switch r.Intn(5) {
+			case 0:
+				z = b.Add(x, y)
+			case 1:
+				z = b.Sub(x, y)
+			case 2:
+				z = b.Xor(x, y)
+			case 3:
+				z = b.And(x, b.Or(y, x))
+			default:
+				z = b.Mul(x, y)
+			}
+			b.Set(g.pick(), z)
+		case 2:
+			x := b.Get(g.pick())
+			c := uint8(r.Intn(int(g.typ.LaneBits)))
+			switch r.Intn(3) {
+			case 0:
+				x = b.ShiftLeft(x, c)
+			case 1:
+				x = b.ShiftRight(x, c)
+			default:
+				x = b.RotateLeft(x, c)
+			}
+			b.Set(g.pick(), x)
+		case 3:
+			if depth > 1 {
+				continue
+			}
+			other, join := b.NewLabel(), b.NewLabel()
+			b.Branch(b.IsZero(b.And(b.Get(i), b.ConstNative(1))), other)
+			g.statements(1+r.Intn(3), i, at, stores, depth+1)
+			b.Jump(join)
+			b.Bind(other)
+			g.statements(1+r.Intn(3), i, at, stores, depth+1)
+			b.Bind(join)
+		case 4:
+			if !g.calls {
+				continue
+			}
+			lane := b.CastNative(b.CastUnsigned(b.ExtractLane(b.Get(g.pick()), uint16(r.Intn(int(lanes)))), 64))
+			b.Set(g.scalar, b.Xor(b.Get(g.scalar), b.CastUnsigned(b.CallC(b.ConstNative(g.callback), lane), 64)))
+		case 5:
+			v := g.pick()
+			b.Set(v, b.InsertLane(b.Get(v), uint16(r.Intn(int(lanes))), b.CastUnsigned(b.Get(g.scalar), g.typ.LaneBits)))
+		case 6:
+			b.VStore(at(stores+r.Intn(4)), b.Get(g.pick()))
+		default:
+			lane := b.CastUnsigned(b.ExtractLane(b.Get(g.pick()), uint16(r.Intn(int(lanes)))), 64)
+			b.Set(g.scalar, b.Add(b.RotateLeft(b.Get(g.scalar), 7), lane))
+		}
+	}
+}
+
+// run compiles p for spec and runs it on a fresh buffer.
+func (g *vectorProgramGen) run(t *testing.T, p *ir.Program, spec compile.TargetSpec, count uintptr) (uintptr, []byte) {
+	t.Helper()
+	buf := make([]byte, g.slots*g.size)
+	for k := range buf {
+		buf[k] = byte(k*131 + 29)
+	}
+	code, err := n.Compile(p, spec, compile.Func{ABI: abi.C, Context: compile.ContextForeign, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 1 << 16}})
+	if err != nil {
+		t.Fatalf("%v: %v", spec, err)
+	}
+	defer code.Close()
+	got, err := code.Call(execution.Words(uintptr(unsafe.Pointer(&buf[0])), count)...)
+	if err != nil {
+		t.Fatal(fmt.Errorf("%v: %w", spec, err))
+	}
+	return got, buf
+}

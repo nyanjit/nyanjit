@@ -429,7 +429,9 @@ func (e *baselineEngine) pinVars() {
 	parts := len(e.partVar)
 	keys := a.pinKeys[:0]
 	for p := range parts {
-		if w := a.weight[p]; w >= 8 {
+		// No register keeps a vector across calls, so a vector part lives
+		// in its home and in block-local registers.
+		if w := a.weight[p]; w >= 8 && e.vars[e.partVar[p]].bits != 128 {
 			keys = append(keys, uint64(^w)<<32|uint64(p))
 		}
 	}
@@ -1429,13 +1431,27 @@ func (e *baselineEngine) fixDefault(b int32) {
 	blk.stateStart = int32(len(a.states))
 	taken := uint64(0)
 	for j := int32(0); j < blk.nparams; j++ {
-		a.states = append(a.states, bEntry{kind: eParam, id: uint32(j), loc: e.pickLocation(e.labelParamBank(b, j), taken)})
+		a.states = append(a.states, bEntry{kind: eParam, id: uint32(j), loc: e.pickLocation(e.labelParamBank(b, j), taken, e.labelParamVector(b, j))})
 		if l := a.states[len(a.states)-1].loc; l < bSlotLoc {
 			taken |= regBit(int8(l))
 		}
 	}
 	blk.stateN = int32(len(a.states)) - blk.stateStart
 	blk.fixed, blk.deflt = true, true
+}
+
+// labelParamVector reports whether block b's parameter j is a vector.
+func (e *baselineEngine) labelParamVector(b, j int32) bool {
+	if !e.nativeVectors {
+		return false
+	}
+	blk := &e.blocks[b]
+	for i := blk.first; i < blk.end; i++ {
+		if r := &e.recs[i]; r.op == ir.OpLabelParam && r.imm == uint64(j) {
+			return r.bits == 128
+		}
+	}
+	return false
 }
 
 // labelParamBank returns the bank of block b's parameter j: general, unless
@@ -1456,9 +1472,19 @@ func (e *baselineEngine) labelParamBank(b, j int32) uint8 {
 
 // pickLocation picks a register of bank not in taken, preferring free ones,
 // or a new slot. With a wide model, a general register cannot hold a value of
-// the floating-point bank.
-func (e *baselineEngine) pickLocation(bank uint8, taken uint64) int16 {
+// the floating-point bank. A vector takes an FP register outside the model's
+// vectorLock, or a 16-byte slot pair.
+func (e *baselineEngine) pickLocation(bank uint8, taken uint64, vector bool) int16 {
 	a := &e.alloc
+	if vector {
+		mask := e.m.allocatable &^ a.pinned &^ taken &^ e.m.vectorLock & bankMask(bankFP)
+		for _, m := range [...]uint64{a.free & mask, mask} {
+			if m != 0 {
+				return int16(bits.TrailingZeros64(m))
+			}
+		}
+		return int16(bSlotLoc + e.vectorSlot())
+	}
 	mask := e.m.allocatable &^ a.pinned &^ taken
 	bankMask := uint64(0xFFFFFFFF)
 	if bank == bankFP {
@@ -1503,7 +1529,7 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 			} else if e.defFP(v) {
 				bank = bankFP
 			}
-			loc = e.pickLocation(bank, taken)
+			loc = e.pickLocation(bank, taken, e.isVector(v))
 		}
 		if loc < bSlotLoc {
 			taken |= regBit(int8(loc))
@@ -1528,7 +1554,7 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 				if taken&regBit(s.reg) != 0 || a.pinned&regBit(s.reg) != 0 {
 					// Another entity holds the register: keep the value in
 					// a free one rather than reloading it in the block.
-					free := a.free & e.m.allocatable &^ a.pinned &^ taken & bankMask(regBank(s.reg))
+					free := a.free & e.m.allocatable &^ a.pinned &^ taken & bankMask(regBank(s.reg)) &^ e.vectorLock(v)
 					if free == 0 {
 						continue
 					}
@@ -1599,7 +1625,11 @@ func (e *baselineEngine) homeOf(v uint32) int32 {
 func (e *baselineEngine) varHomeOf(p int32) int32 {
 	a := &e.alloc
 	if a.varHome[p] < 0 {
-		a.varHome[p] = e.newSlot()
+		if e.vars[e.partVar[p]].bits == 128 {
+			a.varHome[p] = e.vectorSlot()
+		} else {
+			a.varHome[p] = e.newSlot()
+		}
 	}
 	return a.varHome[p]
 }
@@ -1687,7 +1717,8 @@ func (e *baselineEngine) defFP(v uint32) bool {
 		return e.recs[v].fl&rfDefFP != 0
 	}
 	p := v - n
-	return e.m.wide && e.vars[e.partVar[p]].bits == 64 || e.alloc.fpVotes[p] > 0
+	bits := e.vars[e.partVar[p]].bits
+	return e.m.wide && bits == 64 || bits == 128 || e.alloc.fpVotes[p] > 0
 }
 
 func (e *baselineEngine) isConst(v uint32) bool {
@@ -1781,9 +1812,13 @@ func (e *baselineEngine) vacate(p int32) {
 		s.slot, s.fl = -1, s.fl&^vfStored
 		return
 	}
-	slot := e.poolSlot()
-	e.put(bPhys{k: pkReload, a: e.m.transit, imm: uint64(home)})
-	e.put(bPhys{k: pkSpill, a: e.m.transit, imm: uint64(slot)})
+	slot := int32(0)
+	if e.isVector(occ) {
+		slot = e.vectorPoolSlot()
+	} else {
+		slot = e.poolSlot()
+	}
+	e.copySlot(uint64(slot), uint64(home), e.valueBits(occ))
 	s.slot, s.fl = slot, s.fl|vfStored|vfPool
 }
 
@@ -1950,11 +1985,19 @@ func (e *baselineEngine) moveTo(dst int16, v uint32) {
 		e.put(bPhys{k: pkSpill, a: e.m.transit, imm: slot})
 	case s.fl&vfStored != 0:
 		if int64(s.slot) != int64(slot) {
-			e.put(bPhys{k: pkReload, a: e.m.transit, imm: uint64(s.slot)})
-			e.put(bPhys{k: pkSpill, a: e.m.transit, imm: slot})
+			e.copySlot(slot, uint64(s.slot), e.valueBits(v))
 		}
 	default:
 		panic(fmt.Sprintf("baseline: value %d has no location", v))
+	}
+}
+
+// copySlot copies a w-bit value from slot src to slot dst through the
+// transit register: a 128-bit vector as its two words.
+func (e *baselineEngine) copySlot(dst, src uint64, w uint8) {
+	for k := range uint64(1 + int(w)/128) {
+		e.put(bPhys{k: pkReload, a: e.m.transit, imm: src + k})
+		e.put(bPhys{k: pkSpill, a: e.m.transit, imm: dst + k})
 	}
 }
 
@@ -2061,8 +2104,9 @@ func (e *baselineEngine) resolveMoves() {
 	// through a spill slot instead.
 	cycleDst, cycleSlot := false, int32(-1)
 	// Likewise where the FP scratch receives an argument (amd64 XMM0,
-	// loong64 F2).
-	cycleDstFP := false
+	// loong64 F2). A vector's cycle breaks through a 16-byte slot pair:
+	// ppc64le's FP scratch is an FPR, not a VMX register.
+	cycleDstFP, vectorSlot := false, int32(-1)
 	for i := range ms {
 		cycleDst = cycleDst || ms[i].dst == int16(e.m.cycle)
 		cycleDstFP = cycleDstFP || ms[i].dst == int16(e.m.scratchFP)
@@ -2100,8 +2144,19 @@ func (e *baselineEngine) resolveMoves() {
 			for i := range ms {
 				if ms[i].dst >= 0 && ms[i].src != bConstLoc {
 					d := ms[i].dst
+					w := uint8(0)
+					for j := range ms {
+						if ms[j].dst >= 0 && ms[j].src == d && e.isVector(ms[j].value) {
+							w = 128
+						}
+					}
 					scratch := int16(e.m.cycle)
-					if d < bSlotLoc && regBank(int8(d)) == bankFP && !cycleDstFP {
+					if w == 128 {
+						if vectorSlot < 0 {
+							vectorSlot = e.vectorPoolSlot()
+						}
+						scratch = int16(bSlotLoc + vectorSlot)
+					} else if d < bSlotLoc && regBank(int8(d)) == bankFP && !cycleDstFP {
 						scratch = int16(e.m.scratchFP)
 					} else if cycleDst || d < bSlotLoc && regBank(int8(d)) == bankFP {
 						if cycleSlot < 0 {
@@ -2109,7 +2164,7 @@ func (e *baselineEngine) resolveMoves() {
 						}
 						scratch = int16(bSlotLoc + cycleSlot)
 					}
-					e.emitMove(scratch, d, 0)
+					e.emitMove(scratch, d, w)
 					if scratch < bSlotLoc {
 						a.used |= regBit(int8(scratch))
 					}
@@ -2139,6 +2194,9 @@ func (e *baselineEngine) resolveMoves() {
 	if cycleSlot >= 0 {
 		e.freePoolSlot(cycleSlot)
 	}
+	if vectorSlot >= 0 {
+		a.vpoolFree = append(a.vpoolFree, vectorSlot)
+	}
 	a.moves = ms[:0]
 }
 
@@ -2155,8 +2213,7 @@ func (e *baselineEngine) emitMove(dst, src int16, w uint8) {
 	case src < bSlotLoc:
 		e.put(bPhys{k: pkSpill, w: w, a: int8(src), imm: uint64(dst - bSlotLoc)})
 	default:
-		e.put(bPhys{k: pkReload, a: e.m.transit, imm: uint64(src - bSlotLoc)})
-		e.put(bPhys{k: pkSpill, a: e.m.transit, imm: uint64(dst - bSlotLoc)})
+		e.copySlot(uint64(dst-bSlotLoc), uint64(src-bSlotLoc), w)
 		a.used |= regBit(e.m.transit)
 	}
 }

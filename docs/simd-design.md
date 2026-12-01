@@ -211,7 +211,7 @@ Loads/stores support unaligned user addresses. Constant pools honor the alignmen
 | arm64 | NEON, optional PMULL |
 | 386 | Required SSE2, optional PCLMULQDQ; wider shapes split |
 | riscv64 | Scalar lanes |
-| ppc64le | VSX/VMX (POWER8 and later) through the baseline engine at both tiers, in straight-line programs without Vars |
+| ppc64le | VSX/VMX (POWER8 and later) through the baseline engine at both tiers |
 | loong64 | Optional 128-bit LSX; wider shapes split; baseline profile uses scalar lanes |
 
 On 386, scalar FP and SIMD compete for the same registers and spill under

@@ -140,9 +140,10 @@ FLD with a fixed two-instruction load, keeping pool and branch layout stable.
 All inline math functions are covered at both widths with measured instruction
 budgets. Reports distinguish FCSR0 modification from integer flags.
 Native LSX handles supported integer vectors in straight-line programs without
-Vars; wider vectors split into 128-bit pieces. Shuffles use vreplvei, vilv/vpick, vshuf4i or
-vshuf.b, and widening extends vsllwil/vexth. Control-flow programs and
-unsupported operations use scalar lanes. See [SIMD design](simd-design.md#loongarch-lsx-lowering).
+Vars, and through the baseline engine across blocks and in Vars too; wider
+vectors split into 128-bit pieces. Shuffles use vreplvei, vilv/vpick, vshuf4i or
+vshuf.b, and widening extends vsllwil/vexth. Unsupported operations use
+scalar lanes. See [SIMD design](simd-design.md#loongarch-lsx-lowering).
 Executable mappings use RW then RX,
 apply relocations before protection, and execute IBAR 0 before publishing.
 QEMU validates instruction semantics; real LoongArch hardware is still needed

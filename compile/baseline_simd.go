@@ -40,14 +40,14 @@ const (
 // The vector records stay clear of the IR's opcodes.
 var _ [bOpVLoad - checkOpcodeEnd]struct{}
 
-// baselineNativeVectors reports whether Lower at TierBaseline lowers p's
-// vectors as native pieces: on arm64, amd64, loong64 (with LSX) and ppc64le
-// (with VSX), outside Harden (which rewrites constants and shifts
-// lane-blind) and the allocation checker (which models 8-byte slots), in
-// programs without control flow or Vars.
+// baselineNativeVectors reports whether the engine lowers p's vectors as
+// native pieces: on arm64, amd64, loong64 (with LSX) and ppc64le (with
+// VSX), outside Harden (which rewrites constants and shifts lane-blind) and
+// the allocation checker (which models 8-byte slots). Across blocks and in
+// Vars the pieces stay whole (vectorLegalizer.pieceType).
 func baselineNativeVectors(t Target, f Func, p *ir.Program) bool {
 	arch := t.resolved().architecture
-	if arch != "arm64" && arch != "amd64" && arch != "loong64" && arch != "ppc64le" || f.Harden || allocationCheckEnabled || p.Control != nil || len(p.Variables) != 0 || !programHasVectors(p) {
+	if arch != "arm64" && arch != "amd64" && arch != "loong64" && arch != "ppc64le" || f.Harden || allocationCheckEnabled || !programHasVectors(p) {
 		return false
 	}
 	if arch == "ppc64le" {
@@ -217,9 +217,48 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 func isVectorRecord(o ir.Opcode) bool { return o >= bOpVLoad && o <= bOpVShift }
 
 // isVector reports whether value v is a 128-bit vector: scalar records are
-// at most 64 bits wide.
+// at most 64 bits wide. A pseudo value past the records stands for a Var
+// part's entry content, a vector for a vector Var.
 func (e *baselineEngine) isVector(v uint32) bool {
-	return v < uint32(len(e.recs)) && e.recs[v].bits == 128
+	n := uint32(len(e.recs))
+	if v < n {
+		return e.recs[v].bits == 128
+	}
+	p := v - n
+	return p < uint32(len(e.partVar)) && e.vars[e.partVar[p]].bits == 128
+}
+
+// vectorPlain records vector label parameter, Get or Set id of block b as
+// the ordinary operation, 128 bits wide in the floating-point bank: the
+// legalizer gives each a 128-bit piece type (pieceType).
+func (e *baselineEngine) vectorPlain(id int, ins *ir.Instruction, b int32) error {
+	t := ins.Type
+	if t.Kind != ir.VectorKind || t.Bits() != 128 {
+		return baselineUnsupported("vector %v of %+v", ins.Op, t)
+	}
+	plain := *ins
+	plain.Type, plain.Bits = ir.Type{}, 64
+	if err := e.instruction(id, &plain, b); err != nil {
+		return err
+	}
+	r := &e.recs[len(e.recs)-1]
+	r.bits, r.lane = 128, t.LaneBits
+	e.fpArith = true
+	switch ins.Op {
+	case ir.OpSet:
+		if e.vars[r.x].bits != 128 || !e.isVector(r.a) {
+			return baselineInvalid(id, ins.Op, "Set of vector Var %d from a value of another kind", r.x)
+		}
+		r.fpu |= 1
+	case ir.OpGet:
+		if e.vars[r.x].bits != 128 {
+			return baselineInvalid(id, ins.Op, "vector Get of Var %d of another kind", r.x)
+		}
+		r.fl |= rfDefFP
+	default:
+		r.fl |= rfDefFP
+	}
+	return nil
 }
 
 // vectorSlot returns a new 16-byte slot pair, the first of its two slots.

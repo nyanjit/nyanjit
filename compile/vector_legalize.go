@@ -105,8 +105,10 @@ func legalizeVectorsFor(source *ir.Program, options compileOptions, byteMemory, 
 	}
 	info := vectorInfo(options)
 	native := legalizerNative(info, engine)
-	// Phase 1 scalarizes labeled vector homes. Entry and call ABI remain scalar.
-	native = native && source.Control == nil && len(source.Variables) == 0
+	// The baseline engine keeps 128-bit vectors whole across blocks and in
+	// Vars (pieceType); otherwise labeled vector homes are scalarized. Entry
+	// and call ABI remain scalar.
+	native = native && (engine || source.Control == nil && len(source.Variables) == 0)
 	l := &vectorLegalizer{source: source, out: &ir.Program{Arity: source.Arity, Result: -1}, values: make([]legalizedValue, len(source.Instructions)), boundary: make([]int, len(source.Instructions)+1), arch: arch, bits: bits, native: native, engine: engine, byteMemory: byteMemory, info: info}
 	l.power10 = engine && arch == "ppc64le" && ppcLevel(options) == abi.PPC64Power10
 	l.initializeVariables()
@@ -178,12 +180,22 @@ func legalizeVectorsFor(source *ir.Program, options compileOptions, byteMemory, 
 		// Clone only control: the detached source instruction graph is read-only.
 		c := (&ir.Program{Control: source.Control}).Clone().Control
 		l.out.Control = c
+		types, typed := make([][]ir.Type, len(c.ParamBits)), false
 		for label, widths := range c.ParamBits {
 			expanded := []uint8{}
 			for i, w := range widths {
 				t := ir.Scalar(w)
 				if len(source.Control.ParamTypes) != 0 {
 					t = source.Control.ParamTypes[label][i]
+				}
+				if l.pieceType(t) {
+					piece := ir.Vec(128/uint16(t.LaneBits), t.LaneBits)
+					for range t.Bits() / 128 {
+						expanded = append(expanded, t.LaneBits)
+						types[label] = append(types[label], piece)
+					}
+					typed = true
+					continue
 				}
 				if t.Kind == ir.VectorKind {
 					for n := uint16(0); n < t.Lanes; n++ {
@@ -196,11 +208,18 @@ func legalizeVectorsFor(source *ir.Program, options compileOptions, byteMemory, 
 				} else {
 					expanded = append(expanded, w)
 				}
+				// Every entry but a piece is a scalar of its width.
+				for _, w := range expanded[len(types[label]):] {
+					types[label] = append(types[label], ir.Scalar(w))
+				}
 			}
 			c.ParamBits[label] = expanded
 			c.Params[label] = len(expanded)
 		}
 		c.ParamTypes = nil
+		if typed {
+			c.ParamTypes = types
+		}
 		for i, step := range c.Steps {
 			if step.IsLabel {
 				continue
@@ -222,7 +241,7 @@ func legalizeVectorsFor(source *ir.Program, options compileOptions, byteMemory, 
 			expand := func(ids []int) []int {
 				out := []int{}
 				for _, id := range ids {
-					out = append(out, l.values[id].lanes...)
+					out = append(out, l.parts(id)...)
 				}
 				return out
 			}
@@ -484,6 +503,18 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 		classification = abi.Split
 	}
 	l.reports = append(l.reports, abi.VectorOperation{Position: id, Operation: uint8(ins.Op), Type: reportType, Lowering: classification})
+	if ins.Op == ir.OpLabelParam && l.pieceType(t) {
+		// One 128-bit parameter per piece (the Control rewrite types them).
+		piece := ir.Vec(128/uint16(t.LaneBits), t.LaneBits)
+		slot := l.labelSlot(id, int(ins.Imm))
+		out := legalizedValue{pieces: carve(&l.pieceArena, int(t.Bits()/128))}
+		for n := range int(t.Bits() / 128) {
+			p := l.emit(ir.Instruction{Op: ir.OpLabelParam, Type: piece, Bits: t.LaneBits, Imm: uint64(slot + n), EntryReg: -1})
+			out.pieces = append(out.pieces, vectorPiece{p, piece, true})
+		}
+		l.values[id] = out
+		return nil
+	}
 	if ins.Op == ir.OpLabelParam {
 		lanes := int(t.Lanes)
 		bits := t.LaneBits
@@ -709,6 +740,29 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 	l.values[id] = l.pack(t, lanes)
 	return nil
 }
+
+// pieceType reports whether a value of type t stays native pieces across
+// blocks and in Vars: in the baseline engine, a vector of whole 128-bit
+// pieces. Other values become lanes there.
+func (l *vectorLegalizer) pieceType(t ir.Type) bool {
+	return l.native && l.engine && t.Kind == ir.VectorKind && t.Bits()%128 == 0
+}
+
+// parts returns the values that stand for source value id in label
+// arguments, Var initial values and scope captures: its pieces, or else its
+// lanes.
+func (l *vectorLegalizer) parts(id int) []int {
+	v := &l.values[id]
+	if len(v.pieces) == 0 {
+		return v.lanes
+	}
+	out := make([]int, len(v.pieces))
+	for i, p := range v.pieces {
+		out[i] = p.id
+	}
+	return out
+}
+
 func (l *vectorLegalizer) labelSlot(id, slot int) int {
 	if l.source.Control == nil {
 		return slot
@@ -729,7 +783,9 @@ func (l *vectorLegalizer) labelSlot(id, slot int) int {
 	out := 0
 	for i := 0; i < slot; i++ {
 		t := l.source.Control.ParamTypes[label][i]
-		if t.Kind == ir.VectorKind || t.Kind == ir.MaskKind {
+		if l.pieceType(t) {
+			out += int(t.Bits() / 128)
+		} else if t.Kind == ir.VectorKind || t.Kind == ir.MaskKind {
 			out += int(t.Lanes)
 		} else {
 			out++

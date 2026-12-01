@@ -288,9 +288,9 @@ ordinary 64-bit call arguments still take two stack words.
 
 ### 4.7 Vectors and masks
 
-Every vector operation is valid on every target. Native lowering happens only in straight-line programs without Vars, on amd64 and 386 (SSE2), arm64 (NEON) and loong64 (LSX), on ppc64le (VSX) through the baseline engine at both tiers, and at `compile.TierBaseline` on arm64, amd64 and loong64 for fewer operations. It processes the vector in 128-bit chunks, so wider vectors are split.
+Every vector operation is valid on every target. Native lowering happens on amd64 and 386 (SSE2), arm64 (NEON), loong64 (LSX) and ppc64le (VSX). The SSA pipeline lowers vectors natively only in straight-line programs without Vars, on amd64, 386, arm64 and loong64. The baseline engine lowers fewer operations natively, on arm64, amd64, loong64 and ppc64le, but also in programs with control flow and Vars: a vector of whole 128-bit pieces stays native across blocks, in label parameters and in Vars. `compile.TierBaseline` uses the engine; `compile.TierOptimized` uses it for programs with control flow or Vars, and for every program on ppc64le, when it has a native piece. Lowering processes the vector in 128-bit chunks, so wider vectors are split.
 
-Everything else is scalarized lane by lane with the same results: riscv64, any vector in a control program or a program with Vars, and operations a target has no native form for. `abi.Report` lists how each vector operation was lowered.
+Everything else is scalarized lane by lane with the same results: riscv64, vectors whose width is not a multiple of 128 bits across blocks, masks across blocks, Streams, and operations a target has no native form for. `abi.Report` lists how each vector operation was lowered.
 
 **Lane order.** Lane 0 is at the lowest address. Within a lane, bytes follow the instruction's byte order.
 

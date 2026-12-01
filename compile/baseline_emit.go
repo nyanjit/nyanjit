@@ -694,9 +694,11 @@ func lowerBaseline(t Target, program ir.Input, f Func, scalarize bool) (*Unit, e
 	}
 	source := &view
 	// At TierOptimized (scalarize false), vectors take the SSA pipeline,
-	// except on ppc64le, whose SSA pipeline scalarizes them: there the
-	// engine lowers the programs in which it has a native piece.
-	native := (scalarize || t.resolved().architecture == "ppc64le") && baselineNativeVectors(t, f, source)
+	// except where it scalarizes them: in programs with control flow or
+	// Vars, and on ppc64le. There the engine lowers the programs in which
+	// it has a native piece.
+	ssaScalar := source.Control != nil || len(source.Variables) != 0 || t.resolved().architecture == "ppc64le"
+	native := (scalarize || ssaScalar) && baselineNativeVectors(t, f, source)
 	if !scalarize && !native && programHasVectors(source) {
 		return nil, errBaselineVectors
 	}
