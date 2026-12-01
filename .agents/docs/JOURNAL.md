@@ -7991,3 +7991,174 @@ no hardened rows; the four other targets are byte-identical.
 Gates: host suites, vet on six targets, allocation-checker and poison
 builds; amd64 under QEMU: vector, batch A, shuffle, mask and unpack tests
 of compile, irconform.
+
+## 2026-12-01 — Pinned vector constants in the baseline engine (arm64, amd64)
+
+wao's next item after typed v128 locals (vector benchmark 36.6 ms; wazero
+39.1, wasmtime 20.3): inside a loop the engine reloaded every 16-byte
+`VConst` from the literal pool and rebuilt every splat of a constant on
+each iteration. Design `.agents/docs/vector-constant-pinning-design.md`,
+approved by the user as recommended (arm64 and amd64 only; vector Var
+parts and splats of non-constant values left to a separate design), then
+revised with the user's approval after wao's measurement (below).
+
+The engine extends stage 2's pinned FP constants to 128-bit constants
+(`countVector`, `pinVectors`, `placeVectorReloads`). Candidates are
+`VConst` records and splats of non-symbol constants inside loops, keyed by
+their 128 bits (at most 16 values). No register keeps a vector across a
+call on either target, and every wao loop calls (its yield block), so
+pinned vector constants take caller-saved registers that no C argument or
+result uses (arm64 V16-V29, amd64 XMM8-XMM14). The entry block loads them,
+a pinned record emits nothing, and uses read the register; moves,
+write-backs and edge stores treat it like a constant (`fixedValue`).
+
+First rule, rejected by measurement: reload after every call, and pin a
+constant only when its records weigh at least as much as all the calls.
+wao measured tree d: vector 37.40 -> 37.42 ms, everything else flat,
+because nothing was pinned in wao's `main` (all three vector loops
+inlined, 689 blocks). Its calls inside deep loops elsewhere weighed
+2,523,999 against at most 40,960 for a constant. Admitting them anyway
+would have made each of those calls reload up to 8 constants.
+
+Revised rule (approved): reload where the constant is next needed.
+- **After a call:** only constants that the rest of the block reads.
+- **On edges:** per block, the constants it reads before any call, or
+  passes on to a successor that needs them (backward). This need does not
+  pass back through an edge that enters a loop from outside. Availability
+  runs forward, from the top. An edge into a block that needs a constant
+  it may lack gets a reload:
+  - at the end of a one-successor predecessor;
+  - at the start of a one-predecessor block;
+  - otherwise on the branch's own edge code (the taken edge's stub, or
+    after the branch on the fall-through);
+  - for switches, where the weight is lower.
+- **Rounds:** cheapest first.
+  - Edges from calling blocks no dearer than every other miss go in
+    together. Otherwise one edge goes in per round: into a loop from
+    outside first, then forward, then back edges.
+  - Need and availability are recomputed after each round.
+  - Placing every miss at once put reloads in loop bodies whose
+    availability failed only around their own cycle.
+- **Weights:**
+  - depth is not capped at 5;
+  - a call block reached only through a two-way branch whose other side
+    stays in the loop weighs one level less (static branch prediction's
+    call heuristic, after its loop-exit heuristic); this covers wao's
+    yield blocks;
+  - an edge into a loop from outside weighs one level less than the loop.
+- **Admission:** a constant is pinned when its records weigh at least as
+  much as its reloads.
+- **Safety net:** a use that finds its register not valid reloads it.
+  Inside straight-line code that marks it valid; in move and store
+  sources at edges it does not.
+- **Loops:** found as block depth does, by backward layout edges, not by a
+  dominator tree (cheaper, and consistent with depth).
+
+In wao's `main` the revised rule pins 11 of 15 constants, including the
+float loop's 0.999 and 0.5, whose loop no longer loads any constant: they
+are reloaded once per entry of that loop and after its yield call. Each of
+the four left unpinned would cost more reloads than it saves, because its
+loop calls on the hot path.
+
+Rejected along the way:
+- **An IR-level hoist into a preheader:** across blocks the engine keeps
+  vectors in memory.
+- **The SSA tier's constant homes:** SSA path, scalar only.
+- **Callee-saved registers:** none keep 128 bits across a call.
+- **A lazy-only reload:** staleness at block entry needs the availability
+  analysis anyway.
+- **Depth-only weights:** wao's yield blocks have their body's depth,
+  because depth counts layout spans and is capped.
+- **8 tracked values:** wao's `main` has 15, and the float loop's came
+  after the first 8.
+
+Run time (arm64, core 5, GOMAXPROCS=1, ABBA, ns per iteration, 1 << 20
+iterations; unchanged by the revision):
+
+| Loop | Before | After |
+|---|---|---|
+| Throughput-bound, four vector constants, independent iterations | 0.566 | 0.466 (-18%) |
+| Same, with splats of constants | 1.029 | 0.466 (-55%) |
+| wao's float loop, no call | 1.288 | 1.288 |
+| wao's float loop, call every 64th iteration | 3.092 | 3.091 |
+| Two-constant variant with the call | 4.409 | 4.377 |
+
+wao's float loop is bound by its carried `y` dependency, so the hidden
+constant loads cost nothing there. Nothing measured was slower. The yield
+variant costs 2.4x the call-free loop: the vector Var `y` goes through
+its home at every block boundary, the follow-up the design left out.
+
+wao's measurement of tree e (its ABBA, core 5, typed v128 locals):
+- vector benchmark 36.60 -> 34.00 ms (-7.1%, all six runs of each tree
+  identical); wazero 39, wasmtime 20;
+- calls, memory and SQLite unchanged;
+- compile time of the whole bench module +2.5% (1.075 -> 1.102 s);
+- object +896 bytes; 51 of 1,128 functions changed;
+- all suites pass, including amd64 under QEMU.
+
+That meets the keep rule. The gain exceeds the latency-bound local kernel's
+(none), so wao's real loops are not bound by the carried dependency alone.
+
+Compile time (lowering, ABBA, noisy shared host): unchanged within 1.5%
+for loops without calls (the analysis is skipped). Loops with calls:
++2% to +6%. wao's `main`: +8% (2.79 -> 3.01 ms). Profiles put the
+analysis at 2-3% of lowering; the first revision's 6-9% was cut by
+skipping call-free functions, compact successor and predecessor lists,
+layout loops instead of dominators, and batching reloads after calls.
+
+Listing differential: no row changes on any of the six targets. The
+harness has 815 functions per target with vector constants, none inside a
+loop, so the new code is covered by the tests below instead.
+
+Tests:
+- `TestBaselineVectorPinListing` (arm64 and amd64): no literal load
+  inside a loop except right after a call, with these shapes:
+  - no call;
+  - a yield call;
+  - two calls per iteration;
+  - a call before the arithmetic;
+  - a calling loop before the vector loop (reload on the edge between);
+  - a calling loop that forks into two loops (reloads on both edges of
+    one branch);
+  - a call followed by a branch where one side reads the constants
+    (reloads at that side's start);
+  - a constant read after two calls per iteration, which stays unpinned.
+- `TestBaselineVectorPinRun`: the same shapes, with a callee that
+  overwrites every caller-saved vector register, at even and odd counts,
+  against VectorsOff.
+- The random vector control-program generator gains:
+  - splats of constants;
+  - repeated constants;
+  - a Var set to a constant;
+  - a loop constant read again after the loop, after a call.
+
+Planted faults (13), all caught on arm64 and amd64 (amd64 under QEMU):
+1. no reload after calls;
+2. a reload into the wrong register;
+3. the pinned register left allocatable;
+4. a splat keyed by its scalar;
+5. callee-saved registers chosen (arm64);
+6. availability ignoring calls;
+7. end reloads missing;
+8. start reloads missing;
+9. edge reloads missing;
+10. an edge reload marking its constant valid for the other edge;
+11. reloads not marked valid;
+12. needs passing back through loop entries;
+13. admission ignoring reload cost.
+
+Faults 9, 10 and 13 escaped until the fork and split shapes existed. The
+first fork shape had a preheader before each loop, so no edge reload was
+ever placed. Fault 8 escaped after the placement changes, until the
+call-then-branch shape: no other shape gets a reload at a block's start.
+
+Bugs found while building this, all before any tree left this round:
+- `reloadVectors` consumed its mask before marking it valid, so every
+  later use reloaded again. Correct but wasteful; caught by fault 11's
+  shape.
+- The batched rounds never ended when no edge missed anything. A test
+  timeout caught it.
+
+Gates: host suites, vet on six targets, allocation-checker and poison
+builds; amd64 under QEMU: the vector, batch A, shuffle, mask, lane and
+float tests of compile, irconform.

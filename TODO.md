@@ -1399,9 +1399,15 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
     right shifts, unsigned 16/32/64-bit and signed 64-bit min/max,
     PACKUSDW (sequences or SSE4.1 rows), and i32x4 multiply (PMULLD is
     SSE4.1; wao has 5 sites);
-  - the engine rebuilds a loop-invariant VSplat or reloads a VConst on every
-    iteration (wao's float loop, 2026-12-01): hoist it or keep it in a
-    register;
+  - loop-invariant vector constants (VConst and splats of constants) are
+    pinned on arm64 and amd64, done (JOURNAL 2026-12-01 "Pinned vector
+    constants in the baseline engine"). Left: loong64 and ppc64le, once
+    their VConst is native; splats of non-constant loop-invariant values;
+    vector Var parts in registers across blocks, with a store before and a
+    reload after calls (wao's loop-carried `y` goes through its home at
+    every block boundary: 2.4x the call-free loop in the pinning
+    benchmark); a pinned constant's uses outside loops still load their
+    own literal;
     masks across blocks and in Vars (lanes today); amd64 SSE4.1/4.2 rows
     (PCMPEQQ, PCMPGTQ, PBLENDVB) under a CPU profile, which the SSE2
     sequences stand in for;
