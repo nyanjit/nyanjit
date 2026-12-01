@@ -247,6 +247,11 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, homes int, tex
 		if err := lanePlan(&plan, ins, a, b, c, text); err != nil {
 			return concretePlan{}, err
 		}
+	case op.OpFAdd, op.OpFSub, op.OpFMul, op.OpFDiv, op.OpFMin, op.OpFMax, op.OpFSqrt,
+		op.OpFFromSigned, op.OpFFromUnsigned, op.OpFToSigned, op.OpFToUnsigned:
+		if err := floatLanePlan(&plan, ins, text); err != nil {
+			return concretePlan{}, err
+		}
 	case op.OpAdd, op.OpSub, op.OpMul, op.OpAnd, op.OpOr, op.OpXor:
 		base, mnemonic := uint32(0x4e208400), "add"
 		switch ins.Arithmetic {
@@ -339,6 +344,9 @@ func VectorSize(ins machine.Instruction, stack abi.StackPractice, homes int) int
 	switch ins.Arithmetic {
 	case op.OpVLoad, op.OpVStore, op.OpVZero, op.OpVSplat, op.OpVExtract,
 		op.OpAdd, op.OpSub, op.OpAnd, op.OpOr, op.OpXor:
+		return 4
+	case op.OpFAdd, op.OpFSub, op.OpFMul, op.OpFDiv, op.OpFMin, op.OpFMax, op.OpFSqrt,
+		op.OpFFromSigned, op.OpFFromUnsigned, op.OpFToSigned, op.OpFToUnsigned:
 		return 4
 	case op.OpVInsert, op.OpVInsertZero:
 		if ins.A == ins.B {

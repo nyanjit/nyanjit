@@ -501,10 +501,14 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 	if l.engine && isMaskOperation(ins) {
 		native = l.native && l.nativeMask(id, &ins, t)
 	}
+	if l.engine && isFloatLaneOperation(ins.Op) && floatLanes(t) {
+		// Only the engine has native float lanes; batchALanes otherwise.
+		native = l.native && t.Bits()%128 == 0 && len(l.values[ins.A].pieces) > 0 && (isUnaryFloatLane(ins.Op) || len(l.values[ins.B].pieces) > 0)
+	}
 	if native && l.engine && !baselineNativeVector(l.arch, ins.Op, t, l.power10) {
 		native = false
 	}
-	if native && ins.Op == ir.OpVReinterpret || native && l.engine && isMaskOperation(ins) {
+	if native && ins.Op == ir.OpVReinterpret || native && l.engine && (isMaskOperation(ins) || isFloatLaneOperation(ins.Op)) {
 		classification = abi.Native
 	}
 	if native && l.arch == "ppc64le" {
@@ -635,7 +639,7 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 				copy.A = l.values[ins.A].pieces[n].id
 			case ir.OpSelect:
 				copy.A, copy.B, copy.C = l.values[ins.A].pieces[n].id, l.values[ins.B].pieces[n].id, l.values[ins.C].pieces[n].id
-			case ir.OpVReinterpret:
+			case ir.OpVReinterpret, ir.OpFSqrt, ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned:
 				copy.A = l.values[ins.A].pieces[n].id
 			case ir.OpVInsert, ir.OpVInsertZero:
 				// General insert is currently native on NEON and SSE2 halfwords.

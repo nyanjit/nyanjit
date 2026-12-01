@@ -3,7 +3,9 @@
 package compile_test
 
 import (
+	"encoding/binary"
 	"fmt"
+	"math"
 	"math/rand"
 	"slices"
 	"testing"
@@ -160,7 +162,73 @@ func (g *vectorProgramGen) statements(count int, i n.Var, at func(int) n.Value, 
 	b, r := g.b, g.r
 	lanes := uint16(g.typ.Lanes)
 	for range count {
-		switch k := r.Intn(14); k {
+		switch k := r.Intn(15); k {
+		case 14:
+			// Float lanes. A NaN lane's bits are unspecified, so NaN lanes
+			// become zero (through a native mask) before they are kept.
+			if g.typ.LaneBits < 32 {
+				continue
+			}
+			x, y, w := b.Get(g.pick()), g.operand(), g.typ.LaneBits
+			if r.Intn(2) == 0 {
+				// Signed zeros, infinities, a NaN and values beyond the
+				// integer ranges.
+				edges := []float64{0, math.Copysign(0, -1), math.Inf(1), math.Inf(-1), math.NaN(), 3e9, -3e9, 1e19, 0.75}
+				data := make([]byte, g.size)
+				for k := 0; k < len(data); k += int(w / 8) {
+					e := edges[r.Intn(len(edges))]
+					if w == 32 {
+						binary.LittleEndian.PutUint32(data[k:], math.Float32bits(float32(e)))
+					} else {
+						binary.LittleEndian.PutUint64(data[k:], math.Float64bits(e))
+					}
+				}
+				y = b.ConstVector(g.typ, data)
+				switch r.Intn(3) {
+				case 0:
+					x, y = y, x
+				case 1:
+					// Both edges: opposite zeros and two NaNs meet.
+					r.Shuffle(len(data)/int(w/8), func(i, j int) {
+						k, l := i*int(w/8), j*int(w/8)
+						for m := range int(w / 8) {
+							data[k+m], data[l+m] = data[l+m], data[k+m]
+						}
+					})
+					x = b.ConstVector(g.typ, data)
+				}
+			}
+			var z n.Value
+			float := true
+			switch r.Intn(10) {
+			case 0:
+				z = b.FAdd(x, y)
+			case 1:
+				z = b.FSub(x, y)
+			case 2:
+				z = b.FMul(x, b.FAdd(y, x))
+			case 3:
+				z = b.FDiv(x, y)
+			case 4:
+				z = b.FMin(x, y)
+			case 5:
+				z = b.FMax(x, y)
+			case 6:
+				z = b.FSqrt(x)
+			case 7:
+				z = b.FFromSigned(x, w)
+				if r.Intn(2) == 0 {
+					z = b.FFromUnsigned(x, w)
+				}
+			case 8:
+				z, float = b.FToSignedWith(ir.ConversionSaturate, x, w), false
+			default:
+				z, float = b.FToUnsignedWith(ir.ConversionSaturate, x, w), false
+			}
+			if float {
+				z = b.SelectLanes(b.VFCompare(z, ir.FloatUnordered, z), b.ConstVector(g.typ, make([]byte, g.size)), z)
+			}
+			b.Set(g.pick(), z)
 		case 12:
 			// A compare whose mask selects lanes or becomes a vector.
 			x, y := b.Get(g.pick()), g.operand()

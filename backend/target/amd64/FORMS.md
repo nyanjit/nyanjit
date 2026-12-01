@@ -469,6 +469,20 @@ temporary for extract, insert-zero and rotate.
 | `OpVector` | `A=0 V=B:3 Imm=32 Arith=OpVMaskBits` | 3 | `MOVMSKPS A32, B`. |
 | `OpVector` | `A=0 V=B:3 Imm=64 Arith=OpVMaskBits` | 4 | `MOVMSKPD A32, B`. |
 | `OpVector` | `A=0 V=B:3 Imm=24 Arith=OpVMaskBits` | rejected | Imm must be 0, 8, 16, 32 or 64. |
+| `OpVector` | `V=A:3,B:3,C:4 Bits=32 Arith=OpFAdd` | 3 | Float lanes (FORMS batch B): `ADDPS`, or `ADDPD` (prefix 66) for Bits=64; OpFSub `SUBPS`, OpFMul `MULPS`, OpFDiv `DIVPS`. Every aliasing of A with B and C is accepted; XMM0 is the temporary and must not be an operand. |
+| `OpVector` | `V=A:3,B:4,C:5 Bits=64 Arith=OpFAdd` | 8 | `MOVDQA A, B` first when A differs from B. |
+| `OpVector` | `V=A:5,B:4,C:5 Bits=32 Arith=OpFSub` | 11 | A non-commutative operation into A holding C is built in XMM0. |
+| `OpVector` | `V=A:3,B:4,C:5 Bits=32 Arith=OpFMin` | 32 | IEEE 754-2019 minimum: `MINPS` in both operand orders, `ORPS` (keeps -0 and NaN), then NaN lanes become the default quiet NaN (`CMPPS` UNORD, `ORPS`, `PSRLD 10`, `ANDNPS`). |
+| `OpVector` | `V=A:3,B:3,C:4 Bits=64 Arith=OpFMax` | 42 | Maximum: `MAXPD` both ways, then `XORPD`, `ORPD` and `SUBPD` (+0 from -0 and +0; NaN kept), and the NaN canonicalization with `PSRLQ 13`. |
+| `OpVector` | `V=A:5,B:4,C:5 Bits=32 Arith=OpFMax` | 34 | A holding C: XMM0 takes B's order first. |
+| `OpVector` | `V=A:3,B:4 Bits=64 Arith=OpFSqrt` | 4 | `SQRTPD`. |
+| `OpVector` | `V=A:3,B:4 Bits=32 Arith=OpFFromSigned` | 3 | `CVTDQ2PS`; only 32-bit lanes. |
+| `OpVector` | `V=A:3,B:4 Bits=32 Arith=OpFFromUnsigned` | 39 | Low halfwords and the halved high part convert exactly; `ADDPS` doubles and joins them with one rounding. |
+| `OpVector` | `V=A:3,B:4 Bits=32 Arith=OpFToSigned` | 36 | ConversionSaturate (Imm 0): `CVTTPS2DQ` with NaN lanes cleared first and positive overflow turned from 0x80000000 into 0x7fffffff. |
+| `OpVector` | `V=A:3,B:4 Bits=32 Imm=1 Arith=OpFToSigned` | 4 | ConversionNative: `CVTTPS2DQ` alone (0x80000000 for NaN and out of range). |
+| `OpVector` | `V=A:3,B:4 Bits=64 Arith=OpFFromSigned` | rejected | SSE2 has no 64-bit lane conversions. |
+| `OpVector` | `V=A:3,B:4 Bits=32 Arith=OpFToUnsigned` | rejected | No unsigned conversion to integer lanes. |
+| `OpVector` | `V=A:3,B:0,C:4 Bits=32 Arith=OpFAdd` | rejected | XMM0 is the temporary. |
 | `OpVector` | `V=A:3,B:3,C:4 Bits=8 Arith=OpAdd` | 4 | `PADDB/W/D/Q` by Bits. OpSub selects `PSUBB/W/D/Q`. |
 | `OpVector` | `V=A:3,B:4,C:5 Bits=64 Arith=OpSub` | 8 | When A differs from B, `MOVDQA A, B` comes first. A must not alias C unless A is B. |
 | `OpVector` | `V=A:3,B:3,C:4 Bits=64 Arith=OpAnd` | 4 | `PAND`, `POR` or `PXOR` for any valid Bits. |

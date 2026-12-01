@@ -174,6 +174,10 @@ func validVectorOperands(i *machine.Instruction) bool {
 		return (i.Bits == 32 || i.Bits == 64) && vec(i.A) && vec(i.B) && vec(i.C)
 	case op.OpSelect:
 		return vec(i.A) && vec(i.B) && vec(i.C) && vec(i.D)
+	case op.OpFAdd, op.OpFSub, op.OpFMul, op.OpFDiv, op.OpFMin, op.OpFMax:
+		return (i.Bits == 32 || i.Bits == 64) && vec(i.A) && vec(i.B) && vec(i.C)
+	case op.OpFSqrt, op.OpFFromSigned, op.OpFFromUnsigned, op.OpFToSigned, op.OpFToUnsigned:
+		return (i.Bits == 32 || i.Bits == 64) && vec(i.A) && vec(i.B)
 	}
 	return false
 }

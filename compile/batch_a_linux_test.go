@@ -160,3 +160,103 @@ func TestBatchABuilderRejects(t *testing.T) {
 }
 
 func must2(v builder.Value, err error) builder.Value { return v }
+
+// TestBatchAFloatLaneEdges runs every float lane operation on every pair of
+// edge values (signed zeros, infinities, NaN, integer range limits) at both
+// tiers inside a loop, so the engine lowers them natively where it can,
+// against the IR interpreter. NaN results become zero lanes, since their
+// bits are unspecified.
+func TestBatchAFloatLaneEdges(t *testing.T) {
+	edges := []float64{0, math.Copysign(0, -1), math.Inf(1), math.Inf(-1), math.NaN(), 1.5, -2.5, 3e9, -3e9, 1e19, -1e19, 2147483520, 4294967040}
+	ops := []ir.Opcode{ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMin, ir.OpFMax, ir.OpFSqrt, ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned}
+	for _, w := range []uint8{32, 64} {
+		typ := ir.Vec(128/uint16(w), w)
+		for _, o := range ops {
+			b := n.NewBuilder()
+			base, count := b.ParamNative(), b.ParamNative()
+			i := b.Var(count)
+			loop := b.NewLabel()
+			b.Bind(loop)
+			x, y := b.VLoad(typ, base), b.VLoad(typ, b.Add(base, b.ConstNative(16)))
+			var z n.Value
+			float := true
+			switch o {
+			case ir.OpFAdd:
+				z = b.FAdd(x, y)
+			case ir.OpFSub:
+				z = b.FSub(x, y)
+			case ir.OpFMul:
+				z = b.FMul(x, y)
+			case ir.OpFDiv:
+				z = b.FDiv(x, y)
+			case ir.OpFMin:
+				z = b.FMin(x, y)
+			case ir.OpFMax:
+				z = b.FMax(x, y)
+			case ir.OpFSqrt:
+				z = b.FSqrt(x)
+			case ir.OpFFromSigned:
+				z = b.FFromSigned(x, w)
+			case ir.OpFFromUnsigned:
+				z = b.FFromUnsigned(x, w)
+			case ir.OpFToSigned:
+				z, float = b.FToSignedWith(ir.ConversionSaturate, x, w), false
+			default:
+				z, float = b.FToUnsignedWith(ir.ConversionSaturate, x, w), false
+			}
+			if float {
+				z = b.SelectLanes(b.VFCompare(z, ir.FloatUnordered, z), b.ConstVector(typ, make([]byte, 16)), z)
+			}
+			b.VStore(b.Add(base, b.ConstNative(32)), z)
+			next := b.Sub(b.Get(i), b.ConstNative(1))
+			b.Set(i, next)
+			b.Branch(b.Compare(next, ir.BranchNotEqual, b.ConstNative(0)), loop)
+			b.Return(b.ConstNative(0))
+			p, err := testFinishRaw(b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
+				code, err := n.Compile(p, compile.TargetSpec{Tier: tier}, compile.Func{ABI: abi.C})
+				if err != nil {
+					t.Fatalf("%v %v: %v", o, tier, err)
+				}
+				lanes := int(typ.Lanes)
+				// Every (x, y) pair of edges, lanes pairs per run.
+				var pairs [][2]float64
+				for _, a := range edges {
+					for _, c := range edges {
+						pairs = append(pairs, [2]float64{a, c})
+					}
+				}
+				for k := 0; k < len(pairs); k += lanes {
+					buffer := func() []byte {
+						out := make([]byte, 48)
+						for j := range lanes {
+							pair := pairs[(k+j)%len(pairs)]
+							for v := range 2 {
+								if w == 32 {
+									binary.LittleEndian.PutUint32(out[16*v+4*j:], math.Float32bits(float32(pair[v])))
+								} else {
+									binary.LittleEndian.PutUint64(out[16*v+8*j:], math.Float64bits(pair[v]))
+								}
+							}
+						}
+						return out
+					}
+					want, got := buffer(), buffer()
+					if _, err := irinterp.Run(p, []uint64{uint64(uintptr(unsafe.Pointer(&want[0]))), 1}, nil); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := code.Call(uintptr(unsafe.Pointer(&got[0])), 1); err != nil {
+						t.Fatal(err)
+					}
+					if !slices.Equal(got, want) {
+						t.Errorf("%v of %d-bit lanes, %v, pairs %v: % x, want % x", o, w, tier, pairs[k:min(k+lanes, len(pairs))], got[32:], want[32:])
+					}
+				}
+				code.Close()
+			}
+		}
+	}
+}

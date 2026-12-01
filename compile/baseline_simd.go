@@ -129,6 +129,17 @@ func baselineNativeVector(arch string, o ir.Opcode, t ir.Type, power10 bool) boo
 	case ir.OpVCompare, ir.OpVFCompare, ir.OpVMaskBits, ir.OpVMaskVector, ir.OpSelect:
 		// The legalizer decides these (vectorLegalizer.nativeMask).
 		return baselineNativeMasks(arch)
+	case ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMin, ir.OpFMax, ir.OpFSqrt,
+		ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned:
+		// Float lanes (FORMS batch B). SSE2 converts only 32-bit lanes,
+		// and not to unsigned integers.
+		switch arch {
+		case "arm64":
+			return floatLanes(t)
+		case "amd64":
+			return floatLanes(t) && o != ir.OpFToUnsigned && (t.LaneBits == 32 || o != ir.OpFFromSigned && o != ir.OpFFromUnsigned && o != ir.OpFToSigned)
+		}
+		return false
 	case ir.OpVConst:
 		// The engines with a literal pool (baselineLiteralArch).
 		return arch == "arm64" || arch == "amd64"
@@ -180,6 +191,11 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 	case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor:
 		o = bOpVBinary
 	case ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight:
+		o = bOpVShift
+	case ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMin, ir.OpFMax:
+		o = bOpVBinary
+	case ir.OpFSqrt, ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned:
+		// One vector and an immediate (a conversion's semantics).
 		o = bOpVShift
 	case ir.OpVExtendUnsigned, ir.OpVExtendSigned:
 		// One vector and an immediate (the half), as a shift has.
@@ -420,9 +436,10 @@ func (e *baselineEngine) lowerVector(r *bRec, dst int8, src [3]int8) {
 		p.sub, p.c = uint8(r.x), src[1]
 		if e.archID == archAMD64 && p.a == p.c && p.a != p.b {
 			// SSE2 is two-address: the encoder first copies B to A,
-			// which must not hold C. Its compares accept every aliasing.
+			// which must not hold C. Its compares and float lanes accept
+			// every aliasing.
 			switch o := ir.Opcode(r.x); o {
-			case ir.OpVCompare, ir.OpVFCompare:
+			case ir.OpVCompare, ir.OpVFCompare, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMin, ir.OpFMax:
 			case ir.OpAdd, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor:
 				p.b, p.c = p.c, p.b
 			default:

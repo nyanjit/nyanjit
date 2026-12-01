@@ -309,6 +309,14 @@ func vectorPlan(code []byte, ins machine.Instruction, stack abi.StackPractice, h
 				line("%s %s, %s", step.name, vn(step.dst), vn(step.src))
 			}
 		}
+	case op.OpFAdd, op.OpFSub, op.OpFMul, op.OpFDiv, op.OpFMin, op.OpFMax, op.OpFSqrt,
+		op.OpFFromSigned, op.OpFFromUnsigned, op.OpFToSigned, op.OpFToUnsigned:
+		plan, ok := planFloat(ins, a, b, c)
+		if !ok {
+			return code, machine.ErrUnsupportedOperation
+		}
+		code = appendMask(code, plan, lines)
+		mark = len(code)
 	case op.OpVCompare, op.OpVFCompare, op.OpSelect, op.OpVMaskBits:
 		if ins.Arithmetic == op.OpVMaskBits {
 			a = uint8(ins.A)

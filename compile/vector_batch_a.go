@@ -155,6 +155,25 @@ func (l *vectorLegalizer) reinterpretLanes(in []int, from, to uint8) []int {
 	return out
 }
 
+// isFloatLaneOperation reports whether o is float arithmetic or a
+// conversion, which on vectors works on float lanes.
+func isFloatLaneOperation(o ir.Opcode) bool {
+	switch o {
+	case ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMin, ir.OpFMax:
+		return true
+	}
+	return isUnaryFloatLane(o)
+}
+
+// isUnaryFloatLane reports whether float lane operation o has one operand.
+func isUnaryFloatLane(o ir.Opcode) bool {
+	switch o {
+	case ir.OpFSqrt, ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned:
+		return true
+	}
+	return false
+}
+
 // floatLanes reports whether t is a vector of binary32 or binary64 lanes,
 // as ir requires of vector float operations.
 func floatLanes(t ir.Type) bool {

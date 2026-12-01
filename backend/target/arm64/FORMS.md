@@ -386,6 +386,13 @@ encoder.
 | `OpVector` | `V=A:0,B:1,C:2,D:3 Bits=8 Arith=OpSelect` | 8 | Mask select: lanes of C where mask B is set, else of D. MOV A, B and BSL. |
 | `OpVector` | `V=A:1,B:1,C:2,D:3 Bits=32 Arith=OpSelect` | 4 | BSL when A is the mask; BIT when A is D; BIF when A is C. |
 | `OpVector` | `V=A:0,B:1,C:2 Bits=8 Arith=OpSelect` | rejected | D is required. |
+| `OpVector` | `V=A:0,B:1,C:2 Bits=32 Arith=OpFAdd` | 4 | Float lanes (FORMS batch B), binary32 (.4S) or binary64 (.2D) by Bits: FADD; OpFSub FSUB, OpFMul FMUL, OpFDiv FDIV. |
+| `OpVector` | `V=A:0,B:1,C:2 Bits=64 Arith=OpFMin` | 4 | FMIN; OpFMax FMAX. Both are the IEEE 754-2019 minimum and maximum (a NaN when either operand is one, -0 below +0). |
+| `OpVector` | `V=A:0,B:1 Bits=32 Arith=OpFSqrt` | 4 | FSQRT. |
+| `OpVector` | `V=A:0,B:1 Bits=64 Arith=OpFFromSigned` | 4 | SCVTF from integer lanes of the same width; OpFFromUnsigned UCVTF. |
+| `OpVector` | `V=A:0,B:1 Bits=32 Imm=1 Arith=OpFToSigned` | 4 | FCVTZS to integer lanes of the same width; OpFToUnsigned FCVTZU. They saturate and give 0 for NaN, so Imm (the ConversionSemantics) may be 0 or 1. |
+| `OpVector` | `V=A:0,B:1 Bits=32 Imm=2 Arith=OpFToSigned` | rejected | Not a ConversionSemantics. |
+| `OpVector` | `V=A:0,B:1,C:2 Bits=16 Arith=OpFAdd` | rejected | Bits must be 32 or 64. |
 | `OpVector` | `V=A:0,B:1,C:2 Bits=32 Arith=OpAdd` | 4 | Lane-wise ADD, SUB or MUL. OpAnd, OpOr and OpXor ignore the lane width. |
 | `OpVector` | `V=A:0,B:1,C:2 Bits=8 Arith=OpXor` | 4 | EOR 16B. |
 | `OpVector` | `V=A:0,B:1,C:2 Bits=64 Arith=OpMul` | rejected | NEON has no 64-bit lane multiply. |
