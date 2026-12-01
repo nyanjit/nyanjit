@@ -1389,10 +1389,14 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
     128 bits across blocks (lanes);
   - batch A done (JOURNAL 2026-11-30 "Vector API batch A"): every new
     operation is lowered lane by lane on every target, OpVReinterpret is
-    native (free) in the engine. Native forms for float lanes, VFCompare,
-    mask select and mask vector, narrowing and min/max are FORMS rows per
-    target and need approval; the engine also needs mask records (a native
-    compare is usable only by OpVMaskBits today, onlyMaskBits);
+    native (free) in the engine. FORMS batch B approved 2026-12-01
+    (forms-batch-b.md): milestone 1, native masks on arm64, done (JOURNAL
+    2026-12-01). Left: masks on amd64, loong64, ppc64le; float lanes,
+    narrowing, min/max and 8/16/64-bit shifts per target; masks across
+    blocks and in Vars (lanes today);
+  - TestVariableSlotsSortScaling fails now and then under a parallel full
+    suite (a 16x timing ratio near its bound) and passes alone; seen
+    2026-11-30 and 2026-12-01 on this host;
   - native shifts and rotates of 8-, 16- and 64-bit lanes on arm64 and
     amd64 (both encoders and the SSA pipeline do 32-bit lanes only): a
     16x8 loop that rotates lanes runs 1.7x faster native than by lanes

@@ -7669,3 +7669,59 @@ Gates (milestone): host suites, allocation-checker and poison builds, vet
 on six targets; under QEMU the conformance corpus and the compile
 package's vector tests on amd64 and loong64 (guest LSX), the targets whose
 code changed besides the arm64 host.
+
+
+## 2026-12-01 — FORMS batch B, milestone 1: native masks in the engine on arm64
+
+The user approved FORMS batch B on 2026-12-01
+(`.agents/docs/forms-batch-b.md`): native forms for
+batch A's operations and integer lanes, with native masks as vectors of
+all-ones or zero lanes in the engine. First milestone, as planned: masks
+and mask select, on arm64.
+
+Encoder (backend/target/arm64/vector_masks.go): OpVCompare at every width
+and BranchCondition (CMEQ, CMGT, CMGE, CMHI, CMHS with swaps; NotEqual adds
+MVN); OpVFCompare for all 14 FloatConditions on 32- and 64-bit lanes
+(FCMEQ, FCMGT, FCMGE with swaps; each odd condition is its even partner
+and MVN; Ordered and OrderedNotEqual OR two compares through V31);
+OpVMaskBits of 16-, 32- and 64-bit lanes (XTN to bytes in V31, then the
+byte path); OpSelect with a mask (BSL when A is the mask, BIT when A is
+the false operand, BIF when A is the true one, else MOV and BSL).
+OpVector's operands gain D (the select's false operand). All 161 words the
+forms produce match GNU as 2.42.
+
+Decision: OpVMaskBits takes the mask's lane width in Imm, not Bits. The SSA
+pipeline already sends Bits as the result width; reading Bits as the lane
+width broke its byte masks (TestSIMDByteMask9249AndRandomMasks and three
+others caught it at once). Imm 0 keeps the byte path.
+
+Engine: compares record as the binary vector record with the condition in
+imm and the input lane width; mask bits as the extract record (x =
+OpVMaskBits, Imm the lane width); OpVMaskVector as a copy; a mask select
+as a new three-vector record bOpVSelect (249, below bOpCopy: the engine's
+opcode space for vector records is full up to the hardening records). A
+function with native mask packing on arm64 drops V30 from allocation, as
+for shuffles. The legalizer makes a compare native in engine mode only
+when every use is a native mask consumer at its lane width (mask bits, a
+mask select, mask to vector) in straight-line code, since a native mask
+has no lanes to extract (nativeMaskUses); masks crossing blocks or in Vars
+stay lanes. Multi-piece masks pack per piece and join.
+
+Tests: the random control-program generator gains compares feeding mask
+selects and mask vectors, float compares on reinterpreted lanes, and mask
+bits; TestBaselineShufflePressure gains mask packing with 31 live vectors.
+Planted faults: Less without its swap (36 conformance failures), float
+negations dropped (112), BIT/BIF swapped (36), native compares regardless
+of their uses (1 each: an invalid legalized program), a wrong join shift
+for multi-piece mask bits (148), V30 left allocatable with mask packing
+(the pressure test, after its mask case stopped building a shuffle too).
+
+Listing harness: only arm64 changes (1,390 rows: TierBaseline compare,
+float compare, mask vector and select programs, and one control program
+at both tiers), no status changes; the five other targets are
+byte-identical.
+
+Gates: host suites (all packages, backend), allocation-checker and poison
+builds, vet on six targets. TestVariableSlotsSortScaling failed once in the
+allocation-checker build under the parallel suite and passes alone here
+and on clean main (a timing ratio under load).
