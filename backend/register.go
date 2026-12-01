@@ -2,15 +2,17 @@ package backend
 
 import "iter"
 
-// Register is a target-specific physical register ordinal. Ordinals 64 to 95
-// name the FP/vector register file; see VectorRegister.
+// Register is a target-specific physical register ordinal. Ordinals 64 to
+// 127 name the FP/vector register file; see VectorRegister.
 type Register uint8
 
 // VectorRegister identifies SIMD storage without aliasing a GPR ordinal.
+// number is below 64. A target whose file is smaller rejects the numbers
+// past it; only ppc64 has 64 (VSR0-63).
 func VectorRegister(number uint8) Register { return Register(64 + number) }
 
 // IsVectorRegister reports the vector register file.
-func IsVectorRegister(r Register) bool { return r >= 64 && r < 96 }
+func IsVectorRegister(r Register) bool { return r >= 64 && r < 128 }
 
 // VectorNumber returns the architecture's SIMD ordinal.
 func VectorNumber(r Register) uint8 { return uint8(r) - 64 }

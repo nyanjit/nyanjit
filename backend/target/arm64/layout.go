@@ -175,6 +175,10 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 		return 0
 	}
 	if ins.Op == machine.OpConst && backend.IsVectorRegister(ins.A) {
+		// Ahead of the validation pass: the register must be one of V0-V31.
+		if !validVectorRegister(ins.A) {
+			return 0
+		}
 		_, ok := floatImmediate(ins.Bits, ins.Imm)
 		if ok {
 			return 4

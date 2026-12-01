@@ -20,6 +20,8 @@ var registerNames = func() (names [256]string) {
 	for n := range uint8(32) {
 		names[n] = "R" + strconv.Itoa(int(n))
 		names[backend.VectorRegister(n)] = "F" + strconv.Itoa(int(n))
+		// VSR32-63 are the VMX registers.
+		names[backend.VectorRegister(32+n)] = "V" + strconv.Itoa(int(n))
 	}
 	return
 }()

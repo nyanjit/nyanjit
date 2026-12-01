@@ -261,6 +261,10 @@ func newBaselineEngine(t *resolvedTarget, f Func) (*baselineEngine, error) {
 	if e.options.ManagedCalls {
 		e.managedModel()
 	}
+	e.emit.ppc = nil
+	if _, ok := arch.(ppc64BaselineArch); ok {
+		e.emit.ppc = ppc64EmitterFor(&e.options)
+	}
 	e.scopes = append(e.scopes, bScope{parent: -1, enter: -1, position: -1, block: -1})
 	e.scopeStack = append(e.scopeStack, 0)
 	return e, nil

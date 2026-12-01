@@ -420,6 +420,8 @@ func (p *expansion) operation(ins machine.Instruction, pc int) error {
 		return p.fpDataMemory(ins, load, data)
 	}
 	switch ins.Op {
+	case machine.OpVector, machine.OpVectorMove, machine.OpVectorSpill, machine.OpVectorReload:
+		return p.vector(ins)
 	case machine.OpLiteralLoad:
 		if pc < 0 || pc > math.MaxInt-8 || ins.Disp > math.MaxInt64 {
 			return backend.ErrBackendLimit
@@ -968,6 +970,9 @@ func (e *Emitter) ImplicitWrites(ins machine.Instruction) []backend.Register {
 }
 
 func (ins Instruction) writesGeneral() bool {
+	if isVectorForm(ins) {
+		return vectorWritesGeneral(ins)
+	}
 	switch ins.Op {
 	case Std, Stdx, Stdbrx, Stb, Sth, Stw, stbx, sthx, stwx, Stdu, Stdux, Cmp, Cmpl, Cmpi, Cmpli, B, Bc, Blr, Mtlr, Mtctr, Bctrl, Bctr, Sc, Mcrxrx, Sync, Isync, SpeculationBarrier, Lfd, Stfd, Lfs, stfs, lfsx, lfdx, stfsx, stfdx, Fmr, Fneg, Fabs, Lvx, Stvx, Mtcrf, Mtvsrd, Mtvsrwa, Mtvsrwz, Xscvspdpn, Xscvdpspn, Xxsldwi, Fadd, Fsub, Fmul, Fdiv, Fmadd, Fsqrt, Frsp,
 		Fcfid, Fcfidu, Fctidz, Fctiduz, Fctiwz, Fctiwuz, Fcmpu, Cror, Crnor, tableWord, stbcx, sthcx, stwcx, stdcx:

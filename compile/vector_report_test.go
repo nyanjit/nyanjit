@@ -93,6 +93,14 @@ func TestSIMDShiftQueriesAndReports(t *testing.T) {
 							want = abi.Expanded
 						}
 					}
+					// On ppc64le VectorInfo describes the engine, which
+					// splats the count; the SSA pipeline's own report,
+					// read below, stays scalar (TestPPC64VectorInfo
+					// compares VectorInfo with Lower's report).
+					wantReport := want
+					if !scalar && arch == "ppc64le" {
+						want = abi.Expanded
+					}
 					info := target.Vectors()
 					if got := info.Lowering(op, typ); got != want {
 						t.Fatalf("%s width=%d op=%v scalar=%t: query %v want %v", arch, bits, op, scalar, got, want)
@@ -125,8 +133,8 @@ func TestSIMDShiftQueriesAndReports(t *testing.T) {
 					for _, operation := range input.vectorOperations {
 						if ir.Opcode(operation.Operation) == op {
 							found = true
-							if operation.Lowering != want {
-								t.Fatalf("%s width=%d op=%v scalar=%t: report %v want %v", arch, bits, op, scalar, operation.Lowering, want)
+							if operation.Lowering != wantReport {
+								t.Fatalf("%s width=%d op=%v scalar=%t: report %v want %v", arch, bits, op, scalar, operation.Lowering, wantReport)
 							}
 						}
 					}

@@ -22,8 +22,8 @@ func overlayListing(t *testing.T, dir string, ins machine.Instruction, row formR
 	if dir == "ppc64" {
 		profile, _ := abi.NewPPC64Profile("ppc64le", abi.C)
 		level := abi.PPC64Power8
-		if row.power10 {
-			level = abi.PPC64Power10
+		if row.ppcLevel != 0 {
+			level = row.ppcLevel
 		}
 		e, err := ppc64.NewEmitterForCPU(profile, abi.StackPlatform, false, level)
 		if err != nil {
@@ -93,8 +93,8 @@ func TestDocumentedRegisterOverlays(t *testing.T) {
 				t.Fatal(err)
 			}
 			configured := target
-			if row.power10 {
-				configured = ppcFormTarget(t, abi.PPC64Power10)
+			if row.ppcLevel != 0 {
+				configured = ppcFormTarget(t, row.ppcLevel)
 			}
 			if row.lse {
 				cpu, _ := (abi.CPUProfile{Extensions: []string{"lse"}}).Resolved("arm64")

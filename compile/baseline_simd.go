@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"runtime"
 	"slices"
 
 	"github.com/moriyoshi/nyanjit/backend/abi"
@@ -9,13 +10,19 @@ import (
 	"github.com/moriyoshi/nyanjit/ir"
 )
 
-// Native vectors in the baseline engine (arm64, amd64 and loong64). The legalizer
+// Native vectors in the baseline engine (arm64, amd64, loong64 and ppc64le). The legalizer
 // splits a program's vectors into 128-bit pieces where baselineNativeVector
 // lists the operation and lowers the rest lane by lane (legalizeVectorsFor
 // with engine set); the engine records each piece as a vector record, keeps
 // it in the floating-point bank at 128 bits, spills it to a 16-byte slot and
 // encodes it with the target's vector encoder (machine.OpVector). A vector
 // is never live across a call: no register keeps all 128 bits there.
+//
+// ppc64le keeps a vector of bank register n in VMX register vn rather than
+// its FPR fn (ppc64VMX), so a vector never occupies a register whose vn is
+// callee-saved (baselineModel.vectorLock). Only the engine lowers ppc64le
+// vectors natively, at both tiers, with VSX detected or required
+// (engineVSX).
 //
 // Vector records are the engine's own opcodes, so that each has its shape
 // (operand banks and result) in baselineShapes. lane holds the lane width.
@@ -34,13 +41,17 @@ const (
 var _ [bOpVLoad - checkOpcodeEnd]struct{}
 
 // baselineNativeVectors reports whether Lower at TierBaseline lowers p's
-// vectors as native pieces: on arm64, amd64 and loong64 (with LSX), outside Harden (which
-// rewrites constants and shifts lane-blind) and the allocation checker
-// (which models 8-byte slots), in programs without control flow or Vars.
+// vectors as native pieces: on arm64, amd64, loong64 (with LSX) and ppc64le
+// (with VSX), outside Harden (which rewrites constants and shifts
+// lane-blind) and the allocation checker (which models 8-byte slots), in
+// programs without control flow or Vars.
 func baselineNativeVectors(t Target, f Func, p *ir.Program) bool {
 	arch := t.resolved().architecture
-	if arch != "arm64" && arch != "amd64" && arch != "loong64" || f.Harden || allocationCheckEnabled || p.Control != nil || len(p.Variables) != 0 || !programHasVectors(p) {
+	if arch != "arm64" && arch != "amd64" && arch != "loong64" && arch != "ppc64le" || f.Harden || allocationCheckEnabled || p.Control != nil || len(p.Variables) != 0 || !programHasVectors(p) {
 		return false
+	}
+	if arch == "ppc64le" {
+		return engineVSX(t.resolved().options(f))
 	}
 	for _, feature := range vectorInfo(t.resolved().options(f)).Features {
 		if feature == "neon" || feature == "sse2" || feature == "lsx" {
@@ -50,10 +61,58 @@ func baselineNativeVectors(t Target, f Func, p *ir.Program) bool {
 	return false
 }
 
+// engineVSX reports whether options target ppc64le with VSX: detected under
+// VectorsAuto, or required. The engine alone lowers ppc64le vectors
+// natively, at both tiers (lowerBaseline); the SSA pipeline scalarizes
+// them.
+func engineVSX(options compileOptions) bool {
+	arch := options.Architecture
+	if arch == "" {
+		arch = runtime.GOARCH
+	}
+	if arch != "ppc64le" {
+		return false
+	}
+	if options.Features != nil {
+		return slices.Contains(options.Features, "vsx")
+	}
+	return resolvedFeatures(options).Has("vsx")
+}
+
+// ppc64InfoLowering is VectorInfo's answer on ppc64le, where only the
+// engine lowers vectors natively: the pieces it encodes, as in a
+// straight-line program without Vars.
+func ppc64InfoLowering(o ir.Opcode, t ir.Type, power10 bool) abi.VectorLowering {
+	if t.Kind != ir.VectorKind || t.Bits()%128 != 0 || laneMove(o) {
+		return abi.Scalarized
+	}
+	piece := ir.Vec(128/uint16(t.LaneBits), t.LaneBits)
+	if !baselineNativeVector("ppc64le", o, piece, power10) {
+		return abi.Scalarized
+	}
+	if t.Bits() > 128 {
+		return abi.Split
+	}
+	return ppc64VectorLowering(o, piece)
+}
+
 // baselineNativeVector reports whether the engine encodes IR operation o
 // of type t on arch as a native 128-bit piece: a subset of what the target
-// encoder does natively (nativeVectorOperation).
-func baselineNativeVector(arch string, o ir.Opcode, t ir.Type) bool {
+// encoder does natively (nativeVectorOperation, and on ppc64le the VMX
+// forms of backend/target/ppc64). power10 marks a POWER10 ppc64le target.
+func baselineNativeVector(arch string, o ir.Opcode, t ir.Type, power10 bool) bool {
+	if arch == "ppc64le" {
+		switch o {
+		case ir.OpVLoad, ir.OpVStore, ir.OpVZero, ir.OpVSplat, ir.OpVExtract, ir.OpVInsert, ir.OpVInsertZero, ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor,
+			ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight:
+			return true
+		case ir.OpMul:
+			// vmulld (64-bit lanes) needs POWER10; 8-bit lanes have no
+			// modular multiply.
+			return t.LaneBits == 16 || t.LaneBits == 32 || t.LaneBits == 64 && power10
+		}
+		return false
+	}
 	switch o {
 	case ir.OpVLoad, ir.OpVStore, ir.OpVZero, ir.OpVSplat, ir.OpVExtract, ir.OpVInsertZero, ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor:
 		return true
@@ -67,6 +126,20 @@ func baselineNativeVector(arch string, o ir.Opcode, t ir.Type) bool {
 		return arch == "loong64"
 	}
 	return false
+}
+
+// ppc64VectorLowering classifies a piece the engine lowers natively on
+// ppc64le: Native where POWER9 has one instruction, Expanded otherwise.
+func ppc64VectorLowering(o ir.Opcode, t ir.Type) abi.VectorLowering {
+	switch o {
+	case ir.OpVLoad, ir.OpVStore, ir.OpVZero, ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor:
+		return abi.Native
+	case ir.OpMul:
+		if t.LaneBits == 32 || t.LaneBits == 64 {
+			return abi.Native
+		}
+	}
+	return abi.Expanded
 }
 
 // vectorRecord records vector instruction id of block b: a 128-bit piece
@@ -150,16 +223,21 @@ func (e *baselineEngine) isVector(v uint32) bool {
 }
 
 // vectorSlot returns a new 16-byte slot pair, the first of its two slots.
-// arm64 addresses a Q register's slot with an offset scaled by 16.
+// arm64 addresses a Q register's slot with an offset scaled by 16, and
+// POWER9 lxv and stxv take a 16-byte aligned displacement (128 + 8*slot
+// from r1; other ppc64le offsets fall back to lxvd2x and stxvd2x).
 func (e *baselineEngine) vectorSlot() int32 {
 	a := &e.alloc
 	s := a.nslots
-	off := s
-	if e.options.Stack == abi.StackPlatform {
-		off += 1 + int32(e.m.goHomes)
-	}
-	if e.archID == archARM64 && off%2 != 0 {
-		s++
+	switch {
+	case e.archID == archARM64:
+		off := s
+		if e.options.Stack == abi.StackPlatform {
+			off += 1 + int32(e.m.goHomes)
+		}
+		s += off % 2
+	case e.target.architecture == "ppc64le":
+		s += s % 2
 	}
 	a.nslots = s + 2
 	return s

@@ -353,9 +353,11 @@ type formRow struct {
 	example string
 	bytes   string // a decimal size, "rejected" or "unsupported"
 	lse     bool
-	power10 bool
+	// ppcLevel is the POWER level of a "CPU=power9 " or "CPU=power10 "
+	// prefix; zero is the POWER8 baseline.
+	ppcLevel abi.PPC64CPU
 	// cpu holds the extensions of a "CPU=ext[,ext] " prefix other than
-	// lse and power10, for amd64, i386 and riscv64.
+	// lse and the POWER levels, for amd64, i386 and riscv64.
 	cpu []string
 }
 
@@ -394,16 +396,18 @@ func readForms(path string) ([]formRow, error) {
 		if lse {
 			example = rest
 		}
-		rest, power10 := strings.CutPrefix(example, "CPU=power10 ")
-		if power10 {
-			example = rest
+		var ppcLevel abi.PPC64CPU
+		for prefix, level := range map[string]abi.PPC64CPU{"CPU=power9 ": abi.PPC64Power9, "CPU=power10 ": abi.PPC64Power10} {
+			if rest, ok := strings.CutPrefix(example, prefix); ok {
+				example, ppcLevel = rest, level
+			}
 		}
 		var cpu []string
 		if rest, ok := strings.CutPrefix(example, "CPU="); ok {
 			extensions, tail, _ := strings.Cut(rest, " ")
 			cpu, example = strings.Split(extensions, ","), tail
 		}
-		rows = append(rows, formRow{line: line, opcode: opcode, example: example, bytes: strings.TrimSpace(cells[3]), lse: lse, power10: power10, cpu: cpu})
+		rows = append(rows, formRow{line: line, opcode: opcode, example: example, bytes: strings.TrimSpace(cells[3]), lse: lse, ppcLevel: ppcLevel, cpu: cpu})
 	}
 	return rows, scanner.Err()
 }
@@ -480,12 +484,12 @@ func TestDocumentedForms(t *testing.T) {
 						}
 					}
 				}
-				if row.power10 {
+				if row.ppcLevel != 0 {
 					if target.dir != "ppc64" {
-						t.Errorf("%s: POWER10 profile requires ppc64", where)
+						t.Errorf("%s: a POWER level requires ppc64", where)
 						continue
 					}
-					configured = ppcFormTarget(t, abi.PPC64Power10)
+					configured = ppcFormTarget(t, row.ppcLevel)
 				}
 				ins, err := parseForm(row.opcode, example)
 				if err != nil {

@@ -99,8 +99,8 @@ func Lower(t Target, program ir.Input, f Func) (*Unit, error) {
 		return lowerBaseline(t, program, f, true)
 	}
 	// TierOptimized lowers with the baseline engine where it can. Programs
-	// with vector operations, which the SSA pipeline lowers natively, and
-	// any the engine refuses (a limit, an operation it does not implement)
+	// with vector operations, which the SSA pipeline lowers natively (but
+	// on ppc64le, see lowerBaseline), and any the engine refuses (a limit, an operation it does not implement)
 	// take the SSA pipeline, whose result and errors are the tier's. A
 	// goroutine-stack entry whose engine frame Bind refuses takes the SSA
 	// pipeline's unit if that one's frame fits.

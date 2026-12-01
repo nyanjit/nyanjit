@@ -47,6 +47,10 @@ type baselineModel struct {
 	callPush int
 	// saved is the mask of calleeSavedGP and calleeSavedFP.
 	saved uint64
+	// vectorLock are the floating-point registers a 128-bit vector never
+	// occupies: ppc64le keeps vectors in VMX registers, of which v20-v31
+	// are callee-saved in full, while the bank saves only the FPRs.
+	vectorLock uint64
 	// pinAvoid are allocatable caller-saved registers that never hold a
 	// pinned Var, such as those fixed-register operations vacate.
 	pinAvoid uint64

@@ -14,6 +14,7 @@ import (
 	"github.com/moriyoshi/nyanjit/backend/execution"
 	"github.com/moriyoshi/nyanjit/backend/machine"
 	targetarm64 "github.com/moriyoshi/nyanjit/backend/target/arm64"
+	targetppc64 "github.com/moriyoshi/nyanjit/backend/target/ppc64"
 	"github.com/moriyoshi/nyanjit/ir"
 )
 
@@ -30,6 +31,9 @@ type baselineEmitState struct {
 	sizeErr     bool
 	phys        []bPhys
 	labels      []int32
+	// ppc is the ppc64le emitter for the function's options, which
+	// ppc64EmitterFor would look up per instruction.
+	ppc *targetppc64.Emitter
 	// pool holds the literal pool's entries from poolBase; poolIndex maps
 	// a value to its entry.
 	pool      []uint64
@@ -689,16 +693,23 @@ func lowerBaseline(t Target, program ir.Input, f Func, scalarize bool) (*Unit, e
 		return nil, err
 	}
 	source := &view
-	if !scalarize && programHasVectors(source) {
+	// At TierOptimized (scalarize false), vectors take the SSA pipeline,
+	// except on ppc64le, whose SSA pipeline scalarizes them: there the
+	// engine lowers the programs in which it has a native piece.
+	native := (scalarize || t.resolved().architecture == "ppc64le") && baselineNativeVectors(t, f, source)
+	if !scalarize && !native && programHasVectors(source) {
 		return nil, errBaselineVectors
 	}
 	var vectorOperations []abi.VectorOperation
-	if scalarize && baselineNativeVectors(t, f, source) {
+	if native {
 		// The engine lowers the native pieces itself; the legalizer
 		// scalarizes the rest lane by lane.
 		scalar, ops, err := legalizeVectorsFor(source, t.resolved().options(f), false, true)
 		if err != nil {
 			return nil, err
+		}
+		if !scalarize && !slices.ContainsFunc(ops, func(o abi.VectorOperation) bool { return o.Lowering != abi.Scalarized }) {
+			return nil, errBaselineVectors
 		}
 		source, vectorOperations = scalar, ops
 		s, err := newBaselineStream(t, f)

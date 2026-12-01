@@ -1860,7 +1860,7 @@ func (e *baselineEngine) use(v uint32, bank uint8, lock *uint64) int8 {
 			*lock |= regBit(s.reg)
 			return s.reg
 		}
-		t := e.allocReg(bank, *lock|regBit(s.reg), -1, false)
+		t := e.allocReg(bank, *lock|regBit(s.reg)|e.vectorLock(v), -1, false)
 		e.put(bPhys{k: pkMove, w: e.valueBits(v), a: t, b: s.reg})
 		a.used |= regBit(t)
 		*lock |= regBit(t)
@@ -1872,7 +1872,7 @@ func (e *baselineEngine) use(v uint32, bank uint8, lock *uint64) int8 {
 			return r
 		}
 	}
-	r := e.allocReg(bank, *lock, -1, false)
+	r := e.allocReg(bank, *lock|e.vectorLock(v), -1, false)
 	e.load(r, v)
 	e.bind(v, r)
 	*lock |= regBit(r)
@@ -1974,9 +1974,18 @@ func (e *baselineEngine) def(i uint32, bank uint8, lock uint64) int8 {
 	} else if next == blk.end && blk.term == ir.TermReturn && blk.result == i && bank == bankGP {
 		hint = e.m.results[0]
 	}
-	r := e.allocReg(bank, lock, hint, e.hasCall && e.liveAcrossCall(i))
+	r := e.allocReg(bank, lock|e.vectorLock(i), hint, e.hasCall && e.liveAcrossCall(i))
 	e.bind(i, r)
 	return r
+}
+
+// vectorLock is the model's vectorLock when v is a vector, and otherwise
+// no register.
+func (e *baselineEngine) vectorLock(v uint32) uint64 {
+	if e.m.vectorLock == 0 || !e.isVector(v) {
+		return 0
+	}
+	return e.m.vectorLock
 }
 
 // liveAcrossCall reports whether v's next use lies beyond a call in the

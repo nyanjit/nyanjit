@@ -1,4 +1,4 @@
-//go:build linux && (arm64 || amd64 || loong64)
+//go:build linux && (arm64 || amd64 || loong64 || ppc64le)
 
 package compile_test
 

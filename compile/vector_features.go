@@ -50,6 +50,10 @@ func vectorInfo(options compileOptions) VectorInfo {
 			if profile.Has("lsx") {
 				features = []string{"lsx"}
 			}
+		case "ppc64le":
+			if profile.Has("vsx") {
+				features = []string{"vsx"}
+			}
 		}
 	}
 	// Carryless multiplication uses the SSE2 or NEON register file, even when
@@ -65,8 +69,9 @@ func vectorInfo(options compileOptions) VectorInfo {
 	}
 	enabled := false
 	for _, f := range features {
-		enabled = enabled || (arch == "amd64" || arch == "386") && f == "sse2" || arch == "arm64" && f == "neon" || arch == "loong64" && f == "lsx"
+		enabled = enabled || (arch == "amd64" || arch == "386") && f == "sse2" || arch == "arm64" && f == "neon" || arch == "loong64" && f == "lsx" || arch == "ppc64le" && f == "vsx"
 	}
+	power10 := enabled && arch == "ppc64le" && ppcLevel(options) == abi.PPC64Power10
 	// Unchecked internal callers can still pass an invalid request; it lowers
 	// with scalar lanes.
 	valid := validateVectorFeatures(options) == nil
@@ -77,6 +82,9 @@ func vectorInfo(options compileOptions) VectorInfo {
 	info.Lowering = func(operation ir.Opcode, t ir.Type, condition ...ir.BranchCondition) abi.VectorLowering {
 		if !valid || !enabled || !t.Valid() {
 			return abi.Scalarized
+		}
+		if arch == "ppc64le" {
+			return ppc64InfoLowering(operation, t, power10)
 		}
 		if operation == ir.OpVCompare && (len(condition) != 1 || condition[0] != ir.BranchEqual || t != ir.Vec(16, 8)) {
 			return abi.Scalarized
@@ -147,7 +155,7 @@ func validateVectorFeatures(options compileOptions) error {
 		arch = runtime.GOARCH
 	}
 	for _, f := range options.Features {
-		if !((f == "sse2" || f == "pclmulqdq") && (arch == "amd64" || arch == "386") || (f == "neon" || f == "pmull") && arch == "arm64" || (f == "lsx" || f == "lasx") && arch == "loong64") {
+		if !((f == "sse2" || f == "pclmulqdq") && (arch == "amd64" || arch == "386") || (f == "neon" || f == "pmull") && arch == "arm64" || (f == "lsx" || f == "lasx") && arch == "loong64" || f == "vsx" && arch == "ppc64le") {
 			return fmt.Errorf("SIMD feature %q is unavailable for %s: %w", f, arch, ErrBackendLimit)
 		}
 	}

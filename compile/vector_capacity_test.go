@@ -25,7 +25,7 @@ func checkVectorCapacity(t *testing.T, source *ir.Program, options compileOption
 	l := vectorLegalizer{source: source, out: &ir.Program{}, arch: arch, bits: bits,
 		byteMemory: byteMemory, info: info, values: make([]legalizedValue, len(source.Instructions)),
 		boundary: make([]int, len(source.Instructions)+1)}
-	l.native = info.PreferredBits != 0 && source.Control == nil && len(source.Variables) == 0
+	l.native = legalizerNative(info, false) && source.Control == nil && len(source.Variables) == 0
 	l.initializeVariables()
 	if len(source.StackAreas) != 0 {
 		l.prepareStack()

@@ -18,7 +18,9 @@ for forms that are not listed; it returns 0 for a form it cannot expand.
 General registers r0..r31 are `backend.Register` 0..31 and are named by
 `Policy.RegisterName` (`R3`). The floating-point operands of the float opcodes
 are FPR/VSR n, written as `backend.VectorRegister(n)` (`V=A:n`). Most float
-opcodes also accept a GP register that holds the IEEE bit pattern. Register
+opcodes also accept a GP register that holds the IEEE bit pattern.
+`backend.VectorRegister(32+n)` is the VMX register vn (VSR 32+n), named `Vn`;
+only the vector forms take one (see Vectors), and the float forms reject them. Register
 numbers above 31 in a GP role are rejected by the encoder. Several registers
 are reserved:
 
@@ -30,6 +32,7 @@ are reserved:
 - r29 is the workspace and the spill base without a platform stack.
 - f0..f2 (vs0..vs2) are temporaries for GP to FP transfers, and f0 also
   holds the result of a float to integer conversion.
+- v0 and v1 (vs32 and vs33) are vector expansion temporaries.
 
 The C allocator uses r3..r10.
 
@@ -418,15 +421,84 @@ GP operands are mixed in.
 
 ## Vectors
 
+Vectors live in the VMX registers v2..v31, written `V=A:34`..`V=A:63`
+(`backend.VectorRegister(32+n)`, named `Vn`). v0 and v1 are expansion
+temporaries and are rejected as operands, as are the FPR views
+`VectorRegister(0..31)`. GP operands may not be r0, r11 or r12. Every
+`OpVector` form needs Bits (the lane width) to be 8, 16, 32 or 64, and works on
+all 128 bits.
+
+A register holds a vector in memory order: the doubleword the ISA numbers 1
+holds bytes 0-7 and doubleword 0 bytes 8-15, so lane i of width w is bits
+(i*w) mod 64 of doubleword 1 - (i*w)/64. POWER8 little-endian `lxvd2x` and
+`stxvd2x` swap the doublewords, so loads and stores add an `xxswapd`
+(`xxpermdi` DM=2); POWER9 uses `lxvx` and `stxvx`. Spills and reloads use the
+same instruction pair for both directions and need no swap.
+
 | Opcode | Example | Bytes | Constraints |
 | --- | --- | --- | --- |
-| `OpVector` | — | unsupported | No vector operations on ppc64. |
-| `OpVector` | `V=A:1,B:2,C:3 Bits=8 Imm=0x0706050403020100 Disp=0x08090a0b0c0d0e0f Arith=OpVShuffle` | unsupported | Shuffles and broadcasts are scalarized. |
-| `OpVector` | `V=A:1,B:2 Bits=16 Arith=OpVExtendUnsigned` | unsupported | Widening extends are scalarized. |
-| `OpVector` | `V=A:1,B:2 Bits=64 Imm=1 Arith=OpVExtendSigned` | unsupported | |
-| `OpVectorMove` | — | unsupported | Not implemented. |
-| `OpVectorSpill` | — | unsupported | Not implemented. |
-| `OpVectorReload` | — | unsupported | Not implemented. |
+| `OpVector` | `V=A:36 B=4 Bits=32 Arith=OpVLoad` | 8 | `lxvd2x vs36,0,r4; xxswapd vs36,vs36`. |
+| `OpVector` | `CPU=power9 V=A:36 B=4 Bits=32 Arith=OpVLoad` | 4 | `lxvx vs36,0,r4`. |
+| `OpVector` | `V=A:36 B=4 Disp=48 Bits=32 Arith=OpVLoad` | 12 | A nonzero Disp is built in r11 and indexes B; it follows `OpConst` lengths. |
+| `OpVector` | `V=A:36 B=4 C=5 Bits=32 Indexed Arith=OpVLoad` | 8 | `lxvd2x vs36,r4,r5`: unscaled GP index C. |
+| `OpVector` | `V=A:36 B=4 C=5 Disp=16 Bits=32 Indexed Arith=OpVLoad` | rejected | Indexed requires Disp=0. |
+| `OpVector` | `V=A:36 B=0 Bits=32 Arith=OpVLoad` | rejected | r0 reads as zero as a base. |
+| `OpVector` | `V=A:4 B=5 Bits=32 Arith=OpVLoad` | rejected | A must be a VMX register. |
+| `OpVector` | `V=A:32 B=5 Bits=32 Arith=OpVLoad` | rejected | v0 and v1 are temporaries. |
+| `OpVector` | `V=A:36 B=5 Arith=OpVLoad` | rejected | Bits is required even for whole-register forms. |
+| `OpVector` | `A=4 V=B:36 Bits=32 Arith=OpVStore` | 8 | [A] = B: `xxswapd vs32,vs36; stxvd2x vs32,0,r4`. |
+| `OpVector` | `CPU=power9 A=4 V=B:36 Bits=32 Arith=OpVStore` | 4 | `stxvx`. |
+| `OpVector` | `A=4 V=B:36 C=5 Bits=64 Indexed Arith=OpVStore` | 8 | |
+| `OpVector` | `V=A:36 Bits=64 Arith=OpVZero` | 4 | `vxor`. |
+| `OpVector` | `V=A:36 B=4 Bits=8 Arith=OpVSplat` | 8 | `mtvsrd vs36,r4; vspltb v4,v4,7`. |
+| `OpVector` | `V=A:36 B=4 Bits=16 Arith=OpVSplat` | 8 | `vsplth`. |
+| `OpVector` | `V=A:36 B=4 Bits=32 Arith=OpVSplat` | 8 | `xxspltw`. |
+| `OpVector` | `V=A:36 B=4 Bits=64 Arith=OpVSplat` | 8 | `xxpermdi` DM=0. |
+| `OpVector` | `A=4 V=B:36 Bits=64 Imm=1 Arith=OpVExtract` | 4 | `mfvsrd`: lane 1 is doubleword 0. |
+| `OpVector` | `A=4 V=B:36 Bits=32 Imm=1 Arith=OpVExtract` | 12 | `xxswapd vs33` + `mfvsrd` + zero-extending `rldicl`. |
+| `OpVector` | `CPU=power9 A=4 V=B:36 Bits=32 Imm=1 Arith=OpVExtract` | 8 | `mfvsrld` + `rldicl`. |
+| `OpVector` | `A=4 V=B:36 Bits=8 Imm=15 Arith=OpVExtract` | 8 | |
+| `OpVector` | `A=4 V=B:36 Bits=32 Imm=4 Arith=OpVExtract` | rejected | Lane out of range. |
+| `OpVector` | `V=A:36,B:37 C=4 Bits=16 Imm=7 Arith=OpVInsert` | 16 | The lane's doubleword into r11, `rldimi`, `mtvsrd vs32,r11`, `xxpermdi`. |
+| `OpVector` | `V=A:36,B:37 C=4 Bits=32 Imm=0 Arith=OpVInsert` | 20 | Doubleword 1 needs an `xxswapd` on POWER8. |
+| `OpVector` | `CPU=power9 V=A:36,B:37 C=4 Bits=32 Imm=0 Arith=OpVInsertZero` | 16 | |
+| `OpVector` | `V=A:36,B:37 C=4 Bits=64 Imm=0 Arith=OpVInsertZero` | 8 | `mtvsrd vs32,r4; xxpermdi`. |
+| `OpVector` | `V=A:36,B:37,C:38 Bits=8 Arith=OpAdd` | 4 | Lane-wise OpAdd or OpSub (`vaddubm`..`vsubudm`) at every width. |
+| `OpVector` | `V=A:36,B:37,C:38 Bits=64 Arith=OpSub` | 4 | |
+| `OpVector` | `V=A:36,B:37,C:38 Bits=32 Arith=OpXor` | 4 | OpAnd, OpOr and OpXor (`vand`, `vor`, `vxor`). |
+| `OpVector` | `V=A:36,B:37,C:38 Bits=16 Arith=OpMul` | 8 | `vxor v0` + `vmladduhm`. |
+| `OpVector` | `V=A:36,B:37,C:38 Bits=32 Arith=OpMul` | 4 | `vmuluwm`. |
+| `OpVector` | `V=A:36,B:37,C:38 Bits=64 Arith=OpMul` | rejected | `vmulld` needs POWER10. |
+| `OpVector` | `CPU=power10 V=A:36,B:37,C:38 Bits=64 Arith=OpMul` | 4 | |
+| `OpVector` | `V=A:36,B:37,C:38 Bits=8 Arith=OpMul` | rejected | |
+| `OpVector` | `V=A:36,B:37 Bits=32 Imm=5 Arith=OpShiftLeft` | 8 | The count splatted into v0 (`vspltisw`), then `vslw`. |
+| `OpVector` | `V=A:36,B:37 Bits=32 Imm=20 Arith=OpShiftRight` | 8 | Counts 16..31 splat as SIM-32; VMX reads the low bits. |
+| `OpVector` | `V=A:36,B:37 Bits=32 Imm=40 Arith=OpShiftRight` | 4 | Count >= Bits: logical shifts zero the result. |
+| `OpVector` | `V=A:36,B:37 Bits=16 Imm=40 Arith=OpShiftRightArithmetic` | 8 | Arithmetic shifts use Bits-1. |
+| `OpVector` | `V=A:36,B:37 Bits=64 Imm=5 Arith=OpShiftLeft` | 16 | `li r11` + `mtvsrd` + `xxpermdi` splat the count. |
+| `OpVector` | `V=A:36,B:37 Bits=8 Imm=3 Arith=OpRotateRight` | 8 | Rotations take the count modulo Bits; right becomes a left `vrlb`. |
+| `OpVector` | `V=A:36,B:37 Bits=16 Imm=16 Arith=OpRotateLeft` | 4 | A zero count is a `vor` move. |
+| `OpVector` | `V=A:36,B:37,C:38 Bits=32 Imm=0 Arith=OpVCompare` | 4 | Lanes of all ones or zero; Imm is the `op.BranchCondition`. |
+| `OpVector` | `V=A:36,B:37,C:38 Bits=8 Imm=1 Arith=OpVCompare` | 8 | NotEqual is `vcmpequb` + `vnor` on POWER8. |
+| `OpVector` | `CPU=power9 V=A:36,B:37,C:38 Bits=8 Imm=1 Arith=OpVCompare` | 4 | `vcmpneb`. |
+| `OpVector` | `CPU=power9 V=A:36,B:37,C:38 Bits=64 Imm=1 Arith=OpVCompare` | 8 | No doubleword `vcmpne`. |
+| `OpVector` | `V=A:36,B:37,C:38 Bits=16 Imm=2 Arith=OpVCompare` | 4 | Less swaps the operands of `vcmpgtsh`. |
+| `OpVector` | `V=A:36,B:37,C:38 Bits=64 Imm=4 Arith=OpVCompare` | 8 | LessEqual is `vcmpgtsd` + `vnor`. |
+| `OpVector` | `V=A:36,B:37,C:38 Bits=32 Imm=9 Arith=OpVCompare` | 4 | Above is `vcmpgtuw`. |
+| `OpVector` | `V=A:36,B:37,C:38 Bits=32 Imm=10 Arith=OpVCompare` | rejected | Not a condition. |
+| `OpVector` | `A=4 V=B:36 Bits=8 Arith=OpVMaskBits` | unsupported | Mask extraction is scalarized. |
+| `OpVector` | `V=A:36,B:37,C:38 Bits=8 Imm=0x0706050403020100 Disp=0x08090a0b0c0d0e0f Arith=OpVShuffle` | unsupported | Shuffles and broadcasts are scalarized. |
+| `OpVector` | `V=A:36,B:37 Bits=16 Arith=OpVExtendUnsigned` | unsupported | Widening extends are scalarized. |
+| `OpVector` | `V=A:36,B:37 Bits=64 Imm=1 Arith=OpVExtendSigned` | unsupported | |
+| `OpVectorMove` | `V=A:36,B:37` | 4 | `vor v4,v5,v5`; nothing when A is B. |
+| `OpVectorMove` | `V=A:4,B:5` | rejected | FPR views are not vectors. |
+| `OpVectorSpill` | `V=A:36 Slot=0` | 8 | `li r11,128; stxvd2x vs36,r1,r11`. |
+| `OpVectorSpill` | `CPU=power9 V=A:36 Slot=0` | 4 | `stxv vs36,128(r1)` when the offset is 16-byte aligned. |
+| `OpVectorSpill` | `CPU=power9 V=A:36 Slot=1` | 8 | Otherwise `stxvd2x`. |
+| `OpVectorSpill` | `V=A:36 Slot=4080` | 12 | Larger offsets follow `OpConst` lengths. |
+| `OpVectorSpill` | `V=A:36 Slot=0xffffffffffffffff` | rejected | Negative slot (-1). |
+| `OpVectorReload` | `V=A:36 Slot=2` | 8 | `lxvd2x`. |
+| `OpVectorReload` | `CPU=power9 V=A:36 Slot=2` | 4 | `lxv`. |
 
 ## Barriers
 

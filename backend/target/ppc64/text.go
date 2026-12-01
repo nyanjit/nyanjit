@@ -40,6 +40,9 @@ func instructionText(ins Instruction) string {
 	if text := atomicReservationText(ins); text != "" {
 		return text
 	}
+	if text, ok := vectorText(ins); ok {
+		return text
+	}
 	r := func(register uint8) string { return registerName(gpr, uint32(register)) }
 	a, b, c := r(uint8(ins.A)), r(uint8(ins.B)), r(uint8(ins.C))
 	three := func(name string) string { return fmt.Sprintf("%s %s, %s, %s", name, a, b, c) }
@@ -113,6 +116,8 @@ func instructionText(ins Instruction) string {
 		return fmt.Sprintf("rldicl %s, %s, %d, %d", a, b, ins.Shift, ins.Mask)
 	case Rldicr:
 		return fmt.Sprintf("rldicr %s, %s, %d, %d", a, b, ins.Shift, ins.Mask)
+	case rldimi:
+		return fmt.Sprintf("rldimi %s, %s, %d, %d", a, b, ins.Shift, ins.Mask)
 	case Sld, Srd, Srad, Slw, Srw, Sraw:
 		return three(map[Opcode]string{Sld: "sld", Srd: "srd", Srad: "srad", Slw: "slw", Srw: "srw", Sraw: "sraw"}[ins.Op])
 	case Rldcl:

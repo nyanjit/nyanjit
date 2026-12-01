@@ -13,6 +13,13 @@ func invalidInstruction(ins Instruction) error {
 // Encode converts one concrete POWER instruction to an instruction word.
 // Byte order is applied by ByteAssembler after encoding.
 func Encode(ins Instruction) (word uint32, err error) {
+	if isVectorForm(ins) {
+		if ins.Record {
+			return 0, invalidInstruction(ins)
+		}
+		word, _, err := encodeVector(ins)
+		return word, err
+	}
 	record := uint32(0)
 	if ins.Record {
 		switch ins.Op {
@@ -120,6 +127,8 @@ func Encode(ins Instruction) (word uint32, err error) {
 		return md(0)
 	case Rldicr:
 		return md(4)
+	case rldimi:
+		return md(12)
 	case Sld, Srd, Srad, Slw, Srw, Sraw:
 		xo := extendedOpcode(ins.Op)
 		return x(xo, b, a, c), nil

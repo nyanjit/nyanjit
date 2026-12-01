@@ -100,6 +100,9 @@ func (ppc64BaselineArch) model(o compileOptions) baselineModel {
 			for _, r := range m.calleeSavedFP {
 				m.saved |= regBit(r)
 			}
+			for r := int8(20); r < 32; r++ {
+				m.vectorLock |= regBit(fpBase + r)
+			}
 			ppc64Models[goEntry] = m
 		}
 	})
@@ -164,6 +167,10 @@ func (ppc64BaselineArch) foldable(r *bRec, k int, imm uint64) bool {
 }
 
 func (x ppc64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]int8) error {
+	if isVectorRecord(r.op) {
+		e.lowerVector(r, dst, src)
+		return nil
+	}
 	switch r.op {
 	case ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpMul, ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic:
 		// The hot operations, written in place with their size.
@@ -302,7 +309,11 @@ func (x ppc64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 			return 32
 		}
 		return 28
-	case pkSpill, pkReload, pkCmp, pkJump, pkJumpIf, pkRet, pkSetCount:
+	case pkSpill, pkReload:
+		if p.w != 128 {
+			return 4
+		}
+	case pkCmp, pkJump, pkJumpIf, pkRet, pkSetCount:
 		return 4
 	case pkCmpImm:
 		if int64(p.imm) >= 0 {
@@ -350,7 +361,7 @@ func (ppc64BaselineArch) frame(e *baselineEngine, slots int, hasCall bool) (int,
 	if ppc64ManagedSaves(e) {
 		slots += ppc64ManagedWords
 	}
-	frame := ppc64EmitterFor(&e.options).FrameBytes(slots, hasCall)
+	frame := e.ppc64Emitter().FrameBytes(slots, hasCall)
 	if frame > e.options.StackBytesAvailable {
 		return 0, ErrStackRequired
 	}
@@ -361,6 +372,14 @@ func (ppc64BaselineArch) frame(e *baselineEngine, slots int, hasCall bool) (int,
 // practice and POWER level.
 // A Go-managed C entry has Go's frame layout.
 var ppc64Emitters [3][2][3]atomic.Pointer[targetppc64.Emitter]
+
+// ppc64Emitter is the emitter for e's options.
+func (e *baselineEngine) ppc64Emitter() *targetppc64.Emitter {
+	if em := e.emit.ppc; em != nil {
+		return em
+	}
+	return ppc64EmitterFor(&e.options)
+}
 
 func ppc64EmitterFor(o *compileOptions) *targetppc64.Emitter {
 	g, s, l := 0, 0, 0
@@ -445,7 +464,7 @@ func (o *ppcOut) word(w uint32) {
 
 // expand emits the target emitter's expansion of ins.
 func (o *ppcOut) expand(e *baselineEngine, ins machine.Instruction) {
-	em := ppc64EmitterFor(&e.options)
+	em := e.ppc64Emitter()
 	if o.asm == nil && o.text == nil {
 		n := em.Size(ins)
 		if n == 0 {
@@ -469,6 +488,35 @@ func (o *ppcOut) expand(e *baselineEngine, ins machine.Instruction) {
 		}
 	}
 	o.pc += 4 * len(seq)
+}
+
+// vector expands vector instruction ins, whose FP-bank registers name
+// their VMX registers (ppc64VMX). Unlike expand, it accepts an empty
+// expansion: an in-place move or zero-count shift.
+func (o *ppcOut) vector(e *baselineEngine, ins machine.Instruction) {
+	ppc64VMX(&ins)
+	if o.asm == nil && o.text == nil {
+		em := e.ppc64Emitter()
+		if n := em.Size(ins); n != 0 {
+			o.pc += n
+			return
+		}
+		if seq, err := em.Expand(ins, o.pc); err == nil && len(seq) == 0 {
+			return
+		}
+	}
+	o.expand(e, ins)
+}
+
+// ppc64VMX renames the vector registers of ins from the bank's FPR
+// numbering, VectorRegister(n), to the VMX register vn,
+// VectorRegister(32+n), which holds a vector of bank register n.
+func ppc64VMX(ins *machine.Instruction) {
+	for _, r := range []*backend.Register{&ins.A, &ins.B, &ins.C} {
+		if backend.IsVectorRegister(*r) && backend.VectorNumber(*r) < 32 {
+			*r = backend.VectorRegister(32 + backend.VectorNumber(*r))
+		}
+	}
 }
 
 // ppc64Encoder is the baseline's encoder: a ByteAssembler for code, or a
@@ -652,6 +700,20 @@ func (ppc64BaselineArch) adjustReport(u *baselineUnit, r *abi.EmissionReport) {
 	}
 	r.ClobberedSpecialRegisters = special
 	r.FlagsClobbered = cr != 0 || carry
+	// A vector of bank register n is in vn (ppc64VMX), and its expansions
+	// write the temporaries v0 and v1. The bank's FPR names stay listed.
+	var vmx uint32
+	for i := range u.phys {
+		if p := &u.phys[i]; p.k == pkVector || p.w == 128 && (p.k == pkMove || p.k == pkReload) {
+			vmx |= 3
+			if p.a >= fpBase {
+				vmx |= 1 << (p.a - fpBase)
+			}
+		}
+	}
+	for m := vmx; m != 0; m &= m - 1 {
+		r.ClobberedFPRegisters = append(r.ClobberedFPRegisters, "V"+strconv.Itoa(bits.TrailingZeros32(m)))
+	}
 	if goCall && u.options.ManagedCalls {
 		ppc64ManagedReport(u, r)
 	}
@@ -864,6 +926,12 @@ func ppc64EncodeOne(e *baselineEngine, o *ppcOut, ps []bPhys, i int, pc int, lab
 	switch p.k {
 	case pkLabel:
 	case pkMove:
+		if p.w == 128 {
+			if p.a != p.b {
+				o.vector(e, vectorMemory(p))
+			}
+			return nil
+		}
 		ppcMove(o, p.a, p.b)
 	case pkConst:
 		if p.a >= fpBase {
@@ -888,7 +956,13 @@ func ppc64EncodeOne(e *baselineEngine, o *ppcOut, ps []bPhys, i int, pc int, lab
 		ppc64TableAddress(e, o, p.a)
 	case pkSlotAddress:
 		o.expand(e, machine.Instruction{Op: machine.OpSlotAddress, A: gr(p.a), Slot: int(p.imm)})
+	case pkVector:
+		o.vector(e, vectorInstruction(p))
 	case pkSpill, pkReload:
+		if p.w == 128 {
+			o.vector(e, vectorMemory(p))
+			return nil
+		}
 		base, off := ppcSlot(e, p.imm)
 		var opc targetppc64.Opcode
 		reg := gr(p.a)

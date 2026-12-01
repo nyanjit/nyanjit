@@ -79,8 +79,9 @@ func VectorsOff() VectorPolicy { return VectorPolicy{mode: vectorsOff} }
 
 // VectorsRequire uses exactly the named extensions and makes them part of the
 // CPU contract: amd64/386 "sse2" and "pclmulqdq" (which implies "sse2"), arm64
-// "neon" and "pmull" (which implies "neon"), and loong64 "lsx" and "lasx"
-// (which implies "lsx"; lowering still uses 128-bit LSX). NewTarget rejects an
+// "neon" and "pmull" (which implies "neon"), loong64 "lsx" and "lasx"
+// (which implies "lsx"; lowering still uses 128-bit LSX), and ppc64le "vsx"
+// (lowered natively by the baseline engine only). NewTarget rejects an
 // extension the target cannot use or that an explicit CPU profile lacks. With
 // no extensions it equals VectorsOff.
 func VectorsRequire(extensions ...string) VectorPolicy {

@@ -28,7 +28,10 @@ type vectorLegalizer struct {
 	native   bool
 	// engine restricts native pieces to the operations the baseline
 	// engine encodes (baselineNativeVector).
-	engine      bool
+	engine bool
+	// power10 marks a POWER10 target in engine mode, whose 64-bit lane
+	// multiply is native.
+	power10     bool
 	byteMemory  bool
 	info        VectorInfo
 	reports     []abi.VectorOperation
@@ -66,6 +69,18 @@ func legalizeVectorsWithMemoryFallback(source *ir.Program, options compileOption
 	return legalizeVectorsFor(source, options, byteMemory, false)
 }
 
+// legalizerNative reports whether the legalizer makes native pieces for a
+// target with info's features: with SSE2, NEON or LSX, and with VSX in
+// engine mode only, since the SSA pipeline has no ppc64le vector homes.
+func legalizerNative(info VectorInfo, engine bool) bool {
+	for _, f := range info.Features {
+		if f == "sse2" || f == "neon" || f == "lsx" || f == "vsx" && engine {
+			return true
+		}
+	}
+	return false
+}
+
 // legalizeVectorsFor legalizes as legalizeVectorsWithMemoryFallback does;
 // for the baseline engine, native pieces are those it encodes.
 func legalizeVectorsFor(source *ir.Program, options compileOptions, byteMemory, engine bool) (*ir.Program, []abi.VectorOperation, error) {
@@ -89,13 +104,11 @@ func legalizeVectorsFor(source *ir.Program, options compileOptions, byteMemory, 
 		bits = 32
 	}
 	info := vectorInfo(options)
-	native := false
-	for _, f := range info.Features {
-		native = native || f == "sse2" || f == "neon" || f == "lsx"
-	}
+	native := legalizerNative(info, engine)
 	// Phase 1 scalarizes labeled vector homes. Entry and call ABI remain scalar.
 	native = native && source.Control == nil && len(source.Variables) == 0
 	l := &vectorLegalizer{source: source, out: &ir.Program{Arity: source.Arity, Result: -1}, values: make([]legalizedValue, len(source.Instructions)), boundary: make([]int, len(source.Instructions)+1), arch: arch, bits: bits, native: native, engine: engine, byteMemory: byteMemory, info: info}
+	l.power10 = engine && arch == "ppc64le" && ppcLevel(options) == abi.PPC64Power10
 	l.initializeVariables()
 	l.out.ParameterTypes, l.out.Finalizers = source.ParameterTypes, source.Finalizers
 	if len(source.StackAreas) != 0 {
@@ -445,7 +458,7 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 	if l.native && l.arch == "loong64" && ins.Op == ir.OpRotateRightBy && t.Bits() == 128 && l.source.Instructions[ins.B].ValueType().Kind == ir.VectorKind {
 		classification = abi.Native
 	}
-	native := l.native && t.Kind == ir.VectorKind && t.Bits()%128 == 0 && nativeVectorOperation(l.arch, ins.Op, t, info.Features)
+	native := l.native && t.Kind == ir.VectorKind && t.Bits()%128 == 0 && (l.arch == "ppc64le" || nativeVectorOperation(l.arch, ins.Op, t, info.Features))
 	if ins.Op == ir.OpVCompare {
 		native = l.native && ins.Bits == 8 && ins.Imm == uint64(ir.BranchEqual) && t.Lanes == 16
 	}
@@ -458,8 +471,11 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 	if ins.ByteOrder != ir.ByteOrderNative && ins.ByteOrder != ir.ByteOrderLittleEndian {
 		native = false
 	}
-	if native && l.engine && !baselineNativeVector(l.arch, ins.Op, t) {
+	if native && l.engine && !baselineNativeVector(l.arch, ins.Op, t, l.power10) {
 		native = false
+	}
+	if native && l.arch == "ppc64le" {
+		classification = ppc64VectorLowering(ins.Op, t)
 	}
 	if !native {
 		classification = abi.Scalarized

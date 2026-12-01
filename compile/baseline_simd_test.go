@@ -1,6 +1,9 @@
 package compile_test
 
 import (
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/moriyoshi/nyanjit/backend/abi"
@@ -9,33 +12,83 @@ import (
 )
 
 // TestBaselineNativeVectorsReportNative checks that the baseline tier
-// lowers a straight-line vector program's pieces natively on arm64, amd64
-// and loong64, and lane by lane on the other targets and under the
-// allocation checker.
+// lowers a straight-line vector program's pieces natively on arm64, amd64,
+// loong64 and ppc64le, and lane by lane on the other targets and under the
+// allocation checker; and that the optimized tier lowers them natively on
+// every target but riscv64, ppc64le through the engine.
 func TestBaselineNativeVectorsReportNative(t *testing.T) {
 	p := vectorAddProgram()
-	for _, arch := range []string{"arm64", "amd64", "386", "riscv64", "ppc64le", "loong64"} {
-		spec := compile.TargetSpec{Architecture: arch, Tier: compile.TierBaseline}
-		if arch == "loong64" {
-			// LSX is an optional extension of LA64 v1.0.
-			spec.CPU = abi.CPUProfile{Extensions: []string{"lsx"}}
+	for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
+		for _, arch := range []string{"arm64", "amd64", "386", "riscv64", "ppc64le", "loong64"} {
+			spec := compile.TargetSpec{Architecture: arch, Tier: tier}
+			if arch == "loong64" {
+				// LSX is an optional extension of LA64 v1.0.
+				spec.CPU = abi.CPUProfile{Extensions: []string{"lsx"}}
+			}
+			target, err := compile.NewTarget(spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			u, err := compile.Lower(target, p, compile.Func{ABI: abi.C})
+			if err != nil {
+				t.Fatalf("%s: %v", arch, err)
+			}
+			native := 0
+			for _, o := range u.Report().VectorOperations() {
+				if o.Lowering == abi.Native {
+					native++
+				}
+			}
+			want := arch != "386" && arch != "riscv64" && !compile.AllocationCheckEnabled
+			if tier == compile.TierOptimized {
+				want = arch != "riscv64" && (arch != "ppc64le" || !compile.AllocationCheckEnabled)
+			}
+			if (native != 0) != want {
+				t.Errorf("%v %s: %d native vector operations, want native %v", tier, arch, native, want)
+			}
 		}
-		target, err := compile.NewTarget(spec)
+	}
+}
+
+// TestBaselinePPC64VectorMultiply checks that the engine multiplies 64-bit
+// lanes with vmulld on POWER10 and lane by lane before it.
+func TestBaselinePPC64VectorMultiply(t *testing.T) {
+	if compile.AllocationCheckEnabled {
+		t.Skip("the allocation checker scalarizes vectors")
+	}
+	t2 := ir.Vec(2, 64)
+	ins := []ir.Instruction{
+		{Op: ir.OpParam},
+		{Op: ir.OpVLoad, Type: t2, Bits: 64, A: 0},
+		{Op: ir.OpMul, Type: t2, Bits: 64, A: 1, B: 1},
+		{Op: ir.OpVStore, Type: t2, Bits: 64, A: 0, B: 2},
+		{Op: ir.OpConst},
+	}
+	p, err := ir.Seal(&ir.Program{Arity: 1, Instructions: ins, Result: len(ins) - 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, level := range []string{"power8", "power9", "power10"} {
+		target, err := compile.NewTarget(compile.TargetSpec{Architecture: "ppc64le", Tier: compile.TierBaseline, CPU: abi.CPUProfile{Level: level}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		u, err := compile.Lower(target, p, compile.Func{ABI: abi.C})
 		if err != nil {
-			t.Fatalf("%s: %v", arch, err)
+			t.Fatal(err)
 		}
-		native := 0
+		listing, err := u.Listing()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var mul abi.VectorLowering
 		for _, o := range u.Report().VectorOperations() {
-			if o.Lowering == abi.Native {
-				native++
+			if ir.Opcode(o.Operation) == ir.OpMul {
+				mul = o.Lowering
 			}
 		}
-		if want := (arch == "arm64" || arch == "amd64" || arch == "loong64") && !compile.AllocationCheckEnabled; (native != 0) != want {
-			t.Errorf("%s: %d native vector operations, want native %v", arch, native, want)
+		if want := level == "power10"; strings.Contains(listing, "vmulld") != want || (mul == abi.Native) != want {
+			t.Errorf("%s: multiply lowered %v, vmulld in the listing %v, want %v", level, mul, strings.Contains(listing, "vmulld"), want)
 		}
 	}
 }
@@ -112,5 +165,139 @@ func TestBaselineEngineReuseAfterVectors(t *testing.T) {
 				t.Fatalf("%s: the scalar program lowers differently after a vector one:\n%s\nwant\n%s", arch, after, before)
 			}
 		}
+	}
+}
+
+// TestBaselinePPC64VectorsAvoidSavedVMX checks that ppc64le vectors, held
+// in VMX registers, stay out of v20-v31, which C callees preserve in full,
+// however many are live, and that the report names the VMX registers they
+// write. The temporaries v0 and v1 are always among them.
+func TestBaselinePPC64VectorsAvoidSavedVMX(t *testing.T) {
+	if compile.AllocationCheckEnabled {
+		t.Skip("the allocation checker scalarizes vectors")
+	}
+	t4 := ir.Vec(4, 32)
+	for _, level := range []string{"power8", "power9", "power10"} {
+		target, err := compile.NewTarget(compile.TargetSpec{Architecture: "ppc64le", Tier: compile.TierBaseline, CPU: abi.CPUProfile{Level: level}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, live := range []int{4, 17, 24, 40} {
+			ins := []ir.Instruction{{Op: ir.OpParam}}
+			vectors := make([]int, live)
+			for i := range vectors {
+				ins = append(ins, ir.Instruction{Op: ir.OpConst, Imm: uint64(16 * i)}, ir.Instruction{Op: ir.OpAdd, A: 0, B: len(ins)})
+				ins = append(ins, ir.Instruction{Op: ir.OpVLoad, Type: t4, Bits: 32, A: len(ins) - 1})
+				vectors[i] = len(ins) - 1
+			}
+			v := vectors[0]
+			for _, x := range vectors[1:] {
+				ins = append(ins, ir.Instruction{Op: ir.OpAdd, Type: t4, Bits: 32, A: v, B: x})
+				v = len(ins) - 1
+			}
+			for _, x := range vectors {
+				ins = append(ins, ir.Instruction{Op: ir.OpXor, Type: t4, Bits: 32, A: v, B: x})
+				v = len(ins) - 1
+			}
+			ins = append(ins, ir.Instruction{Op: ir.OpVStore, Type: t4, Bits: 32, A: 0, B: v}, ir.Instruction{Op: ir.OpConst})
+			p, err := ir.Seal(&ir.Program{Arity: 1, Instructions: ins, Result: len(ins) - 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			u, err := compile.Lower(target, p, compile.Func{ABI: abi.C})
+			if err != nil {
+				t.Fatalf("%s, %d live: %v", level, live, err)
+			}
+			listing, err := u.Listing()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for n := 20; n < 32; n++ {
+				for _, name := range []string{fmt.Sprintf("v%d,", n), fmt.Sprintf("v%d\n", n), fmt.Sprintf("vs%d,", 32+n), fmt.Sprintf("vs%d\n", 32+n)} {
+					if strings.Contains(listing, name) {
+						t.Errorf("%s, %d live: the listing uses the callee-saved %s", level, live, strings.TrimRight(name, ",\n"))
+					}
+				}
+			}
+			clobbered := u.Report().ClobberedFPRegisters()
+			for _, name := range []string{"V0", "V1", "V3"} {
+				if !slices.Contains(clobbered, name) {
+					t.Errorf("%s, %d live: ClobberedFPRegisters %v lacks %s", level, live, clobbered, name)
+				}
+			}
+		}
+	}
+}
+
+// TestPPC64VectorInfo checks that VectorInfo describes ppc64le's VSX, which
+// the engine lowers, that the report agrees with it, and that
+// VectorsRequire("vsx") enables it while VectorsOff and other extensions do
+// not.
+func TestPPC64VectorInfo(t *testing.T) {
+	for _, level := range []string{"power8", "power10"} {
+		target, err := compile.NewTarget(compile.TargetSpec{Architecture: "ppc64le", CPU: abi.CPUProfile{Level: level}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		info := target.Vectors()
+		if info.PreferredBits != 128 || !slices.Equal(info.Features, []string{"vsx"}) {
+			t.Errorf("%s: PreferredBits %d, Features %v", level, info.PreferredBits, info.Features)
+		}
+		mul64 := abi.Scalarized
+		if level == "power10" {
+			mul64 = abi.Native
+		}
+		for _, c := range []struct {
+			op   ir.Opcode
+			t    ir.Type
+			want abi.VectorLowering
+		}{
+			{ir.OpAdd, ir.Vec(4, 32), abi.Native},
+			{ir.OpAdd, ir.Vec(8, 32), abi.Split},
+			{ir.OpShiftRightArithmetic, ir.Vec(8, 16), abi.Expanded},
+			{ir.OpMul, ir.Vec(2, 64), mul64},
+			{ir.OpMul, ir.Vec(16, 8), abi.Scalarized},
+			{ir.OpVCompare, ir.Vec(16, 8), abi.Scalarized},
+			{ir.OpVShuffle, ir.Vec(16, 8), abi.Scalarized},
+		} {
+			if got := info.Lowering(c.op, c.t, ir.BranchEqual); got != c.want {
+				t.Errorf("%s: Lowering(%v, %v) = %v, want %v", level, c.op, c.t, got, c.want)
+			}
+		}
+	}
+	p := vectorAddProgram()
+	for _, c := range []struct {
+		policy compile.VectorPolicy
+		native bool
+	}{
+		{compile.VectorsAuto(), true},
+		{compile.VectorsRequire("vsx"), true},
+		{compile.VectorsOff(), false},
+	} {
+		for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
+			target, err := compile.NewTarget(compile.TargetSpec{Architecture: "ppc64le", Tier: tier, Vectors: c.policy})
+			if err != nil {
+				t.Fatalf("%v: %v", c.policy, err)
+			}
+			u, err := compile.Lower(target, p, compile.Func{ABI: abi.C})
+			if err != nil {
+				t.Fatal(err)
+			}
+			info := target.Vectors()
+			for _, o := range u.Report().VectorOperations() {
+				if want := info.Lowering(ir.Opcode(o.Operation), o.Type); c.native && !compile.AllocationCheckEnabled && o.Lowering != want {
+					t.Errorf("%v %v: %v of %v lowered %v, VectorInfo says %v", c.policy, tier, ir.Opcode(o.Operation), o.Type, o.Lowering, want)
+				}
+				if !c.native && o.Lowering != abi.Scalarized {
+					t.Errorf("%v %v: %v lowered %v", c.policy, tier, ir.Opcode(o.Operation), o.Lowering)
+				}
+			}
+		}
+	}
+	if _, err := compile.NewTarget(compile.TargetSpec{Architecture: "ppc64le", Vectors: compile.VectorsRequire("lsx")}); err == nil {
+		t.Error(`VectorsRequire("lsx") accepted on ppc64le`)
+	}
+	if _, err := compile.NewTarget(compile.TargetSpec{Architecture: "arm64", Vectors: compile.VectorsRequire("vsx")}); err == nil {
+		t.Error(`VectorsRequire("vsx") accepted on arm64`)
 	}
 }

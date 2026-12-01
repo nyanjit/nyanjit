@@ -168,9 +168,10 @@ selects detected native features, or the explicit cross-target baseline.
 describes a usable policy. Native
 emission rejects instructions unsupported by the executing CPU; text emission
 can describe a different machine. `VectorsRequire` accepts `sse2` and
-`pclmulqdq` on amd64/386, `neon` and `pmull` on arm64, and `lsx`/`lasx` on loong64.
-LASX requests enable 128-bit LSX lowering. Wider AVX/LASX, SVE/SVE2, RVV, VSX
-and MSA lowering remain planned.
+`pclmulqdq` on amd64/386, `neon` and `pmull` on arm64, `lsx`/`lasx` on loong64,
+and `vsx` on ppc64le. LASX requests enable 128-bit LSX lowering. On ppc64le only
+the baseline engine lowers VSX, at both tiers; `VectorInfo` describes its pieces.
+Wider AVX/LASX, SVE/SVE2, RVV and MSA lowering remain planned.
 `NewTarget` returns errors for unknown or incompatible requested features.
 `PreferredBits` is zero for disabled SIMD and targets with scalar-only lowering.
 
@@ -210,7 +211,7 @@ Loads/stores support unaligned user addresses. Constant pools honor the alignmen
 | arm64 | NEON, optional PMULL |
 | 386 | Required SSE2, optional PCLMULQDQ; wider shapes split |
 | riscv64 | Scalar lanes |
-| ppc64le | Scalar lanes |
+| ppc64le | VSX/VMX (POWER8 and later) through the baseline engine at both tiers, in straight-line programs without Vars |
 | loong64 | Optional 128-bit LSX; wider shapes split; baseline profile uses scalar lanes |
 
 On 386, scalar FP and SIMD compete for the same registers and spill under
