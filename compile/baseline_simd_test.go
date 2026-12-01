@@ -301,3 +301,50 @@ func TestPPC64VectorInfo(t *testing.T) {
 		t.Error(`VectorsRequire("vsx") accepted on arm64`)
 	}
 }
+
+// TestBaselineVectorTemporariesReported checks that the report lists the
+// temporaries of a native shuffle and of mask packing beyond the engine's
+// FP scratch register: V30 on arm64, F0 (vr0) on loong64.
+func TestBaselineVectorTemporariesReported(t *testing.T) {
+	if compile.AllocationCheckEnabled {
+		t.Skip("the allocation checker scalarizes vectors")
+	}
+	t16 := ir.Vec(16, 8)
+	load := []ir.Instruction{
+		{Op: ir.OpParam},
+		{Op: ir.OpVLoad, Type: t16, Bits: 8, A: 0},
+		{Op: ir.OpConst, Imm: 16},
+		{Op: ir.OpAdd, A: 0, B: 2},
+		{Op: ir.OpVLoad, Type: t16, Bits: 8, A: 3},
+	}
+	shuffle := append(slices.Clone(load),
+		ir.Instruction{Op: ir.OpVShuffle, Type: t16, Bits: 8, A: 1, B: 4, Data: []byte{0x0f, 0x18, 0x01, 0x1a, 0x03, 0x0a, 0x11, 0x03, 0x1c, 0x13, 0x05, 0x00, 0x17, 0x0e, 0x07, 0x12}},
+		ir.Instruction{Op: ir.OpVStore, Type: t16, Bits: 8, A: 0, B: 5},
+		ir.Instruction{Op: ir.OpConst})
+	mask := append(slices.Clone(load),
+		ir.Instruction{Op: ir.OpVCompare, Type: ir.Mask(16), Bits: 8, A: 1, B: 4, Imm: uint64(ir.BranchBelow)},
+		ir.Instruction{Op: ir.OpVMaskBits, Bits: 64, A: 5})
+	for name, ins := range map[string][]ir.Instruction{"shuffle": shuffle, "mask bits": mask} {
+		p, err := ir.Seal(&ir.Program{Arity: 1, Instructions: ins, Result: len(ins) - 1})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for arch, temp := range map[string]string{"arm64": "V30", "loong64": "F0"} {
+			spec := compile.TargetSpec{Architecture: arch, Tier: compile.TierBaseline}
+			if arch == "loong64" {
+				spec.CPU = abi.CPUProfile{Extensions: []string{"lsx"}}
+			}
+			target, err := compile.NewTarget(spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			u, err := compile.Lower(target, p, compile.Func{ABI: abi.C})
+			if err != nil {
+				t.Fatalf("%s %s: %v", arch, name, err)
+			}
+			if got := u.Report().ClobberedFPRegisters(); !slices.Contains(got, temp) {
+				t.Errorf("%s %s: clobbered FP registers %v, want %s among them", arch, name, got, temp)
+			}
+		}
+	}
+}

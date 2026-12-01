@@ -102,7 +102,9 @@ func ppc64InfoLowering(o ir.Opcode, t ir.Type, power10 bool) abi.VectorLowering 
 // baselineNativeMasks reports whether arch's engine has native masks
 // (FORMS batch B): compares to vectors of all-ones lanes, mask selects and
 // mask packing.
-func baselineNativeMasks(arch string) bool { return arch == "arm64" || arch == "amd64" }
+func baselineNativeMasks(arch string) bool {
+	return arch == "arm64" || arch == "amd64" || arch == "loong64"
+}
 
 // baselineNativeVector reports whether the engine encodes IR operation o
 // of type t on arch as a native 128-bit piece: a subset of what the target
@@ -370,6 +372,17 @@ func (e *baselineEngine) vectorPoolSlot() int32 {
 // the result and src for the operands.
 func (e *baselineEngine) lowerVector(r *bRec, dst int8, src [3]int8) {
 	p := bPhys{k: pkVector, w: r.lane, a: dst, b: src[0], c: noReg, imm: r.imm}
+	if r.op == bOpVShuffle || r.op == bOpVExtract && ir.Opcode(r.x) == ir.OpVMaskBits {
+		// Shuffles and mask packing also write a temporary outside the
+		// scratch register: V30 on arm64 (not allocatable then), vr0 on
+		// loong64. The report lists it.
+		switch {
+		case e.archID == archARM64:
+			e.alloc.used |= regBit(fpBase + 30)
+		case e.target != nil && e.target.architecture == "loong64":
+			e.alloc.used |= regBit(loong64F0)
+		}
+	}
 	switch r.op {
 	case bOpVConst:
 		// A 128-bit literal load; collectLiterals gives it pool entries.

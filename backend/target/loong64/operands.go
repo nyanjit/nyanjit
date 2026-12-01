@@ -101,7 +101,7 @@ var operandFields = [...]operandField{
 	machine.OpMulHigh:          fieldsABC | fieldBits,
 	machine.OpCarryBit:         fieldsABC | fieldBits | fieldArithmetic | fieldCarryMode,
 	machine.OpWordCarry:        fieldsABC | fieldD | fieldE | fieldBits | fieldArithmetic | fieldCarryMode,
-	machine.OpVector:           fieldsABC | fieldBits | fieldImm | fieldDisp | fieldArithmetic | fieldIndexed,
+	machine.OpVector:           fieldsABCD | fieldBits | fieldImm | fieldDisp | fieldArithmetic | fieldIndexed,
 	machine.OpVectorMove:       fieldsAB,
 	machine.OpVectorSpill:      fieldA | fieldSlot,
 	machine.OpVectorReload:     fieldA | fieldSlot,

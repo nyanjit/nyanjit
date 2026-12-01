@@ -26,8 +26,15 @@ func vectorPlan(i machine.Instruction, stack abi.StackPractice, homes int, sizeO
 			valid = gp(i.A) && vec(i.B) && (!i.Indexed || gp(i.C) && i.Disp == 0)
 		case op.OpVSplat:
 			valid = vec(i.A) && gp(i.B)
-		case op.OpVExtract, op.OpVMaskBits:
+		case op.OpVExtract:
 			valid = gp(i.A) && vec(i.B)
+		case op.OpVMaskBits:
+			// Imm is the mask's lane width; 0 is bytes.
+			valid = gp(i.A) && vec(i.B) && (i.Imm == 0 || i.Imm == 8 || i.Imm == 16 || i.Imm == 32 || i.Imm == 64)
+		case op.OpVFCompare:
+			valid = (i.Bits == 32 || i.Bits == 64) && vec(i.A) && vec(i.B) && vec(i.C)
+		case op.OpSelect:
+			valid = vec(i.A) && vec(i.B) && vec(i.C) && vec(i.D)
 		case op.OpVZero:
 			valid = vec(i.A)
 		case op.OpVInsert, op.OpVInsertZero:
@@ -199,12 +206,68 @@ func vectorPlan(i machine.Instruction, stack abi.StackPractice, homes int, sizeO
 		}
 		rrr(operation<<15, name, a, b, c)
 	case op.OpVCompare:
-		if i.Bits != 8 || i.Imm != uint64(op.BranchEqual) {
+		// Lanes of all ones where the condition holds: VSEQ, VSLT and VSLE
+		// (signed, or .bu to .du), swapped for Greater and GreaterEqual;
+		// NotEqual inverts VSEQ with VNOR.
+		cond := op.BranchCondition(i.Imm)
+		if cond > op.BranchAbove {
 			return nil, nil, machine.ErrUnsupportedOperation
 		}
-		rrr(0xe000<<15, "vseq.b", a, b, c)
+		x, y := b, c
+		switch cond {
+		case op.BranchGreaterEqual, op.BranchGreater, op.BranchAboveEqual, op.BranchAbove:
+			x, y = c, b
+		}
+		switch cond {
+		case op.BranchEqual, op.BranchNotEqual:
+			rrr((0xe000+size)<<15, "vseq."+suffix, a, x, y)
+			if cond == op.BranchNotEqual {
+				rrr(0xe24f<<15, "vnor.v", a, a, a)
+			}
+		case op.BranchLess, op.BranchGreater:
+			rrr((0xe00c+size)<<15, "vslt."+suffix, a, x, y)
+		case op.BranchLessEqual, op.BranchGreaterEqual:
+			rrr((0xe004+size)<<15, "vsle."+suffix, a, x, y)
+		case op.BranchBelow, op.BranchAbove:
+			rrr((0xe010+size)<<15, "vslt."+suffix+"u", a, x, y)
+		default:
+			rrr((0xe008+size)<<15, "vsle."+suffix+"u", a, x, y)
+		}
+	case op.OpVFCompare:
+		// VFCMP has every IEEE condition; the quiet (C) forms, swapped
+		// where only the reversed one exists.
+		const ceq, clt, cle, cun, cult, cueq, cule, cne, cor, cune = 0x4, 0x2, 0x6, 0x8, 0xa, 0xc, 0xe, 0x10, 0x14, 0x18
+		names := map[uint32]string{ceq: "ceq", clt: "clt", cle: "cle", cun: "cun", cult: "cult", cueq: "cueq", cule: "cule", cne: "cne", cor: "cor", cune: "cune"}
+		cond, swap := [...]uint32{ceq, cune, clt, cule, cle, cult, clt, cule, cle, cult, cor, cun, cne, cueq}[i.Imm%14], [...]bool{false, false, false, true, false, true, true, false, true, false, false, false, false, false}[i.Imm%14]
+		if i.Imm > uint64(op.FloatUnorderedEqual) {
+			return nil, nil, machine.ErrUnsupportedOperation
+		}
+		x, y := b, c
+		if swap {
+			x, y = c, b
+		}
+		base, width := uint32(0x0c500000), "s"
+		if i.Bits == 64 {
+			base, width = 0x0c600000, "d"
+		}
+		e.emit(base | cond<<15 | y<<10 | x<<5 | a)
+		if !e.sizeOnly {
+			e.describe("vfcmp.%s.%s %s, %s, %s", names[cond], width, registerSpelling(uint32(fieldVR)<<5|a), registerSpelling(uint32(fieldVR)<<5|x), registerSpelling(uint32(fieldVR)<<5|y))
+		}
+		write(a)
+	case op.OpSelect:
+		// VBITSEL.V takes VK's bits where VA is set, VJ's elsewhere: A =
+		// mask B ? C : D.
+		d := vr(i.D)
+		e.emit(0x0d100000 | b<<15 | c<<10 | d<<5 | a)
+		if !e.sizeOnly {
+			e.describe("vbitsel.v %s, %s, %s, %s", registerSpelling(uint32(fieldVR)<<5|a), registerSpelling(uint32(fieldVR)<<5|d), registerSpelling(uint32(fieldVR)<<5|c), registerSpelling(uint32(fieldVR)<<5|b))
+		}
+		write(a)
 	case op.OpVMaskBits:
-		rr(0x1ca710<<10, "vmskltz.b", 0, b)
+		// Imm is the mask's lane width.
+		lane := map[uint64]uint32{0: 0, 8: 0, 16: 1, 32: 2, 64: 3}[i.Imm]
+		rr((0x1ca710+lane)<<10, "vmskltz."+[]string{"b", "h", "w", "d"}[lane], 0, b)
 		e.emit(0x072f3e<<12 | uint32(i.A))
 		if !e.sizeOnly {
 			e.describe("vpickve2gr.wu %s, vr0, 0", registerSpelling(i.A))

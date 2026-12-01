@@ -396,9 +396,19 @@ all 128 bits, so `Vec` is not needed.
 | `OpVector` | `V=A:8,B:9,C:10 Bits=64 Arith=OpMul` | 4 | |
 | `OpVector` | `V=A:8,B:9,C:10 Bits=8 Arith=OpXor` | 4 | OpAnd/OpOr/OpXor (`.v` forms); Bits is still required |
 | `OpVector` | `V=A:8,B:9,C:10 Arith=OpAnd` | rejected | |
-| `OpVector` | `V=A:8,B:9,C:10 Bits=8 Arith=OpVCompare` | 4 | Only byte equality (`vseq.b`; Imm = BranchEqual = 0) |
-| `OpVector` | `V=A:8,B:9,C:10 Bits=16 Arith=OpVCompare` | rejected | |
-| `OpVector` | `A=4 V=B:8 Bits=8 Arith=OpVMaskBits` | 8 | Byte sign mask to GP (`vmskltz.b` vr0 + `vpickve2gr.wu`) |
+| `OpVector` | `V=A:8,B:9,C:10 Bits=8 Arith=OpVCompare` | 4 | Lanes of all ones where the BranchCondition in Imm holds, else zero: `vseq.b` for Equal (0) |
+| `OpVector` | `V=A:8,B:9,C:10 Bits=16 Imm=1 Arith=OpVCompare` | 8 | NotEqual: `vseq.h` and `vnor.v` |
+| `OpVector` | `V=A:8,B:9,C:10 Bits=32 Imm=2 Arith=OpVCompare` | 4 | Less `vslt.w`, LessEqual `vsle`; Greater and GreaterEqual swap B and C |
+| `OpVector` | `V=A:8,B:9,C:10 Bits=64 Imm=7 Arith=OpVCompare` | 4 | Unsigned: `vslt.du`/`vsle.du` (AboveEqual: `vsle.du` with B and C swapped) |
+| `OpVector` | `V=A:8,B:9,C:10 Bits=8 Imm=10 Arith=OpVCompare` | rejected | Not a BranchCondition |
+| `OpVector` | `V=A:8,B:9,C:10 Bits=32 Imm=0 Arith=OpVFCompare` | 4 | Float lanes (Bits 32 or 64) by the FloatCondition in Imm: one quiet `vfcmp.cond.s`/`.d` (ceq, cune, clt, cle, cult, cule, cor, cun, cne, cueq), swapped for the reversed conditions |
+| `OpVector` | `V=A:8,B:9,C:10 Bits=64 Imm=3 Arith=OpVFCompare` | 4 | UnorderedGreaterEqual: `vfcmp.cule.d` with B and C swapped |
+| `OpVector` | `V=A:8,B:9,C:10 Bits=16 Imm=0 Arith=OpVFCompare` | rejected | Bits must be 32 or 64 |
+| `OpVector` | `V=A:8,B:9,C:10,D:11 Bits=8 Arith=OpSelect` | 4 | Mask select: lanes of C where mask B is set, else of D (`vbitsel.v A, D, C, B`); any lane width |
+| `OpVector` | `V=A:8,B:9,C:10 Bits=8 Arith=OpSelect` | rejected | D is required |
+| `OpVector` | `A=4 V=B:8 Bits=8 Arith=OpVMaskBits` | 8 | Sign mask to GP (`vmskltz` into vr0 + `vpickve2gr.wu`); Imm is the mask's lane width: 0 or 8 is bytes |
+| `OpVector` | `A=4 V=B:8 Bits=32 Imm=64 Arith=OpVMaskBits` | 8 | `vmskltz.d`; 16 and 32 take `.h` and `.w` |
+| `OpVector` | `A=4 V=B:8 Bits=32 Imm=12 Arith=OpVMaskBits` | rejected | Imm must be 0, 8, 16, 32 or 64 |
 | `OpVector` | `V=A:8,B:9 Bits=32 Imm=5 Arith=OpShiftLeft` | 4 | Immediate lane shift/rotate |
 | `OpVector` | `V=A:8,B:9 Bits=32 Imm=40 Arith=OpShiftRight` | 4 | Count >= Bits: logical shifts zero the result; arithmetic shifts use Bits-1 |
 | `OpVector` | `V=A:8,B:9 Bits=16 Imm=3 Arith=OpRotateLeft` | 4 | Rotate count is taken modulo Bits; left becomes `vrotri` |

@@ -132,7 +132,8 @@ func validVectorOperands(i machine.Instruction) bool {
 	case op.OpVZero:
 		return vec(i.A)
 	case op.OpVMaskBits:
-		return gp(i.A) && vec(i.B)
+		// Imm is the mask's lane width; 0 is bytes.
+		return gp(i.A) && vec(i.B) && (i.Imm == 0 || i.Imm <= 64 && validWidth(uint8(i.Imm)))
 	}
 	if !validWidth(i.Bits) {
 		return false
@@ -157,6 +158,10 @@ func validVectorOperands(i machine.Instruction) bool {
 		return i.Bits != 8 && i.Imm <= 1 && vec(i.A) && vec(i.B)
 	case op.OpAdd, op.OpSub, op.OpMul, op.OpAnd, op.OpOr, op.OpXor, op.OpVCompare:
 		return vec(i.A) && vec(i.B) && vec(i.C)
+	case op.OpVFCompare:
+		return (i.Bits == 32 || i.Bits == 64) && vec(i.A) && vec(i.B) && vec(i.C)
+	case op.OpSelect:
+		return vec(i.A) && vec(i.B) && vec(i.C) && vec(i.D)
 	}
 	return false
 }
