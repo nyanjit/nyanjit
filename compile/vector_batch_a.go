@@ -181,3 +181,76 @@ func (l *vectorLegalizer) onlyMaskBits(id int) bool {
 	}
 	return true
 }
+
+// isMaskOperation reports whether ins makes or consumes a mask: a compare,
+// mask extraction, mask to vector, or a mask select.
+func isMaskOperation(ins ir.Instruction) bool {
+	switch ins.Op {
+	case ir.OpVCompare, ir.OpVFCompare, ir.OpVMaskBits, ir.OpVMaskVector:
+		return true
+	case ir.OpSelect:
+		return ins.Type.Kind == ir.VectorKind
+	}
+	return false
+}
+
+// nativeMask reports whether the engine lowers mask operation id natively:
+// on a target with native masks, as vectors of all-ones or zero lanes. A
+// native mask has no lanes to extract, so a compare is native only when
+// each use is native too (nativeMaskUses); a consumer is native when its
+// mask is, at the same lane width.
+func (l *vectorLegalizer) nativeMask(id int, ins *ir.Instruction, t ir.Type) bool {
+	if !baselineNativeMasks(l.arch) {
+		return false
+	}
+	pieces := func(x int) bool { return len(l.values[x].pieces) > 0 }
+	switch ins.Op {
+	case ir.OpVCompare, ir.OpVFCompare:
+		in := l.source.Instructions[ins.A].ValueType()
+		return in.Bits()%128 == 0 && pieces(ins.A) && pieces(ins.B) && l.nativeMaskUses(id, ins.Bits)
+	case ir.OpVMaskBits:
+		return pieces(ins.A)
+	case ir.OpVMaskVector:
+		return pieces(ins.A) && t.Bits()%128 == 0 && l.values[ins.A].pieces[0].t.LaneBits == t.LaneBits
+	case ir.OpSelect:
+		return pieces(ins.A) && pieces(ins.B) && pieces(ins.C) && t.Bits()%128 == 0 && l.values[ins.A].pieces[0].t.LaneBits == t.LaneBits
+	}
+	return false
+}
+
+// nativeMaskUses reports whether every use of mask id, whose compare reads
+// lanes of width lane, is a native mask consumer: OpVMaskBits, or a mask
+// select or OpVMaskVector of that lane width, in id's own straight-line
+// code (no label argument, Var, scope capture or step operand).
+func (l *vectorLegalizer) nativeMaskUses(id int, lane uint8) bool {
+	var buffer [4]int
+	for k := id + 1; k < len(l.source.Instructions); k++ {
+		ins := &l.source.Instructions[k]
+		for _, x := range ins.InputsInto(buffer[:0]) {
+			if x != id {
+				continue
+			}
+			t := ins.ValueType()
+			switch {
+			case ins.Op == ir.OpVMaskBits:
+			case ins.Op == ir.OpVMaskVector && t.LaneBits == lane && t.Bits()%128 == 0:
+			case ins.Op == ir.OpSelect && ins.A == id && ins.B != id && ins.C != id && t.Kind == ir.VectorKind && t.LaneBits == lane && t.Bits()%128 == 0:
+			default:
+				return false
+			}
+		}
+	}
+	for _, exit := range l.source.ScopeExits {
+		if slices.Contains(exit.Exports, id) || slices.Contains(exit.Hidden, id) {
+			return false
+		}
+	}
+	if c := l.source.Control; c != nil {
+		for _, step := range c.Steps {
+			if !step.IsLabel && (slices.Contains(step.Args, id) || slices.Contains(step.OtherArgs, id) || slices.Contains(step.Values, id) || step.Result == id || step.Selector == id) {
+				return false
+			}
+		}
+	}
+	return true
+}

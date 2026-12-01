@@ -498,10 +498,13 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 		// Only the engine reinterprets a piece natively, as a copy.
 		native = l.native && l.engine && len(l.values[ins.A].pieces) > 0 && t.Bits()%128 == 0
 	}
+	if l.engine && isMaskOperation(ins) {
+		native = l.native && l.nativeMask(id, &ins, t)
+	}
 	if native && l.engine && !baselineNativeVector(l.arch, ins.Op, t, l.power10) {
 		native = false
 	}
-	if native && ins.Op == ir.OpVReinterpret {
+	if native && ins.Op == ir.OpVReinterpret || native && l.engine && isMaskOperation(ins) {
 		classification = abi.Native
 	}
 	if native && l.arch == "ppc64le" {
@@ -542,6 +545,20 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 	}
 	if native {
 		out := legalizedValue{}
+		if ins.Op == ir.OpVMaskBits && len(l.values[ins.A].pieces) > 1 {
+			// The engine packs each piece and joins them.
+			result := -1
+			for n, p := range l.values[ins.A].pieces {
+				x := l.emit(ir.Instruction{Op: ir.OpVMaskBits, Bits: ins.Bits, A: p.id})
+				if n > 0 {
+					x = l.emit(ir.Instruction{Op: ir.OpShiftLeft, Bits: ins.Bits, A: x, Imm: uint64(n * int(p.t.Lanes))})
+					x = l.binary(ir.OpOr, ins.Bits, result, x)
+				}
+				result = x
+			}
+			l.values[id] = legalizedValue{lanes: l.lane(result)}
+			return nil
+		}
 		if ins.Op == ir.OpVMaskBits {
 			copy := ins
 			copy.Type = ir.Type{}
@@ -572,10 +589,9 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 			}
 			return ErrInvalidFunction
 		}
+		// A compare's Bits is its input lane width, so its pieces line up
+		// with its inputs'.
 		chunk := int(128 / uint16(ins.Bits))
-		if ins.Op == ir.OpVCompare {
-			chunk = 16
-		}
 		count := int(t.Lanes) / chunk
 		if ins.Op == ir.OpVConst {
 			shape := ir.Vec(128/uint16(t.LaneBits), t.LaneBits)
@@ -612,9 +628,13 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 				} else {
 					copy.B = l.values[ins.B].pieces[n].id
 				}
-			case ir.OpVCompare:
-				copy.A, copy.B = l.values[ins.A].pieces[0].id, l.values[ins.B].pieces[0].id
-				copy.Type = ir.Mask(16)
+			case ir.OpVCompare, ir.OpVFCompare:
+				copy.A, copy.B = l.values[ins.A].pieces[n].id, l.values[ins.B].pieces[n].id
+				copy.Type = ir.Mask(uint16(chunk))
+			case ir.OpVMaskVector:
+				copy.A = l.values[ins.A].pieces[n].id
+			case ir.OpSelect:
+				copy.A, copy.B, copy.C = l.values[ins.A].pieces[n].id, l.values[ins.B].pieces[n].id, l.values[ins.C].pieces[n].id
 			case ir.OpVReinterpret:
 				copy.A = l.values[ins.A].pieces[n].id
 			case ir.OpVInsert, ir.OpVInsertZero:

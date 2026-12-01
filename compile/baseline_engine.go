@@ -398,6 +398,7 @@ var baselineShapes = func() (s [256]opShape) {
 	s[bOpVShift] = opShape{operands: 1, fpUse: 1, defFP: true, pure: true, value: true, ok: true}
 	s[bOpVConst] = opShape{defFP: true, pure: true, value: true, ok: true}
 	s[bOpVShuffle] = opShape{operands: 2, fpUse: 3, defFP: true, pure: true, value: true, ok: true}
+	s[bOpVSelect] = opShape{operands: 3, fpUse: 7, defFP: true, pure: true, value: true, ok: true}
 	for _, o := range []ir.Opcode{ir.OpCallC, ir.OpCallGo, ir.OpSyscall} {
 		s[o].call = true
 	}

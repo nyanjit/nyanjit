@@ -99,6 +99,11 @@ func ppc64InfoLowering(o ir.Opcode, t ir.Type, power10 bool) abi.VectorLowering 
 	return ppc64VectorLowering(o, piece)
 }
 
+// baselineNativeMasks reports whether arch's engine has native masks
+// (FORMS batch B): compares to vectors of all-ones lanes, mask selects and
+// mask packing.
+func baselineNativeMasks(arch string) bool { return arch == "arm64" }
+
 // baselineNativeVector reports whether the engine encodes IR operation o
 // of type t on arch as a native 128-bit piece: a subset of what the target
 // encoder does natively (nativeVectorOperation, and on ppc64le the VMX
@@ -119,6 +124,9 @@ func baselineNativeVector(arch string, o ir.Opcode, t ir.Type, power10 bool) boo
 	switch o {
 	case ir.OpVLoad, ir.OpVStore, ir.OpVZero, ir.OpVSplat, ir.OpVExtract, ir.OpVInsertZero, ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpVReinterpret:
 		return true
+	case ir.OpVCompare, ir.OpVFCompare, ir.OpVMaskBits, ir.OpVMaskVector, ir.OpSelect:
+		// The legalizer decides these (vectorLegalizer.nativeMask).
+		return baselineNativeMasks(arch)
 	case ir.OpVConst:
 		// The engines with a literal pool (baselineLiteralArch).
 		return arch == "arm64" || arch == "amd64"
@@ -186,6 +194,18 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 			return baselineInvalid(id, ins.Op, "vector constant of %d bytes", len(ins.Data))
 		}
 		o = bOpVConst
+	case ir.OpVCompare, ir.OpVFCompare:
+		// A mask of all-ones or zero lanes, at its inputs' lane width.
+		o, lane, vector = bOpVBinary, ins.Bits, t.Kind == ir.MaskKind && uint(t.Lanes)*uint(ins.Bits) == 128
+	case ir.OpVMaskBits:
+		if uint(ins.A) >= uint(id) {
+			return baselineInvalid(id, ins.Op, "uses value %d, which does not precede it", ins.A)
+		}
+		o, lane, bits, vector = bOpVExtract, e.recs[ins.A].lane, ins.Bits, true
+	case ir.OpVMaskVector:
+		o = bOpCopy
+	case ir.OpSelect:
+		o = bOpVSelect
 	}
 	if o == 0 || !vector || lane != 8 && lane != 16 && lane != 32 && lane != 64 {
 		return baselineUnsupported("vector operation %v of %+v", ins.Op, t)
@@ -204,8 +224,16 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 		r.fl |= rfDefFP
 	}
 	e.fpArith = true
-	if o == bOpVBinary || o == bOpVInsert || o == bOpVShift {
+	if o == bOpVBinary || o == bOpVInsert || o == bOpVShift || ins.Op == ir.OpVMaskBits {
 		r.x = uint32(ins.Op)
+	}
+	if ins.Op == ir.OpVMaskBits {
+		// The encoder takes the mask's lane width in Imm.
+		r.imm = uint64(lane)
+	}
+	if ins.Op == ir.OpVMaskBits && e.archID == archARM64 {
+		// NEON's mask packing works in V30 and V31.
+		e.m.allocatable &^= regBit(fpBase + 30)
 	}
 	if o == bOpVShuffle {
 		imm, disp := shuffleImmediates(ins.Data)
@@ -218,7 +246,7 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 	}
 	// Each operand precedes it, and is a vector where the shape reads one
 	// in the FP bank.
-	ops := [2]int{ins.A, ins.B}
+	ops := [3]int{ins.A, ins.B, ins.C}
 	for j := 0; j < int(shape.operands); j++ {
 		x := ops[j]
 		if uint(x) >= uint(id) || !baselineValue[e.recs[x].op] {
@@ -228,10 +256,13 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 		if e.isVector(uint32(x)) != (shape.fpUse&(1<<j) != 0 || o == bOpCopy) {
 			return baselineInvalid(id, ins.Op, "operand %d is not of the operation's kind", x)
 		}
-		if j == 0 {
+		switch j {
+		case 0:
 			r.a = uint32(x)
-		} else {
+		case 1:
 			r.b = uint32(x)
+		default:
+			r.c = uint32(x)
 		}
 	}
 	switch o {
@@ -247,7 +278,11 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 }
 
 // isVectorRecord reports whether o is a vector record's opcode.
-func isVectorRecord(o ir.Opcode) bool { return o >= bOpVLoad && o <= bOpVShuffle }
+func isVectorRecord(o ir.Opcode) bool { return o >= bOpVLoad && o <= bOpVShuffle || o == bOpVSelect }
+
+// bOpVSelect is a mask select: a the mask, b and c the vectors where it is
+// set and clear. It takes the number below bOpCopy.
+const bOpVSelect ir.Opcode = 249
 
 // The vector records stay below the hardening records.
 var _ [bOpBlind - bOpVShuffle - 1]struct{}
@@ -351,6 +386,11 @@ func (e *baselineEngine) lowerVector(r *bRec, dst int8, src [3]int8) {
 		p.sub = uint8(ir.OpVSplat)
 	case bOpVExtract:
 		p.sub = uint8(ir.OpVExtract)
+		if r.x != 0 {
+			p.sub = uint8(r.x)
+		}
+	case bOpVSelect:
+		p.sub, p.c, p.d = uint8(ir.OpSelect), src[1], src[2]
 	case bOpVInsert:
 		p.sub, p.c = uint8(r.x), src[1]
 	case bOpVShift:
@@ -395,6 +435,9 @@ func (e *baselineEngine) vectorInstruction(p *bPhys) machine.Instruction {
 	}
 	if p.c != noReg {
 		ins.C = breg(p.c)
+	}
+	if p.sub == uint8(ir.OpSelect) {
+		ins.D = breg(p.d)
 	}
 	return ins
 }

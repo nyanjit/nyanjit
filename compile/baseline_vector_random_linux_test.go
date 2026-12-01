@@ -160,7 +160,23 @@ func (g *vectorProgramGen) statements(count int, i n.Var, at func(int) n.Value, 
 	b, r := g.b, g.r
 	lanes := uint16(g.typ.Lanes)
 	for range count {
-		switch k := r.Intn(12); k {
+		switch k := r.Intn(14); k {
+		case 12:
+			// A compare whose mask selects lanes or becomes a vector.
+			x, y := b.Get(g.pick()), g.operand()
+			m := b.VCompare(x, ir.BranchCondition(r.Intn(int(ir.BranchAbove)+1)), y)
+			if g.typ.LaneBits >= 32 && r.Intn(2) == 0 {
+				f := ir.Vec(g.typ.Lanes, g.typ.LaneBits)
+				m = b.VFCompare(b.Reinterpret(f, x), ir.FloatCondition(r.Intn(int(ir.FloatUnorderedEqual)+1)), b.Reinterpret(f, y))
+			}
+			if r.Intn(2) == 0 {
+				b.Set(g.pick(), b.SelectLanes(m, x, b.Get(g.pick())))
+			} else {
+				b.Set(g.pick(), b.Xor(b.MaskVector(g.typ, m), y))
+			}
+		case 13:
+			m := b.VCompare(b.Get(g.pick()), ir.BranchCondition(r.Intn(int(ir.BranchAbove)+1)), g.operand())
+			b.Set(g.scalar, b.Add(b.Get(g.scalar), b.CastUnsigned(b.MaskBits(m), 64)))
 		case 10:
 			// A shuffle of two vectors: interleaves, rotations, broadcasts
 			// and arbitrary patterns.

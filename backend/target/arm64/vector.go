@@ -203,15 +203,14 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, homes int, tex
 		if text {
 			plan.parts[plan.n-1].text = format("%s %s.1Q, %s.%s, %s.%s", mnemonic, registerName(vq, uint32(a), 0), registerName(vq, uint32(x), 0), arrangement, registerName(vq, uint32(y), 0), arrangement)
 		}
-	case op.OpVCompare:
-		if ins.Bits != 8 || ins.Imm != uint64(op.BranchEqual) {
-			return concretePlan{}, machine.ErrUnsupportedOperation
-		}
-		emit(0x6e208c00 | c<<16 | b<<5 | a)
-		if text {
-			plan.parts[plan.n-1].text = format("cmeq %s.16B, %s.16B, %s.16B", registerName(vq, uint32(a), 0), registerName(vq, uint32(b), 0), registerName(vq, uint32(c), 0))
+	case op.OpVCompare, op.OpVFCompare, op.OpSelect:
+		if err := maskPlan(&plan, ins, text); err != nil {
+			return concretePlan{}, err
 		}
 	case op.OpVMaskBits:
+		// Wider lanes (Imm, the mask's lane width) narrow to bytes in V31
+		// first.
+		b = narrowMask(&plan, uint8(ins.Imm), b, text)
 		// Periodic bit weights, constructed without an aligned literal pool.
 		parts := immediatePlan(0x8040201008040201)
 		for _, part := range parts.parts[:parts.n] {
@@ -356,13 +355,18 @@ func VectorSize(ins machine.Instruction, stack abi.StackPractice, homes int) int
 			return 8
 		}
 		return 4
-	case op.OpVCompare:
-		if ins.Bits != 8 || ins.Imm != uint64(op.BranchEqual) {
+	case op.OpVCompare, op.OpVFCompare, op.OpSelect:
+		plan, err := vectorPlan(ins, stack, homes, false)
+		if err != nil {
 			return 0
 		}
-		return 4
+		return plan.n * 4
 	case op.OpVMaskBits:
-		return (immediatePlan(0x8040201008040201).n + 6) * 4
+		narrow := 0
+		for bits := ins.Imm; bits > 8; bits /= 2 {
+			narrow++
+		}
+		return (immediatePlan(0x8040201008040201).n + 6 + narrow) * 4
 	case op.OpVShuffle, op.OpVExtendUnsigned, op.OpVExtendSigned:
 		plan, err := vectorPlan(ins, stack, homes, false)
 		if err != nil {

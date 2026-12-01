@@ -371,9 +371,21 @@ encoder.
 | `OpVector` | `V=A:0,B:1 Bits=16 Imm=3 Arith=OpShiftLeft` | rejected | Vector constant shifts need Bits=32. |
 | `OpVector` | `V=A:0,B:1 Bits=32 Imm=3 Arith=OpShiftRightArithmetic` | rejected | There is no arithmetic right shift form. |
 | `OpVector` | `V=A:0,B:1,C:2 Bits=32 Arith=OpShiftLeftBy` | rejected | No variable vector shifts or rotates. |
-| `OpVector` | `V=A:0,B:1,C:2 Bits=8 Imm=0 Arith=OpVCompare` | 4 | CMEQ 16B. Only Bits=8 with Imm = BranchEqual (0) is accepted. |
-| `OpVector` | `V=A:0,B:1,C:2 Bits=32 Imm=0 Arith=OpVCompare` | rejected | Only byte-lane equality. |
-| `OpVector` | `A=0 V=B:1 Arith=OpVMaskBits` | 40 | A (GP) = a 16-bit mask of the byte lanes' high bits. Builds the bit weights in X16 and works in V30/V31. Clobbers X16, V30 and V31. |
+| `OpVector` | `V=A:0,B:1,C:2 Bits=8 Imm=0 Arith=OpVCompare` | 4 | Lanes of all ones where the BranchCondition in Imm holds, else zero. CMEQ (Equal). |
+| `OpVector` | `V=A:0,B:1,C:2 Bits=32 Imm=1 Arith=OpVCompare` | 8 | NotEqual is CMEQ and MVN. |
+| `OpVector` | `V=A:0,B:1,C:2 Bits=16 Imm=2 Arith=OpVCompare` | 4 | Less is CMGT with B and C swapped; LessEqual CMGE swapped, Greater CMGT, GreaterEqual CMGE. |
+| `OpVector` | `V=A:0,B:1,C:2 Bits=64 Imm=6 Arith=OpVCompare` | 4 | Unsigned: Below is CMHI swapped; BelowEqual CMHS swapped, Above CMHI, AboveEqual CMHS. Every width. |
+| `OpVector` | `V=A:0,B:1,C:2 Bits=8 Imm=10 Arith=OpVCompare` | rejected | Not a BranchCondition. |
+| `OpVector` | `V=A:0,B:1,C:2 Bits=32 Imm=0 Arith=OpVFCompare` | 4 | Float lanes (Bits 32 or 64) by the FloatCondition in Imm: FCMEQ. Less and LessEqual swap FCMGT and FCMGE; Greater and GreaterEqual take them as is. |
+| `OpVector` | `V=A:0,B:1,C:2 Bits=64 Imm=3 Arith=OpVFCompare` | 8 | Each odd condition negates its even partner with MVN (UnorderedGreaterEqual = not Less). |
+| `OpVector` | `V=A:1,B:1,C:2 Bits=32 Imm=10 Arith=OpVFCompare` | 12 | Ordered: FCMGT V31 (C > B), FCMGE A (B >= C), ORR. A may alias B or C. Clobbers V31. |
+| `OpVector` | `V=A:0,B:1,C:2 Bits=64 Imm=13 Arith=OpVFCompare` | 16 | UnorderedEqual: OrderedNotEqual (two FCMGT and ORR) and MVN. |
+| `OpVector` | `V=A:0,B:1,C:2 Bits=16 Imm=0 Arith=OpVFCompare` | rejected | Bits must be 32 or 64. |
+| `OpVector` | `A=0 V=B:1 Arith=OpVMaskBits` | 40 | A (GP) = a 16-bit mask of the byte lanes' high bits. Builds the bit weights in X16 and works in V30/V31. Clobbers X16, V30 and V31. Imm is the mask's lane width: 0 or 8 is bytes. |
+| `OpVector` | `A=0 V=B:1 Imm=32 Arith=OpVMaskBits` | 48 | Wider lanes narrow to bytes in V31 first (XTN per halving): 16-bit lanes 44, 64-bit 52. |
+| `OpVector` | `V=A:0,B:1,C:2,D:3 Bits=8 Arith=OpSelect` | 8 | Mask select: lanes of C where mask B is set, else of D. MOV A, B and BSL. |
+| `OpVector` | `V=A:1,B:1,C:2,D:3 Bits=32 Arith=OpSelect` | 4 | BSL when A is the mask; BIT when A is D; BIF when A is C. |
+| `OpVector` | `V=A:0,B:1,C:2 Bits=8 Arith=OpSelect` | rejected | D is required. |
 | `OpVector` | `V=A:0,B:1,C:2 Bits=32 Arith=OpAdd` | 4 | Lane-wise ADD, SUB or MUL. OpAnd, OpOr and OpXor ignore the lane width. |
 | `OpVector` | `V=A:0,B:1,C:2 Bits=8 Arith=OpXor` | 4 | EOR 16B. |
 | `OpVector` | `V=A:0,B:1,C:2 Bits=64 Arith=OpMul` | rejected | NEON has no 64-bit lane multiply. |

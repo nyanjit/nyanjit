@@ -129,21 +129,31 @@ func vectorLoopProgram(t *testing.T, typ ir.Type, live int) *ir.SealedProgram {
 	return p
 }
 
-// TestBaselineShufflePressure runs a general two-source byte shuffle while
-// 31 vectors are live, at both tiers, against the IR interpreter: NEON
-// builds the shuffle's index table in V30, which the engine then must not
-// allocate.
+// TestBaselineShufflePressure runs a general two-source byte shuffle, or a
+// mask packing, while 31 vectors are live, at both tiers, against the IR
+// interpreter: NEON builds the shuffle's index table, and packs the mask,
+// in V30, which the engine then must not allocate.
 func TestBaselineShufflePressure(t *testing.T) {
 	typ := ir.Vec(16, 8)
 	lanes := []uint16{0x0f, 0x18, 0x01, 0x1a, 0x03, 0x0a, 0x11, 0x03, 0x1c, 0x13, 0x05, 0x00, 0x17, 0x0e, 0x07, 0x12}
-	for _, live := range []int{8, 29, 31} {
+	for _, shape := range []struct {
+		live int
+		mask bool
+	}{{8, false}, {29, false}, {31, false}, {8, true}, {31, true}} {
+		live := shape.live
 		b := n.NewBuilder()
 		base := b.ParamNative()
 		vs := make([]n.Value, live)
 		for k := range vs {
 			vs[k] = b.VLoad(typ, b.Add(base, b.ConstNative(uintptr(16*k))))
 		}
-		acc := b.ShuffleLanes(vs[0], vs[1], lanes)
+		var acc n.Value
+		if shape.mask {
+			bits := b.MaskBits(b.VCompare(vs[0], ir.BranchBelow, vs[1]))
+			acc = b.Splat(typ, b.CastUnsigned(bits, 8))
+		} else {
+			acc = b.ShuffleLanes(vs[0], vs[1], lanes)
+		}
 		for _, v := range vs {
 			acc = b.Add(b.Xor(acc, v), v)
 		}
