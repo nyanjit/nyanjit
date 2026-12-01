@@ -1398,8 +1398,11 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
     16x8 loop that rotates lanes runs 1.7x faster native than by lanes
     but still extracts and inserts every lane for the rotate. FORMS rows,
     need approval;
-  - VConst: a 16-byte literal-pool entry (the engine's entries are 8 bytes),
-    which it builds lane by lane for now;
+  - VConst, shuffles and widening extends are native in the engine
+    (JOURNAL 2026-11-30 "Baseline engine: vector constants, shuffles and
+    widening extends"), constants on arm64 and amd64 only: loong64's
+    engine has no literal pool and ppc64 no 128-bit literal form (a FORMS
+    row), and ppc64 has no lane-move forms;
   - the allocation checker (8-byte slots and 64-bit values) and Harden
     (constant blinding and the shift rewrite are lane-blind), under which
     the engine keeps vectors scalar;

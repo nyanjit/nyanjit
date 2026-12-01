@@ -7616,3 +7616,56 @@ Gates (milestone): host suites, allocation-checker and poison builds, vet
 on six targets; under QEMU the conformance corpus and the compile
 package's vector tests on amd64, 386, riscv64, ppc64le (POWER8, POWER10)
 and loong64.
+
+
+## 2026-11-30 — Baseline engine: vector constants, shuffles and widening extends
+
+Roadmap item after batch A (TODO "Native vectors for Wasm SIMD": wao's
+static counts put constants at 592 and shuffles at 128 of 2,951 SIMD
+instructions). No API and no new FORMS rows.
+
+- Constants: a bOpVConst record keeps its 16 bytes in the engine's
+  vconsts table and lowers to the existing 128-bit OpLiteralLoad;
+  collectLiterals gives it two pool entries at an even index (the pool is
+  16-byte aligned) and shares equal constants. arm64 and amd64 only, the
+  engines with a literal pool; loong64 and ppc64le still build constants
+  lane by lane (ppc64 has no 128-bit literal form).
+- Shuffles: a bOpVShuffle record keeps its lane indices, as the encoders
+  take them (shuffleImmediates), in vshuffles. NEON's general shuffles
+  build their index table in V30 and V31; V31 is the engine's scratch, and
+  a function with a native arm64 shuffle drops V30 from allocation
+  (rejected: evicting V30 around each shuffle, which the engine has no
+  per-record clobber mechanism for). amd64's XMM0 temporary is the engine
+  scratch and loong64's vr0-vr2 are reserved already.
+- Widening extends reuse the one-vector-and-immediate record (bOpVShift)
+  with the half in imm. The legalizer makes lane moves native in engine
+  mode except on ppc64le, whose encoder has no lane-move forms (the native
+  extend path returns ErrBackendLimit where the encoder refuses one).
+
+Bug class found by the listing harness, not by the tests: a unit's
+listing re-renders its records on a fresh engine, which had no shuffle
+indices, so Listing panicked (index out of range) on every program with a
+native shuffle (1,005 rows on arm64, 760 on amd64). The unit now keeps
+them (baselineUnit.vshuffles); TestBaselineShufflePressure lists its unit
+and fails without that. The engine's size mirror
+(TestAllocationCheckerDisabledProgramLayout) gains the two tables.
+
+Tests: the random control-program generator gains constants, shuffles
+(arbitrary, rotations, interleaves) and widening extends;
+TestBaselineShufflePressure runs a general two-source byte shuffle with 8,
+29 and 31 live vectors. Planted faults: V30 left allocatable (the
+pressure test; the generator alone missed it), shuffle indices past lane 8
+dropped (10 random and 46 conformance failures), the extend half ignored
+(10 and 34).
+
+Results (arm64, TierBaseline, core 19, ABBA twice): sha256-simd 16,520 ->
+14,480 bytes and Lower 1.06 -> 0.87 ms; the vectors workload unchanged
+(48,016 bytes). The listing harness changes TierBaseline vector programs
+and the four control-program shuffle cases at both tiers on arm64 (2,145
+rows) and amd64 (1,900), no status changes; 386, riscv64, ppc64le and
+loong64 (no LSX in its default profile) are byte-identical.
+
+Gates (milestone): host suites, allocation-checker and poison builds, vet
+on six targets; under QEMU the conformance corpus and the compile
+package's vector tests on amd64 and loong64 (guest LSX), the targets whose
+code changed besides the arm64 host.
