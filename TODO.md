@@ -1360,13 +1360,17 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
   OpCallC/TailCall/Return, or a cheap vector <-> scalar-pair move. Reproducer on
   request: wao/bench/guest/bench.c, lowering in wao/lower/simd.go. Every item is
   new API and needs a design and the user's approval.
+  ppc64le: the vector file is 64 ordinals and ppc64 names V0-V31 (JOURNAL
+  2026-11-30 "The vector register file is 64 ordinals"); the VSX/VMX forms
+  come next, for approval.
   Started 2026-11-30 (plan: phase 1, native 128-bit values in the baseline
   engine on arm64 and amd64, needs no API; phases 2-6 are items (b)-(f)).
   Phase 1 step 1 done (JOURNAL 2026-11-30 "Baseline engine: native 128-bit
   vector pieces on arm64, amd64 and loong64"): straight-line programs
-  without Vars at TierBaseline. ppc64le comes next (the register model the
-  user approved on 2026-11-30: the vector file widened to 64 ordinals, V0-V31
-  as VectorRegister(32..63); then VSX/VMX forms for approval), then step 2.
+  without Vars at TierBaseline. ppc64le done (JOURNAL 2026-11-30 "The vector
+  register file is 64 ordinals" and "ppc64le VSX/VMX forms and native
+  vectors in the baseline engine"): VMX registers v3-v19, POWER8/9/10 forms;
+  the optimized tier and VectorInfo still scalarize ppc64le vectors.
   wao's static counts (2026-11-30, bench.wasm, 2,951 SIMD instructions):
   stores 847, consts 592, lane moves ~270 and lane loads/stores ~335 lead;
   the hot vector workload needs reinterpret, f32x4 mul/add, u8->u16 extend
@@ -1387,7 +1391,20 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
     the engine keeps vectors scalar;
   - native forms for the operations wao uses that both encoders still
     scalarize (signed shifts, compares other than 8-bit equality, wider
-    multiplies), which are FORMS.md rows and need approval.
+    multiplies), which are FORMS.md rows and need approval;
+  - ppc64le (after the 2026-11-30 follow-ups: vmulld on POWER10,
+    TierOptimized keeping straight-line vector programs on the engine, and
+    VectorInfo/VectorsRequire("vsx") describing the engine's VSX):
+    compares, which the encoder has for every condition, wait for a mask
+    consumer: batch A's MaskVector and SelectLanes, or a MaskBits form
+    (vbpermq), which needs FORMS approval. The engine has no mask records
+    on any target yet, and arm64's MaskBits clobbers V30, which the engine
+    allocates. The SSA
+    pipeline has no ppc64 vector homes (its FP and vector values share one
+    register list, which ppc64 would have to split), so control programs
+    stay scalar until step 2 keeps them on the engine. The report lists
+    v0, v1 and the FPR views of the vector registers (F3) as clobbered
+    whether or not they were written.
 - [ ] Binaries importing nyanjit are dynamically linked even with `CGO_ENABLED=0`:
   `backend/execution` imports `purego` (foreign callbacks), which pulls in
   `ld-linux` (confirmed 2026-11-10 with an example built on arm64). Decide whether

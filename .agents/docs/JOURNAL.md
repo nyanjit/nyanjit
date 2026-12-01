@@ -7331,3 +7331,162 @@ dispatch), TestBaselineNativeVectorPressure (8 to 40 live vectors while
 one is rotated, shifted or subtracted in place, against the IR
 interpreter, also on loong64; without arm64's V31 copy, 24 results are
 wrong).
+
+
+## 2026-11-30 — The vector register file is 64 ordinals; ppc64 names V0-V31
+
+The first step of ppc64le vectors (TODO "Native vectors for Wasm SIMD"):
+VMX integer lane operations take only v0-v31, which are VSR32-63, but the
+backend's vector file was 32 ordinals, which ppc64 names F0-F31 (the FPRs,
+VSR0-31). The user approved widening the file (2026-11-30):
+backend.IsVectorRegister covers 64 to 127 and backend.VectorRegister takes
+numbers below 64, with unchanged signatures; a target rejects the numbers
+past its own file. On ppc64, VectorRegister(32+n) is vn, named Vn. No form
+takes one yet; the float forms reject them.
+
+Rejected (presented with the proposal):
+- reusing VectorRegister(0..31) for both F and V on ppc64: one ordinal
+  would name two physical registers, so reports and allocation go wrong;
+- a ppc64-only range outside the vector file: every generic classifier
+  (machine.FloatWrites, regalloc banks, FP clobber reports) would read V
+  registers as general ones, and it adds exported identifiers;
+- moving ppc64 floats onto VSX scalar instructions in VSR32-63: it rewrites
+  working float code, and the ABI passes floats in the FPRs.
+
+Audit: every target's register validators already bound vector numbers by
+their own tables, so all 984 vector operands of the documented forms that
+assemble are still rejected when renumbered into VectorRegister(32..63)
+(new TestDocumentedFormsRejectUpperVectors: amd64 228, arm64 186, i386 211,
+loong64 201, riscv64 87, ppc64 71). TestSizeAgreesWithEncoding found the
+one path that did not: arm64's PhysicalSize sized an FP OpConst (FMOV
+#imm8) before validation and returned 4 bytes for VectorRegister(32..46),
+which the encoder rejects; it now checks the register first. Planted
+faults: arm64's vector validator without its bound fails both tests; the
+size path without its check fails the size agreement test.
+
+Gates: backend, compile and root packages.
+
+
+## 2026-11-30 — ppc64le VSX/VMX forms and native vectors in the baseline engine
+
+The second step of ppc64le vectors, after the register model ("The vector
+register file is 64 ordinals"). The user approved the first VSX/VMX forms
+batch on 2026-11-30 (after the reinterpret discussion): loads and stores,
+moves, spills and reloads, zero, splat, lane extract and insert, add, sub,
+and, or, xor at every width, multiplies of 16- and 32-bit lanes (64-bit on
+POWER10), every shift and rotation by a constant, and every compare.
+
+Encoder (backend/target/ppc64/vector.go): seven unexported concrete
+opcodes (VX, VA, VC, VSX X, XX3, XX2, DQ forms) with the extended opcode in
+Imm, plus rldimi; no exported identifier, since the baseline target reaches
+them through Emitter.Expand and ByteAssembler.Visit. v0/v1 are expansion
+temporaries and are rejected as operands, as are r0, r11 and r12. Lane
+order: a register holds a vector in memory order, so doubleword 1 holds
+bytes 0-7; POWER8 little-endian lxvd2x/stxvd2x swap doublewords and add an
+xxswapd, POWER9 uses lxvx/stxvx and lxv/stxv for aligned slots, mfvsrld for
+doubleword 1. Shift counts are splatted with vspltis* (counts 16..31 as
+SIM-32, since VMX reads the low bits) or mtvsrd+xxpermdi for 64-bit lanes.
+Every word the expansions produce (125 distinct, POWER8-10) matches GNU as
+2.44 for -mpower10 -mlittle-endian. FORMS.md documents 63 rows;
+TestDocumentedForms' row prefix now accepts CPU=power9 as well as
+CPU=power10 (formRow.ppcLevel replaces power10). Writing the rows found
+that the expansions used v0 as a temporary without rejecting it as an
+operand (a 16-bit multiply or a shift whose source was v0 would read the
+zeroed or splatted temporary); vmxNumber now rejects v0 and v1.
+
+Engine: ppc64le joins arm64, amd64 and loong64 at TierBaseline under the
+default vector policy (engineVSX). Decisions:
+- VectorInfo, VectorsRequire and the optimized tier are unchanged: the SSA
+  pipeline has no ppc64 vector homes, so reporting VSX there would hand it
+  native pieces it cannot allocate. The legalizer is native for ppc64le in
+  engine mode only and classifies its pieces itself (ppc64VectorLowering).
+- A vector of bank register n lives in vn, not fn (ppc64VMX renames the
+  operands at encoding). Rejected: mapping vectors onto VSR0-31 (the FPRs),
+  which VMX integer instructions cannot address. Since C callees preserve
+  v20-v31 in full while the bank saves only the FPR views, vectors take
+  bank registers 3-19 only (baselineModel.vectorLock, added to def and use).
+- The report adds the VMX names (V0, V1 and Vn) to ClobberedFPRegisters;
+  the FPR names of the same bank registers stay, conservatively.
+- Vector slots start at even slots, so POWER9 spills use stxv/lxv.
+
+Tests: TestBaselinePPC64VectorsAvoidSavedVMX (4 to 40 live vectors at
+POWER8/9/10: no v20-v31 in the listing, VMX names in the report);
+TestBaselineNativeVectorsReportNative and TestBaselineNativeVectorPressure
+now cover ppc64le. Planted faults: without the lock, 120 failure lines;
+without the report names, 36; irconform's tier-baseline corpus under QEMU
+catches the doubleword swapped in extract and insert (409 of 2,652 cases
+fail at POWER9) and a POWER8 store without its xxswapd (493 fail).
+
+Results (ppc64le TierBaseline, cross-compiled on the host, core 19,
+GOMAXPROCS=1, ABBA twice): sha256-simd code 125,716 -> 22,152 bytes and
+Lower 4.14 -> 1.52 ms; the vectors workload 192,504 -> 48,024 bytes and
+4.55 -> 4.12 ms. The first measurement had the vectors workload at 5.8 ms:
+vectorLaneXO built a map literal per call, the encoder's name tables were
+maps, and ppc64EmitterFor resolved the CPU profile for every vector
+instruction (ppcLevel). Switches and an emitter cached per function
+(baselineEmitState.ppc) removed it, with byte-identical listings. 719 of
+856 irconform vector programs now have native pieces on ppc64le (0
+before), as on the other three targets. The listing harness changes only
+ppc64le TierBaseline vector rows (3,610, no status changes); the five other
+targets are byte-identical.
+
+Gates: host suites (root, compile, builder, ir, instrument, backend), the
+allocation-checker and poison builds, vet for six targets; under QEMU, the
+root, compile and irconform packages for ppc64le with guest POWER8, POWER9
+and POWER10.
+
+
+## 2026-11-30 — ppc64le vector follow-ups: vmulld, and TierOptimized on the engine
+
+Follow-ups of "ppc64le VSX/VMX forms and native vectors in the baseline
+engine", at the user's request.
+
+- POWER10 64-bit lane multiplies: baselineNativeVector takes a power10 flag
+  (the legalizer's, set in engine mode from ppcLevel), so the engine emits
+  vmulld on POWER10 and scalarizes it before; the report classifies it
+  Native. TestBaselinePPC64VectorMultiply; planted fault (the flag
+  ignored) caught.
+- TierOptimized on ppc64le: its SSA pipeline has no ppc64 vector homes.
+  Giving it some was rejected for now: the SSA allocators treat Float and
+  Vector values as one register list at dozens of sites (online allocator,
+  control edges, the allocation checker), and ppc64 needs disjoint FPR and
+  VMX subsets. Instead lowerBaseline keeps a ppc64le vector program on the
+  engine at TierOptimized when the legalizer gives it at least one native
+  piece; other vector programs, and any the engine refuses, still take the
+  SSA pipeline. Without that condition 120 programs with no native piece
+  (broadcasts and other lane moves) moved from SSA's scalar code to the
+  engine's for no gain. Results (cross-compiled, core 19, ABBA twice):
+  sha256-simd 140,504 -> 22,152 bytes and 24.2 -> 1.52 ms; the vectors
+  workload 192,520 -> 48,024 bytes and 201 -> 4.1 ms. 719 of 856 irconform
+  vector programs have native pieces at TierOptimized (0 before). The
+  listing harness changes exactly the 3,610 ppc64le TierOptimized rows
+  whose TierBaseline rows the previous round changed, each now with the
+  same code at both tiers; the other targets are byte-identical.
+  TestBaselineNativeVectorsReportNative covers both tiers; planted fault
+  (the routing removed) caught.
+- Engine compares deferred to API batch A: nothing consumes a native mask
+  on ppc64le (no MaskBits form; batch A's MaskVector and SelectLanes are
+  the first consumers), the engine has no mask records on any target, and
+  arm64's MaskBits clobbers V30, which the engine allocates. Checked on the
+  way: the legalizer makes a compare native only as one 16-lane piece,
+  whose only consumer is a native MaskBits, so native all-ones mask lanes
+  never meet the scalarizer's 0/1 lanes.
+
+- VectorInfo and VectorsRequire on ppc64le (approved by the user,
+  2026-11-30; behavior only, no signature changes): VectorInfo reports
+  Features ["vsx"] and PreferredBits 128, and Lowering answers with the
+  engine's pieces (ppc64InfoLowering: Native, Expanded or Split, compares
+  and lane moves Scalarized). VectorsRequire("vsx") is accepted on ppc64le
+  and enables the engine's VSX like VectorsAuto; VectorsOff still
+  scalarizes. The legalizer's native rule is shared with the capacity test
+  (legalizerNative): VSX is native in engine mode only.
+  TestSIMDShiftQueriesAndReports pinned ppc64le queries to Scalarized and
+  compared them with the SSA pipeline's own report; on ppc64le it now
+  expects Expanded from VectorInfo and Scalarized from that report, and
+  TestPPC64VectorInfo compares VectorInfo with Lower's report at both tiers
+  and three policies. Planted faults (no VSX feature, VectorsRequire
+  rejecting it, VSX native in SSA mode) are each caught.
+
+Gates: host suites (all packages, backend), the allocation-checker and
+poison builds, vet for six targets; under QEMU, root, compile and irconform
+for ppc64le at POWER8, POWER9 and POWER10.
