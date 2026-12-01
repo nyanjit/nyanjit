@@ -71,6 +71,8 @@ type originalBaselineEngine struct {
 	scopeStack  []int32
 	labelBlock  []int32
 	symbols     []string
+	vconsts     [][2]uint64
+	vshuffles   [][2]uint64
 	effects     []abi.CallEffect
 	params      []uint32 // OpParam IDs in order
 	paramTypes  []reflect.Type

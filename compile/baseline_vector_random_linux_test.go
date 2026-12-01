@@ -143,11 +143,15 @@ func (g *vectorProgramGen) pick() n.Var { return g.vars[g.r.Intn(len(g.vars))] }
 // loop, or a splat of the scalar Var.
 func (g *vectorProgramGen) operand() n.Value {
 	b := g.b
-	switch k := g.r.Intn(4); {
+	switch k := g.r.Intn(5); {
 	case k == 0 && len(g.outer) != 0:
 		return g.outer[g.r.Intn(len(g.outer))]
 	case k == 1:
 		return b.Splat(g.typ, b.CastUnsigned(b.Get(g.scalar), g.typ.LaneBits))
+	case k == 2:
+		data := make([]byte, g.size)
+		g.r.Read(data)
+		return b.ConstVector(g.typ, data)
 	}
 	return b.Get(g.pick())
 }
@@ -156,7 +160,35 @@ func (g *vectorProgramGen) statements(count int, i n.Var, at func(int) n.Value, 
 	b, r := g.b, g.r
 	lanes := uint16(g.typ.Lanes)
 	for range count {
-		switch k := r.Intn(10); k {
+		switch k := r.Intn(12); k {
+		case 10:
+			// A shuffle of two vectors: interleaves, rotations, broadcasts
+			// and arbitrary patterns.
+			lanes := make([]uint16, lanes)
+			pattern := r.Intn(3)
+			for i := range lanes {
+				switch pattern {
+				case 0:
+					lanes[i] = uint16(r.Intn(2 * len(lanes)))
+				case 1:
+					lanes[i] = uint16((i + 3) % (2 * len(lanes)))
+				default:
+					lanes[i] = uint16(i/2 + len(lanes)*(i%2))
+				}
+			}
+			b.Set(g.pick(), b.ShuffleLanes(b.Get(g.pick()), g.operand(), lanes))
+		case 11:
+			if g.typ.LaneBits > 32 {
+				continue
+			}
+			v := b.Get(g.pick())
+			var w n.Value
+			if r.Intn(2) == 0 {
+				w = b.WidenHalfLanes(v, r.Intn(2) == 0)
+			} else {
+				w = b.WidenHalfLanesSigned(v, r.Intn(2) == 0)
+			}
+			b.Set(g.pick(), b.Reinterpret(g.typ, w))
 		case 8:
 			// A swap: a parallel-move cycle where both stay in registers.
 			x, y := g.pick(), g.pick()

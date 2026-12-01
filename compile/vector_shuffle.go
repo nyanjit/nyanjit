@@ -86,7 +86,9 @@ func (l *vectorLegalizer) lanePermutation(id int, ins ir.Instruction) error {
 	t := ins.ValueType()
 	source := l.source.Instructions[ins.A].ValueType()
 	pieces := int(t.Bits() / 128)
-	native := l.native && !l.engine && t.Bits()%128 == 0 && source.Bits()%128 == 0 && len(l.values[ins.A].pieces) == int(source.Bits()/128)
+	// The engine encodes lane moves where the target has a vector
+	// encoder for them, as the SSA pipeline does (not ppc64le).
+	native := l.native && (!l.engine || l.arch != "ppc64le") && t.Bits()%128 == 0 && source.Bits()%128 == 0 && len(l.values[ins.A].pieces) == int(source.Bits()/128)
 	if ins.Op == ir.OpVShuffle {
 		native = native && len(l.values[ins.B].pieces) == pieces
 	}

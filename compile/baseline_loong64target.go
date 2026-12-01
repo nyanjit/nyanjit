@@ -673,7 +673,7 @@ func loong64EncodeOne(e *baselineEngine, a *targetloong64.ByteAssembler, p *bPhy
 		}
 		a.Reload(breg(p.a), int(p.imm))
 	case pkVector:
-		return a.Vector(vectorInstruction(p))
+		return a.Vector(e.vectorInstruction(p))
 	case pkMemory:
 		return baselineEncodeMemory(a, p)
 	case pkOp, pkOpImm:

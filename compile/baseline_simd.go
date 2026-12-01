@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"encoding/binary"
 	"runtime"
 	"slices"
 
@@ -35,6 +36,8 @@ const (
 	bOpVInsert                         // a: the vector, b: the scalar, imm: the lane; x: the IR operation
 	bOpVBinary                         // a, b: vectors; x: the IR operation
 	bOpVShift                          // a: the vector, imm: the count; x: the IR shift or rotation
+	bOpVConst                          // imm: the index of its data in vconsts
+	bOpVShuffle                        // a, b: vectors; imm: the index of its indices in vshuffles
 )
 
 // The vector records stay clear of the IR's opcodes.
@@ -116,6 +119,9 @@ func baselineNativeVector(arch string, o ir.Opcode, t ir.Type, power10 bool) boo
 	switch o {
 	case ir.OpVLoad, ir.OpVStore, ir.OpVZero, ir.OpVSplat, ir.OpVExtract, ir.OpVInsertZero, ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpVReinterpret:
 		return true
+	case ir.OpVConst:
+		// The engines with a literal pool (baselineLiteralArch).
+		return arch == "arm64" || arch == "amd64"
 	case ir.OpVInsert:
 		return arch == "arm64" || arch == "loong64" || t.LaneBits == 16
 	case ir.OpMul:
@@ -165,10 +171,21 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 		o = bOpVBinary
 	case ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight:
 		o = bOpVShift
+	case ir.OpVExtendUnsigned, ir.OpVExtendSigned:
+		// One vector and an immediate (the half), as a shift has.
+		o = bOpVShift
+	case ir.OpVShuffle:
+		o = bOpVShuffle
 	case ir.OpVReinterpret:
 		// The bits stay; only the lane view changes: a copy, which uses in
 		// the block read through (resolveVars).
 		o = bOpCopy
+	case ir.OpVConst:
+		// A 16-byte literal-pool entry (collectLiterals).
+		if len(ins.Data) != 16 {
+			return baselineInvalid(id, ins.Op, "vector constant of %d bytes", len(ins.Data))
+		}
+		o = bOpVConst
 	}
 	if o == 0 || !vector || lane != 8 && lane != 16 && lane != 32 && lane != 64 {
 		return baselineUnsupported("vector operation %v of %+v", ins.Op, t)
@@ -189,6 +206,15 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 	e.fpArith = true
 	if o == bOpVBinary || o == bOpVInsert || o == bOpVShift {
 		r.x = uint32(ins.Op)
+	}
+	if o == bOpVShuffle {
+		imm, disp := shuffleImmediates(ins.Data)
+		r.imm = uint64(len(e.vshuffles))
+		e.vshuffles = append(e.vshuffles, [2]uint64{imm, disp})
+		if e.archID == archARM64 {
+			// NEON shuffles build their index table in V30 and V31.
+			e.m.allocatable &^= regBit(fpBase + 30)
+		}
 	}
 	// Each operand precedes it, and is a vector where the shape reads one
 	// in the FP bank.
@@ -213,12 +239,18 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 		e.memRead, e.loads = true, true
 	case bOpVStore:
 		e.memWrite, e.stores = true, true
+	case bOpVConst:
+		r.imm = uint64(len(e.vconsts))
+		e.vconsts = append(e.vconsts, [2]uint64{binary.LittleEndian.Uint64(ins.Data), binary.LittleEndian.Uint64(ins.Data[8:])})
 	}
 	return nil
 }
 
 // isVectorRecord reports whether o is a vector record's opcode.
-func isVectorRecord(o ir.Opcode) bool { return o >= bOpVLoad && o <= bOpVShift }
+func isVectorRecord(o ir.Opcode) bool { return o >= bOpVLoad && o <= bOpVShuffle }
+
+// The vector records stay below the hardening records.
+var _ [bOpBlind - bOpVShuffle - 1]struct{}
 
 // isVector reports whether value v is a 128-bit vector: scalar records are
 // at most 64 bits wide. A pseudo value past the records stands for a Var
@@ -304,6 +336,10 @@ func (e *baselineEngine) vectorPoolSlot() int32 {
 func (e *baselineEngine) lowerVector(r *bRec, dst int8, src [3]int8) {
 	p := bPhys{k: pkVector, w: r.lane, a: dst, b: src[0], c: noReg, imm: r.imm}
 	switch r.op {
+	case bOpVConst:
+		// A 128-bit literal load; collectLiterals gives it pool entries.
+		e.put(bPhys{k: pkLiteral, w: 128, a: dst, imm: r.imm})
+		return
 	case bOpVLoad:
 		p.sub = uint8(ir.OpVLoad)
 	case bOpVStore:
@@ -325,6 +361,8 @@ func (e *baselineEngine) lowerVector(r *bRec, dst int8, src [3]int8) {
 			e.put(bPhys{k: pkMove, w: 128, a: e.m.scratchFP, b: p.b})
 			p.b = e.m.scratchFP
 		}
+	case bOpVShuffle:
+		p.sub, p.c = uint8(ir.OpVShuffle), src[1]
 	case bOpVBinary:
 		p.sub, p.c = uint8(r.x), src[1]
 		if e.archID == archAMD64 && p.a == p.c && p.a != p.b {
@@ -343,9 +381,12 @@ func (e *baselineEngine) lowerVector(r *bRec, dst int8, src [3]int8) {
 }
 
 // vectorInstruction is physical vector operation p as the target's vector
-// encoder takes it.
-func vectorInstruction(p *bPhys) machine.Instruction {
+// encoder takes it. A shuffle's imm indexes its lane indices in vshuffles.
+func (e *baselineEngine) vectorInstruction(p *bPhys) machine.Instruction {
 	ins := machine.Instruction{Op: machine.OpVector, Arithmetic: op.Opcode(p.sub), Bits: p.w, VectorType: ir.Vec(128/uint16(p.w), p.w), Imm: p.imm}
+	if ins.Arithmetic == op.OpVShuffle {
+		ins.Imm, ins.Disp = e.vshuffles[p.imm][0], e.vshuffles[p.imm][1]
+	}
 	if p.a != noReg {
 		ins.A = breg(p.a)
 	}

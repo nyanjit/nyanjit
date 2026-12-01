@@ -957,7 +957,7 @@ func ppc64EncodeOne(e *baselineEngine, o *ppcOut, ps []bPhys, i int, pc int, lab
 	case pkSlotAddress:
 		o.expand(e, machine.Instruction{Op: machine.OpSlotAddress, A: gr(p.a), Slot: int(p.imm)})
 	case pkVector:
-		o.vector(e, vectorInstruction(p))
+		o.vector(e, e.vectorInstruction(p))
 	case pkSpill, pkReload:
 		if p.w == 128 {
 			o.vector(e, vectorMemory(p))

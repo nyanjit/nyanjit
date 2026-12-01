@@ -56,13 +56,16 @@ type baselineEmitState struct {
 
 // baselineUnit is the output of a baseline lowering.
 type baselineUnit struct {
-	options    compileOptions
-	arch       baselineArch
-	m          baselineModel
-	phys       []bPhys
-	labels     []int32
-	symbols    []string
-	pool       []uint64
+	options compileOptions
+	arch    baselineArch
+	m       baselineModel
+	phys    []bPhys
+	labels  []int32
+	symbols []string
+	pool    []uint64
+	// vshuffles are the engine's shuffle indices, which listings re-render
+	// (baselineEngine.vectorInstruction).
+	vshuffles  [][2]uint64
 	poolBase   int
 	tableBase  int // the embedded table's PC, or 0 without one
 	code       []byte
@@ -404,7 +407,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	*u = baselineUnit{
 		options: e.options, arch: e.arch, m: e.m, architecture: e.target.architecture,
 		phys: slices.Clone(pro), labels: slices.Clone(s.labels), symbols: slices.Clone(e.symbols),
-		pool: slices.Clone(s.pool), poolBase: s.poolBase, tableBase: s.tableBase,
+		pool: slices.Clone(s.pool), poolBase: s.poolBase, tableBase: s.tableBase, vshuffles: slices.Clone(e.vshuffles),
 		code: out.Bytes(), relocs: slices.Clone(out.Relocations()),
 		arity: len(e.params), paramTypes: e.paramTypes, finalizers: e.finalizers, boundary: e.f.Context.boundary(), native: e.target.native,
 		entry: entry,
@@ -609,6 +612,27 @@ func (e *baselineEngine) collectLiterals(ps []bPhys) {
 		if len(s.pool) == 0 {
 			clear(s.poolIndex)
 		}
+		if p.w == 128 {
+			// A vector constant (bOpVConst): two words at an even index,
+			// 16-byte aligned, as the pool is.
+			c := e.vconsts[p.imm]
+			index := -1
+			for k := 0; k+1 < len(s.pool); k += 2 {
+				if s.pool[k] == c[0] && s.pool[k+1] == c[1] {
+					index = k
+					break
+				}
+			}
+			if index < 0 {
+				if len(s.pool)%2 != 0 {
+					s.pool = append(s.pool, 0)
+				}
+				index = len(s.pool)
+				s.pool = append(s.pool, c[0], c[1])
+			}
+			p.imm = uint64(index)
+			continue
+		}
 		index, ok := s.poolIndex[p.imm]
 		if !ok {
 			index = int32(len(s.pool))
@@ -621,7 +645,7 @@ func (e *baselineEngine) collectLiterals(ps []bPhys) {
 
 // renderListing replays the physical records into the text assembler.
 func (u *baselineUnit) renderListing() {
-	e := &baselineEngine{options: u.options, m: u.m, symbols: u.symbols, arch: u.arch}
+	e := &baselineEngine{options: u.options, m: u.m, symbols: u.symbols, arch: u.arch, vshuffles: u.vshuffles}
 	e.emit.poolBase, e.emit.tableBase, e.emit.framed = u.poolBase, u.tableBase, u.facts.frame > 0
 	enc := u.arch.encoder(e, true)
 	pc, err := u.arch.encode(e, enc, u.phys, 0, u.labels)

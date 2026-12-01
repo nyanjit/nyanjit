@@ -145,21 +145,27 @@ type baselineEngine struct {
 	deferFloat bool
 	m          baselineModel
 
-	recs        []bRec
-	vblock      []uint32
-	blocks      []bBlock
-	args        []uint32
-	cases       []int32 // switch cases and successors; see bBlock
-	caseDest    []int32 // terminateSwitch: the edge label of each successor block
-	ranges      []switchRange
-	preds       []bPred
-	vars        []bVar
-	partVar     []int32
-	scopes      []bScope
-	scopeIndex  map[int]int32
-	scopeStack  []int32
-	labelBlock  []int32
-	symbols     []string
+	recs       []bRec
+	vblock     []uint32
+	blocks     []bBlock
+	args       []uint32
+	cases      []int32 // switch cases and successors; see bBlock
+	caseDest   []int32 // terminateSwitch: the edge label of each successor block
+	ranges     []switchRange
+	preds      []bPred
+	vars       []bVar
+	partVar    []int32
+	scopes     []bScope
+	scopeIndex map[int]int32
+	scopeStack []int32
+	labelBlock []int32
+	symbols    []string
+	// vconsts holds the data of vector constant records (bOpVConst), low
+	// word first.
+	vconsts [][2]uint64
+	// vshuffles holds the lane indices of shuffle records (bOpVShuffle) as
+	// the target encoders take them (shuffleImmediates).
+	vshuffles   [][2]uint64
 	effects     []abi.CallEffect
 	params      []uint32 // OpParam IDs in order
 	paramTypes  []reflect.Type
@@ -276,6 +282,7 @@ func (e *baselineEngine) reset() {
 	e.cases = e.cases[:0]
 	e.vars, e.partVar, e.scopes, e.scopeStack = e.vars[:0], e.partVar[:0], e.scopes[:0], e.scopeStack[:0]
 	e.labelBlock, e.symbols, e.effects, e.params = e.labelBlock[:0], e.symbols[:0], e.effects[:0], e.params[:0]
+	e.vconsts, e.vshuffles = e.vconsts[:0], e.vshuffles[:0]
 	e.paramTypes, e.finalizers = nil, nil
 	clear(e.scopeIndex)
 	clear(e.predMemo)
@@ -389,6 +396,8 @@ var baselineShapes = func() (s [256]opShape) {
 	s[bOpVInsert] = opShape{operands: 2, fpUse: 1, defFP: true, pure: true, value: true, ok: true}
 	s[bOpVBinary] = opShape{operands: 2, fpUse: 3, defFP: true, pure: true, value: true, ok: true}
 	s[bOpVShift] = opShape{operands: 1, fpUse: 1, defFP: true, pure: true, value: true, ok: true}
+	s[bOpVConst] = opShape{defFP: true, pure: true, value: true, ok: true}
+	s[bOpVShuffle] = opShape{operands: 2, fpUse: 3, defFP: true, pure: true, value: true, ok: true}
 	for _, o := range []ir.Opcode{ir.OpCallC, ir.OpCallGo, ir.OpSyscall} {
 		s[o].call = true
 	}

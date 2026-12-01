@@ -581,7 +581,7 @@ func arm64EncodeOne(e *baselineEngine, a arm64Encoder, p *bPhys, pc int, labels 
 		}
 		a.Reload(breg(p.a), int(p.imm))
 	case pkVector:
-		return a.Vector(vectorInstruction(p))
+		return a.Vector(e.vectorInstruction(p))
 	case pkOp, pkOpImm:
 		return arm64EncodeOp(a, p)
 	case pkBarrier, pkClamp:
@@ -623,7 +623,7 @@ func arm64EncodeOne(e *baselineEngine, a arm64Encoder, p *bPhys, pc int, labels 
 		a.Ret()
 	case pkLiteral:
 		a.SetPC(pc)
-		return a.Literal(machine.Instruction{Op: machine.OpLiteralLoad, A: breg(p.a), Bits: 64,
+		return a.Literal(machine.Instruction{Op: machine.OpLiteralLoad, A: breg(p.a), Bits: max(p.w, 64),
 			Disp: uint64(e.emit.poolBase + 8*int(p.imm)), Long: p.sub != 0})
 	case pkTable:
 		a.SetPC(pc)

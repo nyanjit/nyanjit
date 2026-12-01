@@ -468,7 +468,7 @@ func (x amd64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 		}
 		return 12
 	case pkVector:
-		return targetamd64.VectorSize(vectorInstruction(p), e.options.Stack, e.m.goHomes)
+		return targetamd64.VectorSize(e.vectorInstruction(p), e.options.Stack, e.m.goHomes)
 	case pkSpill, pkReload:
 		if p.w == 128 {
 			return targetamd64.VectorSize(vectorMemory(p), e.options.Stack, e.m.goHomes)
@@ -953,7 +953,7 @@ func amd64EncodeOne(e *baselineEngine, a amd64Encoder, p *bPhys, pc int, labels 
 		}
 		a.Reload(breg(p.a), int(p.imm))
 	case pkVector:
-		return a.Vector(vectorInstruction(p))
+		return a.Vector(e.vectorInstruction(p))
 	case pkMemory:
 		return baselineEncodeMemory(a, p)
 	case pkOp, pkOpImm:
@@ -998,7 +998,7 @@ func amd64EncodeOne(e *baselineEngine, a amd64Encoder, p *bPhys, pc int, labels 
 		a.Ret()
 	case pkLiteral:
 		a.SetPC(pc)
-		return a.Literal(machine.Instruction{Op: machine.OpLiteralLoad, A: breg(p.a), Bits: 64, Disp: uint64(e.emit.poolBase + 8*int(p.imm))})
+		return a.Literal(machine.Instruction{Op: machine.OpLiteralLoad, A: breg(p.a), Bits: max(p.w, 64), Disp: uint64(e.emit.poolBase + 8*int(p.imm))})
 	case pkTable:
 		a.SetPC(pc)
 		d := breg(p.a)
