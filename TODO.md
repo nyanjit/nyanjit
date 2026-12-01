@@ -1391,10 +1391,14 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
     operation is lowered lane by lane on every target, OpVReinterpret is
     native (free) in the engine. FORMS batch B approved 2026-12-01
     (forms-batch-b.md): native masks on arm64, amd64 and loong64, and
-    float lanes on arm64 and amd64, done (JOURNAL 2026-12-01, milestones 1
-    to 4; float lanes moved ahead of ppc64le masks for wao). Left:
-    narrowing, min/max and 8/16/64-bit shifts per target; float lanes on
-    loong64 and ppc64le; masks on ppc64le;
+    float lanes, narrowing, min/max and 8/16/64-bit shifts on arm64 and
+    amd64, done (JOURNAL 2026-12-01, milestones 1 to 5; float lanes moved
+    ahead of ppc64le masks for wao). Left: float lanes, narrowing and
+    min/max on loong64 and ppc64le; masks on ppc64le; on amd64 the forms
+    beyond SSE2's single instructions: byte shifts, 64-bit arithmetic
+    right shifts, unsigned 16/32/64-bit and signed 64-bit min/max,
+    PACKUSDW (sequences or SSE4.1 rows), and i32x4 multiply (PMULLD is
+    SSE4.1; wao has 5 sites);
   - the engine rebuilds a loop-invariant VSplat or reloads a VConst on every
     iteration (wao's float loop, 2026-12-01): hoist it or keep it in a
     register;

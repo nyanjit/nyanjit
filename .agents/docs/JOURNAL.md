@@ -7924,3 +7924,70 @@ are rebuilt on every iteration (TODO).
 Gates: host suites, vet on six targets, allocation-checker and poison
 builds; amd64 under QEMU: vector, batch A, shuffle and mask tests of
 compile, irconform.
+
+## 2026-12-01 — FORMS batch B, milestone 5: shifts of every width, integer min/max and saturating narrow on arm64 and amd64; per-block unpacking
+
+wao's next item after float lanes (its byte-blend loop: `>> 8`, a u8
+narrow, i32x4 max). With float lanes, wao's vector benchmark is 290 ->
+108.2 ms (wazero 39, wasmtime 20).
+
+arm64: immediate shifts and rotations of every lane width (SHL, USHR,
+SSHR, SLI, SRI with immh:immb = esize + count or 2*esize - count; SSHR by
+the width for arithmetic counts of the width or more); SMIN, SMAX, UMIN,
+UMAX for 8 to 32 bits and, for 64-bit lanes, CMGT or CMHI into V31 and a
+bit select (BIT, BIF, or MOV and BIT); SQXTN/SQXTN2 and SQXTUN/SQXTUN2,
+through V31 when A holds C (the low half's instruction clears A's high
+half). All 694 words checked against GNU as.
+
+amd64 (SSE2): PSLL/PSRL W, D, Q and PSRA W, D, rotations as two shifts and
+POR; PACKSSWB, PACKSSDW, PACKUSWB; PMINSW/PMAXSW, PMINUB/PMAXUB; the signed
+minimum and maximum of bytes and doublewords as PCMPGT into XMM0 and
+keep ^ ((x ^ y) & mask), where keep is whichever operand A does not
+overwrite (the other is recovered by XOR with it; PANDN for the
+complementary mask). Not encoded, so scalarized: byte shifts, 64-bit
+arithmetic right shifts, unsigned 16/32/64-bit and signed 64-bit minimum
+and maximum, and unsigned narrowing to halfwords (SSE4.1's PACKUSDW): each
+is SSE4.1 or a longer sequence than the approved plan's, and is a TODO.
+All 1,233 instructions decode with x86asm to their listing text.
+
+Also: the vector encoders built small map literals on every call for
+mnemonics and lane names (arm64 masks and min/max, loong64 float
+compares and mask packing; earlier unlanded rounds), which allocates on
+the engine's encoding path; they are switches and arrays now.
+
+Bug, in the unlanded step 2 round, found by the random generator on amd64
+once it mixed native vectors with lane-by-lane min/max across branches:
+the legalizer cached the lanes it extracted from a native piece (unpack)
+on the value, so a use in a later block reused lanes extracted in a block
+that does not dominate it, and the legalized program failed validation
+("defined in a block that does not dominate"). The lanes extracted from
+pieces are now dropped at every block start. Rejected: keeping them where
+the extracting block dominates the use, which needs the dominator tree in
+the legalizer; re-extraction costs only where an operation is already lane
+by lane, and the listing differential shows no row changed by it. No
+earlier test caught it: arm64 makes everything native, and conformance
+programs with branches use only native operations.
+TestBaselineUnpackPerBlock (new; lowers for amd64 on any host) fails
+without the fix.
+
+Tests: TestNEONIntegerLaneExecution (host) and TestIntegerLaneForms
+(amd64 under QEMU) run every count 0 to Bits+2, every aliasing, and the
+min/max and narrowing forms against Go, and pin which amd64 forms are not
+encoded; the random generator gains arithmetic shifts, min/max and
+narrowing (viewed back through a reinterpretation).
+
+Planted faults: SSHR as USHR; narrowing without its V31 detour; the 64-bit
+minimum's compare reversed; the amd64 select mask inverted; PACKSSWB for
+PACKUSWB; a 64-bit rotation's second shift by 32 - count; narrowing pieces
+wired as piece n of each input; the unpack fix removed. All are caught by
+engine-level tests, and the encoder faults also by the encoder tests.
+
+Listing harness: arm64 changes 850 rows and amd64 535 (TierBaseline shift,
+rotation, min/max and narrowing programs, and the vector Var conformance
+programs of 8-, 16- and 64-bit lanes at both tiers, whose rotations and
+shifts are now native; no 32-bit-lane program changed), no status changes,
+no hardened rows; the four other targets are byte-identical.
+
+Gates: host suites, vet on six targets, allocation-checker and poison
+builds; amd64 under QEMU: vector, batch A, shuffle, mask and unpack tests
+of compile, irconform.
