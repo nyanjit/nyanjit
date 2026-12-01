@@ -7250,3 +7250,84 @@ narrow-result tests, whose callees leave the upper bits set; taking 32-bit
 constants just below 2^32 as immediates passed every test at TierOptimized
 (the engine refuses the encoding and the SSA pipeline lowers it) until the
 new tests ran at the baseline tier.
+
+
+## 2026-11-30 — Baseline engine: native 128-bit vector pieces on arm64, amd64 and loong64
+
+Phase 1 step 1 of native vectors for Wasm SIMD (TODO "Native vectors for
+Wasm SIMD"; the user asked to start it). The baseline engine had no value
+wider than 64 bits and scalarized every vector lane by lane; the SSA
+pipeline lowered vectors natively only in straight-line programs without
+Vars, so no vector in a Wasm function was native at either tier.
+
+Design: the legalizer gains an engine mode (legalizeVectorsFor, engine
+set) in which a 128-bit piece is native only for what the engine encodes
+(baselineNativeVector): VLoad, VStore, VZero, VSplat, VExtract, VInsert
+and VInsertZero, Add, Sub, And, Or, Xor, Mul where the encoders have it,
+and immediate shifts and rotations of 32-bit lanes; the rest goes lane by
+lane, joined to the pieces by extracts and inserts. The engine records a
+piece as a vector record, one of its own opcodes (bOpVLoad ... bOpVShift),
+so each has its shape in baselineShapes: 128 bits wide, in the FP bank,
+lane width in bRec.lane. Records spill to 16-byte slot pairs (vectorSlot;
+on arm64 at an offset that is a multiple of 16, as STR Q scales it) from
+their own pool, move, spill and reload through the target's vector encoder
+(machine.OpVectorMove, OpVectorSpill, OpVectorReload), and encode through
+it (pkVector, machine.OpVector). A vector live after a call waits in
+memory: no register keeps all 128 bits across a call (arm64's V8-V15 keep
+the low 64). On amd64, whose encoder is two-address, a destination that
+holds the second operand swaps commutative operands or copies the operand
+to XMM0; on arm64, an in-place rotation rotates a copy in V31, since the
+encoder's in-place form takes V30, which the engine allocates.
+
+loong64 (with LSX, an optional extension of LA64 v1.0) followed in the
+same round, as the user asked before ppc64le: its encoder is three-address
+and keeps vr0-vr2 for its expansions, which the engine never allocates
+(f3-f31; F2 is its scratch), and C preserves only the low 64 bits of
+f24-f31, which the call rule above covers. Its native set is wider: shifts
+and rotations by a constant of every lane width, arithmetic right shifts,
+multiplies and inserts of every width.
+
+Scope of this step: Lower at TierBaseline, arm64, amd64 and loong64,
+programs without control flow or Vars, outside Harden and the allocation
+checker (TODO). TierOptimized keeps such programs on the SSA pipeline, whose
+native set is wider; Streams keep scalarizing.
+
+Rejected:
+- Engine-native vectors for control programs in the same step: a native
+  piece crossing a block cannot be scalarized after the fact in a Stream,
+  and label parameters, Vars and edges all need 128-bit support first
+  (step 2).
+- Recording vector pieces with their IR opcodes: baselineShapes, use
+  linking and lowering index shapes by opcode, so a vector Add would take
+  the scalar Add's shape (and lowerSimple).
+- The engine subset without shifts: the vectors workload, 3,000 rotations
+  among 6,000 native adds and xors, grew from 144,336 to 180,016 code
+  bytes, since every rotation unpacked and repacked its vector.
+
+Effect (arm64, TierBaseline, core 19): sha256-simd 100,972 to 16,520 code
+bytes and 3.27 to 1.22 ms to lower; the vectors workload 144,336 to 48,016
+bytes and 3.61 to 2.34 ms. 719 of irconform's 856 vector programs use
+native pieces at TierBaseline on both targets (2,139 native operations on
+arm64, 2,291 on loong64 with LSX), none before. The scenario listing harness changes only
+TierBaseline rows of vector programs on arm64 and amd64 (3,610 of 37,886
+each: 3,595 irconform vector cases, the vectors and sha256-simd workloads),
+none between compiling and failing; 386, riscv64, ppc64le and loong64 are
+byte-identical (the harness's loong64 profile has no LSX; QEMU's does, and
+runs the native code).
+
+Bug found on the way: e.instruction writes a pooled record field by field
+and did not clear the new lane field, so a scalar record at a position an
+earlier function used for a vector was lowered as a vector (float-entry
+and folded-narrow tests failed in some runs, depending on what the pooled
+engine had lowered before). Fixed by clearing it and by telling vector
+records apart by opcode, not by lane.
+
+Tests: irconform's TestConformance at tier-baseline (2,652 cases, host and
+amd64 and loong64 under QEMU), TestBaselineNativeVectorsReportNative
+(native on arm64, amd64 and loong64 with LSX, scalar elsewhere and under
+the allocation checker),
+TestBaselineEngineReuseAfterVectors (fails with the lane leak and lane
+dispatch), TestBaselineNativeVectorPressure (8 to 40 live vectors while
+one is rotated, shifted or subtracted in place, against the IR
+interpreter, also on loong64; without arm64's V31 copy, 24 results are
+wrong).

@@ -1360,6 +1360,34 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
   OpCallC/TailCall/Return, or a cheap vector <-> scalar-pair move. Reproducer on
   request: wao/bench/guest/bench.c, lowering in wao/lower/simd.go. Every item is
   new API and needs a design and the user's approval.
+  Started 2026-11-30 (plan: phase 1, native 128-bit values in the baseline
+  engine on arm64 and amd64, needs no API; phases 2-6 are items (b)-(f)).
+  Phase 1 step 1 done (JOURNAL 2026-11-30 "Baseline engine: native 128-bit
+  vector pieces on arm64, amd64 and loong64"): straight-line programs
+  without Vars at TierBaseline. ppc64le comes next (the register model the
+  user approved on 2026-11-30: the vector file widened to 64 ordinals, V0-V31
+  as VectorRegister(32..63); then VSX/VMX forms for approval), then step 2.
+  wao's static counts (2026-11-30, bench.wasm, 2,951 SIMD instructions):
+  stores 847, consts 592, lane moves ~270 and lane loads/stores ~335 lead;
+  the hot vector workload needs reinterpret, f32x4 mul/add, u8->u16 extend
+  with saturating narrow, and i32x4 max; i8x16.shuffle (128) maps to
+  OpVShuffle on Vec(16,8). wao's API order: reinterpret, float lanes,
+  extend/narrow_sat, min/max, then shuffle and lane loads/stores.
+  Next:
+  - step 2, item (a): control programs; vectors crossing blocks, vector
+    label parameters (the legalizer makes them lanes, baseline_vectors.go
+    rejects them), vector Vars (one 128-bit part with a 16-byte home, not
+    pinned to V8-V15 in functions that call), Streams (the engine's
+    per-segment legalizer runs with native false), and TierOptimized
+    keeping vector control programs on the engine;
+  - VConst: a 16-byte literal-pool entry (the engine's entries are 8 bytes),
+    which it builds lane by lane for now;
+  - the allocation checker (8-byte slots and 64-bit values) and Harden
+    (constant blinding and the shift rewrite are lane-blind), under which
+    the engine keeps vectors scalar;
+  - native forms for the operations wao uses that both encoders still
+    scalarize (signed shifts, compares other than 8-bit equality, wider
+    multiplies), which are FORMS.md rows and need approval.
 - [ ] Binaries importing nyanjit are dynamically linked even with `CGO_ENABLED=0`:
   `backend/execution` imports `purego` (foreign callbacks), which pulls in
   `ld-linux` (confirmed 2026-11-10 with an example built on arm64). Decide whether
