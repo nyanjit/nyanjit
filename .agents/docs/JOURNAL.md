@@ -7552,3 +7552,67 @@ rotate, which has no native form yet.
 Gates (milestone): host suites, allocation-checker and poison builds, vet;
 under QEMU the compile package's vector tests and irconform on amd64,
 ppc64le (POWER8 and POWER10) and loong64 (guest LSX).
+
+
+## 2026-11-30 — Vector API batch A: reinterpret, float lanes, masks, narrowing, min and max
+
+Implements the batch the user approved on 2026-11-30 (TODO "Native vectors
+for Wasm SIMD", wao's items (b) to (e) in part). New opcodes after OpFence:
+OpVReinterpret, OpFMin, OpFMax, OpVFCompare, OpVMaskVector,
+OpVNarrowSigned, OpVNarrowUnsigned, OpMinSigned, OpMinUnsigned,
+OpMaxSigned, OpMaxUnsigned. OpFAdd/FSub/FMul/FDiv/FSqrt and the four
+integer conversions take vectors (lane-wise, conversions at their own lane
+width), and OpSelect takes a mask with two vectors. Builder (both
+packages): Reinterpret, FMin, FMax, VFCompare, MaskVector, SelectLanes,
+NarrowLanesSigned, NarrowLanesUnsigned, WidenHalfLanes,
+WidenHalfLanesSigned (the existing extend with a half selector, no new
+opcode), MinSigned, MinUnsigned, MaxSigned, MaxUnsigned; FAdd..FSqrt and
+the conversions accept vectors.
+
+Design: every new operation is correct on every target before any is
+native. The legalizer expands each one lane by lane into existing scalar
+operations (compile/vector_batch_a.go), and scalar FMin, FMax and the
+minimum and maximum take the same expansion: they count as vector
+operations for routing (batchAScalar in programHasVectors, the engine's
+divert and the legalizer's entry), so a whole program, a Stream segment
+and the SSA pipeline all expand them, and no backend implements them.
+Rejected: lowering scalar FMin/FMax and min/max in each backend (twelve
+encoders and two allocators for operations wao uses on vectors). FMin and
+FMax: the ordered smaller or larger operand; of equal ones their bits ORed
+or ANDed, which orders -0 below +0; and a + b, a quiet NaN, when
+unordered. Saturating narrow clamps with two signed compares. Reinterpret
+regroups lanes through 64-bit words. In the baseline engine Reinterpret is
+native: an engine copy whose uses read through, so it costs no
+instruction (a loop of f32x4 add and u8x16 xor through two reinterprets is
+an add and an eor on the same registers).
+
+Bug class found while testing: a native mask (the SSA pipeline's 16x8
+equality compare) has no lanes to extract, and before this batch only
+OpVMaskBits consumed masks. With MaskVector and mask Select, a native
+compare feeding a scalarized consumer produced an invalid legalized
+program; the compare is now native only when every use is OpVMaskBits
+(onlyMaskBits). irconform caught it at TierOptimized (16x8 eq cases).
+The Stream checker's own field table (checkFieldRules) also needed the
+new operands; TestStreamCheckSegmentsMatchesSeal caught it.
+
+Tests: irinterp semantics; irconform batch A cases (scalar FMin/FMax over
+the float value set, min/max at every width, and per vector type: min,
+max, reinterpret to each same-width type, mask vector and mask select by
+three conditions, both narrows on full-range and small lanes, float
+arithmetic, square root, every float condition on plain and NaN lanes,
+which lanes of a NaN minimum are NaNs, and the conversions with
+saturation); TestBatchALoop (wao's hot shapes in a loop through the Builder
+at both tiers, native and VectorsOff, against irinterp);
+TestBatchABuilderRejects. Planted faults: FMin's equal case ANDed (30
+failing conformance cases), unsigned min compared signed (100), the
+unsigned narrow clamped to the signed range (40), a reinterpret shift off
+by one (30), compares native regardless of consumers (4), VFCompare's
+condition negated (560).
+
+Listing harness: every existing row is byte-identical on all six targets;
+the new cases add 3,336 rows per target, all lowered.
+
+Gates (milestone): host suites, allocation-checker and poison builds, vet
+on six targets; under QEMU the conformance corpus and the compile
+package's vector tests on amd64, 386, riscv64, ppc64le (POWER8, POWER10)
+and loong64.

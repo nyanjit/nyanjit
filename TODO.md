@@ -1387,6 +1387,12 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
     Builder's streamed function scalarizes its vectors); masks across
     blocks and in Vars (lanes); vectors whose width is not a multiple of
     128 bits across blocks (lanes);
+  - batch A done (JOURNAL 2026-11-30 "Vector API batch A"): every new
+    operation is lowered lane by lane on every target, OpVReinterpret is
+    native (free) in the engine. Native forms for float lanes, VFCompare,
+    mask select and mask vector, narrowing and min/max are FORMS rows per
+    target and need approval; the engine also needs mask records (a native
+    compare is usable only by OpVMaskBits today, onlyMaskBits);
   - native shifts and rotates of 8-, 16- and 64-bit lanes on arm64 and
     amd64 (both encoders and the SSA pipeline do 32-bit lanes only): a
     16x8 loop that rotates lanes runs 1.7x faster native than by lanes
