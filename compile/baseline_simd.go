@@ -102,7 +102,7 @@ func ppc64InfoLowering(o ir.Opcode, t ir.Type, power10 bool) abi.VectorLowering 
 // baselineNativeMasks reports whether arch's engine has native masks
 // (FORMS batch B): compares to vectors of all-ones lanes, mask selects and
 // mask packing.
-func baselineNativeMasks(arch string) bool { return arch == "arm64" }
+func baselineNativeMasks(arch string) bool { return arch == "arm64" || arch == "amd64" }
 
 // baselineNativeVector reports whether the engine encodes IR operation o
 // of type t on arch as a native 128-bit piece: a subset of what the target
@@ -407,8 +407,9 @@ func (e *baselineEngine) lowerVector(r *bRec, dst int8, src [3]int8) {
 		p.sub, p.c = uint8(r.x), src[1]
 		if e.archID == archAMD64 && p.a == p.c && p.a != p.b {
 			// SSE2 is two-address: the encoder first copies B to A,
-			// which must not hold C.
+			// which must not hold C. Its compares accept every aliasing.
 			switch o := ir.Opcode(r.x); o {
+			case ir.OpVCompare, ir.OpVFCompare:
 			case ir.OpAdd, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor:
 				p.b, p.c = p.c, p.b
 			default:

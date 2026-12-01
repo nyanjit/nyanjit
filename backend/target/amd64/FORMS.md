@@ -464,7 +464,11 @@ temporary for extract, insert-zero and rotate.
 | `OpVector` | `V=A:3 B=1 C=2 Indexed Arith=OpVLoad` | rejected | Indexed addressing is not supported. |
 | `OpVector` | `A=1 V=B:3 Arith=OpVStore` | 4 | `MOVDQU [A], B`. A is the GP address and B is the vector. |
 | `OpVector` | `V=A:3 Arith=OpVZero` | 4 | `PXOR A, A`. |
-| `OpVector` | `A=0 V=B:3 Arith=OpVMaskBits` | 4 | `PMOVMSKB A32, B`: the byte sign mask. |
+| `OpVector` | `A=0 V=B:3 Arith=OpVMaskBits` | 4 | `PMOVMSKB A32, B`: the byte sign mask. Imm is the mask's lane width: 0 or 8 is bytes. |
+| `OpVector` | `A=0 V=B:3 Imm=16 Arith=OpVMaskBits` | 16 | 16-bit lanes: `MOVDQA XMM0, B`, `PACKSSWB XMM0, XMM0`, `PMOVMSKB` and `MOVZX A32, A8`. B must not be XMM0. |
+| `OpVector` | `A=0 V=B:3 Imm=32 Arith=OpVMaskBits` | 3 | `MOVMSKPS A32, B`. |
+| `OpVector` | `A=0 V=B:3 Imm=64 Arith=OpVMaskBits` | 4 | `MOVMSKPD A32, B`. |
+| `OpVector` | `A=0 V=B:3 Imm=24 Arith=OpVMaskBits` | rejected | Imm must be 0, 8, 16, 32 or 64. |
 | `OpVector` | `V=A:3,B:3,C:4 Bits=8 Arith=OpAdd` | 4 | `PADDB/W/D/Q` by Bits. OpSub selects `PSUBB/W/D/Q`. |
 | `OpVector` | `V=A:3,B:4,C:5 Bits=64 Arith=OpSub` | 8 | When A differs from B, `MOVDQA A, B` comes first. A must not alias C unless A is B. |
 | `OpVector` | `V=A:3,B:3,C:4 Bits=64 Arith=OpAnd` | 4 | `PAND`, `POR` or `PXOR` for any valid Bits. |
@@ -495,8 +499,26 @@ temporary for extract, insert-zero and rotate.
 | `OpVector` | `V=A:3,B:3,C:4 Bits=64 Imm=1 Arith=OpVCarrylessMul` | 6 | `PCLMULQDQ A, C, sel`. Imm bit 0 selects the qword of B and bit 1 the qword of C. Encoded whatever the CPU profile, so it requires PCLMULQDQ. |
 | `OpVector` | `V=A:3,B:4,C:11 Bits=64 Imm=3 Arith=OpVCarrylessMul` | 11 | `MOVDQA A, B` comes first. REX for XMM11. |
 | `OpVector` | `V=A:3,B:3,C:4 Bits=32 Imm=1 Arith=OpVCarrylessMul` | rejected | Bits must be 64, and Imm must be 0–3. |
-| `OpVector` | `V=A:3,B:3,C:4 Bits=8 Imm=0 Arith=OpVCompare` | 4 | `PCMPEQB`. Only Bits=8 with Imm=Equal (0). |
-| `OpVector` | `V=A:3,B:3,C:4 Bits=32 Imm=0 Arith=OpVCompare` | rejected | Only byte equality compares. |
+| `OpVector` | `V=A:3,B:3,C:4 Bits=8 Imm=0 Arith=OpVCompare` | 4 | Lanes of all ones where the BranchCondition in Imm holds, else zero: `PCMPEQB/W/D`. Every aliasing of A with B and C is accepted; XMM0 is the temporary and must not be an operand of a plan that writes it. |
+| `OpVector` | `V=A:3,B:3,C:4 Bits=16 Imm=1 Arith=OpVCompare` | 12 | NotEqual inverts with `PCMPEQD XMM0, XMM0` and `PXOR`. |
+| `OpVector` | `V=A:3,B:4,C:5 Bits=32 Imm=2 Arith=OpVCompare` | 8 | Less is `PCMPGT` with B and C swapped; Greater takes them as is, and GreaterEqual and LessEqual invert. |
+| `OpVector` | `V=A:4,B:4,C:5 Bits=32 Imm=3 Arith=OpVCompare` | 20 | A swapped compare into A holding B is built in XMM0. |
+| `OpVector` | `V=A:3,B:4,C:5 Bits=8 Imm=6 Arith=OpVCompare` | 29 | Unsigned conditions flip both sign bits with a bias built in XMM0 (`PCMPEQD`, `PSLLW`/`PSLLD`, and `PACKSSWB` for bytes) and compare signed. |
+| `OpVector` | `V=A:3,B:3,C:4 Bits=32 Imm=7 Arith=OpVCompare` | 33 | AboveEqual: the bias, `PCMPGTD`, and inversion. |
+| `OpVector` | `V=A:3,B:4,C:4 Bits=32 Imm=3 Arith=OpVCompare` | 4 | Equal operands make a constant: `PCMPEQD A, A` or `PXOR A, A`. |
+| `OpVector` | `V=A:3,B:3,C:4 Bits=64 Imm=0 Arith=OpVCompare` | 13 | 64-bit equality without SSE4.1: `PCMPEQD`, `PSHUFD XMM0, A, 0xb1` and `PAND`. |
+| `OpVector` | `V=A:3,B:4,C:5 Bits=64 Imm=5 Arith=OpVCompare` | 38 | 64-bit ordering without SSE4.2: `PSUBQ` in XMM0, three logic operations giving the sign of the difference or of an operand, `PSRAD` and `PSHUFD`. Signed and unsigned. |
+| `OpVector` | `V=A:3,B:3,C:4 Bits=64 Imm=6 Arith=OpVCompare` | 34 | Below: no copy when A holds B. |
+| `OpVector` | `V=A:3,B:0,C:4 Bits=8 Imm=1 Arith=OpVCompare` | rejected | XMM0 is the temporary of NotEqual. |
+| `OpVector` | `V=A:3,B:3,C:4 Bits=8 Imm=10 Arith=OpVCompare` | rejected | Not a BranchCondition. |
+| `OpVector` | `V=A:3,B:3,C:4 Bits=32 Imm=0 Arith=OpVFCompare` | 4 | Float lanes (Bits 32 or 64) by the FloatCondition in Imm: `CMPPS`/`CMPPD` with predicate EQ, NEQ, LT, NLT, LE, NLE, ORD or UNORD. |
+| `OpVector` | `V=A:3,B:4,C:5 Bits=64 Imm=6 Arith=OpVFCompare` | 9 | Greater, GreaterEqual and their negations swap B and C. |
+| `OpVector` | `V=A:3,B:4,C:5 Bits=32 Imm=12 Arith=OpVFCompare` | 20 | OrderedNotEqual: ORD in XMM0, NEQ in A, `PAND`. UnorderedEqual: UNORD, EQ, `POR`. |
+| `OpVector` | `V=A:5,B:4,C:5 Bits=64 Imm=13 Arith=OpVFCompare` | 18 | A symmetric predicate into A holding C swaps the operands. |
+| `OpVector` | `V=A:3,B:3,C:4 Bits=16 Imm=0 Arith=OpVFCompare` | rejected | Bits must be 32 or 64. |
+| `OpVector` | `V=A:3,B:4,C:5,D:6 Bits=8 Arith=OpSelect` | 20 | Mask select: lanes of C where mask B is set, else of D, as D ^ (B & (C ^ D)) built in XMM0. Any lane width and every aliasing. |
+| `OpVector` | `V=A:6,B:4,C:5,D:6 Bits=32 Arith=OpSelect` | 16 | No copy when A holds D. |
+| `OpVector` | `V=A:3,B:4,C:5 Bits=8 Arith=OpSelect` | rejected | D is required. |
 | `OpVector` | `V=A:3,B:4,C:5 Bits=64 Imm=0x0001 Arith=OpVShuffle` | 5 | Shuffles (§11): lane i of A is lane Imm byte i (Disp byte i-8 from lane 8) of B‖C; unused bytes must be zero. One source: `PSHUFD`. Any A/B/C aliasing is accepted; XMM0 is the temporary. |
 | `OpVector` | `V=A:3,B:4,C:5 Bits=64 Imm=0x0300 Arith=OpVShuffle` | 9 | Two 64-bit sources: `MOVDQA A, B` and `SHUFPD A, C, sel`. |
 | `OpVector` | `V=A:5,B:4,C:5 Bits=64 Imm=0x0300 Arith=OpVShuffle` | 13 | When A holds the second source, the result is built in XMM0 and moved to A. |

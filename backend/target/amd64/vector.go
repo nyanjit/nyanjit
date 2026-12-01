@@ -309,19 +309,22 @@ func vectorPlan(code []byte, ins machine.Instruction, stack abi.StackPractice, h
 				line("%s %s, %s", step.name, vn(step.dst), vn(step.src))
 			}
 		}
-	case op.OpVCompare:
-		if ins.Bits != 8 || ins.Imm != uint64(op.BranchEqual) {
+	case op.OpVCompare, op.OpVFCompare, op.OpSelect, op.OpVMaskBits:
+		if ins.Arithmetic == op.OpVMaskBits {
+			a = uint8(ins.A)
+		}
+		plan, ok := planMask(ins, a, b, c, vr(ins.D))
+		if !ok {
 			return code, machine.ErrUnsupportedOperation
 		}
-		copyVector(a, b)
-		rr(0x66, 0x74, a, c, false)
-		if text {
-			line("pcmpeqb %s, %s", vn(a), vn(c))
-		}
-	case op.OpVMaskBits:
-		rr(0x66, 0xd7, uint8(ins.A), b, false)
-		if text {
-			line("pmovmskb %s, %s", amd64RegisterNames32[ins.A], vn(b))
+		code = appendMask(code, plan, lines)
+		mark = len(code)
+		if ins.Arithmetic == op.OpVMaskBits && ins.Imm == 16 {
+			// PACKSSWB doubled the eight lane bits.
+			code = appendNarrow(code, ins.A, ins.A, 8)
+			if text {
+				line("movzx %s, %s", amd64RegisterNames32[ins.A], amd64RegisterNames8[ins.A])
+			}
 		}
 	case op.OpAdd, op.OpSub, op.OpMul, op.OpAnd, op.OpOr, op.OpXor:
 		operation := byte(0)
@@ -388,7 +391,7 @@ func (e *TextAssembler) Vector(ins machine.Instruction) error {
 
 // VectorSize measures the expansion before physical PC assignment.
 func VectorSize(ins machine.Instruction, stack abi.StackPractice, homes int) int {
-	var buf [64]byte
+	var buf [96]byte
 	code, err := vectorPlan(buf[:0], ins, stack, homes, nil)
 	if err != nil {
 		return 0
