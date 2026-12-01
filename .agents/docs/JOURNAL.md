@@ -8162,3 +8162,70 @@ Bugs found while building this, all before any tree left this round:
 Gates: host suites, vet on six targets, allocation-checker and poison
 builds; amd64 under QEMU: the vector, batch A, shuffle, mask, lane and
 float tests of compile, irconform.
+
+## 2026-12-01 — wao's memory benchmark vs wasmtime: the gap is wao's bounds checks and poll
+
+wao's memory benchmark runs 193.7 ms against wasmtime's 168.1 (wazero
+237.8). It is bench.c `memory()`: 20,000 steps over 4,096 particles of 20
+bytes (x, y, vx, vy as floats, alive), each updating x and y, flipping vx
+or vy at the edges, and adding to a 256x256 grid cell. That is 81.9M
+iterations: 2.36 ns each for wao, 2.05 for wasmtime, about 9 and 8 cycles.
+
+The inner loop, wao tree e (f1053) against wasmtime 34's function[1053]
+(`bench.cwasm` from 2026-11-17, same guest module):
+
+| | wao | wasmtime |
+|---|---|---|
+| instructions per iteration, no flip | 62 | 56 |
+| bounds checks | 5 (`add; cmp; b.hi`, 15 instructions) | 0 (guard pages) |
+| preemption poll on the back edge | 4 instructions, two dependent loads | none |
+| branches | 11 | 4 |
+
+Both run at about 7 instructions per cycle, so the loop is bound by
+throughput. Without the checks and the poll, wao's body (about 43
+instructions) is shorter than Cranelift's, whose edge tests materialize
+flags (`cset; orr; uxtb; mov; cbz`).
+
+To measure rather than count (the PMU is not available on this host), the
+loop was rebuilt with the Builder in wao's shape (about 64 instructions)
+and timed in variants (TierOptimized, arm64 core 5, GOMAXPROCS=1, three
+runs, spread under 0.1%, ns per iteration). Harness:
+`.agents-workspace/tmp/mem-20261201/bench`.
+
+| variant | ns/iter | vs wao shape |
+|---|---|---|
+| wao shape: 5 checks, poll | 2.478 | |
+| one check per particle (2 per iteration) | 2.330 | -6% |
+| limits less the offsets, computed once (`cmp; b.hi`) | 2.281 | -8% |
+| both | 2.199 | -11% |
+| no bounds checks | 2.055 | -17% |
+| no poll | 2.379 | -4% |
+| neither | 1.952 | -21% |
+
+So the gap to wasmtime is wao's software bounds checks (17%) and its
+preemption poll (4%). With the checks removed, NyanJIT's code matches
+wasmtime (2.055 against 2.05 ns), and with the poll removed too it is
+faster. Both costs are wao design choices, and the fixes are wao's:
+- guard pages for 32-bit memories, as wasmtime does;
+- or fewer and cheaper checks: one check per group of accesses from a
+  base, and limits less each constant offset computed outside the loop;
+- polling less often.
+
+NyanJIT cannot fold `add; cmp; b.hi` into a compare against `limit - k`
+by itself: that needs `limit >= k` and no wrap of `x + k`, which only the
+producer knows.
+
+Smaller NyanJIT items seen in wao's loop, each worth an instruction or
+two:
+- the grid base reloads from its Var home every iteration
+  (`ldr x3, [sp, #72]`), the existing TODO on Vars in large functions;
+- vx and vy load into general registers and move to FP registers
+  (`ldr w; fmov d0, x`), because wao negates them with an integer `eor`.
+  The rebuilt loop, whose first use is the FMul, loads them into FP
+  registers.
+
+Side finding: the harness first closed each variant's `Code` before
+compiling the next. Every variant after the first then ran its loop at
+about 23 ns per iteration instead of 2-2.5, the open TODO "Reused code
+addresses run some loops 7-10x slower on arm64" (2026-11-20), reproduced
+again.
