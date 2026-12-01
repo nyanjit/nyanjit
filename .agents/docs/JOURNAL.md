@@ -7854,3 +7854,73 @@ hardened rows.
 Gates: host suites (all packages), vet on six targets, allocation-checker
 and poison builds; loong64 under QEMU: vector, batch A, shuffle and mask
 tests of compile, irconform.
+
+## 2026-12-01 — FORMS batch B, milestone 4: native float lanes in the engine on arm64 and amd64
+
+Float lanes moved ahead of the ppc64le masks (user's decision, 2026-12-01),
+because wao's trial of the unlanded vector rounds showed them as its
+largest gap: wao's vector benchmark went 290 -> 197 ms with shuffles, lane
+loads and stores and masks native, but native float ops made it worse (323
+ms), each lane going through GPRs.
+
+arm64 (FORMS batch B section 1): one instruction each, .4S or .2D by Bits:
+FADD, FSUB, FMUL, FDIV, FMIN, FMAX (already IEEE 754-2019 minimum and
+maximum), FSQRT, SCVTF, UCVTF, FCVTZS, FCVTZU. FCVTZS/FCVTZU saturate and
+give 0 for NaN, which is ConversionSaturate, so both conversion semantics
+take them. All 66 words checked against GNU as.
+
+amd64 (SSE2, decision 3 of the batch): ADDPS/PD, SUBPS/PD, MULPS/PD,
+DIVPS/PD, SQRTPS/PD through the two-address plan of the mask forms (every
+aliasing; XMM0 the only temporary). MINPS/MAXPS return their second
+operand for a NaN or two zeros, so the minimum and maximum take both
+operand orders: the minimum ORs them (keeps -0 and the NaN), the maximum
+XORs, ORs and subtracts (+0 from -0 and +0, NaN kept), then NaN lanes
+become the default quiet NaN (CMPPS UNORD, OR, PSRLD 10 or PSRLQ 13,
+ANDN), 32 to 42 bytes; the scheme is V8's. Conversions: CVTDQ2PS; unsigned
+32-bit lanes convert the low halfwords and the halved high part exactly
+and join them with one rounding ADDPS (39 bytes); ConversionSaturate
+CVTTPS2DQ clears NaN lanes first and turns positive overflow into
+0x7fffffff (36 bytes), ConversionNative is CVTTPS2DQ alone. 64-bit lane
+conversions and conversions to unsigned integers are not encoded (SSE2 has
+none) and stay lane by lane. All 966 instructions of the forms decode with
+x86asm to their listing text.
+
+Rejected: decision 3's fixup in its literal form (min, then a == b lanes
+take a | b, then unordered lanes take a + b) needs a second temporary for
+the compare masks; the both-orders scheme needs only XMM0.
+
+Engine: binary float ops record as the binary vector record, unary ones
+(square root, conversions, with the semantics in imm) as the one-vector
+record. The legalizer makes a float lane operation native in engine mode
+when its operands have native pieces and the target encodes it; the SSA
+tier still lowers float lanes lane by lane. The amd64 two-address rewrite
+skips float lanes, whose plans handle aliasing and use XMM0.
+
+Tests: TestNEONFloatLaneExecution (host) and TestFloatLaneForms (amd64
+under QEMU) run every form and aliasing against a Go reference; the random
+control-program generator gains a float lane kind, with edge-value
+constant operands and NaN lanes zeroed through a native mask (NaN bits are
+unspecified); TestBatchAFloatLaneEdges runs every float lane operation on
+every pair of 13 edge values at both tiers inside a loop.
+
+Planted faults: FCVTZU for FCVTZS; the .2D bit dropped from unary forms;
+the maximum without SUBPS; saturation without the final PXOR; unsigned
+conversion without the doubling ADDPS; the amd64 rewrite exemption removed
+(an encoding error); a wrong NaN mask shift (a negative infinity for NaN).
+All are caught by an engine-level test (the random generator, or the edge
+test) and all but the exemption by the encoder tests. The random generator
+alone missed three of them until it mixed in edge constants, and still
+misses the -0/+0 maximum (opposite zeros rarely meet in one lane), which
+is why the edge test exists.
+
+Listing harness: arm64 changes 260 rows, amd64 210 (the TierBaseline float
+lane programs; amd64 without 64-bit conversions and FToUnsigned), no status
+changes, no hardened rows; the four other targets are byte-identical.
+
+wao's float loop (`y = y*0.999f + x*0.5f` in a Var) is now FMUL, FMUL and
+FADD on arm64 and MULPS, MULPS and ADDPS on amd64; the two constant splats
+are rebuilt on every iteration (TODO).
+
+Gates: host suites, vet on six targets, allocation-checker and poison
+builds; amd64 under QEMU: vector, batch A, shuffle and mask tests of
+compile, irconform.
