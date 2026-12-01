@@ -166,6 +166,11 @@ func validVectorOperands(i *machine.Instruction) bool {
 		return (i.Bits == 32 || i.Bits == 64) && vec(i.A) && vec(i.B) && vec(i.C)
 	case op.OpFAdd, op.OpFSub, op.OpFMul, op.OpFDiv, op.OpFMin, op.OpFMax:
 		return (i.Bits == 32 || i.Bits == 64) && vec(i.A) && vec(i.B) && vec(i.C)
+	case op.OpMinSigned, op.OpMinUnsigned, op.OpMaxSigned, op.OpMaxUnsigned:
+		return vec(i.A) && vec(i.B) && vec(i.C)
+	case op.OpVNarrowSigned, op.OpVNarrowUnsigned:
+		// Bits is the narrow lane width.
+		return i.Bits <= 32 && vec(i.A) && vec(i.B) && vec(i.C)
 	case op.OpFSqrt, op.OpFFromSigned, op.OpFFromUnsigned, op.OpFToSigned, op.OpFToUnsigned:
 		// Imm of a conversion to integers is its ConversionSemantics.
 		return (i.Bits == 32 || i.Bits == 64) && vec(i.A) && vec(i.B) && (i.Imm <= 1 || i.Arithmetic != op.OpFToSigned && i.Arithmetic != op.OpFToUnsigned)

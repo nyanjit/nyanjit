@@ -121,16 +121,21 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, homes int, tex
 		if text {
 			plan.parts[plan.n-1].text = format("ins %s.%s[%d], %s", registerName(vq, uint32(a), 0), lane, ins.Imm, registerNameFor(gpr, uint32(ins.C)))
 		}
-	case op.OpShiftLeft, op.OpShiftRight, op.OpRotateLeft, op.OpRotateRight:
-		if ins.Bits != 32 {
-			return concretePlan{}, machine.ErrUnsupportedOperation
-		}
+	case op.OpShiftLeft, op.OpShiftRight, op.OpShiftRightArithmetic, op.OpRotateLeft, op.OpRotateRight:
+		// SHL, USHR, SSHR, SLI and SRI take the lane width and count in
+		// immh:immb: esize + count left, 2*esize - count right.
+		esize := uint64(ins.Bits)
 		count := ins.Imm
 		rotate := ins.Arithmetic == op.OpRotateLeft || ins.Arithmetic == op.OpRotateRight
+		arithmetic := ins.Arithmetic == op.OpShiftRightArithmetic
 		if rotate {
-			count %= 32
+			count %= esize
 		}
-		if !rotate && count >= 32 {
+		if arithmetic && count >= esize {
+			// SSHR by the lane width fills every lane with its sign.
+			count = esize
+		}
+		if !rotate && !arithmetic && count >= esize {
 			emit(0x4f00e400 | a)
 			if text {
 				plan.parts[plan.n-1].text = format("movi %s.16B, #0", registerName(vq, uint32(a), 0))
@@ -143,32 +148,35 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, homes int, tex
 		}
 		left := ins.Arithmetic == op.OpShiftLeft || ins.Arithmetic == op.OpRotateLeft
 		shift := func(dst, src uint32, left bool, count uint64) {
-			base, immediate, mnemonic := uint32(0x6f000400), uint32(64-count), "ushr"
+			base, immediate, mnemonic := uint32(0x6f000400), uint32(2*esize-count), "ushr"
+			if arithmetic {
+				base, mnemonic = 0x4f000400, "sshr"
+			}
 			if left {
-				base, immediate, mnemonic = 0x4f005400, uint32(32+count), "shl"
+				base, immediate, mnemonic = 0x4f005400, uint32(esize+count), "shl"
 			}
 			emit(base | immediate<<16 | src<<5 | dst)
 			if text {
-				plan.parts[plan.n-1].text = format("%s %s.4S, %s.4S, #%d", mnemonic, registerName(vq, uint32(dst), 0), registerName(vq, uint32(src), 0), count)
+				plan.parts[plan.n-1].text = format("%s %s.%s, %s.%s, #%d", mnemonic, registerName(vq, uint32(dst), 0), suffix, registerName(vq, uint32(src), 0), suffix, count)
 			}
 		}
 		if rotate && a != b {
 			shift(a, b, left, count)
 			// Insert the complementary bits while retaining the first half.
-			base, immediate, mnemonic := uint32(0x6f005400), uint32(64-count), "sli"
+			base, immediate, mnemonic := uint32(0x6f005400), uint32(esize+esize-count), "sli"
 			if left {
-				base, immediate, mnemonic = 0x6f004400, uint32(32+count), "sri"
+				base, immediate, mnemonic = 0x6f004400, uint32(2*esize-(esize-count)), "sri"
 			}
 			emit(base | immediate<<16 | b<<5 | a)
 			if text {
-				plan.parts[plan.n-1].text = format("%s %s.4S, %s.4S, #%d", mnemonic, registerName(vq, uint32(a), 0), registerName(vq, uint32(b), 0), 32-count)
+				plan.parts[plan.n-1].text = format("%s %s.%s, %s.%s, #%d", mnemonic, registerName(vq, uint32(a), 0), suffix, registerName(vq, uint32(b), 0), suffix, esize-count)
 			}
 			break
 		}
 		// V30 is reserved for expansion. Computing this half first permits
 		// destination/input aliasing without losing the original lanes.
 		if rotate {
-			shift(30, b, !left, 32-count)
+			shift(30, b, !left, esize-count)
 		}
 		shift(a, b, left, count)
 		if rotate {
@@ -245,6 +253,10 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, homes int, tex
 		}
 	case op.OpVShuffle, op.OpVExtendUnsigned, op.OpVExtendSigned:
 		if err := lanePlan(&plan, ins, a, b, c, text); err != nil {
+			return concretePlan{}, err
+		}
+	case op.OpVNarrowSigned, op.OpVNarrowUnsigned, op.OpMinSigned, op.OpMinUnsigned, op.OpMaxSigned, op.OpMaxUnsigned:
+		if err := narrowMinMaxPlan(&plan, ins, text); err != nil {
 			return concretePlan{}, err
 		}
 	case op.OpFAdd, op.OpFSub, op.OpFMul, op.OpFDiv, op.OpFMin, op.OpFMax, op.OpFSqrt,
@@ -381,31 +393,13 @@ func VectorSize(ins machine.Instruction, stack abi.StackPractice, homes int) int
 			return 0
 		}
 		return plan.n * 4
-	case op.OpShiftLeft, op.OpShiftRight, op.OpRotateLeft, op.OpRotateRight:
-		if ins.Bits != 32 {
+	case op.OpShiftLeft, op.OpShiftRight, op.OpShiftRightArithmetic, op.OpRotateLeft, op.OpRotateRight,
+		op.OpVNarrowSigned, op.OpVNarrowUnsigned, op.OpMinSigned, op.OpMinUnsigned, op.OpMaxSigned, op.OpMaxUnsigned:
+		plan, err := vectorPlan(ins, stack, homes, false)
+		if err != nil {
 			return 0
 		}
-		count := ins.Imm
-		rotate := ins.Arithmetic == op.OpRotateLeft || ins.Arithmetic == op.OpRotateRight
-		if rotate {
-			count %= 32
-		}
-		if !rotate && count >= 32 {
-			return 4
-		}
-		if count == 0 {
-			if ins.A == ins.B {
-				return 0
-			}
-			return 4
-		}
-		if !rotate {
-			return 4
-		}
-		if ins.A != ins.B {
-			return 8
-		}
-		return 12
+		return plan.n * 4
 	default:
 		return 0
 	}

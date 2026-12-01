@@ -148,9 +148,21 @@ func baselineNativeVector(arch string, o ir.Opcode, t ir.Type, power10 bool) boo
 	case ir.OpMul:
 		return arch == "arm64" && t.LaneBits <= 32 || arch == "amd64" && t.LaneBits == 16 || arch == "loong64"
 	case ir.OpShiftLeft, ir.OpShiftRight, ir.OpRotateLeft, ir.OpRotateRight:
-		return t.LaneBits == 32 || arch == "loong64"
+		// SSE2 has no byte shifts.
+		return t.LaneBits >= 16 || arch == "loong64" || arch == "arm64"
 	case ir.OpShiftRightArithmetic:
-		return arch == "loong64"
+		return arch == "loong64" || arch == "arm64" || arch == "amd64" && (t.LaneBits == 16 || t.LaneBits == 32)
+	case ir.OpMinSigned, ir.OpMaxSigned:
+		// FORMS batch B; SSE2 has PMINSW/PMAXSW, and PCMPGTB/D for bytes
+		// and doublewords.
+		return arch == "arm64" || arch == "amd64" && t.LaneBits <= 32
+	case ir.OpMinUnsigned, ir.OpMaxUnsigned:
+		return arch == "arm64" || arch == "amd64" && t.LaneBits == 8
+	case ir.OpVNarrowSigned:
+		// t is the narrow type.
+		return arch == "arm64" || arch == "amd64" && t.LaneBits <= 16
+	case ir.OpVNarrowUnsigned:
+		return arch == "arm64" || arch == "amd64" && t.LaneBits == 8
 	}
 	return false
 }
@@ -192,7 +204,11 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 		o = bOpVBinary
 	case ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight:
 		o = bOpVShift
-	case ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMin, ir.OpFMax:
+	case ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMin, ir.OpFMax,
+		ir.OpMinSigned, ir.OpMinUnsigned, ir.OpMaxSigned, ir.OpMaxUnsigned:
+		o = bOpVBinary
+	case ir.OpVNarrowSigned, ir.OpVNarrowUnsigned:
+		// Two vectors of twice the lane width.
 		o = bOpVBinary
 	case ir.OpFSqrt, ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned:
 		// One vector and an immediate (a conversion's semantics).
@@ -436,10 +452,11 @@ func (e *baselineEngine) lowerVector(r *bRec, dst int8, src [3]int8) {
 		p.sub, p.c = uint8(r.x), src[1]
 		if e.archID == archAMD64 && p.a == p.c && p.a != p.b {
 			// SSE2 is two-address: the encoder first copies B to A,
-			// which must not hold C. Its compares and float lanes accept
-			// every aliasing.
+			// which must not hold C. Its compares, float lanes, minimum,
+			// maximum and narrowing accept every aliasing.
 			switch o := ir.Opcode(r.x); o {
-			case ir.OpVCompare, ir.OpVFCompare, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMin, ir.OpFMax:
+			case ir.OpVCompare, ir.OpVFCompare, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMin, ir.OpFMax,
+				ir.OpMinSigned, ir.OpMinUnsigned, ir.OpMaxSigned, ir.OpMaxUnsigned, ir.OpVNarrowSigned, ir.OpVNarrowUnsigned:
 			case ir.OpAdd, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor:
 				p.b, p.c = p.c, p.b
 			default:

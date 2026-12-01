@@ -100,7 +100,15 @@ func TestSSE2ImmediateVectorShifts(t *testing.T) {
 				}
 			}
 		}
-		for _, bits := range []uint8{8, 16, 64} {
+		// 16- and 64-bit lanes are encoded too (FORMS batch B);
+		// TestIntegerLaneForms runs them. SSE2 has no byte shifts.
+		for _, bits := range []uint8{16, 64} {
+			ins := machine.Instruction{Op: machine.OpVector, Arithmetic: operation, Bits: bits, A: backend.VectorRegister(3), B: backend.VectorRegister(4), Imm: 7}
+			if b := amd64.NewByteAssembler(abi.StackNoUse, 0); b.Vector(ins) != nil || len(b.Bytes()) == 0 {
+				t.Fatalf("op=%v bits=%d should be encoded", operation, bits)
+			}
+		}
+		for _, bits := range []uint8{8} {
 			ins := machine.Instruction{Op: machine.OpVector, Arithmetic: operation, Bits: bits, A: backend.VectorRegister(3), B: backend.VectorRegister(4), Imm: 7}
 			b, text := amd64.NewByteAssembler(abi.StackNoUse, 0), amd64.NewTextAssembler(abi.StackNoUse, 0)
 			if !errors.Is(b.Vector(ins), machine.ErrUnsupportedOperation) || !errors.Is(text.Vector(ins), machine.ErrUnsupportedOperation) {

@@ -503,12 +503,22 @@ temporary for extract, insert-zero and rotate.
 | `OpVector` | `V=A:3,B:3 C=0 Bits=32 Imm=0 Arith=OpVInsertZero` | 25 | Clears lane Imm with a mask built in XMM0, then ORs in the low Bits of C. Any Bits from 8 to 64 is accepted. |
 | `OpVector` | `V=A:3,B:4 C=0 Bits=8 Imm=3 Arith=OpVInsertZero` | 49 | A nonzero lane and a narrow scalar add byte-shift steps. |
 | `OpVector` | `V=A:3,B:3 C=0 Bits=64 Imm=1 Arith=OpVInsertZero` | 36 | 64-bit scalars use `MOVQ`. |
-| `OpVector` | `V=A:3,B:3 Bits=32 Imm=3 Arith=OpShiftLeft` | 5 | `PSLLD A, Imm`. Immediate lane shifts support only Bits=32 (OpShiftLeft, OpShiftRight, OpRotateLeft and OpRotateRight). |
+| `OpVector` | `V=A:3,B:3 Bits=32 Imm=3 Arith=OpShiftLeft` | 5 | `PSLLD A, Imm`. Immediate lane shifts of 16-, 32- and 64-bit lanes: `PSLLW/D/Q`, `PSRLW/D/Q`, `PSRAW/D` (OpShiftLeft, OpShiftRight, OpShiftRightArithmetic, OpRotateLeft and OpRotateRight). |
 | `OpVector` | `V=A:3,B:4 Bits=32 Imm=3 Arith=OpShiftRight` | 9 | `MOVDQA A, B` then `PSRLD`. |
-| `OpVector` | `V=A:3,B:3 Bits=32 Imm=32 Arith=OpShiftRight` | 4 | A shift count of 32 or more becomes `PXOR A, A`. |
-| `OpVector` | `V=A:3,B:3 Bits=32 Imm=7 Arith=OpRotateLeft` | 18 | A rotate is two shifts and `POR`, with XMM0 as a temporary. The count is taken mod 32. |
-| `OpVector` | `V=A:3,B:3 Bits=16 Imm=3 Arith=OpShiftLeft` | rejected | Only 32-bit lanes. |
-| `OpVector` | `V=A:3,B:3 Bits=32 Imm=3 Arith=OpShiftRightArithmetic` | rejected | Arithmetic lane shifts are not implemented. |
+| `OpVector` | `V=A:3,B:3 Bits=32 Imm=32 Arith=OpShiftRight` | 4 | A logical shift count of Bits or more becomes `PXOR A, A`. |
+| `OpVector` | `V=A:3,B:4 Bits=16 Imm=40 Arith=OpShiftRightArithmetic` | 9 | An arithmetic count of Bits or more shifts by Bits-1: `PSRAW 15`. |
+| `OpVector` | `V=A:3,B:3 Bits=32 Imm=7 Arith=OpRotateLeft` | 18 | A rotate is two shifts and `POR`, with XMM0 as a temporary. The count is taken mod Bits. |
+| `OpVector` | `V=A:3,B:4 Bits=64 Imm=9 Arith=OpRotateLeft` | 22 | `PSLLQ` and `PSRLQ`. |
+| `OpVector` | `V=A:3,B:3 Bits=16 Imm=3 Arith=OpShiftLeft` | 5 | `PSLLW`. |
+| `OpVector` | `V=A:3,B:3 Bits=8 Imm=3 Arith=OpShiftLeft` | rejected | SSE2 has no byte shifts. |
+| `OpVector` | `V=A:3,B:3 Bits=32 Imm=3 Arith=OpShiftRightArithmetic` | 5 | `PSRAD`. |
+| `OpVector` | `V=A:3,B:3 Bits=64 Imm=3 Arith=OpShiftRightArithmetic` | rejected | SSE2 has no `PSRAQ`. |
+| `OpVector` | `V=A:3,B:4,C:5 Bits=8 Arith=OpVNarrowSigned` | 8 | Saturating narrow (FORMS batch B): A = B's lanes then C's, narrowed to Bits. `PACKSSWB`; Bits=16 `PACKSSDW`; OpVNarrowUnsigned with Bits=8 `PACKUSWB`. |
+| `OpVector` | `V=A:5,B:4,C:5 Bits=8 Arith=OpVNarrowUnsigned` | 12 | A holding C: built in XMM0. |
+| `OpVector` | `V=A:3,B:4,C:5 Bits=16 Arith=OpVNarrowUnsigned` | rejected | `PACKUSDW` is SSE4.1. |
+| `OpVector` | `V=A:3,B:3,C:4 Bits=16 Arith=OpMaxSigned` | 4 | `PMAXSW`; OpMinSigned `PMINSW`; Bits=8 OpMinUnsigned/OpMaxUnsigned `PMINUB`/`PMAXUB`. |
+| `OpVector` | `V=A:3,B:4,C:5 Bits=32 Arith=OpMaxSigned` | 28 | Signed 8- and 32-bit lanes: `PCMPGTB/D` into XMM0, then B ^ ((B ^ C) & mask) with `PXOR`, `PAND`/`PANDN` and `PXOR`. Every aliasing. |
+| `OpVector` | `V=A:3,B:4,C:5 Bits=32 Arith=OpMinUnsigned` | rejected | Unsigned 16-, 32- and 64-bit and signed 64-bit lanes are not encoded (SSE4.1 or longer sequences). |
 | `OpVector` | `V=A:3,B:3,C:4 Bits=32 Arith=OpShiftLeftBy` | rejected | Variable-count lane shifts are not implemented. |
 | `OpVector` | `V=A:3,B:3,C:4 Bits=64 Imm=1 Arith=OpVCarrylessMul` | 6 | `PCLMULQDQ A, C, sel`. Imm bit 0 selects the qword of B and bit 1 the qword of C. Encoded whatever the CPU profile, so it requires PCLMULQDQ. |
 | `OpVector` | `V=A:3,B:4,C:11 Bits=64 Imm=3 Arith=OpVCarrylessMul` | 11 | `MOVDQA A, B` comes first. REX for XMM11. |

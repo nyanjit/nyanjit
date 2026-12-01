@@ -144,7 +144,15 @@ func TestNEONImmediateVectorShifts(t *testing.T) {
 				}
 			}
 		}
+		// Every lane width is encoded (FORMS batch B); TestNEONIntegerLaneExecution
+		// runs them. A width that is no lane width is not.
 		for _, bits := range []uint8{8, 16, 64} {
+			ins := machine.Instruction{Op: machine.OpVector, Arithmetic: operation, Bits: bits, A: backend.VectorRegister(3), B: backend.VectorRegister(4), Imm: 7}
+			if b := arm64.NewByteAssembler(abi.StackNoUse, 0); b.Vector(ins) != nil || len(b.Bytes()) == 0 {
+				t.Fatalf("op=%v bits=%d should be encoded", operation, bits)
+			}
+		}
+		for _, bits := range []uint8{12} {
 			ins := machine.Instruction{Op: machine.OpVector, Arithmetic: operation, Bits: bits, A: backend.VectorRegister(3), B: backend.VectorRegister(4), Imm: 7}
 			b, text := arm64.NewByteAssembler(abi.StackNoUse, 0), arm64.NewTextAssembler(abi.StackNoUse, 0)
 			if !errors.Is(b.Vector(ins), machine.ErrUnsupportedOperation) || !errors.Is(text.Vector(ins), machine.ErrUnsupportedOperation) {

@@ -233,16 +233,30 @@ func vectorPlan(code []byte, ins machine.Instruction, stack abi.StackPractice, h
 		if text {
 			line("por %s, xmm0", vn(a))
 		}
-	case op.OpShiftLeft, op.OpShiftRight, op.OpRotateLeft, op.OpRotateRight:
-		if ins.Bits != 32 {
+	case op.OpShiftLeft, op.OpShiftRight, op.OpShiftRightArithmetic, op.OpRotateLeft, op.OpRotateRight:
+		// PSLL, PSRL and PSRA by an immediate, of 16-, 32- or 64-bit lanes
+		// (no byte shifts, and PSRA only to 32 bits).
+		width := uint64(ins.Bits)
+		arithmetic := ins.Arithmetic == op.OpShiftRightArithmetic
+		if width != 16 && width != 32 && width != 64 || arithmetic && width == 64 {
 			return code, machine.ErrUnsupportedOperation
+		}
+		opcode, suffix := byte(0x72), "d"
+		switch width {
+		case 16:
+			opcode, suffix = 0x71, "w"
+		case 64:
+			opcode, suffix = 0x73, "q"
 		}
 		count := ins.Imm
 		rotate := ins.Arithmetic == op.OpRotateLeft || ins.Arithmetic == op.OpRotateRight
 		if rotate {
-			count %= 32
+			count %= width
 		}
-		if !rotate && count >= 32 {
+		if arithmetic && count >= width {
+			count = width - 1
+		}
+		if !rotate && !arithmetic && count >= width {
 			rr(0x66, 0xef, a, a, false)
 			if text {
 				line("pxor %s, %s", vn(a), vn(a))
@@ -255,13 +269,15 @@ func vectorPlan(code []byte, ins machine.Instruction, stack abi.StackPractice, h
 		}
 		left := ins.Arithmetic == op.OpShiftLeft || ins.Arithmetic == op.OpRotateLeft
 		shift := func(dst uint8, left bool, count uint64) {
-			extension, mnemonic := uint8(2), "psrld"
+			extension, mnemonic := uint8(2), "psrl"
 			if left {
-				extension, mnemonic = 6, "pslld"
+				extension, mnemonic = 6, "psll"
+			} else if arithmetic {
+				extension, mnemonic = 4, "psra"
 			}
-			rr(0x66, 0x72, extension, dst, false, byte(count))
+			rr(0x66, opcode, extension, dst, false, byte(count))
 			if text {
-				line("%s %s, %d", mnemonic, vn(dst), count)
+				line("%s%s %s, %d", mnemonic, suffix, vn(dst), count)
 			}
 		}
 		// XMM0 is an expansion temporary; allocator homes never use it.
@@ -272,7 +288,7 @@ func vectorPlan(code []byte, ins machine.Instruction, stack abi.StackPractice, h
 		copyVector(a, b)
 		shift(a, left, count)
 		if rotate {
-			shift(0, !left, 32-count)
+			shift(0, !left, width-count)
 			rr(0x66, 0xeb, a, 0, false)
 			if text {
 				line("por %s, xmm0", vn(a))
@@ -309,6 +325,13 @@ func vectorPlan(code []byte, ins machine.Instruction, stack abi.StackPractice, h
 				line("%s %s, %s", step.name, vn(step.dst), vn(step.src))
 			}
 		}
+	case op.OpVNarrowSigned, op.OpVNarrowUnsigned, op.OpMinSigned, op.OpMinUnsigned, op.OpMaxSigned, op.OpMaxUnsigned:
+		plan, ok := planNarrowMinMax(ins, a, b, c)
+		if !ok {
+			return code, machine.ErrUnsupportedOperation
+		}
+		code = appendMask(code, plan, lines)
+		mark = len(code)
 	case op.OpFAdd, op.OpFSub, op.OpFMul, op.OpFDiv, op.OpFMin, op.OpFMax, op.OpFSqrt,
 		op.OpFFromSigned, op.OpFFromUnsigned, op.OpFToSigned, op.OpFToUnsigned:
 		plan, ok := planFloat(ins, a, b, c)

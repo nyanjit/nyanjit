@@ -237,7 +237,7 @@ func vectorPlan(i machine.Instruction, stack abi.StackPractice, homes int, sizeO
 		// VFCMP has every IEEE condition; the quiet (C) forms, swapped
 		// where only the reversed one exists.
 		const ceq, clt, cle, cun, cult, cueq, cule, cne, cor, cune = 0x4, 0x2, 0x6, 0x8, 0xa, 0xc, 0xe, 0x10, 0x14, 0x18
-		names := map[uint32]string{ceq: "ceq", clt: "clt", cle: "cle", cun: "cun", cult: "cult", cueq: "cueq", cule: "cule", cne: "cne", cor: "cor", cune: "cune"}
+		names := [...]string{ceq: "ceq", clt: "clt", cle: "cle", cun: "cun", cult: "cult", cueq: "cueq", cule: "cule", cne: "cne", cor: "cor", cune: "cune"}
 		cond, swap := [...]uint32{ceq, cune, clt, cule, cle, cult, clt, cule, cle, cult, cor, cun, cne, cueq}[i.Imm%14], [...]bool{false, false, false, true, false, true, true, false, true, false, false, false, false, false}[i.Imm%14]
 		if i.Imm > uint64(op.FloatUnorderedEqual) {
 			return nil, nil, machine.ErrUnsupportedOperation
@@ -266,7 +266,15 @@ func vectorPlan(i machine.Instruction, stack abi.StackPractice, homes int, sizeO
 		write(a)
 	case op.OpVMaskBits:
 		// Imm is the mask's lane width.
-		lane := map[uint64]uint32{0: 0, 8: 0, 16: 1, 32: 2, 64: 3}[i.Imm]
+		lane := uint32(0)
+		switch i.Imm {
+		case 16:
+			lane = 1
+		case 32:
+			lane = 2
+		case 64:
+			lane = 3
+		}
 		rr((0x1ca710+lane)<<10, "vmskltz."+[]string{"b", "h", "w", "d"}[lane], 0, b)
 		e.emit(0x072f3e<<12 | uint32(i.A))
 		if !e.sizeOnly {

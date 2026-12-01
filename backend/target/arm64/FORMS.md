@@ -363,13 +363,15 @@ encoder.
 | `OpVector` | `A=0 V=B:1 Bits=32 Imm=4 Arith=OpVExtract` | rejected | The lane index is out of range. |
 | `OpVector` | `V=A:0,B:0 C=1 Bits=16 Imm=7 Arith=OpVInsert` | 4 | A = B with lane Imm replaced by GP C (INS). Imm < 128/Bits. |
 | `OpVector` | `V=A:0,B:1 C=2 Bits=8 Imm=15 Arith=OpVInsertZero` | 8 | When A differs from B, a MOV A.16B, B.16B comes first. OpVInsertZero is encoded like OpVInsert. |
-| `OpVector` | `V=A:0,B:1 Bits=32 Imm=3 Arith=OpShiftLeft` | 4 | A constant shift of 32-bit lanes (SHL/USHR). Arith is OpShiftLeft, OpShiftRight, OpRotateLeft or OpRotateRight. Bits must be 32. |
-| `OpVector` | `V=A:0,B:1 Bits=32 Imm=32 Arith=OpShiftRight` | 4 | A shift count of 32 or more gives zero (MOVI). |
+| `OpVector` | `V=A:0,B:1 Bits=32 Imm=3 Arith=OpShiftLeft` | 4 | A constant shift of Bits-wide lanes (SHL, USHR or SSHR). Arith is OpShiftLeft, OpShiftRight, OpShiftRightArithmetic, OpRotateLeft or OpRotateRight; Bits is 8, 16, 32 or 64. |
+| `OpVector` | `V=A:0,B:1 Bits=32 Imm=32 Arith=OpShiftRight` | 4 | A logical shift count of Bits or more gives zero (MOVI). |
 | `OpVector` | `V=A:0,B:0 Bits=32 Imm=0 Arith=OpShiftLeft` | 0 | A zero shift in place emits nothing. A zero shift into another register is one MOV. |
-| `OpVector` | `V=A:0,B:1 Bits=32 Imm=8 Arith=OpRotateLeft` | 8 | A rotate into a distinct destination: a shift, then SRI/SLI. Counts are taken modulo 32. |
+| `OpVector` | `V=A:0,B:1 Bits=32 Imm=8 Arith=OpRotateLeft` | 8 | A rotate into a distinct destination: a shift, then SRI/SLI. Counts are taken modulo Bits. |
 | `OpVector` | `V=A:0,B:0 Bits=32 Imm=8 Arith=OpRotateRight` | 12 | A rotate in place: the complementary half goes through V30, then ORR. Clobbers V30. |
-| `OpVector` | `V=A:0,B:1 Bits=16 Imm=3 Arith=OpShiftLeft` | rejected | Vector constant shifts need Bits=32. |
-| `OpVector` | `V=A:0,B:1 Bits=32 Imm=3 Arith=OpShiftRightArithmetic` | rejected | There is no arithmetic right shift form. |
+| `OpVector` | `V=A:0,B:1 Bits=16 Imm=3 Arith=OpShiftLeft` | 4 | SHL .8H. |
+| `OpVector` | `V=A:0,B:1 Bits=8 Imm=7 Arith=OpRotateRight` | 8 | USHR and SLI .16B. |
+| `OpVector` | `V=A:0,B:1 Bits=64 Imm=3 Arith=OpShiftRightArithmetic` | 4 | SSHR .2D. A count of Bits or more is SSHR by Bits, every lane its sign. |
+| `OpVector` | `V=A:0,B:1 Bits=12 Imm=3 Arith=OpShiftLeft` | rejected | Bits must be a lane width. |
 | `OpVector` | `V=A:0,B:1,C:2 Bits=32 Arith=OpShiftLeftBy` | rejected | No variable vector shifts or rotates. |
 | `OpVector` | `V=A:0,B:1,C:2 Bits=8 Imm=0 Arith=OpVCompare` | 4 | Lanes of all ones where the BranchCondition in Imm holds, else zero. CMEQ (Equal). |
 | `OpVector` | `V=A:0,B:1,C:2 Bits=32 Imm=1 Arith=OpVCompare` | 8 | NotEqual is CMEQ and MVN. |
@@ -386,6 +388,12 @@ encoder.
 | `OpVector` | `V=A:0,B:1,C:2,D:3 Bits=8 Arith=OpSelect` | 8 | Mask select: lanes of C where mask B is set, else of D. MOV A, B and BSL. |
 | `OpVector` | `V=A:1,B:1,C:2,D:3 Bits=32 Arith=OpSelect` | 4 | BSL when A is the mask; BIT when A is D; BIF when A is C. |
 | `OpVector` | `V=A:0,B:1,C:2 Bits=8 Arith=OpSelect` | rejected | D is required. |
+| `OpVector` | `V=A:0,B:1,C:2 Bits=8 Arith=OpVNarrowSigned` | 8 | Saturating narrow (FORMS batch B): A = B's lanes then C's, each narrowed to Bits (8, 16 or 32) with signed saturation: SQXTN and SQXTN2. OpVNarrowUnsigned reads the lanes as signed and saturates to the unsigned range: SQXTUN and SQXTUN2. |
+| `OpVector` | `V=A:2,B:1,C:2 Bits=16 Arith=OpVNarrowUnsigned` | 12 | A holding C: the narrow goes through V31, then MOV. Clobbers V31. |
+| `OpVector` | `V=A:0,B:1,C:2 Bits=64 Arith=OpVNarrowSigned` | rejected | Bits is the narrow width: 8, 16 or 32. |
+| `OpVector` | `V=A:0,B:1,C:2 Bits=16 Arith=OpMinSigned` | 4 | SMIN; OpMaxSigned SMAX, OpMinUnsigned UMIN, OpMaxUnsigned UMAX, for 8-, 16- and 32-bit lanes. |
+| `OpVector` | `V=A:0,B:1,C:2 Bits=64 Arith=OpMaxUnsigned` | 12 | 64-bit lanes: CMHI (CMGT when signed) into V31, MOV A, C and BIT. Clobbers V31. |
+| `OpVector` | `V=A:2,B:1,C:2 Bits=64 Arith=OpMinSigned` | 8 | BIT when A holds C, BIF when A holds B. |
 | `OpVector` | `V=A:0,B:1,C:2 Bits=32 Arith=OpFAdd` | 4 | Float lanes (FORMS batch B), binary32 (.4S) or binary64 (.2D) by Bits: FADD; OpFSub FSUB, OpFMul FMUL, OpFDiv FDIV. |
 | `OpVector` | `V=A:0,B:1,C:2 Bits=64 Arith=OpFMin` | 4 | FMIN; OpFMax FMAX. Both are the IEEE 754-2019 minimum and maximum (a NaN when either operand is one, -0 below +0). |
 | `OpVector` | `V=A:0,B:1 Bits=32 Arith=OpFSqrt` | 4 | FSQRT. |

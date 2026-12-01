@@ -165,6 +165,18 @@ func isFloatLaneOperation(o ir.Opcode) bool {
 	return isUnaryFloatLane(o)
 }
 
+// engineLaneOperation reports whether vector operation o is native in the
+// engine beyond the SSA pipeline's set (nativeVectorOperation): immediate
+// shifts and rotations, the integer minimum and maximum, and narrowing.
+func engineLaneOperation(o ir.Opcode) bool {
+	switch o {
+	case ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight,
+		ir.OpMinSigned, ir.OpMinUnsigned, ir.OpMaxSigned, ir.OpMaxUnsigned, ir.OpVNarrowSigned, ir.OpVNarrowUnsigned:
+		return true
+	}
+	return false
+}
+
 // isUnaryFloatLane reports whether float lane operation o has one operand.
 func isUnaryFloatLane(o ir.Opcode) bool {
 	switch o {

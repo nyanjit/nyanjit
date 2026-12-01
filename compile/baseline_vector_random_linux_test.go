@@ -162,7 +162,31 @@ func (g *vectorProgramGen) statements(count int, i n.Var, at func(int) n.Value, 
 	b, r := g.b, g.r
 	lanes := uint16(g.typ.Lanes)
 	for range count {
-		switch k := r.Intn(15); k {
+		switch k := r.Intn(17); k {
+		case 15:
+			// Integer minimum and maximum.
+			x, y := b.Get(g.pick()), g.operand()
+			switch r.Intn(4) {
+			case 0:
+				b.Set(g.pick(), b.MinSigned(x, y))
+			case 1:
+				b.Set(g.pick(), b.MinUnsigned(x, y))
+			case 2:
+				b.Set(g.pick(), b.MaxSigned(x, y))
+			default:
+				b.Set(g.pick(), b.MaxUnsigned(x, y))
+			}
+		case 16:
+			// Saturating narrowing, viewed back as the program's type.
+			if g.typ.LaneBits < 16 {
+				continue
+			}
+			x, y := b.Get(g.pick()), g.operand()
+			z := b.NarrowLanesSigned(x, y)
+			if r.Intn(2) == 0 {
+				z = b.NarrowLanesUnsigned(x, y)
+			}
+			b.Set(g.pick(), b.Reinterpret(g.typ, z))
 		case 14:
 			// Float lanes. A NaN lane's bits are unspecified, so NaN lanes
 			// become zero (through a native mask) before they are kept.
@@ -305,11 +329,13 @@ func (g *vectorProgramGen) statements(count int, i n.Var, at func(int) n.Value, 
 		case 2:
 			x := b.Get(g.pick())
 			c := uint8(r.Intn(int(g.typ.LaneBits)))
-			switch r.Intn(3) {
+			switch r.Intn(4) {
 			case 0:
 				x = b.ShiftLeft(x, c)
 			case 1:
 				x = b.ShiftRight(x, c)
+			case 2:
+				x = b.ShiftRightArithmetic(x, c)
 			default:
 				x = b.RotateLeft(x, c)
 			}

@@ -34,8 +34,20 @@ func maskPlan(plan *concretePlan, ins machine.Instruction, text bool) error {
 	switch ins.Arithmetic {
 	case op.OpVCompare:
 		const cmeq, cmgt, cmge, cmhi, cmhs = 0x6e208c00, 0x4e203400, 0x4e203c00, 0x6e203400, 0x6e203c00
-		names := map[uint32]string{cmeq: "cmeq", cmgt: "cmgt", cmge: "cmge", cmhi: "cmhi", cmhs: "cmhs"}
-		cmp := func(base uint32, x, y uint32) { three(base, names[base], a, x, y) }
+		name := func(base uint32) string {
+			switch base {
+			case cmeq:
+				return "cmeq"
+			case cmgt:
+				return "cmgt"
+			case cmge:
+				return "cmge"
+			case cmhi:
+				return "cmhi"
+			}
+			return "cmhs"
+		}
+		cmp := func(base uint32, x, y uint32) { three(base, name(base), a, x, y) }
 		switch op.BranchCondition(ins.Imm) {
 		case op.BranchEqual:
 			cmp(cmeq, b, c)
@@ -66,11 +78,19 @@ func maskPlan(plan *concretePlan, ins machine.Instruction, text bool) error {
 		if ins.Bits == 64 {
 			sz = 1
 		}
-		fsuffix := map[uint32]string{0: "4S", 1: "2D"}[sz]
+		fsuffix := [...]string{"4S", "2D"}[sz]
 		const fcmeq, fcmge, fcmgt = 0x4e20e400, 0x6e20e400, 0x6ea0e400
-		names := map[uint32]string{fcmeq: "fcmeq", fcmge: "fcmge", fcmgt: "fcmgt"}
+		name := func(base uint32) string {
+			switch base {
+			case fcmeq:
+				return "fcmeq"
+			case fcmge:
+				return "fcmge"
+			}
+			return "fcmgt"
+		}
 		cmp := func(base uint32, dst, x, y uint32) {
-			emit(base|sz<<22|y<<16|x<<5|dst, "%s %s.%s, %s.%s, %s.%s", names[base], v(dst), fsuffix, v(x), fsuffix, v(y), fsuffix)
+			emit(base|sz<<22|y<<16|x<<5|dst, "%s %s.%s, %s.%s, %s.%s", name(base), v(dst), fsuffix, v(x), fsuffix, v(y), fsuffix)
 		}
 		// Conditions pair with their negations (c^1); the second of each
 		// pair is the first followed by MVN.
@@ -134,8 +154,8 @@ func narrowMask(plan *concretePlan, bits uint8, src uint32, text bool) uint32 {
 		}
 		plan.parts[plan.n].word = 0x0e212800 | size<<22 | src<<5 | 31
 		if text {
-			from := map[uint32]string{0: "8H", 1: "4S", 2: "2D"}[size]
-			to := map[uint32]string{0: "8B", 1: "4H", 2: "2S"}[size]
+			from := [...]string{"8H", "4S", "2D"}[size]
+			to := [...]string{"8B", "4H", "2S"}[size]
 			plan.parts[plan.n].text = fmt.Sprintf("xtn V31.%s, %s.%s", to, registerName(vq, src, 0), from)
 		}
 		plan.n++

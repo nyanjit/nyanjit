@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	n "github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/compile"
 	"github.com/moriyoshi/nyanjit/ir"
@@ -345,6 +346,42 @@ func TestBaselineVectorTemporariesReported(t *testing.T) {
 			if got := u.Report().ClobberedFPRegisters(); !slices.Contains(got, temp) {
 				t.Errorf("%s %s: clobbered FP registers %v, want %s among them", arch, name, got, temp)
 			}
+		}
+	}
+}
+
+// TestBaselineUnpackPerBlock checks that a native vector unpacked to lanes
+// in one branch is unpacked again where it is used after the join: lanes
+// extracted in a block that does not dominate the use are invalid IR. On
+// amd64 an unsigned minimum of 64-bit lanes is lowered lane by lane.
+func TestBaselineUnpackPerBlock(t *testing.T) {
+	if compile.AllocationCheckEnabled {
+		t.Skip("the allocation checker scalarizes vectors")
+	}
+	t2 := ir.Vec(2, 64)
+	b := n.NewBuilder()
+	base, flag := b.ParamNative(), b.ParamNative()
+	x, y := b.VLoad(t2, base), b.VLoad(t2, b.Add(base, b.ConstNative(16)))
+	other, join := b.NewLabel(), b.NewLabel()
+	b.Branch(b.IsZero(flag), other)
+	b.VStore(base, b.MinUnsigned(x, y))
+	b.Jump(join)
+	b.Bind(other)
+	b.VStore(base, b.Add(x, y))
+	b.Bind(join)
+	b.VStore(b.Add(base, b.ConstNative(32)), b.MinUnsigned(x, y))
+	b.Return(b.ConstNative(0))
+	p, err := testFinishRaw(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
+		target, err := compile.NewTarget(compile.TargetSpec{Architecture: "amd64", Tier: tier})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := compile.Lower(target, p, compile.Func{ABI: abi.C}); err != nil {
+			t.Errorf("%v: %v", tier, err)
 		}
 	}
 }

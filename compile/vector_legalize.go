@@ -44,6 +44,11 @@ type vectorLegalizer struct {
 	// each.
 	laneArena  []int
 	pieceArena []vectorPiece
+	// unpacked lists the values whose lanes unpack extracted from native
+	// pieces. The extractions belong to the block that made them, so a
+	// block start drops them (blockStarts).
+	unpacked    []int
+	blockStarts []bool
 }
 
 // lanesFor returns an empty lane list with room for n lanes. Appending past
@@ -118,9 +123,23 @@ func legalizeVectorsFor(source *ir.Program, options compileOptions, byteMemory, 
 	}
 	l.out.Instructions = make([]ir.Instruction, 0, l.instructionCapacity())
 	budget := legalizedBudget(len(source.Instructions))
+	if c := source.Control; c != nil && native {
+		l.blockStarts = make([]bool, len(source.Instructions)+1)
+		for _, step := range c.Steps {
+			if !step.IsLabel {
+				l.blockStarts[step.Start] = true
+			}
+		}
+	}
 	for id, ins := range source.Instructions {
 		if l.stack != nil && id == l.stack.zeroAt {
 			l.zeroStack()
+		}
+		if l.blockStarts != nil && l.blockStarts[id] {
+			for _, x := range l.unpacked {
+				l.values[x].lanes = nil
+			}
+			l.unpacked = l.unpacked[:0]
 		}
 		l.boundary[id] = len(l.out.Instructions)
 		if err := l.operation(id, ins); err != nil {
@@ -317,6 +336,9 @@ func (l *vectorLegalizer) unpack(id int) []int {
 			value.lanes = append(value.lanes, l.emit(ir.Instruction{Op: ir.OpVExtract, Bits: p.t.LaneBits, A: p.id, Imm: uint64(n)}))
 		}
 	}
+	if len(value.pieces) != 0 && l.blockStarts != nil {
+		l.unpacked = append(l.unpacked, id)
+	}
 	return value.lanes
 }
 func (l *vectorLegalizer) pack(t ir.Type, lanes []int) legalizedValue {
@@ -505,10 +527,15 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 		// Only the engine has native float lanes; batchALanes otherwise.
 		native = l.native && t.Bits()%128 == 0 && len(l.values[ins.A].pieces) > 0 && (isUnaryFloatLane(ins.Op) || len(l.values[ins.B].pieces) > 0)
 	}
+	if l.engine && engineLaneOperation(ins.Op) && t.Kind == ir.VectorKind {
+		// Shifts of every lane width, integer minimum and maximum, and
+		// narrowing: as the engine encodes them (baselineNativeVector).
+		native = l.native && t.Bits()%128 == 0
+	}
 	if native && l.engine && !baselineNativeVector(l.arch, ins.Op, t, l.power10) {
 		native = false
 	}
-	if native && ins.Op == ir.OpVReinterpret || native && l.engine && (isMaskOperation(ins) || isFloatLaneOperation(ins.Op)) {
+	if native && ins.Op == ir.OpVReinterpret || native && l.engine && (isMaskOperation(ins) || isFloatLaneOperation(ins.Op) || engineLaneOperation(ins.Op)) {
 		classification = abi.Native
 	}
 	if native && l.arch == "ppc64le" {
@@ -632,6 +659,15 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 				} else {
 					copy.B = l.values[ins.B].pieces[n].id
 				}
+			case ir.OpVNarrowSigned, ir.OpVNarrowUnsigned:
+				// Each result piece narrows two input pieces: A's, then B's.
+				inputs := func(k int) int {
+					if k < len(l.values[ins.A].pieces) {
+						return l.values[ins.A].pieces[k].id
+					}
+					return l.values[ins.B].pieces[k-len(l.values[ins.A].pieces)].id
+				}
+				copy.A, copy.B = inputs(2*n), inputs(2*n+1)
 			case ir.OpVCompare, ir.OpVFCompare:
 				copy.A, copy.B = l.values[ins.A].pieces[n].id, l.values[ins.B].pieces[n].id
 				copy.Type = ir.Mask(uint16(chunk))
