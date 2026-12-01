@@ -63,7 +63,7 @@ type bRec struct {
 	fl      uint8
 	ord     uint8
 	fpu     uint8 // bit k: operand k is read in the floating-point bank
-	_       uint8
+	lane    uint8 // vector records (baseline_simd.go): the lane width
 }
 
 // bBlock is one segment: its records, terminator and analysis and allocation
@@ -198,6 +198,9 @@ type baselineEngine struct {
 	// a TierOptimized Stream lowers its recording.
 	vectors      *baselineVectors
 	wholeProgram bool
+	// nativeVectors: the program's vectors are 128-bit pieces the engine
+	// records itself (baseline_simd.go).
+	nativeVectors bool
 	// check, a TierBaseline Stream's checker, sees each source
 	// instruction as segment records it.
 	check *streamChecker
@@ -277,7 +280,7 @@ func (e *baselineEngine) reset() {
 	e.hasVector, e.hasGoCall, e.hasCall, e.hasSyscall, e.hasTable = false, false, false, false, false
 	e.memRead, e.memWrite, e.fpArith = false, false, false
 	e.loads, e.stores, e.branches, e.hasFunctionCall = false, false, false, false
-	e.vectors, e.wholeProgram, e.check = nil, false, nil
+	e.vectors, e.wholeProgram, e.check, e.nativeVectors = nil, false, nil, false
 	e.stack.reset()
 }
 
@@ -373,6 +376,15 @@ var baselineShapes = func() (s [256]opShape) {
 	set(3, 0, false, false, ir.OpAtomicCompareSwap)
 	set(0, 0, false, false, ir.OpFence)
 	s[bOpCopy] = opShape{operands: 1, pure: true, value: true, ok: true}
+	// Vector records (baseline_simd.go).
+	s[bOpVLoad] = opShape{operands: 1, defFP: true, value: true, ok: true}
+	s[bOpVStore] = opShape{operands: 2, fpUse: 2, ok: true}
+	s[bOpVZero] = opShape{defFP: true, pure: true, value: true, ok: true}
+	s[bOpVSplat] = opShape{operands: 1, defFP: true, pure: true, value: true, ok: true}
+	s[bOpVExtract] = opShape{operands: 1, fpUse: 1, pure: true, value: true, ok: true}
+	s[bOpVInsert] = opShape{operands: 2, fpUse: 1, defFP: true, pure: true, value: true, ok: true}
+	s[bOpVBinary] = opShape{operands: 2, fpUse: 3, defFP: true, pure: true, value: true, ok: true}
+	s[bOpVShift] = opShape{operands: 1, fpUse: 1, defFP: true, pure: true, value: true, ok: true}
 	for _, o := range []ir.Opcode{ir.OpCallC, ir.OpCallGo, ir.OpSyscall} {
 		s[o].call = true
 	}
@@ -545,6 +557,9 @@ func (e *baselineEngine) operand(id, x int, ins *ir.Instruction) (uint32, error)
 func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error {
 	if ins.Type != (ir.Type{}) && (ins.Type.Kind != ir.ScalarKind || ins.Type.Lanes != 1) || ins.Op >= ir.OpVLoad && ins.Op <= ir.OpVInsertZero || ins.Op == ir.OpVCarrylessMul {
 		e.hasVector = true
+		if e.nativeVectors {
+			return e.vectorRecord(id, ins, b)
+		}
 		return errBaselineVector
 	}
 	shape := baselineShapes[ins.Op]
@@ -568,7 +583,7 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 	e.recs, e.vblock = e.recs[:n+1], e.vblock[:n+1]
 	r := &e.recs[n]
 	r.imm, r.a, r.b, r.c, r.x, r.n = ins.Imm, noValue, noValue, noValue, 0, 0
-	r.op, r.bits, r.fl, r.ord, r.fpu = ins.Op, bits, 0, uint8(ins.ByteOrder), shape.fpUse
+	r.op, r.bits, r.fl, r.ord, r.fpu, r.lane = ins.Op, bits, 0, uint8(ins.ByteOrder), shape.fpUse, 0
 	e.vblock[n] = uint32(b)
 	if ins.Aligned {
 		r.fl |= rfAligned

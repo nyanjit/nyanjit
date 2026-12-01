@@ -693,6 +693,29 @@ func lowerBaseline(t Target, program ir.Input, f Func, scalarize bool) (*Unit, e
 		return nil, errBaselineVectors
 	}
 	var vectorOperations []abi.VectorOperation
+	if scalarize && baselineNativeVectors(t, f, source) {
+		// The engine lowers the native pieces itself; the legalizer
+		// scalarizes the rest lane by lane.
+		scalar, ops, err := legalizeVectorsFor(source, t.resolved().options(f), false, true)
+		if err != nil {
+			return nil, err
+		}
+		source, vectorOperations = scalar, ops
+		s, err := newBaselineStream(t, f)
+		if err != nil {
+			return nil, err
+		}
+		s.baseline.wholeProgram, s.baseline.nativeVectors = true, true
+		if err := programSegments(source, s.Segment); err != nil {
+			return nil, err
+		}
+		u, err := s.Unit()
+		if err != nil {
+			return nil, err
+		}
+		u.baseline.vectorOperations = vectorOperations
+		return u, nil
+	}
 	s, err := newBaselineStream(t, f)
 	if err != nil {
 		return nil, err

@@ -288,7 +288,7 @@ ordinary 64-bit call arguments still take two stack words.
 
 ### 4.7 Vectors and masks
 
-Every vector operation is valid on every target. Native lowering happens only in straight-line programs without Vars, on amd64 and 386 (SSE2), arm64 (NEON) and loong64 (LSX). It processes the vector in 128-bit chunks, so wider vectors are split.
+Every vector operation is valid on every target. Native lowering happens only in straight-line programs without Vars, on amd64 and 386 (SSE2), arm64 (NEON) and loong64 (LSX), and at `compile.TierBaseline` only on arm64, amd64 and loong64 and for fewer operations. It processes the vector in 128-bit chunks, so wider vectors are split.
 
 Everything else is scalarized lane by lane with the same results: riscv64 and ppc64le, any vector in a control program or a program with Vars, and operations a target has no native form for. `abi.Report` lists how each vector operation was lowered.
 

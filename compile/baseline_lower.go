@@ -53,6 +53,10 @@ const (
 	pkMemory
 	// pkSetCount moves a into ppc64le's CTR for a countdown loop (ctrLoops).
 	pkSetCount
+	// pkVector is a native vector operation, IR opcode sub on lanes of w
+	// bits (vectorInstruction); pkMove, pkSpill and pkReload of w 128 move
+	// a whole vector (baseline_simd.go).
+	pkVector
 )
 
 // bPhys is one physical operation (16 bytes). Registers use the engine's
@@ -446,6 +450,17 @@ func (e *baselineEngine) call(i uint32, r *bRec) error {
 	}
 	if adapterReg >= 0 {
 		over |= regBit(adapterReg)
+	}
+	// No register keeps all of a vector's 128 bits across a call (arm64's
+	// callee-saved V8-V15 keep their low 64), so vectors live after it
+	// wait in memory.
+	if e.nativeVectors {
+		for m := ^a.free & e.m.allocatable & bankMask(bankFP); m != 0; m &= m - 1 {
+			reg := int8(trailingZeros(m))
+			if v := a.regVal[reg]; v != noValue && liveAfter(v) && e.isVector(v) {
+				e.evict(reg)
+			}
+		}
 	}
 	// Values live after the call leave the clobbered registers: to a free
 	// callee-saved register, or to memory.

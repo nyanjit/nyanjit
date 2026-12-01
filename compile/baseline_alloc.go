@@ -132,6 +132,9 @@ type baselineAllocState struct {
 	nslots   int32
 	pool     []int32
 	poolFree []int32
+	// vpool and vpoolFree are the 16-byte pool slot pairs of vectors, by
+	// their first slot (vectorPoolSlot).
+	vpool, vpoolFree []int32
 
 	block    int32
 	next     int32 // next reachable block in layout, or -1
@@ -269,7 +272,7 @@ func (e *baselineEngine) allocate() error {
 		a.varDirty[p] = false
 	}
 	a.states = a.states[:0]
-	a.nslots, a.pool = e.stack.slots, a.pool[:0]
+	a.nslots, a.pool, a.vpool = e.stack.slots, a.pool[:0], a.vpool[:0]
 	a.used, a.pinned, a.callers = 0, 0, 0
 	if e.stack.slots != 0 {
 		a.used = regBit(e.m.transit) // the prologue zeroes the stack areas through it
@@ -1293,6 +1296,7 @@ func (e *baselineEngine) enterBlock(b int32) {
 	a.folded = noValue
 	a.free = e.m.allocatable &^ a.pinned
 	a.poolFree = append(a.poolFree[:0], a.pool...)
+	a.vpoolFree = append(a.vpoolFree[:0], a.vpool...)
 	if b == 0 {
 		e.pinConsts()
 	}
@@ -1581,7 +1585,12 @@ func (e *baselineEngine) callJoin(t int32) bool {
 func (e *baselineEngine) homeOf(v uint32) int32 {
 	s := &e.alloc.vs[v]
 	if s.fl&vfHome == 0 {
-		s.slot, s.fl = e.newSlot(), s.fl|vfHome
+		if e.isVector(v) {
+			s.slot = e.vectorSlot()
+		} else {
+			s.slot = e.newSlot()
+		}
+		s.fl |= vfHome
 	}
 	return s.slot
 }
@@ -1641,7 +1650,11 @@ func (e *baselineEngine) release(v uint32) {
 	}
 	s.reg = noReg
 	if s.fl&vfPool != 0 {
-		e.freePoolSlot(s.slot)
+		if e.isVector(v) {
+			a.vpoolFree = append(a.vpoolFree, s.slot)
+		} else {
+			e.freePoolSlot(s.slot)
+		}
 		s.slot, s.fl = -1, s.fl&^(vfPool|vfStored)
 	}
 }
@@ -1707,7 +1720,12 @@ func (e *baselineEngine) evict(r int8) {
 			e.put(bPhys{k: pkSpill, w: e.valueBits(v), a: r, imm: uint64(e.homeOf(v))})
 			s.fl |= vfStored
 		} else {
-			slot := e.poolSlot()
+			slot := int32(0)
+			if e.isVector(v) {
+				slot = e.vectorPoolSlot()
+			} else {
+				slot = e.poolSlot()
+			}
 			e.put(bPhys{k: pkSpill, w: e.valueBits(v), a: r, imm: uint64(slot)})
 			s.slot, s.fl = slot, s.fl|vfStored|vfPool
 		}

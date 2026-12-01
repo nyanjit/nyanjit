@@ -134,6 +134,10 @@ func (loong64BaselineArch) foldable(r *bRec, k int, imm uint64) bool {
 }
 
 func (loong64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]int8) error {
+	if isVectorRecord(r.op) {
+		e.lowerVector(r, dst, src)
+		return nil
+	}
 	switch r.op {
 	case ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpMul, ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic:
 		// The hot operations, written in place with their size.
@@ -250,7 +254,9 @@ func (loong64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 		}
 		return 8
 	case pkSpill, pkReload:
-		return loong64MemorySize(loong64Offset(e, p.imm))
+		if p.w != 128 {
+			return loong64MemorySize(loong64Offset(e, p.imm))
+		}
 	case pkCmpImm:
 		if p.imm == 0 {
 			return 0
@@ -610,6 +616,9 @@ func loong64EncodeOne(e *baselineEngine, a *targetloong64.ByteAssembler, p *bPhy
 		if p.a == p.b {
 			return nil
 		}
+		if p.w == 128 {
+			return a.Vector(vectorMemory(p))
+		}
 		if p.a < fpBase && p.b < fpBase {
 			a.Move(breg(p.a), breg(p.b))
 		} else {
@@ -646,6 +655,9 @@ func loong64EncodeOne(e *baselineEngine, a *targetloong64.ByteAssembler, p *bPhy
 			loong64FloatMove(a, p.a, loong64Transit)
 		}
 	case pkSpill:
+		if p.w == 128 {
+			return a.Vector(vectorMemory(p))
+		}
 		if p.a >= fpBase {
 			return a.FloatMemory(machine.Instruction{Op: machine.OpFloatSpill, Bits: 64, A: breg(p.a), Slot: int(p.imm)})
 		}
@@ -653,10 +665,15 @@ func loong64EncodeOne(e *baselineEngine, a *targetloong64.ByteAssembler, p *bPhy
 	case pkSlotAddress:
 		a.SlotAddress(breg(p.a), int(p.imm))
 	case pkReload:
+		if p.w == 128 {
+			return a.Vector(vectorMemory(p))
+		}
 		if p.a >= fpBase {
 			return a.FloatMemory(machine.Instruction{Op: machine.OpFloatReload, Bits: 64, A: breg(p.a), Slot: int(p.imm)})
 		}
 		a.Reload(breg(p.a), int(p.imm))
+	case pkVector:
+		return a.Vector(vectorInstruction(p))
 	case pkMemory:
 		return baselineEncodeMemory(a, p)
 	case pkOp, pkOpImm:

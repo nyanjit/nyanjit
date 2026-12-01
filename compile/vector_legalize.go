@@ -19,13 +19,16 @@ type legalizedValue struct {
 	lanes  []int
 }
 type vectorLegalizer struct {
-	source      *ir.Program
-	out         *ir.Program
-	values      []legalizedValue
-	boundary    []int
-	arch        string
-	bits        uint8
-	native      bool
+	source   *ir.Program
+	out      *ir.Program
+	values   []legalizedValue
+	boundary []int
+	arch     string
+	bits     uint8
+	native   bool
+	// engine restricts native pieces to the operations the baseline
+	// engine encodes (baselineNativeVector).
+	engine      bool
 	byteMemory  bool
 	info        VectorInfo
 	reports     []abi.VectorOperation
@@ -60,6 +63,12 @@ func legalizeVectors(source *ir.Program, options compileOptions) (*ir.Program, [
 }
 
 func legalizeVectorsWithMemoryFallback(source *ir.Program, options compileOptions, byteMemory bool) (*ir.Program, []abi.VectorOperation, error) {
+	return legalizeVectorsFor(source, options, byteMemory, false)
+}
+
+// legalizeVectorsFor legalizes as legalizeVectorsWithMemoryFallback does;
+// for the baseline engine, native pieces are those it encodes.
+func legalizeVectorsFor(source *ir.Program, options compileOptions, byteMemory, engine bool) (*ir.Program, []abi.VectorOperation, error) {
 	if err := validateVectorFeatures(options); err != nil {
 		return nil, nil, err
 	}
@@ -86,7 +95,7 @@ func legalizeVectorsWithMemoryFallback(source *ir.Program, options compileOption
 	}
 	// Phase 1 scalarizes labeled vector homes. Entry and call ABI remain scalar.
 	native = native && source.Control == nil && len(source.Variables) == 0
-	l := &vectorLegalizer{source: source, out: &ir.Program{Arity: source.Arity, Result: -1}, values: make([]legalizedValue, len(source.Instructions)), boundary: make([]int, len(source.Instructions)+1), arch: arch, bits: bits, native: native, byteMemory: byteMemory, info: info}
+	l := &vectorLegalizer{source: source, out: &ir.Program{Arity: source.Arity, Result: -1}, values: make([]legalizedValue, len(source.Instructions)), boundary: make([]int, len(source.Instructions)+1), arch: arch, bits: bits, native: native, engine: engine, byteMemory: byteMemory, info: info}
 	l.initializeVariables()
 	l.out.ParameterTypes, l.out.Finalizers = source.ParameterTypes, source.Finalizers
 	if len(source.StackAreas) != 0 {
@@ -447,6 +456,9 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 		native = l.native && len(l.values[ins.A].pieces) > 0
 	}
 	if ins.ByteOrder != ir.ByteOrderNative && ins.ByteOrder != ir.ByteOrderLittleEndian {
+		native = false
+	}
+	if native && l.engine && !baselineNativeVector(l.arch, ins.Op, t) {
 		native = false
 	}
 	if !native {

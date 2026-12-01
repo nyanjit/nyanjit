@@ -20,6 +20,7 @@ type arm64BaselineArch struct{}
 // arm64Encoder is the method set the baseline uses from both arm64
 // assemblers.
 type arm64Encoder interface {
+	Vector(machine.Instruction) error
 	SetPC(int)
 	AssembledSize() int
 	Err() error
@@ -178,6 +179,10 @@ func arm64OpWidth(w uint8) uint8 {
 }
 
 func (x arm64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]int8) error {
+	if isVectorRecord(r.op) {
+		e.lowerVector(r, dst, src)
+		return nil
+	}
 	switch r.op {
 	case ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpMul, ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic:
 		// The hot operations, written in place with their size.
@@ -534,6 +539,9 @@ func arm64EncodeOne(e *baselineEngine, a arm64Encoder, p *bPhys, pc int, labels 
 		if p.a == p.b {
 			return nil
 		}
+		if p.w == 128 {
+			return a.Vector(vectorMemory(p))
+		}
 		if p.a < fpBase && p.b < fpBase {
 			a.Move(breg(p.a), breg(p.b))
 		} else {
@@ -555,6 +563,9 @@ func arm64EncodeOne(e *baselineEngine, a arm64Encoder, p *bPhys, pc int, labels 
 			a.Symbol(breg(p.a), name)
 		}
 	case pkSpill:
+		if p.w == 128 {
+			return a.Vector(vectorMemory(p))
+		}
 		if p.a >= fpBase {
 			return a.FloatMemory(machine.Instruction{Op: machine.OpFloatSpill, A: breg(p.a), Slot: int(p.imm)})
 		}
@@ -562,10 +573,15 @@ func arm64EncodeOne(e *baselineEngine, a arm64Encoder, p *bPhys, pc int, labels 
 	case pkSlotAddress:
 		a.SlotAddress(breg(p.a), int(p.imm))
 	case pkReload:
+		if p.w == 128 {
+			return a.Vector(vectorMemory(p))
+		}
 		if p.a >= fpBase {
 			return a.FloatMemory(machine.Instruction{Op: machine.OpFloatReload, A: breg(p.a), Slot: int(p.imm)})
 		}
 		a.Reload(breg(p.a), int(p.imm))
+	case pkVector:
+		return a.Vector(vectorInstruction(p))
 	case pkOp, pkOpImm:
 		return arm64EncodeOp(a, p)
 	case pkBarrier, pkClamp:

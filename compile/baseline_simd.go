@@ -1,0 +1,250 @@
+package compile
+
+import (
+	"slices"
+
+	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/moriyoshi/nyanjit/ir"
+)
+
+// Native vectors in the baseline engine (arm64, amd64 and loong64). The legalizer
+// splits a program's vectors into 128-bit pieces where baselineNativeVector
+// lists the operation and lowers the rest lane by lane (legalizeVectorsFor
+// with engine set); the engine records each piece as a vector record, keeps
+// it in the floating-point bank at 128 bits, spills it to a 16-byte slot and
+// encodes it with the target's vector encoder (machine.OpVector). A vector
+// is never live across a call: no register keeps all 128 bits there.
+//
+// Vector records are the engine's own opcodes, so that each has its shape
+// (operand banks and result) in baselineShapes. lane holds the lane width.
+const (
+	bOpVLoad    ir.Opcode = 236 + iota // a: the address
+	bOpVStore                          // a: the address, b: the vector
+	bOpVZero                           //
+	bOpVSplat                          // a: the scalar
+	bOpVExtract                        // a: the vector, imm: the lane; a scalar of lane bits
+	bOpVInsert                         // a: the vector, b: the scalar, imm: the lane; x: the IR operation
+	bOpVBinary                         // a, b: vectors; x: the IR operation
+	bOpVShift                          // a: the vector, imm: the count; x: the IR shift or rotation
+)
+
+// The vector records stay clear of the IR's opcodes.
+var _ [bOpVLoad - checkOpcodeEnd]struct{}
+
+// baselineNativeVectors reports whether Lower at TierBaseline lowers p's
+// vectors as native pieces: on arm64, amd64 and loong64 (with LSX), outside Harden (which
+// rewrites constants and shifts lane-blind) and the allocation checker
+// (which models 8-byte slots), in programs without control flow or Vars.
+func baselineNativeVectors(t Target, f Func, p *ir.Program) bool {
+	arch := t.resolved().architecture
+	if arch != "arm64" && arch != "amd64" && arch != "loong64" || f.Harden || allocationCheckEnabled || p.Control != nil || len(p.Variables) != 0 || !programHasVectors(p) {
+		return false
+	}
+	for _, feature := range vectorInfo(t.resolved().options(f)).Features {
+		if feature == "neon" || feature == "sse2" || feature == "lsx" {
+			return true
+		}
+	}
+	return false
+}
+
+// baselineNativeVector reports whether the engine encodes IR operation o
+// of type t on arch as a native 128-bit piece: a subset of what the target
+// encoder does natively (nativeVectorOperation).
+func baselineNativeVector(arch string, o ir.Opcode, t ir.Type) bool {
+	switch o {
+	case ir.OpVLoad, ir.OpVStore, ir.OpVZero, ir.OpVSplat, ir.OpVExtract, ir.OpVInsertZero, ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor:
+		return true
+	case ir.OpVInsert:
+		return arch == "arm64" || arch == "loong64" || t.LaneBits == 16
+	case ir.OpMul:
+		return arch == "arm64" && t.LaneBits <= 32 || arch == "amd64" && t.LaneBits == 16 || arch == "loong64"
+	case ir.OpShiftLeft, ir.OpShiftRight, ir.OpRotateLeft, ir.OpRotateRight:
+		return t.LaneBits == 32 || arch == "loong64"
+	case ir.OpShiftRightArithmetic:
+		return arch == "loong64"
+	}
+	return false
+}
+
+// vectorRecord records vector instruction id of block b: a 128-bit piece
+// the legalizer made native.
+func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) error {
+	t := ins.ValueType()
+	o, lane, bits := ir.Opcode(0), t.LaneBits, uint8(128)
+	vector := t.Kind == ir.VectorKind && t.Bits() == 128
+	switch ins.Op {
+	case ir.OpVLoad:
+		o = bOpVLoad
+	case ir.OpVStore:
+		o = bOpVStore
+	case ir.OpVZero:
+		o = bOpVZero
+	case ir.OpVSplat:
+		o = bOpVSplat
+	case ir.OpVExtract:
+		o, lane, bits, vector = bOpVExtract, ins.Bits, ins.Bits, true
+	case ir.OpVInsert, ir.OpVInsertZero:
+		o = bOpVInsert
+	case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor:
+		o = bOpVBinary
+	case ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight:
+		o = bOpVShift
+	}
+	if o == 0 || !vector || lane != 8 && lane != 16 && lane != 32 && lane != 64 {
+		return baselineUnsupported("vector operation %v of %+v", ins.Op, t)
+	}
+	shape := &baselineShapes[o]
+	n := len(e.recs)
+	if n >= cap(e.recs) || n >= cap(e.vblock) {
+		e.recs = slices.Grow(e.recs, 1)
+		e.vblock = slices.Grow(e.vblock[:n], cap(e.recs)-n)
+	}
+	e.recs, e.vblock = e.recs[:n+1], e.vblock[:n+1]
+	r := &e.recs[n]
+	*r = bRec{imm: ins.Imm, a: noValue, b: noValue, c: noValue, op: o, bits: bits, fpu: shape.fpUse, lane: lane}
+	e.vblock[n] = uint32(b)
+	if shape.defFP {
+		r.fl |= rfDefFP
+	}
+	e.fpArith = true
+	if o == bOpVBinary || o == bOpVInsert || o == bOpVShift {
+		r.x = uint32(ins.Op)
+	}
+	// Each operand precedes it, and is a vector where the shape reads one
+	// in the FP bank.
+	ops := [2]int{ins.A, ins.B}
+	for j := 0; j < int(shape.operands); j++ {
+		x := ops[j]
+		if uint(x) >= uint(id) || !baselineValue[e.recs[x].op] {
+			_, err := e.operand(id, x, ins)
+			return err
+		}
+		if e.isVector(uint32(x)) != (shape.fpUse&(1<<j) != 0) {
+			return baselineInvalid(id, ins.Op, "operand %d is not of the operation's kind", x)
+		}
+		if j == 0 {
+			r.a = uint32(x)
+		} else {
+			r.b = uint32(x)
+		}
+	}
+	switch o {
+	case bOpVLoad:
+		e.memRead, e.loads = true, true
+	case bOpVStore:
+		e.memWrite, e.stores = true, true
+	}
+	return nil
+}
+
+// isVectorRecord reports whether o is a vector record's opcode.
+func isVectorRecord(o ir.Opcode) bool { return o >= bOpVLoad && o <= bOpVShift }
+
+// isVector reports whether value v is a 128-bit vector: scalar records are
+// at most 64 bits wide.
+func (e *baselineEngine) isVector(v uint32) bool {
+	return v < uint32(len(e.recs)) && e.recs[v].bits == 128
+}
+
+// vectorSlot returns a new 16-byte slot pair, the first of its two slots.
+// arm64 addresses a Q register's slot with an offset scaled by 16.
+func (e *baselineEngine) vectorSlot() int32 {
+	a := &e.alloc
+	s := a.nslots
+	off := s
+	if e.options.Stack == abi.StackPlatform {
+		off += 1 + int32(e.m.goHomes)
+	}
+	if e.archID == archARM64 && off%2 != 0 {
+		s++
+	}
+	a.nslots = s + 2
+	return s
+}
+
+// vectorPoolSlot returns a free block-local 16-byte slot pair.
+func (e *baselineEngine) vectorPoolSlot() int32 {
+	a := &e.alloc
+	if n := len(a.vpoolFree); n > 0 {
+		s := a.vpoolFree[n-1]
+		a.vpoolFree = a.vpoolFree[:n-1]
+		return s
+	}
+	s := e.vectorSlot()
+	a.vpool = append(a.vpool, s)
+	return s
+}
+
+// lowerVector emits vector record r, with its registers chosen: dst for
+// the result and src for the operands.
+func (e *baselineEngine) lowerVector(r *bRec, dst int8, src [3]int8) {
+	p := bPhys{k: pkVector, w: r.lane, a: dst, b: src[0], c: noReg, imm: r.imm}
+	switch r.op {
+	case bOpVLoad:
+		p.sub = uint8(ir.OpVLoad)
+	case bOpVStore:
+		// The encoder takes the address in A and the vector in B.
+		p.sub, p.a, p.b = uint8(ir.OpVStore), src[0], src[1]
+	case bOpVZero:
+		p.sub, p.b = uint8(ir.OpVZero), noReg
+	case bOpVSplat:
+		p.sub = uint8(ir.OpVSplat)
+	case bOpVExtract:
+		p.sub = uint8(ir.OpVExtract)
+	case bOpVInsert:
+		p.sub, p.c = uint8(r.x), src[1]
+	case bOpVShift:
+		p.sub = uint8(r.x)
+		if o := ir.Opcode(r.x); e.archID == archARM64 && p.a == p.b && (o == ir.OpRotateLeft || o == ir.OpRotateRight) {
+			// An in-place NEON rotation takes V30, which the engine
+			// allocates: rotating a copy needs no temporary.
+			e.put(bPhys{k: pkMove, w: 128, a: e.m.scratchFP, b: p.b})
+			p.b = e.m.scratchFP
+		}
+	case bOpVBinary:
+		p.sub, p.c = uint8(r.x), src[1]
+		if e.archID == archAMD64 && p.a == p.c && p.a != p.b {
+			// SSE2 is two-address: the encoder first copies B to A,
+			// which must not hold C.
+			switch o := ir.Opcode(r.x); o {
+			case ir.OpAdd, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor:
+				p.b, p.c = p.c, p.b
+			default:
+				e.put(bPhys{k: pkMove, w: 128, a: e.m.scratchFP, b: p.c})
+				p.c = e.m.scratchFP
+			}
+		}
+	}
+	e.put(p)
+}
+
+// vectorInstruction is physical vector operation p as the target's vector
+// encoder takes it.
+func vectorInstruction(p *bPhys) machine.Instruction {
+	ins := machine.Instruction{Op: machine.OpVector, Arithmetic: op.Opcode(p.sub), Bits: p.w, VectorType: ir.Vec(128/uint16(p.w), p.w), Imm: p.imm}
+	if p.a != noReg {
+		ins.A = breg(p.a)
+	}
+	if p.b != noReg {
+		ins.B = breg(p.b)
+	}
+	if p.c != noReg {
+		ins.C = breg(p.c)
+	}
+	return ins
+}
+
+// vectorMemory is a 128-bit move, spill or reload (pkMove, pkSpill or
+// pkReload of w 128) as the target's vector encoder takes it.
+func vectorMemory(p *bPhys) machine.Instruction {
+	switch p.k {
+	case pkSpill:
+		return machine.Instruction{Op: machine.OpVectorSpill, A: breg(p.a), Slot: int(p.imm)}
+	case pkReload:
+		return machine.Instruction{Op: machine.OpVectorReload, A: breg(p.a), Slot: int(p.imm)}
+	}
+	return machine.Instruction{Op: machine.OpVectorMove, A: breg(p.a), B: breg(p.b)}
+}

@@ -39,6 +39,7 @@ type amd64BaselineArch struct{}
 // amd64Encoder is the method set the baseline uses from both amd64
 // assemblers.
 type amd64Encoder interface {
+	Vector(machine.Instruction) error
 	SetPC(int)
 	AssembledSize() int
 	Err() error
@@ -273,6 +274,10 @@ func amd64BMIShift(s *amd64BaselineEmit, operation op.Opcode, w uint8) bool {
 }
 
 func (x amd64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]int8) error {
+	if isVectorRecord(r.op) {
+		e.lowerVector(r, dst, src)
+		return nil
+	}
 	switch r.op {
 	case ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpMul, ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic:
 		// The hot operations, written in place with their size.
@@ -462,7 +467,12 @@ func (x amd64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 			return 7
 		}
 		return 12
+	case pkVector:
+		return targetamd64.VectorSize(vectorInstruction(p), e.options.Stack, e.m.goHomes)
 	case pkSpill, pkReload:
+		if p.w == 128 {
+			return targetamd64.VectorSize(vectorMemory(p), e.options.Stack, e.m.goHomes)
+		}
 		if p.a < fpBase {
 			if e.options.Stack == abi.StackPlatform {
 				return 8
@@ -925,6 +935,9 @@ func amd64EncodeOne(e *baselineEngine, a amd64Encoder, p *bPhys, pc int, labels 
 			a.Symbol(breg(p.a), name)
 		}
 	case pkSpill:
+		if p.w == 128 {
+			return a.Vector(vectorMemory(p))
+		}
 		if p.a >= fpBase {
 			return a.FloatMemory(machine.Instruction{Op: machine.OpFloatSpill, A: breg(p.a), Slot: int(p.imm)})
 		}
@@ -932,10 +945,15 @@ func amd64EncodeOne(e *baselineEngine, a amd64Encoder, p *bPhys, pc int, labels 
 	case pkSlotAddress:
 		a.SlotAddress(breg(p.a), int(p.imm))
 	case pkReload:
+		if p.w == 128 {
+			return a.Vector(vectorMemory(p))
+		}
 		if p.a >= fpBase {
 			return a.FloatMemory(machine.Instruction{Op: machine.OpFloatReload, A: breg(p.a), Slot: int(p.imm)})
 		}
 		a.Reload(breg(p.a), int(p.imm))
+	case pkVector:
+		return a.Vector(vectorInstruction(p))
 	case pkMemory:
 		return baselineEncodeMemory(a, p)
 	case pkOp, pkOpImm:
