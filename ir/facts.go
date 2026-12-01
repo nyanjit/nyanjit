@@ -231,8 +231,11 @@ func sourceFloatingHomes(p *Program) []bool {
 	for id := range p.Instructions {
 		i := &p.Instructions[id]
 		switch i.Op {
-		case OpFAdd, OpFSub, OpFMul, OpFDiv, OpFMA, OpFSqrt, OpFConvert, OpFProductError, OpFFromSigned, OpFFromUnsigned:
-			markValue(id)
+		case OpFAdd, OpFSub, OpFMul, OpFDiv, OpFMA, OpFSqrt, OpFConvert, OpFProductError, OpFFromSigned, OpFFromUnsigned, OpFMin, OpFMax:
+			// Vector float lanes are not floating homes.
+			if i.ValueType().Kind == ScalarKind {
+				markValue(id)
+			}
 		case OpGet:
 			gets[i.Variable] = append(gets[i.Variable], id)
 		case OpSet:
@@ -328,8 +331,8 @@ func sourceFloatingLabelParams(p *Program) [][]bool {
 	for id := range p.Instructions {
 		i := &p.Instructions[id]
 		switch i.Op {
-		case OpFAdd, OpFSub, OpFMul, OpFDiv, OpFMA, OpFSqrt, OpFConvert, OpFProductError, OpFFromSigned, OpFFromUnsigned:
-			values[id] = true
+		case OpFAdd, OpFSub, OpFMul, OpFDiv, OpFMA, OpFSqrt, OpFConvert, OpFProductError, OpFFromSigned, OpFFromUnsigned, OpFMin, OpFMax:
+			values[id] = i.ValueType().Kind == ScalarKind
 		}
 	}
 	successors := make([][]int, len(values))
@@ -375,7 +378,7 @@ func sourceFloatingLabelParams(p *Program) [][]bool {
 	}
 	for cursor := 0; cursor < len(queue); cursor++ {
 		for _, id := range successors[queue[cursor]] {
-			if !values[id] && (instructionWidth(&p.Instructions[id]) == 32 || instructionWidth(&p.Instructions[id]) == 64) {
+			if !values[id] && p.Instructions[id].ValueType().Kind == ScalarKind && (instructionWidth(&p.Instructions[id]) == 32 || instructionWidth(&p.Instructions[id]) == 64) {
 				values[id] = true
 				queue = append(queue, id)
 			}
@@ -430,7 +433,7 @@ func hasFloatingArithmetic(p *Program) bool {
 	for index := range p.Instructions {
 		i := &p.Instructions[index]
 		switch i.Op {
-		case OpFAdd, OpFSub, OpFMul, OpFDiv, OpFMA, OpFSqrt, OpFConvert, OpFProductError, OpFFromSigned, OpFFromUnsigned, OpFToSigned, OpFToUnsigned, OpFCompare:
+		case OpFAdd, OpFSub, OpFMul, OpFDiv, OpFMA, OpFSqrt, OpFConvert, OpFProductError, OpFFromSigned, OpFFromUnsigned, OpFToSigned, OpFToUnsigned, OpFCompare, OpFMin, OpFMax:
 			return true
 		}
 	}

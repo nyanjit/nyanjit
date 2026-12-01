@@ -89,7 +89,7 @@ func legalizeVectorsFor(source *ir.Program, options compileOptions, byteMemory, 
 	}
 	has := false
 	for _, ins := range source.Instructions {
-		has = has || ins.IsVector() || narrowMemoryFallback(ins, options.Architecture) || byteMemory && ins.NarrowMemoryBits() != 0
+		has = has || ins.IsVector() || batchAScalar(ins.Op) || narrowMemoryFallback(ins, options.Architecture) || byteMemory && ins.NarrowMemoryBits() != 0
 	}
 	has = has || len(source.StackAreas) != 0
 	if !has {
@@ -451,6 +451,10 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 			l.values[id] = legalizedValue{lanes: l.lane(result)}
 			return nil
 		}
+		if batchAScalar(copy.Op) {
+			l.values[id] = legalizedValue{lanes: l.lane(l.expandScalar(copy.Op, copy.Bits, copy.A, copy.B))}
+			return nil
+		}
 		result := l.emit(copy)
 		l.values[id] = legalizedValue{lanes: l.lane(result)}
 		return nil
@@ -479,7 +483,7 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 	}
 	native := l.native && t.Kind == ir.VectorKind && t.Bits()%128 == 0 && (l.arch == "ppc64le" || nativeVectorOperation(l.arch, ins.Op, t, info.Features))
 	if ins.Op == ir.OpVCompare {
-		native = l.native && ins.Bits == 8 && ins.Imm == uint64(ir.BranchEqual) && t.Lanes == 16
+		native = l.native && ins.Bits == 8 && ins.Imm == uint64(ir.BranchEqual) && t.Lanes == 16 && l.onlyMaskBits(id)
 	}
 	if ins.Op == ir.OpVMaskBits {
 		native = l.native && len(l.values[ins.A].pieces) == 1 && l.values[ins.A].pieces[0].native
@@ -490,8 +494,15 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 	if ins.ByteOrder != ir.ByteOrderNative && ins.ByteOrder != ir.ByteOrderLittleEndian {
 		native = false
 	}
+	if ins.Op == ir.OpVReinterpret {
+		// Only the engine reinterprets a piece natively, as a copy.
+		native = l.native && l.engine && len(l.values[ins.A].pieces) > 0 && t.Bits()%128 == 0
+	}
 	if native && l.engine && !baselineNativeVector(l.arch, ins.Op, t, l.power10) {
 		native = false
+	}
+	if native && ins.Op == ir.OpVReinterpret {
+		classification = abi.Native
 	}
 	if native && l.arch == "ppc64le" {
 		classification = ppc64VectorLowering(ins.Op, t)
@@ -604,6 +615,8 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 			case ir.OpVCompare:
 				copy.A, copy.B = l.values[ins.A].pieces[0].id, l.values[ins.B].pieces[0].id
 				copy.Type = ir.Mask(16)
+			case ir.OpVReinterpret:
+				copy.A = l.values[ins.A].pieces[n].id
 			case ir.OpVInsert, ir.OpVInsertZero:
 				// General insert is currently native on NEON and SSE2 halfwords.
 				copy.A = l.values[ins.A].pieces[n].id
@@ -628,6 +641,14 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 		lanes := l.unpack(ins.B)
 		for n, lane := range lanes {
 			l.scalarStore(ins.Bits, l.address(l.values[ins.A].lanes[0], n*int(ins.Bits/8)), lane, ins.ByteOrder)
+		}
+		return nil
+	}
+	if lanes, ok := l.batchALanes(&ins, t); ok {
+		if t.Kind == ir.MaskKind {
+			l.values[id] = legalizedValue{lanes: lanes}
+		} else {
+			l.values[id] = l.pack(t, lanes)
 		}
 		return nil
 	}

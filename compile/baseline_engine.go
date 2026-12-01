@@ -562,7 +562,7 @@ func (e *baselineEngine) operand(id, x int, ins *ir.Instruction) (uint32, error)
 }
 
 func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error {
-	if ins.Type != (ir.Type{}) && (ins.Type.Kind != ir.ScalarKind || ins.Type.Lanes != 1) || ins.Op >= ir.OpVLoad && ins.Op <= ir.OpVInsertZero || ins.Op == ir.OpVCarrylessMul {
+	if ins.Type != (ir.Type{}) && (ins.Type.Kind != ir.ScalarKind || ins.Type.Lanes != 1) || ins.Op >= ir.OpVLoad && ins.Op <= ir.OpVInsertZero || ins.Op == ir.OpVCarrylessMul || batchAScalar(ins.Op) {
 		e.hasVector = true
 		if e.nativeVectors {
 			if ins.Op == ir.OpLabelParam || ins.Op == ir.OpGet || ins.Op == ir.OpSet {

@@ -600,12 +600,11 @@ func (m *machine) scalar(i int, ins *ir.Instruction) error {
 	case ir.OpFProductError:
 		vals[i] = fused(w, a(), b(), c(), true)
 	case ir.OpFSqrt:
-		vals[i] = floatResult(w, func() uint64 {
-			if w == 32 {
-				return uint64(math.Float32bits(float32(math.Sqrt(float64(math.Float32frombits(uint32(a().x)))))))
-			}
-			return math.Float64bits(math.Sqrt(math.Float64frombits(a().x)))
-		}(), a())
+		vals[i] = floatSqrt(w, a())
+	case ir.OpFMin, ir.OpFMax:
+		vals[i] = floatMinMax(ins.Op == ir.OpFMax, w, a(), b())
+	case ir.OpMinSigned, ir.OpMinUnsigned, ir.OpMaxSigned, ir.OpMaxUnsigned:
+		set(minMax(ins.Op, a().x, b().x, w), merge(a(), b()))
 	case ir.OpFConvert:
 		var x uint64
 		if w == 32 {
@@ -898,6 +897,55 @@ func floatCompare(c ir.FloatCondition, w uint8, a, b uint64) bool {
 		r = p < q || p > q
 	}
 	return r != (c&1 != 0)
+}
+
+// floatSqrt returns the square root of w-bit float a.
+func floatSqrt(w uint8, a value) value {
+	if w == 32 {
+		return floatResult(w, uint64(math.Float32bits(float32(math.Sqrt(float64(math.Float32frombits(uint32(a.x))))))), a)
+	}
+	return floatResult(w, math.Float64bits(math.Sqrt(math.Float64frombits(a.x))), a)
+}
+
+// floatMinMax returns the IEEE 754-2019 minimum or maximum of w-bit floats
+// a and b: a NaN if either is one, and of two equal values the one whose
+// sign orders -0 below +0 (their bits ORed for the minimum, ANDed for the
+// maximum).
+func floatMinMax(max bool, w uint8, a, b value) value {
+	p, q := math.Float64frombits(a.x), math.Float64frombits(b.x)
+	if w == 32 {
+		p, q = float64(math.Float32frombits(uint32(a.x))), float64(math.Float32frombits(uint32(b.x)))
+	}
+	var x uint64
+	switch {
+	case p != p:
+		x = a.x
+	case q != q:
+		x = b.x
+	case p == q && max:
+		x = a.x & b.x
+	case p == q:
+		x = a.x | b.x
+	case (p < q) != max:
+		x = a.x
+	default:
+		x = b.x
+	}
+	return floatResult(w, x, a, b)
+}
+
+// minMax returns the signed or unsigned minimum or maximum of w-bit a and b.
+func minMax(o ir.Opcode, a, b uint64, w uint8) uint64 {
+	condition := ir.BranchBelow
+	switch o {
+	case ir.OpMinSigned, ir.OpMaxSigned:
+		condition = ir.BranchLess
+	}
+	less := compare(condition, a, b, w)
+	if less == (o == ir.OpMinSigned || o == ir.OpMinUnsigned) {
+		return a
+	}
+	return b
 }
 
 func float(op ir.Opcode, w uint8, a, b value) value {

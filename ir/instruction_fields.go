@@ -47,7 +47,8 @@ var instructionFieldRules = func() [opcodeEnd]instructionFields {
 		switch op {
 		case OpAdd, OpSub, OpMul, OpAnd, OpOr, OpXor, OpAddScaled, OpSelect, OpFAdd, OpFSub, OpFMul, OpFDiv, OpFMA, OpFProductError, OpMulHigh, OpMulHighSigned, OpFCompare, OpCarryAdd, OpBorrowSub, OpAddWithCarry, OpSubWithBorrow, OpShiftLeftBy, OpShiftRightBy, OpShiftRightArithmeticBy, OpRotateLeftBy, OpRotateRightBy, OpStore64, OpStore8, OpStore16, OpStore32, OpVStore, OpVInsert, OpVInsertZero, OpVCompare, OpVCarrylessMul,
 			OpDiv, OpDivSigned, OpRem, OpRemSigned,
-			OpVShuffle, OpCompare, OpAtomicStore, OpAtomicAdd, OpAtomicAnd, OpAtomicOr, OpAtomicXor, OpAtomicSwap, OpAtomicCompareSwap:
+			OpVShuffle, OpCompare, OpAtomicStore, OpAtomicAdd, OpAtomicAnd, OpAtomicOr, OpAtomicXor, OpAtomicSwap, OpAtomicCompareSwap,
+			OpFMin, OpFMax, OpVFCompare, OpVNarrowSigned, OpVNarrowUnsigned, OpMinSigned, OpMinUnsigned, OpMaxSigned, OpMaxUnsigned:
 			flags |= fieldB
 		}
 		switch op {
@@ -57,7 +58,8 @@ var instructionFieldRules = func() [opcodeEnd]instructionFields {
 		switch op {
 		case OpConst, OpLabelParam, OpGet, OpSet, OpScopeEnter, OpScopeLeave, OpAddScaled, OpShiftLeft, OpShiftRight, OpShiftRightArithmetic, OpRotateLeft, OpRotateRight, OpSignExtend, OpVExtract, OpVInsert, OpVInsertZero, OpVCompare, OpVCarrylessMul,
 			OpDiv, OpDivSigned, OpRem, OpRemSigned, OpFToSigned, OpFToUnsigned, OpFCompare,
-			OpVExtendUnsigned, OpVExtendSigned, OpCompare, OpAtomicLoad, OpAtomicStore, OpAtomicAdd, OpAtomicAnd, OpAtomicOr, OpAtomicXor, OpAtomicSwap, OpAtomicCompareSwap, OpFence:
+			OpVExtendUnsigned, OpVExtendSigned, OpCompare, OpAtomicLoad, OpAtomicStore, OpAtomicAdd, OpAtomicAnd, OpAtomicOr, OpAtomicXor, OpAtomicSwap, OpAtomicCompareSwap, OpFence,
+			OpVFCompare:
 			flags |= fieldImm
 		case OpCallC, OpCallGo: // Imm is an abi.FloatPassing
 			flags |= fieldImm

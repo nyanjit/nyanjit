@@ -32,7 +32,8 @@ func instructionInputsInto(opcode Opcode, a, b, c int, args, dst []int) []int {
 		return nil
 	case OpAdd, OpSub, OpMul, OpAnd, OpOr, OpXor, OpAddScaled, OpFAdd, OpFSub, OpFMul, OpFDiv, OpMulHigh, OpMulHighSigned, OpFCompare, OpCarryAdd, OpBorrowSub, OpShiftLeftBy, OpShiftRightBy, OpShiftRightArithmeticBy, OpRotateLeftBy, OpRotateRightBy, OpStore64, OpStore8, OpStore16, OpStore32, OpVStore, OpVInsert, OpVInsertZero, OpVCompare, OpVCarrylessMul,
 		OpDiv, OpDivSigned, OpRem, OpRemSigned,
-		OpVShuffle, OpCompare, OpAtomicStore, OpAtomicAdd, OpAtomicAnd, OpAtomicOr, OpAtomicXor, OpAtomicSwap:
+		OpVShuffle, OpCompare, OpAtomicStore, OpAtomicAdd, OpAtomicAnd, OpAtomicOr, OpAtomicXor, OpAtomicSwap,
+		OpFMin, OpFMax, OpVFCompare, OpVNarrowSigned, OpVNarrowUnsigned, OpMinSigned, OpMinUnsigned, OpMaxSigned, OpMaxUnsigned:
 		return append(dst, a, b)
 	case OpSelect, OpFMA, OpFProductError, OpAddWithCarry, OpSubWithBorrow, OpAtomicCompareSwap:
 		return append(dst, a, b, c)
@@ -70,7 +71,7 @@ func validateVectorInstruction(i Instruction, index int, ops []Instruction) erro
 	if i.Op == OpLabelParam && t.Kind == MaskKind {
 		expectedBits = 64
 	}
-	if i.Op != OpVCompare && i.Bits != expectedBits {
+	if i.Op != OpVCompare && i.Op != OpVFCompare && i.Bits != expectedBits {
 		return &ValidationError{Index: index, Op: i.Op, Rule: fmt.Sprintf("vector operation has Bits=%d, expected %d for type %+v", i.Bits, expectedBits, t)}
 	}
 	input := func(id int) Type { return ops[id].ValueType() }
@@ -135,8 +136,44 @@ func validateVectorInstruction(i Instruction, index int, ops []Instruction) erro
 		if !validVectorExtend(t, input(i.A), i.Imm) {
 			return bad()
 		}
-	case OpAdd, OpSub, OpMul, OpAnd, OpOr, OpXor:
+	case OpAdd, OpSub, OpMul, OpAnd, OpOr, OpXor, OpMinSigned, OpMinUnsigned, OpMaxSigned, OpMaxUnsigned:
 		if t.Kind != VectorKind || input(i.A) != t || input(i.B) != t {
+			return bad()
+		}
+	case OpFAdd, OpFSub, OpFMul, OpFDiv, OpFMin, OpFMax:
+		if !floatLanes(t) || input(i.A) != t || input(i.B) != t {
+			return bad()
+		}
+	case OpFSqrt:
+		if !floatLanes(t) || input(i.A) != t {
+			return bad()
+		}
+	case OpFFromSigned, OpFFromUnsigned, OpFToSigned, OpFToUnsigned:
+		// Lane-wise between integer and float lanes of the same width.
+		if !floatLanes(t) || input(i.A) != t {
+			return bad()
+		}
+		if (i.Op == OpFToSigned || i.Op == OpFToUnsigned) && (i.Imm > 0xff || !ConversionSemantics(i.Imm).Valid()) {
+			return bad()
+		}
+	case OpSelect:
+		if t.Kind != VectorKind || input(i.A) != Mask(t.Lanes) || input(i.B) != t || input(i.C) != t {
+			return bad()
+		}
+	case OpVFCompare:
+		if !floatLanes(input(i.A)) || input(i.A) != input(i.B) || t != Mask(input(i.A).Lanes) || i.Bits != input(i.A).LaneBits || i.Imm > uint64(FloatUnorderedEqual) {
+			return bad()
+		}
+	case OpVMaskVector:
+		if t.Kind != VectorKind || input(i.A) != Mask(t.Lanes) {
+			return bad()
+		}
+	case OpVReinterpret:
+		if t.Kind != VectorKind || input(i.A).Kind != VectorKind || input(i.A).Bits() != t.Bits() {
+			return bad()
+		}
+	case OpVNarrowSigned, OpVNarrowUnsigned:
+		if t.Kind != VectorKind || t.LaneBits > 32 || t.Lanes%2 != 0 || input(i.A) != Vec(t.Lanes/2, 2*t.LaneBits) || input(i.B) != input(i.A) {
 			return bad()
 		}
 	case OpShiftLeft, OpShiftRight, OpShiftRightArithmetic, OpRotateLeft, OpRotateRight:
@@ -151,6 +188,11 @@ func validateVectorInstruction(i Instruction, index int, ops []Instruction) erro
 		return bad()
 	}
 	return nil
+}
+
+// floatLanes reports whether t is a vector of binary32 or binary64 lanes.
+func floatLanes(t Type) bool {
+	return t.Kind == VectorKind && (t.LaneBits == 32 || t.LaneBits == 64)
 }
 
 // validVectorExtend reports whether a widening extend from a to t is valid:

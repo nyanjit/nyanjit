@@ -127,6 +127,7 @@ func Cases() []Case {
 	cases = append(cases, syscallCases()...)  // w8 sys386
 	cases = append(cases, flagCases()...)     // w8 flag386
 	cases = append(cases, homeCases()...)
+	cases = append(cases, batchACases()...)
 	return cases
 }
 

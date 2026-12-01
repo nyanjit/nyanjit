@@ -1,0 +1,162 @@
+//go:build linux
+
+package compile_test
+
+import (
+	"encoding/binary"
+	"errors"
+	"math"
+	"slices"
+	"testing"
+	"unsafe"
+
+	n "github.com/moriyoshi/nyanjit"
+	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/moriyoshi/nyanjit/builder"
+	"github.com/moriyoshi/nyanjit/compile"
+	"github.com/moriyoshi/nyanjit/instrument/irinterp"
+	"github.com/moriyoshi/nyanjit/ir"
+)
+
+// TestBatchALoop runs a loop over Wasm SIMD's hot shapes through the batch A
+// Builder methods: f32x4 multiply-add in a vector Var, u8 to u16 widening
+// and saturating narrowing, i32x4 signed maximum, a reinterpretation, and
+// float compares selecting lanes; at both tiers, with native vectors and
+// with VectorsOff, against the IR interpreter.
+func TestBatchALoop(t *testing.T) {
+	f4, i4, u16, u8 := ir.Vec(4, 32), ir.Vec(4, 32), ir.Vec(8, 16), ir.Vec(16, 8)
+	b := n.NewBuilder()
+	base, count := b.ParamNative(), b.ParamNative()
+	at := func(k int) n.Value { return b.Add(base, b.ConstNative(uintptr(16*k))) }
+	acc := b.Var(b.VLoad(f4, at(0)))
+	best := b.Var(b.VLoad(i4, at(1)))
+	bytes := b.Var(b.VLoad(u8, at(2)))
+	i := b.Var(count)
+	loop := b.NewLabel()
+	b.Bind(loop)
+	x, y := b.VLoad(f4, at(3)), b.VLoad(f4, at(4))
+	sum := b.FAdd(b.FMul(x, y), b.Get(acc))
+	// Keep lanes finite: clamp each to [-1e6, 1e6].
+	limit := b.Reinterpret(f4, b.Splat(i4, b.ConstBits(32, uint64(math.Float32bits(1e6)))))
+	sum = b.FMax(b.FMin(sum, limit), b.FSub(b.Reinterpret(f4, b.Splat(i4, b.ConstBits(32, 0))), limit))
+	b.Set(acc, b.SelectLanes(b.VFCompare(sum, ir.FloatLess, b.Get(acc)), b.Get(acc), sum))
+	b.Set(best, b.MaxSigned(b.Get(best), b.Reinterpret(i4, sum)))
+	v := b.Get(bytes)
+	low, high := b.WidenHalfLanes(v, false), b.WidenHalfLanes(v, true)
+	low = b.Add(low, b.Splat(u16, b.ConstBits(16, 200)))
+	high = b.Sub(high, b.Splat(u16, b.ConstBits(16, 100)))
+	b.Set(bytes, b.Xor(b.NarrowLanesUnsigned(low, high), b.Reinterpret(u8, b.MinUnsigned(b.Get(best), b.Reinterpret(i4, v)))))
+	next := b.Sub(b.Get(i), b.ConstNative(1))
+	b.Set(i, next)
+	b.Branch(b.Compare(next, ir.BranchNotEqual, b.ConstNative(0)), loop)
+	b.VStore(at(5), b.Get(acc))
+	b.VStore(at(6), b.Get(best))
+	b.VStore(at(7), b.Get(bytes))
+	b.Return(b.CastNative(b.ExtractLane(b.FToSignedWith(ir.ConversionSaturate, b.Get(acc), 32), 1)))
+	p, err := testFinishRaw(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buffer := func() []byte {
+		out := make([]byte, 8*16)
+		for k := range out {
+			out[k] = byte(k*91 + 7)
+		}
+		for k := range 4 {
+			binary.LittleEndian.PutUint32(out[k*4:], math.Float32bits(float32(k)-1.5))
+			binary.LittleEndian.PutUint32(out[48+k*4:], math.Float32bits(float32(k)*0.75+0.5))
+			binary.LittleEndian.PutUint32(out[64+k*4:], math.Float32bits(2-float32(k)))
+		}
+		return out
+	}
+	for _, count := range []uint64{1, 3, 8} {
+		want := buffer()
+		r, err := irinterp.Run(p, []uint64{uint64(uintptr(unsafe.Pointer(&want[0]))), count}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, spec := range []compile.TargetSpec{{Tier: compile.TierBaseline}, {}, {Tier: compile.TierBaseline, Vectors: compile.VectorsOff()}, {Vectors: compile.VectorsOff()}} {
+			code, err := n.Compile(p, spec, compile.Func{ABI: abi.C})
+			if err != nil {
+				t.Fatalf("%v: %v", spec, err)
+			}
+			got := buffer()
+			result, err := code.Call(uintptr(unsafe.Pointer(&got[0])), uintptr(count))
+			code.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if uint64(result)&0xffffffff != r.Lo&0xffffffff || !slices.Equal(got, want) {
+				t.Errorf("%v count %d: result %#x, want %#x; memory equal %v", spec, count, result, r.Lo, slices.Equal(got, want))
+			}
+		}
+	}
+}
+
+// TestBatchABuilderRejects checks the batch A Builder methods' shape rules.
+func TestBatchABuilderRejects(t *testing.T) {
+	f4, i8 := ir.Vec(4, 32), ir.Vec(16, 8)
+	for name, build := range map[string]func(b *builder.Builder, x, y builder.Value) error{
+		"Reinterpret to another width": func(b *builder.Builder, x, y builder.Value) error {
+			_, err := b.Reinterpret(ir.Vec(2, 32), x)
+			return err
+		},
+		"FMin of byte lanes": func(b *builder.Builder, x, y builder.Value) error {
+			_, err := b.FMin(y, y)
+			return err
+		},
+		"MinSigned of two types": func(b *builder.Builder, x, y builder.Value) error {
+			_, err := b.MinSigned(x, y)
+			return err
+		},
+		"VFCompare of byte lanes": func(b *builder.Builder, x, y builder.Value) error {
+			_, err := b.VFCompare(y, ir.FloatLess, y)
+			return err
+		},
+		"VFCompare condition": func(b *builder.Builder, x, y builder.Value) error {
+			_, err := b.VFCompare(x, ir.FloatUnorderedEqual+1, x)
+			return err
+		},
+		"MaskVector lane count": func(b *builder.Builder, x, y builder.Value) error {
+			m, err := b.VFCompare(x, ir.FloatLess, x)
+			if err != nil {
+				return nil
+			}
+			_, err = b.MaskVector(i8, m)
+			return err
+		},
+		"SelectLanes lane count": func(b *builder.Builder, x, y builder.Value) error {
+			m, err := b.VFCompare(x, ir.FloatLess, x)
+			if err != nil {
+				return nil
+			}
+			_, err = b.SelectLanes(m, y, y)
+			return err
+		},
+		"NarrowLanesSigned of bytes": func(b *builder.Builder, x, y builder.Value) error {
+			_, err := b.NarrowLanesSigned(y, y)
+			return err
+		},
+		"WidenHalfLanes of 64-bit lanes": func(b *builder.Builder, x, y builder.Value) error {
+			_, err := b.WidenHalfLanes(must2(b.Reinterpret(ir.Vec(2, 64), x)), false)
+			return err
+		},
+		"FFromSigned to another width": func(b *builder.Builder, x, y builder.Value) error {
+			_, err := b.FFromSigned(x, 64)
+			return err
+		},
+	} {
+		b := builder.NewBuilder()
+		address, err := b.ParamNative()
+		if err != nil {
+			t.Fatal(err)
+		}
+		x, _ := b.VLoad(f4, address)
+		y, _ := b.VLoad(i8, address)
+		if err := build(b, x, y); !errors.Is(err, builder.ErrInvalidFunction) {
+			t.Errorf("%s: %v, want ErrInvalidFunction", name, err)
+		}
+	}
+}
+
+func must2(v builder.Value, err error) builder.Value { return v }

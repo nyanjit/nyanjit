@@ -21,7 +21,8 @@ const (
 	OpAnd
 	OpOr
 	OpXor
-	// OpSelect returns B when scalar A is nonzero and C otherwise.
+	// OpSelect returns B when scalar A is nonzero and C otherwise. With a
+	// mask A and vectors B and C of its lane count, it selects lane by lane.
 	OpSelect
 	// OpAddScaled returns A + B*Imm modulo 2^Bits.
 	OpAddScaled
@@ -266,6 +267,36 @@ const (
 	// OpFence orders memory by the MemoryOrder in Imm without accessing it.
 	// It defines no value.
 	OpFence
+	// Vector batch A (Wasm SIMD's hot set).
+	//
+	// OpVReinterpret returns vector A as Type, a vector of the same total
+	// width: the same bytes in memory lane order.
+	OpVReinterpret
+	// OpFMin and OpFMax return the IEEE 754-2019 minimum or maximum of
+	// binary32 or binary64 A and B (Bits 32 or 64), scalars or lane-wise
+	// vectors: a NaN when either is a NaN, and -0 orders below +0.
+	OpFMin
+	OpFMax
+	// OpVFCompare compares the binary32 or binary64 lanes of same-type
+	// vectors A and B by the FloatCondition in Imm and returns a mask of
+	// their lane count. Bits is the input lane width, as for OpVCompare.
+	OpVFCompare
+	// OpVMaskVector returns mask A as Type, a vector of its lane count:
+	// a lane of all ones where the mask lane is true, else zero.
+	OpVMaskVector
+	// OpVNarrowSigned and OpVNarrowUnsigned narrow same-type vectors A and
+	// B of Vec(L, 2w) to Type Vec(2L, w), w 8, 16 or 32: A's lanes, then
+	// B's, each read as a signed integer and saturated to the signed or
+	// unsigned w-bit range.
+	OpVNarrowSigned
+	OpVNarrowUnsigned
+	// OpMinSigned, OpMinUnsigned, OpMaxSigned and OpMaxUnsigned return the
+	// signed or unsigned minimum or maximum of same-width integers A and B,
+	// scalars or lane-wise vectors.
+	OpMinSigned
+	OpMinUnsigned
+	OpMaxSigned
+	OpMaxUnsigned
 
 	opcodeEnd // Keep last: the exclusive upper bound of valid opcodes.
 )
@@ -376,6 +407,17 @@ func (op Opcode) String() string {
 		OpAtomicSwap:             "OpAtomicSwap",
 		OpAtomicCompareSwap:      "OpAtomicCompareSwap",
 		OpFence:                  "OpFence",
+		OpVReinterpret:           "OpVReinterpret",
+		OpFMin:                   "OpFMin",
+		OpFMax:                   "OpFMax",
+		OpVFCompare:              "OpVFCompare",
+		OpVMaskVector:            "OpVMaskVector",
+		OpVNarrowSigned:          "OpVNarrowSigned",
+		OpVNarrowUnsigned:        "OpVNarrowUnsigned",
+		OpMinSigned:              "OpMinSigned",
+		OpMinUnsigned:            "OpMinUnsigned",
+		OpMaxSigned:              "OpMaxSigned",
+		OpMaxUnsigned:            "OpMaxUnsigned",
 	}
 	if int(op) < len(names) && names[op] != "" {
 		return names[op]

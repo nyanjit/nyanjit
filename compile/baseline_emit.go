@@ -772,7 +772,7 @@ var errBaselineVectors = fmt.Errorf("vector program: %w", ErrUnsupported)
 func programHasVectors(p *ir.Program) bool {
 	for i := range p.Instructions {
 		ins := &p.Instructions[i]
-		if ins.Type.Kind == ir.VectorKind || ins.Type.Kind == ir.MaskKind || ins.Op >= ir.OpVLoad && ins.Op <= ir.OpVInsertZero || ins.Op == ir.OpVCarrylessMul {
+		if ins.Type.Kind == ir.VectorKind || ins.Type.Kind == ir.MaskKind || ins.Op >= ir.OpVLoad && ins.Op <= ir.OpVInsertZero || ins.Op == ir.OpVCarrylessMul || batchAScalar(ins.Op) {
 			return true
 		}
 	}

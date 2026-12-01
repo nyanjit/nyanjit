@@ -157,6 +157,13 @@ func (b *Builder) convert(operation op, s ir.ConversionSemantics, x Value, bits 
 	if x, err = b.materialize(x); err != nil {
 		return Value{}, err
 	}
+	if b != nil && !b.returned && b.valid(x) && x.Type().Kind == ir.VectorKind {
+		// Lane-wise between integer and float lanes of one width.
+		if t := x.Type(); bits != t.LaneBits || bits != 32 && bits != 64 {
+			return Value{}, fmt.Errorf("%v: a vector converts lane-wise at its own 32- or 64-bit lane width: %w", operation, ErrInvalidFunction)
+		}
+		return b.append(instruction{Op: operation, Type: x.Type(), A: x.id, Bits: bits, Imm: uint64(s)}), nil
+	}
 	if b == nil || b.returned || !b.valid(x) || x.Type().Kind != ir.ScalarKind || x.composite != nil ||
 		x.Type().LaneBits != 32 && x.Type().LaneBits != 64 || bits != 32 && bits != 64 {
 		return Value{}, fmt.Errorf("%v: operand must be in scope and have 32 or 64 bits, and the result 32 or 64 bits: %w", operation, ErrInvalidFunction)

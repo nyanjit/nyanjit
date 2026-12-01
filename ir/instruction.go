@@ -107,10 +107,21 @@ const (
 	OpAtomicSwap        = op.OpAtomicSwap
 	OpAtomicCompareSwap = op.OpAtomicCompareSwap
 	OpFence             = op.OpFence
+	OpVReinterpret      = op.OpVReinterpret
+	OpFMin              = op.OpFMin
+	OpFMax              = op.OpFMax
+	OpVFCompare         = op.OpVFCompare
+	OpVMaskVector       = op.OpVMaskVector
+	OpVNarrowSigned     = op.OpVNarrowSigned
+	OpVNarrowUnsigned   = op.OpVNarrowUnsigned
+	OpMinSigned         = op.OpMinSigned
+	OpMinUnsigned       = op.OpMinUnsigned
+	OpMaxSigned         = op.OpMaxSigned
+	OpMaxUnsigned       = op.OpMaxUnsigned
 )
 
 // opcodeEnd is the exclusive upper bound of valid opcodes.
-const opcodeEnd = OpFence + 1
+const opcodeEnd = OpMaxUnsigned + 1
 
 // Instruction is a semantic operation. A, B, C, and Args refer to preceding
 // instruction indices in the same Program: values defined earlier in the same

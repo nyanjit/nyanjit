@@ -301,7 +301,7 @@ func (v *baselineVectors) vectorShape(ins *ir.Instruction) bool {
 	if !t.Valid() || !ins.ByteOrder.Valid() || ins.ByteOrder != ir.ByteOrderNative && ins.Op != ir.OpVLoad && ins.Op != ir.OpVStore {
 		return false
 	}
-	if ins.Op != ir.OpVCompare && ins.Bits != t.LaneBits {
+	if ins.Op != ir.OpVCompare && ins.Op != ir.OpVFCompare && ins.Bits != t.LaneBits {
 		return false
 	}
 	input := func(x int) ir.Type { return v.source.Instructions[x].ValueType() }
@@ -346,10 +346,30 @@ func (v *baselineVectors) vectorShape(ins *ir.Instruction) bool {
 	case ir.OpVExtendUnsigned, ir.OpVExtendSigned:
 		a := input(ins.A)
 		return vector && a.Kind == ir.VectorKind && 2*a.LaneBits == t.LaneBits && (a.Lanes == t.Lanes && ins.Imm == 0 || a.Lanes == 2*t.Lanes && ins.Imm <= 1)
-	case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor:
+	case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpMinSigned, ir.OpMinUnsigned, ir.OpMaxSigned, ir.OpMaxUnsigned:
 		return vector && input(ins.A) == t && input(ins.B) == t
 	case ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight:
 		return vector && input(ins.A) == t
+	case ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMin, ir.OpFMax:
+		return floatLanes(t) && input(ins.A) == t && input(ins.B) == t
+	case ir.OpFSqrt:
+		return floatLanes(t) && input(ins.A) == t
+	case ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned:
+		return floatLanes(t) && input(ins.A) == t &&
+			(ins.Op != ir.OpFToSigned && ins.Op != ir.OpFToUnsigned || ins.Imm <= 0xff && ir.ConversionSemantics(ins.Imm).Valid())
+	case ir.OpSelect:
+		return vector && input(ins.A) == ir.Mask(t.Lanes) && input(ins.B) == t && input(ins.C) == t
+	case ir.OpVFCompare:
+		a := input(ins.A)
+		return floatLanes(a) && a == input(ins.B) && t == ir.Mask(a.Lanes) && ins.Bits == a.LaneBits && ins.Imm <= uint64(ir.FloatUnorderedEqual)
+	case ir.OpVMaskVector:
+		return vector && input(ins.A) == ir.Mask(t.Lanes)
+	case ir.OpVReinterpret:
+		a := input(ins.A)
+		return vector && a.Kind == ir.VectorKind && a.Bits() == t.Bits()
+	case ir.OpVNarrowSigned, ir.OpVNarrowUnsigned:
+		a := input(ins.A)
+		return vector && t.LaneBits <= 32 && t.Lanes%2 == 0 && a == ir.Vec(t.Lanes/2, 2*t.LaneBits) && input(ins.B) == a
 	case ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy:
 		b := input(ins.B)
 		return vector && input(ins.A) == t && (b == t || b.Kind == ir.ScalarKind && b.LaneBits <= 64)

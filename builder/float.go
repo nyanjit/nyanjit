@@ -35,6 +35,9 @@ func (b *Builder) FDiv(x, y Value) (Value, error) { return b.floatBinary(ir.OpFD
 // It preserves signed zero and returns NaN for negative nonzero inputs.
 // Arithmetic follows the target's current floating point environment.
 func (b *Builder) FSqrt(x Value) (Value, error) {
+	if b != nil && x.Type().Kind == ir.VectorKind {
+		return b.vectorFloat(ir.OpFSqrt, x, x, true)
+	}
 	if b == nil || x.Type().Kind != ir.ScalarKind || !b.validExpression(x) || x.Type().LaneBits != 32 && x.Type().LaneBits != 64 {
 		return Value{}, fmt.Errorf("FSqrt: operand must be in scope and have 32 or 64 bits: %w", ErrInvalidFunction)
 	}
@@ -84,11 +87,16 @@ func floatOperationName(operation op) string {
 		return "FMul"
 	case ir.OpFDiv:
 		return "FDiv"
+	case ir.OpFSqrt:
+		return "FSqrt"
 	}
 	return ""
 }
 
 func (b *Builder) floatBinary(operation op, x, y Value) (Value, error) {
+	if b != nil && x.Type().Kind == ir.VectorKind {
+		return b.vectorFloat(operation, x, y, false)
+	}
 	if b == nil || x.Type().Kind != ir.ScalarKind || y.Type().Kind != ir.ScalarKind || !b.validExpression(x) || !b.validExpression(y) ||
 		(x.Type().LaneBits != 32 && x.Type().LaneBits != 64) || x.Type().LaneBits != y.Type().LaneBits {
 		return Value{}, fmt.Errorf("%s: operands must be in scope and have matching 32- or 64-bit widths (values %d and %d have %d and %d bits): %w",

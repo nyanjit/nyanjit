@@ -86,7 +86,7 @@ The builder checks operand IDs and edge argument counts as it goes; `Seal` retur
 - **Scalars:** an instruction's type is `Type` if set; otherwise it is `Scalar(Bits)`, where `Bits == 0` means 64. A scalar instruction has `Bits` of 0, 8, 16, 32 or 64, and an explicit scalar `Type` must equal `Scalar(width)`. No instruction produces a 128-bit scalar.
 - **Vectors and masks:** these need an explicit `Type`.
   - For a vector, `Bits` is the lane width.
-  - `OpVCompare` is the exception: its `Type` is the mask, and its `Bits` is the lane width of its input vectors.
+  - `OpVCompare` and `OpVFCompare` are the exceptions: their `Type` is the mask, and their `Bits` is the lane width of their input vectors.
   - A mask label parameter has `Bits == 64`.
 - **128-bit integers.** These exist only as pairs of 64-bit values, low word first:
   - `ResultParts` for a 128-bit return;
@@ -134,6 +134,7 @@ The opcodes, branch conditions and byte orders are defined in package `op`, whic
 | `OpDiv`, `OpDivSigned` | `A`, `B` same width, `Imm` = `DivisionSemantics` | `A÷B`, unsigned or signed, truncated toward zero. |
 | `OpRem`, `OpRemSigned` | `A`, `B` same width, `Imm` = `DivisionSemantics` | The remainder of `A÷B`, unsigned or signed; a signed remainder has `A`'s sign. |
 | `OpCompare` | `A`, `B` same width (`w <= 64`); `Imm` = `BranchCondition` | 1 if `A cond B`, else 0, at width `w`. Unsigned and equality conditions compare the `w`-bit patterns. Signed conditions treat them as `w`-bit two's complement, so the register-image caveat of predicates (§5.3) does not apply. Pure; it never traps. |
+| `OpMinSigned`, `OpMinUnsigned`, `OpMaxSigned`, `OpMaxUnsigned` | `A`, `B` same width (`w <= 64`) | The signed or unsigned minimum or maximum. |
 
 **Division semantics.** `Imm` says what a division does for a zero divisor and for the signed `MIN ÷ −1`, whose quotient does not fit:
 
@@ -175,6 +176,7 @@ All floating-point opcodes need `Bits` of 32 or 64 and operands of that width, e
 | `OpFFromSigned`, `OpFFromUnsigned` | integer `A` of 32 or 64 bits | Converts the signed or unsigned integer to binary32 or binary64 (`Bits`), rounding in the current mode. |
 | `OpFToSigned`, `OpFToUnsigned` | float `A` of 32 or 64 bits, `Imm` = `ConversionSemantics` | Truncates toward zero to a signed or unsigned integer of `Bits` (32 or 64). |
 | `OpFCompare` | `A`, `B`; `Imm` = `FloatCondition` | 1 when the condition holds and 0 otherwise, at width `Bits`. |
+| `OpFMin`, `OpFMax` | `A`, `B` | The IEEE 754-2019 minimum or maximum: a NaN when either operand is a NaN, and −0 orders below +0. |
 | `OpFProductError` | `A`, `B`, `C`, `Bits == 64` | The exact residual `A×B − C`, where `C` must be `A×B` rounded to binary64, and `A` and `B` must be finite and scaled so that no intermediate of a Dekker split overflows or underflows. Validation checks only references and widths. Results outside this contract are unspecified and may differ by CPU profile: targets with FMA use it, and others use Dekker's algorithm. |
 
 **Conversion semantics.** For `OpFToSigned` and `OpFToUnsigned`, `Imm` says what a NaN or a value outside the result's range gives. `ConversionSaturate` (0, the Builder's default) clamps to the range (0 to the maximum for unsigned results) and gives 0 for NaN, as Wasm's saturating truncation does. `ConversionNative` (1) gives what the target's conversion instruction gives: it never traps, but the result depends on the target.
@@ -290,6 +292,8 @@ ordinary 64-bit call arguments still take two stack words.
 
 Every vector operation is valid on every target. Native lowering happens on amd64 and 386 (SSE2), arm64 (NEON), loong64 (LSX) and ppc64le (VSX). The SSA pipeline lowers vectors natively only in straight-line programs without Vars, on amd64, 386, arm64 and loong64. The baseline engine lowers fewer operations natively, on arm64, amd64, loong64 and ppc64le, but also in programs with control flow and Vars: a vector of whole 128-bit pieces stays native across blocks, in label parameters and in Vars. `compile.TierBaseline` uses the engine; `compile.TierOptimized` uses it for programs with control flow or Vars, and for every program on ppc64le, when it has a native piece. Lowering processes the vector in 128-bit chunks, so wider vectors are split.
 
+The operations of the second vector batch (`OpVReinterpret`, float lanes, `OpVFCompare`, `OpVMaskVector`, mask `OpSelect`, `OpVNarrow*` and the integer minimum and maximum) are lowered lane by lane on every target; only `OpVReinterpret` is native, in the baseline engine, where it costs no instruction. Scalar `OpFMin`, `OpFMax` and the minimum and maximum are expanded to compares and selects.
+
 Everything else is scalarized lane by lane with the same results: riscv64, vectors whose width is not a multiple of 128 bits across blocks, masks across blocks, Streams, and operations a target has no native form for. `abi.Report` lists how each vector operation was lowered.
 
 **Lane order.** Lane 0 is at the lowest address. Within a lane, bytes follow the instruction's byte order.
@@ -309,13 +313,22 @@ Everything else is scalarized lane by lane with the same results: riscv64, vecto
 | `…By` shifts and rotations | `A` of `Type`; `B` a scalar of at most 64 bits, or a vector of `Type` | `Type` | Lane-wise, with the scalar `…By` semantics at `LaneBits`. A scalar `B` counts for every lane, and a vector `B` gives a per-lane count. |
 | `OpVCompare` | `A`, `B` of the same vector type; `Imm` = `BranchCondition`; `Bits` = lane width | `Mask(Lanes)` | Lane-wise integer comparison at the lane width. Signed conditions treat each lane as two's complement. |
 | `OpVMaskBits` | `A` mask | scalar of `Bits >= Lanes` (at most 64) | Bit i is lane i's boolean; higher bits are zero. |
+| `OpMinSigned`, `OpMinUnsigned`, `OpMaxSigned`, `OpMaxUnsigned` | `A`, `B` of `Type` | `Type` | Lane-wise minimum or maximum. |
+| `OpFAdd`, `OpFSub`, `OpFMul`, `OpFDiv`, `OpFMin`, `OpFMax` | `A`, `B` of `Type`, 32- or 64-bit lanes | `Type` | Lane-wise, as on scalars. |
+| `OpFSqrt` | `A` of `Type`, 32- or 64-bit lanes | `Type` | Lane-wise. |
+| `OpFFromSigned`, `OpFFromUnsigned`, `OpFToSigned`, `OpFToUnsigned` | `A` of `Type`, 32- or 64-bit lanes; `Imm` as on scalars | `Type` | Lane-wise between integer and float lanes of the same width. |
+| `OpSelect` | `A` = `Mask(Lanes)`; `B`, `C` of `Type` | `Type` | Lane i of `B` where mask lane i is true, else of `C`. |
+| `OpVFCompare` | `A`, `B` of the same vector type with 32- or 64-bit lanes; `Imm` = `FloatCondition`; `Bits` = lane width | `Mask(Lanes)` | Lane-wise IEEE 754 comparison, as `OpFCompare`. |
+| `OpVMaskVector` | `A` = `Mask(Lanes)` | vector of `Lanes` lanes | All ones in lane i where mask lane i is true, else zero. |
+| `OpVReinterpret` | `A` a vector of `Type.Bits()` bits | `Type` | The same bytes in memory lane order, viewed as `Type`. |
+| `OpVNarrowSigned`, `OpVNarrowUnsigned` | `A`, `B` = `Vec(L, 2w)`, `w` 8, 16 or 32 | `Vec(2L, w)` | `A`'s lanes, then `B`'s, each read as a signed integer and saturated to the signed or unsigned `w`-bit range. |
 | `OpVCarrylessMul` | `A`, `B` of `Type` with 64-bit lanes and an even lane count; `Imm` ≤ 3 | `Type` | For each 128-bit chunk, multiplies lane `Imm&1` of `A`'s chunk by lane `Imm>>1` of `B`'s chunk as polynomials over GF(2), without reduction. The chunk's result is the low word, then the high word. |
 | `OpVShuffle` | `A`, `B` of `Type`; `Data` = one index byte per lane, each `< 2·Lanes` | `Type` | Lane i is lane `Data[i]` of the concatenation `A‖B`: indices from `Lanes` on select from `B`. A broadcast is a shuffle with every index equal (and `A` = `B`). |
 | `OpVExtendUnsigned`, `OpVExtendSigned` | `A` = `Vec(L, w)` with `w` ≤ 32 and `Imm` 0; or `A` = `Vec(2L, w)` with `Imm` 0 or 1 | `Vec(L, 2w)`, at most 512 bits; `Bits` = `2w` | Each lane of `A` (or of its low half, `Imm` 0, or high half, `Imm` 1) zero- or sign-extended to `2w` bits. |
 
 Native shuffles and extends work per 128-bit chunk too. A shuffle chunk whose lanes come from at most two input chunks is one target sequence; SSE2 has no general byte shuffle (no SSSE3 `PSHUFB` in the baseline), so 8- and 16-bit shuffles it cannot express with `PSHUFD`, `PSHUFLW`/`PSHUFHW` and `PUNPCK*` are built lane by lane. A widening extend is native when its input is at least 128 bits wide.
 
-Only `OpVCompare` creates masks, and masks have no memory form. They can pass through label parameters and Vars, and `OpVMaskBits` turns one into a scalar.
+Only `OpVCompare` and `OpVFCompare` create masks, and masks have no memory form. They can pass through label parameters and Vars, `OpSelect` selects lanes by one, `OpVMaskVector` turns one into a vector, and `OpVMaskBits` turns one into a scalar.
 
 ### 4.8 Variables and scope markers
 

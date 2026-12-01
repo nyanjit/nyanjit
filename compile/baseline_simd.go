@@ -104,7 +104,7 @@ func baselineNativeVector(arch string, o ir.Opcode, t ir.Type, power10 bool) boo
 	if arch == "ppc64le" {
 		switch o {
 		case ir.OpVLoad, ir.OpVStore, ir.OpVZero, ir.OpVSplat, ir.OpVExtract, ir.OpVInsert, ir.OpVInsertZero, ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor,
-			ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight:
+			ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight, ir.OpVReinterpret:
 			return true
 		case ir.OpMul:
 			// vmulld (64-bit lanes) needs POWER10; 8-bit lanes have no
@@ -114,7 +114,7 @@ func baselineNativeVector(arch string, o ir.Opcode, t ir.Type, power10 bool) boo
 		return false
 	}
 	switch o {
-	case ir.OpVLoad, ir.OpVStore, ir.OpVZero, ir.OpVSplat, ir.OpVExtract, ir.OpVInsertZero, ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor:
+	case ir.OpVLoad, ir.OpVStore, ir.OpVZero, ir.OpVSplat, ir.OpVExtract, ir.OpVInsertZero, ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpVReinterpret:
 		return true
 	case ir.OpVInsert:
 		return arch == "arm64" || arch == "loong64" || t.LaneBits == 16
@@ -132,7 +132,7 @@ func baselineNativeVector(arch string, o ir.Opcode, t ir.Type, power10 bool) boo
 // ppc64le: Native where POWER9 has one instruction, Expanded otherwise.
 func ppc64VectorLowering(o ir.Opcode, t ir.Type) abi.VectorLowering {
 	switch o {
-	case ir.OpVLoad, ir.OpVStore, ir.OpVZero, ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor:
+	case ir.OpVLoad, ir.OpVStore, ir.OpVZero, ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpVReinterpret:
 		return abi.Native
 	case ir.OpMul:
 		if t.LaneBits == 32 || t.LaneBits == 64 {
@@ -165,6 +165,10 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 		o = bOpVBinary
 	case ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight:
 		o = bOpVShift
+	case ir.OpVReinterpret:
+		// The bits stay; only the lane view changes: a copy, which uses in
+		// the block read through (resolveVars).
+		o = bOpCopy
 	}
 	if o == 0 || !vector || lane != 8 && lane != 16 && lane != 32 && lane != 64 {
 		return baselineUnsupported("vector operation %v of %+v", ins.Op, t)
@@ -179,7 +183,7 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 	r := &e.recs[n]
 	*r = bRec{imm: ins.Imm, a: noValue, b: noValue, c: noValue, op: o, bits: bits, fpu: shape.fpUse, lane: lane}
 	e.vblock[n] = uint32(b)
-	if shape.defFP {
+	if shape.defFP || o == bOpCopy {
 		r.fl |= rfDefFP
 	}
 	e.fpArith = true
@@ -195,7 +199,7 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 			_, err := e.operand(id, x, ins)
 			return err
 		}
-		if e.isVector(uint32(x)) != (shape.fpUse&(1<<j) != 0) {
+		if e.isVector(uint32(x)) != (shape.fpUse&(1<<j) != 0 || o == bOpCopy) {
 			return baselineInvalid(id, ins.Op, "operand %d is not of the operation's kind", x)
 		}
 		if j == 0 {

@@ -334,7 +334,11 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 		if ins.Contract && ins.Op != OpFAdd {
 			return invalidAt(spec.Instructions, index, "Contract on an operation other than FAdd")
 		}
-		if (ins.Op == OpFAdd || ins.Op == OpFSub || ins.Op == OpFMul || ins.Op == OpFDiv || ins.Op == OpFMA || ins.Op == OpFProductError) &&
+		switch ins.Op {
+		case OpVReinterpret, OpVFCompare, OpVMaskVector, OpVNarrowSigned, OpVNarrowUnsigned:
+			return invalidAt(spec.Instructions, index, "%v needs a vector or mask Type", ins.Op)
+		}
+		if (ins.Op == OpFAdd || ins.Op == OpFSub || ins.Op == OpFMul || ins.Op == OpFDiv || ins.Op == OpFMA || ins.Op == OpFProductError || ins.Op == OpFMin || ins.Op == OpFMax) &&
 			(ins.Bits != 32 && ins.Bits != 64 || ins.A < 0 || ins.B < 0 || ins.A >= index || ins.B >= index ||
 				instructionWidth(&spec.Instructions[ins.A]) != ins.Bits || instructionWidth(&spec.Instructions[ins.B]) != ins.Bits) {
 			return invalidAt(spec.Instructions, index, "floating operation needs two %d-bit inputs", ins.Bits)
@@ -409,7 +413,8 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 		}
 		validInput := func(id int) bool { return id >= 0 && id < index }
 		switch ins.Op {
-		case OpCarryAdd, OpBorrowSub, OpMulHigh, OpMulHighSigned, OpFCompare, OpCompare, OpDiv, OpDivSigned, OpRem, OpRemSigned, OpShiftLeftBy, OpShiftRightBy, OpShiftRightArithmeticBy, OpRotateLeftBy, OpRotateRightBy, OpAdd, OpSub, OpMul, OpAnd, OpOr, OpXor, OpAddScaled, OpFAdd, OpFSub, OpFMul, OpFDiv, OpStore64, OpStore8, OpStore16, OpStore32:
+		case OpCarryAdd, OpBorrowSub, OpMulHigh, OpMulHighSigned, OpFCompare, OpCompare, OpDiv, OpDivSigned, OpRem, OpRemSigned, OpShiftLeftBy, OpShiftRightBy, OpShiftRightArithmeticBy, OpRotateLeftBy, OpRotateRightBy, OpAdd, OpSub, OpMul, OpAnd, OpOr, OpXor, OpAddScaled, OpFAdd, OpFSub, OpFMul, OpFDiv, OpStore64, OpStore8, OpStore16, OpStore32,
+			OpFMin, OpFMax, OpMinSigned, OpMinUnsigned, OpMaxSigned, OpMaxUnsigned:
 			if !validInput(ins.A) || !validInput(ins.B) {
 				return invalidAt(spec.Instructions, index, "needs two preceding inputs")
 			}
@@ -450,7 +455,7 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 		// truncate an operand of a different width.
 		var sameWidth []int
 		switch ins.Op {
-		case OpAdd, OpSub, OpMul, OpAnd, OpOr, OpXor, OpAddScaled:
+		case OpAdd, OpSub, OpMul, OpAnd, OpOr, OpXor, OpAddScaled, OpMinSigned, OpMinUnsigned, OpMaxSigned, OpMaxUnsigned:
 			sameWidth = []int{ins.A, ins.B}
 		case OpShiftLeft, OpShiftRight, OpShiftRightArithmetic, OpRotateLeft, OpRotateRight:
 			sameWidth = []int{ins.A}

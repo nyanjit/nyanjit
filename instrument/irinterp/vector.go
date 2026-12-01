@@ -140,6 +140,113 @@ func (m *machine) vector(i int, ins *ir.Instruction) error {
 			out[n] = shift(immediate, a.lanes[n], count, bits)
 		}
 		set(a, b)
+	case ir.OpMinSigned, ir.OpMinUnsigned, ir.OpMaxSigned, ir.OpMaxUnsigned:
+		a, b := vals[ins.A], vals[ins.B]
+		for n := range out {
+			out[n] = minMax(ins.Op, a.lanes[n], b.lanes[n], bits)
+		}
+		set(a, b)
+	case ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMin, ir.OpFMax, ir.OpFSqrt:
+		a, b := vals[ins.A], vals[ins.A]
+		if ins.Op != ir.OpFSqrt {
+			b = vals[ins.B]
+		}
+		results := make([]value, lanes)
+		for n := range out {
+			p, q := value{x: a.lanes[n], t: a.t}, value{x: b.lanes[n], t: b.t}
+			switch ins.Op {
+			case ir.OpFMin, ir.OpFMax:
+				results[n] = floatMinMax(ins.Op == ir.OpFMax, bits, p, q)
+			case ir.OpFSqrt:
+				results[n] = floatSqrt(bits, p)
+			default:
+				results[n] = float(ins.Op, bits, p, q)
+			}
+			out[n] = results[n].x
+		}
+		vals[i] = value{lanes: out, t: merge(results...)}
+	case ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned:
+		a := vals[ins.A]
+		results := make([]value, lanes)
+		for n := range out {
+			if ins.Op == ir.OpFFromSigned || ins.Op == ir.OpFFromUnsigned {
+				results[n] = floatResult(bits, fromInteger(ins.Op == ir.OpFFromSigned, a.lanes[n], bits, bits), a)
+			} else {
+				s := ir.ConversionSemantics(ins.Imm)
+				x, defined := toInteger(ins.Op == ir.OpFToSigned, s, a.lanes[n], bits, bits)
+				results[n] = value{x: x}
+				if !defined || a.t == unknown || a.t == nanPayload && s != ir.ConversionSaturate {
+					results[n].t = unknown
+				}
+			}
+			out[n] = results[n].x
+		}
+		vals[i] = value{lanes: out, t: merge(results...)}
+		if (ins.Op == ir.OpFFromSigned || ins.Op == ir.OpFFromUnsigned) && a.t != exact {
+			vals[i].t = unknown
+		}
+	case ir.OpSelect:
+		a, b, c := vals[ins.A], vals[ins.B], vals[ins.C]
+		for n := range out {
+			out[n] = c.lanes[n]
+			if a.lanes[n] != 0 {
+				out[n] = b.lanes[n]
+			}
+		}
+		set(b, c)
+		if a.t != exact {
+			vals[i].t = unknown
+		}
+	case ir.OpVFCompare:
+		a, b := vals[ins.A], vals[ins.B]
+		for n := range out {
+			if floatCompare(ir.FloatCondition(ins.Imm), ins.Bits, a.lanes[n], b.lanes[n]) {
+				out[n] = 1
+			}
+		}
+		vals[i] = value{lanes: out}
+		// A NaN's payload does not matter, only that it is a NaN.
+		if a.t == unknown || b.t == unknown {
+			vals[i].t = unknown
+		}
+	case ir.OpVMaskVector:
+		a := vals[ins.A]
+		for n := range out {
+			if a.lanes[n] != 0 {
+				out[n] = mask
+			}
+		}
+		set(a)
+	case ir.OpVReinterpret:
+		a := vals[ins.A]
+		in := m.ops[ins.A].ValueType()
+		raw := make([]byte, 0, t.Bits()/8)
+		for _, x := range a.lanes {
+			raw = binary.LittleEndian.AppendUint64(raw, x)[:len(raw)+int(in.LaneBits/8)]
+		}
+		size := int(bits / 8)
+		for n := range out {
+			var word [8]byte
+			copy(word[:], raw[n*size:(n+1)*size])
+			out[n] = binary.LittleEndian.Uint64(word[:])
+		}
+		set(a)
+	case ir.OpVNarrowSigned, ir.OpVNarrowUnsigned:
+		a, b := vals[ins.A], vals[ins.B]
+		wide := 2 * bits
+		lo, hi := -int64(1)<<(bits-1), int64(1)<<(bits-1)-1
+		if ins.Op == ir.OpVNarrowUnsigned {
+			lo, hi = 0, int64(mask)
+		}
+		for n := range out {
+			x := a.lanes[n%(lanes/2)]
+			if n >= lanes/2 {
+				x = b.lanes[n-lanes/2]
+			}
+			v := min(max(int64(signExtend(x, wide)), lo), hi)
+			out[n] = uint64(v) & mask
+		}
+		set(a, b)
 	default:
 		return fmt.Errorf("vector %s at value %d: %w", ins.Op, i, ErrUnsupported)
 	}

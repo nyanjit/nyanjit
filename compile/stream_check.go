@@ -237,7 +237,7 @@ const (
 	cfParam
 )
 
-const checkOpcodeEnd = ir.OpFence + 1
+const checkOpcodeEnd = ir.OpMaxUnsigned + 1
 
 // checkSimple marks the integer operations of two same-width operands and
 // no other rule, which instruction checks inline.
@@ -260,7 +260,8 @@ var checkFieldRules = func() (rules [256]checkFields) {
 		switch o {
 		case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpAddScaled, ir.OpSelect, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMA, ir.OpFProductError, ir.OpMulHigh, ir.OpMulHighSigned, ir.OpFCompare, ir.OpCarryAdd, ir.OpBorrowSub, ir.OpAddWithCarry, ir.OpSubWithBorrow, ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy, ir.OpStore64, ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpVStore, ir.OpVInsert, ir.OpVInsertZero, ir.OpVCompare, ir.OpVCarrylessMul,
 			ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned,
-			ir.OpVShuffle, ir.OpCompare, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap:
+			ir.OpVShuffle, ir.OpCompare, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap,
+			ir.OpFMin, ir.OpFMax, ir.OpVFCompare, ir.OpVNarrowSigned, ir.OpVNarrowUnsigned, ir.OpMinSigned, ir.OpMinUnsigned, ir.OpMaxSigned, ir.OpMaxUnsigned:
 			flags |= cfB
 		}
 		switch o {
@@ -271,7 +272,7 @@ var checkFieldRules = func() (rules [256]checkFields) {
 		case ir.OpConst, ir.OpLabelParam, ir.OpGet, ir.OpSet, ir.OpScopeEnter, ir.OpScopeLeave, ir.OpAddScaled, ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight, ir.OpSignExtend, ir.OpVExtract, ir.OpVInsert, ir.OpVInsertZero, ir.OpVCompare, ir.OpVCarrylessMul,
 			ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned, ir.OpFToSigned, ir.OpFToUnsigned, ir.OpFCompare,
 			ir.OpVExtendUnsigned, ir.OpVExtendSigned, ir.OpCompare, ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap, ir.OpFence,
-			ir.OpCallC, ir.OpCallGo, ir.OpPrefetch:
+			ir.OpCallC, ir.OpCallGo, ir.OpPrefetch, ir.OpVFCompare:
 			flags |= cfImm
 		}
 		switch o {
@@ -978,7 +979,9 @@ func (c *streamChecker) scalar(index int, ins *ir.Instruction, width uint8) erro
 		}
 	}
 	switch o {
-	case ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMA, ir.OpFProductError:
+	case ir.OpVReinterpret, ir.OpVFCompare, ir.OpVMaskVector, ir.OpVNarrowSigned, ir.OpVNarrowUnsigned:
+		return bad("%v needs a vector or mask Type", o)
+	case ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMA, ir.OpFProductError, ir.OpFMin, ir.OpFMax:
 		if !float || !in(ins.A) || !in(ins.B) || w(ins.A) != ins.Bits || w(ins.B) != ins.Bits {
 			return bad("floating operation needs two %d-bit inputs", ins.Bits)
 		}
@@ -1048,7 +1051,8 @@ func (c *streamChecker) scalar(index int, ins *ir.Instruction, width uint8) erro
 		return bad("variable shift needs a %d-bit input and a scalar unsigned count", width)
 	}
 	switch o {
-	case ir.OpCarryAdd, ir.OpBorrowSub, ir.OpMulHigh, ir.OpMulHighSigned, ir.OpFCompare, ir.OpCompare, ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned, ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy, ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpAddScaled, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpStore64, ir.OpStore8, ir.OpStore16, ir.OpStore32:
+	case ir.OpCarryAdd, ir.OpBorrowSub, ir.OpMulHigh, ir.OpMulHighSigned, ir.OpFCompare, ir.OpCompare, ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned, ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy, ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpAddScaled, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpStore64, ir.OpStore8, ir.OpStore16, ir.OpStore32,
+		ir.OpFMin, ir.OpFMax, ir.OpMinSigned, ir.OpMinUnsigned, ir.OpMaxSigned, ir.OpMaxUnsigned:
 		if !in(ins.A) || !in(ins.B) {
 			return bad("needs two preceding inputs")
 		}
@@ -1079,7 +1083,7 @@ func (c *streamChecker) scalar(index int, ins *ir.Instruction, width uint8) erro
 	var same [2]int
 	n := 0
 	switch o {
-	case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpAddScaled:
+	case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpAddScaled, ir.OpMinSigned, ir.OpMinUnsigned, ir.OpMaxSigned, ir.OpMaxUnsigned:
 		same, n = [2]int{ins.A, ins.B}, 2
 	case ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight:
 		same, n = [2]int{ins.A}, 1
@@ -1205,7 +1209,7 @@ func (c *streamChecker) vector(index int, ins *ir.Instruction) error {
 	if ins.Op == ir.OpLabelParam && t.Kind == ir.MaskKind {
 		expected = 64
 	}
-	if ins.Op != ir.OpVCompare && ins.Bits != expected {
+	if ins.Op != ir.OpVCompare && ins.Op != ir.OpVFCompare && ins.Bits != expected {
 		return checkInvalid(index, ins.Op, "vector operation has Bits=%d, expected %d for type %+v", ins.Bits, expected, t)
 	}
 	input := func(id int) ir.Type { return c.val(id).valueType() }
@@ -1249,10 +1253,30 @@ func (c *streamChecker) vector(index int, ins *ir.Instruction) error {
 		a := input(ins.A)
 		ok = t.Kind == ir.VectorKind && a.Kind == ir.VectorKind && 2*a.LaneBits == t.LaneBits &&
 			(a.Lanes == t.Lanes && ins.Imm == 0 || a.Lanes == 2*t.Lanes && ins.Imm <= 1)
-	case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor:
+	case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpMinSigned, ir.OpMinUnsigned, ir.OpMaxSigned, ir.OpMaxUnsigned:
 		ok = t.Kind == ir.VectorKind && input(ins.A) == t && input(ins.B) == t
 	case ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight:
 		ok = t.Kind == ir.VectorKind && input(ins.A) == t
+	case ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMin, ir.OpFMax:
+		ok = floatLanes(t) && input(ins.A) == t && input(ins.B) == t
+	case ir.OpFSqrt:
+		ok = floatLanes(t) && input(ins.A) == t
+	case ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned:
+		ok = floatLanes(t) && input(ins.A) == t &&
+			(ins.Op != ir.OpFToSigned && ins.Op != ir.OpFToUnsigned || ins.Imm <= 0xff && ir.ConversionSemantics(ins.Imm).Valid())
+	case ir.OpSelect:
+		ok = t.Kind == ir.VectorKind && input(ins.A) == ir.Mask(t.Lanes) && input(ins.B) == t && input(ins.C) == t
+	case ir.OpVFCompare:
+		a := input(ins.A)
+		ok = floatLanes(a) && a == input(ins.B) && t == ir.Mask(a.Lanes) && ins.Bits == a.LaneBits && ins.Imm <= uint64(ir.FloatUnorderedEqual)
+	case ir.OpVMaskVector:
+		ok = t.Kind == ir.VectorKind && input(ins.A) == ir.Mask(t.Lanes)
+	case ir.OpVReinterpret:
+		a := input(ins.A)
+		ok = t.Kind == ir.VectorKind && a.Kind == ir.VectorKind && a.Bits() == t.Bits()
+	case ir.OpVNarrowSigned, ir.OpVNarrowUnsigned:
+		a := input(ins.A)
+		ok = t.Kind == ir.VectorKind && t.LaneBits <= 32 && t.Lanes%2 == 0 && a == ir.Vec(t.Lanes/2, 2*t.LaneBits) && input(ins.B) == a
 	case ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy:
 		b := input(ins.B)
 		ok = t.Kind == ir.VectorKind && input(ins.A) == t && (b == t || b.Kind == ir.ScalarKind && b.LaneBits <= 64)
