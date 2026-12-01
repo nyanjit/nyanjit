@@ -7797,3 +7797,60 @@ other targets are byte-identical.
 Gates: host suites (all packages), vet on six targets, allocation-checker
 and poison builds; amd64 under QEMU: vector, batch A, shuffle and mask
 tests of compile, irconform.
+
+## 2026-12-01 — FORMS batch B, milestone 3: native masks in the engine on loong64
+
+Third milestone of the approved FORMS batch B (forms-batch-b.md section
+2), on loong64 with LSX. LSX is three-operand and has every condition, so
+each form is one instruction (NotEqual two):
+- integer compares: VSEQ, VSLT, VSLE and their .bu to .du forms, with B
+  and C swapped for Greater, GreaterEqual, Above and AboveEqual; NotEqual
+  adds VNOR.V;
+- float compares: one quiet VFCMP.cond.S/D (ceq, cune, clt, cle, cult,
+  cule, cor, cun, cne, cueq), swapped for the conditions only the
+  reversed form has;
+- mask select: VBITSEL.V A, D, C, B (VK's bits where VA is set);
+- mask bits: VMSKLTZ.B/H/W/D into vr0 by the lane width in Imm, then
+  VPICKVE2GR.WU.
+
+Encoding check: GNU as for LoongArch could not be run here (running the
+downloaded cross binutils was refused), and the Go assembler has VSEQ,
+VSLT and VNOR but not VSLE, VFCMP, VBITSEL or VMSKLTZ. Instead, the match
+words and operand formats were read as data from the opcode table in
+binutils 2.42's libopcodes (each entry's relocated name pointer leads to
+its match word): all 25 words checked agree with the encoder, and
+vbitsel.v's operand order is vd, vj, vk, va. QEMU then executes every form
+(TestMaskForms, new, linux/loong64: 4 widths x 10 conditions, 2 x 14 float
+conditions, select, mask bits by width, seven register aliasings, against
+Go), which also pins the semantics.
+
+Bug found on the way, in the unlanded shuffle and arm64 mask rounds: the
+engine's clobber report missed the temporaries outside its FP scratch
+register. On arm64 a native shuffle or mask packing writes V30, which the
+engine drops from allocation but did not report; on loong64 a native
+shuffle writes vr0 (F0) for its index table, and mask packing does now.
+lowerVector marks them used. TestBaselineVectorTemporariesReported (new)
+lowers a shuffle and a mask packing on both targets and checks the
+reports; with the fix removed it fails (arm64: both programs). No earlier
+test compared the engine's report with the writes of its expansions;
+amd64 (XMM0 is the scratch register) and ppc64le (v0 and v1 reported)
+were right.
+
+Planted faults, each caught by TestMaskForms and by the engine-level
+tests under QEMU (TestBaselineVectorControlRandom, and TestBatchALoop for
+the first) unless noted: VBITSEL's VJ and VK swapped; UnorderedGreater
+without its swap; Below as VSLE.BU; 16-bit masks packed as bytes; VOR.V for
+VNOR.V; the loong64 report fix removed (the report test, on the host and
+under QEMU).
+
+Listing harness: the harness lowers loong64 without LSX, so its plain run
+is byte-identical on all six targets; a run with LSX enabled (a scratch
+switch in the harness copy, pre and post) changes 1,390 loong64 rows, the
+same programs as on arm64 and amd64 (TierBaseline compare, float compare,
+mask vector, select and FMin/FMax programs, and the control program with a
+vector Var and label at both tiers), with no status changes and no
+hardened rows.
+
+Gates: host suites (all packages), vet on six targets, allocation-checker
+and poison builds; loong64 under QEMU: vector, batch A, shuffle and mask
+tests of compile, irconform.
