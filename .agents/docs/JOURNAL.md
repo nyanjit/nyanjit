@@ -7725,3 +7725,75 @@ Gates: host suites (all packages, backend), allocation-checker and poison
 builds, vet on six targets. TestVariableSlotsSortScaling failed once in the
 allocation-checker build under the parallel suite and passes alone here
 and on clean main (a timing ratio under load).
+
+## 2026-12-01 — FORMS batch B, milestone 2: native masks in the engine on amd64
+
+Second milestone of the approved FORMS batch B (forms-batch-b.md section
+2), on amd64 with SSE2 only (decision 2). Builds on milestone 1 (arm64);
+the engine records, the legalizer's nativeMaskUses gate and the OpVMaskBits
+Imm convention are shared, so the engine change is one predicate
+(baselineNativeMasks) and one lowering exception.
+
+Encoder (backend/target/amd64/vector_masks.go): every plan reads B, C and D
+and writes A and XMM0 by actual register numbers, so every aliasing of A
+with the sources is correct, and an operand may be XMM0 only when the plan
+does not write it. The forms:
+- integer compares of 8, 16 and 32-bit lanes: PCMPEQ/PCMPGT with swaps,
+  inversion through PCMPEQD XMM0, XMM0 and PXOR; unsigned conditions flip
+  both sign bits with a bias built in XMM0 (PCMPEQD, PSLLW/PSLLD, and
+  PACKSSWB for bytes);
+- 64-bit lanes without SSE4.1/4.2: equality is PCMPEQD, PSHUFD 0xb1 and
+  PAND; ordering computes d = v - u in XMM0 and takes, bitwise,
+  ((v^d) & (u^d)) ^ keep or ((v^d) | (u^d)) ^ keep, keep being the operand
+  A does not overwrite (AND when keep is v and the compare signed, or keep
+  is u and it unsigned), then PSRAD 31 and PSHUFD 0xf5. This is "v < u has
+  d's sign unless the signs differ, when it has v's (signed) or u's
+  (unsigned)", rewritten so one temporary suffices; derived and checked by
+  truth table, then by execution;
+- equal operands make ordering conditions constant (PCMPEQD A, A or PXOR
+  A, A); equality keeps its old encoding, so the SSA path's byte-equality
+  listings are unchanged (a first version made equality constant too and
+  changed six TierOptimized rows, one hardened, for nothing);
+- float compares: CMPPS/CMPPD with predicates EQ, NEQ, LT, NLT, LE, NLE,
+  ORD, UNORD, swapping for Greater and GreaterEqual; OrderedNotEqual is ORD
+  in XMM0, NEQ in A and PAND, UnorderedEqual UNORD, EQ and POR;
+- mask select: D ^ (B & (C ^ D)) built in XMM0, 16 to 22 bytes, any
+  aliasing;
+- mask bits by lane width (Imm): PMOVMSKB, MOVMSKPS, MOVMSKPD, and for
+  16-bit lanes PACKSSWB in XMM0, PMOVMSKB and MOVZX.
+
+Rejected: PAND/PANDN/POR select (same size, and its aliasing cases need
+more moves); the bias for 64-bit lanes (three live values with one
+temporary); a second reserved XMM (a FORMS decision change for a few
+bytes). SSE4.1/4.2 rows (PCMPEQQ, PCMPGTQ, PBLENDVB) under a CPU profile
+are a TODO.
+
+Engine: the amd64 two-address rewrite in lowerVector (C moved into XMM0
+when A holds C) skips compares, whose plans handle aliasing and use XMM0
+themselves; with the rewrite, the plan rejects its XMM0 operand (planted
+fault 3).
+
+Checks: TestMaskForms (new, linux/amd64) executes every compare (4 widths
+x 10 conditions), float compare (2 x 14), select and mask-bits form with
+eight register aliasings against Go, including NaN, infinities, signed
+zeros and lane boundaries. All 1,980 instructions those forms produce
+decode with x/arch's x86asm to the listing text (120 differ only in
+writing shift counts in decimal). FORMS rows assembled by
+TestDocumentedForms.
+
+Planted faults, each caught by the encoder test (except 3) and by the
+engine-level tests under QEMU (TestBaselineVectorControlRandom, and
+TestBatchALoop for 4): the 16-bit bias shifted by 14; float Greater without
+its swap; the lowering exception removed (an encoding error); select
+masking with C instead of B; a non-commutative compare swapped like a
+commutative one; PSRLD for PSRAD in the 64-bit sign spread.
+
+Listing harness: only amd64 changes, 1,390 rows (the same programs as
+arm64's milestone: TierBaseline compare, float compare, mask vector,
+select and FMin/FMax programs, and the control program with a vector Var
+and label at both tiers), no status changes, no hardened rows; the five
+other targets are byte-identical.
+
+Gates: host suites (all packages), vet on six targets, allocation-checker
+and poison builds; amd64 under QEMU: vector, batch A, shuffle and mask
+tests of compile, irconform.

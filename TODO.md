@@ -1390,10 +1390,12 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
   - batch A done (JOURNAL 2026-11-30 "Vector API batch A"): every new
     operation is lowered lane by lane on every target, OpVReinterpret is
     native (free) in the engine. FORMS batch B approved 2026-12-01
-    (forms-batch-b.md): milestone 1, native masks on arm64, done (JOURNAL
-    2026-12-01). Left: masks on amd64, loong64, ppc64le; float lanes,
-    narrowing, min/max and 8/16/64-bit shifts per target; masks across
-    blocks and in Vars (lanes today);
+    (forms-batch-b.md): native masks on arm64 and amd64 done (JOURNAL
+    2026-12-01, milestones 1 and 2). Left: masks on loong64, ppc64le;
+    float lanes, narrowing, min/max and 8/16/64-bit shifts per target;
+    masks across blocks and in Vars (lanes today); amd64 SSE4.1/4.2 rows
+    (PCMPEQQ, PCMPGTQ, PBLENDVB) under a CPU profile, which the SSE2
+    sequences stand in for;
   - TestVariableSlotsSortScaling fails now and then under a parallel full
     suite (a 16x timing ratio near its bound) and passes alone; seen
     2026-11-30 and 2026-12-01 on this host;
