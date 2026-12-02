@@ -8551,3 +8551,113 @@ straight-line programs through SSA.
   ppc64le.
 
 All pass.
+
+## 2026-12-02 — arm64 vector loads and stores with an index register
+
+From wao's vector profile (item 1 of "wao's vector benchmark: vector Vars
+measured, then profiled"). The user approved three arm64 FORMS rows:
+- `OpVector` `OpVLoad` `Indexed`: LDR Q(A), [B, C]. This row was
+  "rejected" before.
+- `OpVector` `OpVStore` `Indexed`: STR Q(B), [A, C].
+- `OpScaled` `Bits=32`: ADD W with a shifted register.
+
+**Encoder:** the arm64 vector encoder takes an unscaled GP index for
+OpVLoad and OpVStore when `Indexed` is set. The words were checked against
+GNU as (`TestNEONVectorGNUAssemblerWords`). A displacement is still
+rejected.
+
+**Engine:** arm64 vector loads and stores mark their address like scalar
+accesses do (`markAddress`). The address is an OpAdd, or an OpAddScaled by
+1, right before the access, of two non-constant values, that nothing else
+reads. Such an address folds into the access (`lowerFoldedMemory`, which
+emits a pkVector with an index). `memoryFold` folds no displacement for
+vectors.
+
+**wao's f1053:** every vector access in its three hot loops folds.
+- L1 loses 6 address adds per iteration.
+- L2 loses 3.
+- L3 loses 4, going from 37 to 33 instructions.
+
+**Run time** (local kernels, arm64, core 5, GOMAXPROCS=1, ABBA over three
+rounds, median ns per 16-byte vector, equal checksums):
+
+| Kernel | main | new |
+|---|---|---|
+| L1 `y[i] = y[i]*0.999 + x[i]*0.5` | 0.489 | 0.387 (-21%) |
+| L2 byte blend | 1.024 | 1.013 (-1.1%) |
+| L3 (load and store share one address) | 0.386 | 0.386 |
+
+The local L3 kernel does not change: its load and store read one address,
+which does not fold. wao's IR gives each access its own add, so wao's L3
+folds.
+
+**The 32-bit shifted ADD is not done.** `machine.Assembler.Scaled` takes
+no width, and arm64's assemblers have no other method that could carry
+one. The row needs a new exported method, like i386's
+`ShiftInstruction(machine.Instruction)`. That method waits for the user's
+approval of its signature.
+
+**Listing differential (six targets):** no row changes (41,222 rows per
+target). A scan of the harness shows why: none of its vector accesses
+follows an add of two non-constant values. Its adds all take a constant
+offset, which does not fold.
+
+**Tests:**
+- `TestBaselineVectorIndexedListing` (arm64): a load and a store at a base
+  plus a computed offset take the index form. Accesses at constant offsets,
+  and an address shared by a load and a store, keep their address
+  register. Main fails it.
+- `TestBaselineVectorIndexedRun` runs the program at both tiers against
+  VectorsOff.
+- The encoder table gains three words checked against GNU as.
+
+**Planted faults, all caught:**
+
+| Fault | Caught by |
+|---|---|
+| Constant offsets folded too (as a zero displacement) | the indexed and lane-load run tests, the random vector test |
+| A folded store's base and data swapped | the indexed listing and run tests |
+| `Indexed` not set, so the index is dropped | the indexed listing and run tests, the vector-Var run test |
+| The index field at the wrong bit position | the GNU as words test |
+| The fold on amd64 as well | the vector-Var listing test |
+
+**Wao's polls:** wao now omits the preemption poll in counted inner loops
+without calls. Its vector benchmark went from 23.90 to 21.75 ms on main
+9ccbf05 (wasmtime about 20.2), and memory from 157.4 to 147.2 ms. The
+profile's items 5 and 6 (the poll and its out-of-line block) are gone.
+wao's measurement of this round (main 06cc078 against this tree, both
+with wao's current tree, arm64, core 5, GOMAXPROCS=1, ABBA, 6 runs each,
+identical checksums in all 24 runs):
+
+| ms | main | new |
+|---|---|---|
+| vector | 21.72 | 18.93 (-12.8%) |
+| calls | 385.3 | 385.4 |
+| memory | 147.1 | 146.4 |
+| sqlite | 1,753.7 | 1,756.4 (noise) |
+
+- The per-run vector times don't overlap: 21.7-21.8 against 18.9-19.0.
+  wasmtime takes 20.0-20.5 ms in the same process, so wao is now ahead.
+- Compile time was 0.300 s both ways (mean of 8). The object shrank by
+  1,312 bytes; 115 of 1,128 functions changed, and none grew.
+- f1053 has 19 indexed Q accesses, against none on main. With polls gone,
+  wao's L3 is 29 instructions per iteration. It still reloads two
+  loop-invariant scalars from the stack (`ldr x2, [sp, #72]`), although
+  the loop no longer calls.
+- All of wao's suites pass, including its lower suite for amd64 under
+  QEMU and its end-to-end tests.
+
+**Gates:**
+- vet on all six targets;
+- the host suites, root and backend;
+- the allocation-checker and poison builds;
+- QEMU: root, compile and irconform on amd64, 386, riscv64, loong64 and
+  ppc64le.
+
+All pass. Two failures along the way:
+- The first host run failed TestVariableSlotsSortScaling, the
+  load-sensitive timing test in TODO. It passed when rerun, and so did the
+  compile package.
+- Under QEMU, 386 failed the new listing test. Its program took
+  pointer-width parameters, so on a 32-bit host the address adds were
+  32-bit, and only 64-bit adds fold. The test now uses 64-bit parameters.

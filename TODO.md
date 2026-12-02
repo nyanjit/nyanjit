@@ -1416,8 +1416,12 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
     lane-0 loads into zero vectors on arm64 and amd64 and arm64 narrow
     destinations, done (JOURNAL 2026-12-02 "Baseline engine: lane-0 loads
     and narrow destinations"). Left:
-    - register-offset LDR Q and STR Q, and a 32-bit ADD with a shifted
-      register, on arm64 (FORMS rows, need approval);
+    - register-offset LDR Q and STR Q on arm64, done (JOURNAL 2026-12-02
+      "arm64 vector loads and stores with an index register"); amd64's
+      MOVDQU with a base and an index is not folded yet;
+    - a 32-bit ADD with a shifted register on arm64 (FORMS row approved
+      2026-12-02): `machine.Assembler.Scaled` takes no width, so it needs a
+      new exported arm64 assembler method, for approval;
     - loop-invariant scalar Vars reloaded from their homes in loops that
       call: f1053's 24 scalar Vars all span the function, so 8 pins go to
       the heaviest (needs a design);
