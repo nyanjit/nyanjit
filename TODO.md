@@ -1343,7 +1343,7 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
   address for its limit compare, and every such function zeroes the area at entry
   (one add and one store per call). An operation that yields the stack pointer
   without an area would remove both; it would be new API.
-- [ ] Native vectors for Wasm SIMD (planning input from wao, 2026-11-10; not started).
+- [ ] Native vectors for Wasm SIMD (planning input from wao, 2026-11-10; started 2026-11-30).
   wao lowers each v128 to two i64 words: correct (50,028 v2 spec assertions incl. all
   simd_* scripts, both tiers), but 8-15x slower than wazero/wasmtime on vectorized
   loops (three loops of 4096 elements x 20,000 steps: 318 ms vs 40 / 21; the same
@@ -1403,11 +1403,14 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
     pinned on arm64 and amd64, done (JOURNAL 2026-12-01 "Pinned vector
     constants in the baseline engine"). Left: loong64 and ppc64le, once
     their VConst is native; splats of non-constant loop-invariant values;
-    vector Var parts in registers across blocks, with a store before and a
-    reload after calls (wao's loop-carried `y` goes through its home at
-    every block boundary: 2.4x the call-free loop in the pinning
-    benchmark); a pinned constant's uses outside loops still load their
-    own literal;
+    a pinned constant's uses outside loops still load their own literal;
+  - vector Var parts stay in registers through loops that call, done
+    (JOURNAL 2026-12-02 "Baseline engine: vector Vars stay in registers
+    through loops that call"). Left: pinning vector parts
+    (`.agents/docs/vector-var-registers-design.md`, rejected for now) if
+    a front end's layout defeats the entry-state rules; a vector part
+    read in blocks outside loops is still reloaded from its home in each
+    block that reads it;
     masks across blocks and in Vars (lanes today); amd64 SSE4.1/4.2 rows
     (PCMPEQQ, PCMPGTQ, PBLENDVB) under a CPU profile, which the SSE2
     sequences stand in for;

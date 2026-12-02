@@ -8229,3 +8229,151 @@ compiling the next. Every variant after the first then ran its loop at
 about 23 ns per iteration instead of 2-2.5, the open TODO "Reused code
 addresses run some loops 7-10x slower on arm64" (2026-11-20), reproduced
 again.
+
+## 2026-12-02 — wao's memory benchmark after guard pages for loads
+
+Follow-up to "Why wao's memory benchmark trails wasmtime" (2026-12-01).
+wao's user chose guard pages, and wao measured them on NyanJIT main
+(27fa0a1), arm64, ABBA on core 5:
+
+| ms | before | after | wasmtime |
+|---|---|---|---|
+| memory | 193.65 | 157.50 (-19%) | 168 |
+| sqlite | 1,948 | 1,827 (-6%) | 1,394 (November) |
+| calls | 387.5 | 388.8 (noise) | 501 |
+
+wao's change:
+- A SIGSEGV handler runs before Go's. It takes a fault only when the
+  thread runs guest code and the address lies in a memory's 8 GiB
+  reservation.
+- Loads are unchecked. A load that completes also proves its range, so
+  later stores to the same range skip their checks.
+- Other stores keep their checks. A 16-byte store that straddles the end
+  of memory writes its in-bounds half before it faults, and the
+  architecture allows the same for smaller stores.
+
+The binary is 590 KB smaller, and all of wao's suites pass, including
+amd64 under QEMU. Nothing changed in NyanJIT. wao's loop is now ahead of
+wasmtime's because wao's preemption poll is its only remaining cost.
+
+## 2026-12-02 — Baseline engine: vector Vars stay in registers through loops that call
+
+Design: `.agents/docs/vector-var-registers-design.md`, approved by the user
+on 2026-12-02 as recommended (both rules with the guard, all four targets
+with native vectors). No API, no FORMS row, no IR change.
+
+**Problem:** a vector Var part lived in a register across blocks only when
+the first edge into a block had it in one. At a loop header that a
+calling block also enters (wao's yield block), the call-join rule of
+`fixState` keeps every part the header does not read itself out of
+caller-saved registers. Every vector register is caller-saved, so the
+part went to its home. A part that a block only reads was not carried
+into the next block either. Effects:
+- the local float loop with a yield call every 64th iteration took 2.4x
+  the call-free loop;
+- wao's hot vector loop (f1053) reloaded two of its three vector Vars
+  five times and stored them twice per iteration.
+
+**Change:** two rules in `fixState`, for 128-bit parts only:
+1. **Call joins in loops:** at a join with a calling predecessor, a vector
+   part also keeps its register when the innermost loop containing the
+   join reads it.
+   - Loops are layout back edges, as block depth sees them. The loop runs
+     from the header to the latest back-edge source (`vectorLoops`, one
+     pass with a stack).
+   - Reads are per-block masks that pinVars's scan fills, for the first
+     64 vector parts.
+   - The guard (the loop reads the part) keeps today's choice for a
+     vector carried across an inner loop of calls that does not read it.
+2. **Loop entry:** on the first edge into a loop header, a vector part the
+   loop reads that the edge has in no register gets a free FP register,
+   leaving `pinFree`. The edge loads it there once.
+
+Calls and edges were unchanged: a cached part counts as dirty, so a call
+stores it, and the edge after the call reloads it.
+
+**Rejected:**
+- **Pinning vector parts like the vector constants**
+  (V16-V29, XMM8-XMM14, with stores before calls and placed reloads). It
+  takes registers from the whole function and is roughly ten times the
+  code, and the rules already reach the call-free loop's speed. It stays
+  in reserve in case a front end's layout defeats the rules.
+- **Rule 1 without the guard:** an outer loop carrying many vectors across
+  an inner loop of calls would pay a store and a reload on every call.
+- **The same rules for scalar parts:** their join rule trades against
+  callee-saved registers and pins; that is a separate question.
+- **Carrying any part loaded from its home:** it would change scalar
+  listings.
+
+Run time (arm64, core 5, GOMAXPROCS=1, ABBA over three rounds, median ns
+per iteration, 1 << 20 iterations):
+
+| Loop | main | new |
+|---|---|---|
+| Float loop, no call | 1.290 | 1.294 |
+| Same, yield call every 64th iteration | 3.092 | 1.317 (-57%) |
+| Same, call every iteration | 3.091 | 3.094 |
+| Wider float loop, no call | 2.577 | 2.577 |
+| Same, yield call every 64th iteration | 4.378 | 2.606 (-40%) |
+| Throughput-bound stream, no Vars | 0.468 | 0.468 |
+
+The yield loops now run at the call-free speed. The call-every-iteration
+loop does one store and one reload per iteration either way; they only
+move from the body to the call block.
+
+wao's f1053 on arm64: all three vectors stay in V0-V2 through the hot
+loop. The poll's fast path branches straight back to the header, and
+only the yield path stores and reloads them. Q-register stack accesses
+in the whole function drop from 21 to 13.
+
+Compile time (lowering, same harness, quiet rounds): within -1.5% to
++1.4% on the kernels, wao's f1053 +1.8% (median), +0.5% (minimum). The
+first rounds overlapped a load average of 11 on the host and were
+discarded.
+
+**Listing differential (six targets):** no row changes. The harness has
+no vector Var in a loop that calls.
+
+**Tests:**
+- `TestBaselineVectorVarListing` (arm64, amd64, loong64 with LSX,
+  ppc64le) counts vector stack accesses in innermost loops outside the
+  runs that contain a call. Shapes:
+  - a yield block that jumps to the header;
+  - a yield block that falls into a latch;
+  - an inner loop of calls that reads no vector;
+  - a Var set before a call ahead of the loop;
+  - 20 carried Vars.
+
+  Main fails the yield, latch and call-before shapes on all four targets,
+  and the 20 Vars on arm64 and loong64; the new code has no such
+  accesses. amd64 and ppc64le have too few vector registers for 20
+  Vars. There the shape isn't asserted, but its accesses on paths
+  without calls fall from 27 to 17 (amd64) and from 18 to 11 (ppc64le).
+- `TestBaselineVectorVarRun` runs every shape at both tiers against
+  VectorsOff, with a callee that clobbers every vector register.
+- The random vector generator gained three shapes (a call before the loop,
+  an inner loop of calls, a yield block), drawn from their own source.
+
+**Planted faults (arm64), all caught:**
+
+| Fault | Caught by |
+|---|---|
+| A cached vector part evicted at a call without its home store | the random test, the pin run test |
+| No reload on an edge out of a calling block | the random test |
+| Reload from the wrong home | the new run test, the random test, the pin run test |
+| Guard inverted | the new listing test |
+| Guard dropped | the new listing test |
+| Outermost loop taken instead of the innermost | the new listing test |
+| Entry-cached parts not dirty | the random test, the pin run test |
+
+The new run test does not catch three of the faults on its own: a missing
+home store, a missing reload, and a part not marked dirty. In its shapes
+the content survives the call in the slot that eviction chose, and the
+edge reloads it from there. Applying rule 2 at every edge into a loop
+block, not just the header's first edge, produced equivalent code in
+every shape and was dropped from the list.
+
+**Gates:**
+- vet for arm64, amd64, loong64 and ppc64le;
+- the host compile suites;
+- QEMU: root, compile and irconform on amd64, loong64 and ppc64le.
