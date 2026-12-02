@@ -423,7 +423,11 @@ func Visit(ins Instruction, assembler Assembler) error {
 			assembler.Shift(ins.Arithmetic, ins.Bits, ins.A, ins.B, uint8(ins.Imm))
 		}
 	case OpScaled:
-		assembler.Scaled(ins.A, ins.B, ins.C, ins.Imm, ins.Disp)
+		if v, ok := assembler.(interface{ ScaledInstruction(Instruction) }); ok {
+			v.ScaledInstruction(ins)
+		} else {
+			assembler.Scaled(ins.A, ins.B, ins.C, ins.Imm, ins.Disp)
+		}
 	case OpMulAdd:
 		fused, ok := assembler.(interface {
 			MulAdd(backend.Register, backend.Register, backend.Register, backend.Register)

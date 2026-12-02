@@ -81,6 +81,9 @@ type baselineAllocState struct {
 	// folded is an OpAdd of the current block that the next record, a load
 	// or store, absorbs (foldsIntoNext), or noValue.
 	folded uint32
+	// shifted is an OpShiftLeft of the current block that the next record,
+	// an OpAdd, absorbs (shiftFoldsIntoNext), or noValue.
+	shifted uint32
 
 	regVal [64]uint32
 	free   uint64 // free allocatable registers
@@ -1886,7 +1889,7 @@ func (e *baselineEngine) enterBlock(b int32) {
 	a := &e.alloc
 	blk := &e.blocks[b]
 	a.regVal = emptyRegVal
-	a.folded = noValue
+	a.folded, a.shifted = noValue, noValue
 	a.free = e.m.allocatable &^ a.pinned
 	a.poolFree = append(a.poolFree[:0], a.pool...)
 	a.vpoolFree = append(a.vpoolFree[:0], a.vpool...)

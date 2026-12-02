@@ -35,6 +35,7 @@ type arm64Encoder interface {
 	SignExtend(backend.Register, backend.Register, uint8)
 	Shift(op.Opcode, uint8, backend.Register, backend.Register, uint8)
 	Scaled(backend.Register, backend.Register, backend.Register, uint64, uint64)
+	ScaledInstruction(machine.Instruction)
 	MulAdd(backend.Register, backend.Register, backend.Register, backend.Register)
 	SelectValue(backend.Register, backend.Register, backend.Register, backend.Register)
 	Load64(backend.Register, backend.Register)
@@ -161,10 +162,16 @@ func (arm64BaselineArch) foldable(r *bRec, k int, imm uint64) bool {
 	case ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor:
 		return (targetarm64.Policy{}).CanBinaryImmediate(r.op, arm64OpWidth(r.bits), imm)
 	case ir.OpMul:
-		// x*(2^k+1) is ADD x, x, LSL #k.
-		return r.bits == 64 && imm > 1 && (imm-1)&(imm-2) == 0
+		// x*(2^k+1) is ADD x, x, LSL #k, in W for 32 bits.
+		return (r.bits == 64 || r.bits == 32 && imm <= 1<<31+1) && imm > 1 && (imm-1)&(imm-2) == 0
 	}
 	return false
+}
+
+// arm64Scaled is d = b + c*scale (a power of two) as one ADD with a
+// shifted register, of 32 bits (W, zero-extending) or 64.
+func arm64Scaled(a arm64Encoder, w uint8, d, b, c backend.Register, scale uint64) {
+	a.ScaledInstruction(machine.Instruction{Op: machine.OpScaled, Bits: arm64OpWidth(w), A: d, B: b, C: c, Imm: scale})
 }
 
 // arm64SetFlags in the d of an OpAnd record selects ANDS: a branch or select
@@ -522,7 +529,7 @@ func arm64EncodeFast(e *baselineEngine, a *targetarm64.ByteAssembler, p *bPhys, 
 				arm64BinaryImmediate(a, o, w, breg(p.a), breg(p.b), p.imm, p.d == arm64SetFlags)
 				return nil
 			case ir.OpMul:
-				a.Scaled(breg(p.a), breg(p.b), breg(p.b), p.imm-1, 0)
+				arm64Scaled(a, w, breg(p.a), breg(p.b), breg(p.b), p.imm-1)
 				return nil
 			}
 		}
@@ -663,7 +670,7 @@ func arm64EncodeOp(a arm64Encoder, p *bPhys) error {
 	case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor:
 		switch {
 		case p.k == pkOpImm && o == ir.OpMul:
-			a.Scaled(d, s0, s0, p.imm-1, 0)
+			arm64Scaled(a, bw, d, s0, s0, p.imm-1)
 		case p.k == pkOpImm:
 			arm64BinaryImmediate(a, o, bw, d, s0, p.imm, p.d == arm64SetFlags)
 		case p.d == arm64SetFlags:
@@ -678,6 +685,10 @@ func arm64EncodeOp(a arm64Encoder, p *bPhys) error {
 		switch scale := p.imm; {
 		case scale == 0:
 			a.Move(d, s0)
+			return nil
+		case scale&(scale-1) == 0 && w == 32:
+			// ADD W: the result is already zero-extended.
+			arm64Scaled(a, 32, d, s0, s1, scale)
 			return nil
 		case scale&(scale-1) == 0:
 			a.Scaled(d, s0, s1, scale, 0)

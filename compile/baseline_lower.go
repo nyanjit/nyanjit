@@ -125,6 +125,14 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 		e.lowerStackAddress(i, r)
 		return nil
 	}
+	if r.op == ir.OpShiftLeft && e.shiftFoldsIntoNext(i, r) {
+		// The next record, an OpAdd, absorbs the shift (lowerShiftedAdd).
+		a.shifted = i
+		return nil
+	}
+	if a.shifted != noValue && (r.a == a.shifted || r.b == a.shifted) {
+		return e.lowerShiftedAdd(i, r, k)
+	}
 	if r.fl&rfAddress != 0 && !e.m.wide && e.foldsIntoNext(i, r) {
 		// The next record absorbs this address (lowerFoldedMemory).
 		a.folded = i
@@ -1173,6 +1181,58 @@ func (e *baselineEngine) foldsIntoNext(i uint32, r *bRec) bool {
 		return f.memoryFold(m, e.recs[r.b].imm, false)
 	}
 	return !e.isConst(r.a) && f.memoryFold(m, 0, true)
+}
+
+// shiftFoldsIntoNext reports whether record i (r), an arm64 OpShiftLeft of
+// 32 or 64 bits by a constant, is read only by the next record, a live
+// OpAdd of its width that reads it once and a non-constant once, and that
+// does not fold into the memory access after it (foldsIntoNext): the add
+// becomes ADD with a shifted register (lowerShiftedAdd).
+func (e *baselineEngine) shiftFoldsIntoNext(i uint32, r *bRec) bool {
+	a := &e.alloc
+	blk := &e.blocks[a.block]
+	c := i + 1
+	if e.archID != archARM64 || r.bits != 32 && r.bits != 64 || r.imm == 0 || r.imm >= uint64(r.bits) ||
+		c >= blk.end || e.options.Harden || e.m.wide || a.vs[i].next != c {
+		return false
+	}
+	m := &e.recs[c]
+	if m.op != ir.OpAdd || m.bits != r.bits || (m.a == i) == (m.b == i) || a.vs[c].next == noValue || m.fl&rfAddress != 0 && e.foldsIntoNext(c, m) {
+		return false
+	}
+	j, other := 0, m.b
+	if m.b == i {
+		j, other = 1, m.a
+	}
+	return !e.isConst(other) && a.nu[3*int(c-blk.first)+j] == noValue
+}
+
+// lowerShiftedAdd lowers OpAdd record i (r), which reads the deferred shift
+// e.alloc.shifted, as one ADD with a shifted register: an OpAddScaled by
+// 1 << the shift count.
+func (e *baselineEngine) lowerShiftedAdd(i uint32, r *bRec, k int) error {
+	a := &e.alloc
+	sh := a.shifted
+	a.shifted = noValue
+	sr := &e.recs[sh]
+	ks := 3 * int(sh-e.blocks[a.block].first)
+	other, jo, js := r.b, 1, 0
+	if r.b == sh {
+		other, jo, js = r.a, 0, 1
+	}
+	lock := uint64(0)
+	base := e.use(other, bankGP, &lock)
+	index := e.use(sr.a, bankGP, &lock)
+	// The shift's operand advances first: the add may read it too.
+	e.advance(sr.a, a.nu[ks])
+	e.advance(other, a.nu[k+jo])
+	e.advance(sh, a.nu[k+js])
+	dst := e.def(i, bankGP, 0)
+	p := e.slot()
+	p.k, p.sub, p.w, p.a, p.b, p.c, p.imm = pkOp, uint8(ir.OpAddScaled), r.bits, dst, base, index, 1<<sr.imm
+	p.sz = uint8(e.arch.size(e, p))
+	e.defined(i)
+	return nil
 }
 
 // baselineMemoryEncoder is the assembler part that encodes a pkMemory

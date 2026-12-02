@@ -124,11 +124,11 @@ func andTests() []andTest {
 
 // mulFactors are the multipliers of the run test: 2^k+1 for several k, and
 // others that stay multiplications.
-var mulFactors = []uint64{0, 1, 2, 3, 5, 7, 9, 17, 33, 1<<32 + 1, 1<<63 + 1, 6, 1 << 40, ^uint64(0)}
+var mulFactors = []uint64{0, 1, 2, 3, 5, 7, 9, 17, 33, 1<<31 + 1, 1<<32 + 1, 1<<63 + 1, 6, 1 << 40, ^uint64(0)}
 
 // TestBaselineAndMulListing checks the arm64 shapes at the baseline tier: a
 // test of an AND against zero branches or selects on the flags of ANDS, and
-// a 64-bit multiplication by 2^k+1 is one shifted ADD.
+// a 32- or 64-bit multiplication by 2^k+1 is one shifted ADD.
 func TestBaselineAndMulListing(t *testing.T) {
 	target, err := compile.NewTarget(compile.TargetSpec{Architecture: "arm64", Tier: compile.TierBaseline})
 	if err != nil {
@@ -166,10 +166,19 @@ func TestBaselineAndMulListing(t *testing.T) {
 			t.Errorf("x*%#x: want one shifted ADD:\n%s", k, l)
 		}
 	}
+	// At 32 bits the ADD is the W form, which zero-extends its result.
+	shiftedW := regexp.MustCompile(`\sadd W\d+, W(\d+), W(\d+), lsl #(\d+)\n`)
+	for _, k := range []uint64{3, 5, 9, 1<<31 + 1} {
+		l := listing(mulBuild(t, 32, k), false)
+		m := shiftedW.FindStringSubmatch(l)
+		if m == nil || m[1] != m[2] || strings.Contains(l, "mul ") || strings.Contains(l, "movz") {
+			t.Errorf("32-bit x*%#x: want one shifted ADD W:\n%s", k, l)
+		}
+	}
 	for _, c := range []struct {
 		bits uint8
 		k    uint64
-	}{{64, 7}, {64, 6}, {32, 3}, {32, 5}} {
+	}{{64, 7}, {64, 6}, {32, 7}, {32, 6}} {
 		if l := listing(mulBuild(t, c.bits, c.k), false); !strings.Contains(l, "mul ") {
 			t.Errorf("%d-bit x*%d: want MUL:\n%s", c.bits, c.k, l)
 		}

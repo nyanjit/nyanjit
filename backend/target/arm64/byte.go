@@ -229,6 +229,25 @@ func (e *ByteAssembler) Scaled(dst, base, index backend.Register, scale, disp ui
 	e.words = append(e.words, 0x8B000000|uint32(index)<<16|shift<<10|uint32(base)<<5|uint32(dst))
 }
 
+// ScaledInstruction encodes OpScaled i: A = B + C*Imm, Imm a power of two,
+// as ADD with a shifted register. Bits 32 is the W form, whose result is
+// zero-extended; Bits 0 or 64 is the X form, as Scaled.
+func (e *ByteAssembler) ScaledInstruction(i machine.Instruction) {
+	if i.Bits != 32 {
+		if !e.require(i.Bits == 0 || i.Bits == 64) {
+			return
+		}
+		e.Scaled(i.A, i.B, i.C, i.Imm, i.Disp)
+		return
+	}
+	if !e.require((i.Disp == 0) && (validGeneralRegisters(i.A, i.B, i.C)) && (i.Imm != 0 && (i.Imm&(i.Imm-1)) == 0 && i.Imm <= 1<<31)) {
+		return
+	}
+
+	shift := uint32(bits.TrailingZeros64(i.Imm))
+	e.words = append(e.words, 0x0B000000|uint32(i.C)<<16|shift<<10|uint32(i.B)<<5|uint32(i.A))
+}
+
 func (e *ByteAssembler) MulAdd(dst, base, index, factor backend.Register) {
 	if !e.require((validGeneralRegisters(dst, base, index, factor))) {
 		return

@@ -101,6 +101,8 @@ reject 31 with an `overlaid register` error naming the `xn` field.
 | `OpSignExtend` | `A=0 B=1 Imm=32` | 4 | A = sign-extended low Imm bits of B (SBFM). Imm is 1..64. |
 | `OpSignExtend` | `A=0 B=1 Imm=65` | rejected | Imm must be 1..64. |
 | `OpScaled` | `A=0 B=1 C=2 Imm=8` | 4 | A = B + C*Imm (ADD with shifted register). Imm is a nonzero power of two. Disp must be 0. |
+| `OpScaled` | `A=0 B=1 C=2 Imm=4 Bits=32` | 4 | ADD W(A), W(B), W(C), LSL #2: the 32-bit form, whose result is zero-extended. Imm is at most 1<<31. Bits 0 or 64 is the X form. |
+| `OpScaled` | `A=0 B=1 C=2 Imm=4 Bits=16` | rejected | Bits is 0, 32 or 64. |
 | `OpScaled` | `A=0 B=1 C=2 Imm=3` | rejected | The scale must be a power of two. |
 | `OpScaled` | `A=0 B=1 C=2 Imm=8 Disp=8` | rejected | No displacement. |
 | `OpMulAdd` | `A=0 B=1 C=2 D=3` | 4 | A = B + C*D (MADD, 64-bit). All operands are GP. |
