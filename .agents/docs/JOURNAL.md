@@ -8377,3 +8377,177 @@ every shape and was dropped from the list.
 - vet for arm64, amd64, loong64 and ppc64le;
 - the host compile suites;
 - QEMU: root, compile and irconform on amd64, loong64 and ppc64le.
+
+## 2026-12-02 — wao's vector benchmark: vector Vars measured, then profiled
+
+Follow-up to "Baseline engine: vector Vars stay in registers through loops
+that call" (2026-12-02). wao measured that change on its real tree, with
+its vector code ported and guard pages for loads: main 27fa0a1 against a
+frozen copy with the change, arm64, ABBA on core 5, 6 runs each.
+
+| ms | main | with the change |
+|---|---|---|
+| vector | 27.4 | 27.4 |
+| calls | 385.5 | 385.7 |
+| memory | 157.5 | 157.5 |
+| sqlite | 1,761.6 | 1,763.3 (noise) |
+
+- Compile time went from 0.29 to 0.28 s. The object grew by 1,536 bytes
+  (+0.05%), and 38 of 1,128 functions changed. All of wao's suites pass,
+  including amd64 under QEMU and its end-to-end tests.
+- The change fires: Q-register stack accesses in f1053 (wao's `main`)
+  fall from 20 to 13. On the Cortex-X925, though, the removed loads and
+  stores were off the critical path of wao's loops, so they cost nothing.
+- **Decision:** the design's keep rule (wao's vector benchmark faster
+  beyond noise) was not met, and the change had already landed. The user
+  kept it: nothing measured is slower, and the yield loop is 2.3x faster
+  locally.
+- After the port, wao's vector benchmark takes 27.4 ms, down from 285 ms
+  when v128 values were pairs of words. wasmtime takes about 20 ms and
+  wazero about 39.
+
+**The profile (by wao, on main bf59978).** perf at 20 kHz on core 5,
+400,000 steps. Both runtimes spend all their guest time in f1053, wao 99.6%
+of its samples. Per loop, in ms at the benchmark's 20,000 steps:
+
+| Loop | wao | wasmtime | Instructions per unrolled iteration |
+|---|---|---|---|
+| L1 `y = y*0.999 + x*0.5` | 8.6 | 6.6 | 32 vs 23 |
+| L2 byte blend `(src*a + dst*(255-a)) >> 8` | 5.4 | 5.3 | 30 vs 26 |
+| L3 `v = max(v ^ (v >> 3), src)` | 13.4 | 8.1 | 41 vs 28 |
+
+These loops are throughput-bound, so the instruction count is the better
+guide. The extra instructions in L3, by cause:
+1. **About 4: vector loads and stores use no register offset.** wao has
+   `add x3, x0, x1; ldr q0, [x3]`, where wasmtime has
+   `ldr q25, [x23, w9, uxtw]`. The arm64 FORMS row for an indexed vector
+   load is "rejected".
+2. **About 3: no shift folded into an add.** wao has `lsl` + `add`, where
+   wasmtime has `add w9, w28, w5, lsl #2`. `OpScaled` (ADD with a shifted
+   register) is 64-bit only. A 32-bit add needs a W form, which is a FORMS
+   row.
+3. **About 2: loop-invariant scalar Vars are reloaded from their homes
+   every iteration** (`ldr x2, [sp, #72]`).
+   - f1053 has 24 scalar Vars. Each spans the whole function, because they
+     are Wasm locals that clang reuses for many values, and the entry block
+     sets them all. pinVars's span sharing therefore never applies.
+   - The 8 pinned registers (x19-x26) go to the heaviest Vars, and the
+     loops' base pointers lose.
+   - Scalar parts have no counterpart of the vector loop-entry rule.
+4. **About 4: `v128.load32_zero` is `ldr w` + `movi` + `ins`.** wasmtime
+   has `ldr w` + `fmov s, w`. Both stall on the move from the general
+   register (wao 10.6% of samples, wasmtime 16%).
+5. **wao's preemption poll**, about 3.5% of samples per loop. wasmtime runs
+   without an epoch check here.
+6. **Minor:** L2 narrows into V31 and then MOVs.
+
+The engine-only items (4 and 6) are the next entry. Items 1 and 2 need
+FORMS rows, and item 3 needs a design. All three wait for the user.
+
+## 2026-12-02 — Baseline engine: lane-0 loads and narrow destinations
+
+From wao's profile (previous entry). No API, no FORMS row, no IR change.
+
+**Lane-0 loads (arm64, amd64).** A vector insert into lane 0 of a zero
+vector (OpVZero, or an all-zero OpVConst), of a 32- or 64-bit load of the
+lane's width, becomes a new record, `bOpVScalar` (251). It reads the load
+in the FP bank and is the load's register itself, or a MOV of it. The load
+is then `ldr s`/`ldr d` into the vector register, through the existing FP
+load path with its address folds.
+- **Why the rest of the register is zero:**
+  - arm64's LDR S/D and amd64's MOVSS/MOVSD from memory zero it;
+  - so do the GP-to-FP moves (FMOV, MOVD, MOVQ), when the load's first use
+    is an integer one;
+  - so do the 8-byte reloads.
+- **The condition:** only pure records may lie between the load and the
+  insert. A call in between could leave the load in V8-V15, whose upper
+  halves C does not preserve.
+- **Not on loong64 or ppc64le:** their FP loads leave the rest of the
+  vector register undefined.
+- **amd64 coverage:** under SSE2 the legalizer builds the Builder's
+  InsertLane lane by lane before the engine sees it. Only raw
+  OpVZero/OpVInsertZero, which wao emits, reaches the new record.
+
+**Narrow destinations (arm64).** SQXTUN/SQXTN writes the low half and
+clears the high half, so a destination holding the second operand went
+through V31 and a MOV. The engine now keeps the destination away from that
+register while another FP register is free (`narrowAvoid`).
+
+**wao's f1053:**
+- L3: `ldr w4, [x0, x4]` + `movi` + `ins` becomes `ldr s1, [x0, x4]`, twice
+  per iteration, so 41 instructions become 37.
+- L2: the MOV after `sqxtun2` is gone, so 30 become 29.
+- Nothing else in the function changes.
+
+**Run time** (local kernels shaped like L3 and L2, arm64, core 5,
+GOMAXPROCS=1, ABBA over three rounds, median ns per 16-byte vector, equal
+checksums):
+
+| Kernel | main | new |
+|---|---|---|
+| L3 `v = max(v ^ (v >> 3), widen(load32_zero))` | 0.516 | 0.387 (-25%) |
+| L2 byte blend with a narrow | 1.042 | 1.024 (-1.7%) |
+
+**wao's measurement** (main bf59978 against this tree, arm64, core 5,
+GOMAXPROCS=1, ABBA, 6 runs each, identical checksums in all 24 runs):
+
+| ms | main | new |
+|---|---|---|
+| vector | 27.32 | 23.87 (-12.6%) |
+| calls | 385.2 | 386.7 (noise) |
+| memory | 157.4 | 157.3 |
+| sqlite | 1,762.4 | 1,762.9 |
+
+- The per-run vector times don't overlap: 27.3-27.4 against 23.8-23.9.
+- Compile time went from 0.295 to 0.303 s (mean of 8, +2.7%, close to
+  noise). The object shrank by 96 bytes, and 12 of 1,128 functions
+  changed.
+- wao confirmed `ldr s1, [x0, x4]` in L3 and no MOV after L2's narrow. All
+  of wao's suites pass, including its lower suite for amd64 under QEMU
+  and its end-to-end tests.
+- wasmtime takes about 20.0 ms.
+
+**Harness note:** the first L2 timing was 11 ns, because L2's code reused
+the address that L3's freed code had just left (TODO 2026-11-20, the
+reused-code-address slowdown). The harness now keeps every kernel mapped.
+
+**Listing differential (six targets):** no row changes (41,222 rows per
+target). The harness has no load into lane 0 of a zero vector, and no
+narrow whose destination took its second operand's register.
+
+**Tests:**
+- `TestBaselineVectorLaneLoadListing` checks every shape on arm64, and the
+  raw IR shape on amd64.
+  - Shapes: 32- and 64-bit lanes, raw IR, an integer use first, a call
+    after the insert, a widening loop, and an arm64 narrow whose second
+    operand has the lowest register.
+  - Control shapes that must keep the insert: a store or a call between the
+    load and the insert, lane 1, a loaded vector, a nonzero constant.
+  - Main fails every direct shape and the narrow.
+- `TestBaselineVectorLaneLoadRun` runs every shape at both tiers against
+  VectorsOff. On arm64 its callee also dirties the upper halves of V8-V15,
+  which C allows. `vectorClobberer` does not touch them, so without this
+  callee the call-between fault went unseen at run time.
+
+**Planted faults (arm64), all caught:**
+
+| Fault | Caught by |
+|---|---|
+| No purity check (a call between) | the run test (the upper-half callee), the listing test |
+| Any vector, not only zero | the run test, the listing test |
+| Any lane | the run test, the listing test |
+| No MOV when the registers differ | the run test |
+| The narrow avoids its first operand | the listing test |
+| A nonzero constant accepted as zero | the run test, the listing test |
+
+The straight-line shapes fail at TierBaseline only: TierOptimized lowers
+straight-line programs through SSA.
+
+**Gates:**
+- vet on all six targets;
+- the host suites, root and backend;
+- the allocation-checker and poison builds;
+- QEMU: root, compile and irconform on amd64, 386, riscv64, loong64 and
+  ppc64le.
+
+All pass.

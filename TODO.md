@@ -1411,6 +1411,24 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
     a front end's layout defeats the entry-state rules; a vector part
     read in blocks outside loops is still reloaded from its home in each
     block that reads it;
+  - wao's vector profile (JOURNAL 2026-12-02 "wao's vector benchmark:
+    vector Vars measured, then profiled"; wao 27.4 ms, wasmtime 20):
+    lane-0 loads into zero vectors on arm64 and amd64 and arm64 narrow
+    destinations, done (JOURNAL 2026-12-02 "Baseline engine: lane-0 loads
+    and narrow destinations"). Left:
+    - register-offset LDR Q and STR Q, and a 32-bit ADD with a shifted
+      register, on arm64 (FORMS rows, need approval);
+    - loop-invariant scalar Vars reloaded from their homes in loops that
+      call: f1053's 24 scalar Vars all span the function, so 8 pins go to
+      the heaviest (needs a design);
+    - the zero extension of a pinned Var's Get emitted as a MOV
+      (`mov x1, x19` in L3);
+    - lane-0 loads on loong64 and ppc64le, whose FP loads leave the rest of
+      the vector register undefined;
+    - under SSE2, the Builder's InsertLane into a constant is built lane by
+      lane, extracting the constant's lanes at run time;
+    - an all-zero VConst whose only use became a lane-0 load stays pinned
+      and loaded at entry;
     masks across blocks and in Vars (lanes today); amd64 SSE4.1/4.2 rows
     (PCMPEQQ, PCMPGTQ, PBLENDVB) under a CPU profile, which the SSE2
     sequences stand in for;

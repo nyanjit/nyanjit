@@ -216,4 +216,9 @@ that (see the pinned-constant outcome). wao measures it.
   all four targets; the new code has no vector stack access on loop paths
   without calls.
 - **Planted faults:** 7, all caught.
-- **wao's measurement:** pending.
+- **wao's measurement:** no change. Vector stayed at 27.4 ms, and calls,
+  memory and sqlite were noise; compile time 0.29 -> 0.28 s, the object
+  +0.05%. f1053's Q stack accesses fell from 20 to 13, but the removed
+  loads and stores were off the critical path of wao's loops. The keep
+  rule was not met; the user kept the change (JOURNAL 2026-12-02 "wao's
+  vector benchmark: vector Vars measured, then profiled").
