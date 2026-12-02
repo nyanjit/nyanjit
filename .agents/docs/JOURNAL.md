@@ -8776,3 +8776,170 @@ sqlite is now wao's only workload behind wasmtime: 1.75 s against 1.37 s.
 
 All pass. The first gate run overlapped an edit to the shift fold's
 address condition, so the whole gate was run again on the final code.
+
+## 2026-12-02 — wao's measurement of the arm64 shifted ADD
+
+Follow-up to "arm64 ADD with a shifted register in the baseline engine"
+(2026-12-02), which landed before wao measured it. Setup: main 9e41fd3
+against the round's frozen tree, both built from wao's current tree. arm64,
+core 5, GOMAXPROCS=1, ABBA, 6 runs each, after the machine had been quiet
+for 15 s. Checksums are identical in all 24 runs.
+
+| ms | main | shifted ADD |
+|---|---|---|
+| memory | 147.2 | 139.2 (-5.4%) |
+| sqlite | 1,779.4 | 1,741.8 (-2.1%) |
+| vector | 18.95 | 18.47 (-2.5%) |
+| calls | 385.8 | 385.8 |
+
+- sqlite's per-run ranges don't overlap: 1,773-1,789 against 1,737-1,752.
+- Compile time went from 0.433 to 0.419 s (mean of 8). Both are higher than
+  earlier measurements because of other load on the host; the ratio holds.
+- The object shrank by 14,208 bytes (-0.5%), and 569 of 1,128 functions
+  changed.
+- f1053 has 29 shifted ADDs, against none on main. L3 is 27 instructions
+  per iteration.
+- All of wao's suites pass, including its lower suite for amd64 under
+  QEMU and its end-to-end tests.
+
+The local kernels had not moved, because their removed shifts were off the
+critical path. wao's scalar code gains more, because there the shifts feed
+address arithmetic.
+
+## 2026-12-02 — Baseline engine: scalar Vars enter call-free loops in registers
+
+Design: `.agents/docs/scalar-var-registers-design.md`. The user approved it
+on 2026-12-02 as recommended: the rule for call-free loops, with clean
+entry; the sqlite work comes before per-loop pinning. No API, no FORMS row,
+no IR change.
+
+**Problem:** wao's vector loops reloaded loop-invariant scalar Vars from
+their homes on every iteration: L1, L2 and L3 of f1053 had 1, 1 and 2
+reloads.
+- f1053's 24 scalar Vars all span the function (Wasm locals that the entry
+  block sets), so the 8 pins go to the heaviest Vars.
+- An unpinned part enters a block in a register only when the first edge
+  has it in one, and scalar parts had no loop-entry rule.
+
+**Change:**
+1. **Loop entry.** On the first edge into a loop header, if no block of the
+   loop calls, each unpinned scalar part the loop reads that the edge has
+   in no register gets a free register of its bank, leaving `pinFree`. The
+   edge loads it once. This is the vector loop-entry rule widened:
+   `lparts`, `lbit` and `lread` (renamed from `vparts`, `vbit` and
+   `vread`) now hold every non-immutable part, vectors first, and
+   `findLoops` (renamed from `vectorLoops`) also records, per loop, the
+   parts it writes and whether it calls.
+2. **Clean entry.** A part the loop never writes enters clean: the entry
+   records that the home holds the content too (`stored`, as value entries
+   have). An edge that has the part dirty stores it first.
+   - A carried part that is clean also enters its next block clean. That
+     is the loop-entry content, or a part written back before a call. A
+     store that main's code repeats in a loop header can then move to the
+     edges entering the loop: wao's f409 loses a per-iteration
+     `str x0, [sp, #24]` this way, and gains three stores on entry edges.
+   - The design described clean entry only for the loop-entry loads. This
+     carried case is the same mechanism, and it is reported to the user.
+3. **Vector parts:** the call-join rule stays theirs alone, and their
+   listings do not change.
+
+**wao's f1053:** L1, L2 and L3 load their invariant Vars once, before the
+loop. L3 goes from 27 to 25 instructions. The function shrinks by 4 lines,
+with 7 fewer stack references.
+
+**wao's 1,128 functions** (the sqlite build's dump, arm64): 19 change.
+Listing lines go from 674,116 to 674,035, and stack references from 90,770
+to 90,690. Three functions grow by one or two instructions.
+
+**Rejected, measured on the prototype** (every variant that also applies the
+rule in loops that call made code bigger and added stack accesses on
+call-free loop paths; see the design):
+- **Caller-saved registers in calling loops:** +6.4% lines, +52% such
+  accesses.
+- **Free callee-saved registers only:** +0.4% lines, +3%.
+
+The causes: a caller-saved register is lost at every call and reloaded on
+every edge after it, and the one free callee-saved register is the one kept
+for values live across calls. Pins chosen per loop are the alternative,
+after the sqlite work.
+
+**Listing differential (six targets):** 3 rows change, amd64's
+`vector-var-scopes-16x8` and 386's `vector-var-scopes-2x64` and `-4x64`,
+all under Harden. Harden lowers vectors as scalar lanes, which become
+scalar Vars in a call-free loop. A copy with the rule and clean carrying
+switched off matches main on every row of every target.
+
+**Tests:**
+- `TestBaselineScalarVarListing` (arm64): call-free loops reading 1, 3 and
+  20 unpinned Vars, a loop that writes one, a loop with a second exit
+  block, and a merge after the loop that writes them on one path. None has
+  a stack access in the loop, apart from those of "many" beyond the free
+  registers and the loop counter, which main spills too. A loop with a
+  call keeps its loads. Main fails every call-free shape.
+- `TestBaselineScalarVarRun` runs every shape at both tiers against a Go
+  model, with a callee that writes the caller-saved registers, a call
+  after the loop, and `buf` kept live across that call. A stale home
+  therefore shows.
+
+**Planted faults, all caught:**
+
+| Fault | Caught by |
+|---|---|
+| Clean entry for a part the loop writes | the listing test (a store per iteration) |
+| No store on an edge that has a clean-entry part dirty | the run test ("merge") |
+| Both of these | the run test, `TestScopedVarsSweep` |
+| The rule in loops that call | the call-join and call-reserve listing tests |
+| A clean entry without its home claim | the listing test |
+| The call-join rule applied to scalar parts | the call-join and call-reserve listing tests |
+
+Dropped: marking a carried part clean while it is dirty. The edge stores it
+anyway, so the code stays correct and only gains a store.
+
+The "merge" shape first passed with the edge store removed: the merged Var
+survived the call in a free callee-saved register. Keeping `buf` live across
+the call took that register and exposed the fault.
+
+**Gates:**
+- vet on all six targets;
+- the host suites;
+- the allocation-checker and poison builds;
+- QEMU: root, compile and irconform on amd64, 386, riscv64, loong64 and
+  ppc64le.
+
+All pass, with two failures along the way:
+- **The flaky timing test.** TestVariableSlotsSortScaling, the
+  load-sensitive timing test in TODO, failed in the parallel host run and
+  in two poison runs. It measures slot layout, which this change does not
+  touch, and its timings match on main and on this tree. It passed alone,
+  and the full poison compile package then passed on both trees.
+- **386 under QEMU** failed the new listing test: the Builder checks its
+  64-bit call target against a 32-bit host. The test lowers for arm64
+  only, and now skips on 32-bit hosts.
+
+**wao's measurement** (main 2e475ec against this tree, both built from
+wao's current tree; arm64, core 5, GOMAXPROCS=1, ABBA, 6 runs each, after
+the host had been quiet for 15 s; checksums identical in all 24 runs):
+
+| ms | main | new |
+|---|---|---|
+| vector | 18.47 | 17.50 (-5.3%) |
+| sqlite | 1,737.1 | 1,741.0 (flat) |
+| memory | 139.3 | 139.1 |
+| calls | 385.6 | 385.8 |
+
+- The vector runs don't overlap: 18.4-18.5 against 17.5-17.6. sqlite's
+  ranges overlap: 1,732-1,741 against 1,735-1,747.
+- The object shrank by 256 bytes, and 20 of 1,128 functions changed.
+- All of wao's suites pass, including its lower suite for amd64 under
+  QEMU and its end-to-end tests.
+- wao saw compile time go from 0.304 to 0.316 s (+4%, near noise).
+  Lowering all 1,128 functions here, on core 5 with ABBA over two rounds,
+  took the same time on both trees: medians 333-343 ms on main and
+  334-340 ms with the change.
+- With this change, wao's vector benchmark (17.5 ms) is ahead of
+  wasmtime's (about 20 ms).
+- **Keep rule:** wao faster beyond noise, nothing slower. Met.
+
+wao has reverted its 32-bit compare change, which made no measurable
+difference. The extension chains in sqlite (SXTB, then UBFX #0,#32, then
+SXTW) are nyanjit's to address.

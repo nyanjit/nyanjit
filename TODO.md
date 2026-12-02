@@ -1429,9 +1429,11 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
       a 64-bit compare), register moves at block edges and before
       addresses, and values saved around a comparator call in f412's
       loop. Wait for wao's 32-bit compares, then re-profile;
-    - loop-invariant scalar Vars reloaded from their homes in loops that
-      call: f1053's 24 scalar Vars all span the function, so 8 pins go to
-      the heaviest (needs a design);
+    - loop-invariant scalar Vars in call-free loops enter them in
+      registers, done (JOURNAL 2026-12-02 "Baseline engine: scalar Vars
+      enter call-free loops in registers"). Left: loops that call, where
+      every variant measured was worse; pins chosen per loop would serve
+      them, after the sqlite work (user's order);
     - the zero extension of a pinned Var's Get emitted as a MOV
       (`mov x1, x19` in L3);
     - lane-0 loads on loong64 and ppc64le, whose FP loads leave the rest of
