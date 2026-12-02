@@ -130,6 +130,15 @@ type baselineAllocState struct {
 	vprop, vpropStart []int32  // placeVectorReloads's successor lists
 	vpred, vpredStart []int32  // and predecessor lists
 	vonEdge           []uint16 // and the reloads on each predecessor's edge
+	// vparts lists the first 64 vector Var parts: vbit holds, per part,
+	// its bit among them or 0, and vread, per block, those its Gets read
+	// (pinVars). Once vloops is set (vectorLoops), loopHead holds, per
+	// block, the header of the innermost loop containing it or -1, and
+	// loopReads, per header, the parts of vparts its loop reads.
+	vparts                     []int32
+	vbit, vread, loopReads     []uint64
+	vloops                     bool
+	loopHead, loopEnd, loopTop []int32
 	// spanLo and spanHi bound, per Var part, the blocks it is live in or
 	// set by. pinOcc holds, per pinned register in pinVars's order, the
 	// blocks its parts span, then per bank the blocks where every register
@@ -390,8 +399,25 @@ func (e *baselineEngine) pinVars() {
 	// once and reload after calls (pinVectors).
 	a.vpins, a.vpinned = a.vpins[:0], 0
 	vectors := e.vectorConsts && (e.archID == archARM64 || e.archID == archAMD64)
+	a.vparts, a.vloops = a.vparts[:0], false
 	if len(e.partVar) == 0 && !consts && !vectors || e.hasGoCall {
 		return
+	}
+	// Vector parts stay out of caller-saved registers at call joins only
+	// outside the loops that read them (fixState).
+	if len(e.partVar) != 0 {
+		a.vbit = growUint64(a.vbit, len(e.partVar))
+		for p := range e.partVar {
+			a.vbit[p] = 0
+			if v := &e.vars[e.partVar[p]]; v.bits == 128 && !v.immutable && len(a.vparts) < 64 {
+				a.vbit[p] = 1 << len(a.vparts)
+				a.vparts = append(a.vparts, int32(p))
+			}
+		}
+		if len(a.vparts) != 0 {
+			a.vread = growUint64(a.vread, len(e.blocks))
+			clear(a.vread)
+		}
 	}
 	if consts {
 		a.constHash = [2 * maxPinConsts]int8{}
@@ -446,6 +472,9 @@ func (e *baselineEngine) pinVars() {
 			}
 			p := v.part + int32(r.imm)
 			a.weight[p] += w
+			if r.op == ir.OpGet && len(a.vparts) != 0 {
+				a.vread[b] |= a.vbit[p]
+			}
 			if live {
 				e.markPart(int32(b), p, r.op == ir.OpSet)
 			}
@@ -2133,8 +2162,19 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 	}
 	// Where another predecessor calls, the parts the block does not read
 	// first stay out of caller-saved registers: that path would reload
-	// each of them after its call (callJoin).
+	// each of them after its call (callJoin). No register keeps a vector
+	// across a call, so a vector part the block's loop reads stays in its
+	// register: the calling paths store and reload it, the others do not.
 	join := e.callJoin(t)
+	reads := uint64(0)
+	if len(a.vparts) != 0 {
+		if !a.vloops {
+			e.vectorLoops()
+		}
+		if h := a.loopHead[t]; h >= 0 {
+			reads = a.loopReads[h]
+		}
+	}
 	e.forEachEndPart(a.block, func(p int32) {
 		if !e.partLiveIn(t, p) || !e.partActive(p, tb.first) {
 			return
@@ -2145,15 +2185,76 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 		}
 		s := &a.vs[c]
 		if s.reg >= 0 && taken&regBit(s.reg) == 0 && a.pinned&regBit(s.reg) == 0 {
-			if join && e.m.saved&regBit(s.reg) == 0 && !e.partReadFirst(t, p) {
+			if join && e.m.saved&regBit(s.reg) == 0 && !e.partReadFirst(t, p) && (reads == 0 || reads&a.vbit[p] == 0) {
 				return
 			}
 			taken |= regBit(s.reg)
 			a.states = append(a.states, bEntry{kind: ePart, id: uint32(p), loc: int16(s.reg)})
 		}
 	})
+	// The vector parts a loop reads enter it in registers: those this edge
+	// has in none are loaded once, here, into free ones, leaving pinFree.
+	if reads != 0 && a.loopHead[t] == t && a.block < t {
+		free := a.free & e.m.allocatable &^ a.pinned &^ taken &^ e.m.vectorLock & bankMask(bankFP)
+		room := bits.OnesCount64(free) - pinFree
+		listed := uint64(0)
+		for _, en := range a.states[tb.stateStart:] {
+			if en.kind == ePart {
+				listed |= a.vbit[en.id]
+			}
+		}
+		for m := reads &^ listed; m != 0 && room > 0; m &= m - 1 {
+			p := a.vparts[bits.TrailingZeros64(m)]
+			if !e.partLiveIn(t, p) || !e.partActive(p, tb.first) {
+				continue
+			}
+			r := int8(bits.TrailingZeros64(free))
+			free &^= regBit(r)
+			room--
+			a.states = append(a.states, bEntry{kind: ePart, id: uint32(p), loc: int16(r)})
+		}
+	}
 	tb.stateN = int32(len(a.states)) - tb.stateStart
 	tb.fixed = true
+}
+
+// vectorLoops finds, per block, the innermost loop containing it, and per
+// loop the vector parts it reads (loopHead, loopReads). Loops are those
+// block depth sees: an edge back in layout order closes one, which spans
+// from its target, the header, to the latest such edge's source.
+func (e *baselineEngine) vectorLoops() {
+	a := &e.alloc
+	n := len(e.blocks)
+	a.vloops = true
+	a.loopHead = growInt32(a.loopHead, n)
+	a.loopEnd = growInt32(a.loopEnd, n)
+	a.loopReads = growUint64(a.loopReads, n)
+	open := a.loopTop[:0]
+	for b := range int32(n) {
+		end := int32(-1)
+		for _, p := range a.preds[a.predStart[b]:a.predStart[b+1]] {
+			end = max(end, p)
+		}
+		if end < b {
+			end = -1
+		}
+		for len(open) != 0 && a.loopEnd[open[len(open)-1]] < b {
+			open = open[:len(open)-1]
+		}
+		a.loopEnd[b], a.loopReads[b], a.loopHead[b] = end, 0, -1
+		if end >= 0 {
+			open = append(open, b)
+		}
+		if len(open) != 0 {
+			a.loopHead[b] = open[len(open)-1]
+		}
+		if e.blocks[b].reach {
+			for _, h := range open {
+				a.loopReads[h] |= a.vread[b]
+			}
+		}
+	}
+	a.loopTop = open[:0]
 }
 
 // callJoin reports whether a predecessor of block t other than the current

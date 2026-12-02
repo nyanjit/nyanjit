@@ -22,8 +22,10 @@ import (
 // in Vars across loops, diamonds and C calls, and reuse vectors defined
 // before the loop, at both tiers, against the same program with
 // VectorsOff, whose vectors are scalar lanes: the engine keeps them as
-// native 128-bit pieces across blocks, and keeps the loop's vector
-// constants in pinned registers. The callee clobbers every caller-saved
+// native 128-bit pieces across blocks, keeps the loop's vector constants
+// in pinned registers, and keeps the Vars in registers through loops
+// that call (a yield block, an inner loop of calls, a call before the
+// loop). The callee clobbers every caller-saved
 // vector register, and the upper halves of the callee-saved ones, as C
 // allows.
 func TestBaselineVectorControlRandom(t *testing.T) {
@@ -40,7 +42,7 @@ func TestBaselineVectorControlRandom(t *testing.T) {
 	failures := 0
 	for seed := range seeds {
 		r := rand.New(rand.NewSource(int64(seed)))
-		g := newVectorProgramGen(r, rand.New(rand.NewSource(int64(seed)+1<<20)), callback)
+		g := newVectorProgramGen(r, rand.New(rand.NewSource(int64(seed)+1<<20)), rand.New(rand.NewSource(int64(seed)+2<<20)), callback)
 		p, err := testFinishRaw(g.b)
 		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
@@ -109,9 +111,19 @@ type vectorProgramGen struct {
 	seen   [][]byte
 }
 
+// The loop shapes newVectorProgramGen draws, from a third source, when the
+// program calls: a call before the loop, so the Vars enter it from their
+// homes; an inner loop of calls that reads no vector; a yield block that
+// calls before every fourth back edge.
+const (
+	shapeCallBefore = 1 << iota
+	shapeInnerCalls
+	shapeYield
+)
+
 var randomVectorTypes = []ir.Type{ir.Vec(16, 8), ir.Vec(8, 16), ir.Vec(4, 32), ir.Vec(2, 64), ir.Vec(8, 32), ir.Vec(4, 64)}
 
-func newVectorProgramGen(r, consts *rand.Rand, callback uintptr) *vectorProgramGen {
+func newVectorProgramGen(r, consts, shapes *rand.Rand, callback uintptr) *vectorProgramGen {
 	g := &vectorProgramGen{r: r, b: n.NewBuilder(), callback: callback, consts: consts}
 	g.typ = randomVectorTypes[r.Intn(len(randomVectorTypes))]
 	g.size = int(g.typ.Bits() / 8)
@@ -133,6 +145,14 @@ func newVectorProgramGen(r, consts *rand.Rand, callback uintptr) *vectorProgramG
 	}
 	g.scalar = b.Var(b.ConstBits(64, r.Uint64()))
 	i := b.Var(count)
+	shape := 0
+	if g.calls {
+		shape = shapes.Intn(8)
+	}
+	j := b.Var(b.ConstNative(0))
+	if shape&shapeCallBefore != 0 {
+		b.Set(g.scalar, b.Xor(b.Get(g.scalar), b.CastUnsigned(b.CallC(b.ConstNative(g.callback), b.ConstNative(3)), 64)))
+	}
 	loop := b.NewLabel()
 	b.Bind(loop)
 	// A constant built where the loop starts, which every later block in
@@ -143,9 +163,31 @@ func newVectorProgramGen(r, consts *rand.Rand, callback uintptr) *vectorProgramG
 		b.Set(v, b.Add(b.Get(v), head))
 	}
 	g.statements(2+r.Intn(8), i, at, nv+no, 0)
+	if shape&shapeInnerCalls != 0 {
+		inner, done := b.NewLabel(), b.NewLabel()
+		b.Set(j, b.ConstNative(0))
+		b.Bind(inner)
+		b.Branch(b.CompareImmediate(b.Get(j), ir.BranchAboveEqual, 2), done)
+		b.Set(g.scalar, b.Add(b.Get(g.scalar), b.CastUnsigned(b.CallC(b.ConstNative(g.callback), b.Get(j)), 64)))
+		b.Set(j, b.Add(b.Get(j), b.ConstNative(1)))
+		b.Jump(inner)
+		b.Bind(done)
+		g.statements(1+r.Intn(3), i, at, nv+no, 0)
+	}
 	next := b.Sub(b.Get(i), b.ConstNative(1))
 	b.Set(i, next)
-	b.Branch(b.Compare(next, ir.BranchNotEqual, b.ConstNative(0)), loop)
+	if shape&shapeYield != 0 {
+		slow, exit := b.NewLabel(), b.NewLabel()
+		b.Branch(b.IsZero(b.And(b.Get(i), b.ConstNative(3))), slow)
+		b.Branch(b.Compare(b.Get(i), ir.BranchNotEqual, b.ConstNative(0)), loop)
+		b.Jump(exit)
+		b.Bind(slow)
+		b.Set(g.scalar, b.RotateLeft(b.Xor(b.Get(g.scalar), b.CastUnsigned(b.CallC(b.ConstNative(g.callback), b.Get(i)), 64)), 3))
+		b.Branch(b.Compare(b.Get(i), ir.BranchNotEqual, b.ConstNative(0)), loop)
+		b.Bind(exit)
+	} else {
+		b.Branch(b.Compare(next, ir.BranchNotEqual, b.ConstNative(0)), loop)
+	}
 	if consts.Intn(2) == 0 {
 		// The returning block reads loop constants again, after a call
 		// when the program calls: the head constant's own value, and a new
