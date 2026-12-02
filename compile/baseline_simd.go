@@ -200,6 +200,9 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 		o, lane, bits, vector = bOpVExtract, ins.Bits, ins.Bits, true
 	case ir.OpVInsert, ir.OpVInsertZero:
 		o = bOpVInsert
+		if e.loadIntoZero(id, ins, lane) {
+			o = bOpVScalar
+		}
 	case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor:
 		o = bOpVBinary
 	case ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight:
@@ -281,13 +284,16 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 	// Each operand precedes it, and is a vector where the shape reads one
 	// in the FP bank.
 	ops := [3]int{ins.A, ins.B, ins.C}
+	if o == bOpVScalar {
+		ops[0] = ins.B
+	}
 	for j := 0; j < int(shape.operands); j++ {
 		x := ops[j]
 		if uint(x) >= uint(id) || !baselineValue[e.recs[x].op] {
 			_, err := e.operand(id, x, ins)
 			return err
 		}
-		if e.isVector(uint32(x)) != (shape.fpUse&(1<<j) != 0 || o == bOpCopy) {
+		if e.isVector(uint32(x)) != (shape.fpUse&(1<<j) != 0 && o != bOpVScalar || o == bOpCopy) {
 			return baselineInvalid(id, ins.Op, "operand %d is not of the operation's kind", x)
 		}
 		switch j {
@@ -315,7 +321,40 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 }
 
 // isVectorRecord reports whether o is a vector record's opcode.
-func isVectorRecord(o ir.Opcode) bool { return o >= bOpVLoad && o <= bOpVShuffle || o == bOpVSelect }
+func isVectorRecord(o ir.Opcode) bool {
+	return o >= bOpVLoad && o <= bOpVShuffle || o == bOpVSelect || o == bOpVScalar
+}
+
+// bOpVScalar is a vector whose lane 0 is scalar a, read in the FP bank, and
+// whose other lanes are zero. a is a load of the lane's width (loadIntoZero),
+// so its FP register already holds that vector.
+const bOpVScalar ir.Opcode = 251
+
+// loadIntoZero reports whether vector insert id (ins) puts a load into lane
+// 0 of a zero vector (OpVZero or an all-zero OpVConst), on arm64 or amd64,
+// with only pure records between the load and the insert. Read in the FP
+// bank, the load is the vector itself: arm64's LDR S and LDR D and amd64's
+// MOVSS and MOVSD from memory zero the rest of the register, and so do the
+// GP-to-FP moves (FMOV, MOVD and MOVQ) and the 8-byte reloads of a load
+// first defined in a general register. No call lies in between, so no
+// callee-saved register that keeps only 64 bits has held it.
+func (e *baselineEngine) loadIntoZero(id int, ins *ir.Instruction, lane uint8) bool {
+	if e.archID != archARM64 && e.archID != archAMD64 || ins.Imm != 0 || uint(ins.A) >= uint(id) || uint(ins.B) >= uint(id) {
+		return false
+	}
+	if z := &e.recs[ins.A]; z.op != bOpVZero && (z.op != bOpVConst || e.vconsts[z.imm] != [2]uint64{}) {
+		return false
+	}
+	if r := &e.recs[ins.B]; !(r.op == ir.OpLoad32 && lane == 32 || r.op == ir.OpLoad64 && lane == 64) {
+		return false
+	}
+	for k := ins.B + 1; k < id; k++ {
+		if !baselineShapes[e.recs[k].op].pure {
+			return false
+		}
+	}
+	return true
+}
 
 // bOpVSelect is a mask select: a the mask, b and c the vectors where it is
 // set and clear. It takes the number below bOpCopy.
@@ -441,6 +480,11 @@ func (e *baselineEngine) lowerVector(r *bRec, dst int8, src [3]int8) {
 		p.sub, p.c, p.d = uint8(ir.OpSelect), src[1], src[2]
 	case bOpVInsert:
 		p.sub, p.c = uint8(r.x), src[1]
+	case bOpVScalar:
+		if dst != src[0] {
+			e.put(bPhys{k: pkMove, w: 128, a: dst, b: src[0]})
+		}
+		return
 	case bOpVShift:
 		p.sub = uint8(r.x)
 		if o := ir.Opcode(r.x); e.archID == archARM64 && p.a == p.b && (o == ir.OpRotateLeft || o == ir.OpRotateRight) {

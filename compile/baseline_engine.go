@@ -396,6 +396,7 @@ var baselineShapes = func() (s [256]opShape) {
 	s[bOpVSplat] = opShape{operands: 1, defFP: true, pure: true, value: true, ok: true}
 	s[bOpVExtract] = opShape{operands: 1, fpUse: 1, pure: true, value: true, ok: true}
 	s[bOpVInsert] = opShape{operands: 2, fpUse: 1, defFP: true, pure: true, value: true, ok: true}
+	s[bOpVScalar] = opShape{operands: 1, fpUse: 1, defFP: true, pure: true, value: true, ok: true}
 	s[bOpVBinary] = opShape{operands: 2, fpUse: 3, defFP: true, pure: true, value: true, ok: true}
 	s[bOpVShift] = opShape{operands: 1, fpUse: 1, defFP: true, pure: true, value: true, ok: true}
 	s[bOpVConst] = opShape{defFP: true, pure: true, value: true, ok: true}

@@ -167,7 +167,7 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 		if r.fl&rfDefFP != 0 || (r.op == ir.OpLoad32 || r.op == ir.OpLoad64) && e.fpLoad(i, r) {
 			bank = bankFP
 		}
-		dst = e.def(i, bank, 0)
+		dst = e.def(i, bank, e.narrowAvoid(i, r, src))
 	}
 	if err := e.arch.lower(e, r, dst, src); err != nil {
 		return err
@@ -188,6 +188,20 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 		e.defined(i)
 	}
 	return nil
+}
+
+// narrowAvoid is the register that vector record i (r), with operands in
+// src, should not take while another is free: on arm64 a narrow writes its
+// low half first, so a destination holding its second operand would go
+// through V31 and a MOV.
+func (e *baselineEngine) narrowAvoid(i uint32, r *bRec, src [3]int8) uint64 {
+	if e.archID != archARM64 || r.op != bOpVBinary || ir.Opcode(r.x) != ir.OpVNarrowSigned && ir.Opcode(r.x) != ir.OpVNarrowUnsigned || src[1] < 0 || src[1] == src[0] {
+		return 0
+	}
+	if e.alloc.free&^regBit(src[1])&^e.vectorLock(i)&bankMask(bankFP) == 0 {
+		return 0
+	}
+	return regBit(src[1])
 }
 
 // fpMemoryAccess reports whether r is a 32- or 64-bit access in native
