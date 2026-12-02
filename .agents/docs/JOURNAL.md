@@ -8943,3 +8943,164 @@ the host had been quiet for 15 s; checksums identical in all 24 runs):
 wao has reverted its 32-bit compare change, which made no measurable
 difference. The extension chains in sqlite (SXTB, then UBFX #0,#32, then
 SXTW) are nyanjit's to address.
+
+## 2026-12-02 — wao's sqlite instruction mix from Arm SPE
+
+Follow-up to wao's sqlite profile (in "arm64 ADD with a shifted register in
+the baseline engine", 2026-12-02). wao sampled both JITs with Arm SPE
+(precise PC, every 4,096 operations) on nyanjit main 06cc078; the report is
+under `.agents-workspace/tmp/sqlite-prof-20261202/REPORT.md`. wao reverted
+its 32-bit compare change, which made no measurable difference.
+
+Guest samples: wao about 6.18 M, wasmtime about 4.58 M (1.35x); wao later
+reported its corrected count of executed instructions as 1.59x wasmtime's.
+Extra samples by class, in thousands:
+
+| Class | wao | wasmtime | Extra |
+|---|---|---|---|
+| extensions (sxt*/uxt*/ubfx) | 419 | 37 | +382 |
+| loads, not from the stack | 1,026 | 761 | +265 |
+| other ALU | 1,550 | 1,304 | +246 |
+| conditional branches | 690 | 445 | +245 |
+| stores to the stack | 682 | 451 | +231 |
+| register-to-register mov | 415 | 267 | +148 |
+| compares | 163 | 103 | +59 |
+| loads from the stack | 690 | 638 | +52 |
+| loads from ctx (x27) | 49 | 7 | +41 |
+
+The extensions, as shares of all wao guest samples:
+- `ldrb w`, `sxtb`, `ubfx #0,#32` (i32.load8_s): about 3.3%. A
+  sign-extending load (`ldrsb w`) would remove both extensions; the IR has
+  no signed narrow load today.
+- `ubfx #0,#32` after an instruction that already zeroed the upper half:
+  about 1.8%.
+- `ubfx #0,#16` before `strh`: about 0.6%. wao narrows to 16 bits because
+  OpStore16 accepts only 16- or 64-bit values.
+- `ubfx #0,#32` after `blr` (call results): 0.27%.
+
+Things wao controls, as ceilings (6 runs each, current build 1,742.0 ms):
+no store bounds checks 1,712.0 ms (-1.7%); no preemption polls 1,806.0 ms
+(+3.7%, slower, so not a lever).
+
+## 2026-12-02 — Baseline engine: pins chosen per loop
+
+Design: `.agents/docs/loop-pins-design.md`. Follows "Baseline engine: scalar
+Vars enter call-free loops in registers" (2026-12-02), whose rule leaves
+loops that call. No API, no FORMS row, no IR change.
+
+**Decision:** landed on the user's word ("per-loop pinning would make sense
+anyway. Land it first"), although wao measured no gain. I recommended
+keeping it in scratch, because it adds allocator machinery and 0.4% of code
+for nothing measurable today.
+
+**Change:**
+1. `loopPins` (with span sharing only, general registers only) picks, per
+   innermost loop, pinned registers whose function-wide parts the loop
+   hardly touches, and gives them to the unpinned parts it touches most.
+   Weights count the accesses that reach memory unpinned (a block's reads
+   before its first write, and its writes), by block depth. A swap must
+   beat the owner's weight plus a store and a load on every edge into and
+   out of the loop. Registers with no owner are skipped: blocks allocate
+   them.
+2. `pinAt(p, b)` gives a part's pinned register in a block. Every reader of
+   `pinReg` that depends on the block uses it.
+3. `pinTransfers` queues the moves on an edge between blocks of different
+   swap sets: the outgoing part to its home, the incoming part from another
+   pinned register, from the source's content for it, or from its home.
+4. An `ePart` entry for a part pinned at the source is filled from that
+   register.
+5. Its scratch lives in the allocator state across functions. A first
+   version allocated it per function: +2.2% allocations over wao's 1,128
+   functions (about 9 per function), and the same listings.
+
+**Bugs found while building it:**
+- **Stale homes:** an edge filled the incoming register from the part's
+  home while the source still held it dirty in a register, before the
+  edge's dirty store. Fixed by moving the source's content (`addMove`).
+- **Unowned registers:** swapping a register with no function-wide owner
+  took one the blocks allocate. Now skipped.
+
+**Tests:**
+- `TestBaselineLoopPinListing` (arm64): nine heavy Vars in a hot nested
+  loop take the pins; a following loop that calls reads six light Vars.
+  Shapes: basic, a light write, a heavy write every 8th iteration, a second
+  exit, a nested light loop, two light loops in sequence, a call only every
+  8th iteration from a block jumping back to the header, and a light write
+  before a loop that a branch can skip. At most 2 stack accesses in the
+  light loop (count and callee, which the call clobbers). With the feature
+  switched off, 6 of the 8 shapes fail with 4 to 11 accesses. "nested"
+  passes because its innermost loop does not call, and the call-free rule
+  covers it.
+- `TestBaselineLoopPinRun` runs every shape at both tiers against a Go
+  model.
+- `TestBaselineScalarVarListing`: its "call" shape no longer expects the
+  loop's loads, since that loop now takes pins.
+
+**Planted faults** (one at a time, `./compile`, `varfuzz` and
+`scenariofuzz`), all caught:
+
+| Fault | Caught by |
+|---|---|
+| No store of the outgoing part at a loop edge | TestBaselineCallReserve, TestLegacyCorpus |
+| The incoming part from its home, not the source's content | TestBaselineCallReserve, TestBaselineLoopPinRun |
+| End parts by the function-wide pin | TestBaselineVectorControlRandom, TestScenarioTrace |
+| An `ePart` entry from the home for a part pinned at the source | TestBaselineLoopPinRun ("skip") |
+| Block entry by the function-wide pin | a panic in the compile tests |
+| `setVar` by the function-wide pin | TestScopedVarsSweep, TestScenarioTrace |
+
+The `ePart` fault passed every test until the "skip" shape existed. Three
+other planted faults were dropped as dead or defensive code.
+
+**Listing differential (six targets, 41,222 rows each):** amd64 1,035
+rows change, arm64 1,176, riscv64 889, loong64 885, ppc64le 1,104, 386
+none. A copy with
+the feature switched off matches main on every row of every target. The
+scratch-reuse edit changes no listing on any target, nor any of wao's
+1,128 arm64 functions.
+
+**wao's 1,128 functions** (arm64, static): 102 change. Listing lines
+674,035 -> 675,959 (+0.3%), stack references 90,690 -> 91,486, spills and
+reloads weighted by block depth 510.9M -> 498.1M (-2.5%), unweighted
+65,502 -> 66,308 (+1.2%).
+
+**wao's measurement** (main against the round's frozen tree, 8 runs each,
+identical checksums; another job ran on the host during the timings):
+
+| ms | main | per-loop pins |
+|---|---|---|
+| sqlite | 1,782.8 | 1,785.6 (flat) |
+| calls | 387.5 | 387.1 |
+| memory | 139.5 | 139.2 |
+| vector | 17.76 | 17.72 |
+
+- The hardware counters settle it: sqlite executes 34.124G instructions on
+  main and 34.118G with the change (-0.02%).
+- The object grows by 0.4% (+11.8 KB), and 103 functions change.
+- **Why no gain:** the swaps land mostly in loops that run little. The hot
+  loops of wao's sampling profile (f412, f77, f340, f1034, f864) gain
+  little or nothing: f412's Vars are pinned already, and its stack traffic
+  is values saved around the comparator call, which pins do not touch.
+- **Lesson:** the static depth-weighted estimate (-2.5%) did not predict
+  run time. Listing-based loop depth is also meaningless for wao functions
+  that jump backward out of line; the engine's own block depth, with stubs
+  counted as cold, was the better static metric, and it still missed.
+
+**Compile time** (wao's 1,128 functions on arm64, core 5, GOMAXPROCS=1,
+ABBA, 8 runs each, on a quiet host): medians 340.4 -> 343.9 ms (+1.0%;
+ranges 338.2-342.2 against 342.5-345.0, no overlap). Allocations 478,238
+-> 478,991 per pass (+0.16%); the first version, with per-function
+scratch, made 488,950 (+2.2%).
+
+**Gates:**
+- vet on all six targets;
+- the host suites, root and backend;
+- the allocation-checker and poison builds;
+- QEMU: root, compile and irconform on amd64, 386, riscv64, loong64 and
+  ppc64le.
+
+All pass. The QEMU runs and the first host gate ran on the version with
+per-function scratch; the host gate was run again on the final code, whose
+listings match it on all six targets. In that second run,
+TestVariableSlotsSortScaling (the load-sensitive timing test in TODO)
+failed in the parallel host suite and in the poison build, at 66x and 68x
+against its bound. The compile package then passed alone in both builds.

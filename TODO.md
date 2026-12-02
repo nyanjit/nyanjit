@@ -1425,15 +1425,23 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
       LSL; a shift into an address that folds into its load could use
       LDR's scaled index instead;
     - wao's sqlite (1.75 s against wasmtime's 1.37 s, profile in the same
-      entry): redundant integer extensions (a UBFX after SXTB, SXTW before
-      a 64-bit compare), register moves at block edges and before
-      addresses, and values saved around a comparator call in f412's
-      loop. Wait for wao's 32-bit compares, then re-profile;
+      entry; instruction mix in JOURNAL 2026-12-02 "wao's sqlite
+      instruction mix from Arm SPE"), by share of executed operations:
+      - signed narrow loads: `ldrb` then `sxtb` then `ubfx #0,#32` for
+        i32.load8_s (about 3.3%); the IR has no sign-extending load, so
+        the fusion is the engine's or an IR change (needs approval);
+      - `ubfx #0,#32` after an instruction that already zeroed the upper
+        half (about 1.8%), and after call results (0.3%);
+      - `ubfx #0,#16` before `strh`, because OpStore16 takes only 16- or
+        64-bit values (about 0.6%; an IR change, needs approval);
+      - register moves at block edges and before addresses, and values
+        saved around a comparator call in f412's loop;
     - loop-invariant scalar Vars in call-free loops enter them in
       registers, done (JOURNAL 2026-12-02 "Baseline engine: scalar Vars
-      enter call-free loops in registers"). Left: loops that call, where
-      every variant measured was worse; pins chosen per loop would serve
-      them, after the sqlite work (user's order);
+      enter call-free loops in registers"). Loops that call take pins
+      chosen per loop, done (JOURNAL 2026-12-02 "Baseline engine: pins
+      chosen per loop"; no measured gain in wao). Left: swaps for FP and
+      vector parts, and loops that are not innermost;
     - the zero extension of a pinned Var's Get emitted as a MOV
       (`mov x1, x19` in L3);
     - lane-0 loads on loong64 and ppc64le, whose FP loads leave the rest of
