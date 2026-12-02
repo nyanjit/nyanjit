@@ -1419,9 +1419,16 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
     - register-offset LDR Q and STR Q on arm64, done (JOURNAL 2026-12-02
       "arm64 vector loads and stores with an index register"); amd64's
       MOVDQU with a base and an index is not folded yet;
-    - a 32-bit ADD with a shifted register on arm64 (FORMS row approved
-      2026-12-02): `machine.Assembler.Scaled` takes no width, so it needs a
-      new exported arm64 assembler method, for approval;
+    - a 32-bit ADD with a shifted register on arm64, done (JOURNAL
+      2026-12-02 "arm64 ADD with a shifted register in the baseline
+      engine"). Left: a shift with several readers (wao's L1) stays an
+      LSL; a shift into an address that folds into its load could use
+      LDR's scaled index instead;
+    - wao's sqlite (1.75 s against wasmtime's 1.37 s, profile in the same
+      entry): redundant integer extensions (a UBFX after SXTB, SXTW before
+      a 64-bit compare), register moves at block edges and before
+      addresses, and values saved around a comparator call in f412's
+      loop. Wait for wao's 32-bit compares, then re-profile;
     - loop-invariant scalar Vars reloaded from their homes in loops that
       call: f1053's 24 scalar Vars all span the function, so 8 pins go to
       the heaviest (needs a design);

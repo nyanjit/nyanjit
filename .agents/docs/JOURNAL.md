@@ -8661,3 +8661,118 @@ All pass. Two failures along the way:
 - Under QEMU, 386 failed the new listing test. Its program took
   pointer-width parameters, so on a 32-bit host the address adds were
   32-bit, and only 64-bit adds fold. The test now uses 64-bit parameters.
+
+## 2026-12-02 — arm64 ADD with a shifted register in the baseline engine
+
+From wao's vector profile (item 2). The user approved the `OpScaled Bits=32`
+row earlier, and now one new exported method on both arm64 assemblers:
+
+```go
+func (e *ByteAssembler) ScaledInstruction(i machine.Instruction)
+func (e *TextAssembler) ScaledInstruction(i machine.Instruction)
+```
+
+`machine.Assembler.Scaled` takes no width. Following i386's
+`ShiftInstruction`, `machine.Visit` calls the method through an anonymous
+interface when a target has it, so `machine` gains no identifier.
+- `Bits` 32 is `ADD W` with `LSL #log2(Imm)`, whose result is
+  zero-extended. `Imm` is at most 1<<31.
+- `Bits` 0 or 64 is `Scaled`.
+- Other widths are rejected.
+
+The words were checked against GNU as (`TestScaledInstructionGNUAssemblerWords`).
+
+**Engine (arm64), three rules:**
+1. **Shift folds.** A constant `OpShiftLeft` of 32 or 64 bits can fold into
+   the next record, an `OpAdd` of its width (`shiftFoldsIntoNext`,
+   `lowerShiftedAdd`). The add becomes one ADD with a shifted register.
+   Conditions:
+   - the add is the shift's only reader, reads it once, and also reads a
+     non-constant;
+   - the add is live;
+   - the add does not fold into the access after it.
+
+   The fold is decided at lowering time. The record flags are full, and
+   the use chains already hold the answer.
+2. **32-bit OpAddScaled.** By a power of two, it is one `ADD W`, instead of
+   a 64-bit ADD and a UBFX.
+3. **32-bit multiplies by 2^k+1.** They are one `ADD W, W, W, LSL #k`. The
+   2026-11-27 round left them as MUL only because the 64-bit ADD set the
+   upper half. `TestBaselineAndMulListing` now expects the W form.
+
+**wao's f1053** (the dump without polls): L3 goes from 29 to 27
+instructions per iteration (`add w19, w0, w21, lsl #2`, twice). L1's shift
+has several readers and stays.
+
+**Run time:** the local kernels don't change (L1 0.387, L2 1.014, L3
+0.386 ns per vector). The removed LSLs were off the critical path.
+wao's measurement was still pending when this landed.
+
+**Listing differential:**
+- arm64: 1,596 of 41,222 rows change, none between a listing and an error.
+  A copy with the three rules switched off matches main on every arm64
+  row, so all changes come from the rules.
+- The other five targets: no row changes.
+
+**Rejected:**
+- **Folding a shift into an address add that then folds into its load.**
+  It was the planted fault pf3, and it gave equivalent code:
+  `add x, base, idx, lsl #k; ldr [x]` instead of
+  `lsl; ldr [base, idx]`, the same count. The rule keeps the address fold.
+- **Folding 8- and 16-bit shifts.** The add would still need its narrow, so
+  nothing is saved.
+
+**Tests:**
+- `TestBaselineShiftedAddListing`: one program with 64-, 32- and 16-bit
+  shifted adds, a shift with two readers, and two multiplies, plus a raw
+  32-bit OpAddScaled. Main fails it.
+- `TestBaselineShiftedAddRun`: inputs whose shifted sums carry out of 32
+  bits, at both tiers. Every 32-bit result is widened, so a set upper half
+  shows.
+- `mulFactors` gains 2^31+1, the largest W shift.
+
+**Planted faults (arm64):**
+
+| Fault | Caught by |
+|---|---|
+| The X form for 32-bit OpAddScaled (upper half set) | the shifted-add run test |
+| A shift folded despite a later reader | the atomic litmus tests |
+| The add's operands swapped (the other operand shifted) | the shifted-add run test, the atomic repeat test |
+| Multiply by 2^k+1 shifting by log2(2^k+1) | the multiply, cold-call, pin-share, shifted-add and far-table tests |
+| 8- and 16-bit shifts folded | the shifted-add listing test (the code stays correct: `Scaled` plus its narrow) |
+| (dropped) Fold into an address add that folds into its load | equivalent code, see Rejected |
+
+**wao's sqlite profile** (received during this round, on main 06cc078).
+sqlite is now wao's only workload behind wasmtime: 1.75 s against 1.37 s.
+- **Where the gap is:** guest time is 1,718 ms against 1,372 ms. f412, a
+  search loop that calls a comparator each iteration, accounts for
+  +133 ms. f77, f340, f864 and f418 add 30-52 ms each.
+- **Code size:** wao's code is 1.57x wasmtime's overall, and 1.2-2.25x in
+  every hot function.
+- **Instruction classes** in the top 10 functions, ms per run, wao against
+  wasmtime:
+
+  | Class | wao | wasmtime |
+  |---|---|---|
+  | Integer extensions | 167 | 14 |
+  | Register moves | 144 | 48 |
+  | Stack accesses | 306 | 240 |
+  | Everything else | 817 | 873 |
+- **In f412:**
+  - extension chains: SXTB, then UBFX #0,#32, then SXTW, then a 64-bit CMP;
+  - SXTW of both operands before 64-bit compares;
+  - four values stored around every comparator call;
+  - MOVs before addresses and at block edges.
+- **Who fixes what:** wao will lower i32 compares as 32-bit compares first.
+  The redundant extensions after it, the moves and the call saves are
+  nyanjit's, to design after re-profiling.
+
+**Gates:**
+- vet on all six targets;
+- the host suites, root and backend;
+- the allocation-checker and poison builds;
+- QEMU: root, compile and irconform on amd64, 386, riscv64, loong64 and
+  ppc64le.
+
+All pass. The first gate run overlapped an edit to the shift fold's
+address condition, so the whole gate was run again on the final code.
