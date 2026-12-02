@@ -127,12 +127,12 @@ func validVectorOperands(i *machine.Instruction) bool {
 	}
 	switch i.Arithmetic {
 	case op.OpVLoad:
-		if i.Indexed || i.Disp != 0 {
+		if i.Disp != 0 {
 			return false
 		}
 		return vec(i.A) && gp(i.B) && (!i.Indexed || gp(i.C))
 	case op.OpVStore:
-		if i.Indexed || i.Disp != 0 {
+		if i.Disp != 0 {
 			return false
 		}
 		return gp(i.A) && vec(i.B) && (!i.Indexed || gp(i.C))

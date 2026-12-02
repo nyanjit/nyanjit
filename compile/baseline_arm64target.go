@@ -995,10 +995,14 @@ func (arm64BaselineArch) flagsKept(records []bPhys) bool {
 
 // memoryFold reports whether access r encodes with a displacement disp
 // (LDR/STR unsigned scaled, or LDUR/STUR within -256..255), or with an
-// unscaled index register when indexed. Only native byte order folds.
+// unscaled index register when indexed. Only native byte order folds, and
+// vector accesses fold only an index.
 func (arm64BaselineArch) memoryFold(r *bRec, disp uint64, indexed bool) bool {
 	size := uint64(8)
 	switch r.op {
+	case bOpVLoad, bOpVStore:
+		// LDR/STR Q take an index register, but no displacement.
+		return indexed
 	case ir.OpLoad8, ir.OpStore8:
 		size = 1
 	case ir.OpLoad16, ir.OpStore16:

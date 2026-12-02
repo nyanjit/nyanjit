@@ -22,6 +22,9 @@ func TestNEONVectorGNUAssemblerWords(t *testing.T) {
 	}{
 		{machine.Instruction{Op: machine.OpVector, Arithmetic: op.OpVLoad, A: v(3), B: 1}, 0x3dc00023},
 		{machine.Instruction{Op: machine.OpVector, Arithmetic: op.OpVStore, A: 1, B: v(3)}, 0x3d800023},
+		{machine.Instruction{Op: machine.OpVector, Arithmetic: op.OpVLoad, A: v(0), B: 1, C: 2, Indexed: true}, 0x3ce26820},
+		{machine.Instruction{Op: machine.OpVector, Arithmetic: op.OpVStore, A: 4, B: v(3), C: 5, Indexed: true}, 0x3ca56883},
+		{machine.Instruction{Op: machine.OpVector, Arithmetic: op.OpVLoad, A: v(31), B: 30, C: 29, Indexed: true}, 0x3cfd6bdf},
 		{machine.Instruction{Op: machine.OpVector, Arithmetic: op.OpAdd, Bits: 32, A: v(3), B: v(4), C: v(5)}, 0x4ea58483},
 		{machine.Instruction{Op: machine.OpVector, Arithmetic: op.OpSub, Bits: 64, A: v(3), B: v(4), C: v(5)}, 0x6ee58483},
 		{machine.Instruction{Op: machine.OpVector, Arithmetic: op.OpMul, Bits: 16, A: v(3), B: v(4), C: v(5)}, 0x4e659c83},

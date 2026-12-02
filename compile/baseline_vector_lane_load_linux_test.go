@@ -87,3 +87,39 @@ func upperHalfClobberer(t *testing.T) uintptr {
 	}
 	return address
 }
+
+// TestBaselineVectorIndexedRun runs vectorIndexedBuild at both tiers
+// against the same program with VectorsOff.
+func TestBaselineVectorIndexedRun(t *testing.T) {
+	b := n.NewBuilder()
+	vectorIndexedBuild(b)
+	p, err := testFinishRaw(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
+		var got [2][]byte
+		for k, spec := range []compile.TargetSpec{{Tier: tier, Vectors: compile.VectorsOff()}, {Tier: tier}} {
+			src := make([]uint32, 4*20)
+			for i := range src {
+				src[i] = uint32(i)*0x9e3779b9 + 3
+			}
+			dst := make([]uint32, 4*40)
+			for i := range dst {
+				dst[i] = uint32(i) * 0x01010101
+			}
+			code, err := n.Compile(p, spec, compile.Func{ABI: abi.C, Context: compile.ContextForeign, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 1 << 16}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := code.Call(execution.Words(uintptr(unsafe.Pointer(&src[0])), uintptr(unsafe.Pointer(&dst[0])), 19)...); err != nil {
+				t.Fatal(err)
+			}
+			code.Close()
+			got[k] = slices.Clone(unsafe.Slice((*byte)(unsafe.Pointer(&dst[0])), 4*len(dst)))
+		}
+		if !slices.Equal(got[0], got[1]) {
+			t.Errorf("%v: results differ from VectorsOff", tier)
+		}
+	}
+}

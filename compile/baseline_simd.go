@@ -308,8 +308,14 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 	switch o {
 	case bOpVLoad:
 		e.memRead, e.loads = true, true
+		if e.archID == archARM64 {
+			e.markAddress(id, r, b)
+		}
 	case bOpVStore:
 		e.memWrite, e.stores = true, true
+		if e.archID == archARM64 {
+			e.markAddress(id, r, b)
+		}
 	case bOpVConst:
 		r.imm = uint64(len(e.vconsts))
 		e.vconsts = append(e.vconsts, [2]uint64{binary.LittleEndian.Uint64(ins.Data), binary.LittleEndian.Uint64(ins.Data[8:])})
@@ -530,6 +536,8 @@ func (e *baselineEngine) vectorInstruction(p *bPhys) machine.Instruction {
 	}
 	if p.c != noReg {
 		ins.C = breg(p.c)
+		// A folded address's index (lowerFoldedMemory).
+		ins.Indexed = ins.Arithmetic == op.OpVLoad || ins.Arithmetic == op.OpVStore
 	}
 	if p.sub == uint8(ir.OpSelect) {
 		ins.D = breg(p.d)

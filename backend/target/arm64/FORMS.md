@@ -353,9 +353,10 @@ encoder.
 | Opcode | Example | Bytes | Constraints |
 | --- | --- | --- | --- |
 | `OpVector` | `V=A:0 B=1 Arith=OpVLoad` | 4 | LDR Q(A), [B]. B is GP. Any alignment. |
-| `OpVector` | `V=A:0 B=1 C=2 Arith=OpVLoad Indexed` | rejected | No indexed or displaced vector memory forms. |
-| `OpVector` | `V=A:0 B=1 Disp=16 Arith=OpVLoad` | rejected | Disp must be 0. |
+| `OpVector` | `V=A:0 B=1 C=2 Arith=OpVLoad Indexed` | 4 | LDR Q(A), [B, C]: B plus the unscaled GP index C. |
+| `OpVector` | `V=A:0 B=1 Disp=16 Arith=OpVLoad` | rejected | Disp must be 0: no displaced vector memory forms. |
 | `OpVector` | `A=1 V=B:0 Arith=OpVStore` | 4 | STR Q(B), [A]. A is GP. |
+| `OpVector` | `A=1 V=B:0 C=2 Arith=OpVStore Indexed` | 4 | STR Q(B), [A, C]: A plus the unscaled GP index C. |
 | `OpVector` | `V=A:0 Arith=OpVZero` | 4 | MOVI A.16B, #0. |
 | `OpVector` | `V=A:0 B=1 Bits=32 Arith=OpVSplat` | 4 | DUP A.<lanes>, B (GP). |
 | `OpVector` | `V=A:0 B=1 Arith=OpVSplat` | rejected | Lane-wise operations need Bits of 8, 16, 32 or 64. |

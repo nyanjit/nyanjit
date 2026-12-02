@@ -1245,7 +1245,7 @@ func (e *baselineEngine) lowerFoldedMemory(i uint32, r *bRec, k int) error {
 	} else {
 		index = e.use(ar.b, bankGP, &lock)
 	}
-	store := r.op == ir.OpStore8 || r.op == ir.OpStore16 || r.op == ir.OpStore32 || r.op == ir.OpStore64
+	store := r.op == ir.OpStore8 || r.op == ir.OpStore16 || r.op == ir.OpStore32 || r.op == ir.OpStore64 || r.op == bOpVStore
 	data := noReg
 	if store {
 		bank := bankGP
@@ -1270,7 +1270,15 @@ func (e *baselineEngine) lowerFoldedMemory(i uint32, r *bRec, k int) error {
 		data = e.def(i, bank, 0)
 	}
 	p := e.slot()
-	p.k, p.sub, p.w, p.a, p.b, p.c, p.imm = pkMemory, uint8(r.op), r.bits, data, base, index, disp
+	switch r.op {
+	case bOpVLoad:
+		// LDR Q, [base, index] (memoryFold folds no displacement).
+		p.k, p.sub, p.w, p.a, p.b, p.c, p.imm = pkVector, uint8(ir.OpVLoad), r.lane, data, base, index, 0
+	case bOpVStore:
+		p.k, p.sub, p.w, p.a, p.b, p.c, p.imm = pkVector, uint8(ir.OpVStore), r.lane, base, data, index, 0
+	default:
+		p.k, p.sub, p.w, p.a, p.b, p.c, p.imm = pkMemory, uint8(r.op), r.bits, data, base, index, disp
+	}
 	p.sz = uint8(e.arch.size(e, p))
 	if !store {
 		e.defined(i)
