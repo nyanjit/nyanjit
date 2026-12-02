@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"math/bits"
@@ -146,6 +147,22 @@ type baselineAllocState struct {
 	lloops                     bool
 	loopHead, loopEnd, loopTop []int32
 	loopCalls                  []bool
+	// Loop pins (loopPins): pinSet holds, per block, the index in swaps of
+	// its innermost loop's swaps, or -1; nswaps counts the sets in use.
+	// Swaps come only with span sharing, whose liveness (partLiveness)
+	// covers every part, pinned ones too.
+	pinSet     []int32
+	pinEnd     []int32
+	swaps      [][]pinSwap
+	nswaps     int
+	swapRegs   []int8    // the registers loopPins may give
+	swapOwners [][]int32 // per register of swapRegs, its function-wide parts
+	// loopPins's scratch, kept across functions.
+	lpCross, lpWeight          []uint32
+	lpSeen, lpTouched, lpCands []int32
+	lpHeads                    []int32
+	lpWrote                    []bool
+	lpFree                     []pinSlot
 	// spanLo and spanHi bound, per Var part, the blocks it is live in or
 	// set by. pinOcc holds, per pinned register in pinVars's order, the
 	// blocks its parts span, then per bank the blocks where every register
@@ -407,6 +424,7 @@ func (e *baselineEngine) pinVars() {
 	a.vpins, a.vpinned = a.vpins[:0], 0
 	vectors := e.vectorConsts && (e.archID == archARM64 || e.archID == archAMD64)
 	a.lparts, a.lloops = a.lparts[:0], false
+	a.nswaps = 0
 	if len(e.partVar) == 0 && !consts && !vectors || e.hasGoCall {
 		return
 	}
@@ -586,6 +604,10 @@ func (e *baselineEngine) pinVars() {
 		if r := a.pinReg[p]; r >= 0 {
 			a.pinned |= regBit(r)
 		}
+	}
+	if share {
+		// Without a shortage every part a loop weighs is pinned already.
+		e.loopPins(pinGP, len(pinGP)-reserve)
 	}
 	if len(a.vpins) != 0 {
 		e.pinVectors()
@@ -1732,12 +1754,12 @@ func (e *baselineEngine) forEachEndPart(b int32, f func(p int32)) {
 	a := &e.alloc
 	blk := &e.blocks[b]
 	for _, p := range a.touched {
-		if a.pinReg[p] < 0 && e.partActive(p, blk.end) {
+		if e.pinAt(p, b) < 0 && e.partActive(p, blk.end) {
 			f(p)
 		}
 	}
 	for _, p := range a.cached {
-		if a.pstamp[p] != a.stamp && a.pinReg[p] < 0 && e.partActive(p, blk.end) {
+		if a.pstamp[p] != a.stamp && e.pinAt(p, b) < 0 && e.partActive(p, blk.end) {
 			f(p)
 		}
 	}
@@ -2030,7 +2052,7 @@ func (e *baselineEngine) enterBlock(b int32) {
 		if next == noValue {
 			continue
 		}
-		if r := a.pinReg[p]; r >= 0 {
+		if r := e.pinAt(p, b); r >= 0 {
 			a.regVal[r], a.vs[pv].reg = pv, r
 			continue
 		}
@@ -2199,7 +2221,7 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 		}
 	}
 	e.forEachEndPart(a.block, func(p int32) {
-		if !e.partLiveIn(t, p) || !e.partActive(p, tb.first) {
+		if !e.partLiveIn(t, p) || !e.partActive(p, tb.first) || e.pinAt(p, t) >= 0 {
 			return
 		}
 		c := a.varCur[p]
@@ -2239,7 +2261,7 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 			switch {
 			case vector:
 				mask = bankMask(bankFP) &^ e.m.vectorLock
-			case a.pinReg[p] >= 0 || a.loopCalls[t]:
+			case e.pinAt(p, t) >= 0 || a.loopCalls[t]:
 				continue
 			case a.fpVotes[p] > 0:
 				mask = bankMask(bankFP)
@@ -2734,8 +2756,8 @@ func (e *baselineEngine) def(i uint32, bank uint8, lock uint64) int8 {
 	if next < blk.end {
 		// Only a block with Vars has Sets.
 		if u := &e.recs[next]; blk.vars && u.op == ir.OpSet && u.a == i {
-			if p := e.vars[u.x].part + int32(u.imm); a.pinReg[p] >= 0 && regBank(a.pinReg[p]) == bank {
-				hint = a.pinReg[p]
+			if p := e.vars[u.x].part + int32(u.imm); e.pinAt(p, a.block) >= 0 && regBank(e.pinAt(p, a.block)) == bank {
+				hint = e.pinAt(p, a.block)
 			}
 		}
 	} else if next == blk.end && blk.term == ir.TermReturn && blk.result == i && bank == bankGP {
@@ -2943,4 +2965,314 @@ func (e *baselineEngine) emitMove(dst, src int16, w uint8) {
 		e.copySlot(uint64(dst-bSlotLoc), uint64(src-bSlotLoc), w)
 		a.used |= regBit(e.m.transit)
 	}
+}
+
+// pinSwap gives pinned register r to Var part in inside a loop: out, the
+// part pinned to r outside, or -1, lives in its home there (loopPins).
+type pinSwap struct {
+	r       int8
+	in, out int32
+}
+
+// pinSlot is a register loopPins may give in a loop: its index j in
+// regs, the owner out whose span covers the loop, or -1, and its weight.
+type pinSlot struct {
+	r    int8
+	j    int
+	out  int32
+	cost uint32
+}
+
+// pinAt returns Var part p's pinned register in block b, or noReg: its
+// function-wide pin unless b's innermost loop swaps it (loopPins).
+func (e *baselineEngine) pinAt(p, b int32) int8 {
+	a := &e.alloc
+	if a.nswaps != 0 {
+		if k := a.pinSet[b]; k >= 0 {
+			for _, s := range a.swaps[k] {
+				if s.in == p {
+					return s.r
+				}
+				if s.out == p {
+					return noReg
+				}
+			}
+		}
+	}
+	return a.pinReg[p]
+}
+
+// pinIn returns the part pinned to register r in block b, or -1, among
+// owners, the parts with a function-wide pin to r: the swapped-in part in
+// b's loop, otherwise the owner live into (at entry) or out of b.
+func (e *baselineEngine) pinIn(r int8, b int32, entry bool, owners []int32) int32 {
+	a := &e.alloc
+	if k := a.pinSet[b]; k >= 0 {
+		for _, s := range a.swaps[k] {
+			if s.r == r {
+				return s.in
+			}
+		}
+	}
+	for _, q := range owners {
+		if entry && e.partLiveIn(b, q) || !entry && e.partLiveOut(b, q) {
+			return q
+		}
+	}
+	return -1
+}
+
+// loopPins gives, per innermost loop, the pinned general registers of
+// limit (regs) whose parts the loop hardly reads to the unpinned parts it
+// reads most: a register's function-wide part lives in its home inside the
+// loop, and the loop's part in the register (pinAt). The edges that enter
+// and leave the loop move the two (pinTransfers). Weights count the
+// accesses that would reach memory, by block depth; a swap must gain more
+// than a store and a load on every edge into and out of the loop cost.
+func (e *baselineEngine) loopPins(regs []int8, limit int) {
+	a := &e.alloc
+	if limit <= 0 || e.m.wide || a.pinAround || len(e.partVar) == 0 {
+		return
+	}
+	regs = regs[:min(limit, len(regs))]
+	n := len(e.blocks)
+	parts := len(e.partVar)
+	a.pinSet = growInt32(a.pinSet, n)
+	a.pinEnd = growInt32(a.pinEnd, n)
+	end := a.pinEnd
+	// The innermost loop of each block, as findLoops finds them.
+	open := a.loopTop[:0]
+	for b := range int32(n) {
+		last := int32(-1)
+		for _, p := range a.preds[a.predStart[b]:a.predStart[b+1]] {
+			last = max(last, p)
+		}
+		if last < b {
+			last = -1
+		}
+		for len(open) != 0 && end[open[len(open)-1]] < b {
+			open = open[:len(open)-1]
+		}
+		end[b] = last
+		if last >= 0 {
+			open = append(open, b)
+		}
+		a.pinSet[b] = -1
+		if len(open) != 0 {
+			a.pinSet[b] = open[len(open)-1]
+		}
+	}
+	a.loopTop = open[:0]
+	// The owners of each register.
+	owners := a.swapOwners
+	if cap(owners) < len(regs) {
+		owners = make([][]int32, len(regs))
+	}
+	owners = owners[:len(regs)]
+	for j := range owners {
+		owners[j] = owners[j][:0]
+	}
+	for p := range parts {
+		for j, r := range regs {
+			if a.pinReg[p] == r {
+				owners[j] = append(owners[j], int32(p))
+			}
+		}
+	}
+	// The weight of the edges entering and leaving each loop: a swap stores
+	// and loads on each.
+	cross := growUint32(a.lpCross, n)
+	clear(cross)
+	for x := range int32(n) {
+		if !e.blocks[x].reach {
+			continue
+		}
+		for _, p := range a.preds[a.predStart[x]:a.predStart[x+1]] {
+			if hp, hx := a.pinSet[p], a.pinSet[x]; hp != hx {
+				if hp >= 0 {
+					cross[hp] += uint32(1) << (3 * min(uint32(e.blocks[x].depth), 5))
+				}
+				if hx >= 0 {
+					cross[hx] += uint32(1) << (3 * min(uint32(e.blocks[p].depth), 5))
+				}
+			}
+		}
+	}
+	weight := growUint32(a.lpWeight, parts)
+	seen := growInt32(a.lpSeen, parts)
+	clear(weight)
+	clear(seen)
+	wrote := a.lpWrote
+	if cap(wrote) < parts {
+		wrote = make([]bool, parts)
+	}
+	wrote = wrote[:parts]
+	touched, cands, free := a.lpTouched[:0], a.lpCands[:0], a.lpFree[:0]
+	sets := a.swaps[:0]
+	heads := a.lpHeads[:0]
+	for h := range int32(n) {
+		hi := end[h]
+		if hi < 0 || a.pinSet[h] != h || !e.blocks[h].reach {
+			continue
+		}
+		innermost := true
+		for b := h; b <= hi; b++ {
+			if a.pinSet[b] != h {
+				innermost = false
+				break
+			}
+		}
+		if !innermost {
+			continue
+		}
+		// Only the accesses that reach memory unpinned count: a block's
+		// reads before its first write, and its writes, once each.
+		touched = touched[:0]
+		for b := h; b <= hi; b++ {
+			blk := &e.blocks[b]
+			if !blk.reach {
+				continue
+			}
+			w := uint32(1) << (3 * min(uint32(blk.depth), 5))
+			for i := blk.first; i < blk.end; i++ {
+				r := &e.recs[i]
+				if r.op != ir.OpGet && r.op != ir.OpSet {
+					continue
+				}
+				v := &e.vars[r.x]
+				if v.immutable || v.bits == 128 {
+					continue
+				}
+				p := v.part + int32(r.imm)
+				if seen[p] != b+1 {
+					seen[p], wrote[p] = b+1, false
+					if weight[p] == 0 {
+						touched = append(touched, p)
+					}
+					if r.op == ir.OpGet {
+						weight[p] += w
+					}
+				}
+				if r.op == ir.OpSet && !wrote[p] {
+					wrote[p] = true
+					weight[p] += w
+				}
+			}
+		}
+		// The registers, by the weight their parts have in the loop.
+		free = free[:0]
+		for j, r := range regs {
+			if len(owners[j]) == 0 {
+				// An unowned register is not pinned: blocks allocate it.
+				continue
+			}
+			s := pinSlot{r: r, j: j, out: -1}
+			for _, q := range owners[j] {
+				if a.spanLo[q] <= hi && a.spanHi[q] >= h {
+					s.out, s.cost = q, weight[q]
+				}
+			}
+			free = append(free, s)
+		}
+		slices.SortStableFunc(free, func(x, y pinSlot) int { return cmp.Compare(x.cost, y.cost) })
+		cands = cands[:0]
+		for _, p := range touched {
+			if a.pinReg[p] < 0 && a.fpVotes[p] <= 0 {
+				cands = append(cands, p)
+			}
+		}
+		slices.SortStableFunc(cands, func(x, y int32) int { return cmp.Compare(weight[y], weight[x]) })
+		// The loop's set reuses the slot's buffer from earlier functions.
+		k := len(sets)
+		if k < cap(sets) {
+			sets = sets[:k+1]
+			sets[k] = sets[k][:0]
+		} else {
+			sets = append(sets, nil)
+		}
+		for i := 0; i < len(cands) && i < len(free); i++ {
+			p, s := cands[i], free[i]
+			if weight[p] <= s.cost+2*cross[h] {
+				break
+			}
+			sets[k] = append(sets[k], pinSwap{r: s.r, in: p, out: s.out})
+		}
+		for _, p := range touched {
+			weight[p] = 0
+		}
+		if len(sets[k]) == 0 {
+			sets = sets[:k]
+			continue
+		}
+		heads = append(heads, h)
+	}
+	a.swaps = sets
+	a.nswaps = len(sets)
+	// Each block of a loop with swaps names its set; the others none.
+	k := 0
+	for b := range int32(n) {
+		h := a.pinSet[b]
+		a.pinSet[b] = -1
+		if h < 0 {
+			continue
+		}
+		for k < len(heads) && heads[k] < h {
+			k++
+		}
+		if k < len(heads) && heads[k] == h {
+			a.pinSet[b] = int32(k)
+		}
+	}
+	a.swapRegs, a.swapOwners = regs, owners
+	a.lpCross, a.lpWeight, a.lpSeen, a.lpWrote = cross, weight, seen, wrote
+	a.lpTouched, a.lpCands, a.lpHeads, a.lpFree = touched, cands, heads, free
+}
+
+// pinTransfers queues the moves of loop pins on the edge from b to t: each
+// register whose part differs between them stores b's part to its home,
+// unless t keeps it pinned elsewhere, and receives t's part from where b
+// keeps it: another pinned register, its content in b, or its home.
+func (e *baselineEngine) pinTransfers(b, t int32) {
+	a := &e.alloc
+	sb, st := a.pinSet[b], a.pinSet[t]
+	if sb == st {
+		return
+	}
+	for j, r := range a.swapRegs {
+		owners := a.swapOwners[j]
+		if !e.swapsReg(sb, r) && !e.swapsReg(st, r) {
+			continue
+		}
+		from, to := e.pinIn(r, b, false, owners), e.pinIn(r, t, true, owners)
+		if from == to {
+			continue
+		}
+		if from >= 0 && e.pinAt(from, t) < 0 && e.partLiveIn(t, from) && e.partActive(from, e.blocks[t].first) {
+			a.moves = append(a.moves, bMove{dst: int16(bSlotLoc + e.varHomeOf(from)), src: int16(r), value: a.pseudo(from)})
+		}
+		if to < 0 || !e.partLiveIn(t, to) || !e.partActive(to, e.blocks[t].first) {
+			continue
+		}
+		if q := e.pinAt(to, b); q >= 0 {
+			a.moves = append(a.moves, bMove{dst: int16(r), src: int16(q), value: a.pseudo(to)})
+		} else if c := a.varCur[to]; c != noValue && e.partActive(to, e.blocks[b].end) {
+			// b's content for the part: a register, a constant or a slot.
+			e.addMove(int16(r), c)
+		} else {
+			a.moves = append(a.moves, bMove{dst: int16(r), src: int16(bSlotLoc + e.varHomeOf(to)), value: a.pseudo(to)})
+		}
+	}
+}
+
+// swapsReg reports whether swap set k gives register r to a part.
+func (e *baselineEngine) swapsReg(k int32, r int8) bool {
+	if k < 0 {
+		return false
+	}
+	for _, s := range e.alloc.swaps[k] {
+		if s.r == r {
+			return true
+		}
+	}
+	return false
 }

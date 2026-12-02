@@ -235,7 +235,7 @@ func (e *baselineEngine) fpLoad(i uint32, r *bRec) bool {
 	next := a.vs[i].next
 	if blk := &e.blocks[a.block]; blk.vars && next < blk.end {
 		if u := &e.recs[next]; u.op == ir.OpSet && u.a == i {
-			pin := a.pinReg[e.vars[u.x].part+int32(u.imm)]
+			pin := e.pinAt(e.vars[u.x].part+int32(u.imm), a.block)
 			return pin >= 0 && regBank(pin) == bankFP
 		}
 	}
@@ -297,7 +297,7 @@ func (e *baselineEngine) setVar(i uint32, r *bRec, k int) {
 	p := e.vars[r.x].part + int32(r.imm)
 	v := r.a
 	next := a.nu[k]
-	if pr := a.pinReg[p]; pr >= 0 {
+	if pr := e.pinAt(p, a.block); pr >= 0 {
 		if a.vs[v].reg != pr {
 			if occ := a.regVal[pr]; occ != noValue {
 				if a.vs[occ].next != noValue && a.vstamp[occ] == a.stamp {
@@ -757,7 +757,10 @@ func (e *baselineEngine) edge(b, t int32, args []uint32) {
 			}
 		case ePart:
 			p := int32(en.id)
-			if c := a.varCur[p]; c != noValue {
+			if q := e.pinAt(p, b); q >= 0 {
+				// A loop pin of b's loop holds it (pinTransfers stores it).
+				a.moves = append(a.moves, bMove{dst: en.loc, src: int16(q), value: a.pseudo(p)})
+			} else if c := a.varCur[p]; c != noValue {
 				e.addMove(en.loc, c)
 				if en.stored && a.varDirty[p] {
 					// The target expects the home valid too.
@@ -795,6 +798,9 @@ func (e *baselineEngine) edge(b, t int32, args []uint32) {
 				}
 			}
 		}
+	}
+	if a.nswaps != 0 {
+		e.pinTransfers(b, t)
 	}
 	// Dirty parts the target keeps in their homes are stored.
 	e.forEachEndPart(b, func(p int32) {

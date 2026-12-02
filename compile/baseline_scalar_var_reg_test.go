@@ -16,7 +16,8 @@ import (
 // loop reads: "one" and "three" read 1 and 3, "many" 20; "set" also writes
 // one of its 3; "exit" leaves the loop from a second block; "merge" writes
 // them after the loop on one of two paths that join; "call" calls in the
-// loop, so its Vars stay in their homes.
+// loop, so its Vars take the pinned registers of the heavy Vars inside it
+// (loopPins).
 var scalarVarShapes = []struct {
 	shape string
 	light int
@@ -161,7 +162,7 @@ func scalarStackLoads(listing string) int {
 // TestBaselineScalarVarListing checks that a call-free loop's light Vars
 // enter it in registers on arm64: no stack access inside the loop,
 // but for those of "many" beyond the free registers. The loop that calls
-// keeps loading them.
+// takes pinned registers instead (loopPins).
 func TestBaselineScalarVarListing(t *testing.T) {
 	if strconv.IntSize == 32 {
 		t.Skip("the Builder checks the 64-bit call target against a 32-bit host")
@@ -186,12 +187,6 @@ func TestBaselineScalarVarListing(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := scalarStackLoads(listing)
-		if c.shape == "call" {
-			if got == 0 {
-				t.Errorf("%s: no stack access in the loop, want the Vars loaded:\n%s", c.shape, listing)
-			}
-			continue
-		}
 		// Of "many"'s 20, those beyond the free registers (all but pinFree)
 		// stay in their homes, and the register pressure spills the loop
 		// counter too, as it does without the rule.
