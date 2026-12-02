@@ -759,6 +759,10 @@ func (e *baselineEngine) edge(b, t int32, args []uint32) {
 			p := int32(en.id)
 			if c := a.varCur[p]; c != noValue {
 				e.addMove(en.loc, c)
+				if en.stored && a.varDirty[p] {
+					// The target expects the home valid too.
+					e.addMove(int16(bSlotLoc+e.varHomeOf(p)), c)
+				}
 			} else {
 				src := int16(bSlotLoc + e.varHomeOf(p))
 				if src != en.loc {
