@@ -77,6 +77,9 @@ type baselineModel struct {
 	// reads the FP bank loads into it, and a value already in an FP
 	// register is stored from there.
 	fpMemory bool
+	// strictAlign marks a target that loads 16 and 32 bits byte by byte
+	// unless the access is marked aligned (riscv64).
+	strictAlign bool
 }
 
 // baselineArch is the architecture-specific part of the baseline engine:

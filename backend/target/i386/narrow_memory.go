@@ -7,13 +7,18 @@ import (
 
 // NarrowMemory emits a 16/32-bit scalar access. Addresses on strict-alignment
 // ISAs must be naturally aligned; the compiler legalizes arbitrary alignment.
-// Loads zero-extend; stores truncate. A/B are dst/address or address/value.
+// Loads zero-extend, or for 8 and 16 bits sign-extend to the register when the
+// folded forms' Arithmetic is op.OpSignExtend; stores truncate. A/B are
+// dst/address or address/value.
 func (e *ByteAssembler) NarrowMemory(i machine.Instruction) error {
 	if !e.require(validInstructionRegisters(i)) {
 		return e.err
 	}
 
 	if _, _, fp := fpMemoryData(i); fp {
+		if i.Arithmetic != 0 && i.Op != machine.OpLoad32 && i.Op != machine.OpStore32 {
+			return machine.ErrUnsupportedOperation
+		}
 		var ok bool
 		e.code, ok = fpMemoryCode(e.code, i)
 		if !ok {
@@ -70,6 +75,10 @@ func (e *ByteAssembler) foldedNarrowMemory(i machine.Instruction) error {
 			data = i.C
 		}
 	}
+	signed := i.Arithmetic == op.OpSignExtend
+	if i.Arithmetic != 0 && (!signed || !load || i.Bits == 32) {
+		return machine.ErrUnsupportedOperation
+	}
 	if indexed {
 		if !validIndexed(index, i.Imm, i.Disp) || i.Imm != 1 && i.Imm != uint64(i.Bits/8) {
 			return machine.ErrUnsupportedOperation
@@ -81,7 +90,10 @@ func (e *ByteAssembler) foldedNarrowMemory(i machine.Instruction) error {
 		return machine.ErrUnsupportedOperation
 	}
 	opcode := byte(0x89)
-	if load {
+	if signed {
+		e.code = append(e.code, 0x0f)
+		opcode = 0xbe | byte(i.Bits/16)
+	} else if load {
 		if i.Bits == 8 {
 			e.code = append(e.code, 0x0f)
 			opcode = 0xb6
@@ -140,6 +152,9 @@ func (e *TextAssembler) NarrowMemory(i machine.Instruction) error {
 			mnemonic := "movzx"
 			if i.Bits == 32 {
 				mnemonic = "mov"
+			}
+			if i.Arithmetic == op.OpSignExtend {
+				mnemonic = "movsx"
 			}
 			e.record("%s %s, %s ptr %s", mnemonic, name(data), size, mem)
 		} else {

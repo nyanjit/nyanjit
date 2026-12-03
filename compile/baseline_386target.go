@@ -158,8 +158,13 @@ func (x i386BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]int
 		}
 	case ir.OpLoad64, ir.OpStore64:
 		p.imm = bigEndian64(r)
+	case ir.OpLoad8:
+		p.d = e.loadSign()
 	case ir.OpLoad16, ir.OpLoad32, ir.OpStore16, ir.OpStore32:
 		p.imm = uint64(r.ord)
+		if r.op == ir.OpLoad16 {
+			p.d = e.loadSign()
+		}
 	case ir.OpFMA:
 		return ErrBackendLimit
 	case ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy:
@@ -1532,9 +1537,15 @@ func (x *i386Enc) op(e *baselineEngine, p *bPhys, pc int) error {
 			x.fmove(32, d, gEAX)
 			return nil
 		}
+		if p.d == bSignedLoad {
+			return baselineSignedLoad(a, p, d, addr)
+		}
 		a.Load8(d, addr)
 	case ir.OpLoad16, ir.OpLoad32:
 		addr := x.gp(p.b, gECX)
+		if p.d == bSignedLoad {
+			return baselineSignedLoad(a, p, d, addr)
+		}
 		mop := machine.OpLoad16
 		if o == ir.OpLoad32 {
 			mop = machine.OpLoad32

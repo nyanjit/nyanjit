@@ -233,6 +233,12 @@ func decodeWord(word uint32, pc int) string {
 		}
 	case 0x03:
 		switch funct3 {
+		case 0:
+			return fmt.Sprintf("lb %s, %d(%s)", registerName(gp, uint32(rd)), immI, registerName(gp, uint32(rs1)))
+		case 1:
+			return fmt.Sprintf("lh %s, %d(%s)", registerName(gp, uint32(rd)), immI, registerName(gp, uint32(rs1)))
+		case 2:
+			return fmt.Sprintf("lw %s, %d(%s)", registerName(gp, uint32(rd)), immI, registerName(gp, uint32(rs1)))
 		case 5:
 			return fmt.Sprintf("lhu %s, %d(%s)", registerName(gp, uint32(rd)), immI, registerName(gp, uint32(rs1)))
 		case 6:

@@ -673,6 +673,29 @@ truncate. A byte access ignores byte order. Wider forms use native order.
 | `OpStoreAddress` | `A=5 B=6 C=4 Bits=32 Imm=2` | rejected | unsupported scale |
 | `OpLoadOffset` | `A=4 B=5 Bits=32 BigEndian` | rejected | byte order |
 
+### Sign-extending narrow loads
+
+`Arith=OpSignExtend` on a general load sign-extends the loaded Bits to 64
+bits: `ld.b`, `ld.h`, `ld.w` or `ldx.b`, `ldx.h`, `ldx.w` instead of the
+`u` forms, with the same offsets, scales and scratch register as the
+zero-extending loads above.
+
+| operation | fields | bytes | notes |
+|---|---|---:|---|
+| `OpLoadOffset` | `A=4 B=5 Bits=8 Disp=2047 Arith=OpSignExtend` | 4 | `ld.b` |
+| `OpLoadOffset` | `A=4 B=5 Bits=16 Disp=0xfffffffffffff800 Arith=OpSignExtend` | 4 | `ld.h` |
+| `OpLoadOffset` | `A=4 B=5 Bits=32 Disp=1 Arith=OpSignExtend` | 4 | `ld.w` |
+| `OpLoadOffset` | `A=4 B=5 Bits=32 Disp=2048 Arith=OpSignExtend` | rejected | offset outside range |
+| `OpLoadAddress` | `A=4 B=5 C=6 Bits=8 Imm=1 Arith=OpSignExtend` | 4 | `ldx.b` |
+| `OpLoadAddress` | `A=4 B=5 C=6 Bits=16 Imm=2 Arith=OpSignExtend` | 8 | scaled index in r19 + `ldx.h` |
+| `OpLoadAddress` | `A=4 B=5 C=6 Bits=32 Imm=1 Arith=OpSignExtend` | 4 | `ldx.w` |
+| `OpLoadOffset` | `A=4 B=5 Bits=8 Arith=OpShiftLeft` | rejected | Arith is 0 or OpSignExtend |
+| `OpLoadOffset` | `V=A:1 B=5 Bits=32 Arith=OpSignExtend` | rejected | general destinations only |
+| `OpLoadOffset` | `A=4 B=5 Bits=16 BigEndian Arith=OpSignExtend` | rejected | byte order, as for zero-extending loads |
+| `OpStoreOffset` | `A=5 B=4 Bits=8 Arith=OpSignExtend` | rejected | loads only |
+| `OpStoreAddress` | `A=5 B=6 C=4 Bits=8 Imm=1 Arith=OpSignExtend` | rejected | loads only |
+| `OpLoadOffset` | `A=4 B=5 Arith=OpSignExtend` | rejected | 8, 16 or 32 bits |
+
 ### Scalar FP data memory
 
 | Operation | Operands | Bytes | Encoding |

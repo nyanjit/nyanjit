@@ -8,7 +8,8 @@ import (
 
 // NarrowMemory emits a 16/32-bit scalar access. Addresses on strict-alignment
 // ISAs must be naturally aligned; the compiler legalizes arbitrary alignment.
-// Loads zero-extend; stores truncate. A/B are dst/address or address/value.
+// Loads zero-extend, or sign-extend to 64 bits when the folded forms' Arithmetic
+// is op.OpSignExtend; stores truncate. A/B are dst/address or address/value.
 func (e *ByteAssembler) NarrowMemory(i machine.Instruction) error {
 	if !e.require((validInstructionRegisters(&i))) {
 		return e.err
@@ -74,6 +75,10 @@ func (e *ByteAssembler) foldedNarrowMemory(i machine.Instruction) error {
 			data = i.C
 		}
 	}
+	signed := i.Arithmetic == op.OpSignExtend
+	if i.Arithmetic != 0 && (!signed || !load || backend.IsVectorRegister(data)) {
+		return machine.ErrUnsupportedOperation
+	}
 	if int64(i.Disp) < -2048 || int64(i.Disp) > 2047 {
 		return machine.ErrUnsupportedOperation
 	}
@@ -106,8 +111,11 @@ func (e *ByteAssembler) foldedNarrowMemory(i machine.Instruction) error {
 	if i.Bits == 32 {
 		f = 2
 	}
+	if load && !signed {
+		f += 4
+	}
 	if load {
-		e.words = append(e.words, iWord(int64(i.Disp), uint32(base), f+4, uint32(data), 3))
+		e.words = append(e.words, iWord(int64(i.Disp), uint32(base), f, uint32(data), 3))
 	} else {
 		e.words = append(e.words, sWord(int64(i.Disp), uint32(data), uint32(base), f))
 	}

@@ -7,13 +7,17 @@ import (
 
 // NarrowMemory emits a 16/32-bit scalar access. Addresses on strict-alignment
 // ISAs must be naturally aligned; the compiler legalizes arbitrary alignment.
-// Loads zero-extend; stores truncate. A/B are dst/address or address/value.
+// Loads zero-extend, or sign-extend to 64 bits when the folded forms' Arithmetic
+// is op.OpSignExtend; stores truncate. A/B are dst/address or address/value.
 func (e *ByteAssembler) NarrowMemory(i machine.Instruction) error {
 	if !e.require((validInstructionRegisters(&i))) {
 		return e.err
 	}
 
 	if _, _, fp := fpMemoryData(i); fp {
+		if i.Arithmetic != 0 && i.Op != machine.OpLoad32 && i.Op != machine.OpStore32 {
+			return machine.ErrUnsupportedOperation
+		}
 		var ok bool
 		e.code, ok = fpMemoryCode(e.code, i)
 		if !ok {
@@ -110,11 +114,17 @@ func (e *TextAssembler) NarrowMemory(i machine.Instruction) error {
 			size = "dword"
 		}
 		if load {
-			name := "movzx"
+			name, dst := "movzx", amd64RegisterNames32[data]
 			if i.Bits == 32 {
 				name = "mov"
 			}
-			e.line(len(code), "%s %s, %s ptr %s", name, amd64RegisterNames32[data], size, mem)
+			if i.Arithmetic == op.OpSignExtend {
+				name, dst = "movsx", amd64Name(data)
+				if i.Bits == 32 {
+					name = "movsxd"
+				}
+			}
+			e.line(len(code), "%s %s, %s ptr %s", name, dst, size, mem)
 		} else {
 			value := amd64RegisterNames8[data]
 			if i.Bits == 16 {
@@ -179,7 +189,8 @@ func narrowMemorySize(i machine.Instruction) int {
 	return size
 }
 
-// foldedNarrowCode appends a MOVZX, MOV or narrow store with a memory operand.
+// foldedNarrowCode appends a MOVZX, MOV, MOVSX, MOVSXD or narrow store with a
+// memory operand.
 func foldedNarrowCode(code []byte, i machine.Instruction) ([]byte, bool) {
 	if i.Bits != 8 && i.Bits != 16 && i.Bits != 32 {
 		return code, false
@@ -196,6 +207,10 @@ func foldedNarrowCode(code []byte, i machine.Instruction) ([]byte, bool) {
 			data = i.C
 		}
 	}
+	signed := i.Arithmetic == op.OpSignExtend
+	if i.Arithmetic != 0 && (!signed || !load) {
+		return code, false
+	}
 	if indexed {
 		if !validIndexed(index, i.Imm, i.Disp) || i.Imm != 1 && i.Imm != uint64(i.Bits/8) {
 			return code, false
@@ -207,6 +222,9 @@ func foldedNarrowCode(code []byte, i machine.Instruction) ([]byte, bool) {
 		code = append(code, 0x66)
 	}
 	rex := byte(0x40)
+	if signed {
+		rex |= 8
+	}
 	if data >= 8 {
 		rex |= 4
 	}
@@ -220,7 +238,14 @@ func foldedNarrowCode(code []byte, i machine.Instruction) ([]byte, bool) {
 		code = append(code, rex)
 	}
 	opcode := byte(0x89)
-	if load {
+	if signed {
+		if i.Bits == 32 {
+			opcode = 0x63
+		} else {
+			code = append(code, 0x0f)
+			opcode = 0xbe | byte(i.Bits/16)
+		}
+	} else if load {
 		if i.Bits == 8 {
 			code = append(code, 0x0f)
 			opcode = 0xb6

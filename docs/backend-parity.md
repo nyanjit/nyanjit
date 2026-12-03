@@ -168,6 +168,15 @@ support for device memory.
 | ppc64le | LHZ / LWZ; STH / STW | conservative byte fallback unless known aligned, on POWER8/9/10 |
 | loong64 | LD.HU / LD.WU; ST.H / ST.W | byte fallback unless known aligned |
 
+A narrow load whose only reader is a sign extension from the load's width,
+in the same block, becomes one sign-extending load at the baseline engine:
+LDRSB/LDRSH/LDRSW on arm64, MOVSX/MOVSXD on amd64, LB/LH/LW on riscv64 (for
+a 16- or 32-bit load only when known aligned), LD.B/LD.H/LD.W on loong64 and
+LHA/LWA (LBZ plus EXTSB for bytes) on ppc64le. On 386 it is MOVSX for an 8-
+or 16-bit load extended to at most 32 bits. An extension narrower than the
+register still zero-extends its result above its width, and a load with
+other readers stays zero-extending.
+
 Go-layout `Data` fields, array elements and slice header words are naturally
 aligned and use one native access on every target. `Data.Rebase` preserves this
 contract: its base must point to storage with the original Go type's alignment.

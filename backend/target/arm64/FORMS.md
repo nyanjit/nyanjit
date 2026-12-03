@@ -100,6 +100,10 @@ reject 31 with an `overlaid register` error naming the `xn` field.
 | `OpNarrow` | `A=0 B=1 Imm=0` | rejected | Imm must be 1..64. |
 | `OpSignExtend` | `A=0 B=1 Imm=32` | 4 | A = sign-extended low Imm bits of B (SBFM). Imm is 1..64. |
 | `OpSignExtend` | `A=0 B=1 Imm=65` | rejected | Imm must be 1..64. |
+| `OpSignExtend` | `A=0 B=1 Imm=8 Bits=32` | 4 | Bits 32: SBFM of the W registers (`sxtb w`), which zeroes bits 32-63. Imm is 1..31. |
+| `OpSignExtend` | `A=0 B=1 Imm=16 Bits=32` | 4 | `sxth w`. |
+| `OpSignExtend` | `A=0 B=1 Imm=32 Bits=32` | rejected | Imm must be below Bits. |
+| `OpSignExtend` | `A=0 B=1 Imm=8 Bits=16` | rejected | Bits is 0, 32 or 64. |
 | `OpScaled` | `A=0 B=1 C=2 Imm=8` | 4 | A = B + C*Imm (ADD with shifted register). Imm is a nonzero power of two. Disp must be 0. |
 | `OpScaled` | `A=0 B=1 C=2 Imm=4 Bits=32` | 4 | ADD W(A), W(B), W(C), LSL #2: the 32-bit form, whose result is zero-extended. Imm is at most 1<<31. Bits 0 or 64 is the X form. |
 | `OpScaled` | `A=0 B=1 C=2 Imm=4 Bits=16` | rejected | Bits is 0, 32 or 64. |
@@ -776,6 +780,31 @@ byte-order independent; wider accesses require native byte order.
 | `OpStoreAddress` | `A=1 B=2 C=0 Bits=32 Imm=4` | 4 | accepted scale |
 | `OpStoreAddress` | `A=1 B=2 C=0 Bits=32 Imm=2` | rejected | unsupported scale |
 | `OpLoadOffset` | `A=0 B=1 Bits=32 BigEndian` | rejected | byte order |
+
+### Sign-extending narrow loads
+
+`Arith=OpSignExtend` on a general load sign-extends the loaded Bits to 64
+bits: LDRSB, LDRSH or LDRSW (LDURS* for the signed unscaled offsets) of the
+X register. Offsets, scales and byte orders are those of the zero-extending
+loads above.
+
+| operation | fields | bytes | notes |
+|---|---|---:|---|
+| `OpLoadOffset` | `A=0 B=1 Bits=8 Disp=4095 Arith=OpSignExtend` | 4 | `ldrsb x`, scaled offset |
+| `OpLoadOffset` | `A=0 B=1 Bits=16 Disp=8190 Arith=OpSignExtend` | 4 | `ldrsh x` |
+| `OpLoadOffset` | `A=0 B=1 Bits=32 Disp=16380 Arith=OpSignExtend` | 4 | `ldrsw` |
+| `OpLoadOffset` | `A=0 B=1 Bits=32 Disp=255 Arith=OpSignExtend` | 4 | `ldursw`, signed unscaled offset |
+| `OpLoadOffset` | `A=0 B=1 Bits=8 Disp=0xffffffffffffff00 Arith=OpSignExtend` | 4 | `ldursb`, -256 |
+| `OpLoadOffset` | `A=0 B=1 Bits=16 Disp=8192 Arith=OpSignExtend` | rejected | offset too large |
+| `OpLoadAddress` | `A=0 B=1 C=2 Bits=8 Imm=1 Arith=OpSignExtend` | 4 | `ldrsb x`, register offset |
+| `OpLoadAddress` | `A=0 B=1 C=2 Bits=16 Imm=2 Arith=OpSignExtend` | 4 | `ldrsh x`, scaled index |
+| `OpLoadAddress` | `A=0 B=1 C=2 Bits=32 Imm=4 Arith=OpSignExtend` | 4 | `ldrsw`, scaled index |
+| `OpLoadOffset` | `A=0 B=1 Bits=8 Arith=OpShiftLeft` | rejected | Arith is 0 or OpSignExtend |
+| `OpLoadOffset` | `V=A:1 B=1 Bits=32 Arith=OpSignExtend` | rejected | general destinations only |
+| `OpLoadOffset` | `A=0 B=1 Bits=16 BigEndian Arith=OpSignExtend` | rejected | byte order, as for zero-extending loads |
+| `OpStoreOffset` | `A=1 B=0 Bits=8 Arith=OpSignExtend` | rejected | loads only |
+| `OpStoreAddress` | `A=1 B=2 C=0 Bits=8 Imm=1 Arith=OpSignExtend` | rejected | loads only |
+| `OpLoadOffset` | `A=0 B=1 Arith=OpSignExtend` | rejected | 8, 16 or 32 bits |
 
 ### Scalar floating-point data memory
 

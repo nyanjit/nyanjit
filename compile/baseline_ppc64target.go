@@ -196,8 +196,13 @@ func (x ppc64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]in
 		p.d = int8(e.sourceBits(r))
 	case ir.OpLoad64, ir.OpStore64:
 		p.imm = bigEndian64(r)
+	case ir.OpLoad8:
+		p.d = e.loadSign()
 	case ir.OpLoad16, ir.OpLoad32, ir.OpStore16, ir.OpStore32:
 		p.imm = uint64(r.ord)
+		if r.op == ir.OpLoad16 || r.op == ir.OpLoad32 {
+			p.d = e.loadSign()
+		}
 	case ir.OpFProductError:
 		if r.bits != 64 {
 			return fmt.Errorf("baseline ppc64le: %d-bit OpFProductError: %w", r.bits, ErrInvalidFunction)
@@ -1454,6 +1459,10 @@ func ppc64EncodeOp(e *baselineEngine, o *ppcOut, p *bPhys) error {
 		}
 		emit(ppcI{Op: targetppc64.Ld, A: d, B: s0})
 	case ir.OpLoad8:
+		if p.d == bSignedLoad {
+			o.expand(e, machine.Instruction{Op: machine.OpLoadOffset, Bits: 8, A: d, B: s0, ByteOrder: op.ByteOrderNative, Arithmetic: op.OpSignExtend})
+			break
+		}
 		emit(ppcI{Op: targetppc64.Lbz, A: d, B: s0})
 	case ir.OpStore64:
 		if p.imm == bBigEndian {
@@ -1484,6 +1493,10 @@ func ppc64EncodeOp(e *baselineEngine, o *ppcOut, p *bPhys) error {
 			}
 			ppcNarrow(o, d, r12, 64)
 			return nil
+		}
+		if p.d == bSignedLoad {
+			o.expand(e, machine.Instruction{Op: machine.OpLoadOffset, Bits: uint8(8 * n), A: d, B: s0, ByteOrder: op.ByteOrderNative, Arithmetic: op.OpSignExtend})
+			break
 		}
 		native := targetppc64.Lhz
 		if n == 4 {

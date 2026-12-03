@@ -20,14 +20,14 @@ var extendShapes = []struct {
 	{"load16", true},    // the same from Load16
 	{"cast8", true},     // from the low byte of a parameter
 	{"branch", true},    // load8's result tested against 0 by a branch
-	{"shared", false},   // the 32-bit extension is also returned
+	{"shared", true},    // the 32-bit extension is also returned (SXTB W)
 	{"cross", false},    // the two extensions in different blocks
 	{"cmp", true},       // a signed 64-bit Compare cast to 32 bits
 	{"fcmp", true},      // an FCompare of binary64 values cast to 32 bits
 	{"cmp8", true},      // a Compare cast to 8 bits
 	{"wide", false},     // a 64-bit Sub cast to 32 bits narrows
 	{"extend32", false}, // SignExtend 64 <- 32 of a SignExtend 32 <- 32 of a narrowed parameter
-	{"narrower", false}, // SignExtend 64 <- 8 of a SignExtend 32 <- 16
+	{"narrower", true},  // SignExtend 64 <- 8 of a SignExtend 32 <- 16 (SXTH W)
 }
 
 // extendBuild builds shape (extendShapes) as f(p, x, y) over the bytes at

@@ -33,6 +33,7 @@ type arm64Encoder interface {
 	BinaryImmediateNoFlags(op.Opcode, uint8, backend.Register, backend.Register, uint64)
 	Narrow(backend.Register, backend.Register, uint8)
 	SignExtend(backend.Register, backend.Register, uint8)
+	SignExtendInstruction(machine.Instruction)
 	Shift(op.Opcode, uint8, backend.Register, backend.Register, uint8)
 	Scaled(backend.Register, backend.Register, backend.Register, uint64, uint64)
 	ScaledInstruction(machine.Instruction)
@@ -214,10 +215,15 @@ func (x arm64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]in
 		p.d = int8(e.sourceBits(r))
 	case ir.OpLoad64, ir.OpStore64:
 		p.imm = bigEndian64(r)
+	case ir.OpLoad8:
+		p.d = e.loadSign()
 	case ir.OpLoad16, ir.OpLoad32, ir.OpStore16, ir.OpStore32:
 		p.imm = uint64(r.ord)
 		if (r.op == ir.OpStore16 || r.op == ir.OpStore32) && op.ByteOrder(r.ord) == op.ByteOrderBigEndian {
 			p.k = pkOpImm
+		}
+		if r.op == ir.OpLoad16 || r.op == ir.OpLoad32 {
+			p.d = e.loadSign()
 		}
 	case ir.OpFMA:
 		if !(targetarm64.Policy{}).SupportsFloatFMA() {
@@ -740,6 +746,11 @@ func arm64EncodeOp(a arm64Encoder, p *bPhys) error {
 			a.Narrow(d, s0, w)
 		}
 	case ir.OpSignExtend:
+		if w == 32 && p.imm < 32 {
+			// SBFM of the W registers zeroes the upper half.
+			a.SignExtendInstruction(machine.Instruction{Op: machine.OpSignExtend, Bits: 32, A: d, B: s0, Imm: p.imm})
+			break
+		}
 		a.SignExtend(d, s0, uint8(p.imm))
 		if w < 64 {
 			a.Narrow(d, d, w)
@@ -805,6 +816,9 @@ func arm64EncodeOp(a arm64Encoder, p *bPhys) error {
 			a.ReverseBytes(64, d, d)
 		}
 	case ir.OpLoad8:
+		if p.d == bSignedLoad {
+			return baselineSignedLoad(a, p, d, s0)
+		}
 		a.Load8(d, s0)
 	case ir.OpStore64:
 		if p.imm == bBigEndian {
@@ -834,6 +848,9 @@ func arm64EncodeOp(a arm64Encoder, p *bPhys) error {
 				a.Binary(op.OpOr, 64, d, d, x17)
 			}
 			return nil
+		}
+		if p.d == bSignedLoad {
+			return baselineSignedLoad(a, p, d, s0)
 		}
 		mop := machine.OpLoad16
 		if o == ir.OpLoad32 {

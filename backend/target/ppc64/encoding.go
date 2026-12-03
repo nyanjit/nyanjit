@@ -184,6 +184,20 @@ func Encode(ins Instruction) (word uint32, err error) {
 		return x(279, a, b, c), nil
 	case lwzx:
 		return x(23, a, b, c), nil
+	case lhax:
+		return x(343, a, b, c), nil
+	case lwax:
+		return x(341, a, b, c), nil
+	case lha:
+		if ins.Imm < -32768 || ins.Imm > 32767 {
+			return 0, invalidInstruction(ins)
+		}
+		return d(42, a, b), nil
+	case lwa:
+		if ins.Imm < -32768 || ins.Imm > 32764 || ins.Imm&3 != 0 {
+			return 0, invalidInstruction(ins)
+		}
+		return d(58, a, b) | 2, nil
 	case stbx:
 		return x(215, a, b, c), nil
 	case sthx:

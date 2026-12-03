@@ -100,6 +100,17 @@ func Visit(ins Instruction, assembler Assembler) error {
 	if !ins.ByteOrder.Valid() {
 		return ErrUnsupportedOperation
 	}
+	switch ins.Op {
+	case OpLoadOffset, OpLoadAddress:
+		// Arithmetic op.OpSignExtend sign-extends a narrow general load.
+		if ins.Arithmetic != 0 && (ins.Arithmetic != op.OpSignExtend || ins.Bits == 0 || ins.Bits == 64 || backend.IsVectorRegister(ins.A)) {
+			return ErrUnsupportedOperation
+		}
+	case OpStoreOffset, OpStoreAddress:
+		if ins.Arithmetic != 0 {
+			return ErrUnsupportedOperation
+		}
+	}
 	if ins.Op == OpLoad16 || ins.Op == OpLoad32 || ins.Op == OpStore16 || ins.Op == OpStore32 || (ins.Op == OpLoadOffset || ins.Op == OpStoreOffset || ins.Op == OpLoadAddress || ins.Op == OpStoreAddress) && ins.Bits != 0 && ins.Bits != 64 {
 		narrow, ok := assembler.(interface{ NarrowMemory(Instruction) error })
 		if !ok {
@@ -415,7 +426,11 @@ func Visit(ins Instruction, assembler Assembler) error {
 	case OpNarrow:
 		assembler.Narrow(ins.A, ins.B, uint8(ins.Imm))
 	case OpSignExtend:
-		assembler.SignExtend(ins.A, ins.B, uint8(ins.Imm))
+		if v, ok := assembler.(interface{ SignExtendInstruction(Instruction) }); ok {
+			v.SignExtendInstruction(ins)
+		} else {
+			assembler.SignExtend(ins.A, ins.B, uint8(ins.Imm))
+		}
 	case OpShift:
 		if v, ok := assembler.(interface{ ShiftInstruction(Instruction) }); ok {
 			v.ShiftInstruction(ins)

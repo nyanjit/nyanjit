@@ -166,6 +166,14 @@ func instructionText(ins Instruction) string {
 		return three("lhzx")
 	case lwzx:
 		return three("lwzx")
+	case lhax:
+		return three("lhax")
+	case lwax:
+		return three("lwax")
+	case lha:
+		return memory("lha")
+	case lwa:
+		return memory("lwa")
 	case stbx:
 		return three("stbx")
 	case sthx:

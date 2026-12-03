@@ -1,6 +1,7 @@
 package riscv64
 
 import (
+	"github.com/moriyoshi/nyanjit/backend"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/machine"
 	"github.com/moriyoshi/nyanjit/backend/op"
@@ -69,10 +70,10 @@ var operandFields = [...]operandField{
 	machine.OpStore64:          fieldsAB,
 	machine.OpLoad8:            fieldsAB,
 	machine.OpStore8:           fieldsAB,
-	machine.OpLoadAddress:      fieldsABC | fieldImm | fieldDisp | fieldBits,
-	machine.OpStoreAddress:     fieldsABC | fieldImm | fieldDisp | fieldBits,
-	machine.OpLoadOffset:       fieldsAB | fieldDisp | fieldBits,
-	machine.OpStoreOffset:      fieldsAB | fieldDisp | fieldBits,
+	machine.OpLoadAddress:      fieldsABC | fieldImm | fieldDisp | fieldBits | fieldArithmetic,
+	machine.OpStoreAddress:     fieldsABC | fieldImm | fieldDisp | fieldBits | fieldArithmetic,
+	machine.OpLoadOffset:       fieldsAB | fieldDisp | fieldBits | fieldArithmetic,
+	machine.OpStoreOffset:      fieldsAB | fieldDisp | fieldBits | fieldArithmetic,
 	machine.OpSaveLink:         fieldSlot,
 	machine.OpRestoreLink:      fieldSlot,
 	machine.OpSpill:            fieldA | fieldSlot,
@@ -231,6 +232,14 @@ func clearUnused(i *machine.Instruction) {
 // for other memory accesses, and only the native default elsewhere.
 func validVisitFields(i *machine.Instruction) bool {
 	switch i.Op {
+	case machine.OpLoadOffset, machine.OpLoadAddress:
+		if i.Arithmetic != 0 && (i.Arithmetic != op.OpSignExtend || i.Bits == 0 || i.Bits == 64 || backend.IsVectorRegister(i.A)) {
+			return false
+		}
+	case machine.OpStoreOffset, machine.OpStoreAddress:
+		if i.Arithmetic != 0 {
+			return false
+		}
 	case machine.OpNarrow, machine.OpSignExtend, machine.OpShift:
 		if i.Imm > 255 {
 			return false

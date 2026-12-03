@@ -582,6 +582,27 @@ truncate. A byte access ignores byte order. Wider forms use native order.
 | `OpStoreAddress` | `A=11 B=12 C=10 Bits=32 Imm=2` | rejected | unsupported scale |
 | `OpLoadOffset` | `A=10 B=11 Bits=32 BigEndian` | rejected | byte order |
 
+### Sign-extending narrow loads
+
+`Arith=OpSignExtend` on a general load sign-extends the loaded Bits to 64
+bits: `lb`, `lh` or `lw` instead of `lbu`, `lhu` or `lwu`, with the same
+offsets, scales and scratch register as the zero-extending loads above.
+
+| operation | fields | bytes | notes |
+|---|---|---:|---|
+| `OpLoadOffset` | `A=10 B=11 Bits=8 Disp=2047 Arith=OpSignExtend` | 4 | `lb` |
+| `OpLoadOffset` | `A=10 B=11 Bits=16 Disp=0xfffffffffffff800 Arith=OpSignExtend` | 4 | `lh` |
+| `OpLoadOffset` | `A=10 B=11 Bits=32 Disp=1 Arith=OpSignExtend` | 4 | `lw` |
+| `OpLoadOffset` | `A=10 B=11 Bits=32 Disp=2048 Arith=OpSignExtend` | rejected | offset outside range |
+| `OpLoadAddress` | `A=10 B=11 C=12 Bits=8 Imm=1 Arith=OpSignExtend` | 8 | `add x30` + `lb` |
+| `OpLoadAddress` | `A=10 B=11 C=12 Bits=32 Imm=4 Arith=OpSignExtend` | 12 | scaled index in x30 + `lw` |
+| `OpLoadOffset` | `A=10 B=11 Bits=8 Arith=OpShiftLeft` | rejected | Arith is 0 or OpSignExtend |
+| `OpLoadOffset` | `V=A:1 B=11 Bits=32 Arith=OpSignExtend` | rejected | general destinations only |
+| `OpLoadOffset` | `A=10 B=11 Bits=16 BigEndian Arith=OpSignExtend` | rejected | byte order, as for zero-extending loads |
+| `OpStoreOffset` | `A=11 B=10 Bits=8 Arith=OpSignExtend` | rejected | loads only |
+| `OpStoreAddress` | `A=11 B=12 C=10 Bits=8 Imm=1 Arith=OpSignExtend` | rejected | loads only |
+| `OpLoadOffset` | `A=10 B=11 Arith=OpSignExtend` | rejected | 8, 16 or 32 bits |
+
 ### Scalar FP data memory
 
 | Operation | Operands | Bytes | Encoding |

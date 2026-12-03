@@ -41,11 +41,7 @@ func (e *arm64TextAdapter) artifact() emissionArtifact {
 				continue
 			}
 			if ins, ok := e.wordForms[pc]; ok {
-				if ins.Op == machine.OpSignExtend {
-					lines[i] = fmt.Sprintf("%04x  sbfm W%d, W%d, #0, #%d", pc, ins.A, ins.B, ins.Imm-1)
-				} else {
-					lines[i] = fmt.Sprintf("%04x  madd W%d, W%d, W%d, W%d", pc, ins.A, ins.C, ins.D, ins.B)
-				}
+				lines[i] = fmt.Sprintf("%04x  madd W%d, W%d, W%d, W%d", pc, ins.A, ins.C, ins.D, ins.B)
 			}
 		}
 		text = strings.Join(lines, "\n")

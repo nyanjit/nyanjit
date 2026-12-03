@@ -11,8 +11,8 @@ import (
 
 type arm64ByteAdapter struct{ *targetarm64.ByteAssembler }
 
-// emitInstruction keeps word MADD and sign-extension encodings private to
-// compile; the public machine operations retain their 64-bit behavior.
+// emitInstruction keeps the word MADD encoding private to compile; the
+// public machine operation retains its 64-bit behavior.
 func (e *arm64ByteAdapter) emitInstruction(ins machine.Instruction) error {
 	if arm64WordForm(ins) {
 		var data [4]byte
@@ -23,13 +23,10 @@ func (e *arm64ByteAdapter) emitInstruction(ins machine.Instruction) error {
 }
 
 func arm64WordForm(ins machine.Instruction) bool {
-	return ins.Bits == 32 && (ins.Op == machine.OpMulAdd || ins.Op == machine.OpSignExtend)
+	return ins.Bits == 32 && ins.Op == machine.OpMulAdd
 }
 
 func arm64WordEncoding(ins machine.Instruction) uint32 {
-	if ins.Op == machine.OpSignExtend {
-		return 0x13000000 | uint32(ins.Imm-1)<<10 | uint32(ins.B)<<5 | uint32(ins.A)
-	}
 	return 0x1b000000 | uint32(ins.D)<<16 | uint32(ins.B)<<10 | uint32(ins.C)<<5 | uint32(ins.A)
 }
 

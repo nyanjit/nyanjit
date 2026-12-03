@@ -220,6 +220,20 @@ func (e *TextAssembler) SignExtend(dst, src backend.Register, width uint8) {
 	}
 	e.line("sbfm %s, %s, #0, #%d", registerName(xnOrZR, uint32(dst), 64), registerName(xnOrZR, uint32(src), 64), width-1)
 }
+
+// SignExtendInstruction encodes OpSignExtend i: Bits 32 is SBFM of the W
+// registers, which zeroes bits 32-63, from Imm 1..31 bits; Bits 0 or 64 is
+// SignExtend.
+func (e *TextAssembler) SignExtendInstruction(i machine.Instruction) {
+	if !e.valid(func(enc *ByteAssembler) { enc.SignExtendInstruction(i) }) {
+		return
+	}
+	width := uint8(64)
+	if i.Bits == 32 {
+		width = 32
+	}
+	e.line("sbfm %s, %s, #0, #%d", registerName(xnOrZR, uint32(i.A), width), registerName(xnOrZR, uint32(i.B), width), i.Imm-1)
+}
 func (e *TextAssembler) Shift(operation op.Opcode, width uint8, dst, src backend.Register, count uint8) {
 	if !e.valid(func(enc *ByteAssembler) { enc.Shift(operation, width, dst, src, count) }) {
 		return

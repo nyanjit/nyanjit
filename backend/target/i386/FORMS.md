@@ -717,6 +717,25 @@ truncate. A byte access ignores byte order. Wider forms use native order.
 | `OpStoreAddress` | `A=1 B=2 C=0 Bits=32 Imm=2` | rejected | unsupported scale |
 | `OpLoadOffset` | `A=0 B=1 Bits=32 BigEndian` | rejected | byte order |
 
+### Sign-extending narrow loads
+
+`Arith=OpSignExtend` on an 8- or 16-bit general load sign-extends it to the
+32-bit register: `movsx r32, m8/m16`, the size of `movzx`. A 32-bit load
+already fills the register; a pair's high word is the caller's.
+
+| operation | fields | bytes | notes |
+|---|---|---:|---|
+| `OpLoadOffset` | `A=0 B=1 Bits=8 Arith=OpSignExtend` | 3 | `movsx r32, byte` |
+| `OpLoadOffset` | `A=0 B=1 Bits=16 Arith=OpSignExtend` | 3 | `movsx r32, word` |
+| `OpLoadAddress` | `A=0 B=1 C=2 Bits=16 Imm=2 Arith=OpSignExtend` | 4 | `movsx r32, word [B + C*2]` |
+| `OpLoadOffset` | `A=0 B=1 Bits=8 Arith=OpShiftLeft` | rejected | Arith is 0 or OpSignExtend |
+| `OpLoadOffset` | `V=A:1 B=1 Bits=32 Arith=OpSignExtend` | rejected | general destinations only |
+| `OpLoadOffset` | `A=0 B=1 Bits=16 BigEndian Arith=OpSignExtend` | rejected | byte order, as for zero-extending loads |
+| `OpStoreOffset` | `A=1 B=0 Bits=8 Arith=OpSignExtend` | rejected | loads only |
+| `OpStoreAddress` | `A=1 B=2 C=0 Bits=8 Imm=1 Arith=OpSignExtend` | rejected | loads only |
+| `OpLoadOffset` | `A=0 B=1 Arith=OpSignExtend` | rejected | 8, 16 or 32 bits |
+| `OpLoadOffset` | `A=0 B=1 Bits=32 Arith=OpSignExtend` | rejected | 8 or 16 bits |
+
 ### Scalar FP data memory
 
 | Operation | Operands | Bytes | Encoding |

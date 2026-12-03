@@ -310,6 +310,7 @@ func (p *expansion) foldedNarrowMemory(i machine.Instruction) error {
 	}
 	load := i.Op == machine.OpLoadOffset || i.Op == machine.OpLoadAddress
 	indexed := i.Op == machine.OpLoadAddress || i.Op == machine.OpStoreAddress
+	signed := i.Arithmetic == op.OpSignExtend
 	data, base, index := i.A, i.B, i.C
 	if !load {
 		base, data, index = i.A, i.B, i.B
@@ -331,6 +332,9 @@ func (p *expansion) foldedNarrowMemory(i machine.Instruction) error {
 			}
 			if i.Bits == 32 {
 				op = Lwz
+			}
+			if signed {
+				return p.signedLoad(op, Instruction{Op: op, A: data, B: base, Imm: int64(i.Disp)})
 			}
 		} else {
 			op = Stb
@@ -366,6 +370,9 @@ func (p *expansion) foldedNarrowMemory(i machine.Instruction) error {
 		if i.Bits == 32 {
 			op = lwzx
 		}
+		if signed {
+			return p.signedLoad(op, Instruction{Op: op, A: data, B: base, C: index})
+		}
 	} else {
 		op = stbx
 		if i.Bits == 16 {
@@ -376,6 +383,32 @@ func (p *expansion) foldedNarrowMemory(i machine.Instruction) error {
 		}
 	}
 	p.emit(Instruction{Op: op, A: data, B: base, C: index})
+	return nil
+}
+
+// signedLoad emits zero-extending load ins, whose opcode is zero, as its
+// sign-extending form: lha, lwa (a Disp that is a multiple of 4) or their
+// indexed forms, or the load followed by extsb or extsw.
+func (p *expansion) signedLoad(zero Opcode, ins Instruction) error {
+	switch zero {
+	case Lhz:
+		ins.Op = lha
+	case lhzx:
+		ins.Op = lhax
+	case lwzx:
+		ins.Op = lwax
+	case Lwz:
+		if ins.Imm&3 == 0 {
+			ins.Op = lwa
+		}
+	}
+	p.emit(ins)
+	switch ins.Op {
+	case Lbz, lbzx:
+		p.emit(Instruction{Op: Extsb, A: ins.A, B: ins.A})
+	case Lwz:
+		p.emit(Instruction{Op: Extsw, A: ins.A, B: ins.A})
+	}
 	return nil
 }
 
@@ -415,6 +448,13 @@ func (p *expansion) operation(ins machine.Instruction, pc int) error {
 		store, data = true, ins.B
 	case machine.OpStoreAddress:
 		store, data = true, ins.C
+	}
+	switch ins.Op {
+	case machine.OpLoadOffset, machine.OpLoadAddress, machine.OpStoreOffset, machine.OpStoreAddress:
+		// Arithmetic op.OpSignExtend sign-extends a narrow general load.
+		if ins.Arithmetic != 0 && (ins.Arithmetic != op.OpSignExtend || !load || ins.Bits == 0 || ins.Bits == 64 || backend.IsVectorRegister(data)) {
+			return machine.ErrUnsupportedOperation
+		}
 	}
 	if (load || store) && backend.IsVectorRegister(data) {
 		return p.fpDataMemory(ins, load, data)

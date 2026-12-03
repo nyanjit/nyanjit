@@ -780,6 +780,28 @@ truncate. A byte access ignores byte order. Wider forms use native order.
 | `OpStoreAddress` | `A=1 B=2 C=0 Bits=32 Imm=2` | rejected | unsupported scale |
 | `OpLoadOffset` | `A=0 B=1 Bits=32 BigEndian` | rejected | byte order |
 
+### Sign-extending narrow loads
+
+`Arith=OpSignExtend` on a general load sign-extends the loaded Bits to 64
+bits: `movsx r64, m8/m16` or `movsxd r64, m32`, which always carry REX.W.
+Displacements and scales are those of the zero-extending loads above.
+
+| operation | fields | bytes | notes |
+|---|---|---:|---|
+| `OpLoadOffset` | `A=0 B=1 Bits=8 Arith=OpSignExtend` | 4 | `movsx r64, byte`; one byte more than `movzx` |
+| `OpLoadOffset` | `A=0 B=1 Bits=16 Arith=OpSignExtend` | 4 | `movsx r64, word` |
+| `OpLoadOffset` | `A=0 B=1 Bits=32 Arith=OpSignExtend` | 3 | `movsxd r64, dword` |
+| `OpLoadOffset` | `A=8 B=13 Bits=8 Arith=OpSignExtend` | 5 | R13 base adds a zero disp8 |
+| `OpLoadOffset` | `A=0 B=1 Bits=32 Disp=0x80000000 Arith=OpSignExtend` | rejected | signed 32-bit displacement |
+| `OpLoadAddress` | `A=0 B=1 C=2 Bits=16 Imm=2 Arith=OpSignExtend` | 5 | `movsx r64, word [B + C*2]` |
+| `OpLoadAddress` | `A=0 B=1 C=2 Bits=32 Imm=4 Arith=OpSignExtend` | 4 | `movsxd r64, dword [B + C*4]` |
+| `OpLoadOffset` | `A=0 B=1 Bits=8 Arith=OpShiftLeft` | rejected | Arith is 0 or OpSignExtend |
+| `OpLoadOffset` | `V=A:1 B=1 Bits=32 Arith=OpSignExtend` | rejected | general destinations only |
+| `OpLoadOffset` | `A=0 B=1 Bits=16 BigEndian Arith=OpSignExtend` | rejected | byte order, as for zero-extending loads |
+| `OpStoreOffset` | `A=1 B=0 Bits=8 Arith=OpSignExtend` | rejected | loads only |
+| `OpStoreAddress` | `A=1 B=2 C=0 Bits=8 Imm=1 Arith=OpSignExtend` | rejected | loads only |
+| `OpLoadOffset` | `A=0 B=1 Arith=OpSignExtend` | rejected | 8, 16 or 32 bits |
+
 ### Scalar FP data memory
 
 | Operation | Operands | Bytes | Encoding |

@@ -52,7 +52,8 @@ const (
 	OpLoad8
 	OpStore8
 	// The folded memory operations use Bits as the access width: 0 or 64
-	// means 64 bits; 8, 16 and 32 load zero-extended and store low bits
+	// means 64 bits; 8, 16 and 32 load zero-extended, or sign-extended to
+	// the register when Arithmetic is op.OpSignExtend, and store low bits
 	// for general registers. For 8, 16 and 32 bits, address scales are 1
 	// or the access size in bytes. The FP contract is described at OpLoad64.
 	// Each target's FORMS.md lists offsets, scales and byte orders.

@@ -71,6 +71,19 @@ type bPhys struct {
 	sz   uint8
 }
 
+// bSignedLoad in the d of a narrow load (pkOp or pkMemory of OpLoad8, 16 or
+// 32) makes it sign-extend to the register: 64 bits, or 32 on 386.
+const bSignedLoad int8 = 1
+
+// loadSign is the d of the narrow load being lowered: bSignedLoad when
+// lowerExtendedLoad lowers it.
+func (e *baselineEngine) loadSign() int8 {
+	if e.alloc.signLoad {
+		return bSignedLoad
+	}
+	return 0
+}
+
 // lowerRecord allocates and lowers one record.
 func (e *baselineEngine) lowerRecord(i uint32) error {
 	a := &e.alloc
@@ -133,6 +146,15 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 	if a.shifted != noValue && (r.a == a.shifted || r.b == a.shifted) {
 		return e.lowerShiftedAdd(i, r, k)
 	}
+	if a.extended != noValue && r.a == a.extended {
+		return e.lowerExtendedLoad(i, r, k)
+	}
+	if (r.op == ir.OpLoad8 || r.op == ir.OpLoad16 || r.op == ir.OpLoad32) && e.loadExtendsIntoNext(i, r) {
+		// The next record, an OpSignExtend, absorbs the load
+		// (lowerExtendedLoad).
+		a.extended = i
+		return nil
+	}
 	if r.fl&rfAddress != 0 && !e.m.wide && e.foldsIntoNext(i, r) {
 		// The next record absorbs this address (lowerFoldedMemory).
 		a.folded = i
@@ -142,7 +164,7 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 		return e.lowerSimple(i, r, shape, k)
 	}
 	if a.folded != noValue && r.a == a.folded {
-		return e.lowerFoldedMemory(i, r, k)
+		return e.lowerFoldedMemory(i, r, k, i)
 	}
 	if r.fl&rfDeferred != 0 {
 		// The branch leaf that tests it emits the compare (branchCompare).
@@ -1255,6 +1277,24 @@ type baselineMemoryEncoder interface {
 	NarrowMemory(machine.Instruction) error
 }
 
+// baselineNarrowMemory is the assembler part that encodes narrow accesses.
+type baselineNarrowMemory interface {
+	NarrowMemory(machine.Instruction) error
+}
+
+// baselineSignedLoad encodes narrow pkOp load p, which sign-extends
+// (bSignedLoad), from the address in register b into register d.
+func baselineSignedLoad(a baselineNarrowMemory, p *bPhys, d, b backend.Register) error {
+	n := uint8(32)
+	switch ir.Opcode(p.sub) {
+	case ir.OpLoad8:
+		n = 8
+	case ir.OpLoad16:
+		n = 16
+	}
+	return a.NarrowMemory(machine.Instruction{Op: machine.OpLoadOffset, Bits: n, A: d, B: b, ByteOrder: op.ByteOrderNative, Arithmetic: op.OpSignExtend})
+}
+
 // baselineEncodeMemory encodes a pkMemory record: base plus displacement, or
 // base plus an unscaled index.
 func baselineEncodeMemory(a baselineMemoryEncoder, p *bPhys) error {
@@ -1290,6 +1330,9 @@ func baselineEncodeMemory(a baselineMemoryEncoder, p *bPhys) error {
 		if indexed {
 			i.Op, i.Disp = machine.OpLoadAddress, 0
 		}
+		if p.d == bSignedLoad {
+			i.Arithmetic = op.OpSignExtend
+		}
 	default:
 		i.Op, i.A, i.B = machine.OpStoreOffset, b, d
 		if indexed {
@@ -1299,9 +1342,95 @@ func baselineEncodeMemory(a baselineMemoryEncoder, p *bPhys) error {
 	return a.NarrowMemory(i)
 }
 
+// loadExtendsIntoNext reports whether record i (r), a narrow general load in
+// native byte order (and marked aligned on a strictAlign target, which
+// otherwise loads it byte by byte), is read only by the next live record, a
+// live OpSignExtend from the load's width: the extension's value is the load
+// sign-extended to the register (lowerExtendedLoad). Only dead pure records,
+// which emit nothing, may lie between them, such as a 32-bit extension that
+// a 64-bit one has merged (instruction). On 386 the register has 32 bits, so
+// the extension is at most that wide and the load at most 16 bits.
+func (e *baselineEngine) loadExtendsIntoNext(i uint32, r *bRec) bool {
+	n := uint64(8)
+	switch r.op {
+	case ir.OpLoad8:
+	case ir.OpLoad16:
+		n = 16
+	case ir.OpLoad32:
+		n = 32
+	default:
+		return false
+	}
+	if e.options.Harden || n > 8 && (ir.ByteOrder(r.ord) == ir.ByteOrderBigEndian || e.m.strictAlign && r.fl&rfAligned == 0) {
+		return false
+	}
+	a := &e.alloc
+	blk := &e.blocks[a.block]
+	c := i + 1
+	for ; c < blk.end && a.vs[c].next == noValue && baselineShapes[e.recs[c].op].pure; c++ {
+		if c-i > 2 {
+			return false
+		}
+	}
+	if c >= blk.end || a.vs[i].next > c {
+		return false
+	}
+	m := &e.recs[c]
+	if m.op != ir.OpSignExtend || m.a != i || m.imm != n || a.vs[c].next == noValue || a.nu[3*int(c-blk.first)] != noValue || e.fpLoad(i, r) {
+		return false
+	}
+	return !e.m.wide || n < 32 && m.bits <= 32
+}
+
+// lowerExtendedLoad lowers OpSignExtend record c (r), which reads the
+// deferred load e.alloc.extended, as that load sign-extending into c's
+// register, narrowed to c's width when that is below the register's.
+func (e *baselineEngine) lowerExtendedLoad(c uint32, r *bRec, k int) error {
+	a := &e.alloc
+	l := a.extended
+	a.extended = noValue
+	lr := &e.recs[l]
+	kl := 3 * int(l-e.blocks[a.block].first)
+	a.signLoad = true
+	var dst int8
+	if a.folded != noValue && lr.a == a.folded {
+		if err := e.lowerFoldedMemory(l, lr, kl, c); err != nil {
+			return err
+		}
+		dst = a.vs[c].reg
+	} else {
+		lock := uint64(0)
+		var src [3]int8
+		if v := lr.a; e.isConst(v) && e.recs[v].fl&rfSymbol == 0 && e.arch.foldable(lr, 0, e.recs[v].imm) {
+			src[0] = noReg
+		} else {
+			src[0] = e.use(v, bankGP, &lock)
+		}
+		e.advance(lr.a, a.nu[kl])
+		dst = e.def(c, bankGP, 0)
+		if err := e.arch.lower(e, lr, dst, src); err != nil {
+			return err
+		}
+	}
+	a.signLoad = false
+	e.advance(l, a.nu[k])
+	width := uint8(64)
+	if e.m.wide {
+		width = 32
+	}
+	if r.bits < width {
+		e.put(bPhys{k: pkOp, sub: uint8(ir.OpCastUnsigned), w: r.bits, a: dst, b: dst, d: int8(width)})
+	}
+	a.flags = true
+	a.used |= regBit(e.m.transit) | regBit(e.m.cycle)
+	e.defined(c)
+	return nil
+}
+
 // lowerFoldedMemory lowers load or store record i, whose address is the
-// deferred address e.alloc.folded, as one pkMemory.
-func (e *baselineEngine) lowerFoldedMemory(i uint32, r *bRec, k int) error {
+// deferred address e.alloc.folded, as one pkMemory. A load defines value
+// def: i, or the extension that absorbs it (lowerExtendedLoad).
+func (e *baselineEngine) lowerFoldedMemory(i uint32, r *bRec, k int, def uint32) error {
 	a := &e.alloc
 	add := a.folded
 	a.folded = noValue
@@ -1337,7 +1466,7 @@ func (e *baselineEngine) lowerFoldedMemory(i uint32, r *bRec, k int) error {
 		if r.fl&rfDefFP != 0 || e.fpLoad(i, r) {
 			bank = bankFP
 		}
-		data = e.def(i, bank, 0)
+		data = e.def(def, bank, 0)
 	}
 	p := e.slot()
 	switch r.op {
@@ -1348,10 +1477,13 @@ func (e *baselineEngine) lowerFoldedMemory(i uint32, r *bRec, k int) error {
 		p.k, p.sub, p.w, p.a, p.b, p.c, p.imm = pkVector, uint8(ir.OpVStore), r.lane, base, data, index, 0
 	default:
 		p.k, p.sub, p.w, p.a, p.b, p.c, p.imm = pkMemory, uint8(r.op), r.bits, data, base, index, disp
+		if !store {
+			p.d = e.loadSign()
+		}
 	}
 	p.sz = uint8(e.arch.size(e, p))
 	if !store {
-		e.defined(i)
+		e.defined(def)
 	}
 	return nil
 }

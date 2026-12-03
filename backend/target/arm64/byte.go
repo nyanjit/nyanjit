@@ -175,6 +175,24 @@ func (e *ByteAssembler) SignExtend(dst, src backend.Register, width uint8) {
 
 	e.words = append(e.words, 0x93400000|uint32(width-1)<<10|uint32(src)<<5|uint32(dst))
 }
+
+// SignExtendInstruction encodes OpSignExtend i: Bits 32 is SBFM of the W
+// registers, which zeroes bits 32-63, from Imm 1..31 bits; Bits 0 or 64 is
+// SignExtend.
+func (e *ByteAssembler) SignExtendInstruction(i machine.Instruction) {
+	if i.Bits != 32 {
+		if !e.require(i.Bits == 0 || i.Bits == 64) {
+			return
+		}
+		e.SignExtend(i.A, i.B, uint8(i.Imm))
+		return
+	}
+	if !e.require((validGeneralRegisters(i.A, i.B)) && (i.Imm >= 1 && i.Imm < 32)) {
+		return
+	}
+
+	e.words = append(e.words, 0x13000000|uint32(i.Imm-1)<<10|uint32(i.B)<<5|uint32(i.A))
+}
 func (e *ByteAssembler) Decrement(dst, src backend.Register) {
 	if !e.require((validGeneralRegisters(dst, src))) {
 		return

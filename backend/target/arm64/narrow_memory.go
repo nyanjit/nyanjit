@@ -9,7 +9,8 @@ import (
 
 // NarrowMemory emits a 16/32-bit scalar access. Addresses on strict-alignment
 // ISAs must be naturally aligned; the compiler legalizes arbitrary alignment.
-// Loads zero-extend; stores truncate. A/B are dst/address or address/value.
+// Loads zero-extend, or sign-extend to 64 bits when the folded forms' Arithmetic
+// is op.OpSignExtend; stores truncate. A/B are dst/address or address/value.
 func (e *ByteAssembler) NarrowMemory(i machine.Instruction) error {
 	if !e.require((validInstructionRegisters(&i))) {
 		return e.err
@@ -50,7 +51,8 @@ func (e *ByteAssembler) NarrowMemory(i machine.Instruction) error {
 }
 
 // foldedNarrowMemory emits an unsigned scaled, signed unscaled or indexed
-// byte/halfword/word access without changing flags.
+// byte/halfword/word access without changing flags. A sign-extending load
+// is LDRSB, LDRSH or LDRSW of the X register.
 func (e *ByteAssembler) foldedNarrowMemory(i machine.Instruction) error {
 	if i.Bits != 8 && i.Bits != 16 && i.Bits != 32 {
 		return machine.ErrUnsupportedOperation
@@ -67,6 +69,14 @@ func (e *ByteAssembler) foldedNarrowMemory(i machine.Instruction) error {
 			data = i.C
 		}
 	}
+	signed := i.Arithmetic == op.OpSignExtend
+	if i.Arithmetic != 0 && (!signed || !load || backend.IsVectorRegister(data)) {
+		return machine.ErrUnsupportedOperation
+	}
+	loadBit := uint32(0x00400000)
+	if signed {
+		loadBit = 0x00800000
+	}
 	size := uint64(i.Bits / 8)
 	var word uint32
 	if address {
@@ -75,7 +85,7 @@ func (e *ByteAssembler) foldedNarrowMemory(i machine.Instruction) error {
 		}
 		word = 0x38206800
 		if load {
-			word |= 0x00400000
+			word |= loadBit
 		}
 		if i.Imm != 1 {
 			word |= 1 << 12
@@ -91,7 +101,7 @@ func (e *ByteAssembler) foldedNarrowMemory(i machine.Instruction) error {
 			return machine.ErrUnsupportedOperation
 		}
 		if load {
-			word |= 0x00400000
+			word |= loadBit
 		}
 	}
 	if i.Bits == 16 {
@@ -121,9 +131,13 @@ func (e *TextAssembler) NarrowMemory(i machine.Instruction) error {
 				data = i.C
 			}
 		}
-		name := "str"
+		signed := i.Arithmetic == op.OpSignExtend
+		name, width := "str", uint8(32)
 		if load {
 			name = "ldr"
+		}
+		if signed {
+			name, width = "ldrs", 64
 		}
 		if i.Bits == 8 {
 			name += "b"
@@ -131,29 +145,22 @@ func (e *TextAssembler) NarrowMemory(i machine.Instruction) error {
 		if i.Bits == 16 {
 			name += "h"
 		}
+		if signed && i.Bits == 32 {
+			name += "w"
+		}
 		if address {
 			if i.Imm != 1 {
-				e.line("%s %s, [%s, %s, lsl #%d]", name, memoryDataName(data, 32), registerName(xnOrSP, uint32(base), 64), registerName(xnOrZR, uint32(index), 64), bits.TrailingZeros64(i.Imm))
+				e.line("%s %s, [%s, %s, lsl #%d]", name, memoryDataName(data, width), registerName(xnOrSP, uint32(base), 64), registerName(xnOrZR, uint32(index), 64), bits.TrailingZeros64(i.Imm))
 			} else {
-				e.line("%s %s, [%s, %s]", name, memoryDataName(data, 32), registerName(xnOrSP, uint32(base), 64), registerName(xnOrZR, uint32(index), 64))
+				e.line("%s %s, [%s, %s]", name, memoryDataName(data, width), registerName(xnOrSP, uint32(base), 64), registerName(xnOrZR, uint32(index), 64))
 			}
 		} else {
 			size := uint64(i.Bits / 8)
 			off := int64(i.Disp)
 			if off < 0 || uint64(off) > 4095*size || uint64(off)%size != 0 {
-				if load {
-					name = "ldur"
-				} else {
-					name = "stur"
-				}
-				if i.Bits == 8 {
-					name += "b"
-				}
-				if i.Bits == 16 {
-					name += "h"
-				}
+				name = name[:2] + "u" + name[2:]
 			}
-			e.line("%s %s, [%s, #%d]", name, memoryDataName(data, 32), registerName(xnOrSP, uint32(base), 64), off)
+			e.line("%s %s, [%s, #%d]", name, memoryDataName(data, width), registerName(xnOrSP, uint32(base), 64), off)
 		}
 		return nil
 	}

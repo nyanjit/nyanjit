@@ -722,6 +722,33 @@ truncate. A byte access ignores byte order. Wider forms use native order.
 | `OpStoreAddress` | `A=4 B=5 C=3 Bits=32 Imm=2` | rejected | unsupported scale |
 | `OpLoadOffset` | `A=3 B=4 Bits=32 BigEndian` | rejected | byte order |
 
+### Sign-extending narrow loads
+
+`Arith=OpSignExtend` on a general load sign-extends the loaded Bits to 64
+bits: `lha`, `lhax`, `lwa` or `lwax`. POWER has no sign-extending byte
+load, so bytes add `extsb`; `lwa` is a DS form, so a word Disp that is not
+a multiple of 4 is `lwz` + `extsw`. Offsets, scales and the scratch
+register are those of the zero-extending loads above.
+
+| operation | fields | bytes | notes |
+|---|---|---:|---|
+| `OpLoadOffset` | `A=3 B=4 Bits=8 Disp=1 Arith=OpSignExtend` | 8 | `lbz` + `extsb` |
+| `OpLoadOffset` | `A=3 B=4 Bits=16 Disp=32767 Arith=OpSignExtend` | 4 | `lha` |
+| `OpLoadOffset` | `A=3 B=4 Bits=32 Disp=32764 Arith=OpSignExtend` | 4 | `lwa` |
+| `OpLoadOffset` | `A=3 B=4 Bits=32 Disp=0xffffffffffff8000 Arith=OpSignExtend` | 4 | `lwa`, minimum offset |
+| `OpLoadOffset` | `A=3 B=4 Bits=32 Disp=1 Arith=OpSignExtend` | 8 | `lwz` + `extsw` |
+| `OpLoadOffset` | `A=3 B=4 Bits=32 Disp=32767 Arith=OpSignExtend` | 8 | `lwz` + `extsw`, maximum offset |
+| `OpLoadOffset` | `A=3 B=4 Bits=16 Disp=32768 Arith=OpSignExtend` | rejected | offset outside range |
+| `OpLoadAddress` | `A=3 B=4 C=5 Bits=8 Imm=1 Arith=OpSignExtend` | 8 | `lbzx` + `extsb` |
+| `OpLoadAddress` | `A=3 B=4 C=5 Bits=16 Imm=1 Arith=OpSignExtend` | 4 | `lhax` |
+| `OpLoadAddress` | `A=3 B=4 C=5 Bits=32 Imm=4 Arith=OpSignExtend` | 8 | scaled index in r11 + `lwax` |
+| `OpLoadOffset` | `A=3 B=4 Bits=8 Arith=OpShiftLeft` | rejected | Arith is 0 or OpSignExtend |
+| `OpLoadOffset` | `V=A:1 B=4 Bits=32 Arith=OpSignExtend` | rejected | general destinations only |
+| `OpLoadOffset` | `A=3 B=4 Bits=16 BigEndian Arith=OpSignExtend` | rejected | byte order, as for zero-extending loads |
+| `OpStoreOffset` | `A=4 B=3 Bits=8 Arith=OpSignExtend` | rejected | loads only |
+| `OpStoreAddress` | `A=4 B=5 C=3 Bits=8 Imm=1 Arith=OpSignExtend` | rejected | loads only |
+| `OpLoadOffset` | `A=3 B=4 Arith=OpSignExtend` | rejected | 8, 16 or 32 bits |
+
 ### Scalar FP data memory
 
 | Operation | Operands | Bytes | Encoding |

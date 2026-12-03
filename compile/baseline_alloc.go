@@ -85,6 +85,12 @@ type baselineAllocState struct {
 	// shifted is an OpShiftLeft of the current block that the next record,
 	// an OpAdd, absorbs (shiftFoldsIntoNext), or noValue.
 	shifted uint32
+	// extended is a narrow load of the current block that the next record,
+	// an OpSignExtend, absorbs (loadExtendsIntoNext), or noValue.
+	extended uint32
+	// signLoad tells the architecture's lowering that the narrow load it
+	// lowers sign-extends (lowerExtendedLoad).
+	signLoad bool
 
 	regVal [64]uint32
 	free   uint64 // free allocatable registers
@@ -1926,7 +1932,7 @@ func (e *baselineEngine) enterBlock(b int32) {
 	a := &e.alloc
 	blk := &e.blocks[b]
 	a.regVal = emptyRegVal
-	a.folded, a.shifted = noValue, noValue
+	a.folded, a.shifted, a.extended = noValue, noValue, noValue
 	a.free = e.m.allocatable &^ a.pinned
 	a.poolFree = append(a.poolFree[:0], a.pool...)
 	a.vpoolFree = append(a.vpoolFree[:0], a.vpool...)

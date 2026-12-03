@@ -171,8 +171,13 @@ func (loong64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]in
 		p.d = int8(e.sourceBits(r))
 	case ir.OpLoad64, ir.OpStore64:
 		p.imm = bigEndian64(r)
+	case ir.OpLoad8:
+		p.d = e.loadSign()
 	case ir.OpLoad16, ir.OpLoad32, ir.OpStore16, ir.OpStore32:
 		p.imm = uint64(r.ord)
+		if r.op == ir.OpLoad16 || r.op == ir.OpLoad32 {
+			p.d = e.loadSign()
+		}
 	}
 	e.put(p)
 	return nil
@@ -862,6 +867,9 @@ func loong64EncodeOp(a *targetloong64.ByteAssembler, p *bPhys) error {
 			a.ReverseBytes(64, d, d)
 		}
 	case ir.OpLoad8:
+		if p.d == bSignedLoad {
+			return baselineSignedLoad(a, p, d, s0)
+		}
 		a.Load8(d, s0)
 	case ir.OpStore64:
 		if p.imm == bBigEndian {
@@ -893,6 +901,9 @@ func loong64EncodeOp(a *targetloong64.ByteAssembler, p *bPhys) error {
 				a.Binary(op.OpOr, 64, d, d, r19)
 			}
 			return nil
+		}
+		if p.d == bSignedLoad {
+			return baselineSignedLoad(a, p, d, s0)
 		}
 		mop := machine.OpLoad16
 		if o == ir.OpLoad32 {

@@ -169,6 +169,12 @@ const (
 	lbzx
 	lhzx
 	lwzx
+	// lha and lwa (D and DS forms) and lhax and lwax (X form) load a
+	// halfword or word sign-extended to 64 bits.
+	lha
+	lwa
+	lhax
+	lwax
 	stbx
 	sthx
 	stwx

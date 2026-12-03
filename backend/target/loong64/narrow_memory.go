@@ -8,7 +8,8 @@ import (
 
 // NarrowMemory emits a 16/32-bit scalar access. Addresses on strict-alignment
 // ISAs must be naturally aligned; the compiler legalizes arbitrary alignment.
-// Loads zero-extend; stores truncate. A/B are dst/address or address/value.
+// Loads zero-extend, or sign-extend to 64 bits when the folded forms' Arithmetic
+// is op.OpSignExtend; stores truncate. A/B are dst/address or address/value.
 func (e *ByteAssembler) NarrowMemory(i machine.Instruction) error {
 	if !e.require((validInstructionRegisters(i))) {
 		return e.err
@@ -53,9 +54,32 @@ func (e *ByteAssembler) foldedNarrowMemory(i machine.Instruction) error {
 			data = i.C
 		}
 	}
+	signed := i.Arithmetic == op.OpSignExtend
+	if i.Arithmetic != 0 && (!signed || !load || backend.IsVectorRegister(data)) {
+		return machine.ErrUnsupportedOperation
+	}
+	// The sign-extending forms are the zero-extending ones less these bits.
+	unsigned := uint32(0x02000000)
+	if indexed {
+		unsigned = 0x00200000
+	}
 	if !indexed {
 		if int64(i.Disp) < -2048 || int64(i.Disp) > 2047 {
 			return machine.ErrUnsupportedOperation
+		}
+		if signed {
+			code, name := uint32(0x2a000000)-unsigned, "ld.b"
+			if i.Bits == 16 {
+				code, name = 0x2a400000-unsigned, "ld.h"
+			}
+			if i.Bits == 32 {
+				code, name = 0x2a800000-unsigned, "ld.w"
+			}
+			e.emit(code | (uint32(i.Disp)&4095)<<10 | uint32(base)<<5 | uint32(data))
+			if !e.sizeOnly {
+				e.describe("%s %s, %d(%s)", name, registerSpelling(data), int64(i.Disp), registerSpelling(base))
+			}
+			return nil
 		}
 		e.memory(load, i.Bits, data, base, i.Disp)
 		return nil
@@ -84,6 +108,9 @@ func (e *ByteAssembler) foldedNarrowMemory(i machine.Instruction) error {
 		}
 		if i.Bits == 32 {
 			code, name = 0x38280000, "ldx.wu"
+		}
+		if signed {
+			code, name = code-unsigned, name[:len(name)-1]
 		}
 	} else {
 		code, name = 0x38100000, "stx.b"

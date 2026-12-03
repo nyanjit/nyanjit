@@ -305,8 +305,13 @@ func (x amd64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]in
 		p.d = int8(e.sourceBits(r))
 	case ir.OpLoad64, ir.OpStore64:
 		p.imm = bigEndian64(r)
+	case ir.OpLoad8:
+		p.d = e.loadSign()
 	case ir.OpLoad16, ir.OpLoad32, ir.OpStore16, ir.OpStore32:
 		p.imm = uint64(r.ord)
+		if r.op == ir.OpLoad16 || r.op == ir.OpLoad32 {
+			p.d = e.loadSign()
+		}
 	case ir.OpFMA:
 		if !s.fma {
 			return fmt.Errorf("baseline amd64: FMA without the fma CPU feature: %w", ErrBackendLimit)
@@ -581,8 +586,8 @@ func amd64MemSize(base int8, extra int) int {
 }
 
 // amd64FoldedMemorySize sizes a pkMemory record with general-register data
-// without encoding it: the assembler's MOV, MOVZX or narrow store with a
-// base+displacement or base+index operand. It returns 0 for FP data.
+// without encoding it: the assembler's MOV, MOVZX, MOVSX or narrow store
+// with a base+displacement or base+index operand. It returns 0 for FP data.
 func amd64FoldedMemorySize(p *bPhys) int {
 	o, data, base, index := ir.Opcode(p.sub), p.a, p.b, p.c
 	if data >= fpBase {
@@ -592,12 +597,12 @@ func amd64FoldedMemorySize(p *bPhys) int {
 	n := 2 // opcode, ModRM
 	switch o {
 	case ir.OpLoad8, ir.OpLoad16:
-		n++ // MOVZX escape
+		n++ // MOVZX or MOVSX escape
 	case ir.OpStore16:
 		n++ // operand-size prefix
 	}
-	if o == ir.OpLoad64 || o == ir.OpStore64 || data >= 8 || base >= 8 || indexed && index >= 8 || o == ir.OpStore8 && data >= 4 {
-		n++ // REX
+	if o == ir.OpLoad64 || o == ir.OpStore64 || data >= 8 || base >= 8 || indexed && index >= 8 || o == ir.OpStore8 && data >= 4 || p.d == bSignedLoad {
+		n++ // REX (REX.W for MOVSX and MOVSXD)
 	}
 	if indexed || base&7 == 4 {
 		n++ // SIB
@@ -677,6 +682,9 @@ func amd64FastOpSize(p *bPhys) int {
 	case ir.OpLoad64, ir.OpStore64:
 		return amd64MemSize(l, 0)
 	case ir.OpLoad8:
+		if p.d == bSignedLoad {
+			return 0
+		}
 		return amd64MemSize(l, 1)
 	case ir.OpStore8:
 		return amd64MemSize(l, 0)
@@ -1238,6 +1246,9 @@ func amd64EncodeOp(e *baselineEngine, a amd64Encoder, p *bPhys) error {
 			a.ReverseBytes(64, d, d)
 		}
 	case ir.OpLoad8:
+		if p.d == bSignedLoad {
+			return baselineSignedLoad(a, p, d, s0)
+		}
 		a.Load8(d, s0)
 	case ir.OpStore64:
 		if p.imm == bBigEndian {
@@ -1267,6 +1278,9 @@ func amd64EncodeOp(e *baselineEngine, a amd64Encoder, p *bPhys) error {
 				a.Binary(op.OpOr, 64, d, d, cyc)
 			}
 			return nil
+		}
+		if p.d == bSignedLoad {
+			return baselineSignedLoad(a, p, d, s0)
 		}
 		mop := machine.OpLoad16
 		if o == ir.OpLoad32 {
