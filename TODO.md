@@ -1457,9 +1457,12 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
         bottom stored before sp moves past it and before any call: wao
         drops its stack-limit check for a guard region that relies on
         it); i32 arguments zero-extended on entry (`ubfx` x1..x7, 1.93%)
-        and after call results (0.31%), which a zero-extended narrow
-        argument and result promise would remove (an ABI contract, needs
-        approval); `cmp xN, #0` before `b.eq`/`b.ne` (0.53%) and before
+        and after call results (0.31%): `Func.ZeroExtendedNarrow` and
+        `CallEffect.ZeroExtendedNarrow`, done (JOURNAL 2026-12-03
+        "ZeroExtendedNarrow: a zero-extension promise for narrow arguments
+        and results"; left: tail calls carry no CallEffect, so riscv64 and
+        loong64 keep the entry extension, and the optimized tier's SSA
+        lowering does not use the promise); `cmp xN, #0` before `b.eq`/`b.ne` (0.53%) and before
         `b.lt`/`b.ge` (0.20%), done: CBZ/CBNZ and TBZ/TBNZ #63 (JOURNAL
         2026-12-03 "Baseline engine: zero and sign tests branch on the
         register"). Left: riscv64 zero tests (BEQ/BNE against x0) and

@@ -9537,3 +9537,86 @@ above.
 **Compile time and wao's measurement:** not yet; the round landed on the
 user's word before core 5 was free. wao measures the frozen tree
 (`wao-try-20261203f`) against main; both results go in a later entry.
+
+## 2026-12-03 — ZeroExtendedNarrow: a zero-extension promise for narrow arguments and results
+
+wao's Arm SPE breakdown of sqlite (2026-12-03): i32 arguments zero-extended
+on entry (`ubfx` on x1..x7, 1.93% of guest operations) and after call
+results (0.31%). wao's callers always pass zero-extended values: nyanjit's
+own code keeps narrow values zero-extended, and wao's host entry masks
+them. The user approved the exact fields in this session on 2026-12-03,
+after wao relayed the request.
+
+**API** (as approved):
+- `compile.Func.ZeroExtendedNarrow bool`: a calling convention between
+  functions compiled with it. Narrow (8-, 16- and 32-bit) integer
+  parameters arrive zero-extended to the register (64 bits; 32 on 386), so
+  the function does not extend them again, and narrow integer results
+  leave zero-extended. Callers must pass such arguments; other upper bits
+  make the function's behavior undefined.
+- `abi.CallEffect.ZeroExtendedNarrow bool`: the callee was compiled with
+  it. Narrow integer arguments are passed zero-extended, overriding the
+  riscv64 and loong64 rule that sign-extends them, and the narrow result is
+  read without extending it.
+
+**Implementation:**
+- Entry (`entryExtended`): the generic, float-entry and 386 entry paths skip
+  their narrowing of parameters. riscv64 and loong64 keep it: a tail call
+  carries no CallEffect and passes 32-bit arguments sign-extended by the C
+  rule, so a promised function reached by one would see other upper bits.
+  The approved contract permits extending anyway. On 386 only 8- and
+  16-bit parameters were ever extended.
+- Calls (`zeroExtendedCall`): an OpCallC whose Effect promises reads its
+  narrow result as it is, except through a Go-managed bridge, whose result
+  returns through Go code. The riscv64 and loong64 baseline argument fixers
+  and the optimized tier's bridge (`bridgeManagedCCalls`) skip their 32-bit
+  sign extension for such a call.
+- Results: the engines already keep narrow values zero-extended in
+  registers. The run test checks it at both tiers by comparing the whole
+  returned register.
+- The optimized tier's own SSA lowering is unchanged at entry and after
+  calls (extending is always allowed).
+
+**Tests:**
+- `TestZeroExtendedNarrowListing`: a promised callee is shorter on arm64,
+  amd64 and ppc64le and unchanged on riscv64, loong64 and 386; a promised
+  call is shorter at both tiers on every 64-bit target, and on riscv64 and
+  loong64 it has fewer 32-bit sign extensions (ADDIW/SLLI.W by 0).
+- `TestZeroExtendedNarrowRun` (both tiers): promised and unpromised callees
+  are right for zero-extended arguments and leave their 32-bit result
+  zero-extended. With garbage above the low words, the unpromised callee
+  stays right, while on arm64 and amd64 some promised result changes:
+  breaking the promise is the only way to change it. A caller whose effect
+  promises gets the right results from both callees.
+
+**Planted faults** (one at a time; `./compile`, `varfuzz`, `scenariofuzz`
+on arm64), 5 of 5 caught after one test was strengthened:
+
+| Fault | Caught by |
+|---|---|
+| Entry skips the extension on riscv64 and loong64 too | the listing test |
+| Entry skips it without the promise | the run test (garbage arguments) |
+| Any call's result read as it is | the run tests |
+| The optimized tier skips sign extension for any effect | the listing test |
+| The riscv64 fixer ignores the promise | at first missed: the promised caller was shorter anyway (no result extension). The listing test now counts 32-bit sign extensions on riscv64 and loong64 |
+
+**Listing differential:** no corpus program sets the fields, so every row
+on all six targets matches the zero-branch tree it is built on (41,222 rows
+each).
+
+**QEMU:** root, compile and irconform on amd64, 386, riscv64, loong64 and
+ppc64le pass, except loong64's TestBatchALoop in the full compile run
+(memory differs, result matches: the environment-dependent failure filed in
+TODO on 2026-12-03); it passes alone, with and without an extra environment
+variable, and this round's loong64 listings equal the zero-branch tree's,
+whose loong64 compile run passed.
+
+**Gates:** vet on all six targets (root and backend modules); the host
+suites, root and backend; the allocation-checker and poison builds; QEMU as
+above.
+
+**wao's measurement:** not yet; the round landed on the user's word. wao
+measures the frozen tree (`wao-try-20261203g`) against the zero-branch
+tree, after adding the effect to its guest-to-guest direct and table
+calls and compiling its functions with the field; the result goes in a
+later entry.
