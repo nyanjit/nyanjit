@@ -9309,3 +9309,34 @@ wao measures the frozen tree `.agents-workspace/tmp/wao-try-20261203d`, at
 suites, root and backend; the poison build; the allocation-checker build,
 where only TestVariableSlotsSortScaling failed under load (it passes alone
 under the checker, with the new tests); QEMU as above.
+
+## 2026-12-03 — wao's measurement of the sign-extending loads
+
+wao measured the frozen tree `wao-try-20261203d` (6028880's code) against
+main 94b3823, after the round had landed ("Sign-extending narrow loads on
+six targets, arm64 W-form sign extension"). wao's default is now 64-byte
+function and 32-byte loop alignment; "64/64" overlays 64-byte loops. Core 5,
+GOMAXPROCS=1, ABBA, 8 runs per side; another user's build and other jobs
+came back during several runs, which wao marked.
+
+| sqlite | main | this round | change | pairs faster |
+|---|---:|---:|---:|---:|
+| 64/64, clean runs only (n=4 and 3) | 1,738.4 ms | 1,725.9 ms | -0.7% | 7 of 8 |
+| 64/64, all runs | 1,759.5 ms | 1,730.2 ms | -1.7% | 7 of 8 |
+| default alignment | 1,748.7 ms | 1,728.0 ms | -1.2% | 8 of 8, ranges disjoint |
+
+- Counters (sqlite only): instructions -1.46% at 64/64 (34.34 G -> 33.84 G)
+  and -1.38% at default (34.06 G -> 33.59 G); cycles 6.864 G -> 6.806 G and
+  6.925 G -> 6.841 G; backend stalls 1.626 G -> 1.524 G and 1.605 G ->
+  1.563 G.
+- calls, memory and vector flat; checksums identical (16 each).
+- Static, as the round measured: 344 functions change, LDRS[BHW] 2 -> 973,
+  SXTW 4,760 -> 4,360, UBFX #0,#32 8,819 -> 8,441, SXT[BH] W 0 -> 378; the
+  object shrinks 5.4 KB (default) and 5.2 KB (64/64). f412's hottest site is
+  now `ldrsb x0, [x2, x0]; cmp x0, #0; b.ge`.
+- wao's suites pass: lower, cmd, link, wasm, rt, amd64 lower under QEMU,
+  and e2e.
+- The keep rule holds at both alignments. Unlike the merged-extensions
+  round (+0.32% at 32-byte alignment, placement), this one is faster at the
+  default too, removing about eight times the instructions (1.4% against
+  0.18%).
