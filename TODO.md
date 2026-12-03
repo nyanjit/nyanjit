@@ -1481,6 +1481,20 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
         (1.08% of guest operations; f340, sqlite's varint decoder); and a
         mask of a sign extension, `and(sext(x, 8->32), 0xff)` as `sxtb;
         and #0xff`, which is x zero-extended: the register itself (0.65%);
+      - prologue zeros for Wasm locals (`mov xN, #0` 5,280 and their
+        stores 2,010 before the first branch, stores 0.67-0.95% of guest
+        operations), done without new API (JOURNAL 2026-12-04 "Baseline
+        engine: dead initial zeros"). Left: 528 zeros, most for locals that
+        some path reads before writing; a stored constant zero could use
+        the zero register (`str xzr`) where a target has one;
+      - from wao's poll experiment of 2026-12-04 (all polls dropped, in a
+        scratch build only): sqlite 6.4% slower in cycles, f77 (the VDBE
+        interpreter, about 185 cases branching back to its loop head) 32%
+        slower and 11% larger. wao's guess: with a poll's cold call on each
+        back edge the Vars stay in homes there, and without it promotion
+        keeps them in registers and every edge pays moves. f77 with polls
+        may pay part of this today (dumps da.RH and da.NP in wao's
+        scratchpad); for example promotion off for so many back edges;
     - loop-invariant scalar Vars in call-free loops enter them in
       registers, done (JOURNAL 2026-12-02 "Baseline engine: scalar Vars
       enter call-free loops in registers"). Loops that call take pins
@@ -1516,10 +1530,19 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
     matches. It reproduces on main 042761a (an empty extra environment
     variable flips it) and with every compiled function kept mapped, so it
     is not code-address reuse. Whether nyanjit, irinterp or QEMU is wrong
-    is unknown (found 2026-12-03, scratch `sq-20261203/mainK`);
+    is unknown (found 2026-12-03, scratch `sq-20261203/mainK`). Likely a
+    test bug (2026-12-04): TestBaselineScalarVarRun failed the same way on
+    loong64 in a full run (`set` baseline count 30: buf[40] still held its
+    initial value, the result right) and passed alone on the round and on
+    main. Both tests hand native code (and irinterp) `uintptr(&buf[0])` of a
+    buffer that does not escape, so it may live on the goroutine stack,
+    which moves when the stack grows during the call; the store then lands
+    in the old stack. Fix: allocate such buffers on the heap (a package
+    sink) in every test that passes a Go buffer's address as an integer;
   - TestVariableSlotsSortScaling fails now and then under a parallel full
     suite (a 16x timing ratio near its bound) and passes alone; seen
-    2026-11-30 and 2026-12-01 on this host;
+    2026-11-30 and 2026-12-01 on this host, and on 2026-12-04 in every
+    full `./compile` run (66-68x) on a quiet host, on main as well;
   - native shifts and rotates of 8-, 16- and 64-bit lanes on arm64 and
     amd64 (both encoders and the SSA pipeline do 32-bit lanes only): a
     16x8 loop that rotates lanes runs 1.7x faster native than by lanes

@@ -9792,3 +9792,89 @@ suites, root and backend; the allocation-checker and poison builds.
 
 **wao's measurement:** not yet (tree wao-try-20261204j, the STP/LDP round
 with the reserve check, plus this round).
+
+## 2026-12-04 — Baseline engine: dead initial zeros
+
+wao asked (2026-12-04) for an API to declare a Var without an initial value:
+ProgramBuilder.Var requires one, so every Wasm local starts from a zero,
+and in wao's sqlite (main 6dbc783 with wao's inlining, dumps da.RH) the
+prologues held 5,280 `mov xN, #0` and 2,010 stores of those zeros before
+the first branch, the stores 0.67-0.95% of guest operations by SPE. Only
+789 of the module's 6,477 declared local words are read before written on
+some path. Done without new API, with wao's agreement: an "unspecified
+until set" contract would let a hardened program observe stale register
+contents, and nyanjit's own Var liveness already knows which zeros are read.
+
+**Where the zeros came from.** Edge liveness (`partLiveness`) already kept
+an edge from storing a part that every successor sets first; only 13 of
+f77's zeros were stored for that reason (a witness search over its
+blocks). The rest had two causes:
+- One IR zero initializes every local, and a value names one Var part
+  (`vpart`) whose content evicting the value's register writes back. Each
+  declaration therefore wrote the previous Var's zero to its home
+  (`writeBack` in `setVar`), a chain of `movz X16, #0; str X16`. `vpart` is
+  an optimization (without it an evicted value goes to a pool slot and the
+  edge copies it), and a constant needs no register to be stored (`moveTo`
+  rematerializes it), so a Set of a constant (`fixedValue`) no longer names
+  the part: the Vars one constant initializes stay dirty side by side.
+- A pinned part's Set always moved the value into its register. Now
+  `deadPinnedSets` marks, in the entry block, each Set of a pinned scalar
+  part whose register content nothing reads: every Get of the block reads
+  the value a Set before it left as a copy (`resolveVars`), so the register
+  is read only through the part's content at the block's end; a Set is dead
+  when a later Set of the part follows in the block, or when it is the last
+  and the part is not live out. `setVar` then moves nothing. Part liveness
+  now covers pinned parts too (they were skipped, except where parts share
+  registers): every other reader either skips pinned parts or already
+  handled them on the sharing path.
+
+**wao's 1,128 functions** (arm64, static): before the first branch, `movz
+#0` 5,280 -> 528 and zero stores 1,922 -> 3 (f77: 45 and 36 -> 1 and 0);
+listing lines 600,058 -> 593,962 (-1.02%). 11 functions grow by 1-3 lines:
+a zero that one successor reads is stored in that edge's stub, after a
+jump, instead of in the prologue for every path.
+
+**Tests:**
+- `TestBaselineDeadInitialListing` (arm64): 14 Vars from one zero, twelve
+  set on both arms of a branch before any read, one set on one arm only,
+  one read before set in a loop: at most 3 zeros before the first branch
+  (main has 13).
+- `TestBaselineDeadInitialRun` runs it at both tiers on every target:
+  the one-arm Var and the loop accumulator read their zeros.
+
+**Planted faults** (one at a time; `./compile`, `varfuzz`, `scenariofuzz`
+on arm64):
+
+| Fault | Result |
+|---|---|
+| The last Set ignores live-out | caught: `TestLegacyCorpus` (wrong results) |
+| A Get counts as no read | equivalent: every Get is a copy by then; the scan's Get branch was dead and is removed |
+| deadSet consulted in any block | equivalent: deadSets is empty outside the entry block; the check is removed |
+| No Go-call guard | equivalent: pinVars pins nothing with a Go call; the guard is removed |
+| No value names its part | results equivalent (vpart is an optimization, above); 1,747 arm64 listing rows change, which the differential shows |
+| Pinned parts left out of liveness | caught: `TestAggregateSliceFieldLoop`, `TestARM64FloatConstantAcrossCallAndLoop` and others |
+
+**Listing differential (six targets, 41,222 rows each):** 20 rows change
+on every target (conf/control/irreducible and multiway, every
+configuration), none changes its status. A copy with both changes
+switched off, keeping pinned parts in liveness, matches main on every row
+of every target: the liveness change alone changes nothing. The three
+equivalent removals left every target's rows and wao's 1,128 listings
+byte-identical.
+
+**QEMU:** root, compile and irconform on amd64, 386, riscv64, loong64 and
+ppc64le pass, except loong64's compile run, where TestBaselineScalarVarRun
+failed once ("set", baseline, count 30: buf[40] still held its initial
+value while the result was right); it passes alone on the round and on main.
+The test hands the generated code `uintptr(&buf[0])` of a buffer that does
+not escape, so the buffer may live on the goroutine stack, which moves when
+the stack grows; the same likely explains TestBatchALoop's loong64 failure
+(TODO). The round's listings are deterministic and equal on every run.
+
+**Gates:** vet on all six targets (root and backend modules); the host
+suites, root and backend; the poison build; the allocation-checker build,
+where `TestVariableSlotsSortScaling` (wall-clock) failed as in every full
+`./compile` run that day (also on main, and in the jump-table tree) and the
+rest passed with it skipped.
+
+**wao's measurement:** not yet.
