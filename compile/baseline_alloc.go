@@ -2444,6 +2444,18 @@ func (e *baselineEngine) valueBits(v uint32) uint8 {
 	}
 }
 
+// sourceBits is the width conversion record r converts from: its operand's,
+// but 8 for a cast of a comparison's 0 or 1 on a target that keeps it in a
+// general register, which no narrowing changes.
+func (e *baselineEngine) sourceBits(r *bRec) uint8 {
+	if v := r.a; r.op == ir.OpCastUnsigned && !e.m.wide && v < e.alloc.nrec {
+		if o := e.recs[v].op; o == ir.OpCompare || o == ir.OpFCompare {
+			return 8
+		}
+	}
+	return e.valueBits(r.a)
+}
+
 // defFP reports whether value v belongs in the floating-point bank: by its
 // defining record, or for a pseudo value by its Var part's Sets.
 func (e *baselineEngine) defFP(v uint32) bool {

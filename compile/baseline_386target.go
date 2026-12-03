@@ -152,7 +152,7 @@ func (x i386BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]int
 			p.k, p.imm = pkOpImm, e.recs[r.b].imm
 		}
 	case ir.OpCastUnsigned, ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned, ir.OpFCompare:
-		p.d = int8(e.valueBits(r.a))
+		p.d = int8(e.sourceBits(r))
 		if (r.op == ir.OpFFromSigned || r.op == ir.OpFFromUnsigned) && p.d == 64 {
 			p.imm = scratch()
 		}

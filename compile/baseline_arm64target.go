@@ -211,7 +211,7 @@ func (x arm64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]in
 	p := bPhys{k: pkOp, sub: uint8(r.op), w: r.bits, a: dst, b: src[0], c: src[1], d: src[2], imm: r.imm}
 	switch r.op {
 	case ir.OpCastUnsigned, ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned, ir.OpFCompare:
-		p.d = int8(e.valueBits(r.a))
+		p.d = int8(e.sourceBits(r))
 	case ir.OpLoad64, ir.OpStore64:
 		p.imm = bigEndian64(r)
 	case ir.OpLoad16, ir.OpLoad32, ir.OpStore16, ir.OpStore32:

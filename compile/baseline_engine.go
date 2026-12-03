@@ -751,6 +751,12 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		// system call always may.
 		e.memRead = e.memRead || ins.Effect == nil || ins.Effect.MayReadMemory || ins.Op == ir.OpSyscall
 		e.memWrite = e.memWrite || ins.Effect == nil || ins.Effect.MayWriteMemory || ins.Op == ir.OpSyscall
+	case ir.OpSignExtend:
+		// A 64-bit extension of a 32-bit one in the same block extends
+		// from that one's width instead: it reads that one's operand.
+		if s := &e.recs[r.a]; bits == 64 && r.imm == 32 && s.op == ir.OpSignExtend && s.bits == 32 && e.vblock[r.a] == uint32(b) {
+			r.a, r.imm = s.a, s.imm
+		}
 	case ir.OpLoad8, ir.OpLoad16, ir.OpLoad32, ir.OpLoad64:
 		e.memRead, e.loads = true, true
 		e.markAddress(id, r, b)

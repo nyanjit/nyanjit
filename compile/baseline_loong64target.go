@@ -168,7 +168,7 @@ func (loong64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]in
 		e.alloc.used |= regBit(loong64F0)
 		p.d = int8(e.valueBits(r.a))
 	case ir.OpCastUnsigned, ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFCompare:
-		p.d = int8(e.valueBits(r.a))
+		p.d = int8(e.sourceBits(r))
 	case ir.OpLoad64, ir.OpStore64:
 		p.imm = bigEndian64(r)
 	case ir.OpLoad16, ir.OpLoad32, ir.OpStore16, ir.OpStore32:
