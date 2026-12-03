@@ -1427,15 +1427,19 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
     - wao's sqlite (1.75 s against wasmtime's 1.37 s, profile in the same
       entry; instruction mix in JOURNAL 2026-12-02 "wao's sqlite
       instruction mix from Arm SPE"), by share of executed operations:
-      - a 64-bit sign extension of a 32-bit one, and narrowing casts of
-        compare results, done (JOURNAL 2026-12-03 "Baseline engine: merged
-        sign extensions and compare casts"). Left, by static sites in
-        wao's code, each needing arm64 FORMS rows (proposal in
-        `.agents-workspace/tmp/sq-20261203/forms-proposal.md`): `ldr w`
-        then `sxtw` (943, LDRSW), `ldrh`/`ldrb` then a 64-bit extension
-        (174, LDRSH/LDRSB X), 32-bit sign extensions followed by `ubfx
-        #0,#32` (774, SXTB/SXTH W), and saturating 32-bit shifts by a
-        masked count, `cmp; lslv; csel; ubfx` (204);
+      - sign extensions: merged extensions and compare casts, then
+        sign-extending loads on six targets and arm64's SXTB/SXTH W, done
+        (JOURNAL 2026-12-03 "Baseline engine: merged sign extensions and
+        compare casts" and "Sign-extending narrow loads on six targets,
+        arm64 W-form sign extension"). Left, by static sites in wao's
+        code: `ldr w` then `sxtw` where the loaded word has other readers
+        that need it zero-extended (540; the engine would need both
+        images, or a reader-by-reader choice); `ldrsb`/`ldrsh x` then
+        `ubfx #0,#32` for 32-bit extensions of loads (a 32-bit
+        sign-extending load, form C of the proposal, needs a new
+        Instruction field and approval); saturating 32-bit shifts by a
+        masked count, `cmp; lslv; csel; ubfx` (204, form D, needs
+        approval: `ShiftByInstruction` on arm64);
       - `ubfx #0,#32` after call results (0.3%);
       - `ubfx #0,#16` before `strh`, because OpStore16 takes only 16- or
         64-bit values (about 0.6%; an IR change, needs approval);

@@ -9198,3 +9198,114 @@ medians 344.0 -> 343.0 ms; allocations unchanged.
 allocation-checker and poison builds; QEMU: root, compile and irconform on
 amd64, 386, riscv64, loong64 and ppc64le. All pass, except loong64's
 TestBatchALoop as above.
+
+## 2026-12-03 — Sign-extending narrow loads on six targets, arm64 W-form sign extension
+
+The FORMS proposal from the merged-extensions round, approved by the user
+on 2026-12-03: A (sign-extending loads) on all six targets and B (arm64
+32-bit sign extension). C (a SignExtend field for 32-bit sign-extending
+loads) was not proposed for approval; D (shifts by a masked count) is next.
+
+**API and forms:**
+- `Arithmetic: op.OpSignExtend` on the folded narrow general loads
+  (`OpLoadOffset`, `OpLoadAddress`) sign-extends the loaded Bits to the
+  register (64 bits; 32 on 386, which takes 8 and 16 bits only). No new
+  exported identifier: ppc64 gained the unexported `lha`, `lwa`, `lhax`,
+  `lwax`, and a word Disp that is not a multiple of 4 (`lwa` is DS form)
+  is `lwz` + `extsw`, so the offset range stays that of `lwz`. POWER has
+  no sign-extending byte load: `lbz` + `extsb`.
+- `machine.Visit`, each target's `validVisitFields` or emitter, and the
+  size functions reject other Arithmetic values, stores, 64-bit loads and
+  FP destinations; `TestSizeAgreesWithEncoding` needed the store-address
+  rejection documented, since it mutates every declared field.
+- The load and store operand tables now declare Arithmetic, and arm64's
+  `OpSignExtend` declares Bits: `clearUnused` zeroed undeclared fields
+  before encoding and sizing, so without that the encoders never saw the
+  new field.
+- B: `arm64.ByteAssembler.SignExtendInstruction` and the TextAssembler's
+  (approved signature), dispatched by `machine.Visit` through an anonymous
+  interface. Bits 32 is SBFM of the W registers (SXTB/SXTH W, upper half
+  zero). It replaces compile's private literal-data word form for
+  OpSignExtend (`arm64WordForm` keeps only MADD).
+- Every new row was assembled and disassembled with golang.org/x/arch for
+  its target before the rows were written; all matched.
+- riscv64's listing decoder learned `lb`, `lh` and `lw`: its jump-table
+  `lw` used to print as `.word` (bytes unchanged).
+
+**Engine:** a narrow load whose only reader is the next live record, an
+OpSignExtend from the load's width, is deferred (`loadExtendsIntoNext`,
+like the shift fold) and lowered at the extension as a sign-extending
+load into the extension's register, folded address included
+(`lowerExtendedLoad`, `lowerFoldedMemory` with a def value). An extension
+narrower than the register adds the zero-extension above its width (a
+CastUnsigned from 64, or 32 on 386). Only dead pure records may lie between
+the two: the merged-extensions rule leaves the inner 32-bit extension dead
+between the load and the 64-bit one. riscv64 (`strictAlign`) folds a 16- or
+32-bit load only when marked aligned, since it otherwise loads byte by byte.
+The record flag byte is full, so the mark travels as allocator state
+(`signLoad`) into each target's `lower`, which sets `d = bSignedLoad` on
+the load's physical record. On arm64 a 32-bit OpSignExtend uses B.
+
+**wao's 1,128 sqlite functions** (arm64, static): listing lines 675,181 ->
+673,831; 971 LDRS* and 1 LDURS*, 378 SBFM W; SXTW 4,760 -> 4,360; UBFX #0,#32
+8,819 -> 8,441; 344 functions change. The proposal estimated about 1,891
+from adjacent pairs; 540 `ldr w` + `sxtw` pairs stay because the loaded
+word has other readers that need it zero-extended (f540: the same W19 feeds
+`sub W20, W19, #1` and an address).
+
+**Tests:**
+- `TestBaselineSignedLoadListing`: 16 shapes on six targets; the fold
+  appears exactly where expected (ten folding shapes, six controls: a
+  second reader, a narrower extension, big-endian, a live record between, the
+  next block, a store between). ppc64le byte shapes are not checked (the
+  text is `lbz` + `extsb` either way).
+- `TestBaselineSignedLoadRun` runs them at both tiers against a Go model,
+  bytes on both sides of each sign bit, memory reset before each call.
+- `TestAMD64FoldedMemorySize` covers the signed loads.
+- `TestBaselineExtendListing`: "shared" and "narrower" now have no UBFX
+  (B).
+- A text bug found by `TestBaselineAddressFoldListing`: the arm64 unscaled
+  32-bit load printed as `ldurr`; fixed.
+
+**Planted faults** (one at a time; `./compile`, `varfuzz`, `scenariofuzz`
+on arm64), all 11 caught:
+
+| Fault | Caught by |
+|---|---|
+| The load has other readers | the extend run test, and the signed-load run test ("twice": the engine panics, value 3 has no location) |
+| An extension from another width | the run test ("narrower") |
+| Big-endian loads fold | the run test ("big") |
+| Effectful records may lie between (a store) | the run test ("stored") |
+| No narrowing of an extension below 64 bits | the run test ("b32") |
+| 386 folds a 64-bit extension | the listing test |
+| riscv64 folds an unaligned load | only the run test under QEMU riscv64 ("h64u" = 0x8080): the byte-by-byte path zero-extends, and the listing shows no `lh` |
+| amd64 pkMemory size without REX.W | `TestAMD64FoldedMemorySize` |
+| arm64 W-form SBFM with the wrong imms | the extend run test |
+| arm64 loads in the W form (LDRSB W) | the run test |
+| Adjacent records only (no dead record between) | the listing test ("merged") |
+
+**Listing differential (six targets, 41,222 rows each):** arm64 changes 49
+rows (the 8- and 16-to-32-bit sign-extension programs at both tiers, and
+widen-signed vector programs, whose lanes are scalar at tier 1: B); the
+other five targets change none, because the corpus has no narrow load read
+only by a sign extension, so the fold's coverage there is the new listing
+and run tests (run under QEMU). A copy with both changes switched off
+matches main on every row of every target.
+
+**QEMU:** root, compile and irconform on amd64, 386, riscv64, loong64 and
+ppc64le all pass (loong64's TestBatchALoop passed this time).
+
+**Compile time** (wao's 1,128 functions, arm64, core 5, ABBA): 16 runs each,
+medians 346.0 -> 349.5 ms, on a host where another user's unpinned build
+also ran on core 5; instructions retired 113.00 G -> 112.96 G (-0.03%);
+allocations unchanged. The fold's check is guarded by the opcode in
+lowerRecord, so other records pay no call.
+
+**wao's measurement:** not reported when this landed (on the user's word);
+wao measures the frozen tree `.agents-workspace/tmp/wao-try-20261203d`, at
+64-byte function and loop alignment on both sides and at its default.
+
+**Gates:** vet on all six targets (root and backend modules); the host
+suites, root and backend; the poison build; the allocation-checker build,
+where only TestVariableSlotsSortScaling failed under load (it passes alone
+under the checker, with the new tests); QEMU as above.
