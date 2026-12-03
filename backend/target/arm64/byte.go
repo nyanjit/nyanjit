@@ -515,6 +515,42 @@ func (e *ByteAssembler) Reload(dst backend.Register, slot int) {
 	e.words = append(e.words, 0xF9400000|uint32(slot)<<10|base<<5|uint32(dst))
 }
 
+// SpillPair stores general registers first and second to spill slots slot
+// and slot+1 with one STP, as Spill(first, slot) and Spill(second, slot+1)
+// would. The first slot's offset must be within STP's reach (504 bytes);
+// other slots are invalid.
+func (e *ByteAssembler) SpillPair(first, second backend.Register, slot int) {
+	if base, words, ok := e.pairSlot(first, second, slot); ok {
+		e.words = append(e.words, 0xA9000000|uint32(words)<<15|uint32(second)<<10|base<<5|uint32(first))
+	}
+}
+
+// ReloadPair loads spill slots slot and slot+1 into general registers first
+// and second with one LDP, as two Reload calls would. first and second must
+// differ (LDP into one register is unpredictable); the reach is SpillPair's.
+func (e *ByteAssembler) ReloadPair(first, second backend.Register, slot int) {
+	if !e.require(first != second) {
+		return
+	}
+	if base, words, ok := e.pairSlot(first, second, slot); ok {
+		e.words = append(e.words, 0xA9400000|uint32(words)<<15|uint32(second)<<10|base<<5|uint32(first))
+	}
+}
+
+// pairSlot returns the base register and the scaled offset of a pair of
+// slots from slot, which STP and LDP reach up to 63 words.
+func (e *ByteAssembler) pairSlot(first, second backend.Register, slot int) (uint32, int, bool) {
+	if !e.require(validGeneralRegisters(first, second) && slot >= 0 && slot <= 63) {
+		return 0, 0, false
+	}
+	base := uint32(8)
+	if e.stack == abi.StackPlatform {
+		base = 31
+		slot += 1 + e.goHomes // LR at 0(SP), Go call homes above it.
+	}
+	return base, slot, e.require(slot <= 63)
+}
+
 // SaveCFloat preserves the AAPCS64 callee-saved low half of D8-D15.
 func (e *ByteAssembler) SaveCFloat(reg backend.Register, slot int) {
 	if !e.require((validGeneralRegisters(reg)) && (validSlot(slot, e.goHomes))) {

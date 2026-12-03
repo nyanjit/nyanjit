@@ -190,7 +190,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	if frame > 0 {
 		start--
 	}
-	start -= bits.OnesCount64(saved) + e.stack.zeroRecords()
+	start -= e.calleeSaves(nil, pkSpill, saved, uint64(saveBase)) + e.stack.zeroRecords()
 	pro := a.main[start:start]
 	add := func(p bPhys) {
 		// Sized in place: &p passed to the interface method would escape.
@@ -202,21 +202,17 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	if frame > 0 {
 		add(bPhys{k: pkFrameEnter, imm: uint64(frame)})
 	}
-	slot := saveBase
-	for m := saved; m != 0; m &= m - 1 {
-		add(bPhys{k: pkSpill, a: int8(bits.TrailingZeros64(m)), imm: uint64(slot)})
-		slot++
-	}
+	e.calleeSaves(add, pkSpill, saved, uint64(saveBase))
 	e.stack.zero(e, add)
+	if len(pro) != a.reserve-start {
+		// A gap before the body would hold empty label records.
+		return nil, fmt.Errorf("baseline: a prologue of %d records for %d reserved: %w", len(pro), a.reserve-start, ErrBackendLimit)
+	}
 	// The body follows the prologue in place.
 	pro = a.main[start:]
 	body := len(pro)
 	add(bPhys{k: pkLabel, imm: uint64(a.epilogue)})
-	slot = saveBase
-	for m := saved; m != 0; m &= m - 1 {
-		add(bPhys{k: pkReload, a: int8(bits.TrailingZeros64(m)), imm: uint64(slot)})
-		slot++
-	}
+	e.calleeSaves(add, pkReload, saved, uint64(saveBase))
 	if frame > 0 {
 		add(bPhys{k: pkFrameLeave, imm: uint64(frame)})
 	}
@@ -225,11 +221,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		// A tail-call epilogue restores as the epilogue does, then leaves
 		// the frame and jumps to the callee (§9).
 		add(bPhys{k: pkLabel, imm: uint64(tail.label)})
-		slot = saveBase
-		for m := saved; m != 0; m &= m - 1 {
-			add(bPhys{k: pkReload, a: int8(bits.TrailingZeros64(m)), imm: uint64(slot)})
-			slot++
-		}
+		e.calleeSaves(add, pkReload, saved, uint64(saveBase))
 		add(bPhys{k: pkTailCall, imm: uint64(frame), w: tail.words})
 	}
 	pro = append(pro, a.stubs...)
@@ -435,7 +427,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 
 // baselineInlineEpilogue is the largest epilogue, in bytes, that each
 // return carries in place of a jump to the shared one: up to six restores
-// on arm64.
+// on arm64, where an LDP counts as the two it replaces.
 const baselineInlineEpilogue = 36
 
 // inlineEpilogue gives each return that jumps to the epilogue, which starts
@@ -446,6 +438,10 @@ func (e *baselineEngine) inlineEpilogue(pro []bPhys, body int) []bPhys {
 	end, size := body+1, 0
 	for ; pro[end].k != pkRet; end++ {
 		size += int(pro[end].sz)
+		if pro[end].k == pkReloadPair {
+			// Counted as the two restores it replaces.
+			size += int(pro[end].sz)
+		}
 	}
 	end++
 	if size += int(pro[end-1].sz); size > baselineInlineEpilogue {
@@ -463,6 +459,31 @@ func (e *baselineEngine) inlineEpilogue(pro []bPhys, body int) []bPhys {
 	}
 	a.inlined = out
 	return out
+}
+
+// calleeSaves adds the stores (k pkSpill) or loads (pkReload) of the saved
+// registers to consecutive slots from base, and returns their number of
+// records; with a nil add it only counts. On arm64 consecutive general
+// registers pair into one STP or LDP while the pair's slots are in reach.
+func (e *baselineEngine) calleeSaves(add func(bPhys), k uint8, saved, base uint64) int {
+	n, slot := 0, base
+	for m := saved; m != 0; n++ {
+		r := int8(bits.TrailingZeros64(m))
+		m &= m - 1
+		if s := int8(bits.TrailingZeros64(m)); m != 0 && e.archID == archARM64 && s < fpBase && arm64PairFits(e, slot) {
+			m &= m - 1
+			if add != nil {
+				add(bPhys{k: k + pkSpillPair - pkSpill, a: r, b: s, imm: slot})
+			}
+			slot += 2
+			continue
+		}
+		if add != nil {
+			add(bPhys{k: k, a: r, imm: slot})
+		}
+		slot++
+	}
+	return n
 }
 
 // baselineUnitStorage allocates a baseline Unit together with its code.

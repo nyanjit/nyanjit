@@ -60,11 +60,12 @@ func TestBaselineInlineEpilogues(t *testing.T) {
 		}
 		return uint64(lo)
 	}
-	for _, live := range []int{1, 3, 8} {
-		opt, base := pair(earlyReturnBuild(callee, live))
+	for _, c := range [][2]int{{1, 0}, {3, 0}, {8, 0}, {9, 0}, {10, 0}, {8, 4}, {64, 0}, {66, 0}, {70, 0}} {
+		live, floats := c[0], c[1]
+		opt, base := pair(earlyReturnFloatsBuild(callee, live, floats))
 		for _, x := range []uint64{0, 1, 2, 0x8000_0001, 1<<63 | 3} {
 			if got, want := call(base, x), call(opt, x); got != want {
-				t.Errorf("%d values across the call, x %#x: baseline %#x, optimized %#x", live, x, got, want)
+				t.Errorf("%d values and %d floats across the call, x %#x: baseline %#x, optimized %#x", live, floats, x, got, want)
 			}
 		}
 	}

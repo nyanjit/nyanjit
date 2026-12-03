@@ -57,6 +57,11 @@ const (
 	// bits (vectorInstruction); pkMove, pkSpill and pkReload of w 128 move
 	// a whole vector (baseline_simd.go).
 	pkVector
+	// pkSpillPair and pkReloadPair store or load the general registers a
+	// and b to or from slots imm and imm+1 (arm64 STP and LDP): the
+	// prologue's and epilogues' callee-saved registers (calleeSaves).
+	pkSpillPair
+	pkReloadPair
 )
 
 // bPhys is one physical operation (16 bytes). Registers use the engine's

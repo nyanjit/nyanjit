@@ -54,12 +54,24 @@ func TestBaselineCallReserveListing(t *testing.T) {
 	}
 }
 
-// calleeSavedStores counts the stores of X19-X28 in an arm64 listing.
+// calleeSavedStores counts the stores of X19-X28 in an arm64 listing, two
+// for an STP.
 func calleeSavedStores(l string) int {
 	k := 0
 	for _, s := range strings.Split(l, "\n") {
-		if f := strings.Fields(s); len(f) >= 3 && f[1] == "str" && strings.HasPrefix(f[2], "X") {
-			if r, err := strconv.Atoi(strings.TrimSuffix(f[2][1:], ",")); err == nil && r >= 19 && r <= 28 {
+		f := strings.Fields(s)
+		if len(f) < 3 || f[1] != "str" && f[1] != "stp" {
+			continue
+		}
+		regs := f[2:3]
+		if f[1] == "stp" && len(f) >= 4 {
+			regs = f[2:4]
+		}
+		for _, x := range regs {
+			if !strings.HasPrefix(x, "X") {
+				continue
+			}
+			if r, err := strconv.Atoi(strings.TrimSuffix(x[1:], ",")); err == nil && r >= 19 && r <= 28 {
 				k++
 			}
 		}

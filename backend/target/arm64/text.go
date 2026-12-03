@@ -401,6 +401,27 @@ func (e *TextAssembler) Reload(dst backend.Register, slot int) {
 	e.line("ldr %s, [%s, #%d]", registerName(xnOrZR, uint32(dst), 64), base, slot*8)
 }
 
+func (e *TextAssembler) SpillPair(first, second backend.Register, slot int) {
+	if !e.valid(func(enc *ByteAssembler) { enc.SpillPair(first, second, slot) }) {
+		return
+	}
+	e.pair("stp", first, second, slot)
+}
+func (e *TextAssembler) ReloadPair(first, second backend.Register, slot int) {
+	if !e.valid(func(enc *ByteAssembler) { enc.ReloadPair(first, second, slot) }) {
+		return
+	}
+	e.pair("ldp", first, second, slot)
+}
+func (e *TextAssembler) pair(name string, first, second backend.Register, slot int) {
+	base := "X8"
+	if e.stack == abi.StackPlatform {
+		base = "SP"
+		slot += 1 + e.goHomes
+	}
+	e.line("%s %s, %s, [%s, #%d]", name, registerName(xnOrZR, uint32(first), 64), registerName(xnOrZR, uint32(second), 64), base, slot*8)
+}
+
 func (e *TextAssembler) SaveCFloat(reg backend.Register, slot int) {
 	if !e.valid(func(enc *ByteAssembler) { enc.SaveCFloat(reg, slot) }) {
 		return

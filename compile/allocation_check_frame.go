@@ -106,6 +106,17 @@ func checkAllocationUnit(u *Unit) error {
 
 func checkBaselineAllocationFrame(e *baselineEngine, code []bPhys, slots int) error {
 	target := newMachineTarget(e.options)
+	// A pair is checked as its two single stores or loads.
+	var single []bPhys
+	for _, p := range code {
+		if p.k == pkSpillPair || p.k == pkReloadPair {
+			k := p.k - pkSpillPair + pkSpill
+			single = append(single, bPhys{k: k, a: p.a, imm: p.imm}, bPhys{k: k, a: p.b, imm: p.imm + 1})
+		} else {
+			single = append(single, p)
+		}
+	}
+	code = single
 	ops := make([]allocationFrameOp, len(code))
 	labels := map[uint64]int{}
 	reg := func(r int8) physReg {

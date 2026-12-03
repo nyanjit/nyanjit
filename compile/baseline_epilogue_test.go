@@ -1,6 +1,7 @@
 package compile_test
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -13,6 +14,12 @@ import (
 // live values that crossed the call, live values in all: so many
 // callee-saved registers.
 func earlyReturnBuild(callee uintptr, live int) func(*n.Builder) {
+	return earlyReturnFloatsBuild(callee, live, 0)
+}
+
+// earlyReturnFloatsBuild is earlyReturnBuild with floats more values that
+// cross the call as binary64 sums: FP callee-saved registers.
+func earlyReturnFloatsBuild(callee uintptr, live, floats int) func(*n.Builder) {
 	return func(b *n.Builder) {
 		x := b.Param()
 		rest := b.NewLabel()
@@ -21,9 +28,16 @@ func earlyReturnBuild(callee uintptr, live int) func(*n.Builder) {
 		for k := range vs {
 			vs[k] = b.Xor(x, b.Const(uint64(k)*0x9e37+1))
 		}
+		fs := make([]n.Value, floats)
+		for k := range fs {
+			fs[k] = b.FAdd(vs[k%live], b.Const(math.Float64bits(float64(k)+0.5)))
+		}
 		s := b.CallC(b.ConstNative(callee), x)
 		for k, v := range vs {
 			s = b.Add(b.ShiftLeft(s, uint8(k%5+1)), v)
+		}
+		for _, f := range fs {
+			s = b.Xor(s, b.FMul(f, f))
 		}
 		b.Return(s)
 		b.Bind(rest)
@@ -68,7 +82,11 @@ func TestBaselineInlineEpilogueListing(t *testing.T) {
 	}
 	l = callJoinListing(t, earlyReturnBuild(0x1000, 8))
 	if k := count(l, "ret"); k != 1 {
-		t.Errorf("eight values across the call: %d returns, want 1 (a shared epilogue):\n%s", k, l)
+		t.Errorf("eight values across the call: %d returns, want 1 (a shared epilogue, its LDPs counted as two restores each):\n%s", k, l)
+	}
+	l = callJoinListing(t, earlyReturnFloatsBuild(0x1000, 8, 4))
+	if k := count(l, "ret"); k != 1 {
+		t.Errorf("eight values and four floats across the call: %d returns, want 1 (a shared epilogue):\n%s", k, l)
 	}
 	l = callJoinListing(t, loopReturnBuild(0x1000))
 	lines := strings.Split(strings.TrimSpace(l), "\n")

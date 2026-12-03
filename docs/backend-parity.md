@@ -102,6 +102,11 @@ flags decide the test: CBZ/CBNZ for equality and TBNZ/TBZ on bit 63 for the
 sign on arm64 (the register image, so a zero-extended narrow value is never
 negative), BEQZ/BNEZ for equality on loong64.
 
+On arm64 the baseline engine saves and restores the callee-saved X19-X28 in
+STP/LDP pairs while the pair's slots are within 504 bytes of SP, and one
+register at a time beyond. The other targets save one register per store:
+none has a 64-bit store pair in its base instruction set.
+
 ## LoongArch integer and runtime port
 
 Linux/loong64 implements the L0/L1 integer portion: full-count variable shifts,

@@ -247,6 +247,12 @@ rejected; `OpLoad8` and `OpStore8` ignore the byte order.
 | `OpFrameLeave` | `Imm=40` | rejected | Not 16-byte aligned. |
 | `OpReturn` | — | 4 | RET (X30). |
 
+The byte and text assemblers also have `SpillPair` and `ReloadPair`, which no
+machine operation selects: one STP or LDP stores or loads two general
+registers to or from slots Slot and Slot+1, addressed as `OpSpill` addresses
+them, while Slot's offset is within 63 words (504 bytes). LDP takes two
+different registers. The baseline engine saves and restores X19-X28 with them.
+
 ## Compares and branches
 
 | Opcode | Example | Bytes | Constraints |

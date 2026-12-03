@@ -53,6 +53,8 @@ type arm64Encoder interface {
 	Spill(backend.Register, int)
 	SlotAddress(backend.Register, int)
 	Reload(backend.Register, int)
+	SpillPair(backend.Register, backend.Register, int)
+	ReloadPair(backend.Register, backend.Register, int)
 	FloatMemory(machine.Instruction) error
 	Float(machine.Instruction)
 	FloatUnary(op.Opcode, uint8, backend.Register, backend.Register)
@@ -269,6 +271,15 @@ func (arm64BaselineArch) slotFits(e *baselineEngine, slot uint64) bool {
 	return off <= 32760
 }
 
+// arm64PairFits reports whether slots slot and slot+1 take one STP or LDP,
+// whose scaled offset reaches 63 words.
+func arm64PairFits(e *baselineEngine, slot uint64) bool {
+	if e.options.Stack == abi.StackPlatform {
+		slot += uint64(1 + e.m.goHomes)
+	}
+	return slot <= 63
+}
+
 func (x arm64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 	switch p.k {
 	case pkLabel:
@@ -297,7 +308,7 @@ func (x arm64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 		if n := arm64FastOpSize(p); n != 0 {
 			return n
 		}
-	case pkCmp, pkCmpImm, pkJump, pkJumpIf, pkCall, pkSyscall, pkRet, pkMemory:
+	case pkCmp, pkCmpImm, pkJump, pkJumpIf, pkCall, pkSyscall, pkRet, pkMemory, pkSpillPair, pkReloadPair:
 		return 4
 	case pkJumpIfLong:
 		return 8
@@ -598,6 +609,10 @@ func arm64EncodeOne(e *baselineEngine, a arm64Encoder, p *bPhys, pc int, labels 
 			return a.FloatMemory(machine.Instruction{Op: machine.OpFloatReload, A: breg(p.a), Slot: int(p.imm)})
 		}
 		a.Reload(breg(p.a), int(p.imm))
+	case pkSpillPair:
+		a.SpillPair(breg(p.a), breg(p.b), int(p.imm))
+	case pkReloadPair:
+		a.ReloadPair(breg(p.a), breg(p.b), int(p.imm))
 	case pkVector:
 		return a.Vector(e.vectorInstruction(p))
 	case pkOp, pkOpImm:
