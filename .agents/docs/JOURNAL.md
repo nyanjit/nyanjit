@@ -9340,3 +9340,120 @@ came back during several runs, which wao marked.
   round (+0.32% at 32-byte alignment, placement), this one is faster at the
   default too, removing about eight times the instructions (1.4% against
   0.18%).
+
+## 2026-12-03 — Baseline engine: readers of a widening cast read its operand
+
+**Finding.** 17% of the listing lines in wao's 1,128 sqlite functions
+(arm64) were general register moves (114,270 of 673,831). The largest group
+came from wasm's address shape: a 32-bit `Get`, `CastUnsigned` to 64, then
+`AddScaled` or `Add`. The engine lowered a cast that widens as a move into
+a fresh register (`w >= p.d` is a Move), although narrow values are kept
+zero-extended, so the register already holds the result: `mov X2, X19; add
+X2, X1, X2, lsl #0`. When the source dies at the cast, copyValue's rename
+avoids the move, but a Var's pinned register or a value with later readers
+keeps it.
+
+**Change** (engine only, no API, no FORMS row):
+- `castWidens`: an OpCastUnsigned to at least its operand's width, of a
+  general scalar, on a target that is not wide (386 keeps 64-bit values as
+  pairs).
+- `forwardCasts`, after `resolveVars` and before `nextUses`, for blocks
+  marked at record building: readers whose result depends only on their
+  operands' register images read the cast's operand, through chains of
+  widening casts. These are Add, Sub, And, Or, Xor, Mul, AddScaled,
+  Compare, the immediate shifts, CastUnsigned and SignExtend, the address
+  of loads and stores, and branch comparison leaves. The cast then usually
+  dies and emits nothing.
+- Kept on the cast: Sets, call arguments, edge arguments, results and
+  stored values, whose homes and spills follow the value's width.
+- Not done for hardened functions. `clampsIndex` finds a bounds check by
+  the identity of the compared value and the edge argument; forwarding the
+  predicate but not the edge argument dropped the speculation clamp
+  (`TestStackAreaHardenClamp` caught it).
+- Not done for constant sources. A widened constant index far beyond any
+  displacement (0xca38) used to fold as a register index (`ldr w, [x, x]`);
+  forwarded, `foldsIntoNext` saw a constant displacement that does not fit
+  and emitted `movz; add; ldr` (found in f225, +151 adds).
+- Not done for comparison results: defensive, since sourceBits and
+  flagAlias give comparisons their own rules; no test distinguishes it (the
+  planted fault that drops it is missed).
+
+Rejected: rewriting the cast into the engine's internal copy (bOpCopy) and
+forwarding every reader, as Gets are. A Set, call or edge argument would
+then carry a 32-bit value where its type is 64 bits, and spill and home
+widths follow the value. A backward register-preference pass (Go's desired
+registers) was the planned round; this finding came first and is cheaper.
+
+**wao's 1,128 sqlite functions** (arm64, static): listing lines 673,831 ->
+662,539 (-1.7%); GP register moves 105,665 -> 95,420; extensions -323; 1,027
+functions change, 738 shorter and 163 longer. The longer ones come from
+allocator choices that shift with the changed live ranges (stack reloads
+53,069 -> 53,364, for example f490's `mov X27` now holds another value and
+X0 is spilled across a call).
+
+**Tests:**
+- `TestBaselineCastForwardListing`: nine shapes lower on six targets; on
+  arm64 the widened Var as an index, as a store address, in a 64-bit signed
+  compare, in a branch, a narrow Sub's zero and sign tests, and a chain of
+  widenings have no register MOV; a 64-bit Var Set from the widened value
+  keeps it, and a far widened constant stays a register-indexed load.
+- `TestBaselineCastForwardRun` runs them at both tiers against a Go model
+  (the Var overwritten after the read, negative words, stores checked).
+
+**Planted faults** (one at a time; `./compile`, `varfuzz`, `scenariofuzz`
+on arm64), 7 of 8 caught:
+
+| Fault | Caught by |
+|---|---|
+| Forwarding in hardened functions | `TestStackAreaHardenClamp` |
+| Constant sources | the listing test ("far") |
+| Narrowing casts forwarded | the run test ("compare") |
+| 386 forwards | the cast-forward and extend listing tests |
+| Sets read the operand | `TestBaselineVectorControlRandom` and the legacy corpus: wrong results, so this exclusion is needed for correctness |
+| Branch comparisons not forwarded | the listing test ("branch") |
+| Comparison results as sources | missed (defensive, see above) |
+| Sources outside the block | `TestNarrowSyscallShapes` |
+
+**Listing differential (six targets, 41,222 rows each):** rows change on
+amd64 (1,135), arm64 (1,357), riscv64 (2,497), loong64 (2,402) and ppc64le
+(3,267); 386 none. A copy with forwarding switched off matches main on every
+row of every target.
+
+**QEMU:** root, compile and irconform on amd64, 386, riscv64, loong64 and
+ppc64le all pass.
+
+**Gates:** vet on all six targets (root and backend modules); the host
+suites, root and backend; the allocation-checker and poison builds; QEMU as
+above.
+
+**Windows (new host).** The user added a native Windows/amd64 host
+(vienne.local). nyanjit executes only on Linux, so it cannot run generated
+code there; the cross-built root and compile tests ran natively and 13
+tests that need execution fail with "native execution is unsupported on
+this platform" instead of skipping, on main too (filed in TODO).
+
+**Compile time** (wao's 1,128 functions, arm64, core 5, ABBA, 8 runs each,
+quiet host): medians 345.3 -> 349.3 ms (+1.2%), instructions retired
+113.02 G -> 113.32 G (+0.27%), allocations slightly lower. In the profile
+the new pass takes about 1% of the benchmark (forwardCasts, 0.17 s of
+16.7 s). Its source walk checks the opcode before calling castWidens
+(listings identical; the tree wao measured lacks that check). Accepted:
+the run-time gain is twice the compile-time cost.
+
+**wao's measurement** (frozen tree `wao-try-20261203e` against main
+cffd22f; wao's tree now without its per-call stack check; core 5, ABBA,
+8 runs per side, every run started on an idle machine):
+
+| sqlite | main | this round | change | pairs |
+|---|---:|---:|---:|---:|
+| 64/64 | 1,711.1 ms | 1,667.1 ms | -2.6% | 8 of 8, ranges disjoint |
+| default (64/32) | 1,710.1 ms | 1,670.9 ms | -2.3% | 8 of 8, ranges disjoint |
+
+- memory -4.5% (138.9 -> 132.7 ms), vector -1.4%, calls flat.
+- Counters at 64/64: cycles 6.659 G -> 6.488 G (-2.6%), instructions
+  32.87 G -> 32.00 G (-2.6%); at default -2.4% and -2.5%. Cycles fall with
+  instructions: the removed moves sat on dependency chains.
+- Object -1.6%; `mov xN, xM` 112,969 -> 101,671 in wao's whole module;
+  stack reloads +300; f412 grows 32 bytes.
+- Checksums identical; wao's suites pass (lower, cmd, link, wasm, rt,
+  amd64 lower under QEMU, e2e).

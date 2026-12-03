@@ -1440,11 +1440,28 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
         Instruction field and approval); saturating 32-bit shifts by a
         masked count, `cmp; lslv; csel; ubfx` (204, form D, needs
         approval: `ShiftByInstruction` on arm64);
-      - `ubfx #0,#32` after call results (0.3%);
       - `ubfx #0,#16` before `strh`, because OpStore16 takes only 16- or
         64-bit values (about 0.6%; an IR change, needs approval);
-      - register moves at block edges and before addresses, and values
-        saved around a comparator call in f412's loop;
+      - register moves before addresses: widening casts forwarded to their
+        readers, done (JOURNAL 2026-12-03 "Baseline engine: readers of a
+        widening cast read its operand"; 10,245 fewer moves statically).
+        Left: moves at block edges and before calls (a backward register
+        preference per block, as Go's regalloc computes desired
+        registers); the 163 functions that the forwarding made longer
+        through shifted register choices; values saved around a
+        comparator call in f412's loop;
+      - from wao's Arm SPE breakdown of 2026-12-03 (shares of guest
+        operations): callee-saved registers and the frame record saved
+        one register at a time, `str/ldr x19..x28` 7.16% and the separate
+        x29 parts 2.54%, which STP/LDP pairs would halve (keep the frame
+        bottom stored before sp moves past it and before any call: wao
+        drops its stack-limit check for a guard region that relies on
+        it); i32 arguments zero-extended on entry (`ubfx` x1..x7, 1.93%)
+        and after call results (0.31%), which a zero-extended narrow
+        argument and result promise would remove (an ABI contract, needs
+        approval); `cmp xN, #0` before `b.eq`/`b.ne` (0.53%) and before
+        `b.lt`/`b.ge` (0.20%), which CBZ/CBNZ and TBZ/TBNZ #63 or #31
+        would remove;
     - loop-invariant scalar Vars in call-free loops enter them in
       registers, done (JOURNAL 2026-12-02 "Baseline engine: scalar Vars
       enter call-free loops in registers"). Loops that call take pins
@@ -1462,6 +1479,18 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
     masks across blocks and in Vars (lanes today); amd64 SSE4.1/4.2 rows
     (PCMPEQQ, PCMPGTQ, PBLENDVB) under a CPU profile, which the SSE2
     sequences stand in for;
+  - On a native Windows/amd64 host (vienne.local), where nyanjit does not
+    execute generated code, 13 tests that need execution fail with
+    "native execution is unsupported on this platform" instead of
+    skipping: TestStackDataBothTiers (root), TestAMD64AdditionWithDeadFlagsUsesLEA,
+    TestBaselineManagedAcceptance, TestControlStepEdgeMutationMatrix,
+    TestCrossBlockThreadingBudget, TestCrossBlockManyValuesIntoOneBlock,
+    TestFloatPredicateTreeRandomDifferential, TestLoopAlignmentExecution,
+    TestVectorReportSnapshotsAreIndependent,
+    TestRound12MemoryOrderValidationAndLowering,
+    TestBaselineEngineKeepsRecurringDemand, TestStackAreaPlacement and
+    TestStackAreaAlignedAddress (compile); found 2026-12-03, main
+    cffd22f. Windows execution itself is not supported (README);
   - TestBatchALoop fails on loong64 under QEMU for some environment
     sizes: at count 8 the memory differs from irinterp's at all four
     specs (both tiers, native vectors and VectorsOff), while the result
