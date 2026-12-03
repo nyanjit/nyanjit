@@ -9620,3 +9620,97 @@ measures the frozen tree (`wao-try-20261203g`) against the zero-branch
 tree, after adding the effect to its guest-to-guest direct and table
 calls and compiling its functions with the field; the result goes in a
 later entry.
+
+## 2026-12-03 — Baseline engine: callee-saved registers in STP/LDP pairs
+
+wao's Arm SPE breakdown of sqlite (2026-12-03): callee-saved registers
+saved and restored one at a time, `str/ldr x19..x28`, 7.16% of guest
+operations, and the frame record's separate X29 parts 2.54%.
+
+**API** (approved by the user on 2026-12-03, as proposed): on the arm64
+`ByteAssembler` and `TextAssembler`,
+`SpillPair(first, second backend.Register, slot int)` and
+`ReloadPair(first, second backend.Register, slot int)`: one STP or LDP of
+two general registers to or from slots slot and slot+1, addressed as
+Spill addresses them, while slot's offset is within 63 words (504 bytes);
+LDP rejects one register twice. No machine operation selects them, so the
+other targets, the optimized tier and every FORMS row are unchanged.
+Rejected: OpSpill/OpReload with Bits=128 and B as the second register,
+which would need rows on all six targets and teach every pass that reads
+machine operations that B is written. The other targets have no 64-bit
+store pair in their base instruction sets (the user asked what they would
+emit: nothing; amd64/386 PUSH and POP move the stack pointer, riscv64's
+Zcmp is for embedded cores and excludes Zcd, ppc64le's stmw/lmw are 32-bit
+and not for little-endian mode, loong64 has none).
+
+**Engine:**
+- `calleeSaves` emits the prologue's saves and every epilogue's and
+  tail-call epilogue's restores, pairing consecutive general registers in
+  consecutive slots (new record kinds pkSpillPair and pkReloadPair) while
+  `arm64PairFits`; D8-D15 stay single, as do saves beyond 504 bytes. With a
+  nil add it counts the records, which sizes the prologue's place in front
+  of the body.
+- `finish` returns an error when the prologue does not fill its reserve:
+  a gap would hold empty records, which are labels of block 0 (see the
+  planted faults).
+- The allocation checker checks a pair as its two single accesses.
+- The frame record is unchanged: Go's layout puts X29 below LR's slot, so
+  a pair would save no instruction, and the frame bottom is still stored
+  before SP moves and before any call (wao's guard region).
+
+**Inline epilogues.** The 36-byte limit for an epilogue copied into each
+return was tuned with one restore per register. With LDP counted as 4
+bytes, every general-register epilogue fits, and on wao's sqlite returns
+went 2,084 -> 4,149 and listing lines +0.98% (555 functions longer). The
+round counts an LDP as the two restores it replaces, so inlining is
+unchanged: listing lines 647,022 -> 639,105 (-1.22%), callee-saved
+`str/ldr` lines 21,449 -> 7,428, no function longer. Both were sent to wao
+(trees wao-try-20261203h, this round, and wao-try-20261203i, the 4-byte
+count). wao's guest code with its own side: g 2,682,456 bytes, h 2,653,264
+(-1.09%), i 2,690,464 (+0.30%).
+
+**Tests:**
+- `TestSpillPair` (arm64 target): STP and LDP against the x/arch decoder
+  and the text form, the same slots as two singles, both stack practices
+  and Go homes, the reach (63 words accepted, 64 rejected), one register
+  twice, the zero register and vector registers.
+- `TestBaselineSavePairsListing`: the prologue's X19-X28 saves pair within
+  504 bytes and are single beyond, no two singles within reach, and every
+  epilogue restores the same registers from the same offsets, for 1 to 80
+  values crossing a call.
+- `TestBaselineInlineEpilogues` runs 9, 10, 64, 66 and 70 values (the reach
+  boundary) and 8 values with 4 floats (D8-D11 single) at both tiers.
+- Updated: `calleeSavedStores` counts both registers of an STP; the
+  inline-epilogue listing test keeps "eight values share an epilogue" and
+  adds the float case.
+
+**Planted faults** (one at a time; `./compile`, `varfuzz`, `scenariofuzz`
+and the arm64 target on arm64), 9 of 9 caught after one check was added:
+
+| Fault | Caught by |
+|---|---|
+| A pair restored with its registers swapped | `TestScopedVarsSweep`, the scenario trace's X19 canary |
+| STP one word too high | `TestScopedVarsSweep`, the X19 canary |
+| Reach allowed to 64 words | the save-pair listing test, the inline-epilogue run test and the vector sweeps (the encoder rejects the pair, so compiles fail) |
+| A pair counted as two records when reserving the prologue | at first missed: the gap held block 0's labels, which change only hardened code (a barrier after each label; 1,077 hardened rows). `finish` now rejects the gap, and the fault fails compiles |
+| The checker's second access at the first slot | the allocation-checker build (many compile tests) |
+| FP registers paired | the inline-epilogue, call and managed-gateway tests (the encoder rejects the pair, so compiles fail) |
+| LDP encoded as STP | `TestScopedVarsSweep`, the X19 canary |
+| The text form of LDP printed as stp | `TestSpillPair`, the call-reserve and save-pair listing tests, `TestARM64EntriesRestoreEveryPreservedRegister` |
+| An LDP counted as 4 bytes for inlining | `TestBaselineInlineEpilogueListing` (in the same run `TestVariableSlotsSortScaling`, a timing test, failed under the host's load) |
+
+**Listing differential (six targets, 41,222 rows each):** arm64 changes
+3,767 rows (Harden 1,077, nat/C 908, ext/C 908, ext/Go 812, NoUse 62), no
+row changes its status; amd64, 386, riscv64, loong64 and ppc64le none. A
+copy with pairing switched off matches main on every row of every target.
+The reserve check left the arm64 and amd64 listings byte-identical.
+
+**QEMU:** not run: no other target's listing changed.
+
+**Gates:** vet on all six targets (root and backend modules); the host
+suites, root and backend; the allocation-checker and poison builds; after
+the reserve check, the compile suites in all three builds and vet of
+`compile` on six targets again.
+
+**wao's measurement:** not yet; queued behind the zero-branch and promise
+trees. The landed code is tree h plus the reserve check.

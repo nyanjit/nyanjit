@@ -1453,10 +1453,13 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
       - from wao's Arm SPE breakdown of 2026-12-03 (shares of guest
         operations): callee-saved registers and the frame record saved
         one register at a time, `str/ldr x19..x28` 7.16% and the separate
-        x29 parts 2.54%, which STP/LDP pairs would halve (keep the frame
-        bottom stored before sp moves past it and before any call: wao
-        drops its stack-limit check for a guard region that relies on
-        it); i32 arguments zero-extended on entry (`ubfx` x1..x7, 1.93%)
+        x29 parts 2.54%: X19-X28 in STP/LDP pairs, done (JOURNAL
+        2026-12-03 "Baseline engine: callee-saved registers in STP/LDP
+        pairs"). Left: the frame record (X29 below LR in Go's layout,
+        so a pair saves no instruction), D8-D15 (28 of wao's functions),
+        pairs beyond 504 bytes of SP (89 in wao), and whether inlining
+        the now smaller epilogues at more returns pays (wao measures the
+        variant); i32 arguments zero-extended on entry (`ubfx` x1..x7, 1.93%)
         and after call results (0.31%): `Func.ZeroExtendedNarrow` and
         `CallEffect.ZeroExtendedNarrow`, done (JOURNAL 2026-12-03
         "ZeroExtendedNarrow: a zero-extension promise for narrow arguments
@@ -1468,6 +1471,13 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
         register"). Left: riscv64 zero tests (BEQ/BNE against x0) and
         loong64 sign tests (BLT/BGE against r0), which no measured
         consumer needs yet;
+      - from wao's Arm SPE histogram of 2026-12-03 on main 6dbc783: a
+        sign test of a sign extension, `sxtb x1, w1; tbz x1, #63` for
+        `sext(x, 8->64) < 0`, which could be `tbz w1, #7` on the narrow
+        source with the extension dropped when it has no other reader
+        (1.08% of guest operations; f340, sqlite's varint decoder); and a
+        mask of a sign extension, `and(sext(x, 8->32), 0xff)` as `sxtb;
+        and #0xff`, which is x zero-extended: the register itself (0.65%);
     - loop-invariant scalar Vars in call-free loops enter them in
       registers, done (JOURNAL 2026-12-02 "Baseline engine: scalar Vars
       enter call-free loops in registers"). Loops that call take pins
