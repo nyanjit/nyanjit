@@ -327,7 +327,7 @@ func boundsCheck(t *testing.T, w uint8, dataIndex bool) *ir.SealedProgram {
 // Hardened bounds checks give the same results at both tiers: in-bounds
 // elements, and the failure edge for out-of-range, wrapped and nil inputs.
 func TestBaselineHardenCheckedIndex(t *testing.T) {
-	data := []uint64{0xaabbccdd, 0x12345678, 0x9999}
+	data := onHeap([]uint64{0xaabbccdd, 0x12345678, 0x9999})
 	for _, w := range []uint8{builder.NativeBits, 64} {
 		p := boundsCheck(t, w, false)
 		for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
@@ -400,7 +400,7 @@ func TestBaselineHardenClampsMistrainedBranch(t *testing.T) {
 	if !hardensControl() {
 		t.Skip("control hardening unsupported")
 	}
-	data := make([]uint64, 16)
+	data := onHeap(make([]uint64, 16))
 	for i := range data {
 		data[i] = 100 + uint64(i)
 	}

@@ -76,7 +76,7 @@ func TestI386SyscallWritePipe(t *testing.T) {
 		}
 		defer r.Close()
 		defer w.Close()
-		message := []byte("nyanjit 386 int 0x80")
+		message := onHeap([]byte("nyanjit 386 int 0x80"))
 		const junk = 0xdead_0000_0000_0000
 		got := run386Syscall(t, tier, harden, func(b *nyanjit.Builder) {
 			fd, buffer, n := b.Param(), b.Param(), b.Param()

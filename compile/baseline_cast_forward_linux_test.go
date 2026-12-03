@@ -35,6 +35,7 @@ func TestBaselineCastForwardRun(t *testing.T) {
 					for _, y := range values {
 						// A shape may store: each call starts from w.
 						m, want := w, w
+						onHeap(&m)
 						expect := castForwardModel(c.shape, &want, x, y)
 						lo, hi, err := code.CallPair(execution.Words(uint64(uintptr(unsafe.Pointer(&m[0]))), x, y)...)
 						runtime.KeepAlive(&m)

@@ -76,7 +76,7 @@ func TestBaselineScalarVarRun(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, count := range []uint64{0, 7, 30, 100} {
-				buf := make([]uint64, 80)
+				buf := onHeap(make([]uint64, 80))
 				for i := range buf {
 					buf[i] = uint64(i)*0x9e3779b97f4a7c15 + 1
 				}

@@ -34,6 +34,7 @@ func TestBaselineShiftedAddRun(t *testing.T) {
 		}
 		for _, in := range inputs {
 			var out [7]uint64
+			onHeap(&out)
 			if _, err := code.Call(execution.Words(uintptr(unsafe.Pointer(&out[0])), uintptr(in[0]), uintptr(in[1]))...); err != nil {
 				t.Fatal(err)
 			}

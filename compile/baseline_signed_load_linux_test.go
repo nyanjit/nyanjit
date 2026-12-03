@@ -26,6 +26,7 @@ func TestBaselineSignedLoadRun(t *testing.T) {
 				t.Fatalf("%s tier %v: %v", c.shape, tier, err)
 			}
 			var mem [2]uint64
+			onHeap(&mem)
 			bytes := unsafe.Slice((*byte)(unsafe.Pointer(&mem[0])), 16)
 			for _, m0 := range patterns {
 				for _, m1 := range patterns[:4] {

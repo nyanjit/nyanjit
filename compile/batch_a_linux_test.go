@@ -58,7 +58,7 @@ func TestBatchALoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	buffer := func() []byte {
-		out := make([]byte, 8*16)
+		out := onHeap(make([]byte, 8*16))
 		for k := range out {
 			out[k] = byte(k*91 + 7)
 		}

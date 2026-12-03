@@ -28,6 +28,7 @@ func TestBaselineExtendRun(t *testing.T) {
 			}
 			for _, b := range []uint16{0, 1, 0x7f, 0x80, 0xff, 0x7fff, 0x8000, 0x8081, 0xffff} {
 				buf := [2]byte{byte(b), byte(b >> 8)}
+				onHeap(&buf)
 				for _, x := range values {
 					for _, y := range values[:5] {
 						lo, hi, err := code.CallPair(execution.Words(uint64(uintptr(unsafe.Pointer(&buf[0]))), x, y)...)

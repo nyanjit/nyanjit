@@ -33,11 +33,11 @@ func TestBaselineVectorLaneLoadRun(t *testing.T) {
 		for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
 			var got [2][]byte
 			for k, spec := range []compile.TargetSpec{{Tier: tier, Vectors: compile.VectorsOff()}, {Tier: tier}} {
-				src := make([]uint32, 64)
+				src := onHeap(make([]uint32, 64))
 				for i := range src {
 					src[i] = uint32(i)*0x9e3779b9 + 0x01800000
 				}
-				dst := make([]uint32, 32)
+				dst := onHeap(make([]uint32, 32))
 				for i := range dst {
 					dst[i] = uint32(i) * 0x01010101
 				}
@@ -100,11 +100,11 @@ func TestBaselineVectorIndexedRun(t *testing.T) {
 	for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
 		var got [2][]byte
 		for k, spec := range []compile.TargetSpec{{Tier: tier, Vectors: compile.VectorsOff()}, {Tier: tier}} {
-			src := make([]uint32, 4*20)
+			src := onHeap(make([]uint32, 4*20))
 			for i := range src {
 				src[i] = uint32(i)*0x9e3779b9 + 3
 			}
-			dst := make([]uint32, 4*40)
+			dst := onHeap(make([]uint32, 4*40))
 			for i := range dst {
 				dst[i] = uint32(i) * 0x01010101
 			}

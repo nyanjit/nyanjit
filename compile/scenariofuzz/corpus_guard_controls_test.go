@@ -15,7 +15,7 @@ import (
 )
 
 func TestCorpusGuardMemory(t *testing.T) {
-	data := make([]byte, 32)
+	data := onHeap(make([]byte, 32))
 	data[0] = 37
 	base := uint64(uintptr(unsafe.Pointer(&data[0])))
 	for _, test := range []struct {

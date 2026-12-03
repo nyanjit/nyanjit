@@ -49,6 +49,8 @@ func runMask(t *testing.T, ins machine.Instruction, in [3][16]byte) [16]byte {
 		t.Fatalf("%+v: %v", ins, a.Err())
 	}
 	var out [16]byte
+	onHeap(&in)
+	onHeap(&out)
 	r := callPlan(t, a, uintptr(unsafe.Pointer(&in[0])), uintptr(unsafe.Pointer(&in[1])), uintptr(unsafe.Pointer(&in[2])), uintptr(unsafe.Pointer(&out)))
 	if !backend.IsVectorRegister(ins.A) {
 		binary.LittleEndian.PutUint64(out[:], uint64(r))
@@ -194,3 +196,16 @@ func TestMaskForms(t *testing.T) {
 		}
 	}
 }
+
+// onHeap returns p after making it escape to the heap. A test that hands
+// generated code (or irinterp) the address of a Go buffer as an integer
+// allocates the buffer through it, or passes it the array's address: a
+// buffer on the goroutine stack moves when the stack grows during the call,
+// and the stores then land in the old stack.
+func onHeap[T any](p T) T {
+	heapEscape(p)
+	return p
+}
+
+// heapEscape is called through a variable, so its argument escapes.
+var heapEscape = func(any) {}
