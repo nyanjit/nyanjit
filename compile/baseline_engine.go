@@ -84,6 +84,7 @@ type bBlock struct {
 	deflt              bool // entry state fixed before any edge arrived
 	vars               bool // the block reads or writes Vars or label parameters
 	calls              bool // the block contains a call
+	casts              bool // the block contains a widening cast (forwardCasts)
 	idom, rpo          int32
 	pre, post          int32
 	stateStart, stateN int32
@@ -751,6 +752,10 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		// system call always may.
 		e.memRead = e.memRead || ins.Effect == nil || ins.Effect.MayReadMemory || ins.Op == ir.OpSyscall
 		e.memWrite = e.memWrite || ins.Effect == nil || ins.Effect.MayWriteMemory || ins.Op == ir.OpSyscall
+	case ir.OpCastUnsigned:
+		if e.castWidens(r) {
+			e.blocks[b].casts = true
+		}
 	case ir.OpSignExtend:
 		// A 64-bit extension of a 32-bit one in the same block extends
 		// from that one's width instead: it reads that one's operand.

@@ -1611,6 +1611,11 @@ func (e *baselineEngine) allocBlock(b int32) error {
 		e.fixDefault(b)
 	}
 	e.resolveVars(b)
+	if blk.casts && !e.options.Harden {
+		// Hardened bounds checks find their clamp by the compared value's
+		// identity (clampsIndex).
+		e.forwardCasts(b)
+	}
 	e.nextUses(b)
 	e.enterBlock(b)
 	for i := blk.first; i < blk.end; i++ {
@@ -1743,6 +1748,69 @@ func (e *baselineEngine) resolveVars(b int32) {
 	if blk.term == ir.TermSwitch {
 		blk.result = fwd(blk.result)
 	}
+}
+
+// castWidens reports whether r is an OpCastUnsigned to at least its
+// operand's width of a general scalar: narrow values are kept zero-extended,
+// so the result's register image is the operand's. On 386 a 64-bit result
+// is a register pair, a comparison's 0 or 1 keeps its own rules (sourceBits,
+// flagAlias), and a constant keeps the register its cast gives it, which an
+// address too far for a displacement folds as an index (foldsIntoNext).
+func (e *baselineEngine) castWidens(r *bRec) bool {
+	if r.op != ir.OpCastUnsigned || e.m.wide || r.bits < e.valueBits(r.a) {
+		return false
+	}
+	if v := r.a; v < uint32(len(e.recs)) {
+		s := &e.recs[v]
+		return s.op != ir.OpCompare && s.op != ir.OpFCompare && s.op != ir.OpConst && s.fl&rfDefFP == 0 && !isVectorRecord(s.op)
+	}
+	return true
+}
+
+// forwardCasts makes the readers in block b of a widening cast (castWidens)
+// read its operand instead when their result depends only on the operands'
+// register images: arithmetic, comparisons, conversions between widths,
+// addresses and branch comparisons. The cast then dies and emits no move. Sets, calls, edge
+// arguments, results and stored values keep reading the cast, whose width
+// their homes and spills follow.
+func (e *baselineEngine) forwardCasts(b int32) {
+	blk := &e.blocks[b]
+	src := func(v uint32) uint32 {
+		for v >= blk.first && v < blk.end && e.recs[v].op == ir.OpCastUnsigned && e.castWidens(&e.recs[v]) {
+			v = e.recs[v].a
+		}
+		return v
+	}
+	for i := blk.first; i < blk.end; i++ {
+		switch r := &e.recs[i]; r.op {
+		case ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpMul, ir.OpAddScaled, ir.OpCompare:
+			r.a, r.b = src(r.a), src(r.b)
+		case ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpCastUnsigned, ir.OpSignExtend,
+			ir.OpLoad8, ir.OpLoad16, ir.OpLoad32, ir.OpLoad64, ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpStore64:
+			r.a = src(r.a)
+		}
+	}
+	if blk.term != ir.TermBranch {
+		return
+	}
+	a := &e.alloc
+	work := append(a.stack[:0], blk.pred)
+	for len(work) != 0 {
+		p := &e.preds[work[len(work)-1]]
+		work = work[:len(work)-1]
+		switch p.kind {
+		case ir.PredicateCompare:
+			p.value = src(p.value)
+			if p.withValue {
+				p.other = src(p.other)
+			}
+		case ir.PredicateNot:
+			work = append(work, p.left)
+		default:
+			work = append(work, p.right, p.left)
+		}
+	}
+	a.stack = work[:0]
 }
 
 func (e *baselineEngine) touchPart(p int32) {
