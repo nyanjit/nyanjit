@@ -17,7 +17,7 @@ func (e *ByteAssembler) NarrowMemory(i machine.Instruction) error {
 	}
 
 	if i.Op == machine.OpLoadOffset || i.Op == machine.OpStoreOffset || i.Op == machine.OpLoadAddress || i.Op == machine.OpStoreAddress {
-		return e.foldedNarrowMemory(i)
+		return e.foldedNarrowMemory(i, false)
 	}
 	if !i.ByteOrder.Valid() || i.ByteOrder == op.ByteOrderBigEndian {
 		return machine.ErrUnsupportedOperation
@@ -50,10 +50,31 @@ func (e *ByteAssembler) NarrowMemory(i machine.Instruction) error {
 	return nil
 }
 
+// SignedLoad32 is NarrowMemory for a folded sign-extending byte or halfword
+// load (OpLoadOffset or OpLoadAddress with Arithmetic op.OpSignExtend, Bits
+// 8 or 16) into the W register: LDRSB or LDRSH W (LDURSB or LDURSH W for an
+// unscaled offset), which sign-extends to 32 bits and leaves the upper 32
+// bits zero. Other instructions are rejected.
+func (e *ByteAssembler) SignedLoad32(i machine.Instruction) error {
+	if !e.require(validInstructionRegisters(&i)) {
+		return e.err
+	}
+	if !signedLoad32(i) {
+		return machine.ErrUnsupportedOperation
+	}
+	return e.foldedNarrowMemory(i, true)
+}
+
+// signedLoad32 reports whether i is a load SignedLoad32 encodes.
+func signedLoad32(i machine.Instruction) bool {
+	return (i.Op == machine.OpLoadOffset || i.Op == machine.OpLoadAddress) && i.Arithmetic == op.OpSignExtend && (i.Bits == 8 || i.Bits == 16) && !backend.IsVectorRegister(i.A)
+}
+
 // foldedNarrowMemory emits an unsigned scaled, signed unscaled or indexed
 // byte/halfword/word access without changing flags. A sign-extending load
-// is LDRSB, LDRSH or LDRSW of the X register.
-func (e *ByteAssembler) foldedNarrowMemory(i machine.Instruction) error {
+// is LDRSB, LDRSH or LDRSW of the X register, or with w32 LDRSB or LDRSH of
+// the W register.
+func (e *ByteAssembler) foldedNarrowMemory(i machine.Instruction, w32 bool) error {
 	if i.Bits != 8 && i.Bits != 16 && i.Bits != 32 {
 		return machine.ErrUnsupportedOperation
 	}
@@ -76,6 +97,9 @@ func (e *ByteAssembler) foldedNarrowMemory(i machine.Instruction) error {
 	loadBit := uint32(0x00400000)
 	if signed {
 		loadBit = 0x00800000
+		if w32 {
+			loadBit = 0x00C00000
+		}
 	}
 	size := uint64(i.Bits / 8)
 	var word uint32
@@ -117,51 +141,20 @@ func (e *ByteAssembler) foldedNarrowMemory(i machine.Instruction) error {
 	return nil
 }
 
+func (e *TextAssembler) SignedLoad32(i machine.Instruction) error {
+	if err := e.validErr(func(enc *ByteAssembler) error { return enc.SignedLoad32(i) }); err != nil {
+		return err
+	}
+	e.foldedNarrowMemory(i, true)
+	return nil
+}
+
 func (e *TextAssembler) NarrowMemory(i machine.Instruction) error {
 	if err := e.validErr(func(enc *ByteAssembler) error { return enc.NarrowMemory(i) }); err != nil {
 		return err
 	}
 	if i.Op == machine.OpLoadOffset || i.Op == machine.OpStoreOffset || i.Op == machine.OpLoadAddress || i.Op == machine.OpStoreAddress {
-		load := i.Op == machine.OpLoadOffset || i.Op == machine.OpLoadAddress
-		address := i.Op == machine.OpLoadAddress || i.Op == machine.OpStoreAddress
-		data, base, index := i.A, i.B, i.C
-		if !load {
-			base, data, index = i.A, i.B, i.B
-			if address {
-				data = i.C
-			}
-		}
-		signed := i.Arithmetic == op.OpSignExtend
-		name, width := "str", uint8(32)
-		if load {
-			name = "ldr"
-		}
-		if signed {
-			name, width = "ldrs", 64
-		}
-		if i.Bits == 8 {
-			name += "b"
-		}
-		if i.Bits == 16 {
-			name += "h"
-		}
-		if signed && i.Bits == 32 {
-			name += "w"
-		}
-		if address {
-			if i.Imm != 1 {
-				e.line("%s %s, [%s, %s, lsl #%d]", name, memoryDataName(data, width), registerName(xnOrSP, uint32(base), 64), registerName(xnOrZR, uint32(index), 64), bits.TrailingZeros64(i.Imm))
-			} else {
-				e.line("%s %s, [%s, %s]", name, memoryDataName(data, width), registerName(xnOrSP, uint32(base), 64), registerName(xnOrZR, uint32(index), 64))
-			}
-		} else {
-			size := uint64(i.Bits / 8)
-			off := int64(i.Disp)
-			if off < 0 || uint64(off) > 4095*size || uint64(off)%size != 0 {
-				name = name[:2] + "u" + name[2:]
-			}
-			e.line("%s %s, [%s, #%d]", name, memoryDataName(data, width), registerName(xnOrSP, uint32(base), 64), off)
-		}
+		e.foldedNarrowMemory(i, false)
 		return nil
 	}
 	if !i.ByteOrder.Valid() || i.ByteOrder == op.ByteOrderBigEndian {
@@ -189,4 +182,52 @@ func (e *TextAssembler) NarrowMemory(i machine.Instruction) error {
 	}
 	e.line("%s %s, [%s]", name, memoryDataName(d, 32), registerName(xnOrSP, uint32(a), 64))
 	return nil
+}
+
+// foldedNarrowMemory writes the text of a folded access NarrowMemory or,
+// with w32, SignedLoad32 accepted.
+func (e *TextAssembler) foldedNarrowMemory(i machine.Instruction, w32 bool) {
+	load := i.Op == machine.OpLoadOffset || i.Op == machine.OpLoadAddress
+	address := i.Op == machine.OpLoadAddress || i.Op == machine.OpStoreAddress
+	data, base, index := i.A, i.B, i.C
+	if !load {
+		base, data, index = i.A, i.B, i.B
+		if address {
+			data = i.C
+		}
+	}
+	signed := i.Arithmetic == op.OpSignExtend
+	name, width := "str", uint8(32)
+	if load {
+		name = "ldr"
+	}
+	if signed {
+		name, width = "ldrs", 64
+		if w32 {
+			width = 32
+		}
+	}
+	if i.Bits == 8 {
+		name += "b"
+	}
+	if i.Bits == 16 {
+		name += "h"
+	}
+	if signed && i.Bits == 32 {
+		name += "w"
+	}
+	if address {
+		if i.Imm != 1 {
+			e.line("%s %s, [%s, %s, lsl #%d]", name, memoryDataName(data, width), registerName(xnOrSP, uint32(base), 64), registerName(xnOrZR, uint32(index), 64), bits.TrailingZeros64(i.Imm))
+		} else {
+			e.line("%s %s, [%s, %s]", name, memoryDataName(data, width), registerName(xnOrSP, uint32(base), 64), registerName(xnOrZR, uint32(index), 64))
+		}
+	} else {
+		size := uint64(i.Bits / 8)
+		off := int64(i.Disp)
+		if off < 0 || uint64(off) > 4095*size || uint64(off)%size != 0 {
+			name = name[:2] + "u" + name[2:]
+		}
+		e.line("%s %s, [%s, #%d]", name, memoryDataName(data, width), registerName(xnOrSP, uint32(base), 64), off)
+	}
 }

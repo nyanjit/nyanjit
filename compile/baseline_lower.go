@@ -80,6 +80,30 @@ type bPhys struct {
 // 32) makes it sign-extend to the register: 64 bits, or 32 on 386.
 const bSignedLoad int8 = 1
 
+// bSignedLoad32 in the d of an arm64 byte or halfword load makes it
+// sign-extend to 32 bits and zero the upper half: LDRSB or LDRSH of the W
+// register (SignedLoad32), for an extension to 32 bits (lowerExtendedLoad).
+const bSignedLoad32 int8 = 2
+
+// baselineSignedLoad32 is the arm64 encoder's W-form sign-extending load.
+type baselineSignedLoad32 interface {
+	SignedLoad32(machine.Instruction) error
+}
+
+// signedLoad encodes sign-extending load i, to 32 bits when d is
+// bSignedLoad32.
+func signedLoad(a baselineNarrowMemory, i machine.Instruction, d int8) error {
+	i.Arithmetic = op.OpSignExtend
+	if d == bSignedLoad32 {
+		w, ok := a.(baselineSignedLoad32)
+		if !ok {
+			return machine.ErrUnsupportedOperation
+		}
+		return w.SignedLoad32(i)
+	}
+	return a.NarrowMemory(i)
+}
+
 // loadSign is the d of the narrow load being lowered: bSignedLoad when
 // lowerExtendedLoad lowers it.
 func (e *baselineEngine) loadSign() int8 {
@@ -1362,7 +1386,8 @@ type baselineNarrowMemory interface {
 }
 
 // baselineSignedLoad encodes narrow pkOp load p, which sign-extends
-// (bSignedLoad), from the address in register b into register d.
+// (bSignedLoad or bSignedLoad32), from the address in register b into
+// register d.
 func baselineSignedLoad(a baselineNarrowMemory, p *bPhys, d, b backend.Register) error {
 	n := uint8(32)
 	switch ir.Opcode(p.sub) {
@@ -1371,7 +1396,7 @@ func baselineSignedLoad(a baselineNarrowMemory, p *bPhys, d, b backend.Register)
 	case ir.OpLoad16:
 		n = 16
 	}
-	return a.NarrowMemory(machine.Instruction{Op: machine.OpLoadOffset, Bits: n, A: d, B: b, ByteOrder: op.ByteOrderNative, Arithmetic: op.OpSignExtend})
+	return signedLoad(a, machine.Instruction{Op: machine.OpLoadOffset, Bits: n, A: d, B: b, ByteOrder: op.ByteOrderNative}, p.d)
 }
 
 // baselineEncodeMemory encodes a pkMemory record: base plus displacement, or
@@ -1409,8 +1434,8 @@ func baselineEncodeMemory(a baselineMemoryEncoder, p *bPhys) error {
 		if indexed {
 			i.Op, i.Disp = machine.OpLoadAddress, 0
 		}
-		if p.d == bSignedLoad {
-			i.Arithmetic = op.OpSignExtend
+		if p.d == bSignedLoad || p.d == bSignedLoad32 {
+			return signedLoad(a, i, p.d)
 		}
 	default:
 		i.Op, i.A, i.B = machine.OpStoreOffset, b, d
@@ -1497,13 +1522,30 @@ func (e *baselineEngine) lowerExtendedLoad(c uint32, r *bRec, k int) error {
 	if e.m.wide {
 		width = 32
 	}
-	if r.bits < width {
+	if r.bits < width && !e.signedLoad32(r, lr) {
 		e.put(bPhys{k: pkOp, sub: uint8(ir.OpCastUnsigned), w: r.bits, a: dst, b: dst, d: int8(width)})
 	}
 	a.flags = true
 	a.used |= regBit(e.m.transit) | regBit(e.m.cycle)
 	e.defined(c)
 	return nil
+}
+
+// signedLoad32 makes the byte or halfword load just lowered for extension r
+// (of load lr) to 32 bits LDRSB or LDRSH of the W register on arm64, whose
+// upper half is zero, and reports whether it did: the zero-extension above
+// 32 bits is then not needed.
+func (e *baselineEngine) signedLoad32(r, lr *bRec) bool {
+	out := *e.alloc.out
+	if e.archID != archARM64 || r.bits != 32 || lr.op != ir.OpLoad8 && lr.op != ir.OpLoad16 || len(out) == 0 {
+		return false
+	}
+	p := &out[len(out)-1]
+	if p.d != bSignedLoad || p.sub != uint8(lr.op) || p.k != pkOp && p.k != pkMemory {
+		return false
+	}
+	p.d = bSignedLoad32
+	return true
 }
 
 // lowerFoldedMemory lowers load or store record i, whose address is the

@@ -812,6 +812,12 @@ loads above.
 | `OpStoreAddress` | `A=1 B=2 C=0 Bits=8 Imm=1 Arith=OpSignExtend` | rejected | loads only |
 | `OpLoadOffset` | `A=0 B=1 Arith=OpSignExtend` | rejected | 8, 16 or 32 bits |
 
+The byte and text assemblers also have `SignedLoad32`, which no machine
+operation selects: it takes the byte and halfword forms above and loads the
+W register instead, LDRSB or LDRSH W (LDURSB or LDURSH W for the signed
+unscaled offsets), which sign-extends to 32 bits and leaves bits 32-63 zero.
+The baseline engine uses it for a narrow load sign-extended to 32 bits.
+
 ### Scalar floating-point data memory
 
 | Operation | Operands | Bytes | Encoding |

@@ -20,6 +20,8 @@ var signedLoadShapes = []struct {
 	{"w64", false},     // aligned Load32, SignExtend 64 <- 32
 	{"b32", false},     // Load8, SignExtend 32 <- 8, widened
 	{"h32", false},     // aligned Load16, SignExtend 32 <- 16, widened
+	{"b32i", false},    // Load8 at p+y, SignExtend 32 <- 8, widened
+	{"h32u", false},    // Load16 at p+1, not marked aligned, SignExtend 32 <- 16, widened
 	{"b16", false},     // Load8, SignExtend 16 <- 8, widened
 	{"merged", false},  // Load8, SignExtend 32 <- 8, SignExtend 64 <- 32
 	{"disp", false},    // aligned Load16 at p+6, SignExtend 64 <- 16
@@ -41,9 +43,9 @@ func signedLoadFolds(arch, shape string, control bool) bool {
 	case control:
 		return false
 	case arch == "386":
-		return shape == "b32" || shape == "h32" || shape == "b16"
+		return shape == "b32" || shape == "h32" || shape == "b32i" || shape == "h32u" || shape == "b16"
 	case arch == "riscv64":
-		return shape != "h64u"
+		return shape != "h64u" && shape != "h32u"
 	}
 	return true
 }
@@ -51,13 +53,20 @@ func signedLoadFolds(arch, shape string, control bool) bool {
 // signedLoadText matches each target's sign-extending load; ppc64le has
 // none for bytes, so its byte shapes are not checked.
 var signedLoadText = map[string]*regexp.Regexp{
-	"arm64":   regexp.MustCompile(`(?m)\sldu?rs[bhw] X\d+, \[`),
+	"arm64":   regexp.MustCompile(`(?m)\sldu?rs[bhw] [XW]\d+, \[`),
 	"amd64":   regexp.MustCompile(`(?m)\smovsxd? \w+, \w+ ptr \[`),
 	"386":     regexp.MustCompile(`(?m)\smovsx \w+, \w+ ptr \[`),
 	"riscv64": regexp.MustCompile(`(?m)\sl[bhw] \w+, -?\d+\(`),
 	"loong64": regexp.MustCompile(`(?m)\sldx?\.[bhw] `),
 	"ppc64le": regexp.MustCompile(`(?m)\s(?:lha|lhax|lwa|lwax) `),
 }
+
+// arm64SignedLoadW matches LDRSB or LDRSH of a W register (SignedLoad32),
+// and arm64ZeroExtend32 the zero-extension of a 32-bit value.
+var (
+	arm64SignedLoadW  = regexp.MustCompile(`(?m)\sldu?rs[bh] W\d+, \[`)
+	arm64ZeroExtend32 = regexp.MustCompile(`(?m)\subfm X\d+, X\d+, #0, #31$`)
+)
 
 // signedLoadBuild builds shape (signedLoadShapes) as f(p, x, y) over the
 // aligned bytes at p; every shape returns a 64-bit value.
@@ -87,6 +96,12 @@ func signedLoadBuild(shape string) (*ir.SealedProgram, error) {
 		pb.Return(e, widen(e, extend(e, 32, load(e, ir.OpLoad8, 8, p), 8)))
 	case "h32":
 		pb.Return(e, widen(e, extend(e, 32, load(e, ir.OpLoad16, 16, p), 16)))
+	case "b32i":
+		at := add(e, ir.Instruction{Op: ir.OpAdd, Bits: 64, A: p, B: y})
+		pb.Return(e, widen(e, extend(e, 32, load(e, ir.OpLoad8, 8, at), 8)))
+	case "h32u":
+		at := offset(e, 1)
+		pb.Return(e, widen(e, extend(e, 32, add(e, ir.Instruction{Op: ir.OpLoad16, Bits: 16, A: at}), 16)))
 	case "b16":
 		pb.Return(e, widen(e, extend(e, 16, load(e, ir.OpLoad8, 8, p), 8)))
 	case "merged":
@@ -141,6 +156,10 @@ func signedLoadModel(shape string, m []byte, x, y uint64) uint64 {
 		return uint64(int64(int32(w(0))))
 	case "h32":
 		return uint64(uint32(int32(int16(h(0)))))
+	case "b32i":
+		return uint64(uint32(int32(int8(m[y]))))
+	case "h32u":
+		return uint64(uint32(int32(int16(h(1)))))
 	case "b16":
 		return uint64(uint16(int16(int8(m[0]))))
 	case "disp":
@@ -184,11 +203,22 @@ func TestBaselineSignedLoadListing(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s on %s: %v", c.shape, arch, err)
 			}
-			if arch == "ppc64le" && (c.shape == "b64" || c.shape == "b32" || c.shape == "b16" || c.shape == "merged") {
+			if arch == "ppc64le" && (c.shape == "b64" || c.shape == "b32" || c.shape == "b32i" || c.shape == "b16" || c.shape == "merged") {
 				continue // lbz and extsb either way
 			}
 			if got, want := signedLoadText[arch].MatchString(listing), signedLoadFolds(arch, c.shape, c.control); got != want {
 				t.Errorf("%s on %s: sign-extending load %v, want %v:\n%s", c.shape, arch, got, want, listing)
+			}
+			if arch == "arm64" && !c.control {
+				// An extension to 32 bits loads the W register, whose upper
+				// half is zero: no UBFX #0, #32 follows.
+				w32 := c.shape == "b32" || c.shape == "h32" || c.shape == "b32i" || c.shape == "h32u"
+				if got := arm64SignedLoadW.MatchString(listing); got != w32 {
+					t.Errorf("%s on arm64: W-form sign-extending load %v, want %v:\n%s", c.shape, got, w32, listing)
+				}
+				if w32 && arm64ZeroExtend32.MatchString(listing) {
+					t.Errorf("%s on arm64: UBFX #0, #32 after the load:\n%s", c.shape, listing)
+				}
 			}
 		}
 	}

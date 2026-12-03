@@ -48,6 +48,7 @@ type arm64Encoder interface {
 	Load8(backend.Register, backend.Register)
 	Store8(backend.Register, backend.Register)
 	NarrowMemory(machine.Instruction) error
+	SignedLoad32(machine.Instruction) error
 	Atomic(machine.Instruction) error
 	Barrier(machine.Barrier) error
 	Spill(backend.Register, int)
@@ -840,7 +841,7 @@ func arm64EncodeOp(a arm64Encoder, p *bPhys) error {
 			a.ReverseBytes(64, d, d)
 		}
 	case ir.OpLoad8:
-		if p.d == bSignedLoad {
+		if p.d == bSignedLoad || p.d == bSignedLoad32 {
 			return baselineSignedLoad(a, p, d, s0)
 		}
 		a.Load8(d, s0)
@@ -873,7 +874,7 @@ func arm64EncodeOp(a arm64Encoder, p *bPhys) error {
 			}
 			return nil
 		}
-		if p.d == bSignedLoad {
+		if p.d == bSignedLoad || p.d == bSignedLoad32 {
 			return baselineSignedLoad(a, p, d, s0)
 		}
 		mop := machine.OpLoad16
