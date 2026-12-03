@@ -115,11 +115,15 @@ type baselineAllocState struct {
 	pwords      int
 	partIn      []uint64
 	partExposed []int32 // partLiveness's (block, part) pairs
-	touched     []int32
-	cached      []int32 // parts cached at block entry
-	pinGP       []int8  // pinOrder's buffers
-	pinAround   bool    // calls store and reload the pinned registers they clobber (coldCalls)
-	pinFP       []int8
+	// deadSets marks the entry block's Sets of pinned parts that nothing
+	// reads, by record from the block's first (deadPinnedSets); partSeen is
+	// its scan's state.
+	deadSets, partSeen []uint64
+	touched            []int32
+	cached             []int32 // parts cached at block entry
+	pinGP              []int8  // pinOrder's buffers
+	pinAround          bool    // calls store and reload the pinned registers they clobber (coldCalls)
+	pinFP              []int8
 	// consts are the constants read in the FP bank inside loops, by value
 	// (at most maxPinConsts). pinVars tags each counted OpConst record's x
 	// with 1 + its index.
@@ -1378,9 +1382,9 @@ func (e *baselineEngine) markPart(b, p int32, set bool) {
 // blocks that read a part before setting it (partExposed) and those that set
 // it; from each of the former the walk marks predecessors until one sets the
 // part, so its cost follows the parts' live ranges. Pinned parts are never
-// stored on edges and are left out, except that pinVars runs it before
-// pinning where parts may share registers (partSpans). With a Go call, which
-// may read Var homes, pinVars leaves every part live.
+// stored on edges, but their liveness tells which of the entry block's Sets
+// of them nothing reads (deadPinnedSets). With a Go call, which may read Var
+// homes, pinVars leaves every part live.
 func (e *baselineEngine) partLiveness() {
 	a := &e.alloc
 	pw, n := a.pwords, len(e.blocks)
@@ -1389,9 +1393,6 @@ func (e *baselineEngine) partLiveness() {
 	work := a.stack[:0]
 	for x := 0; x < len(exposed); x += 2 {
 		p := exposed[x+1]
-		if a.pinReg[p] >= 0 {
-			continue
-		}
 		w, bit := int(p/64), uint64(1)<<(p%64)
 		work = append(work[:0], exposed[x])
 		for len(work) != 0 {
@@ -1408,6 +1409,57 @@ func (e *baselineEngine) partLiveness() {
 		}
 	}
 	a.stack = work[:0]
+}
+
+// deadPinnedSets marks the Sets of block b to Var parts pinned in it whose
+// register content nothing reads, so that setVar skips the move. Every Get
+// of the block reads the value a Set before it left, or the part's entry
+// content, as a copy (resolveVars), so the register is read only through
+// the part's content at the block's end: a Set is dead when a later Set of
+// the part follows in the block, or when it is the last and the part is not
+// live out. It runs for the entry block, whose declarations set every Var:
+// a Wasm local that every path writes before reading it loses its initial
+// zero. Part liveness must be known. A function with a Go call, which may
+// read Var homes, pins nothing (pinVars).
+func (e *baselineEngine) deadPinnedSets(b int32) {
+	a := &e.alloc
+	a.deadSets = a.deadSets[:0]
+	if b != 0 || a.pinned == 0 || a.pwords == 0 {
+		return
+	}
+	blk := &e.blocks[b]
+	a.deadSets = growUint64(a.deadSets, (int(blk.end-blk.first)+63)/64)
+	a.partSeen = growUint64(a.partSeen, (len(e.partVar)+63)/64)
+	clear(a.deadSets)
+	clear(a.partSeen)
+	for i := blk.end; i > blk.first; i-- {
+		r := &e.recs[i-1]
+		if r.op != ir.OpSet {
+			continue
+		}
+		p := e.vars[r.x].part + int32(r.imm)
+		if e.vars[r.x].bits > 64 || e.pinAt(p, b) < 0 {
+			continue
+		}
+		w, bit := p/64, uint64(1)<<(p%64)
+		last := a.partSeen[w]&bit == 0
+		a.partSeen[w] |= bit
+		if !last || !e.partLiveOut(b, p) {
+			k := i - 1 - blk.first
+			a.deadSets[k/64] |= 1 << (k % 64)
+		}
+	}
+}
+
+// deadSet reports whether deadPinnedSets marked record i, of the block
+// being lowered (deadSets is empty in every other block).
+func (e *baselineEngine) deadSet(i uint32) bool {
+	a := &e.alloc
+	if len(a.deadSets) == 0 {
+		return false
+	}
+	k := i - e.blocks[0].first
+	return a.deadSets[k/64]&(1<<(k%64)) != 0
 }
 
 // partFirstReads ends partLiveness's use of partExposed: with a call, the
@@ -1617,6 +1669,7 @@ func (e *baselineEngine) allocBlock(b int32) error {
 		e.forwardCasts(b)
 	}
 	e.nextUses(b)
+	e.deadPinnedSets(b)
 	e.enterBlock(b)
 	for i := blk.first; i < blk.end; i++ {
 		if allocationCheckEnabled {

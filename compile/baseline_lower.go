@@ -342,13 +342,18 @@ func (e *baselineEngine) copyValue(i uint32, r *bRec, k int) {
 }
 
 // setVar lowers OpSet: a pinned part moves the value into its register,
-// another part records the value as its dirty content.
+// unless nothing reads it (deadPinnedSets), and another part records the
+// value as its dirty content.
 func (e *baselineEngine) setVar(i uint32, r *bRec, k int) {
 	a := &e.alloc
 	p := e.vars[r.x].part + int32(r.imm)
 	v := r.a
 	next := a.nu[k]
 	if pr := e.pinAt(p, a.block); pr >= 0 {
+		if e.deadSet(i) {
+			e.advance(v, next)
+			return
+		}
 		if a.vs[v].reg != pr {
 			if occ := a.regVal[pr]; occ != noValue {
 				if a.vs[occ].next != noValue && a.vstamp[occ] == a.stamp {
@@ -366,11 +371,17 @@ func (e *baselineEngine) setVar(i uint32, r *bRec, k int) {
 		e.advance(v, next)
 		return
 	}
-	if old := a.vs[v].vpart; old >= 0 && old != p && a.varCur[old] == v && a.varDirty[old] {
-		e.writeBack(old)
-	}
 	a.varCur[p], a.varDirty[p] = v, true
-	a.vs[v].vpart = p
+	// A value names one part, whose content evicting its register writes
+	// back, so a second part set to it writes the first back. A constant
+	// needs no register to be stored (moveTo), so it names none, and the
+	// Vars that one constant initializes stay dirty side by side.
+	if !e.fixedValue(v) {
+		if old := a.vs[v].vpart; old >= 0 && old != p && a.varCur[old] == v && a.varDirty[old] {
+			e.writeBack(old)
+		}
+		a.vs[v].vpart = p
+	}
 	e.advance(v, next)
 }
 
