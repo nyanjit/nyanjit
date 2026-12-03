@@ -1524,21 +1524,11 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
     TestBaselineEngineKeepsRecurringDemand, TestStackAreaPlacement and
     TestStackAreaAlignedAddress (compile); found 2026-12-03, main
     cffd22f. Windows execution itself is not supported (README);
-  - TestBatchALoop fails on loong64 under QEMU for some environment
-    sizes: at count 8 the memory differs from irinterp's at all four
-    specs (both tiers, native vectors and VectorsOff), while the result
-    matches. It reproduces on main 042761a (an empty extra environment
-    variable flips it) and with every compiled function kept mapped, so it
-    is not code-address reuse. Whether nyanjit, irinterp or QEMU is wrong
-    is unknown (found 2026-12-03, scratch `sq-20261203/mainK`). Likely a
-    test bug (2026-12-04): TestBaselineScalarVarRun failed the same way on
-    loong64 in a full run (`set` baseline count 30: buf[40] still held its
-    initial value, the result right) and passed alone on the round and on
-    main. Both tests hand native code (and irinterp) `uintptr(&buf[0])` of a
-    buffer that does not escape, so it may live on the goroutine stack,
-    which moves when the stack grows during the call; the store then lands
-    in the old stack. Fix: allocate such buffers on the heap (a package
-    sink) in every test that passes a Go buffer's address as an integer;
+  - TestBatchALoop's loong64 failure (2026-12-03) and
+    TestBaselineScalarVarRun's (2026-12-04): test buffers on the goroutine
+    stack, handed to generated code and irinterp as integers, moved when
+    the stack grew; fixed (JOURNAL 2026-12-04 "Tests: Go buffers handed to
+    generated code live on the heap");
   - TestVariableSlotsSortScaling fails now and then under a parallel full
     suite (a 16x timing ratio near its bound) and passes alone; seen
     2026-11-30 and 2026-12-01 on this host, and on 2026-12-04 in every

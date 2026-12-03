@@ -9878,3 +9878,70 @@ where `TestVariableSlotsSortScaling` (wall-clock) failed as in every full
 rest passed with it skipped.
 
 **wao's measurement:** not yet.
+
+## 2026-12-04 — Jump tables re-measured, dropped again
+
+The user asked to let wao re-measure the baseline engine's jump tables for
+dense TermSwitch (the 2026-11-27 experiment, "Baseline Vars take
+caller-saved registers when the calls are cold; jump tables do not pay"),
+ported to main 5383f2d without its cold-call parts (tree
+wao-try-20261204k). On wao's da.RH dumps 22 functions used a table, f77
+(the VDBE interpreter) two, its dispatch included; code -0.14%.
+
+wao's measurement against tree j (ABBA on core 5, GOMAXPROCS=1, 4 rounds
+x -n 5; counters at sqlite=100000 minus sqlite=1; checksums identical):
+- wao's frozen source: 64/64 flat (k 1614.5 against j 1619.4 ms, j's mean
+  holding one 1653 ms outlier; without it 1614.7), default -0.15%;
+  cycles -0.3% and -0.25%, instructions -1.4%, frontend stalls +15% and
+  +13%.
+- wao's current tree (its inlining): 64/64 flat; default about +0.6% in
+  the unloaded rounds, cycles +1.1%, instructions -1.7%, backend stalls
+  +3.9%.
+- calls, memory and vector unchanged; code -0.12%.
+
+Fewer instructions again buy no cycles: the table's load and indirect
+branch cost what the compares cost, and the frontend stalls grow. Dropped
+by the keep rule (faster beyond noise, nothing slower); not landed.
+
+## 2026-12-04 — Tests: Go buffers handed to generated code live on the heap
+
+The loong64 failures of TestBatchALoop (filed 2026-12-03: memory differs
+from irinterp's, the result matches, an empty extra environment variable
+flips it) and of TestBaselineScalarVarRun (2026-12-04, a full run of the
+dead-initial-zeros round: buf[40] still held its initial value) were test
+bugs, not codegen. Both tests hand generated code (TestBatchALoop also
+irinterp) a Go buffer's address as an integer. Escape analysis
+(`-gcflags=-m`) kept the buffers on the goroutine stack: TestBatchALoop's
+`buffer()` closure is inlined, and its `make([]byte, 128)` "does not
+escape". A goroutine stack moves when it grows, and an address held as a
+uintptr is not updated, so stores made after a growth during the call land
+in the freed old stack. `runtime.KeepAlive(&x)` does not prevent this: the
+compiler treats it as an intrinsic, and x still does not escape.
+
+**Evidence:**
+- A host demonstration (scratch only): a stack buffer's uintptr, the stack
+  grown by about 1 MiB before the call, generated code storing 0x1234
+  through it: without growth the buffer holds 0x1234, with it 0.
+- loong64 under QEMU, TestBatchALoop and TestBaselineScalarVarRun with 30
+  random environment paddings each: main failed 4 of 30 (TestBatchALoop),
+  the fixed tests 0 of 30.
+
+**Fix:** a helper per test package that needs it (`compile_test`,
+`scenariofuzz`, and beside its only user in the amd64 and loong64 target
+mask tests), `onHeap[T any](p T) T`, which passes its argument to a
+function called through a variable, so it escapes; unlike a global sink it
+races with nothing under t.Parallel. Slices are allocated through it and
+arrays pass their address to it. The sites: every `unsafe.Pointer(&x...)`
+in test files (137 in 74 files) classified by escape analysis per GOARCH
+(each package's tests built with `-m` for all six targets, the target
+packages for their own), with the 48 the classifier could not decide read
+by hand: mmap and Scratch memory, globals, helper results that escape, and
+`runtime.Pinner` users are safe; 16 files changed. Re-running the analysis
+leaves six "stack" verdicts, all false (`bytes.Repeat` allocates in its
+callee, `zzMemory` returns a global's slice, `f32input` is a global), and
+`moved to heap` or `escapes to heap` at every fixed site.
+
+**Gates:** vet of the edited packages on their targets; the host suites,
+root and backend; QEMU: the amd64 and loong64 target packages and 386
+`./compile` (sys386) pass, and the loong64 sweep above. No codegen
+changes, so no listing differential.

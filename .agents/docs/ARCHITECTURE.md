@@ -188,6 +188,8 @@ Enable TestPrepareScaling/TestBuilderScaling with `NYANJIT_PERF_SCALING=1`. Scop
 
 Predicate validation/copying/rebasing and Builder value collection use worklists. Budget expanded DAG nodes, not only unique nodes, at `ir.MaxPredicateNodes` (16,384); no separate depth limit is needed. Distinguish structural invalidity from numeric LimitError reporting. Mutation tests must include every opcode and ignored field, plus vector programs and hardened/unhardened modes. Confirm -run selections actually executed tests.
 
+A test that hands generated code or irinterp the address of a Go buffer as an integer allocates the buffer through its package's `onHeap` (slices), or passes the array's address to it: a buffer on the goroutine stack moves when the stack grows during the call, and the stores land in the old stack. `runtime.KeepAlive` does not move a value to the heap. Check new sites with `-gcflags=-m`.
+
 Frame tests combine calls, GC, tracing, stack growth and independent callee-saved checks. Pure-Go control probes isolate QEMU runtime failures before blaming generated code. gccheckmark already implies asyncpreemptoff; adding that setting is not an independent control. The archived LoongArch investigation records the emulator-build comparison without identifying a particular patch.
 
 ## Historical measurements
