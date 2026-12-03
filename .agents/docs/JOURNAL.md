@@ -9104,3 +9104,97 @@ listings match it on all six targets. In that second run,
 TestVariableSlotsSortScaling (the load-sensitive timing test in TODO)
 failed in the parallel host suite and in the poison build, at 66x and 68x
 against its bound. The compile package then passed alone in both builds.
+
+## 2026-12-03 — Baseline engine: merged sign extensions and compare casts
+
+From wao's sqlite instruction mix (2026-12-02, "wao's sqlite instruction
+mix from Arm SPE"), the engine-only part. No API, no FORMS row, no IR
+change.
+
+**Change:**
+1. **Merged sign extensions.** A 64-bit OpSignExtend from 32 bits whose
+   operand is a 32-bit OpSignExtend in the same block reads that one's
+   operand and extends from its width instead (`instruction`, at record
+   building, before use analysis). wao's i32.load8_s compared with 0, f412's
+   hottest site, goes from `ldrb; sxtb x; ubfx #0,#32; sxtw` to `ldrb;
+   sxtb x`. The inner extension stays when something else reads it.
+   - The same-block condition is conservative: a planted fault that drops
+     it merged across blocks and still ran correctly (the listing test
+     catches it). Kept, because cross-block values are threaded before the
+     engine and a new cross-block read is not part of that contract.
+   - Narrow sources (8 and 16 bits) are never flag sources (those are 32-
+     and 64-bit only), so flagAlias's new aliases cannot read narrow flags.
+2. **Compare casts.** An OpCastUnsigned of an OpCompare or OpFCompare
+   result (0 or 1) narrows nothing, so its source width counts as 8 bits
+   (`sourceBits`) and it lowers as a move, on the five 64-bit targets. On
+   386 a 64-bit compare result is held in an XMM register; the guard keeps
+   386's code unchanged.
+
+**wao's 1,128 sqlite functions** (arm64, static): listing lines 675,959 ->
+675,181; `ubfx #0,#32` 9,369 -> 8,819. wao counts 233 changed functions,
+sxtw 5,268 -> 4,760, sxtb 415 -> 494, and a 3 KB smaller object.
+
+**What is left** (static sites after this change; the forms are a FORMS
+proposal to the user, `.agents-workspace/tmp/sq-20261203/forms-proposal.md`):
+- `ldr w` then `sxtw`: 943 (LDRSW);
+- `ldrh`/`ldrb` then a 64-bit extension: 174 (LDRSH/LDRSB X);
+- 32-bit extensions, each followed by `ubfx #0,#32`: 607 after a narrow
+  load, 167 elsewhere (SXTB/SXTH W);
+- saturating 32-bit shifts by a masked count (`cmp; lslv; csel; ubfx`):
+  204.
+
+**Tests:**
+- `TestBaselineExtendListing`: 12 shapes lower on all six targets; on
+  arm64 the merged and cast shapes have no SXTW and no 32-bit UBFX, and the
+  controls (the inner extension also returned, the two in different blocks,
+  a 64-bit Sub cast, an outer extension narrower than 32 bits, a 32-bit
+  inner extension of a narrowed parameter) keep theirs. main fails it on
+  load8, load16, cast8, branch, cmp and fcmp.
+- `TestBaselineExtendRun` runs every shape at both tiers against a Go
+  model, with bytes and operands on both sides of each sign bit.
+
+**Planted faults** (one at a time, `./compile`, `varfuzz`, `scenariofuzz`):
+
+| Fault | Caught by |
+|---|---|
+| Merge across blocks | the listing test (it runs correctly) |
+| Merge whatever the outer width | the run test ("narrower") |
+| The compare-cast width on 386 | not caught: 360 386 rows change, and 386's full compile suite passes under QEMU |
+| Every cast source counts as 8 bits | the run test ("wide") |
+| The merge keeps the outer width | the run test ("load8") |
+
+**Listing differential (six targets, 41,222 rows each):** amd64 and arm64
+372 rows change, riscv64 and loong64 972, ppc64le 1,572, 386 none: the
+value-compare shapes and OpVFCompare lowered as scalar lanes. A copy with
+both changes switched off matches main on every row of every target.
+
+**QEMU:** root, compile and irconform on amd64, riscv64, loong64 and
+ppc64le pass, except TestBatchALoop on loong64. That test fails on main
+042761a too, depending on the environment's size (an empty extra variable
+flips it), and also with every compiled function kept mapped. It is filed
+in TODO.
+
+**Compile time** (wao's 1,128 functions, arm64, core 5, ABBA, 8 runs each):
+medians 344.0 -> 343.0 ms; allocations unchanged.
+
+**wao's measurement:**
+- At wao's default 32-byte function and loop alignment, sqlite was 0.32%
+  slower (1,740.1 -> 1,745.6 ms, 8 of 8 pairs) with 0.18% fewer
+  instructions. Split, each change alone was within noise.
+- Per-function profiles showed placement moving the top functions by 1-5%:
+  f340 byte-identical but moved from 64-aligned to 32 mod 64, +2.5%; f425
+  byte-identical, moved to 64-aligned, -3% to -5%.
+- With every function and loop aligned to 64 on both sides (wao's scratch
+  overlay), sqlite went 1,735.3 -> 1,728.8 ms (-0.37%), faster in 8 of 8
+  pairs; cycles 6.757 G -> 6.751 G, instructions 34.40 G -> 34.34 G.
+  calls, memory and vector flat; checksums identical; all of wao's suites
+  pass.
+- **Lesson:** at 32-byte alignment, any change that resizes functions
+  carries about ±0.3% of placement noise on sqlite, enough to flip the keep
+  rule. wao now measures try trees at 64-byte alignment on both sides, and
+  reports the default-alignment numbers too.
+
+**Gates:** vet on all six targets; the host suites, root and backend; the
+allocation-checker and poison builds; QEMU: root, compile and irconform on
+amd64, 386, riscv64, loong64 and ppc64le. All pass, except loong64's
+TestBatchALoop as above.

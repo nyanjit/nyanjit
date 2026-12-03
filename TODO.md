@@ -1427,11 +1427,16 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
     - wao's sqlite (1.75 s against wasmtime's 1.37 s, profile in the same
       entry; instruction mix in JOURNAL 2026-12-02 "wao's sqlite
       instruction mix from Arm SPE"), by share of executed operations:
-      - signed narrow loads: `ldrb` then `sxtb` then `ubfx #0,#32` for
-        i32.load8_s (about 3.3%); the IR has no sign-extending load, so
-        the fusion is the engine's or an IR change (needs approval);
-      - `ubfx #0,#32` after an instruction that already zeroed the upper
-        half (about 1.8%), and after call results (0.3%);
+      - a 64-bit sign extension of a 32-bit one, and narrowing casts of
+        compare results, done (JOURNAL 2026-12-03 "Baseline engine: merged
+        sign extensions and compare casts"). Left, by static sites in
+        wao's code, each needing arm64 FORMS rows (proposal in
+        `.agents-workspace/tmp/sq-20261203/forms-proposal.md`): `ldr w`
+        then `sxtw` (943, LDRSW), `ldrh`/`ldrb` then a 64-bit extension
+        (174, LDRSH/LDRSB X), 32-bit sign extensions followed by `ubfx
+        #0,#32` (774, SXTB/SXTH W), and saturating 32-bit shifts by a
+        masked count, `cmp; lslv; csel; ubfx` (204);
+      - `ubfx #0,#32` after call results (0.3%);
       - `ubfx #0,#16` before `strh`, because OpStore16 takes only 16- or
         64-bit values (about 0.6%; an IR change, needs approval);
       - register moves at block edges and before addresses, and values
@@ -1453,6 +1458,13 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
     masks across blocks and in Vars (lanes today); amd64 SSE4.1/4.2 rows
     (PCMPEQQ, PCMPGTQ, PBLENDVB) under a CPU profile, which the SSE2
     sequences stand in for;
+  - TestBatchALoop fails on loong64 under QEMU for some environment
+    sizes: at count 8 the memory differs from irinterp's at all four
+    specs (both tiers, native vectors and VectorsOff), while the result
+    matches. It reproduces on main 042761a (an empty extra environment
+    variable flips it) and with every compiled function kept mapped, so it
+    is not code-address reuse. Whether nyanjit, irinterp or QEMU is wrong
+    is unknown (found 2026-12-03, scratch `sq-20261203/mainK`);
   - TestVariableSlotsSortScaling fails now and then under a parallel full
     suite (a 16x timing ratio near its bound) and passes alone; seen
     2026-11-30 and 2026-12-01 on this host;
