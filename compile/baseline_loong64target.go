@@ -702,7 +702,7 @@ func loong64EncodeOne(e *baselineEngine, a *targetloong64.ByteAssembler, p *bPhy
 			target = int(labels[p.imm])
 		}
 		if p.d != 0 {
-			// compactZeroBranch: BEQZ or BNEZ.
+			// A zero test (zeroTestBranch): BEQZ or BNEZ.
 			a.BranchZeroRange(breg(p.b), 64, p.sub == uint8(ir.BranchNotEqual), target, p.k == pkJumpIfLong, false)
 			return nil
 		}

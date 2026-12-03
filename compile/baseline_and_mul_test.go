@@ -146,7 +146,8 @@ func TestBaselineAndMulListing(t *testing.T) {
 		return l
 	}
 	ands := regexp.MustCompile(`\sands [XW]\d+, [XW]\d+, (?:#0x[0-9a-f]+|[XW]\d+)\n`)
-	zeroTest := regexp.MustCompile(`\scmp [XW]\d+, #0\n`)
+	// A zero test that reads no flags branches on the register (CBZ, CBNZ).
+	zeroTest := regexp.MustCompile(`\s(?:cmp [XW]\d+, #0|cbn?z [XW]\d+,[^\n]*)\n`)
 	for _, c := range andTests() {
 		l := listing(c.build(t), false)
 		// clobber's ADD sets no flags but ends the fusion; nothing else does.

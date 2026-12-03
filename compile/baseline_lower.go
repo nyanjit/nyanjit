@@ -716,6 +716,7 @@ func (e *baselineEngine) terminate(b int32) error {
 			to, other, toArgs, otherArgs, negate = other, to, otherArgs, toArgs, true
 			toReload, otherReload = otherReload, toReload
 		}
+		out, start, stubStart := a.out, len(*a.out), len(a.stubs)
 		if e.deferFloat {
 			e.loadDeferred(blk.pred)
 		}
@@ -755,7 +756,9 @@ func (e *baselineEngine) terminate(b int32) error {
 		if other != a.next {
 			e.put(bPhys{k: pkJump, imm: uint64(e.blocks[other].label)})
 		}
-		a.flags = true
+		// A branch that tests its registers alone (zeroTestBranch) and
+		// moves its values writes no flags on arm64.
+		a.flags = a.flags || e.archID != archARM64 || writesFlags((*out)[start:]) || writesFlags(a.stubs[stubStart:])
 	}
 	return nil
 }
@@ -885,11 +888,16 @@ func (e *baselineEngine) branchCompare(n *bPred, t, f, next int32) {
 	}
 	if e.compactZeroBranch(n) {
 		left := e.predicateOperand(n.value, e.m.transit)
-		e.zeroJumpIf(n.cond, w, left, t, f, next)
+		e.zeroJumpIf(n.cond, w, left, bZeroBranch, t, f, next)
 		return
 	}
 	if c, ok := e.fusedCompareBranch(n); ok {
 		e.jumpIf(c, t, f, next)
+		return
+	}
+	if d := e.zeroTestBranch(n); d != 0 {
+		left := e.predicateOperand(n.value, e.m.transit)
+		e.zeroJumpIf(n.cond, w, left, d, t, f, next)
 		return
 	}
 	if e.options.Harden && !n.withValue && n.imm != 0 {
@@ -942,16 +950,66 @@ func (e *baselineEngine) compactZeroBranch(n *bPred) bool {
 	return r.op == ir.OpSub && (r.bits == 32 || r.bits == 64) && e.immediateIs(r.b, 1)
 }
 
-// zeroJumpIf is jumpIf for a test of register v (w bits) against zero:
-// cond is BranchEqual or BranchNotEqual. Its records carry d = 1.
-func (e *baselineEngine) zeroJumpIf(cond ir.BranchCondition, w uint8, v int8, t, f, next int32) {
+// The d of a pkJumpIf that tests a register (b, w bits) itself instead of
+// the flags: bZeroBranch for BranchEqual or BranchNotEqual against zero
+// (CBZ/CBNZ, BEQZ/BNEZ), bSignBranch for BranchLess or BranchGreaterEqual
+// against zero, which reads bit 63 of the register image (TBNZ/TBZ).
+const (
+	bZeroBranch int8 = 1 + iota
+	bSignBranch
+)
+
+// zeroTestBranch returns the d with which comparison leaf n, a test of a
+// value against zero, branches on the register itself on arm64 and
+// loong64 (zero tests only), or 0. It runs after flag reuse
+// (fusedCompareBranch), which needs no instruction at all. Hardened
+// comparisons set their own flags.
+func (e *baselineEngine) zeroTestBranch(n *bPred) int8 {
+	if e.options.Harden || e.archID != archARM64 && e.target.architecture != "loong64" || n.imm != 0 {
+		return 0
+	}
+	if n.withValue && (!e.isConst(n.other) || e.recs[n.other].fl&rfSymbol != 0 || e.recs[n.other].imm != 0) {
+		return 0
+	}
+	switch n.cond {
+	case ir.BranchEqual, ir.BranchNotEqual:
+		return bZeroBranch
+	case ir.BranchLess, ir.BranchGreaterEqual:
+		if e.archID == archARM64 {
+			return bSignBranch
+		}
+	}
+	return 0
+}
+
+// writesFlags reports whether arm64 records ps may write the flags: only
+// labels, jumps, branches on a register, moves, constants, spills and
+// reloads certainly do not.
+func writesFlags(ps []bPhys) bool {
+	for i := range ps {
+		switch p := &ps[i]; p.k {
+		case pkLabel, pkJump, pkMove, pkConst, pkSpill, pkReload:
+		case pkJumpIf, pkJumpIfLong:
+			if p.d == 0 {
+				return true
+			}
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+// zeroJumpIf is jumpIf for a test of register v (w bits) against zero,
+// whose records carry d (bZeroBranch or bSignBranch).
+func (e *baselineEngine) zeroJumpIf(cond ir.BranchCondition, w uint8, v, d int8, t, f, next int32) {
 	switch next {
 	case f:
-		e.put(bPhys{k: pkJumpIf, sub: uint8(cond), w: w, b: v, d: 1, imm: uint64(t)})
+		e.put(bPhys{k: pkJumpIf, sub: uint8(cond), w: w, b: v, d: d, imm: uint64(t)})
 	case t:
-		e.put(bPhys{k: pkJumpIf, sub: uint8(cond ^ 1), w: w, b: v, d: 1, imm: uint64(f)})
+		e.put(bPhys{k: pkJumpIf, sub: uint8(cond ^ 1), w: w, b: v, d: d, imm: uint64(f)})
 	default:
-		e.put(bPhys{k: pkJumpIf, sub: uint8(cond), w: w, b: v, d: 1, imm: uint64(t)})
+		e.put(bPhys{k: pkJumpIf, sub: uint8(cond), w: w, b: v, d: d, imm: uint64(t)})
 		e.put(bPhys{k: pkJump, imm: uint64(f)})
 	}
 }

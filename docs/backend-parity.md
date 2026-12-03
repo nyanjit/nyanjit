@@ -96,6 +96,12 @@ flag liveness proves the decrement's flags dead. RISC countdown loops use direct
 register branches without a zero-compare pseudo-op. Existing AMD64 LOOP and
 PPC64 CTR selection remain available.
 
+Outside hardened functions, the baseline engine branches on a register
+itself when a predicate tests it against zero and no earlier operation's
+flags decide the test: CBZ/CBNZ for equality and TBNZ/TBZ on bit 63 for the
+sign on arm64 (the register image, so a zero-extended narrow value is never
+negative), BEQZ/BNEZ for equality on loong64.
+
 ## LoongArch integer and runtime port
 
 Linux/loong64 implements the L0/L1 integer portion: full-count variable shifts,

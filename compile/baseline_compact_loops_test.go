@@ -127,8 +127,9 @@ func compactLoops() []compactLoop {
 }
 
 // TestBaselineCompactLoopsListing checks the baseline tier's countdown
-// branches with PreferCompactLoops: CBZ or CBNZ without SUBS on arm64,
-// BEQZ or BNEZ on loong64, and on ppc64le CTR loops (MTCTR, BDNZ, or BDZ over a B out of
+// branches with PreferCompactLoops: CBZ or CBNZ without SUBS on arm64, where
+// the countdown keeps SUBS without the option, BEQZ or BNEZ on loong64 with
+// or without it, and on ppc64le CTR loops (MTCTR, BDNZ, or BDZ over a B out of
 // BC's reach) where the body leaves the counter and CTR alone and has no
 // early exit; amd64 and riscv64 keep their code (386 returns no pair).
 func TestBaselineCompactLoopsListing(t *testing.T) {
@@ -161,12 +162,18 @@ func TestBaselineCompactLoopsListing(t *testing.T) {
 					t.Errorf("%s %s: PreferCompactLoops changed the code:\n%s", c.name, arch, l)
 				}
 			case arch == "arm64":
-				if !has("cbnz ") && !has("cbz ") || has("subs ") || strings.Contains(plain, "cbnz ") || strings.Contains(plain, "cbz ") {
-					t.Errorf("%s arm64: want CBZ or CBNZ and no SUBS with PreferCompactLoops only:\n%s", c.name, l)
+				// Other zero tests branch with CBZ or CBNZ either way
+				// (zeroTestBranch); without the option the countdown keeps
+				// the flags of its SUBS.
+				if !has("cbnz ") && !has("cbz ") || has("subs ") || !strings.Contains(plain, "subs ") {
+					t.Errorf("%s arm64: want CBZ or CBNZ and no SUBS with PreferCompactLoops, SUBS without:\n%s\nwithout:\n%s", c.name, l, plain)
 				}
 			case arch == "loong64":
-				if !has("bnez ") && !has("beqz ") || strings.Contains(plain, "bnez ") || strings.Contains(plain, "beqz ") {
-					t.Errorf("%s loong64: want BEQZ or BNEZ with PreferCompactLoops only:\n%s", c.name, l)
+				// LA64 has no flags: every zero test branches with BEQZ or
+				// BNEZ (zeroTestBranch), with or without the option.
+				zero := func(s string) int { return strings.Count(s, "bnez ") + strings.Count(s, "beqz ") }
+				if zero(l) == 0 || zero(l) != zero(plain) {
+					t.Errorf("%s loong64: want BEQZ or BNEZ with and without PreferCompactLoops:\n%s\nwithout:\n%s", c.name, l, plain)
 				}
 			case arch == "ppc64le":
 				ctr := c.ctr()

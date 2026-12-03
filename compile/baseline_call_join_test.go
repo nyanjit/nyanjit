@@ -105,7 +105,7 @@ func callJoinListing(t *testing.T, build func(*n.Builder)) string {
 // stack, and jump one that branches, with its target.
 var (
 	stackLoad = regexp.MustCompile(`\sldr X\d+, \[SP`)
-	jump      = regexp.MustCompile(`\sb(\.\w+)? 0x([0-9a-f]+)$`)
+	jump      = regexp.MustCompile(`\s(?:b(\.\w+)?|cbn?z [XW]\d+,|tbn?z [XW]\d+, #\d+,) 0x([0-9a-f]+)$`)
 )
 
 // TestBaselineCallJoinListing checks that on arm64 a block joining a path

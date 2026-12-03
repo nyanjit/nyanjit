@@ -76,6 +76,7 @@ type arm64Encoder interface {
 	Jump(int)
 	JumpIfForm(op.BranchCondition, int, bool)
 	BranchZero(backend.Register, uint8, bool, int, bool)
+	BranchBit(backend.Register, uint8, uint8, bool, int, bool)
 	CallC()
 	Syscall()
 	FrameEnter(int)
@@ -359,6 +360,10 @@ func arm64FastOpSize(p *bPhys) int {
 
 func (arm64BaselineArch) longBranch(p *bPhys, pc, target int) bool {
 	d := (target - pc) / 4
+	if p.d == bSignBranch {
+		// TBZ and TBNZ reach ±32 KiB.
+		return d < -(1<<13) || d >= 1<<13
+	}
 	return d < -(1<<18) || d >= 1<<18
 }
 
@@ -616,9 +621,13 @@ func arm64EncodeOne(e *baselineEngine, a arm64Encoder, p *bPhys, pc int, labels 
 		if labels != nil {
 			target = int(labels[p.imm])
 		}
-		if p.d != 0 {
-			// compactZeroBranch: CBZ or CBNZ.
+		switch p.d {
+		case bZeroBranch:
 			a.BranchZero(breg(p.b), p.w, p.sub == uint8(ir.BranchNotEqual), target, p.k == pkJumpIfLong)
+			return nil
+		case bSignBranch:
+			// The register image's sign: TBNZ or TBZ on bit 63.
+			a.BranchBit(breg(p.b), 64, 63, p.sub == uint8(ir.BranchLess), target, p.k == pkJumpIfLong)
 			return nil
 		}
 		a.JumpIfForm(op.BranchCondition(p.sub), target, p.k == pkJumpIfLong)
