@@ -1435,9 +1435,12 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
         code: `ldr w` then `sxtw` where the loaded word has other readers
         that need it zero-extended (540; the engine would need both
         images, or a reader-by-reader choice); `ldrsb`/`ldrsh x` then
-        `ubfx #0,#32` for 32-bit extensions of loads (a 32-bit
-        sign-extending load, form C of the proposal, needs a new
-        Instruction field and approval); saturating 32-bit shifts by a
+        `ubfx #0,#32` for 32-bit extensions of loads (0.70% of guest
+        operations in wao's histogram of main 6dbc783), done with the
+        arm64 assemblers' `SignedLoad32` (JOURNAL 2026-12-04 "Baseline
+        engine: 32-bit sign-extending loads into W registers"; amd64's
+        `movsx r64` plus a 32-bit move would need a machine field, not
+        proposed); saturating 32-bit shifts by a
         masked count, `cmp; lslv; csel; ubfx` (204, form D, needs
         approval: `ShiftByInstruction` on arm64);
       - `ubfx #0,#16` before `strh`, because OpStore16 takes only 16- or

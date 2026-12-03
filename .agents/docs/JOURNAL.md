@@ -9714,3 +9714,81 @@ the reserve check, the compile suites in all three builds and vet of
 
 **wao's measurement:** not yet; queued behind the zero-branch and promise
 trees. The landed code is tree h plus the reserve check.
+
+## 2026-12-04 — Baseline engine: 32-bit sign-extending loads into W registers
+
+wao's Arm SPE histogram of sqlite on main 6dbc783 (2026-12-03): 0.70% of
+guest operations are a 32-bit zero-extension right after a sign-extending
+byte or halfword load into X, `ldrsb x19, [x1, #1]; ubfx x19, x19, #0, #32`
+(0.51% with an immediate offset, 0.19% with a register offset), from an
+i32 `load8_s` (OpLoad8, then OpSignExtend 8 -> 32); f864's byte-scan loop
+runs it on every iteration. This was form C of the sign-extension FORMS
+proposal, left unproposed then.
+
+**API** (approved by the user on 2026-12-04 as option A, as written): on
+the arm64 `ByteAssembler` and `TextAssembler`,
+`SignedLoad32(i machine.Instruction) error`: NarrowMemory for a folded
+sign-extending byte or halfword load (OpLoadOffset or OpLoadAddress with
+Arithmetic op.OpSignExtend, Bits 8 or 16) into the W register, LDRSB or
+LDRSH W (LDURSB/LDURSH W for an unscaled offset), which leaves the upper 32
+bits zero; anything else is rejected. No machine operation selects it.
+Rejected, option B: a machine.Instruction field (such as ExtendBits) on the
+folded loads, with rows on all six targets; it would also give amd64
+`movsx r32`, but wao measures arm64 and did not ask for it.
+
+**Encoder:** `foldedNarrowMemory` takes a W flag (opc 11 in place of 10);
+the text form moved into a TextAssembler helper with the same flag.
+
+**Engine:** `lowerExtendedLoad` asks `signedLoad32` before adding the
+zero-extension above an extension narrower than the register: on arm64, for
+an 8- or 16-bit load extended to 32 bits whose physical record is the last
+one emitted (pkOp or pkMemory with d bSignedLoad), it sets d to
+bSignedLoad32 and the zero-extension is not added. The shared encoding
+(`baselineEncodeMemory`, `baselineSignedLoad`) sends such a record to
+SignedLoad32 through an interface; other targets never set it.
+
+**wao's 1,128 sqlite functions** (arm64, static, on top of the STP/LDP
+round): the 401 `ldrsb/ldrsh x` + `ubfx #0,#32` pairs become 401 W-form
+loads; listing lines 639,105 -> 638,704; 104 functions change, none longer.
+
+**Tests:**
+- `TestSignedLoad32` (arm64 target): scaled, unscaled (+1, -256) and
+  indexed (scale 1 and 2) forms against the x/arch decoder and the text
+  form, against NarrowMemory's X form at the same address, and the
+  rejections (32- and 64-bit loads, zero-extending loads, stores, unfolded
+  loads, vector registers, big-endian halfwords, a misaligned scale).
+- `TestBaselineSignedLoadListing` gains b32i (register index) and h32u
+  (unaligned, unscaled) shapes; on arm64 the four 32-bit shapes load a W
+  register with no UBFX #0, #32 after them, and the others (b16, the 64-bit
+  extensions) do not. `TestBaselineSignedLoadRun` runs the new shapes at
+  both tiers.
+
+**Planted faults** (one at a time; `./compile`, `varfuzz`, `scenariofuzz`
+and the arm64 target on arm64), 7 of 7 caught:
+
+| Fault | Caught by |
+|---|---|
+| SignedLoad32 encodes the X form | `TestBaselineSignedLoadRun` (b32 negative bytes) |
+| W form for extensions of any width | `TestBaselineSignedLoadRun` (b16) |
+| Zero-extension dropped, load left X | `TestBaselineSignedLoadRun` |
+| The text form prints X | `TestBaselineSignedLoadListing` |
+| 32-bit loads accepted | `TestSignedLoad32` |
+| The shared helper ignores the W mark | `TestBaselineSignedLoadRun` |
+| The arm64 pkOp path ignores the W mark | `TestBaselineSignedLoadRun` |
+
+`TestVariableSlotsSortScaling` (wall-clock, filed in TODO as flaky under
+load) failed once in a fault run.
+
+**Listing differential (six targets, 41,222 rows each):** no row changes
+on any target against the STP/LDP round, nor for a copy with
+`signedLoad32` switched off: the corpus has no byte or halfword load
+sign-extended to exactly 32 bits, so the dedicated tests and wao's listing
+carry this round's coverage.
+
+**QEMU:** not run: no other target's code changes.
+
+**Gates:** vet on all six targets (root and backend modules); the host
+suites, root and backend; the allocation-checker and poison builds.
+
+**wao's measurement:** not yet (tree wao-try-20261204j, the STP/LDP round
+with the reserve check, plus this round).
