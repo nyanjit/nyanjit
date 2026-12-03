@@ -429,9 +429,10 @@ func (loong64BaselineArch) longBranch(p *bPhys, pc, target int) bool {
 }
 
 // fixCallArguments sign-extends 32-bit C arguments, which LP64D passes as
-// sign-extended GRLEN words, as the optimized tier does.
+// sign-extended GRLEN words, as the optimized tier does, except for a
+// callee that takes them zero-extended (CallEffect.ZeroExtendedNarrow).
 func (loong64BaselineArch) fixCallArguments(e *baselineEngine, r *bRec, args []uint32, dsts []int8) {
-	if r.op != ir.OpCallC {
+	if r.op != ir.OpCallC || e.zeroExtendedCall(r, false) {
 		return
 	}
 	for k := 1; k < len(args); k++ {

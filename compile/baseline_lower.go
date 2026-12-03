@@ -606,13 +606,29 @@ func (e *baselineEngine) call(i uint32, r *bRec) error {
 			return nil
 		}
 		e.bind(i, res)
-		if r.bits < 64 && !e.lowBitsOnly(i) {
+		if r.bits < 64 && !e.lowBitsOnly(i) && !e.zeroExtendedCall(r, bridge) {
 			// Integer call and syscall results carry only their declared low bits.
 			e.put(bPhys{k: pkOp, sub: uint8(ir.OpCastUnsigned), w: r.bits, a: res, b: res, d: 64})
 		}
 		e.defined(i)
 	}
 	return nil
+}
+
+// entryExtended reports whether narrow integer parameters arrive
+// zero-extended (Func.ZeroExtendedNarrow), so entry need not extend them.
+// riscv64 and loong64 extend them anyway: a tail call, which carries no
+// CallEffect, passes 32-bit arguments sign-extended by the C rule.
+func (e *baselineEngine) entryExtended() bool {
+	return e.options.ZeroExtendedNarrow && e.target.architecture != "riscv64" && e.target.architecture != "loong64"
+}
+
+// zeroExtendedCall reports whether call record r's CallEffect says its
+// callee takes and returns narrow integers zero-extended
+// (CallEffect.ZeroExtendedNarrow). A Go-managed bridge returns through Go
+// code, so its result is extended as usual.
+func (e *baselineEngine) zeroExtendedCall(r *bRec, bridge bool) bool {
+	return r.op == ir.OpCallC && !bridge && r.fl&rfEffect != 0 && e.effects[r.imm].ZeroExtendedNarrow
 }
 
 // lowBitsOnly reports whether every use of 32-bit call result i, on arm64

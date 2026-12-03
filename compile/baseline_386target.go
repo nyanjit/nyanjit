@@ -253,7 +253,7 @@ func (i386BaselineArch) enterParams(e *baselineEngine) {
 		if a.xid[v] >= 0 {
 			s.fl |= vfHome
 		}
-		if b := e.recs[v].bits; b < 32 {
+		if b := e.recs[v].bits; b < 32 && !e.entryExtended() {
 			// Callers need not extend narrow arguments.
 			a.used |= regBit(x86EAX)
 			e.put(bPhys{k: pkOp, sub: i386ParamNarrow, w: b, imm: uint64(4 + 4*w)})

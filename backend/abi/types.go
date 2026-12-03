@@ -182,4 +182,9 @@ type CallEffect struct {
 	Precision                 EffectPrecision
 	// Floats must equal the call instruction's Imm.
 	Floats FloatPassing
+	// ZeroExtendedNarrow says the callee was compiled with
+	// compile.Func.ZeroExtendedNarrow: narrow integer arguments are passed
+	// zero-extended, overriding a platform rule that sign-extends them
+	// (riscv64, loong64), and the narrow result is read without extending it.
+	ZeroExtendedNarrow bool
 }

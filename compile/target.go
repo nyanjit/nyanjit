@@ -331,7 +331,7 @@ func (t *resolvedTarget) options(f Func) compileOptions {
 		ABI: f.ABI, ManagedCalls: f.Context == ContextGoManaged,
 		Stack: f.Stack.Practice, StackPointer: f.Stack.Pointer, StackBytesAvailable: f.Stack.BytesAvailable,
 		AssumePointerFree: f.AssumePointerFree, PreferCompactLoops: f.PreferCompactLoops, Harden: f.Harden, LoopAlignment: uint8(t.spec.LoopAlignment),
-		Floats: f.Floats, external: f.Context == ContextExternal,
+		Floats: f.Floats, external: f.Context == ContextExternal, ZeroExtendedNarrow: f.ZeroExtendedNarrow,
 	}
 }
 
@@ -349,6 +349,8 @@ type compileOptions struct {
 	PreferCompactLoops  bool
 	Harden              bool
 	LoopAlignment       uint8
+	// ZeroExtendedNarrow is Func.ZeroExtendedNarrow.
+	ZeroExtendedNarrow bool
 	// Floats is the entry's float passing (Func.Floats).
 	Floats abi.FloatPassing
 	// external lowers a ContextExternal function, which runs outside this
@@ -410,6 +412,14 @@ type Func struct {
 	// baseline engine relies on. A TierOptimized Stream always checks every
 	// rule; Lower ignores the field, since its program is sealed.
 	CheckSegments bool
+	// ZeroExtendedNarrow is a calling convention between functions compiled
+	// with it: narrow (8-, 16- and 32-bit) integer parameters arrive
+	// zero-extended to the register (64 bits; 32 on 386), so the function
+	// does not extend them again, and narrow integer results leave
+	// zero-extended. Callers must pass such arguments, as a call whose
+	// CallEffect sets ZeroExtendedNarrow does; other upper bits make the
+	// function's behavior undefined.
+	ZeroExtendedNarrow bool
 }
 
 // StackPolicy says where a function may keep spills and call frames.

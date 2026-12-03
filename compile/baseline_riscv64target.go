@@ -373,9 +373,10 @@ func (riscv64BaselineArch) relax(e *baselineEngine, p *bPhys, pc, target int) bo
 }
 
 // fixCallArguments sign-extends 32-bit C arguments, which LP64 passes as
-// sign-extended XLEN words, as the optimized tier does.
+// sign-extended XLEN words, as the optimized tier does, except for a callee
+// that takes them zero-extended (CallEffect.ZeroExtendedNarrow).
 func (riscv64BaselineArch) fixCallArguments(e *baselineEngine, r *bRec, args []uint32, dsts []int8) {
-	if r.op != ir.OpCallC {
+	if r.op != ir.OpCallC || e.zeroExtendedCall(r, false) {
 		return
 	}
 	for k := 1; k < len(args); k++ {

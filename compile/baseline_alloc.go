@@ -2054,7 +2054,7 @@ func (e *baselineEngine) enterBlock(b int32) {
 				continue
 			}
 			e.bind(v, r)
-			if bits := e.recs[v].bits; bits < 64 {
+			if bits := e.recs[v].bits; bits < 64 && !e.entryExtended() {
 				// Callers need not extend narrow arguments.
 				e.put(bPhys{k: pkOp, sub: uint8(ir.OpCastUnsigned), w: bits, a: r, b: r, d: 64})
 			}

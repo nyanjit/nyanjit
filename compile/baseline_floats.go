@@ -164,7 +164,7 @@ func (e *baselineEngine) enterFloatParams() {
 		switch {
 		case !f.floats.Argument(k):
 			e.bind(v, r)
-			if bits < 64 {
+			if bits < 64 && !e.entryExtended() {
 				// Callers need not extend narrow arguments.
 				e.put(bPhys{k: pkOp, sub: uint8(ir.OpCastUnsigned), w: bits, a: r, b: r, d: 64})
 			}

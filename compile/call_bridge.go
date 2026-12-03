@@ -32,12 +32,13 @@ func bridgeManagedCCalls(program *machineProgram, options compileOptions, kind e
 		}
 
 		// Both LoongArch LP64D and RISC-V LP64 pass even unsigned 32-bit C
-		// integers as sign-extended XLEN words.
+		// integers as sign-extended XLEN words, unless the callee takes them
+		// zero-extended (CallEffect.ZeroExtendedNarrow).
 		// Normalize before either a direct C call or the managed uintptr gateway.
 		if targetArchitecture(options) == "loong64" || targetArchitecture(options) == "riscv64" {
 			ins.Args = append([]int(nil), ins.Args...)
 			for n, id := range ins.Args[1:] {
-				if program.Values[id].Bits != 32 || abi.FloatPassing(ins.Imm).Argument(n) {
+				if program.Values[id].Bits != 32 || abi.FloatPassing(ins.Imm).Argument(n) || ins.Effect != nil && ins.Effect.ZeroExtendedNarrow {
 					continue
 				}
 				dst := len(program.Values)
