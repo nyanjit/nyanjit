@@ -1460,8 +1460,11 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
         and after call results (0.31%), which a zero-extended narrow
         argument and result promise would remove (an ABI contract, needs
         approval); `cmp xN, #0` before `b.eq`/`b.ne` (0.53%) and before
-        `b.lt`/`b.ge` (0.20%), which CBZ/CBNZ and TBZ/TBNZ #63 or #31
-        would remove;
+        `b.lt`/`b.ge` (0.20%), done: CBZ/CBNZ and TBZ/TBNZ #63 (JOURNAL
+        2026-12-03 "Baseline engine: zero and sign tests branch on the
+        register"). Left: riscv64 zero tests (BEQ/BNE against x0) and
+        loong64 sign tests (BLT/BGE against r0), which no measured
+        consumer needs yet;
     - loop-invariant scalar Vars in call-free loops enter them in
       registers, done (JOURNAL 2026-12-02 "Baseline engine: scalar Vars
       enter call-free loops in registers"). Loops that call take pins

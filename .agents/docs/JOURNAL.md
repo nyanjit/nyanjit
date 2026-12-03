@@ -9457,3 +9457,83 @@ cffd22f; wao's tree now without its per-call stack check; core 5, ABBA,
   stack reloads +300; f412 grows 32 bytes.
 - Checksums identical; wao's suites pass (lower, cmd, link, wasm, rt,
   amd64 lower under QEMU, e2e).
+
+## 2026-12-03 — Baseline engine: zero and sign tests branch on the register
+
+wao's Arm SPE breakdown of sqlite (2026-12-03) counted `cmp xN, #0`
+directly before `b.eq`/`b.ne` at 0.53% of guest operations and before
+`b.lt`/`b.ge` at 0.20%. The engine used CBZ/CBNZ only for countdown loops
+under PreferCompactLoops (`compactZeroBranch`, 2026-11-28).
+
+**Change** (engine only; the machine operations OpBranchZero and
+OpBranchBit already had FORMS rows):
+- `zeroTestBranch`: a predicate leaf testing a value against zero (an
+  immediate 0, or a constant operand 0) branches on the register itself,
+  after flag reuse (`fusedCompareBranch`) has had its chance, since reusing
+  an earlier operation's flags needs no instruction at all. Equality is
+  CBZ/CBNZ on arm64 and BEQZ/BNEZ on loong64 (bZeroBranch); a signed
+  Less or GreaterEqual is TBNZ/TBZ on bit 63 on arm64 (bSignBranch), which
+  matches the predicate's reading of the register image, so a zero-extended
+  narrow value is never negative there.
+- TBZ and TBNZ reach ±32 KiB: `longBranch` relaxes bSignBranch records to
+  the long form (an inverted TBZ over a B) beyond that.
+- Not in hardened functions: hardened comparisons set their own flags.
+- The report's FlagsClobbered was set by every branch terminator; on arm64
+  it is now set only when the terminator emits something other than labels,
+  jumps, register branches, moves, constants, spills and reloads
+  (`writesFlags`), so a function whose only branch is CBNZ reports no flags
+  (TestUnreachableFlagsAreRemovedFromReport needs that exactness).
+- On loong64, which has no flags, every zero test now branches with BEQZ or
+  BNEZ, so PreferCompactLoops no longer changes its code.
+
+**wao's 1,128 sqlite functions** (arm64, static, on top of the cast
+forwarding): listing lines 662,539 -> 647,022 (-2.3%); `cmp xN, #0`
+17,318 -> 1,787; 14,940 CBZ/CBNZ and 591 TBZ/TBNZ; 950 functions change, all
+shorter.
+
+**Tests:**
+- `TestBaselineZeroBranchListing`: nine shapes on six targets; on arm64 the
+  zero tests are CBZ/CBNZ, the sign tests TBZ/TBNZ #63 (including a 32-bit
+  value and a constant operand 0), a SUBS's result keeps its flags, x < 5
+  compares, hardened code compares; loong64 zero tests are BEQZ/BNEZ; and
+  the report says flags are clobbered whenever the listing writes them,
+  exactly so for shapes with no other operation.
+- `TestBaselineZeroBranchRun` runs them at both tiers against a Go model,
+  including a sign test whose targets lie beyond 32 KiB on both edges (the
+  long form). On 386 a 32-bit value fills the register, so its sign test
+  can be true (docs/ir.md, comparison width); the model first assumed the
+  64-bit reading and failed under QEMU 386 at both tiers, which agreed.
+- Updated for the new code: the compact-loop test (arm64 keeps SUBS for
+  the countdown without the option; loong64 branches on zero either way),
+  the AND test (a zero test that reads no flags may be CBZ), the call-join
+  test (its jump pattern now includes CBZ and TBZ).
+
+**Planted faults** (one at a time; `./compile`, `varfuzz`, `scenariofuzz`
+on arm64), 8 of 8 caught:
+
+| Fault | Caught by |
+|---|---|
+| Register branches in hardened code | the zero-branch and flag-branch listing tests |
+| Register branch before flag reuse | the AND listing test |
+| Sign test on bit 31 | the run tests |
+| Inverted sign test | the run tests |
+| TBZ given CBZ's range | the zero-branch run test ("far") |
+| FlagsClobbered false after any branch | the zero-branch listing test ("cmp5"); first planted so that it did not build, then replanted, after the report check was added |
+| A nonzero immediate taken as zero | `TestARM64CompareImmediateShiftExecution` and the run tests |
+| A nonzero constant operand taken as zero | `TestBaselineCompactLoops` |
+
+**Listing differential (six targets, 41,222 rows each):** arm64 4,570 and
+loong64 4,482 rows change; amd64, 386, riscv64 and ppc64le none. A copy
+with `zeroTestBranch` switched off matches main on every row of every
+target.
+
+**QEMU:** root, compile and irconform on amd64, 386, riscv64, loong64 and
+ppc64le pass, after the 386 model fix above.
+
+**Gates:** vet on all six targets (root and backend modules); the host
+suites, root and backend; the allocation-checker and poison builds; QEMU as
+above.
+
+**Compile time and wao's measurement:** not yet; the round landed on the
+user's word before core 5 was free. wao measures the frozen tree
+(`wao-try-20261203f`) against main; both results go in a later entry.
