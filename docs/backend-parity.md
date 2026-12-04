@@ -107,6 +107,14 @@ STP/LDP pairs while the pair's slots are within 504 bytes of SP, and one
 register at a time beyond. The other targets save one register per store:
 none has a 64-bit store pair in its base instruction set.
 
+An arm64 C-ABI frame that is not Go-managed and makes no Go calls opens, up to
+496 bytes, with the AAPCS64 frame record at its bottom (`STP X29, X30, [SP,
+#-N]!; MOV X29, SP`, left with one LDP): X29 points at the record inside the
+frame. Go-ABI and Go-managed frames, and larger ones, keep Go's layout, which
+saves X29 below SP; Linux arm64 has no red zone, so a signal handled on the same
+stack could overwrite that word, which Go avoids by handling signals on a
+separate stack. The other targets keep no frame pointer.
+
 ## LoongArch integer and runtime port
 
 Linux/loong64 implements the L0/L1 integer portion: full-count variable shifts,

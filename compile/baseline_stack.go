@@ -19,11 +19,19 @@ type baselineStack struct {
 	base  []int32
 	align []bool
 	slots int32
+	// first is the number of slots reserved below the areas: one on arm64
+	// for an AAPCS64 frame record's LR (frameRecord).
+	first int32
 }
 
 func (s *baselineStack) reset() {
 	s.areas, s.base, s.align = s.areas[:0], s.base[:0], s.align[:0]
-	s.block, s.slots = 0, 0
+	s.block, s.slots, s.first = 0, 0, 0
+}
+
+// reserve keeps the first n slots out of the areas and the spills.
+func (s *baselineStack) reserve(n int32) {
+	s.first, s.slots = n, n
 }
 
 // declare adds the areas of the segment that starts block block.
@@ -68,20 +76,20 @@ func (s *baselineStack) check(e *baselineEngine) error {
 
 // zeroRecords is the number of prologue records that zero the areas.
 func (s *baselineStack) zeroRecords() int {
-	if s.slots == 0 {
+	if s.slots == s.first {
 		return 0
 	}
-	return 1 + int(s.slots)
+	return 1 + int(s.slots-s.first)
 }
 
 // zero appends the records that zero every area slot through the transit
 // register, which holds no entry argument on any target.
 func (s *baselineStack) zero(e *baselineEngine, add func(bPhys)) {
-	if s.slots == 0 {
+	if s.slots == s.first {
 		return
 	}
 	add(bPhys{k: pkConst, a: e.m.transit, w: 64})
-	for slot := range s.slots {
+	for slot := s.first; slot < s.slots; slot++ {
 		add(bPhys{k: pkSpill, a: e.m.transit, w: 64, imm: uint64(slot)})
 	}
 }

@@ -29,8 +29,8 @@ const (
 	pkJumpIfLong              // the long form of pkJumpIf
 	pkCall                    // indirect call through the call target register; sub: the IR call opcode
 	pkSyscall                 // system call
-	pkFrameEnter              // imm: frame bytes
-	pkFrameLeave              // imm: frame bytes
+	pkFrameEnter              // imm: frame bytes; sub 1: the AAPCS64 frame record (arm64)
+	pkFrameLeave              // imm: frame bytes; sub 1: the AAPCS64 frame record (arm64)
 	pkRet
 	pkLiteral // floating-point a <- the literal pool's 64-bit entry; imm: the value, then its index; sub: 1 for the long form
 	// Fixed-size stack areas (item 5).

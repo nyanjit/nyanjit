@@ -91,6 +91,7 @@ type originalBaselineEngine struct {
 	hasCall         bool
 	hasSyscall      bool
 	hasTable        bool // a pkTable was emitted
+	frameRecord     bool
 	memRead         bool
 	memWrite        bool
 	loads           bool

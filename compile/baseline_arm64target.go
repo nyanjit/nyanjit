@@ -56,6 +56,9 @@ type arm64Encoder interface {
 	Reload(backend.Register, int)
 	SpillPair(backend.Register, backend.Register, int)
 	ReloadPair(backend.Register, backend.Register, int)
+	FrameRecordEnter(int)
+	FrameRecordLeave(int)
+	TailCallRecord(int)
 	FloatMemory(machine.Instruction) error
 	Float(machine.Instruction)
 	FloatUnary(op.Opcode, uint8, backend.Register, backend.Register)
@@ -329,8 +332,14 @@ func (x arm64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 		}
 		return n
 	case pkFrameEnter:
+		if p.sub != 0 {
+			return 8 // STP, MOV X29
+		}
 		return targetarm64.FrameEnterSize(int(p.imm))
 	case pkFrameLeave:
+		if p.sub != 0 {
+			return 4 // LDP
+		}
 		return targetarm64.FrameLeaveSize(int(p.imm))
 	}
 	// Measure the rest by encoding them once.
@@ -656,10 +665,22 @@ func arm64EncodeOne(e *baselineEngine, a arm64Encoder, p *bPhys, pc int, labels 
 	case pkSyscall:
 		a.Syscall()
 	case pkFrameEnter:
-		a.FrameEnter(int(p.imm))
+		if p.sub != 0 {
+			a.FrameRecordEnter(int(p.imm))
+		} else {
+			a.FrameEnter(int(p.imm))
+		}
 	case pkFrameLeave:
-		a.FrameLeave(int(p.imm))
+		if p.sub != 0 {
+			a.FrameRecordLeave(int(p.imm))
+		} else {
+			a.FrameLeave(int(p.imm))
+		}
 	case pkTailCall:
+		if p.sub != 0 {
+			a.TailCallRecord(int(p.imm))
+			return nil
+		}
 		return baselineTailCall(a, p.imm, p.w)
 	case pkRet:
 		a.Ret()

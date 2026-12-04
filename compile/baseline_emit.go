@@ -181,11 +181,23 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	if slots > e.m.spillLimit {
 		return nil, spillStorageLimitError(slots, int(a.nslots), e.m.spillLimit)
 	}
-	frame, err := e.arch.frame(e, slots, a.hasCall)
+	used := slots
+	if used == int(e.stack.first) && !a.hasCall {
+		// Only the reserved slot: no frame needed.
+		used = 0
+	}
+	frame, err := e.arch.frame(e, used, a.hasCall)
 	if err != nil {
 		return nil, err
 	}
 	s.framed = frame > 0
+	// The AAPCS64 frame record (FP, LR) at the frame's bottom: one STP that
+	// moves SP, one LDP to leave. Such a C frame makes no Go calls (a C
+	// function that is not Go-managed may not) and has no Go call homes.
+	var form uint8
+	if e.frameRecord && frame >= 16 && frame <= 496 {
+		form = 1
+	}
 	start := a.reserve
 	if frame > 0 {
 		start--
@@ -200,7 +212,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		}
 	}
 	if frame > 0 {
-		add(bPhys{k: pkFrameEnter, imm: uint64(frame)})
+		add(bPhys{k: pkFrameEnter, sub: form, imm: uint64(frame)})
 	}
 	e.calleeSaves(add, pkSpill, saved, uint64(saveBase))
 	e.stack.zero(e, add)
@@ -214,7 +226,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	add(bPhys{k: pkLabel, imm: uint64(a.epilogue)})
 	e.calleeSaves(add, pkReload, saved, uint64(saveBase))
 	if frame > 0 {
-		add(bPhys{k: pkFrameLeave, imm: uint64(frame)})
+		add(bPhys{k: pkFrameLeave, sub: form, imm: uint64(frame)})
 	}
 	add(bPhys{k: pkRet})
 	for _, tail := range a.tails {
@@ -222,7 +234,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		// the frame and jumps to the callee (§9).
 		add(bPhys{k: pkLabel, imm: uint64(tail.label)})
 		e.calleeSaves(add, pkReload, saved, uint64(saveBase))
-		add(bPhys{k: pkTailCall, imm: uint64(frame), w: tail.words})
+		add(bPhys{k: pkTailCall, sub: form, imm: uint64(frame), w: tail.words})
 	}
 	pro = append(pro, a.stubs...)
 	if full := a.main[:cap(a.main)]; start >= len(full) || &pro[0] != &full[start] {

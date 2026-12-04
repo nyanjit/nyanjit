@@ -184,13 +184,16 @@ type baselineEngine struct {
 	// decays by a sixteenth per compile (recycle).
 	demand int
 
-	returns         int
-	partsReturns    int
-	hasVector       bool
-	hasGoCall       bool
-	hasCall         bool
-	hasSyscall      bool
-	hasTable        bool // a pkTable was emitted
+	returns      int
+	partsReturns int
+	hasVector    bool
+	hasGoCall    bool
+	hasCall      bool
+	hasSyscall   bool
+	hasTable     bool // a pkTable was emitted
+	// frameRecord: the function may open its frame with the AAPCS64 frame
+	// record (stack slot 0 reserved for its LR); finish decides.
+	frameRecord     bool
 	memRead         bool
 	memWrite        bool
 	loads           bool
@@ -263,6 +266,12 @@ func newBaselineEngine(t *resolvedTarget, f Func) (*baselineEngine, error) {
 	}
 	_, e.literals = arch.(baselineLiteralArch)
 	e.options = t.options(f)
+	// A C frame on arm64 that is not Go-managed may take the AAPCS64 frame
+	// record, whose LR is at spill slot 0's address (finish).
+	e.frameRecord = e.archID == archARM64 && e.options.ABI == abi.C && e.options.Stack == abi.StackPlatform && !e.options.ManagedCalls
+	if e.frameRecord {
+		e.stack.reserve(1)
+	}
 	e.deferFloat = e.archID == archARM64 && !e.options.Harden
 	e.m = arch.model(e.options)
 	if e.archID == archARM64 {
@@ -296,6 +305,7 @@ func (e *baselineEngine) reset() {
 	e.usedSymbols = nil
 	e.returns, e.partsReturns = 0, 0
 	e.hasVector, e.hasGoCall, e.hasCall, e.hasSyscall, e.hasTable = false, false, false, false, false
+	e.frameRecord = false
 	e.memRead, e.memWrite, e.fpArith = false, false, false
 	e.loads, e.stores, e.branches, e.hasFunctionCall = false, false, false, false
 	e.vectors, e.wholeProgram, e.check, e.nativeVectors = nil, false, nil, false

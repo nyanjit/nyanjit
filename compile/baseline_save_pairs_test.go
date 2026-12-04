@@ -82,7 +82,9 @@ func TestBaselineSavePairsListing(t *testing.T) {
 				}
 				run = append(run, a)
 			}
-			if j+2 < len(lines) && strings.Contains(lines[j], "ldur X29") {
+			// The epilogue leaves the frame after the restores: Go's layout
+			// (LDUR X29) or the AAPCS64 frame record (LDP X29, X30).
+			if j+2 < len(lines) && (strings.Contains(lines[j], "ldur X29") || strings.Contains(lines[j], "ldp X29, X30")) {
 				restores = append(restores, run)
 			}
 			i = j - 1

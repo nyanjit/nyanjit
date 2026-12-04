@@ -253,6 +253,14 @@ registers to or from slots Slot and Slot+1, addressed as `OpSpill` addresses
 them, while Slot's offset is within 63 words (504 bytes). LDP takes two
 different registers. The baseline engine saves and restores X19-X28 with them.
 
+`FrameRecordEnter`, `FrameRecordLeave` and `TailCallRecord` on the same
+assemblers, which no machine operation selects either, open and close a frame
+of 16 to 496 bytes (16-byte aligned) with the AAPCS64 frame record at its
+bottom: `STP X29, X30, [SP, #-N]!; MOV X29, SP`, `LDP X29, X30, [SP], #N`, and
+that LDP followed by `BR X16`. FP is then at 0(SP) and LR at 8(SP), spill slot
+0's address, which the caller leaves unused. `OpFrameEnter` keeps Go's layout
+(LR at 0(SP), FP at -8(SP), below SP), which the Go runtime's unwinder needs.
+
 ## Compares and branches
 
 | Opcode | Example | Bytes | Constraints |
