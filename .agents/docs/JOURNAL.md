@@ -10054,3 +10054,56 @@ tables, fewer instructions do not become fewer cycles; the zeros removed
 were cheap (a move of zero is likely eliminated at rename). Keeping it
 for the instructions and code it saves, or reverting it by the keep rule,
 is the user's decision.
+
+## 2026-12-04 — wao's measurements of the 2026-12-03/04 rounds
+
+wao timed the frozen trees on its frozen source (quiet ABBA on core 5,
+GOMAXPROCS=1, 4 rounds x -n 5; checksums identical; counters perf stat at
+sqlite=100000 minus sqlite=1; Q = ad9eb85). sqlite in ms, 64/64 and
+default alignment:
+
+| Tree (round) | 64/64 | default | Counters and other benches |
+|---|---|---|---|
+| f against Q (zero and sign register branches, 213a4a0) | 1665.7 vs 1670.3 (-0.3%) | 1670.4 vs 1674.4 (-0.2%) | instructions -2.5% / -3.0%, cycles +0.5% / -0.5%; lightly loaded host, within noise |
+| g against f (ZeroExtendedNarrow, 6dbc783, with wao's promise) | 1649.7 vs 1663.6 (-0.8%, every pair) | 1670.5 vs 1667.8 (+0.16%) | default: frontend stalls +28% with instructions -1.5% (alignment); calls -7% / -5% |
+| h against g (STP/LDP pairs, b498c1e) | 1632.8 vs 1650.1 (-1.0%) | 1627.3 vs 1671.0 (-2.6%) | instructions -2.5%, cycles -1.1% / -2.6%, backend stalls +7%; calls at 64/64 375.6 vs 359.2 (+4.6%), at default -0.8%: back to f's 64/64 level, likely alignment, but a slowdown by the keep rule |
+| i against h (LDP counted as 4 bytes for inlining) | 1627.2 vs 1633.7 (-0.4%, every pair) | 1624.4 vs 1626.4 (-0.1%) | frontend stalls -14% at 64/64; nothing slower |
+| j against h (W-form sign-extending loads, 7d0f47a) | 1611.9 vs 1634.0 (-1.35%, every pair) | 1619.1 vs 1624.5 (-0.33%, 7 of 8) | 64/64 cycles -1.4%, instructions -0.8%, frontend stalls -12%; default cycles -0.5%, instructions -0.7%; calls +1.0% at default |
+
+wao's suites (lower, cmd, link, wasm, rt, amd64 under QEMU, e2e) pass on
+h, i and j. Per-run times: wao's scratchpad abba-*.txt. i passes the keep
+rule against h, so the inline limit takes its rule (next entry).
+
+## 2026-12-04 — Baseline engine: an LDP counts its own bytes for inline epilogues
+
+The STP/LDP round (b498c1e) counted an LDP as the two restores it
+replaces when deciding whether a return carries its own epilogue (the
+36-byte limit), so inlining stayed as it was; tree i counted an LDP as its
+4 bytes, so every general-register epilogue fits. wao measured i against h
+(previous entry): -0.4% at 64/64 (every pair), -0.1% at default, frontend
+stalls -14%, nothing slower, so the limit takes i's rule. The limit stays
+36 bytes: six restoring instructions, whose LDP pairs restore all ten
+X19-X28; epilogues with D8-D15 still exceed it more often.
+
+**wao's 1,128 functions** (arm64, static, against main eaca8a0): returns
+1,703 -> 3,176, listing lines 593,498 -> 603,646 (+1.71%), 590 functions
+change, 576 longer.
+
+**Tests:** TestBaselineInlineEpilogueListing again expects eight values
+across a call to inline their epilogue (four LDP), and eight values with
+four floats (D8-D11 single) to share one.
+
+**Planted faults** (`./compile`, `varfuzz`, `scenariofuzz` on arm64), 2 of
+2 caught by TestBaselineInlineEpilogueListing: an LDP counted as 0 bytes
+(the float case inlines its epilogue), and as 8 again (eight values share
+one).
+
+**Listing differential (six targets, 41,222 rows each):** no row changes
+on any target: the corpus has no function that saves seven or more
+general registers and returns from more than one place, the only case the
+rule changes. wao's listings and the epilogue test cover it.
+
+**QEMU:** not run: only arm64 code changes.
+
+**Gates:** vet on all six targets (root and backend modules); the host
+suites, root and backend; the allocation-checker and poison builds.

@@ -1460,9 +1460,10 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
         2026-12-03 "Baseline engine: callee-saved registers in STP/LDP
         pairs"). Left: the frame record (X29 below LR in Go's layout,
         so a pair saves no instruction), D8-D15 (28 of wao's functions),
-        pairs beyond 504 bytes of SP (89 in wao), and whether inlining
-        the now smaller epilogues at more returns pays (wao measures the
-        variant); i32 arguments zero-extended on entry (`ubfx` x1..x7, 1.93%)
+        pairs beyond 504 bytes of SP (89 in wao); inlining the smaller
+        epilogues at more returns paid and is done (JOURNAL 2026-12-04
+        "Baseline engine: an LDP counts its own bytes for inline
+        epilogues"); i32 arguments zero-extended on entry (`ubfx` x1..x7, 1.93%)
         and after call results (0.31%): `Func.ZeroExtendedNarrow` and
         `CallEffect.ZeroExtendedNarrow`, done (JOURNAL 2026-12-03
         "ZeroExtendedNarrow: a zero-extension promise for narrow arguments
@@ -1498,7 +1499,11 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
         back edge the Vars stay in homes there, and without it promotion
         keeps them in registers and every edge pays moves. f77 with polls
         may pay part of this today (dumps da.RH and da.NP in wao's
-        scratchpad); for example promotion off for so many back edges;
+        scratchpad); for example promotion off for so many back edges.
+        Listed with main 13d5add, f77 without polls has 2,430 stores to SP
+        against 742 with them (loads 2,119 against 2,094, register moves
+        1,690 against 1,984): the edges then store what the polls' cold
+        exits kept in homes. Matters only if wao drops its polls;
     - loop-invariant scalar Vars in call-free loops enter them in
       registers, done (JOURNAL 2026-12-02 "Baseline engine: scalar Vars
       enter call-free loops in registers"). Loops that call take pins
