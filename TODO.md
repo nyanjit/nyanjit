@@ -1458,8 +1458,9 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
         one register at a time, `str/ldr x19..x28` 7.16% and the separate
         x29 parts 2.54%: X19-X28 in STP/LDP pairs, done (JOURNAL
         2026-12-03 "Baseline engine: callee-saved registers in STP/LDP
-        pairs"). Left: the frame record (X29 below LR in Go's layout,
-        so a pair saves no instruction), D8-D15 (28 of wao's functions),
+        pairs"). The frame record in AAPCS64's layout for C frames,
+        done (JOURNAL 2026-12-04 "Baseline engine: the AAPCS64 frame
+        record for arm64 C frames"). Left: D8-D15 (28 of wao's functions),
         pairs beyond 504 bytes of SP (89 in wao); inlining the smaller
         epilogues at more returns paid and is done (JOURNAL 2026-12-04
         "Baseline engine: an LDP counts its own bytes for inline
@@ -1538,6 +1539,13 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
     stack, handed to generated code and irinterp as integers, moved when
     the stack grew; fixed (JOURNAL 2026-12-04 "Tests: Go buffers handed to
     generated code live on the heap");
+  - riscv64 and loong64 C frames store the return address before SP moves
+    (`sd ra, -N(sp)` then `addi sp`; `st.d r1` then `addi.d r3`), so wao's
+    guard region sees the frame's bottom written first; neither psABI has a
+    red zone, so a signal handled on the same stack in the one instruction
+    between could overwrite it. Moving SP first closes the window but gives
+    up that order: a decision for the user and wao (found 2026-12-04, while
+    weighing the arm64 frame record);
   - TestVariableSlotsSortScaling fails now and then under a parallel full
     suite (a 16x timing ratio near its bound) and passes alone; seen
     2026-11-30 and 2026-12-01 on this host, and on 2026-12-04 in every

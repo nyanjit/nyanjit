@@ -10107,3 +10107,107 @@ rule changes. wao's listings and the epilogue test cover it.
 
 **Gates:** vet on all six targets (root and backend modules); the host
 suites, root and backend; the allocation-checker and poison builds.
+
+## 2026-12-04 — Compile cost of the 2026-12-03/04 rounds
+
+The rounds from the zero and sign register branches through the inline
+epilogue rule (ad9eb85 -> dc7551b: register branches, ZeroExtendedNarrow,
+STP/LDP pairs, W-form sign-extending loads, dead initial zeros, sign tests
+and masks of narrow sign extensions, the LDP inline rule) were landed
+without a compile-time measurement. Measured together: BenchmarkZZCompile
+lowering wao's 1,128 sqlite functions (da.RH dumps, arm64 baseline) per
+iteration, user-mode instructions (perf stat) of 11 iterations minus 1, so
+the dumps' loading cancels, alternating the binaries, two rounds on core
+17 (core 5 was busy with another project's build; instruction counts do
+not depend on the load): 8.730 -> 8.750 billion instructions per pass
+(+0.23%, within the runs' own spread of about 0.3%). Allocations 563,138 ->
+563,216 per pass (+0.014%). Wall time on the loaded host, 6 runs each:
+374.5 -> 377.4 ms (+0.8%, noise of the same size).
+
+## 2026-12-04 — Baseline engine: the AAPCS64 frame record for arm64 C frames
+
+wao's Arm SPE breakdown of sqlite on main dc7551b (2026-12-04): the frame
+record is still 2.9% of guest operations (`str x30, [sp, #-N]!` 0.95%,
+`stur/ldur x29, [sp, #-8]` 0.98%, `sub x29, sp, #8` 0.50%, `ldr x30, [sp],
+#N` 0.47%). Pairing FP and LR inside Go's layout (LR at 0(SP), FP at -8(SP))
+takes as many instructions as today; the AAPCS64 record at the frame's
+bottom takes two to open and one to leave. For C frames it is also the
+platform's own layout, and Go's keeps the saved X29 below SP for the whole
+body, where, with no red zone on Linux arm64, a signal handled on the same
+stack could overwrite it (Go handles signals on a separate stack; a C thread
+calling a nyanjit C function need not). The other targets keep no frame
+pointer, or move SP as they store (ppc64le `stdu`, 386 pushes), or have a
+red zone (amd64, ppc64le); riscv64 and loong64 store RA one instruction
+before SP moves (TODO).
+
+**API** (approved by the user on 2026-12-04 as proposed, the doc comments'
+range corrected from 16..512 to 16..496: a post-indexed LDP reaches only
++504): on the arm64 `ByteAssembler` and `TextAssembler`,
+`FrameRecordEnter(frameBytes int)` (`STP X29, X30, [SP, #-N]!; MOV X29,
+SP`), `FrameRecordLeave(frameBytes int)` (`LDP X29, X30, [SP], #N`) and
+`TailCallRecord(frameBytes int)` (that LDP and `BR X16`). No machine
+operation selects them; OpFrameEnter keeps Go's layout.
+
+**Engine:** an arm64 function with the C ABI, the platform stack and no
+Go-managed context (`frameRecord`) reserves stack slot 0, LR's address in
+the record: the areas start at slot 1, their zeroing skips slot 0, and the
+reserved slot alone does not make a frame. `finish` marks the frame enter,
+leave and tail-call records (sub 1) when the frame is 16 to 496 bytes;
+larger frames keep Go's form and leave slot 0 unused. Such a function makes
+no Go calls (rejected for a C function that is not Go-managed) and has no Go
+call homes (Go ABI only). X29 points at the record, which a frame-pointer
+unwinder reads as it reads Go's ([x29] the caller's FP, [x29+8] LR).
+
+**wao's 1,128 functions** (arm64, static, against main dc7551b): 1,075
+frames open with the record; Go-layout small frames 1,019 -> 0 (the larger
+ones keep the X17 form); listing lines 603,646 -> 599,077 (-0.76%). f131,
+the most-called function: `stp x29, x30, [sp, #-144]!; mov x29, sp`.
+
+**Tests:**
+- `TestFrameRecord` (arm64 target): the three forms against the x/arch
+  decoder and the text form for 16..496-byte frames, and the rejected
+  sizes (0, 8, 24, 512, 1024).
+- `TestBaselineFrameRecordListing`: earlyReturnBuild with 1 to 80 values
+  across a call: every frame up to 496 bytes opens with the record and
+  leaves with an LDP of its size, larger ones keep Go's form; a Go-ABI
+  frame keeps Go's layout; a leaf with nothing in its frame takes none. It
+  fails 29 ways on main.
+- Updated: the save-pair listing test finds an epilogue by either leave;
+  the allocation-check layout mirror gains `frameRecord`.
+- The run tests (tail calls, hardened code, entries and calls at both
+  tiers) execute the record frames on the arm64 host.
+
+**Planted faults** (one at a time; `./compile`, `varfuzz`, `scenariofuzz`
+and the arm64 target on arm64), 5 of 6 caught, the sixth equivalent:
+
+| Fault | Result |
+|---|---|
+| LDP restores X29 and X30 swapped | caught: crashes in the compile suites (sigpanic), TestFrameRecord |
+| The area zeroing overwrites LR's slot | caught: the stack-area run tests (TestStackAreaPlacement and others) |
+| No slot reserved: spills overwrite LR | caught: crashes in the compile suites (sigpanic) |
+| The record form with Go calls or Go homes | equivalent: such a frame can have neither; the guard is removed |
+| The reserved slot alone makes a frame | caught: TestBaselineLeafSyscallNeedsNoFrame, TestBackendInstructionBudgets, the new listing test |
+| The record form up to 512 bytes | caught: the encoder rejects 512 |
+
+**Listing differential (six targets, 41,222 rows each):** arm64 3,767
+rows change, none in status; the other five none. A copy with the frame
+record switched off matches main on every row of every target, and the
+guard's removal left arm64's rows byte-identical.
+
+**QEMU:** not run: only arm64 code changes.
+
+**Gates:** vet on all six targets (root and backend modules); the host
+suites, root and backend; the allocation-checker and poison builds.
+
+**wao's measurement** (tree wao-try-20261204n against dc7551b, both with
+wao's current tree and its memory.copy/fill stubs; core 5, GOMAXPROCS=1,
+quiet ABBA, 8 runs a side; counters sqlite=100000 minus sqlite=1):
+- 64/64: sqlite 1360.6 -> 1362.1 ms (+0.1%, within the runs' spread);
+  calls 376.1 -> 354.8 ms (-5.7%); memory and vector flat.
+- default: sqlite 1351.3 -> 1341.7 ms (-0.7%, every n run faster but one
+  pair); over 5 function orders 1351.1 -> 1342.0 ms (-0.67%), the spread
+  narrower (1345.8-1354.4 against 1340.9-1342.9); calls 355.0 -> 352.8.
+- instructions -0.8% at both; cycles -1.1% at default, +0.1% at 64/64;
+  frontend stalls -21% and -7%; backend stalls +0.7% and +1.6%.
+- code 2,892,568 -> 2,871,888 bytes (-0.7%). Nothing on wao's side reads
+  the saved FP at [sp-8].
