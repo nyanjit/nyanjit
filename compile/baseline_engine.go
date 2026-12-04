@@ -110,6 +110,10 @@ type bPred struct {
 	hasAnchor   bool
 	// flagOnly: an overflow test that flagCond decides (markOverflowLeaves).
 	flagOnly bool
+	// signBits, when nonzero, makes the leaf a test of bit signBits-1 of
+	// value, the sign of a narrower value that a 64-bit sign extension
+	// compared with zero read (signTests): BranchLess when it is set.
+	signBits uint8
 	flagCond op.BranchCondition
 }
 
@@ -752,6 +756,10 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		// system call always may.
 		e.memRead = e.memRead || ins.Effect == nil || ins.Effect.MayReadMemory || ins.Op == ir.OpSyscall
 		e.memWrite = e.memWrite || ins.Effect == nil || ins.Effect.MayWriteMemory || ins.Op == ir.OpSyscall
+	case ir.OpAnd:
+		if !e.options.Harden {
+			e.maskedExtension(r, b)
+		}
 	case ir.OpCastUnsigned:
 		if e.castWidens(r) {
 			e.blocks[b].casts = true
@@ -1016,4 +1024,46 @@ func (e *baselineEngine) predicateNode(n *ir.PredicateExpr, end int, left, right
 	}
 	e.preds = append(e.preds, p)
 	return int32(len(e.preds) - 1), nil
+}
+
+// maskedExtension rewrites AND record r (in block b) of a sign extension in
+// the block from n bits with the mask of the low n bits: the result is the
+// extended value's low n bits zero-extended. The AND reads that value
+// itself, if no wider than the AND; when it is exactly n bits wide, which
+// narrow values are zero-extended in their registers, the AND becomes a
+// widening cast of it (castWidens), which its readers then read through
+// (forwardCasts).
+func (e *baselineEngine) maskedExtension(r *bRec, b int32) {
+	for _, pair := range [2][2]uint32{{r.a, r.b}, {r.b, r.a}} {
+		s, c := pair[0], pair[1]
+		if int(c) >= len(e.recs) || e.recs[c].op != ir.OpConst || e.recs[c].fl&rfSymbol != 0 || e.vblock[s] != uint32(b) {
+			continue
+		}
+		x := &e.recs[s]
+		n := x.imm
+		if x.op != ir.OpSignExtend || n == 0 || n >= 64 || n > uint64(r.bits) {
+			continue
+		}
+		mask := e.recs[c].imm
+		if r.bits < 64 {
+			mask &= 1<<r.bits - 1
+		}
+		if mask != 1<<n-1 {
+			continue
+		}
+		switch w := e.valueBits(x.a); {
+		case w == uint8(n):
+			r.op, r.a, r.b = ir.OpCastUnsigned, x.a, 0
+			if e.castWidens(r) {
+				e.blocks[b].casts = true
+			}
+		case w > r.bits:
+			// The AND would read a value wider than itself.
+		case s == r.a:
+			r.a = x.a
+		default:
+			r.b = x.a
+		}
+		return
+	}
 }

@@ -1668,6 +1668,9 @@ func (e *baselineEngine) allocBlock(b int32) error {
 		// identity (clampsIndex).
 		e.forwardCasts(b)
 	}
+	if blk.term == ir.TermBranch && e.archID == archARM64 && !e.options.Harden {
+		e.signTests(b)
+	}
 	e.nextUses(b)
 	e.deadPinnedSets(b)
 	e.enterBlock(b)
@@ -1857,6 +1860,50 @@ func (e *baselineEngine) forwardCasts(b int32) {
 			if p.withValue {
 				p.other = src(p.other)
 			}
+		case ir.PredicateNot:
+			work = append(work, p.left)
+		default:
+			work = append(work, p.right, p.left)
+		}
+	}
+	a.stack = work[:0]
+}
+
+// signTests makes each leaf of block b's branch that compares a 64-bit sign
+// extension of a narrower value in the block with zero by BranchLess or
+// BranchGreaterEqual test that value's sign bit instead (signBits): TBNZ
+// or TBZ on its register, which needs no extension. The extension then
+// dies when nothing else reads it. Leaves that mirror an operation's flags
+// (hasAnchor, overflow tests) keep their form, and so do 32-bit tests of an
+// operation whose flags hold the sign.
+func (e *baselineEngine) signTests(b int32) {
+	blk := &e.blocks[b]
+	a := &e.alloc
+	work := append(a.stack[:0], blk.pred)
+	for len(work) != 0 {
+		p := &e.preds[work[len(work)-1]]
+		work = work[:len(work)-1]
+		switch p.kind {
+		case ir.PredicateCompare:
+			v := p.value
+			if p.hasAnchor || p.signBits != 0 || p.cond != ir.BranchLess && p.cond != ir.BranchGreaterEqual || v < blk.first || v >= blk.end {
+				continue
+			}
+			if p.withValue && (!e.isConst(p.other) || e.recs[p.other].fl&rfSymbol != 0 || e.recs[p.other].imm != 0) || !p.withValue && p.imm != 0 {
+				continue
+			}
+			r := &e.recs[v]
+			if r.op != ir.OpSignExtend || r.bits != 64 || r.imm < 1 || r.imm >= 64 {
+				continue
+			}
+			if x := r.a; r.imm == 32 && x >= blk.first && x < blk.end {
+				// A 32-bit ADDS, SUBS or ANDS sets N from bit 31, which
+				// flag reuse (arithmeticFlagBranch) branches on.
+				if o := e.recs[x].op; o == ir.OpAdd || o == ir.OpSub || o == ir.OpAnd {
+					continue
+				}
+			}
+			p.value, p.signBits, p.withValue, p.imm = r.a, uint8(r.imm), false, 0
 		case ir.PredicateNot:
 			work = append(work, p.left)
 		default:

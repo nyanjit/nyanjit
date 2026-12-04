@@ -925,6 +925,11 @@ func (e *baselineEngine) branchCompare(n *bPred, t, f, next int32) {
 	// for targets that compare 64-bit values as pairs.
 	w, cond := e.valueBits(n.value), n.cond
 	e.branches = true
+	if n.signBits != 0 {
+		left := e.predicateOperand(n.value, e.m.transit)
+		e.zeroJumpIf(cond, n.signBits, left, bNarrowSignBranch, t, f, next)
+		return
+	}
 	if n.flagOnly {
 		e.overflowBranch(n, t, f, next)
 		return
@@ -1009,10 +1014,12 @@ func (e *baselineEngine) compactZeroBranch(n *bPred) bool {
 // The d of a pkJumpIf that tests a register (b, w bits) itself instead of
 // the flags: bZeroBranch for BranchEqual or BranchNotEqual against zero
 // (CBZ/CBNZ, BEQZ/BNEZ), bSignBranch for BranchLess or BranchGreaterEqual
-// against zero, which reads bit 63 of the register image (TBNZ/TBZ).
+// against zero, which reads bit 63 of the register image (TBNZ/TBZ), and
+// bNarrowSignBranch for a signBits leaf, which reads bit w-1.
 const (
 	bZeroBranch int8 = 1 + iota
 	bSignBranch
+	bNarrowSignBranch
 )
 
 // zeroTestBranch returns the d with which comparison leaf n, a test of a

@@ -372,7 +372,7 @@ func arm64FastOpSize(p *bPhys) int {
 
 func (arm64BaselineArch) longBranch(p *bPhys, pc, target int) bool {
 	d := (target - pc) / 4
-	if p.d == bSignBranch {
+	if p.d == bSignBranch || p.d == bNarrowSignBranch {
 		// TBZ and TBNZ reach ±32 KiB.
 		return d < -(1<<13) || d >= 1<<13
 	}
@@ -644,6 +644,10 @@ func arm64EncodeOne(e *baselineEngine, a arm64Encoder, p *bPhys, pc int, labels 
 		case bSignBranch:
 			// The register image's sign: TBNZ or TBZ on bit 63.
 			a.BranchBit(breg(p.b), 64, 63, p.sub == uint8(ir.BranchLess), target, p.k == pkJumpIfLong)
+			return nil
+		case bNarrowSignBranch:
+			// A narrower value's sign: TBNZ or TBZ on bit w-1.
+			a.BranchBit(breg(p.b), 64, p.w-1, p.sub == uint8(ir.BranchLess), target, p.k == pkJumpIfLong)
 			return nil
 		}
 		a.JumpIfForm(op.BranchCondition(p.sub), target, p.k == pkJumpIfLong)
