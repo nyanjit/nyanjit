@@ -9945,3 +9945,112 @@ callee, `zzMemory` returns a global's slice, `f32input` is a global), and
 root and backend; QEMU: the amd64 and loong64 target packages and 386
 `./compile` (sys386) pass, and the loong64 sweep above. No codegen
 changes, so no listing differential.
+
+## 2026-12-04 — Baseline engine: sign tests and masks of narrow sign extensions
+
+wao's Arm SPE histogram of sqlite on main 6dbc783 (2026-12-03): a sign
+test of a sign extension, `sxtb x1, w1; tbz x1, #63` for `sext(x, 8->64) <
+0`, 1.08% of guest operations (f340, the varint decoder, which Wasm writes
+as i32.lt_s(load8_s(...), 0)); and an AND of a sign extension with its
+width's mask, `sxtb w13, w1; and w14, w13, #0xff`, 0.65%. No API.
+
+**Sign tests (arm64):** `signTests` runs per block after cast forwarding:
+a leaf of the block's branch that compares a 64-bit sign extension (from n
+bits, in the block) with zero by BranchLess or BranchGreaterEqual reads
+the extension's operand instead and records n (bPred.signBits);
+`branchCompare` emits it first, as TBNZ/TBZ on bit n-1 of the operand's
+register (bNarrowSignBranch, w = n; the long form beyond ±32 KiB like
+bSignBranch's). The extension dies when nothing else reads it. Kept as
+they were: hardened code, leaves that mirror an operation's flags
+(hasAnchor, overflow tests), a 32-bit extension compared with zero (its
+64-bit register image is never negative; the test stays a compare), and a
+32-bit test of an ADD, SUB or AND in the block, whose ADDS/SUBS/ANDS sets N
+from bit 31 for flag reuse (`adds w; b.mi` against `add w; tbnz w, #31`,
+the same count; TestBaselineFlagBranchListing caught the first version,
+which took them over).
+
+**Masks (all targets):** at record creation (`maskedExtension`), an AND of
+a sign extension in the block from n bits with the mask of the low n bits
+is the operand's low n bits zero-extended: when the operand is exactly n
+bits wide (zero-extended in its register) the AND becomes a widening
+OpCastUnsigned of it, which cast forwarding makes its readers read
+through; when it is wider, but no wider than the AND, the AND reads it
+directly. Not in hardened code.
+
+**wao's 1,128 functions** (arm64, static, against main with the dead
+zeros): sign extensions before TBZ/TBNZ #63 440 -> 3, now 566 TBZ/TBNZ on
+bit 7, 15 or 31; adjacent `sxtb/sxth w` + `and #mask` 15 -> 0; listing lines
+593,962 -> 593,498 (-0.08%). f340: 227 -> 219 lines, its `ldrsb w; and
+#0xff` a plain `ldrb`.
+
+**Tests:** `TestBaselineNarrowSignListing` (arm64, plain and hardened)
+and `TestBaselineNarrowSignRun` (both tiers, hardened or not, every
+target): sign tests from 8, 16 and 32 bits, of a wider operand's low byte,
+with a constant operand 0, with the extension also read, over bodies past
+TBZ's reach, of a 32-bit extension (negative only on 386), and of a 32-bit
+sum (ADDS kept); masks at 32 and 64 bits, of a wider operand, and a
+mismatched mask (control). The listing test fails 20 ways on main.
+
+**Planted faults** (one at a time; `./compile`, `varfuzz`, `scenariofuzz`
+on arm64), 8 of 8 caught after two shapes were added:
+
+| Fault | Caught by |
+|---|---|
+| The bit tested is w, not w-1 | the run and listing tests |
+| The bit test inverted | the run tests |
+| A 32-bit extension rewritten too | at first missed; caught by the lt8to32 shape added for it (a 32-bit image is never negative on 64-bit targets) |
+| No flag-reuse guard for 32-bit sums | `TestBaselineFlagBranchListing` |
+| Any mask taken as the width's | the run tests |
+| A wider operand taken as exactly n bits | the run tests |
+| A nonzero constant operand taken as zero | the run tests |
+| The narrow sign branch given the conditional branch's reach | at first missed; caught by the lt8far shape added for it |
+
+**Listing differential (six targets, 41,222 rows each):** arm64 460 rows
+change, none in status; the other five none (the corpus has no masked
+extension). A copy with both rewrites switched off matches main on every
+row of every target.
+
+**QEMU:** root, compile and irconform on amd64, 386, riscv64, loong64 and
+ppc64le pass. The run test first failed on riscv64: hardened control flow
+is unsupported there (no speculation barrier), and the test now skips a
+hardened compile that reports ErrUnsupported, as the switch tests do.
+
+**Gates:** vet on all six targets (root and backend modules); the host
+suites, root and backend; the allocation-checker and poison builds (with
+TestVariableSlotsSortScaling skipped, as filed).
+
+**wao's measurement** (tree wao-try-20261204m against l, ABBA on core 5,
+GOMAXPROCS=1, 8 pairs; counters sqlite=100000 minus sqlite=1; checksums
+equal; calls, memory and vector unchanged):
+- wao's frozen source (as for h..l): 64/64 -0.69% (M faster in all 8
+  pairs), instructions -0.9%, cycles -0.9%; default -0.45% (all 8 pairs),
+  instructions -0.85%, cycles -0.4%.
+- wao's current tree, which now rewrites sign tests of 8- and 16-bit loads
+  into unsigned compares itself, so little is left: 64/64 -0.38% (7 of 8),
+  default +0.8%, over 5 shuffled function layouts +0.37% (4 of 5 slower),
+  with instructions -0.16%. wao traced it: almost all of it is f77 (the
+  VDBE interpreter, +4.6% samples), which starts at the same address and
+  only gained 11 TBZ/TBNZ #31 for SXTW+TBZ #63 (24 fewer instructions);
+  one unchanged block moved 96 bytes and now crosses a 64-byte line, and
+  its samples went 160 -> 941 (its B.EQ 3 -> 137), an address effect, as
+  identical functions elsewhere moved by -1.4% to +2.8%.
+- code: frozen 2,627,016 -> 2,625,856 bytes, current 2,854,208 ->
+  2,852,416.
+
+## 2026-12-04 — wao's measurement of the dead initial zeros
+
+wao timed tree wao-try-20261204l (the dead initial zeros, landed as
+7db41f6) against j (ABBA on core 5, GOMAXPROCS=1, 8 pairs; counters
+sqlite=100000 minus sqlite=1, 2 runs; checksums equal; calls, memory and
+vector unchanged):
+- wao's frozen source: 64/64 +0.86% (L slower in all 8 pairs),
+  instructions -4.3%, cycles +0.5%, backend stalls +7%; default -0.84% (L
+  faster in all 8), instructions -4.1%, cycles -0.8%, backend stalls +7%.
+- wao's current tree: 64/64 +0.28%, instructions -1.9%, cycles +0.3%;
+  default -0.3% to -0.4%, instructions -2.4%, cycles +0.1%.
+- code -0.9% (2,651,728 -> 2,627,016 and 2,879,056 -> 2,854,208 bytes).
+The sign follows the alignment: layout noise around zero. As with the jump
+tables, fewer instructions do not become fewer cycles; the zeros removed
+were cheap (a move of zero is likely eliminated at rename). Keeping it
+for the instructions and code it saves, or reverting it by the keep rule,
+is the user's decision.

@@ -1480,7 +1480,11 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
         source with the extension dropped when it has no other reader
         (1.08% of guest operations; f340, sqlite's varint decoder); and a
         mask of a sign extension, `and(sext(x, 8->32), 0xff)` as `sxtb;
-        and #0xff`, which is x zero-extended: the register itself (0.65%);
+        and #0xff`, which is x zero-extended: the register itself (0.65%):
+        both done (JOURNAL 2026-12-04 "Baseline engine: sign tests and
+        masks of narrow sign extensions"). Left: the sign test on loong64,
+        which has no bit branch (an ANDI and BNEZ would replace EXT.W.B and
+        BLTZ, the same count);
       - prologue zeros for Wasm locals (`mov xN, #0` 5,280 and their
         stores 2,010 before the first branch, stores 0.67-0.95% of guest
         operations), done without new API (JOURNAL 2026-12-04 "Baseline
