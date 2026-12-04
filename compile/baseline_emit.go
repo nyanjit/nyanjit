@@ -426,8 +426,8 @@ func (e *baselineEngine) finish() (*Unit, error) {
 }
 
 // baselineInlineEpilogue is the largest epilogue, in bytes, that each
-// return carries in place of a jump to the shared one: up to six restores
-// on arm64, where an LDP counts as the two it replaces.
+// return carries in place of a jump to the shared one: up to six restoring
+// instructions on arm64, whose LDP pairs restore all ten X19-X28.
 const baselineInlineEpilogue = 36
 
 // inlineEpilogue gives each return that jumps to the epilogue, which starts
@@ -438,10 +438,6 @@ func (e *baselineEngine) inlineEpilogue(pro []bPhys, body int) []bPhys {
 	end, size := body+1, 0
 	for ; pro[end].k != pkRet; end++ {
 		size += int(pro[end].sz)
-		if pro[end].k == pkReloadPair {
-			// Counted as the two restores it replaces.
-			size += int(pro[end].sz)
-		}
 	}
 	end++
 	if size += int(pro[end-1].sz); size > baselineInlineEpilogue {

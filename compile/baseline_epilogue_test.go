@@ -81,8 +81,8 @@ func TestBaselineInlineEpilogueListing(t *testing.T) {
 		t.Errorf("one value across the call: %d returns, want 2 (each with its epilogue):\n%s", k, l)
 	}
 	l = callJoinListing(t, earlyReturnBuild(0x1000, 8))
-	if k := count(l, "ret"); k != 1 {
-		t.Errorf("eight values across the call: %d returns, want 1 (a shared epilogue, its LDPs counted as two restores each):\n%s", k, l)
+	if k := count(l, "ret"); k != 2 {
+		t.Errorf("eight values across the call: %d returns, want 2 (four LDP in each epilogue):\n%s", k, l)
 	}
 	l = callJoinListing(t, earlyReturnFloatsBuild(0x1000, 8, 4))
 	if k := count(l, "ret"); k != 1 {
