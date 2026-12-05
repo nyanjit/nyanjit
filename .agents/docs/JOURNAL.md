@@ -10331,3 +10331,52 @@ parameters at both tiers; from 53 on arm64 the counter is in a slot.
   that clamp an index stay out through the clamp check, and other moves
   are as correct in hardened code as elsewhere. The guard is a
   conservative choice that keeps hardened listings as they were.
+
+## 2026-12-05 — Baseline engine: edge-move hoisting on every target
+
+Edge-move hoisting (JOURNAL 2026-12-05 "Baseline engine: a taken edge's
+moves before its branch", arm64 only) now runs on all six targets.
+
+**Why the arm64 restriction was not needed for correctness:** the hoisted
+moves are emitted before the branch's own compare, so they only matter to
+a branch that reuses an earlier record's flags. Both such paths
+(fusedCompare and arithmeticFlagBranch) take the block's flag source and
+check every record since with the target's `flagsKept`, which accepts
+moves, loads and stores on all targets, constants on arm64 and ppc64le,
+and no constant on amd64 and 386 (a zero may be XOR). riscv64 and loong64
+have no flags. A flag-writing hoisted move therefore never corrupts a
+branch: it cancels the fusion, and the branch emits its own compare.
+Branch operands are read in their registers or loaded into the transit
+and cycle registers, never into a free one, and a deferred FP compare's
+operands are loaded with `use` (loadDeferred) before the edge's moves are
+built, so their registers hold values the guard sees.
+
+**Change:** `hoistableMoves` drops the arm64 condition. On amd64 and 386,
+while the block has a flag source (`a.cmp` in this block), a constant
+move keeps its stub: hoisting it would cost the branch its fusion (a
+compare on both paths in place of a jump on one). arm64 listings are
+byte-identical.
+
+**Listing differential** (scenariofuzz corpus, 41,222 rows per target):
+amd64 1,460, 386 1,497, riscv64 1,486, loong64 1,476, ppc64le 1,476 rows
+changed; arm64 0. wao's functions on amd64 (161 of the 1,128 prof15 dumps
+lower through the listing harness on amd64): unconditional jumps 852 ->
+713 (-16.3%), listing lines -0.66%.
+
+**Tests:** `TestBaselineEdgeHoistListing` now checks the stub on all six
+targets (each ends in its return when the move is hoisted, in the stub's
+jump back when the other path reads the register).
+`TestBaselineEdgeHoistFlags` (amd64, 386): a branch on the flags of
+`s = y-7` whose taken edge passes a constant keeps its stub and its single
+compare. `TestBaselineEdgeHoistFlagsRun` runs that shape. The run tests
+pass natively and under QEMU on the other five targets.
+
+**Planted faults** (the hoisting tests natively and under QEMU on six
+targets):
+- register guard dropped: caught on all six (49 to 441 failures each);
+- home-store check dropped: caught on arm64, amd64, riscv64, loong64 and
+  ppc64le by `TestBaselineEdgeHoistLoopRun`; on 386, dropping it changes
+  no corpus row and the loop test passes (not investigated further);
+- the flag-source constant rule dropped: correct code either way (see
+  above), caught by `TestBaselineEdgeHoistFlags` on amd64: `sub` becomes
+  `lea` and a `cmp` is added.

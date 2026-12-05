@@ -1551,8 +1551,28 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
     a taken edge's moves before its branch"). Left: jumps that end a block
     whose successor is not next (55% of the jump samples: joins, switch
     compare-tree bottoms, wao's out-of-line poll blocks, which wao places),
-    the same hoisting on the other targets (amd64/386 need moves that keep
-    the flags), and stubs of more than two moves;
+    and stubs of more than two moves. The hoisting runs on all targets
+    (JOURNAL 2026-12-05 "Baseline engine: edge-move hoisting on every
+    target"); amd64 and 386 keep a constant in its stub while the block has
+    a flag source, because their `flagsKept` refuses every constant: one
+    that is not zero is a MOV that keeps the flags and could be hoisted if
+    flagsKept told them apart;
+  - wao's sqlite profile on main 50b79fb (2026-12-05), f77 and f412:
+    - a signed i32 compare of two 32->64 SignExtends used only by the
+      compare emits `sxtw x0, w23; sxtw x3, w24; cmp x0, x3`; arm64 could
+      compare the W registers (or `cmp x0, w3, sxtw` for one side). sxtw
+      feeding a cmp is about 0.37% of guest operations;
+    - `mov x7, #42; cmp w6, w7` where `cmp w6, #42` would do;
+    - a dead `cset w6, cc` right before `csel x6, x7, x8, cc` on the same
+      flags (a -1 or 0 select);
+    - in f412's b-tree search loop, the loop-invariant key is reloaded from
+      `[sp, #16]` twice per iteration (the top cycle sample, though likely
+      skid from the compare's mispredicts);
+    - the VDBE dispatch (TermSwitch, 185 cases, 152 targets) is an 8-deep
+      compare tree: 2.4% of guest operations, 1.1% of guest cycles, about
+      1% of branch misses. wao's bound for a table, at most ~1%, matches
+      the two measurements that dropped baseline jump tables (JOURNAL
+      2026-11-27 and 2026-12-04);
   - riscv64 and loong64 C frames store the return address before SP moves
     (`sd ra, -N(sp)` then `addi sp`; `st.d r1` then `addi.d r3`), so wao's
     guard region sees the frame's bottom written first; neither psABI has a
