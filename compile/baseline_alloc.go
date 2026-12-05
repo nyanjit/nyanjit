@@ -3353,10 +3353,17 @@ func (e *baselineEngine) loopPins(regs []int8, limit int) {
 				continue
 			}
 			s := pinSlot{r: r, j: j, out: -1}
+			active := 0
 			for _, q := range owners[j] {
 				if a.spanLo[q] <= hi && a.spanHi[q] >= h {
 					s.out, s.cost = q, weight[q]
+					active++
 				}
+			}
+			if active > 1 {
+				// Owners that share the register take turns inside the
+				// loop: no one part leaves it for the loop's part.
+				continue
 			}
 			free = append(free, s)
 		}

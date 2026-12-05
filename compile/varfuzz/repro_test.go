@@ -926,3 +926,128 @@ func TestReproVarHomeOccupant(t *testing.T) {
 		}
 	}
 }
+
+// TestReproLoopPinSharedOwners is sweep index 1260 reduced (2026-12-05): two
+// Vars that share a pinned register (their blocks do not overlap) both lie
+// inside a loop that swaps the register to a third Var. loopPins swapped
+// out only one of them, so the other wrote the register while the loop's
+// Var held it (movz X13, #1; movz X13, #0 on arm64).
+func TestReproLoopPinSharedOwners(t *testing.T) {
+	b := n.NewBuilder()
+	reproLoopPinSharedOwners(b)
+	reproRun(t, "loop pin shared owners", b, 0xe60ea26b28a81c67)
+}
+
+func reproLoopPinSharedOwners(b *n.Builder) {
+	v1 := b.Var(b.ConstBits(64, 0x0))
+	_ = v1
+	v2 := b.Var(b.ConstBits(64, 0x0))
+	_ = v2
+	v3 := b.Var(b.ConstBits(32, 0x0))
+	_ = v3
+	v4 := b.Var(b.ConstBits(16, 0x0))
+	_ = v4
+	v5 := b.Var(b.ConstBits(32, 0x0))
+	_ = v5
+	v7 := b.Var(b.ConstBits(32, 0x0))
+	_ = v7
+	v10 := b.Var(b.ConstBits(16, 0)) // loop state
+	v11 := b.Var(b.ConstBits(64, 0)) // loop state
+	L1, L2, L3 := b.NewLabel(), b.NewLabel(), b.NewLabel()
+	b.Set(v10, b.ConstBits(16, 1))
+	b.Set(v11, b.ConstBits(64, 0x0))
+	b.Jump(L1)
+	b.Bind(L1)
+	t6 := b.Get(v10)
+	_ = t6
+	t7 := b.Get(v11)
+	_ = t7
+	b.Branch(b.IsZero(t6), L3)
+	b.Jump(L2)
+	b.Bind(L2)
+	t8 := t6
+	_ = t8
+	t9 := t7
+	_ = t9
+	b.Enter()
+	v12 := b.Var(b.ConstBits(64, 0x0))
+	_ = v12
+	v13 := b.Var(b.ConstBits(8, 0x0))
+	_ = v13
+	v14 := b.Var(b.ConstBits(16, 0x0))
+	_ = v14
+	b.Enter()
+	v15 := b.Var(b.Get(v4))
+	_ = v15
+	v16 := b.Var(b.ConstBits(64, 0x0))
+	_ = v16
+	v17 := b.Var(b.ConstBits(32, 0x0))
+	_ = v17
+	v18 := b.Var(b.ConstBits(16, 0x0))
+	_ = v18
+	v19 := b.Var(b.ConstBits(32, 0x0))
+	_ = v19
+	v20 := b.Var(b.ConstBits(64, 0x0))
+	_ = v20
+	v21 := b.Var(b.ConstBits(64, 0x0))
+	_ = v21
+	v22 := b.Var(b.ConstBits(16, 0x0))
+	_ = v22
+	v23 := b.Var(b.ConstBits(8, 0x1))
+	_ = v23
+	b.Enter()
+	v24 := b.Var(b.ConstBits(32, 0x0))
+	_ = v24
+	t11 := mix(b, b.Get(v1), b.CastUnsigned(b.Get(v24), 64))
+	_ = t11
+	b.Leave(t11)
+	b.Set(v1, mix(b, b.Get(v1), t11))
+	L4, L5 := b.NewLabel(), b.NewLabel()
+	b.Branch(b.Compare(b.ConstBits(64, 0x0), ir.BranchLessEqual, b.ConstBits(64, 0x0)), L4) // false falls through
+	b.Jump(L5)
+	b.Bind(L4)
+	b.Enter()
+	v28 := b.Var(b.ConstBits(8, 0x0))
+	_ = v28
+	v31 := b.Var(b.Get(v4))
+	_ = v31
+	t13 := b.Get(v28)
+	_ = t13
+	t14 := mix(b, mix(b, b.Get(v1), b.CastUnsigned(b.Get(v28), 64)), b.CastUnsigned(b.Get(v31), 64))
+	_ = t14
+	b.Leave(t14)
+	b.Set(v1, mix(b, b.Get(v1), t14))
+	b.Jump(L5)
+	b.Bind(L5)
+	{ // rotate
+		r0 := b.Get(v2)
+		r1 := b.Get(v12)
+		b.Set(v2, r1)
+		b.Set(v12, r0)
+	}
+	{ // rotate
+		r0 := b.Get(v7)
+		r1 := b.Get(v5)
+		r2 := b.Get(v3)
+		b.Set(v7, r1)
+		b.Set(v5, r2)
+		b.Set(v3, r0)
+	}
+	t15 := mix(b, mix(b, mix(b, mix(b, mix(b, mix(b, mix(b, mix(b, mix(b, b.Get(v1), b.CastUnsigned(b.Get(v15), 64)), b.Get(v16)), b.CastUnsigned(b.Get(v17), 64)), b.CastUnsigned(b.Get(v18), 64)), b.CastUnsigned(b.Get(v19), 64)), b.Get(v20)), b.Get(v21)), b.CastUnsigned(b.Get(v22), 64)), b.CastUnsigned(b.Get(v23), 64))
+	_ = t15
+	b.Leave(t15)
+	b.Set(v1, mix(b, b.Get(v1), t15))
+	kL1 := b.Sub(t8, b.ConstBits(16, 1))
+	xL1 := b.ConstBits(64, 0x0)
+	t16 := mix(b, mix(b, mix(b, b.Get(v1), b.Get(v12)), b.CastUnsigned(b.Get(v13), 64)), b.CastUnsigned(b.Get(v14), 64))
+	_ = t16
+	b.Leave(kL1, xL1, t16)
+	b.Set(v1, mix(b, b.Get(v1), t16))
+	b.Set(v10, kL1)
+	b.Set(v11, xL1)
+	b.Jump(L1)
+	b.Bind(L3)
+	tRoot := mix(b, mix(b, mix(b, mix(b, mix(b, mix(b, b.Get(v1), b.Get(v1)), b.Get(v2)), b.CastUnsigned(b.Get(v3), 64)), b.CastUnsigned(b.Get(v4), 64)), b.CastUnsigned(b.Get(v5), 64)), b.CastUnsigned(b.Get(v7), 64))
+	_ = tRoot
+	b.Return(tRoot)
+}
