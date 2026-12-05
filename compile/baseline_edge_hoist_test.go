@@ -1,6 +1,7 @@
 package compile_test
 
 import (
+	"math"
 	"regexp"
 	"strings"
 	"testing"
@@ -102,6 +103,46 @@ func edgeHoistLoopModel(extra int, x, y uint64) uint64 {
 		r = r*0x9E3779B97F4A7C15 + y*uint64(2*j+3)
 	}
 	return r
+}
+
+// edgeHoistFloatBuild builds f(x, y): x >= 1 goes to Q, which computes q = -(6.375 / x) as an
+// integer XOR of the quotient's sign (so q lives in a general register) and
+// branches on q < 0 (a deferred FP compare) to join with 10.0; otherwise R
+// returns 7. x < 1 jumps to join with float(y), fixing join's parameter in
+// an FP register that is free in Q. join returns its parameter's bits. On
+// arm64 the compare's operand is copied to that FP register unbound, so the
+// taken edge's move of 10.0 must not run before the compare (2026-12-06,
+// found by jao's expression fuzzer).
+func edgeHoistFloatBuild() (*ir.SealedProgram, error) {
+	pb := ir.NewProgramBuilder()
+	e := pb.Entry()
+	x, y := pb.Param(e, ir.Scalar(64)), pb.Param(e, ir.Scalar(64))
+	add := func(b ir.Block, ins ir.Instruction) int { return pb.Append(b, ins) }
+	k := func(b ir.Block, v uint64) int { return add(b, ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: v}) }
+	kf := add(e, ir.Instruction{Op: ir.OpFFromSigned, Bits: 64, A: y})
+	P, Q, R := pb.NewBlock(), pb.NewBlock(), pb.NewBlock()
+	join := pb.NewBlock(ir.Scalar(64))
+	pb.Branch(e, &ir.PredicateExpr{Kind: ir.PredicateCompare, Condition: ir.BranchGreaterEqual, Value: x, Immediate: 1}, Q, nil, P, nil)
+	pb.Jump(P, join, kf)
+	fq := add(Q, ir.Instruction{Op: ir.OpFFromSigned, Bits: 64, A: x})
+	d := add(Q, ir.Instruction{Op: ir.OpFDiv, Bits: 64, A: k(Q, math.Float64bits(6.375)), B: fq})
+	q := add(Q, ir.Instruction{Op: ir.OpXor, Bits: 64, A: d, B: k(Q, 1<<63)})
+	c := add(Q, ir.Instruction{Op: ir.OpFCompare, Bits: 64, A: q, B: k(Q, 0), Imm: uint64(ir.FloatLess)})
+	pb.Branch(Q, &ir.PredicateExpr{Kind: ir.PredicateCompare, Condition: ir.BranchNotEqual, Value: c, Immediate: 0}, join, []int{k(Q, math.Float64bits(10))}, R, nil)
+	pb.Return(R, k(R, 7))
+	pb.Return(join, pb.BlockParam(join, 0))
+	return pb.Seal()
+}
+
+// edgeHoistFloatModel is edgeHoistFloatBuild in Go.
+func edgeHoistFloatModel(x int64, y uint64) uint64 {
+	if x < 1 {
+		return math.Float64bits(float64(int64(y)))
+	}
+	if -(6.375 / float64(x)) < 0 {
+		return math.Float64bits(10)
+	}
+	return 7
 }
 
 // TestBaselineEdgeHoistListing checks on every target that the taken edge's

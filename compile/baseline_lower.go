@@ -566,7 +566,9 @@ func (e *baselineEngine) call(i uint32, r *bRec) error {
 			to := int8(trailingZeros(t))
 			e.put(bPhys{k: pkMove, a: to, b: reg})
 			a.regVal[reg] = noValue
-			a.free |= regBit(reg)
+			// A register pinned to a Var is not scratch, even once the
+			// value it held has moved.
+			a.free |= regBit(reg) &^ a.pinned
 			e.bind(v, to)
 			continue
 		}
@@ -773,8 +775,11 @@ func (e *baselineEngine) terminate(b int32) error {
 			toReload, otherReload = otherReload, toReload
 		}
 		out, start, stubStart := a.out, len(*a.out), len(a.stubs)
+		// The registers the deferred FP compares read: one copied from the
+		// other bank is bound to no value, yet the branch still reads it.
+		var deferred uint64
 		if e.deferFloat {
-			e.loadDeferred(blk.pred)
+			deferred = e.loadDeferred(blk.pred)
 		}
 		// A hardened bounds check clamps on its success edge's own path.
 		clamp := e.clampsIndex(blk)
@@ -782,7 +787,7 @@ func (e *baselineEngine) terminate(b int32) error {
 		// holds its moves.
 		e.edge(b, to, toArgs)
 		taken := e.blocks[to].label
-		if len(a.moves) != 0 && !clamp && toReload&a.vpinned&^a.vvalid == 0 && e.hoistableMoves() {
+		if len(a.moves) != 0 && !clamp && toReload&a.vpinned&^a.vvalid == 0 && e.hoistableMoves(deferred) {
 			// Moves both paths may run go before the branch: no stub.
 			e.resolveMoves()
 		}
@@ -1180,8 +1185,9 @@ func (e *baselineEngine) deferCompares(b int32) {
 
 // loadDeferred puts the operands of the deferred compares that predicate
 // root tests in FP registers, under one lock, before the edges are planned;
-// each compare's x records them for branchCompare.
-func (e *baselineEngine) loadDeferred(root int32) {
+// each compare's x records them for branchCompare. It returns the lock: a
+// register copied from the other bank holds no bound value.
+func (e *baselineEngine) loadDeferred(root int32) uint64 {
 	a := &e.alloc
 	lock := uint64(0)
 	work := append(a.stack[:0], root)
@@ -1203,6 +1209,7 @@ func (e *baselineEngine) loadDeferred(root int32) {
 		}
 	}
 	a.stack = work[:0]
+	return lock
 }
 
 // predicateOperand returns a general register holding v without changing
@@ -1637,11 +1644,12 @@ func (e *baselineEngine) lowerFoldedMemory(i uint32, r *bRec, k int, def uint32)
 // a register that holds no value and is not pinned (the other path reads
 // nothing there), or a store of a Var part's current content to its home
 // (terminate vacated the home, so the other path sees the same content in
-// it). The branch's own operands are in other registers, and a branch that
+// it). The branch's own operands are in other registers (deferred, those
+// its deferred FP compares read, among them), and a branch that
 // reuses earlier flags checks that the records since keep them
 // (flagsKept): only amd64 and 386 constants may not, so they stay in the
 // stub while the block has a flag source.
-func (e *baselineEngine) hoistableMoves() bool {
+func (e *baselineEngine) hoistableMoves(deferred uint64) bool {
 	a := &e.alloc
 	if e.options.Harden || len(a.moves) > 2 {
 		return false
@@ -1655,7 +1663,7 @@ func (e *baselineEngine) hoistableMoves() bool {
 		}
 		if m.dst < bSlotLoc {
 			r := int8(m.dst)
-			if a.regVal[r] != noValue || a.pinned&regBit(r) != 0 || e.m.allocatable&regBit(r) == 0 {
+			if a.regVal[r] != noValue || a.pinned&regBit(r) != 0 || deferred&regBit(r) != 0 || e.m.allocatable&regBit(r) == 0 {
 				return false
 			}
 			continue
