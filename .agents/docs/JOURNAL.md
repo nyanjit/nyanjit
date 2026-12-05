@@ -10211,3 +10211,51 @@ quiet ABBA, 8 runs a side; counters sqlite=100000 minus sqlite=1):
   frontend stalls -21% and -7%; backend stalls +0.7% and +1.6%.
 - code 2,892,568 -> 2,871,888 bytes (-0.7%). Nothing on wao's side reads
   the saved FP at [sp-8].
+
+## 2026-12-05 — Miscompile: loop pins swapped out one of two owners sharing a register
+
+**Found** while verifying another round: the scoped-variable sweep at 2,000
+seeds (`NYANJIT_VAR_SWEEP=2000`, above the default size) fails at index 1260
+in configuration Compile/C/Platform (the optimized tier, which is the
+baseline engine), leaf variant, no FP: got 0xe35428c35976442c, want
+0xbaf28d766f8887b0. Main fails the same way; the default sweep never reaches
+that index.
+
+**Bisect** (index 1260 at each commit): 6bce094 passes, b8bc664 "compile:
+pins chosen per loop for loops that call" (2026-12-02) fails, and so does
+every commit since. With `loopPins` switched off on main, index 1260
+passes, and so do all 2,000 seeds.
+
+**Reduction** (varfuzz's minimizer, made to generate leaf programs, with the
+failing arguments): a loop of one iteration with nested scopes, about two
+dozen Vars, Var rotations and a constant branch, returning 0 instead of
+0xe60ea26b28a81c67. On arm64 `movz X13, #1` (Var v23) is followed at once by
+`movz X13, #0` (another Var), and v23 is later read from X13.
+
+**Cause:** with more Vars than pin registers, parts whose blocks do not
+overlap share one register (several owners, `pinShortage`/`pinPart`), and
+`loopPins` then runs even without calls. For a loop it offers each owned
+register for a swap, taking as the part to swap out the last owner whose
+span overlaps the loop. With two owners inside the loop, only one was
+swapped out: the other kept the register in the loop while the loop's part
+was given it too.
+
+**Fix:** a register with more than one owner active in the loop is not
+offered for a swap (owners that share it take turns inside the loop, and no
+single part can leave it for the loop's part).
+
+**Regression test:** `TestReproLoopPinSharedOwners` (compile/varfuzz), the
+reduced program: main returns 0x0, the fix 0xe60ea26b28a81c67.
+
+**Verification:** on main the 2,000-seed sweep fails two batches: 1216..1279
+(index 1260's wrong result, then generated code that never returned) and
+1856..1919 (generated code that never returned: a clobbered loop counter).
+With the fix, and with loopPins switched off, all 2,000 seeds pass.
+The listing differential (six targets, 41,222 rows each) and wao's 1,128
+sqlite functions are unchanged: no corpus program and no wao function has
+two owners of one register inside a swapping loop. Gates: vet on six
+targets, the host suites, root and backend, the allocation-checker and
+poison builds.
+
+**Test layers:** the default sweep (small) and the corpus never reached
+the shape; the 2,000-seed sweep did, three days after the change landed.

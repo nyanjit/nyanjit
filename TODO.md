@@ -1539,6 +1539,12 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
     stack, handed to generated code and irinterp as integers, moved when
     the stack grew; fixed (JOURNAL 2026-12-04 "Tests: Go buffers handed to
     generated code live on the heap");
+  - a 2,000-seed scoped-variable sweep (`NYANJIT_VAR_SWEEP=2000`) found a
+    miscompile three days after it landed (JOURNAL 2026-12-05 "Miscompile:
+    loop pins swapped out one of two owners sharing a register") that the
+    default sweep and the corpus missed: run it (about 20 minutes on 4 jobs)
+    for rounds that change register pinning or loop handling, and consider
+    raising the default size or adding it to the landing gate;
   - riscv64 and loong64 C frames store the return address before SP moves
     (`sd ra, -N(sp)` then `addi sp`; `st.d r1` then `addi.d r3`), so wao's
     guard region sees the frame's bottom written first; neither psABI has a
