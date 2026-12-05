@@ -255,10 +255,15 @@ different registers. The baseline engine saves and restores X19-X28 with them.
 
 `FrameRecordEnter`, `FrameRecordLeave` and `TailCallRecord` on the same
 assemblers, which no machine operation selects either, open and close a frame
-of 16 to 496 bytes (16-byte aligned) with the AAPCS64 frame record at its
-bottom: `STP X29, X30, [SP, #-N]!; MOV X29, SP`, `LDP X29, X30, [SP], #N`, and
-that LDP followed by `BR X16`. FP is then at 0(SP) and LR at 8(SP), spill slot
-0's address, which the caller leaves unused. `OpFrameEnter` keeps Go's layout
+of 16 bytes to 1 MiB (16-byte aligned) with the AAPCS64 frame record at its
+bottom. Up to 496 bytes: `STP X29, X30, [SP, #-N]!; MOV X29, SP` (8 bytes),
+`LDP X29, X30, [SP], #N` (4), and that LDP followed by `BR X16`. Above 496
+bytes SP moves first, one `SUB SP, SP, #step` per 4080 bytes, then
+`STP X29, X30, [SP]; MOV X29, SP` (`AdjustSize(N)+8` bytes, so the record is
+never below SP); leaving is `LDP X29, X30, [SP]` then one `ADD SP, SP, #step`
+per 4080 bytes (`AdjustSize(N)+4`). `FrameRecordEnterSize` and
+`FrameRecordLeaveSize` return these sizes. FP is then at 0(SP) and LR at
+8(SP), spill slot 0's address, which the caller leaves unused. `OpFrameEnter` keeps Go's layout
 (LR at 0(SP), FP at -8(SP), below SP), which the Go runtime's unwinder needs.
 
 ## Compares and branches

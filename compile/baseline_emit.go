@@ -191,11 +191,13 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		return nil, err
 	}
 	s.framed = frame > 0
-	// The AAPCS64 frame record (FP, LR) at the frame's bottom: one STP that
-	// moves SP, one LDP to leave. Such a C frame makes no Go calls (a C
-	// function that is not Go-managed may not) and has no Go call homes.
+	// The AAPCS64 frame record (FP, LR) at the frame's bottom: up to 496
+	// bytes one STP that moves SP and one LDP to leave, above that SP moves
+	// first. Go's layout would save FP below SP, where a native callee's
+	// frame overwrites it. Such a C frame makes no Go calls (a C function
+	// that is not Go-managed may not) and has no Go call homes.
 	var form uint8
-	if e.frameRecord && frame >= 16 && frame <= 496 {
+	if e.frameRecord && frame >= 16 && frame <= 1<<20 {
 		form = 1
 	}
 	start := a.reserve

@@ -71,9 +71,12 @@ func pinnedCallBuild(callee uintptr, seed uint64) func(*n.Builder) {
 			if next(2) == 0 {
 				r = b.CallC(b.ConstNative(callee), expr(1+next(4)))
 			} else {
-				// A float argument first, then the integer one the callee reads.
+				// The integer argument the callee reads first, then a float:
+				// on ppc64le a float argument takes its position's integer
+				// register too, so an integer after it would not be the
+				// callee's first.
 				fl := b.FFromUnsigned(expr(1+next(3)), 64)
-				r = b.CallCWithFloats(b.ConstNative(callee), abi.FloatArgument(0), fl, expr(1+next(4)))
+				r = b.CallCWithFloats(b.ConstNative(callee), abi.FloatArgument(1), expr(1+next(4)), fl)
 			}
 			b.Set(h, b.Add(m, r))
 		}

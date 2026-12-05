@@ -96,7 +96,7 @@ func TestBaselineEdgeHoistDeferredFloat(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, x := range []int64{-3, 0, 1, 2, 9} {
-			lo, hi, err := code.CallPair(execution.Words(uint64(x), 5)...)
+			lo, hi, err := code.CallPair(execution.Words(uint64(x), uint64(5))...)
 			if got, want := execution.Wide(lo, hi), edgeHoistFloatModel(x, 5); err != nil || got != want {
 				t.Errorf("tier %v f(%d, 5) = %#x, %v; want %#x", tier, x, got, err, want)
 			}

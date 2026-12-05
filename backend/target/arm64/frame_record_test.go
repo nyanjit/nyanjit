@@ -23,7 +23,7 @@ func TestFrameRecord(t *testing.T) {
 		}
 		return strings.Join(out, "; ")
 	}
-	for _, frame := range []int{0, 8, 16, 24, 32, 240, 256, 480, 496, 512, 1024} {
+	for _, frame := range []int{0, 8, 16, 24, 32, 240, 256, 480, 496, 7, 1<<20 + 16} {
 		ok := frame >= 16 && frame <= 496 && frame%16 == 0
 		for _, c := range []struct {
 			name      string
@@ -56,6 +56,44 @@ func TestFrameRecord(t *testing.T) {
 			if got := x.Text(); got != c.text {
 				t.Errorf("%s %d: text %q, want %q", c.name, frame, got, c.text)
 			}
+		}
+	}
+}
+
+// TestFrameRecordLarge checks that frames above the STP and LDP reach move SP
+// first and then store the record at the frame's bottom (never below SP,
+// where a signal frame or a callee's frame would overwrite it), and that the
+// size functions match the encodings.
+func TestFrameRecordLarge(t *testing.T) {
+	for _, frame := range []int{512, 1024, 4080, 4096, 9000 &^ 15, 1 << 20} {
+		e, x := NewByteAssembler(abi.StackPlatform, 0), NewTextAssembler(abi.StackPlatform, 0)
+		e.FrameRecordEnter(frame)
+		x.FrameRecordEnter(frame)
+		if e.Err() != nil || x.Err() != nil {
+			t.Fatalf("enter %d: %v, %v", frame, e.Err(), x.Err())
+		}
+		if len(e.Bytes()) != FrameRecordEnterSize(frame) {
+			t.Errorf("enter %d: %d bytes, size %d", frame, len(e.Bytes()), FrameRecordEnterSize(frame))
+		}
+		text := x.Text()
+		for _, want := range []string{"sub SP, SP, #", "stp X29, X30, [SP]\n", "mov X29, SP"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("enter %d: text lacks %q:\n%s", frame, want, text)
+			}
+		}
+		if strings.Contains(text, "#-") || strings.Index(text, "stp") < strings.LastIndex(text, "sub SP") {
+			t.Errorf("enter %d: stores the record before SP has moved past it:\n%s", frame, text)
+		}
+		e, x = NewByteAssembler(abi.StackPlatform, 0), NewTextAssembler(abi.StackPlatform, 0)
+		e.FrameRecordLeave(frame)
+		x.FrameRecordLeave(frame)
+		if len(e.Bytes()) != FrameRecordLeaveSize(frame) || !strings.HasPrefix(x.Text(), "0000  ldp X29, X30, [SP]\n") {
+			t.Errorf("leave %d: %d bytes (size %d)\n%s", frame, len(e.Bytes()), FrameRecordLeaveSize(frame), x.Text())
+		}
+		e = NewByteAssembler(abi.StackPlatform, 0)
+		e.TailCallRecord(frame)
+		if len(e.Bytes()) != FrameRecordLeaveSize(frame)+4 {
+			t.Errorf("tail %d: %d bytes", frame, len(e.Bytes()))
 		}
 	}
 }

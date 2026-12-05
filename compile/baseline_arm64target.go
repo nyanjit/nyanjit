@@ -333,12 +333,12 @@ func (x arm64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 		return n
 	case pkFrameEnter:
 		if p.sub != 0 {
-			return 8 // STP, MOV X29
+			return targetarm64.FrameRecordEnterSize(int(p.imm))
 		}
 		return targetarm64.FrameEnterSize(int(p.imm))
 	case pkFrameLeave:
 		if p.sub != 0 {
-			return 4 // LDP
+			return targetarm64.FrameRecordLeaveSize(int(p.imm))
 		}
 		return targetarm64.FrameLeaveSize(int(p.imm))
 	}

@@ -36,13 +36,16 @@ func frameRecordListing(t *testing.T, f compile.Func, build func(*n.Builder)) st
 
 // TestBaselineFrameRecordListing checks on arm64 that a C frame of 16 to
 // 496 bytes opens with the AAPCS64 frame record (STP X29, X30 pre-indexed,
-// MOV X29, SP) and leaves with one LDP, that a larger one keeps Go's
-// layout, and that a Go-ABI function keeps Go's layout at any size.
+// MOV X29, SP) and leaves with one LDP; that a larger one moves SP first and
+// then stores the same record at its bottom, never saving FP below SP in
+// Go's layout, where a native callee's frame would overwrite it (jao,
+// 2026-12-06); and that a Go-ABI function keeps Go's layout at any size.
 func TestBaselineFrameRecordListing(t *testing.T) {
 	record := regexp.MustCompile(`(?m)^\s*0000  stp X29, X30, \[SP, #-(\d+)\]!\n\s*0004  mov X29, SP$`)
 	leave := regexp.MustCompile(`(?m)\sldp X29, X30, \[SP\], #(\d+)$`)
 	goSmall := regexp.MustCompile(`(?m)^\s*0000  str X30, \[SP, #-(\d+)\]!$`)
 	goLarge := regexp.MustCompile(`(?m)^\s*0000  mov X17, SP$`)
+	recordLarge := regexp.MustCompile(`(?m)^\s*0000  sub SP, SP, #\d+\n(\s*[0-9a-f]+  sub SP, SP, #\d+\n)*\s*[0-9a-f]+  stp X29, X30, \[SP\]\n\s*[0-9a-f]+  mov X29, SP$`)
 	c := compile.Func{ABI: abi.C, Context: compile.ContextForeign, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 1 << 14}}
 	seenRecord, seenLarge := false, false
 	for live := 1; live <= 80; live++ {
@@ -64,13 +67,13 @@ func TestBaselineFrameRecordListing(t *testing.T) {
 			continue
 		}
 		switch {
-		case goLarge.MatchString(l):
-			seenLarge = true // above 240 bytes, built in X17; a record frame would fit only to 496
-			if m := regexp.MustCompile(`(?m)\sadd SP, SP, #(\d+)$`).FindAllStringSubmatch(l, -1); len(m) == 0 {
-				t.Errorf("%d live: a large frame without its ADD SP:\n%s", live, l)
+		case recordLarge.MatchString(l):
+			seenLarge = true // above 496 bytes: SP moves in steps, then the record
+			if !regexp.MustCompile(`(?m)\sldp X29, X30, \[SP\]\n\s*[0-9a-f]+  add SP, SP, #\d+$`).MatchString(l) {
+				t.Errorf("%d live: a large record frame left without LDP and ADD SP:\n%s", live, l)
 			}
-		case goSmall.MatchString(l):
-			t.Errorf("%d live: a small C frame in Go's layout:\n%s", live, l)
+		case goLarge.MatchString(l), goSmall.MatchString(l):
+			t.Errorf("%d live: a C frame in Go's layout, FP below SP:\n%s", live, l)
 		default:
 			t.Errorf("%d live: no frame:\n%s", live, l)
 		}
