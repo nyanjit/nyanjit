@@ -782,6 +782,10 @@ func (e *baselineEngine) terminate(b int32) error {
 		// holds its moves.
 		e.edge(b, to, toArgs)
 		taken := e.blocks[to].label
+		if len(a.moves) != 0 && !clamp && toReload&a.vpinned&^a.vvalid == 0 && e.hoistableMoves() {
+			// Moves both paths may run go before the branch: no stub.
+			e.resolveMoves()
+		}
 		if len(a.moves) != 0 || clamp && !negate || toReload&a.vpinned&^a.vvalid != 0 {
 			stub := e.newLabel()
 			main := a.out
@@ -1625,4 +1629,46 @@ func (e *baselineEngine) lowerFoldedMemory(i uint32, r *bRec, k int, def uint32)
 		e.defined(def)
 	}
 	return nil
+}
+
+// hoistableMoves reports whether the taken edge's moves (a.moves) may run
+// before the branch, on both paths, in place of a stub after the body that
+// the taken branch reaches and that jumps on: at most two moves on arm64,
+// whose moves, constants, loads and stores leave the flags, each into a
+// register that holds no value and is not pinned (the other path reads
+// nothing there), or a store of a Var part's current content to its home
+// (terminate vacated the home, so the other path sees the same content in
+// it). The branch's own operands are in other registers.
+func (e *baselineEngine) hoistableMoves() bool {
+	a := &e.alloc
+	if e.archID != archARM64 || e.options.Harden || len(a.moves) > 2 {
+		return false
+	}
+	for _, m := range a.moves {
+		if m.dst < bSlotLoc {
+			r := int8(m.dst)
+			if a.regVal[r] != noValue || a.pinned&regBit(r) != 0 || e.m.allocatable&regBit(r) == 0 {
+				return false
+			}
+			continue
+		}
+		if !e.homeStore(m) {
+			return false
+		}
+	}
+	return true
+}
+
+// homeStore reports whether move m stores a dirty Var part's current
+// content to the part's home.
+func (e *baselineEngine) homeStore(m bMove) bool {
+	a := &e.alloc
+	for _, ps := range [2][]int32{a.touched, a.cached} {
+		for _, p := range ps {
+			if a.varDirty[p] && a.varCur[p] == m.value && int16(bSlotLoc+e.varHomeOf(p)) == m.dst {
+				return true
+			}
+		}
+	}
+	return false
 }
