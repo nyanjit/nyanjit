@@ -59,3 +59,27 @@ func TestBaselineEdgeHoistLoopRun(t *testing.T) {
 		}
 	}
 }
+
+// TestBaselineEdgeHoistFlagsRun runs edgeHoistFlagsBuild at both tiers.
+func TestBaselineEdgeHoistFlagsRun(t *testing.T) {
+	p, err := edgeHoistFlagsBuild()
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := []uint64{0, 1, 6, 7, 8, 100, 1 << 63}
+	for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
+		code, err := n.Compile(p, compile.TargetSpec{Tier: tier}, compile.Func{ABI: abi.C})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range values {
+			for _, y := range values {
+				lo, hi, err := code.CallPair(execution.Words(x, y)...)
+				if got, want := execution.Wide(lo, hi), edgeHoistFlagsModel(x, y); err != nil || got != want {
+					t.Errorf("tier %v f(%#x, %#x) = %#x, %v; want %#x", tier, x, y, got, err, want)
+				}
+			}
+		}
+		code.Close()
+	}
+}

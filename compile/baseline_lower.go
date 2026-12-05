@@ -1633,18 +1633,26 @@ func (e *baselineEngine) lowerFoldedMemory(i uint32, r *bRec, k int, def uint32)
 
 // hoistableMoves reports whether the taken edge's moves (a.moves) may run
 // before the branch, on both paths, in place of a stub after the body that
-// the taken branch reaches and that jumps on: at most two moves on arm64,
-// whose moves, constants, loads and stores leave the flags, each into a
-// register that holds no value and is not pinned (the other path reads
+// the taken branch reaches and that jumps on: at most two moves, each into
+// a register that holds no value and is not pinned (the other path reads
 // nothing there), or a store of a Var part's current content to its home
 // (terminate vacated the home, so the other path sees the same content in
-// it). The branch's own operands are in other registers.
+// it). The branch's own operands are in other registers, and a branch that
+// reuses earlier flags checks that the records since keep them
+// (flagsKept): only amd64 and 386 constants may not, so they stay in the
+// stub while the block has a flag source.
 func (e *baselineEngine) hoistableMoves() bool {
 	a := &e.alloc
-	if e.archID != archARM64 || e.options.Harden || len(a.moves) > 2 {
+	if e.options.Harden || len(a.moves) > 2 {
 		return false
 	}
+	// amd64 and 386 may materialize a constant with XOR, which writes the
+	// flags a fused branch would read from the block's flag source.
+	flagSource := (e.archID == archAMD64 || e.target.architecture == "386") && a.cmp >= 0 && a.cmpBlock == a.block
 	for _, m := range a.moves {
+		if m.src == bConstLoc && flagSource {
+			return false
+		}
 		if m.dst < bSlotLoc {
 			r := int8(m.dst)
 			if a.regVal[r] != noValue || a.pinned&regBit(r) != 0 || e.m.allocatable&regBit(r) == 0 {

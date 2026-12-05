@@ -104,32 +104,116 @@ func edgeHoistLoopModel(extra int, x, y uint64) uint64 {
 	return r
 }
 
-// TestBaselineEdgeHoistListing checks on arm64 that the taken edge's move
-// runs before the branch, with no stub after the body, when its register is
-// free on the other path, and keeps its stub when that path reads it.
+// TestBaselineEdgeHoistListing checks on every target that the taken edge's
+// move runs before the branch, with no stub after the body, when its
+// register is free on the other path, and keeps its stub when that path
+// reads it. On arm64 it also checks that the move precedes the compare.
 func TestBaselineEdgeHoistListing(t *testing.T) {
-	target, err := compile.NewTarget(compile.TargetSpec{Architecture: "arm64", Tier: compile.TierBaseline})
+	moveBeforeCompare := regexp.MustCompile(`(?m)\smov X\d+, X\d+\n\s*[0-9a-f]+  cmp X\d+, #7\n`)
+	for _, arch := range []string{"arm64", "amd64", "386", "riscv64", "loong64", "ppc64le"} {
+		target, err := compile.NewTarget(compile.TargetSpec{Architecture: arch, Tier: compile.TierBaseline})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, live := range []bool{false, true} {
+			p, err := edgeHoistBuild(live)
+			if err != nil {
+				t.Fatal(err)
+			}
+			l := edgeHoistListing(t, target, p)
+			stub := !endsInReturn(l)
+			hoisted := !stub
+			if arch == "arm64" {
+				hoisted = moveBeforeCompare.MatchString(l)
+			}
+			if hoisted == live || stub != live {
+				t.Errorf("%s: other path reads the register %v: move before the branch %v, stub %v:\n%s", arch, live, hoisted, stub, l)
+			}
+		}
+	}
+}
+
+// edgeHoistListing lowers p for target at the C ABI and returns its listing.
+func edgeHoistListing(t *testing.T, target compile.Target, p *ir.SealedProgram) string {
+	t.Helper()
+	u, err := compile.Lower(target, p, compile.Func{ABI: abi.C})
 	if err != nil {
 		t.Fatal(err)
 	}
-	moveBeforeCompare := regexp.MustCompile(`(?m)\smov X\d+, X\d+\n\s*[0-9a-f]+  cmp X\d+, #7\n`)
-	for _, live := range []bool{false, true} {
-		p, err := edgeHoistBuild(live)
+	l, err := u.Listing()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+// endsInReturn reports whether listing l's last instruction is a return,
+// not the jump back of an edge stub.
+func endsInReturn(l string) bool {
+	lines := strings.Split(strings.TrimSpace(l), "\n")
+	// 386 listings have no address column.
+	last := " " + strings.TrimSpace(lines[len(lines)-1])
+	for _, ret := range []string{" ret", " blr", " jirl r0, r1, 0"} {
+		if strings.HasSuffix(last, ret) {
+			return true
+		}
+	}
+	return false
+}
+
+// edgeHoistFlagsBuild builds f(x, y): x < y goes to block B, which computes
+// s = y-7 and branches on s != 0, from the subtraction's flags where the
+// target keeps them, to join with the constant 9, and otherwise returns
+// s*3 from R; x >= y jumps to join with x, fixing join's entry state in x's
+// register, which is free in B. join returns its parameter ^ 5.
+func edgeHoistFlagsBuild() (*ir.SealedProgram, error) {
+	pb := ir.NewProgramBuilder()
+	e := pb.Entry()
+	x, y := pb.Param(e, ir.Scalar(64)), pb.Param(e, ir.Scalar(64))
+	add := func(b ir.Block, ins ir.Instruction) int { return pb.Append(b, ins) }
+	k := func(b ir.Block, v uint64) int { return add(b, ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: v}) }
+	blkA, blkB, blkR := pb.NewBlock(), pb.NewBlock(), pb.NewBlock()
+	join := pb.NewBlock(ir.Scalar(64))
+	pb.Branch(e, &ir.PredicateExpr{Kind: ir.PredicateCompare, Condition: ir.BranchLess, Value: x, WithValue: true, Other: y}, blkB, nil, blkA, nil)
+	pb.Jump(blkA, join, x)
+	s := add(blkB, ir.Instruction{Op: ir.OpSub, Bits: 64, A: y, B: k(blkB, 7)})
+	pb.Branch(blkB, &ir.PredicateExpr{Kind: ir.PredicateCompare, Condition: ir.BranchNotEqual, Value: s, Immediate: 0}, join, []int{k(blkB, 9)}, blkR, nil)
+	pb.Return(blkR, add(blkR, ir.Instruction{Op: ir.OpMul, Bits: 64, A: s, B: k(blkR, 3)}))
+	pb.Return(join, add(join, ir.Instruction{Op: ir.OpXor, Bits: 64, A: pb.BlockParam(join, 0), B: k(join, 5)}))
+	return pb.Seal()
+}
+
+// edgeHoistFlagsModel is edgeHoistFlagsBuild in Go.
+func edgeHoistFlagsModel(x, y uint64) uint64 {
+	if int64(x) >= int64(y) {
+		return x ^ 5
+	}
+	if y-7 != 0 {
+		return 9 ^ 5
+	}
+	return (y - 7) * 3
+}
+
+// TestBaselineEdgeHoistFlags checks on amd64 and 386 that a constant the
+// taken edge needs stays in its stub when the branch reads the flags of
+// the block's subtraction: materializing it before the branch could write
+// the flags (XOR) and cost the branch its own compare.
+func TestBaselineEdgeHoistFlags(t *testing.T) {
+	p, err := edgeHoistFlagsBuild()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, arch := range []string{"amd64", "386"} {
+		target, err := compile.NewTarget(compile.TargetSpec{Architecture: arch, Tier: compile.TierBaseline})
 		if err != nil {
 			t.Fatal(err)
 		}
-		u, err := compile.Lower(target, p, compile.Func{ABI: abi.C})
-		if err != nil {
-			t.Fatal(err)
+		l := edgeHoistListing(t, target, p)
+		if endsInReturn(l) {
+			t.Errorf("%s: no stub:\n%s", arch, l)
 		}
-		l, err := u.Listing()
-		if err != nil {
-			t.Fatal(err)
-		}
-		lines := strings.Split(strings.TrimSpace(l), "\n")
-		stub := !strings.HasSuffix(lines[len(lines)-1], "  ret")
-		if hoisted := moveBeforeCompare.MatchString(l); hoisted == live || stub != live {
-			t.Errorf("other path reads the register %v: move before the branch %v, stub %v:\n%s", live, hoisted, stub, l)
+		if strings.Contains(l, "test ") || strings.Count(l, "cmp ") != 1 {
+			t.Errorf("%s: the branch on s != 0 does not reuse the subtraction's flags:\n%s", arch, l)
 		}
 	}
 }
