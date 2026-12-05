@@ -1545,6 +1545,14 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
     default sweep and the corpus missed: run it (about 20 minutes on 4 jobs)
     for rounds that change register pinning or loop handling, and consider
     raising the default size or adding it to the landing gate;
+  - unconditional jumps on hot paths (wao 2026-12-04: 1.78% of guest
+    operations against wasmtime's 0.47%): one-instruction edge stubs now
+    run before their branch on arm64 (JOURNAL 2026-12-05 "Baseline engine:
+    a taken edge's moves before its branch"). Left: jumps that end a block
+    whose successor is not next (55% of the jump samples: joins, switch
+    compare-tree bottoms, wao's out-of-line poll blocks, which wao places),
+    the same hoisting on the other targets (amd64/386 need moves that keep
+    the flags), and stubs of more than two moves;
   - riscv64 and loong64 C frames store the return address before SP moves
     (`sd ra, -N(sp)` then `addi sp`; `st.d r1` then `addi.d r3`), so wao's
     guard region sees the frame's bottom written first; neither psABI has a

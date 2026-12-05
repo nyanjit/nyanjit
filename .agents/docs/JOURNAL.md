@@ -10259,3 +10259,75 @@ poison builds.
 
 **Test layers:** the default sweep (small) and the corpus never reached
 the shape; the 2,000-seed sweep did, three days after the change landed.
+
+## 2026-12-05 — Baseline engine: a taken edge's moves before its branch
+
+wao's Arm SPE breakdown of sqlite on dc7551b (2026-12-04): unconditional
+jumps 1.78% of guest operations against wasmtime's 0.47%. Classified by
+wao's per-instruction samples on the profiled build's listings: 55% of the
+jump samples end a block whose successor is not next (joins, the bottoms of
+switch compare trees, wao's out-of-line poll blocks), 30% are the jump back
+from an edge stub, 14% follow a conditional branch. A block-placement rule
+that lays a jump's target after it when the target has one predecessor
+would remove none: no sampled jump goes to such a block. 89% of the stub
+jumps' samples are stubs of one instruction (a register move, a store of a
+Var part to its home, a constant), 89% of them on forward edges.
+
+**Change** (arm64, not hardened): when a branch's taken edge needs moves
+(a.moves) that both paths may run, `hoistableMoves` lets them go before the
+branch instead of into a stub after the body: at most two, each into a
+register that holds no value, is not pinned and is allocatable, or a store
+of a dirty Var part's current content to the part's home (terminate has
+vacated the home, so the other path sees the content it already holds).
+Branch lowering allocates no register (predicate operands not in registers
+are loaded into the transit and cycle registers), and arm64 moves, constants,
+loads and stores leave the flags, so flag reuse by the branch is unchanged.
+The taken path then runs the move and one branch instead of a taken branch
+to the stub and a jump. Not taken: edges that clamp (hardened) or reload
+pinned vector constants. Rejected: stores to any slot (a parameter slot of
+the target may hold a value the other path still needs) and other targets
+for now (amd64 and 386 may zero a register with XOR, which writes the flags
+a fused branch reads).
+
+**wao's 1,128 functions** (prof15 dumps, arm64, static, against main
+c7dd968; the loop-pin fix since changes none of them): unconditional jumps 31,464 -> 27,396 (-12.9%), listing lines
+670,876 -> 666,808 (-0.61%).
+
+**wao's timings** (2026-12-05, trees o = main 3a12f50 and p = o plus this
+round, built with wao's current tree, core 5, GOMAXPROCS=1, two
+interleaved runs of 8 samples per tree, agreeing within 0.2 ms): sqlite
+1245.5 -> 1222.1 ms (-1.9%; all 16 p samples beat every o sample), calls
+279.9 -> 277.5 ms (-0.9%), memory and vector unchanged. Counters (sqlite
+100000 minus 1): cycles -1.7%, instructions -0.6%, branch mispredicts
+-9.9%, frontend stall cycles -12%. Guest code 2,469,496 -> 2,430,816 bytes
+(-1.6%). wao's lower and link suites pass. Kept.
+
+**Tests:** `TestBaselineEdgeHoistListing` (arm64): a join whose entry
+state an earlier edge fixed is reached by a taken edge that needs a move:
+the move runs before the branch and no stub follows the body; with the
+destination register read on the branch's other path, the stub stays. It
+fails on main. `TestBaselineEdgeHoistRun` runs both shapes on every path at
+both tiers.
+`TestBaselineEdgeHoistLoopRun` is a counted loop whose back edge is a
+branch's taken edge, with more header parameters than registers (both
+banks), so the counter lives in a slot and its store is the edge's only
+move while the exit still reads the old counter. It runs 0..72 extra
+parameters at both tiers; from 53 on arm64 the counter is in a slot.
+
+**Planted faults** (rebased on 3a12f50):
+- moves run before every branch, register guard dropped: caught by the
+  listing and run tests;
+- pinned register destinations allowed: caught only by the 2,000-seed
+  scoped-variable sweep (5 batches, wrong results), not by the default
+  sweep or the targeted tests;
+- any slot destination allowed (homeStore dropped): changed 288 corpus rows
+  and 84 wao functions, yet passed all 2,000 sweep seeds. Slots are never
+  reused and entry states keep values and parts only in registers, so the
+  only slot an edge move can write that the other path still reads is a
+  label parameter's: varfuzz loops jump back unconditionally and never
+  reach it. `TestBaselineEdgeHoistLoopRun` now catches it (160 wrong
+  results at 53..72 parameters, both tiers);
+- hoisting in hardened code: not caught, and not wrong code: the edges
+  that clamp an index stay out through the clamp check, and other moves
+  are as correct in hardened code as elsewhere. The guard is a
+  conservative choice that keeps hardened listings as they were.
