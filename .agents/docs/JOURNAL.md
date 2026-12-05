@@ -10424,3 +10424,57 @@ targets, the host and backend suites, and the allocation-checker and
 poison builds. QEMU (root, compile and irconform on the five other
 targets) was still running at landing; it is reported in a later entry
 only if it fails.
+
+## 2026-12-06 — arm64: the frame record for C frames above 496 bytes
+
+The AAPCS64 frame record (JOURNAL 2026-12-04) covered C frames of 16 to
+496 bytes, the pre-indexed STP's reach; larger C frames kept Go's layout,
+which saves the caller's FP at -8(SP), below SP. A native callee that
+opens its frame with `stp x29, x30, [sp, #-16]!` (glibc does) writes that
+slot, and the function returns with a garbage X29. jao found it: a C
+thread start routine with `char b[600]` calling snprintf crashed in
+glibc's start_thread (jao's TestAuditR4ThreadBigFrameCallsNative).
+
+**Change** (from a jao agent's uncommitted fix, redone): record frames
+reach the 1 MiB frame bound. Above 496 bytes `FrameRecordEnter` moves SP
+first, one `SUB SP, SP, #step` per 4080 bytes, then `STP X29, X30, [SP];
+MOV X29, SP`; `FrameRecordLeave` is `LDP X29, X30, [SP]` then the ADDs. The
+user approved `FrameRecordEnterSize(frame int) int` and
+`FrameRecordLeaveSize(frame int) int` (2026-12-06). Rejected: the jao
+agent's form built the frame in X17 and stored the record at [X17] before
+`MOV SP, X17`, so for one instruction the record sat below SP, where a
+signal frame could overwrite it (the window TODO records for riscv64 and
+loong64); moving SP first has no window and is two instructions shorter.
+
+**Tests:** `TestFrameRecordLarge` (backend/target/arm64) checks the large
+forms' text order and that the size functions match the encodings.
+`TestBaselineFrameRecordListing` now requires a large C frame to open with
+the SUB steps and the record and never in Go's layout; it fails on main
+(79 and 80 live values). A scratch R29 probe (an assembly caller and a
+callee opening a 16-byte record) showed R29 changed across 672- and
+992-byte C frames on main and preserved with the change; it is not
+landed, because its two helpers would be new exported identifiers in
+compile/testdata/fpprobe.
+
+**Effect:** arm64 listings change only for C frames above 496 bytes; 18
+of wao's 1,128 functions.
+
+**Also:** `TestBaselinePinnedRegisterAcrossCall` (landed in c293d8b) failed
+under QEMU on ppc64le: it passed the callee's integer argument after a
+float one, and under the ppc64le C ABI a float argument takes its
+position's integer register too, so the callee read an undefined r3. The
+integer argument now comes first; the test still fails on arm64 without
+the call() fix (1,218 mismatches) and passes on amd64, ppc64le, riscv64,
+loong64 and 386.
+
+QEMU for c293d8b found one more test bug: `TestBaselineEdgeHoistDeferredFloat`
+passed its second argument as an untyped `5`, which `execution.Words`
+(taking `...any`) made a one-word `int` on 386, so the call had too few
+words; it is now `uint64(5)`. Apart from that test and the pinned-call one,
+the root, compile and irconform suites pass under QEMU on amd64, 386,
+loong64 and ppc64le. All of this round's tests pass under QEMU on 386,
+riscv64, loong64 and ppc64le.
+
+**Verification:** vet on six targets, the host and backend suites, the
+allocation-checker and poison builds; the listing differential changes 606
+arm64 rows (C frames above 496 bytes) and none elsewhere.
