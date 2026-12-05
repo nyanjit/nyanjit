@@ -91,6 +91,7 @@ type amd64Encoder interface {
 	OnesCount(uint8, backend.Register, backend.Register)
 	CompareImmediate(backend.Register, int64)
 	CompareRegister(backend.Register, backend.Register)
+	Compare(machine.Instruction) error
 	Literal(machine.Instruction) error
 	Jump(int)
 	JumpIf(op.BranchCondition, int)
@@ -486,8 +487,28 @@ func (x amd64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 		}
 		return targetamd64.FloatMemorySize(machine.Instruction{Op: machine.OpFloatSpill, A: breg(p.a), Slot: int(p.imm)}, e.options.Stack, e.m.goHomes)
 	case pkCmp:
+		if p.d == bWordCompare {
+			// CMP r32, r32; R8-R15 add REX.
+			if p.b >= 8 || p.c >= 8 {
+				return 3
+			}
+			return 2
+		}
 		return 3
-	case pkCmpImm, pkFrameEnter, pkFrameLeave:
+	case pkCmpImm:
+		if p.d == bWordCompare {
+			// CMP r32, imm8 or imm32; R8-R15 add REX.
+			n := 6
+			if v := int64(p.imm); v >= -128 && v <= 127 {
+				n = 3
+			}
+			if p.b >= 8 {
+				n++
+			}
+			return n
+		}
+		return 7
+	case pkFrameEnter, pkFrameLeave:
 		return 7
 	case pkJump:
 		return 5
@@ -867,9 +888,15 @@ func amd64EncodeFast(e *baselineEngine, a *targetamd64.ByteAssembler, p *bPhys, 
 		a.JumpIf(op.BranchCondition(p.sub), int(labels[p.imm]))
 		return nil
 	case pkCmp:
+		if p.d == bWordCompare {
+			return a.Compare(machine.Instruction{Op: machine.OpCompareRegister, Bits: 32, A: breg(p.b), B: breg(p.c)})
+		}
 		a.CompareRegister(breg(p.b), breg(p.c))
 		return nil
 	case pkCmpImm:
+		if p.d == bWordCompare {
+			return a.Compare(machine.Instruction{Op: machine.OpCompareImmediate, Bits: 32, A: breg(p.b), Imm: p.imm})
+		}
 		a.CompareImmediate(breg(p.b), int64(p.imm))
 		return nil
 	case pkOp:
@@ -969,8 +996,14 @@ func amd64EncodeOne(e *baselineEngine, a amd64Encoder, p *bPhys, pc int, labels 
 	case pkBarrier, pkClamp:
 		return x86EncodeHarden(a, p, true)
 	case pkCmp:
+		if p.d == bWordCompare {
+			return a.Compare(machine.Instruction{Op: machine.OpCompareRegister, Bits: 32, A: breg(p.b), B: breg(p.c)})
+		}
 		a.CompareRegister(breg(p.b), breg(p.c))
 	case pkCmpImm:
+		if p.d == bWordCompare {
+			return a.Compare(machine.Instruction{Op: machine.OpCompareImmediate, Bits: 32, A: breg(p.b), Imm: p.imm})
+		}
 		a.CompareImmediate(breg(p.b), int64(p.imm))
 	case pkJump:
 		a.SetPC(pc)

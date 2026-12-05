@@ -1668,8 +1668,11 @@ func (e *baselineEngine) allocBlock(b int32) error {
 		// identity (clampsIndex).
 		e.forwardCasts(b)
 	}
-	if blk.term == ir.TermBranch && e.archID == archARM64 && !e.options.Harden {
-		e.signTests(b)
+	if blk.term == ir.TermBranch && !e.options.Harden {
+		if e.archID == archARM64 {
+			e.signTests(b)
+		}
+		e.wordCompares(b)
 	}
 	e.nextUses(b)
 	e.deadPinnedSets(b)
@@ -1911,6 +1914,98 @@ func (e *baselineEngine) signTests(b int32) {
 		}
 	}
 	a.stack = work[:0]
+}
+
+// wordCompares makes each leaf of block b's branch that compares a 64-bit
+// sign extension of a 32-bit value in the block with another one, or with a
+// constant in the signed 32-bit range, compare the 32-bit values instead:
+// sign extension keeps equality and both orders. On arm64, amd64 and
+// ppc64le the leaf compares the registers' low words (word), except that an
+// arm64 test against zero for equality branches on the W register (CBZ,
+// CBNZ); on 386 the values are 32-bit registers. riscv64 and loong64 have
+// no word compare: their equality and unsigned leaves compare the values'
+// zero-extended register images, and their signed leaves keep the
+// extensions. The extensions die when nothing else reads them.
+func (e *baselineEngine) wordCompares(b int32) {
+	blk := &e.blocks[b]
+	a := &e.alloc
+	words := e.archID == archARM64 || e.archID == archAMD64 || e.target.architecture == "ppc64le"
+	native := e.target.architecture == "386"
+	work := append(a.stack[:0], blk.pred)
+	for len(work) != 0 {
+		p := &e.preds[work[len(work)-1]]
+		work = work[:len(work)-1]
+		switch p.kind {
+		case ir.PredicateCompare:
+			if p.hasAnchor || p.flagOnly || p.signBits != 0 || p.word {
+				continue
+			}
+			x, ok := e.wordSource(blk, p.value)
+			if !ok {
+				continue
+			}
+			signed := p.cond == ir.BranchLess || p.cond == ir.BranchLessEqual || p.cond == ir.BranchGreater || p.cond == ir.BranchGreaterEqual
+			if signed && !words && !native {
+				continue
+			}
+			var y uint32
+			var c int64
+			pair := false
+			switch {
+			case !p.withValue:
+				c = p.imm
+			case e.isConst(p.other) && e.recs[p.other].fl&rfSymbol == 0:
+				c = int64(e.recs[p.other].imm)
+			default:
+				if y, pair = e.wordSource(blk, p.other); !pair {
+					continue
+				}
+			}
+			if !pair && int64(int32(c)) != c {
+				continue
+			}
+			if !pair && c == 0 && x >= blk.first && x < blk.end {
+				// A 32-bit ADDS, SUBS or ANDS sets the flags of x, which
+				// flag reuse (arithmeticFlagBranch) branches on, as
+				// signTests leaves it.
+				if o := e.recs[x].op; o == ir.OpAdd || o == ir.OpSub || o == ir.OpAnd {
+					continue
+				}
+			}
+			p.value = x
+			if pair {
+				p.other = y
+			} else {
+				p.withValue = false
+				// A word compare reads c's low 32 bits; an image compare
+				// the 32-bit value zero-extended.
+				p.imm = int64(int32(c))
+				if !words && !native {
+					p.imm = int64(uint32(c))
+				}
+			}
+			zeroTest := !pair && c == 0 && (p.cond == ir.BranchEqual || p.cond == ir.BranchNotEqual)
+			p.word = words && !(e.archID == archARM64 && zeroTest)
+		case ir.PredicateNot:
+			work = append(work, p.left)
+		default:
+			work = append(work, p.right, p.left)
+		}
+	}
+	a.stack = work[:0]
+}
+
+// wordSource returns the 32-bit value that v, a 64-bit sign extension of it
+// in block blk, extends.
+func (e *baselineEngine) wordSource(blk *bBlock, v uint32) (uint32, bool) {
+	if v < blk.first || v >= blk.end {
+		return 0, false
+	}
+	r := &e.recs[v]
+	if r.op != ir.OpSignExtend || r.bits != 64 || r.imm != 32 || e.valueBits(r.a) != 32 {
+		return 0, false
+	}
+	return r.a, true
 }
 
 func (e *baselineEngine) touchPart(p int32) {

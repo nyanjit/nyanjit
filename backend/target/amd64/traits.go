@@ -27,15 +27,26 @@ func (p Policy) Integer128Result() ([2]backend.Register, bool) {
 func (Policy) ManagedFrameLimit() int { return 640 }
 
 // Compare consumes a comparison whose scalar operands have already been
-// normalized to the full comparison width. These backends' legacy comparison
-// forms support 64-bit operands; narrower forms need an explicit implementation.
+// normalized to the comparison width: 64 bits (Bits 0 or 64), or 32 bits,
+// which compares the registers' low words as 32-bit values.
 func (e *ByteAssembler) Compare(ins machine.Instruction) error {
 	if !e.require((validInstructionRegisters(&ins))) {
 		return e.err
 	}
 
-	if ins.Bits != 0 && ins.Bits != 64 {
+	if ins.Bits != 0 && ins.Bits != 32 && ins.Bits != 64 {
 		return machine.ErrUnsupportedOperation
+	}
+	if ins.Bits == 32 {
+		switch ins.Op {
+		case machine.OpCompareImmediate:
+			e.compareWordImmediate(ins.A, int64(ins.Imm))
+		case machine.OpCompareRegister:
+			e.compareWordRegister(ins.A, ins.B)
+		default:
+			return machine.ErrUnsupportedOperation
+		}
+		return e.err
 	}
 	if ins.Op == machine.OpCompareImmediate {
 		e.CompareImmediate(ins.A, int64(ins.Imm))
@@ -50,8 +61,13 @@ func (e *TextAssembler) Compare(ins machine.Instruction) error {
 	if err := e.validErr(func(enc *ByteAssembler) error { return enc.Compare(ins) }); err != nil {
 		return err
 	}
-	if ins.Bits != 0 && ins.Bits != 64 {
-		return machine.ErrUnsupportedOperation
+	if ins.Bits == 32 {
+		if ins.Op == machine.OpCompareImmediate {
+			e.compareWordImmediate(ins.A, int64(ins.Imm))
+		} else {
+			e.compareWordRegister(ins.A, ins.B)
+		}
+		return nil
 	}
 	if ins.Op == machine.OpCompareImmediate {
 		e.CompareImmediate(ins.A, int64(ins.Imm))

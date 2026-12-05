@@ -287,14 +287,18 @@ without constructing names.
 
 | Opcode | Example | Bytes | Constraints |
 | --- | --- | --- | --- |
-| `OpCompareImmediate` | `A=0 Imm=1` | 7 | `CMP A, simm32` (64-bit). Always uses imm32. Bits is 0 or 64. Cmp may be Equality, Signed or Unsigned; the encoding is the same. |
+| `OpCompareImmediate` | `A=0 Imm=1` | 7 | `CMP A, simm32` (64-bit). Always uses imm32. Bits is 0, 32 or 64. Cmp may be Equality, Signed or Unsigned; the encoding is the same. |
 | `OpCompareImmediate` | `A=8 SImm=-1 Cmp=Signed` | 7 | Imm is two's-complement. |
 | `OpCompareImmediate` | `A=0 Imm=0x7fffffff Bits=64 Cmp=Unsigned` | 7 | The largest positive immediate. |
 | `OpCompareImmediate` | `A=0 Imm=0x80000000` | rejected | Imm must fit a signed 32-bit value. |
-| `OpCompareImmediate` | `A=0 Imm=1 Bits=32` | rejected | Narrow compares are not supported. Normalize operands to 64 bits. |
+| `OpCompareImmediate` | `A=0 Imm=1 Bits=32` | 3 | `CMP A32, imm8` (83 /7 ib): A's low 32 bits as a 32-bit value, signed conditions as two's complement. R8-R15 add REX. |
+| `OpCompareImmediate` | `A=12 SImm=-2147483648 Bits=32 Cmp=Signed` | 7 | Outside -128..127, `CMP A32, imm32` (81 /7 id); REX here. |
+| `OpCompareImmediate` | `A=0 Imm=1 Bits=16` | rejected | Bits is 0, 32 or 64. Normalize narrower operands first. |
 | `OpCompareRegister` | `A=0 B=1` | 3 | `CMP A, B` (flags of A - B). |
 | `OpCompareRegister` | `A=8 B=15 Bits=64 Cmp=Unsigned` | 3 | Extended registers fit in the same REX byte. |
-| `OpCompareRegister` | `A=0 B=1 Bits=32` | rejected | Only Bits 0 or 64. |
+| `OpCompareRegister` | `A=0 B=1 Bits=32` | 2 | `CMP A32, B32` (39 /r): the low 32 bits compared as 32-bit values. |
+| `OpCompareRegister` | `A=3 B=9 Bits=32 Cmp=Signed` | 3 | R8-R15 add REX. |
+| `OpCompareRegister` | `A=0 B=1 Bits=16` | rejected | Bits is 0, 32 or 64. |
 | `OpCompareSet` | `A=0 B=1 C=2 Bits=64 Cond=Less` | 9 | A = 1 when the Bits-wide integers in B and C satisfy Cond, else 0: `CMP B, C`, `SETcc A8` and `MOVZX A32, A8`. A may alias B or C. Writes flags; no register other than A. |
 | `OpCompareSet` | `A=0 B=1 C=2 Bits=32 Cond=Equal` | 8 | 32-bit `CMP`. Equality and unsigned conditions compare narrower zero-extended operands at 32 bits too. |
 | `OpCompareSet` | `A=0 B=1 C=2 Bits=8 Cond=Below` | 8 | Same as 32 bits. |

@@ -270,15 +270,17 @@ per 4080 bytes (`AdjustSize(N)+4`). `FrameRecordEnterSize` and
 
 | Opcode | Example | Bytes | Constraints |
 | --- | --- | --- | --- |
-| `OpCompareImmediate` | `A=0 Imm=4095` | 4 | CMP A, #Imm (SUBS XZR). This is a 64-bit compare. Bits is 0 or 64. Cmp may be Equality, Signed or Unsigned, because all three read the same NZCV. |
+| `OpCompareImmediate` | `A=0 Imm=4095` | 4 | CMP A, #Imm (SUBS XZR). This is a 64-bit compare. Bits is 0, 32 or 64. Cmp may be Equality, Signed or Unsigned, because all three read the same NZCV. |
 | `OpCompareImmediate` | `A=0 SImm=-4095 Cmp=Signed` | 4 | A negative immediate uses CMN. Larger multiples of 4096 up to 4095<<12 in magnitude use the shifted form. |
 | `OpCompareImmediate` | `A=0 Imm=4096` | 4 | CMP A, #1, LSL #12. An immediate with its low 12 bits zero and a magnitude up to 4095<<12 uses the shifted form. |
 | `OpCompareImmediate` | `A=0 SImm=-16773120 Cmp=Signed` | 4 | CMN A, #4095, LSL #12. |
 | `OpCompareImmediate` | `A=0 Imm=4097` | rejected | Neither in -4095..4095 nor a multiple of 4096 up to 4095<<12 in magnitude. Use `OpCompareRegister`. |
 | `OpCompareImmediate` | `A=0 Imm=16777216` | rejected | 4096<<12 is out of range. |
-| `OpCompareImmediate` | `A=0 Imm=1 Bits=32` | rejected | Only 64-bit compares. Operands must be normalized to 64 bits first. |
-| `OpCompareRegister` | `A=0 B=1 Cmp=Unsigned` | 4 | CMP A, B (SUBS XZR, 64-bit). Bits is 0 or 64. |
-| `OpCompareRegister` | `A=0 B=1 Bits=16` | rejected | Only 64-bit compares. |
+| `OpCompareImmediate` | `A=0 Imm=1 Bits=32` | 4 | CMP WA, #Imm (SUBS WZR): A's low 32 bits as a 32-bit value, signed conditions as two's complement. A negative Imm uses CMN, and the shifted form is as at 64 bits. |
+| `OpCompareImmediate` | `A=0 Imm=1 Bits=16` | rejected | Bits is 0, 32 or 64. Normalize narrower operands first. |
+| `OpCompareRegister` | `A=0 B=1 Cmp=Unsigned` | 4 | CMP A, B (SUBS XZR, 64-bit). Bits is 0, 32 or 64. |
+| `OpCompareRegister` | `A=0 B=1 Bits=32 Cmp=Signed` | 4 | CMP WA, WB (SUBS WZR): the low 32 bits compared as 32-bit values. |
+| `OpCompareRegister` | `A=0 B=1 Bits=16` | rejected | Bits is 0, 32 or 64. |
 | `OpCompareSet` | `A=0 B=1 C=2 Bits=64 Cond=Less` | 8 | A = 1 when the Bits-wide integers in B and C satisfy Cond, else 0 (zero-extended W): CMP Xb, Xc (Wb, Wc below 64 bits), then CSET Wa, cond. Equality and unsigned conditions compare zero-extended narrow operands at 32 bits. A may alias B or C. Writes NZCV. |
 | `OpCompareSet` | `A=3 B=4 C=5 Bits=16 Cond=Below` | 8 | CMP W4, W5; CSET W3, LO. |
 | `OpCompareSet` | `A=0 B=1 C=2 Bits=8 Cond=Greater` | 12 | Signed 8 and 16 bits: SXTB (SXTH) Wa, Wb, then CMP Wa, Wc, SXTB (SXTH), then CSET. No register other than A is written. |

@@ -329,8 +329,17 @@ func PhysicalSizeWithCPU(ins machine.Instruction, stack abi.StackPractice, profi
 	case machine.OpReturn:
 		return 1
 	case machine.OpCompareImmediate:
+		if ins.Bits == 32 {
+			if v := int64(ins.Imm); v < -1<<31 || v > 1<<31-1 {
+				return 0
+			}
+			return compareWordSize(ins.A, 0, int64(ins.Imm), true)
+		}
 		return 7
 	case machine.OpCompareRegister:
+		if ins.Bits == 32 {
+			return compareWordSize(ins.A, ins.B, 0, false)
+		}
 		return 3
 	case machine.OpJump:
 		return 5

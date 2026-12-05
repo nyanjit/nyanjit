@@ -246,9 +246,9 @@ func validSizeFields(i *machine.Instruction) bool {
 	case machine.OpFrameLeave:
 		return i.Imm <= 1<<20
 	case machine.OpCompareImmediate:
-		return i.Comparison <= machine.CompareUnsigned && (i.Bits == 0 || i.Bits == 64) && int64(i.Imm) >= -1<<31 && int64(i.Imm) <= 1<<31-1
+		return i.Comparison <= machine.CompareUnsigned && (i.Bits == 0 || i.Bits == 32 || i.Bits == 64) && int64(i.Imm) >= -1<<31 && int64(i.Imm) <= 1<<31-1
 	case machine.OpCompareRegister:
-		return i.Comparison <= machine.CompareUnsigned && (i.Bits == 0 || i.Bits == 64)
+		return i.Comparison <= machine.CompareUnsigned && (i.Bits == 0 || i.Bits == 32 || i.Bits == 64)
 	case machine.OpBranchZero:
 		return i.A == 1 && i.Bits == 64 && i.Condition == op.BranchEqual // JRCXZ
 	case machine.OpScaled, machine.OpLoadAddress:

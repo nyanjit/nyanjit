@@ -934,6 +934,10 @@ func (e *baselineEngine) branchCompare(n *bPred, t, f, next int32) {
 	// for targets that compare 64-bit values as pairs.
 	w, cond := e.valueBits(n.value), n.cond
 	e.branches = true
+	if n.word {
+		e.branchWord(n, t, f, next)
+		return
+	}
 	if n.signBits != 0 {
 		left := e.predicateOperand(n.value, e.m.transit)
 		e.zeroJumpIf(cond, n.signBits, left, bNarrowSignBranch, t, f, next)
@@ -991,6 +995,29 @@ func (e *baselineEngine) branchCompare(n *bPred, t, f, next int32) {
 		e.put(bPhys{k: pkCmp, sub: uint8(cond), w: w, b: left, c: e.m.cycle})
 	}
 	e.jumpIf(cond, t, f, next)
+}
+
+// bWordCompare in the d of a pkCmp or pkCmpImm makes it compare the
+// registers' low 32 bits as 32-bit values (arm64 CMP W, amd64 CMP r32,
+// ppc64le cmpw and cmplw).
+const bWordCompare int8 = 1
+
+// branchWord emits word leaf n (wordCompares): a compare of the low 32 bits
+// of its registers, then the branch. A zero test or flag reuse would read
+// the whole register, so it takes neither.
+func (e *baselineEngine) branchWord(n *bPred, t, f, next int32) {
+	left := e.predicateOperand(n.value, e.m.transit)
+	switch {
+	case n.withValue:
+		right := e.predicateOperand(n.other, e.m.cycle)
+		e.put(bPhys{k: pkCmp, sub: uint8(n.cond), w: 32, d: bWordCompare, b: left, c: right})
+	case n.imm >= -4095 && n.imm <= 4095 || e.archID == archAMD64:
+		e.put(bPhys{k: pkCmpImm, sub: uint8(n.cond), w: 32, d: bWordCompare, b: left, imm: uint64(n.imm)})
+	default:
+		e.put(bPhys{k: pkConst, a: e.m.cycle, imm: uint64(n.imm)})
+		e.put(bPhys{k: pkCmp, sub: uint8(n.cond), w: 32, d: bWordCompare, b: left, c: e.m.cycle})
+	}
+	e.jumpIf(n.cond, t, f, next)
 }
 
 // jumpIf goes to label t when cond holds after a compare and to f

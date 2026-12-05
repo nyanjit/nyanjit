@@ -417,12 +417,12 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 		return FrameLeaveSize(int(ins.Imm))
 	case machine.OpCompareImmediate:
 		_, _, _, ok := addSubImmediate(op.OpSub, 64, ins.Imm)
-		if ins.Comparison > machine.CompareUnsigned || ins.Bits != 0 && ins.Bits != 64 || !ok {
+		if ins.Comparison > machine.CompareUnsigned || ins.Bits != 0 && ins.Bits != 32 && ins.Bits != 64 || !ok {
 			return 0
 		}
 		return 4
 	case machine.OpCompareRegister:
-		if ins.Comparison > machine.CompareUnsigned || ins.Bits != 0 && ins.Bits != 64 {
+		if ins.Comparison > machine.CompareUnsigned || ins.Bits != 0 && ins.Bits != 32 && ins.Bits != 64 {
 			return 0
 		}
 		return 4

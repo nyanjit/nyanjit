@@ -78,6 +78,7 @@ type arm64Encoder interface {
 	OnesCount(uint8, backend.Register, backend.Register)
 	CompareImmediate(backend.Register, int64)
 	CompareRegister(backend.Register, backend.Register)
+	Compare(machine.Instruction) error
 	Literal(machine.Instruction) error
 	Jump(int)
 	JumpIfForm(op.BranchCondition, int, bool)
@@ -630,8 +631,14 @@ func arm64EncodeOne(e *baselineEngine, a arm64Encoder, p *bPhys, pc int, labels 
 	case pkBarrier, pkClamp:
 		return arm64EncodeHarden(a, p)
 	case pkCmp:
+		if p.d == bWordCompare {
+			return a.Compare(machine.Instruction{Op: machine.OpCompareRegister, Bits: 32, A: breg(p.b), B: breg(p.c)})
+		}
 		a.CompareRegister(breg(p.b), breg(p.c))
 	case pkCmpImm:
+		if p.d == bWordCompare {
+			return a.Compare(machine.Instruction{Op: machine.OpCompareImmediate, Bits: 32, A: breg(p.b), Imm: p.imm})
+		}
 		a.CompareImmediate(breg(p.b), int64(p.imm))
 	case pkJump:
 		a.SetPC(pc)

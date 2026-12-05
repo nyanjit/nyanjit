@@ -997,26 +997,30 @@ func ppc64EncodeOne(e *baselineEngine, o *ppcOut, ps []bPhys, i int, pc int, lab
 			unsigned = ppcUnsigned(op.BranchCondition(ps[i+1].sub))
 		}
 		b := gr(p.b)
+		bits := uint8(64)
+		if p.d == bWordCompare {
+			bits = 32 // cmpw, cmplw
+		}
 		switch {
 		case p.k == pkCmp:
 			opc := targetppc64.Cmp
 			if unsigned {
 				opc = targetppc64.Cmpl
 			}
-			o.emit(ppcI{Op: opc, B: b, C: gr(p.c), Bits: 64})
+			o.emit(ppcI{Op: opc, B: b, C: gr(p.c), Bits: bits})
 		case int64(p.imm) >= 0:
 			opc := targetppc64.Cmpi
 			if unsigned {
 				opc = targetppc64.Cmpli
 			}
-			o.emit(ppcI{Op: opc, B: b, Imm: int64(p.imm), Bits: 64})
+			o.emit(ppcI{Op: opc, B: b, Imm: int64(p.imm), Bits: bits})
 		default:
 			opc := targetppc64.Cmp
 			if unsigned {
 				opc = targetppc64.Cmpl
 			}
 			o.emit(ppcI{Op: targetppc64.Addi, A: gr(ppcCycle), Imm: int64(p.imm)})
-			o.emit(ppcI{Op: opc, B: b, C: gr(ppcCycle), Bits: 64})
+			o.emit(ppcI{Op: opc, B: b, C: gr(ppcCycle), Bits: bits})
 		}
 	case pkJump:
 		target := pc
