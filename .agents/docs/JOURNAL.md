@@ -10478,3 +10478,64 @@ riscv64, loong64 and ppc64le.
 **Verification:** vet on six targets, the host and backend suites, the
 allocation-checker and poison builds; the listing differential changes 606
 arm64 rows (C frames above 496 bytes) and none elsewhere.
+
+## 2026-12-06 — Baseline engine: compares of sign-extended 32-bit values at 32 bits
+
+wao's ask (2026-12-05): a signed i32 compare is two 64-bit sign extensions
+and a 64-bit compare (`sxtw; sxtw; cmp x, x`), because predicates compare
+the 64-bit register image (docs/ir.md §5.3). sxtw feeding a cmp was about
+0.37% of sqlite's guest operations; wao's prof15 functions had 4,854 sxtw,
+1,604 of them pairs feeding one compare and 1,010 one compared with an
+immediate.
+
+**Approved FORMS rows** (user, 2026-12-06): `OpCompareRegister` and
+`OpCompareImmediate` with `Bits=32` on arm64 (CMP W, CMN W, with the
+64-bit immediate forms) and amd64 (CMP r32, r32; CMP r32, imm8 or imm32).
+No new identifier: `Compare` on both assemblers accepts `Bits=32`.
+Widths 8 and 16 stay rejected. ppc64le already had cmpw, cmplw and cmpwi.
+
+**Rule** (`wordCompares`, before use analysis, after signTests; not
+hardened): a branch leaf comparing a 64-bit sign extension of a 32-bit
+value in the block with another one, or with a constant that is itself a
+sign-extended 32-bit value, compares the 32-bit values: sign extension
+keeps equality and both orders. On arm64, amd64 and ppc64le the leaf is a
+word compare (`branchWord`, a pkCmp or pkCmpImm with `d = bWordCompare`),
+which reads the registers' low words and so does not depend on the narrow
+register image; an arm64 equality test against zero instead becomes CBZ or
+CBNZ on the W register. 386's 32-bit values are its registers. riscv64 and
+loong64 have no word compare: equality and unsigned leaves compare the
+zero-extended images, signed leaves keep the extensions. An extension
+something else reads stays for it. A test against zero of a 32-bit add,
+sub or and in the block is left alone, as signTests leaves it: its
+arithmetic sets the flags the branch reuses (`adds w; b.mi`). The first
+version took those leaves too and lost the flag reuse (`add w; cmp w, #0`);
+`TestBaselineFlagBranchListing` and `TestBaselineNarrowSignListing` caught
+it in the gate.
+
+Rejected: requiring the extension's only use to be the compare (the engine
+has no use counts before nextUses, and signTests does not either); a word
+form for one extension against a 64-bit register (`cmp x, w, sxtw`, 141
+sites, another FORMS row).
+
+**Effect:** the listing differential (41,222 rows per target) changes
+180 rows on amd64, 386 and ppc64le, 110 on arm64 and none on riscv64 and
+loong64. wao's prof15 functions: arm64 sxtw 4,854 -> 692, 32-bit compares
+1,382 -> 4,247, listing lines 666,727 -> 662,525 (-0.63%), 460 of 1,128
+functions changed; amd64 (161 functions list on amd64) movsxd 155 -> 25.
+
+**Tests:** `TestBaselineWordCompareListing` (pair, immediate, constant,
+used, cross-block and wide shapes, ten conditions, twelve constants, on
+arm64, amd64, ppc64le, riscv64 and loong64) and
+`TestBaselineWordCompareRun` (both tiers, 14 values per operand across
+the sign boundaries) against a Go model.
+
+**Planted faults** (natively, and under QEMU on riscv64 and loong64):
+- word marker dropped (64-bit compare of the images): run and listing;
+- the 32-bit source check dropped: listing natively (a word compare of a
+  wider value's low word is still right); under QEMU on riscv64 and
+  loong64 the run test (840 wrong results each);
+- the signed 32-bit range check on constants dropped: run and listing;
+- signed leaves allowed on riscv64 and loong64: listing natively, run
+  under QEMU (14,360 wrong results each);
+- word leaves through the zero-test and flag-reuse shortcuts: run and
+  listing.

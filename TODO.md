@@ -1558,10 +1558,12 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
     that is not zero is a MOV that keeps the flags and could be hoisted if
     flagsKept told them apart;
   - wao's sqlite profile on main 50b79fb (2026-12-05), f77 and f412:
-    - a signed i32 compare of two 32->64 SignExtends used only by the
-      compare emits `sxtw x0, w23; sxtw x3, w24; cmp x0, x3`; arm64 could
-      compare the W registers (or `cmp x0, w3, sxtw` for one side). sxtw
-      feeding a cmp is about 0.37% of guest operations;
+    - compares of 32->64 SignExtends compare the 32-bit values (JOURNAL
+      2026-12-06 "Baseline engine: compares of sign-extended 32-bit values
+      at 32 bits"; wao arm64 sxtw 4,854 -> 575). Left: a sign extension
+      compared with a 64-bit register (`cmp x0, w3, sxtw`, 141 static
+      sites, a new FORMS row), extensions in another block than their
+      compare, and OpCompare values (not branches);
     - `mov x7, #42; cmp w6, w7` where `cmp w6, #42` would do;
     - a dead `cset w6, cc` right before `csel x6, x7, x8, cc` on the same
       flags (a -1 or 0 select);
