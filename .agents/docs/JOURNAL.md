@@ -10380,3 +10380,47 @@ targets):
 - the flag-source constant rule dropped: correct code either way (see
   above), caught by `TestBaselineEdgeHoistFlags` on amd64: `sub` becomes
   `lea` and a `cmp` is added.
+
+## 2026-12-06 — Two miscompiles from jao's fuzzer: deferred FP compares and pinned registers across calls
+
+jao's C expression fuzzer (jao builds against the main tree) found two
+arm64 miscompiles; a jao agent fixed both in the main tree, uncommitted.
+The landing of c2f4843 copied the round's compile/baseline_lower.go over
+that edit and lost both fixes (the landing script did not check the tree;
+it now refuses to write files with uncommitted changes). This round
+restores them, with a nyanjit-level reproducer for each.
+
+**Deferred FP compare vs edge-move hoisting** (since ce66cab, arm64; the
+deferral is arm64-only). jao: `(-(6.375f / v1)) ? 10 : e1` took the wrong
+arm. Cause: a deferred compare's operands are loaded at the terminator by
+`loadDeferred` (`use` under one lock) before the edges are planned. An
+operand in a general register (jao's negation is an integer XOR of the
+sign) is copied into an FP register that is locked but not bound, so the
+hoisting guard (`regVal[r] == noValue`) saw it as free, and the taken
+edge's move (a literal load of 10.0) overwrote it before `fcmp`. The
+journal entry of 2026-12-05 "edge-move hoisting on every target" reasoned
+that `use` binds the operands; it does not for a cross-bank copy. Fix (the
+jao agent's original): `loadDeferred` returns its lock, and
+`hoistableMoves` refuses a move into any of those registers.
+`TestBaselineEdgeHoistDeferredFloat` (a join's FP parameter fixed in the
+register the copy takes) returns 7 instead of 10.0's bits on main at both
+tiers. The varfuzz FP sweeps and the corpus never compare a float that
+lives in a general register; jao's fuzzer did.
+
+**Pinned register freed by a call** (older than the edge work). When a
+call moved a live value out of a clobbered register to a callee-saved one,
+`call` returned the register to the free set even if it was pinned to a
+Var, and a later constant was materialized into it (jao: a never-written
+`char` local came back as 20). Fix (the jao agent's): `a.free |=
+regBit(reg) &^ a.pinned`. `TestBaselinePinnedRegisterAcrossCall` (the jao
+agent's: 2,000 seeded programs against the SSA pipeline) fails on main
+with 1,218 mismatches. `TestBaselineFloatCompareEdgeMoves` (also theirs)
+is a differential guard that passes on main too.
+
+**Verification:** the listing differential (six targets, 41,222 rows
+each) and wao's 1,128 arm64 functions are unchanged: neither shape occurs
+there. The 2,000-seed scoped-variable sweep passes; so do vet on six
+targets, the host and backend suites, and the allocation-checker and
+poison builds. QEMU (root, compile and irconform on the five other
+targets) was still running at landing; it is reported in a later entry
+only if it fails.

@@ -1573,6 +1573,13 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
       1% of branch misses. wao's bound for a table, at most ~1%, matches
       the two measurements that dropped baseline jump tables (JOURNAL
       2026-11-27 and 2026-12-04);
+  - arm64 C frames above 496 bytes keep Go's layout, which saves the
+    caller's FP at -8(SP), below SP: a native callee overwrites it (jao: a
+    thread start routine with a large frame calling printf returned with a
+    garbage x29). A jao agent's uncommitted fix in the main tree (found
+    2026-12-06) builds the AAPCS64 record for frames up to 1 MiB through
+    X17 and adds `arm64.FrameRecordEnterSize(frame int) int` and
+    `FrameRecordLeaveSize(frame int) int`, which need the user's approval;
   - riscv64 and loong64 C frames store the return address before SP moves
     (`sd ra, -N(sp)` then `addi sp`; `st.d r1` then `addi.d r3`), so wao's
     guard region sees the frame's bottom written first; neither psABI has a
