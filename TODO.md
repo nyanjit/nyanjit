@@ -1564,7 +1564,11 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
       compared with a 64-bit register (`cmp x0, w3, sxtw`, 141 static
       sites, a new FORMS row), extensions in another block than their
       compare, and OpCompare values (not branches);
-    - `mov x7, #42; cmp w6, w7` where `cmp w6, #42` would do;
+    - `mov x7, #42; cmp w6, w7` where `cmp w6, #42` would do: done for
+      compare values on arm64 and amd64 (JOURNAL 2026-12-06 "Baseline
+      engine: compare values with an immediate"; wao arm64 movz+cmp+cset
+      1,149 -> 72). Left: the other targets' compare values, and 8 and
+      16-bit ones (CompareSet's sign extension);
     - a dead `cset w6, cc` right before `csel x6, x7, x8, cc` on the same
       flags (a -1 or 0 select);
     - in f412's b-tree search loop, the loop-invariant key is reloaded from

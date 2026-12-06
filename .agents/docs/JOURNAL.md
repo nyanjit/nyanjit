@@ -10539,3 +10539,65 @@ the sign boundaries) against a Go model.
   under QEMU (14,360 wrong results each);
 - word leaves through the zero-test and flag-reuse shortcuts: run and
   listing.
+
+## 2026-12-06 — Baseline engine: compare values with an immediate
+
+wao's profile (2026-12-05): `mov x7, #42; cmp w6, w7; cset`. A compare
+value (OpCompare, a 0 or 1 result) lowers to the backend's CompareSet,
+which takes registers only, so a constant operand was loaded first: 1,149
+`movz; cmp; cset` in wao's prof15 functions (arm64), 1,071 of them with a
+constant CMP or CMN can encode (378 against zero).
+
+**Decision:** the user asked whether a state machine in the assembler could
+consolidate such sequences. Rejected for the assembler itself: it does not
+know whether the constant's register is read later (in wao's code it is an
+allocatable register, not a scratch one), and the engine sizes every record
+before encoding, so a rewrite inside the encoder breaks the size and label
+agreement. The engine already folds constants through `foldable`; it only
+lacked an encodable form. The user approved (2026-12-06):
+
+    func (e *ByteAssembler) SetCondition(c op.BranchCondition, d backend.Register)
+    func (e *TextAssembler) SetCondition(c op.BranchCondition, d backend.Register)
+
+on arm64 (CSET Wd, c; 4 bytes) and amd64 (SETcc d8; MOVZX d32, d8; 6
+bytes, 8 for RSP to R15). No machine operation selects it; FORMS.md
+describes it in prose. Rejected: a `CompareSetImmediate` per target, which
+duplicates the compare and serves only this case.
+
+**Rule:** `foldable` accepts the constant operand of a 32- or 64-bit
+OpCompare when the target's immediate compare encodes it (arm64 CMP or CMN
+with a 12-bit immediate, shifted or not, of the value at the compare's
+width; amd64 any 32-bit constant and 64-bit ones in the signed 32-bit
+range). `compareImmediate` then emits a pkCmpImm (a word compare at 32
+bits) and pkSetCond. The flags are those of the register compare, so the
+compare stays a flag source for fused branches and selects; pkSetCond keeps
+the flags (flagsKept). 8 and 16-bit compares keep CompareSet, which
+sign-extends them. Hardened code has no constant records to fold.
+
+**Effect:** wao's prof15 functions: arm64 `movz; cmp; cset` 1,149 -> 72,
+listing lines 662,525 -> 661,396, 310 of 1,128 functions changed; amd64
+(161 functions) 20,583 -> 20,528 lines. The listing differential (41,222 rows per target) changes 930 rows on
+amd64 and 830 on arm64, none elsewhere.
+
+**Tests:** `TestBaselineSetConditionListing` (ten conditions, 32 and 64
+bits, 15 constants including ones neither target encodes: an immediate
+compare and the set exactly when the target encodes the constant) and
+`TestBaselineSetConditionRun` against a Go model at both tiers;
+`TestBaselineSetConditionMany` keeps 15 compare values live together so
+their results take high registers (amd64 REX).
+
+**Planted faults:**
+- the word marker dropped at 32 bits: run test (416 wrong natively, 512
+  under QEMU amd64);
+- arm64 judging a 32-bit constant unsigned: listing test;
+- amd64 folding 64-bit constants outside imm32: compile error
+  (invalid instruction operand);
+- the amd64 pkSetCond size without REX: `TestBaselineSetConditionMany`
+  under QEMU (encoded 358 bytes, laid out 334); the single-compare shapes
+  write RAX and missed it until that test was added;
+- CSET's condition inverted: run test (4,840 wrong).
+
+**Verification:** vet on six targets, the host and backend suites, the
+allocation-checker and poison builds; QEMU (root, compile, irconform) on
+amd64, 386, riscv64, loong64 and ppc64le; the 2,000-seed scoped-variable
+sweep, and 500 seeds under QEMU on amd64.
