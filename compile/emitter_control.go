@@ -70,7 +70,9 @@ type builderSegment struct {
 // Emitter lays out Builder fragments, assigns PCs, and resolves labels.
 // Label arguments use their final register or spill homes across fragments.
 type Emitter struct {
-	source   *ir.Program
+	source *ir.Program
+	// bridges is the area bridge plan of source (stack_bridge.go).
+	bridges  *stackBridgePlan
 	homePlan *machine.HomePlan
 	claims   functionClaims
 	facts    *programFacts
@@ -719,7 +721,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		if step.segment != nil {
 			bindVariableHomes(&program, e.source, step.segment.start, e.homePlan, e.facts)
 		}
-		if err := bridgeManagedCCalls(&program, options, kind); err != nil {
+		if err := bridgeManagedCCalls(&program, options, kind, e.bridgeView(step.segment)); err != nil {
 			return emissionArtifact{}, abi.EmissionReport{}, err
 		}
 		var physical physicalProgram
@@ -738,7 +740,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			fastProgram, selectErr := selectProgramExports(s.ops, s.leaves, s.arity, fastResult, nil, target, e.scratch)
 			if selectErr == nil {
 				bindVariableHomes(&fastProgram, e.source, s.start, e.homePlan, e.facts)
-				selectErr = bridgeManagedCCalls(&fastProgram, options, kind)
+				selectErr = bridgeManagedCCalls(&fastProgram, options, kind, e.bridgeView(s))
 			}
 			if selectErr == nil {
 				fastProgram.PreferredRegisters = program.PreferredRegisters
@@ -786,7 +788,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				return emissionArtifact{}, abi.EmissionReport{}, err
 			}
 			bindVariableHomes(&program, e.source, s.start, e.homePlan, e.facts)
-			if err = bridgeManagedCCalls(&program, options, kind); err != nil {
+			if err = bridgeManagedCCalls(&program, options, kind, e.bridgeView(s)); err != nil {
 				return emissionArtifact{}, abi.EmissionReport{}, err
 			}
 			program.ReservedSlots = e.reservedSlots
@@ -810,7 +812,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				return emissionArtifact{}, abi.EmissionReport{}, err
 			}
 			bindVariableHomes(&program, e.source, s.start, e.homePlan, e.facts)
-			if err = bridgeManagedCCalls(&program, options, kind); err != nil {
+			if err = bridgeManagedCCalls(&program, options, kind, e.bridgeView(s)); err != nil {
 				return emissionArtifact{}, abi.EmissionReport{}, err
 			}
 			program.ReservedSlots = e.reservedSlots
@@ -2542,4 +2544,13 @@ func mayEstablishBranchFlags(p machineProgram, architecture string) bool {
 		}
 	}
 	return false
+}
+
+// bridgeView returns the area bridge plan as segment s's selected programs
+// see it.
+func (e *Emitter) bridgeView(s *builderSegment) stackBridgeView {
+	if s == nil {
+		return stackBridgeView{}
+	}
+	return stackBridgeView{plan: e.bridges, start: s.start}
 }

@@ -71,6 +71,9 @@ func lowerUnitPlan(input *loweringInput, options compileOptions, kind emissionKi
 	if fallbackErr != nil {
 		return unit, err
 	}
+	if fallback != source {
+		reserveStackBridge(fallback, options)
+	}
 	facts := newProgramFacts(fallback)
 	retry := &loweringInput{
 		source: fallback, facts: facts, code: fallback.Instructions,

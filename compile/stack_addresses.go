@@ -22,7 +22,9 @@ import (
 // calls, no value that may hold an address of the function's stack areas
 // is live across a call, and that such a value never leaves the function's
 // values: it is never stored, set in a Var, exported from a scope, passed
-// to a call or returned. A Go-managed function never returns one, calls
+// to a call or returned, except as a pointer-wide argument of a C call,
+// which then takes the area bridge (stack_bridge.go) and gives the callee
+// a copy of the areas. A Go-managed function never returns one, calls
 // or not: the address dangles once the function returns, and its Go
 // caller could take it for a pointer. An address computed again after the call
 // (OpStackAddress) is the moved one. Label parameters carry provenance as
@@ -196,6 +198,9 @@ type stackAddressCheck struct {
 	block     int32
 	hasCalls  bool
 	hasStores bool
+	// pointerBits is the width of the function's stack addresses, the
+	// target's pointer width.
+	pointerBits uint8
 }
 
 func (c *stackAddressCheck) edge(to int) {
@@ -279,8 +284,34 @@ func stackOperandRole(v stackValue, k int) stackRole {
 // checkStackAddresses checks the uses of stack addresses in the function
 // src describes. managed says the function is ContextGoManaged, which never
 // returns one; if it also calls, the whitelist and the liveness rule apply.
-// The OpStorePointer rule applies in every context.
-func checkStackAddresses(src stackAddressSource, managed bool) error {
+// The OpStorePointer rule applies in every context. It returns the check,
+// whose provenance gives each C call's bridge masks (bridgeMasks), when
+// the function is a Go-managed one that calls; otherwise nil.
+func checkStackAddresses(src stackAddressSource, managed bool) (*stackAddressCheck, error) {
+	c := newStackAddressCheck(src)
+	if c == nil {
+		return nil, nil
+	}
+	c.goManaged, c.managed = managed, managed && c.hasCalls
+	if !managed && !c.hasStores {
+		return nil, nil
+	}
+	c.provenance()
+	if err := c.checkUses(); err != nil {
+		return nil, err
+	}
+	if !c.managed {
+		return nil, nil
+	}
+	if err := c.checkLiveness(); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// newStackAddressCheck reads the function src describes, or returns nil
+// when it takes no stack address.
+func newStackAddressCheck(src stackAddressSource) *stackAddressCheck {
 	n, nb := src.stackShape()
 	c := &stackAddressCheck{src: src, n: n}
 	c.values = make([]stackValue, n)
@@ -291,6 +322,9 @@ func checkStackAddresses(src stackAddressSource, managed bool) error {
 		c.values[id], c.inputs = src.stackValue(id, c.inputs)
 		switch op := c.values[id].op; {
 		case op == ir.OpStackAddress:
+			if !sources {
+				c.pointerBits = stackBits(c.values[id].bits)
+			}
 			sources = true
 		case op == ir.OpStorePointer:
 			c.hasStores = true
@@ -313,18 +347,35 @@ func checkStackAddresses(src stackAddressSource, managed bool) error {
 		}
 	}
 	src.stackFacts(c)
-	c.goManaged, c.managed = managed, managed && c.hasCalls
-	if !managed && !c.hasStores {
-		return nil
+	return c
+}
+
+// stackBits normalizes a value width: 0 is 64.
+func stackBits(bits uint8) uint8 {
+	if bits == 0 {
+		return 64
 	}
-	c.provenance()
-	if err := c.checkUses(); err != nil {
-		return err
+	return bits
+}
+
+// bridgeMasks returns the masks of C call id's arguments that the area
+// bridge translates (c_area_bridge.go): bit k of stack marks a stack
+// argument Args[1+k], translated always; bit k of maybe a maybe one,
+// translated when it lies within the areas. Clean arguments pass as they
+// are. checkUses has rejected a stack-derived target and narrow argument.
+func (c *stackAddressCheck) bridgeMasks(id int) (stack, maybe uint16) {
+	for k, x := range c.operands(id) {
+		if k == 0 || !c.valid(x) {
+			continue
+		}
+		switch c.state[x] {
+		case stackFrame:
+			stack |= 1 << (k - 1)
+		case stackMaybe:
+			maybe |= 1 << (k - 1)
+		}
 	}
-	if !c.managed {
-		return nil
-	}
-	return c.checkLiveness()
+	return stack, maybe
 }
 
 func (c *stackAddressCheck) operands(id int) []int32 {
@@ -669,9 +720,17 @@ func (c *stackAddressCheck) checkUses() error {
 			case stackSet:
 				return stackManagedError("is set in Var %d at value %d", x, v.variable, id)
 			case stackCallC:
-				// Until C calls copy the areas (the area bridge), a C
-				// callee could see the stack move under it.
-				return stackManagedError("is passed to the C call at value %d", x, id)
+				// The area bridge (c_area_bridge.go) passes the C callee
+				// addresses in a copy of the areas, which the stack
+				// never moves under. It translates pointer-wide
+				// arguments only, and calls the target it is given.
+				if k == 0 {
+					return stackManagedError("is the target of the C call at value %d", x, id)
+				}
+				if stackBits(c.values[x].bits) != c.pointerBits {
+					return stackManagedError("is a %d-bit argument of the C call at value %d", x, stackBits(c.values[x].bits), id)
+				}
+				continue
 			case stackCallGo:
 				return stackManagedError("is passed to the Go call at value %d", x, id)
 			case stackSyscall:
@@ -1004,7 +1063,10 @@ func checkProgramStackAddresses(p *ir.Program, options compileOptions) error {
 	if !stackAddressCandidate(options.ManagedCalls, stores) {
 		return nil
 	}
-	return checkStackAddresses(newIRStackSource(p), options.ManagedCalls)
+	// The masks of the bridged C calls come from the legalized program
+	// (planStackBridges), whose value IDs selection keeps.
+	_, err := checkStackAddresses(newIRStackSource(p), options.ManagedCalls)
+	return err
 }
 
 // baselineStackSource is the stackAddressSource of the baseline engine's
@@ -1138,10 +1200,43 @@ func (s *baselineStackSource) stackFacts(c *stackAddressCheck) {
 	}
 }
 
-// checkStackAddresses runs checkStackAddresses on the engine's records.
+// checkStackAddresses runs checkStackAddresses on the engine's records,
+// and records the C calls that go through the area bridge with their
+// masks (e.areaBridges), for which the frame reserves the call record.
 func (e *baselineEngine) checkStackAddresses() error {
+	clear(e.areaBridges)
+	e.stack.reserveRecord(0)
 	if len(e.stack.areas) == 0 || !stackAddressCandidate(e.options.ManagedCalls, e.storePointers) {
 		return nil
 	}
-	return checkStackAddresses(&baselineStackSource{e: e}, e.options.ManagedCalls)
+	c, err := checkStackAddresses(&baselineStackSource{e: e}, e.options.ManagedCalls)
+	if err != nil || c == nil {
+		return err
+	}
+	count := 0
+	for id := range e.recs {
+		r := &e.recs[id]
+		if r.op != ir.OpCallC {
+			continue
+		}
+		stack, maybe := c.bridgeMasks(id)
+		if stack|maybe == 0 {
+			continue
+		}
+		n := int(r.n) - 1
+		if e.callFloats(r) != 0 {
+			// The adapter is the C callee, and the target its first
+			// argument.
+			stack, maybe, n = stack<<1, maybe<<1, n+1
+		}
+		if e.areaBridges == nil {
+			e.areaBridges = make(map[uint32]areaBridgeMasks)
+		}
+		e.areaBridges[uint32(id)] = areaBridgeMasks{stack: stack, maybe: maybe}
+		count = max(count, n)
+	}
+	if len(e.areaBridges) != 0 {
+		e.stack.reserveRecord(int32(areaRecordWords(count)))
+	}
+	return nil
 }

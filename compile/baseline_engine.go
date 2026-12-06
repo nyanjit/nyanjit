@@ -245,7 +245,11 @@ type baselineEngine struct {
 	// storePointers: the function has an OpStorePointer (store_pointer.go);
 	// wb holds its slow paths' save slots and symbols.
 	storePointers bool
-	wb            baselineWriteBarrier
+	// areaBridges holds the masks of the C calls with stack-derived
+	// arguments in a Go-managed function, which go through the area
+	// bridge (stack_bridge.go), by record.
+	areaBridges map[uint32]areaBridgeMasks
+	wb          baselineWriteBarrier
 }
 
 // archID values: targets whose hot paths the engine calls directly.

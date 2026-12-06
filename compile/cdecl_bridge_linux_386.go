@@ -4,6 +4,7 @@ package compile
 
 import (
 	"reflect"
+	"unsafe"
 
 	"github.com/moriyoshi/nyanjit/backend/execution"
 )
@@ -75,4 +76,22 @@ func cdeclCallBridge7(encoded uint64, a0 uint64, a1 uint64, a2 uint64, a3 uint64
 
 func cdeclCallBridge8(encoded uint64, a0 uint64, a1 uint64, a2 uint64, a3 uint64, a4 uint64, a5 uint64, a6 uint64, a7 uint64) uint64 {
 	return cdeclForeignCall(encoded, a0, a1, a2, a3, a4, a5, a6, a7)
+}
+
+// cdeclCallAreaBridgeAddress returns the 386 area bridge's entry
+// (stack_bridge.go).
+func cdeclCallAreaBridgeAddress() uintptr { return cdeclCallAreaBridgeEntry }
+
+var cdeclCallAreaBridgeEntry = reflect.ValueOf(cdeclCallAreaBridge).Pointer()
+
+// cdeclCallAreaBridge is cCallAreaBridge for 386, whose generated callers
+// pass uint64 slots: region is the low word of the first, and the result
+// keeps EDX.
+func cdeclCallAreaBridge(region unsafe.Pointer, _ uint32, layout uint64) uint64 {
+	var c areaCall
+	var words [32]uintptr
+	callee, n := c.enter(region, layout, words[:])
+	lo, hi := execution.CallForeignPair(callee, words[:n])
+	c.leave(region)
+	return execution.Wide(lo, hi)
 }

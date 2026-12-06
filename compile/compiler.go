@@ -263,7 +263,11 @@ func lowerFunctionMode(ops []instruction, leaves []scopeEvent, arity, result int
 	if len(context) > 0 && context[0] != nil {
 		bindVariableHomes(&program, context[0].source, 0, context[0].homes, context[0].facts)
 	}
-	if err := bridgeManagedCCalls(&program, options, kind); err != nil {
+	var bridges stackBridgeView
+	if len(context) > 0 && context[0] != nil {
+		bridges.plan = context[0].bridges
+	}
+	if err := bridgeManagedCCalls(&program, options, kind, bridges); err != nil {
 		return loweringResult{}, err
 	}
 	if programStorePointers(&program) {

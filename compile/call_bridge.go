@@ -13,9 +13,12 @@ import (
 // The original target and C arguments become arguments to a Go ABI helper;
 // that helper uses the runtime-aware foreign call boundary.
 //
+// A C call with stack-derived arguments, which bridges says, goes through
+// the area bridge instead (stack_bridge.go).
+//
 // It also prepares the program's SelectedStorePointers for kind
 // (prepareStorePointers), which every caller needs after selection too.
-func bridgeManagedCCalls(program *machineProgram, options compileOptions, kind emissionKind) error {
+func bridgeManagedCCalls(program *machineProgram, options compileOptions, kind emissionKind, bridges stackBridgeView) error {
 	if err := prepareStorePointers(program, options, kind); err != nil {
 		return err
 	}
@@ -35,6 +38,10 @@ func bridgeManagedCCalls(program *machineProgram, options compileOptions, kind e
 		if ins.Op != mCallC {
 			program.Instructions = append(program.Instructions, ins)
 			continue
+		}
+		var area areaBridgeMasks
+		if options.ManagedCalls {
+			area = bridges.masks(program, &ins)
 		}
 
 		// Both LoongArch LP64D and RISC-V LP64 pass even unsigned 32-bit C
@@ -77,6 +84,20 @@ func bridgeManagedCCalls(program *machineProgram, options compileOptions, kind e
 			program.Values = append(program.Values, adapter)
 			ins.Args = append([]int{id}, ins.Args...)
 			ins.Imm = 0
+			area.stack, area.maybe = area.stack<<1, area.maybe<<1
+		}
+		if area.stack|area.maybe != 0 {
+			wide := uint16(0)
+			for arg, id := range ins.Args[1:] {
+				if program.Values[id].Words == 2 {
+					wide |= 1 << arg
+				}
+			}
+			if err := lowerAreaBridge(program, &ins, bridges.plan, area, wide, options, kind); err != nil {
+				return err
+			}
+			program.Instructions = append(program.Instructions, ins)
+			continue
 		}
 		count := len(ins.Args) - 1
 		var address uintptr

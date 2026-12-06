@@ -16,7 +16,7 @@ func TestCArgumentExtensionAcrossArchitectures(t *testing.T) {
 					context = ContextGoManaged
 				}
 				opts := mustTarget(t, TargetSpec{Architecture: arch}).options(Func{Context: context, Stack: StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}})
-				if err := bridgeManagedCCalls(&p, opts, emitText); err != nil {
+				if err := bridgeManagedCCalls(&p, opts, emitText, stackBridgeView{}); err != nil {
 					t.Fatal(err)
 				}
 				extension := arch == "loong64" || arch == "riscv64"
@@ -58,7 +58,7 @@ func Test386ManagedCalleeReachesBridgeAsConstant(t *testing.T) {
 		if !program.Values[callee].Constant {
 			t.Fatal("selection materialized a managed constant callee")
 		}
-		if err := bridgeManagedCCalls(&program, options, emitText); err != nil {
+		if err := bridgeManagedCCalls(&program, options, emitText, stackBridgeView{}); err != nil {
 			t.Fatal(err)
 		}
 		call := program.Instructions[len(program.Instructions)-1]

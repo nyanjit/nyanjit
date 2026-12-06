@@ -134,7 +134,7 @@ func lowerControlProgram(b *loweringInput, options compileOptions, kind emission
 		return emissionArtifact{}, abi.EmissionReport{}, ErrInvalidFunction
 	}
 	e := NewEmitter()
-	e.source, e.homePlan, e.facts, e.scratch = b.source, b.homes, b.facts, b.scratch
+	e.source, e.homePlan, e.facts, e.scratch, e.bridges = b.source, b.homes, b.facts, b.scratch, b.bridges
 	if b.homes != nil {
 		e.reservedSlots = b.homes.ReservedSlots
 	}

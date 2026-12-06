@@ -157,6 +157,49 @@ func (e *baselineEngine) loadBridge(n int) error {
 	return nil
 }
 
+// areaBridgeCall stores a C call's record, whose callee and arguments are
+// in registers, and calls the area bridge with the region and the layout
+// in the first two Go argument registers of effect (stack_bridge.go).
+func (e *baselineEngine) areaBridgeCall(effect abi.CallEffect, callee int8, words []int8, area areaBridgeMasks) {
+	record := e.stack.recordSlot()
+	store := func(reg int8, word int) {
+		e.put(bPhys{k: pkSpill, a: reg, w: 64, imm: uint64(record) + uint64(word)})
+	}
+	store(callee, areaRecordCallee)
+	for k, reg := range words {
+		store(reg, areaRecordArguments+k)
+	}
+	region, _ := e.arch.register(effect.ArgumentRegisters[0])
+	layout, _ := e.arch.register(effect.ArgumentRegisters[1])
+	e.put(bPhys{k: pkSlotAddress, a: region, w: 64, imm: uint64(e.stack.first)})
+	store(region, areaRecordRaw)
+	e.put(bPhys{k: pkConst, a: layout, w: 64, imm: areaHeader(len(words), area, 0)})
+	store(layout, areaRecordHeader)
+	e.put(bPhys{k: pkConst, a: layout, w: 64, imm: e.areaLayout()})
+	e.alloc.used |= regBit(region) | regBit(layout)
+	e.loadAreaBridge()
+	e.put(bPhys{k: pkCall, sub: uint8(ir.OpCallGo)})
+}
+
+// areaLayout is the layout word of the function's area bridge calls: the
+// areas are the slots from e.stack.first, and the record follows them.
+func (e *baselineEngine) areaLayout() uint64 {
+	region := 8 * int(e.stack.recordSlot()-e.stack.first)
+	return areaLayout(region, region, e.options.Harden)
+}
+
+// loadAreaBridge loads the area bridge into the call target register, as
+// loadBridge does a gateway.
+func (e *baselineEngine) loadAreaBridge() {
+	reg, w := e.m.callTarget, uint8(64)
+	if e.target.architecture == "386" {
+		w = 32
+	}
+	e.alloc.used |= regBit(reg)
+	e.symbols = append(e.symbols, areaBridgeSymbol(e.target.architecture))
+	e.put(bPhys{k: pkSymbol, w: w, a: reg, imm: uint64(len(e.symbols) - 1)})
+}
+
 // linkBridges returns the unit's code with the gateway addresses linked,
 // and the relocations that remain for Bind.
 func (u *baselineUnit) linkBridges() ([]byte, []machine.Relocation, error) {
@@ -177,6 +220,14 @@ func (u *baselineUnit) linkBridges() ([]byte, []machine.Relocation, error) {
 				return nil, nil, err
 			}
 			bindings[r.Symbol] = uint64(address)
+			bridges = append(bridges, r)
+			continue
+		}
+		if address, ok := areaBridgeLink(u.architecture, r.Symbol); ok {
+			if address == 0 {
+				return nil, nil, ErrBackendLimit
+			}
+			bindings[r.Symbol] = address
 			bridges = append(bridges, r)
 			continue
 		}
@@ -274,20 +325,29 @@ func i386BridgeCall(e *baselineEngine, i uint32, r *bRec) error {
 			mask |= 1 << (k + shift)
 		}
 	}
-	if adapter >= 0 {
+	area, bridged := e.areaBridges[i]
+	if bridged {
+		i386AreaRecord(e, args, adapter, uint16(mask), area)
+	} else if adapter >= 0 {
 		e.put(bPhys{k: pkSymbol, w: 32, a: x86EAX, imm: uint64(adapter)})
 		e.put(bPhys{k: pkOp, sub: i386ArgStore, w: 32, a: x86EAX, imm: 0})
 		i386StoreBridgeWord(e, args[0], 8, false)
 	} else {
 		i386StoreBridgeWord(e, args[0], 0, false)
 	}
-	e.put(bPhys{k: pkConst, a: x86EAX, imm: mask})
-	e.put(bPhys{k: pkOp, sub: i386ArgStore, w: 32, a: x86EAX, imm: 4})
-	for k, v := range args[1:] {
-		i386StoreBridgeWord(e, v, uint64(8*(k+1+shift)), e.valueBits(v) == 64)
-	}
-	if err := e.loadBridge(len(args) - 1 + shift); err != nil {
-		return err
+	results := uint64(8 * (len(args) + shift))
+	if bridged {
+		results = 16
+		e.loadAreaBridge()
+	} else {
+		e.put(bPhys{k: pkConst, a: x86EAX, imm: mask})
+		e.put(bPhys{k: pkOp, sub: i386ArgStore, w: 32, a: x86EAX, imm: 4})
+		for k, v := range args[1:] {
+			i386StoreBridgeWord(e, v, uint64(8*(k+1+shift)), e.valueBits(v) == 64)
+		}
+		if err := e.loadBridge(len(args) - 1 + shift); err != nil {
+			return err
+		}
 	}
 	e.put(bPhys{k: pkCall, sub: uint8(ir.OpCallGo)})
 	a.hasCall, a.flags = true, true
@@ -310,7 +370,7 @@ func i386BridgeCall(e *baselineEngine, i uint32, r *bRec) error {
 	if a.vs[i].next == noValue {
 		return nil
 	}
-	e.put(bPhys{k: pkOp, sub: i386GoResult, imm: uint64(8 * (len(args) + shift))})
+	e.put(bPhys{k: pkOp, sub: i386GoResult, imm: results})
 	if e.recs[i].bits == 64 {
 		dst := e.def(i, bankFP, 0)
 		e.put(bPhys{k: pkOp, sub: i386PairToX, a: dst})
@@ -323,6 +383,52 @@ func i386BridgeCall(e *baselineEngine, i uint32, r *bRec) error {
 	}
 	e.defined(i)
 	return nil
+}
+
+// i386AreaRecord stores the call record of Go-managed C call args (the
+// target, then the arguments) for the area bridge, and the bridge's two
+// uint64 argument slots: the region and the layout (stack_bridge.go). With
+// float passing the adapter, symbol adapter, is the callee. Each record
+// word is 8 bytes, a 32-bit value zero-extended through XMM0.
+func i386AreaRecord(e *baselineEngine, args []uint32, adapter int, wide uint16, area areaBridgeMasks) {
+	record := uint64(e.stack.recordSlot())
+	spill := func(word int) {
+		e.put(bPhys{k: pkSpill, a: x86X0, w: 64, imm: record + uint64(word)})
+	}
+	narrow := func(word int) {
+		e.put(bPhys{k: pkMove, a: x86X0, b: x86EAX})
+		spill(word)
+	}
+	store := func(v uint32, word int) {
+		if e.valueBits(v) == 64 {
+			e.load(x86X0, v)
+		} else {
+			e.load(x86EAX, v)
+			e.put(bPhys{k: pkMove, a: x86X0, b: x86EAX})
+		}
+		spill(word)
+	}
+	words := args[1:]
+	if adapter >= 0 {
+		e.put(bPhys{k: pkSymbol, w: 32, a: x86EAX, imm: uint64(adapter)})
+		narrow(areaRecordCallee)
+		words = args
+	} else {
+		store(args[0], areaRecordCallee)
+	}
+	for k, v := range words {
+		store(v, areaRecordArguments+k)
+	}
+	e.put(bPhys{k: pkConst, a: x86X0, imm: areaHeader(len(words), area, wide)})
+	spill(areaRecordHeader)
+	e.put(bPhys{k: pkSlotAddress, a: x86EAX, w: 32, imm: uint64(e.stack.first)})
+	narrow(areaRecordRaw)
+	e.put(bPhys{k: pkOp, sub: i386ArgStore, w: 32, a: x86EAX, imm: 0})
+	layout := e.areaLayout()
+	for k, imm := range [3]uint64{0, uint64(uint32(layout)), layout >> 32} {
+		e.put(bPhys{k: pkConst, a: x86EAX, imm: imm})
+		e.put(bPhys{k: pkOp, sub: i386ArgStore, w: 32, a: x86EAX, imm: uint64(4 + 4*k)})
+	}
 }
 
 // i386StoreBridgeWord stores v to the call area at off: all 64 bits when

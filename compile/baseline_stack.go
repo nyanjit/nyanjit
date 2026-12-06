@@ -22,12 +22,26 @@ type baselineStack struct {
 	// first is the number of slots reserved below the areas: one on arm64
 	// for an AAPCS64 frame record's LR (frameRecord).
 	first int32
+	// record is the number of slots above the areas that hold the area
+	// bridge's call record (stack_bridge.go); the prologue leaves them.
+	record int32
 }
 
 func (s *baselineStack) reset() {
 	s.areas, s.base, s.align = s.areas[:0], s.base[:0], s.align[:0]
-	s.block, s.slots, s.first = 0, 0, 0
+	s.block, s.slots, s.first, s.record = 0, 0, 0, 0
 }
+
+// reserveRecord reserves words slots above the areas for the area bridge's
+// call record, in place of any reserved before.
+func (s *baselineStack) reserveRecord(words int32) {
+	s.slots += words - s.record
+	s.record = words
+}
+
+// recordSlot is the first slot of the call record, which follows the
+// areas.
+func (s *baselineStack) recordSlot() int32 { return s.slots - s.record }
 
 // reserve keeps the first n slots out of the areas and the spills.
 func (s *baselineStack) reserve(n int32) {
@@ -70,20 +84,20 @@ func (s *baselineStack) check(e *baselineEngine) error {
 
 // zeroRecords is the number of prologue records that zero the areas.
 func (s *baselineStack) zeroRecords() int {
-	if s.slots == s.first {
+	if s.slots-s.record == s.first {
 		return 0
 	}
-	return 1 + int(s.slots-s.first)
+	return 1 + int(s.slots-s.record-s.first)
 }
 
 // zero appends the records that zero every area slot through the transit
 // register, which holds no entry argument on any target.
 func (s *baselineStack) zero(e *baselineEngine, add func(bPhys)) {
-	if s.slots == s.first {
+	if s.slots-s.record == s.first {
 		return
 	}
 	add(bPhys{k: pkConst, a: e.m.transit, w: 64})
-	for slot := s.first; slot < s.slots; slot++ {
+	for slot := s.first; slot < s.slots-s.record; slot++ {
 		add(bPhys{k: pkSpill, a: e.m.transit, w: 64, imm: uint64(slot)})
 	}
 }

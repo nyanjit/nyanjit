@@ -63,6 +63,16 @@ func (f *stackFixture) below(v int, n int64) *ir.PredicateExpr {
 
 func stackFixtureProgram(t testing.TB, bits uint8, build func(f *stackFixture)) *ir.SealedProgram {
 	t.Helper()
+	areas := []ir.StackArea{{Bytes: 64, Align: 8}, {Bytes: 16, Align: 8}}
+	if bits == 32 {
+		areas[0].Align, areas[1].Align = 4, 4
+	}
+	return stackFixtureProgramAreas(t, bits, areas, build)
+}
+
+// stackFixtureProgramAreas is stackFixtureProgram with the given areas.
+func stackFixtureProgramAreas(t testing.TB, bits uint8, areas []ir.StackArea, build func(f *stackFixture)) *ir.SealedProgram {
+	t.Helper()
 	f := &stackFixture{r: newRawIR(), bits: bits}
 	f.entry = f.r.pb.Entry()
 	f.x = f.r.pb.Param(f.entry, ir.Scalar(bits))
@@ -77,10 +87,7 @@ func stackFixtureProgram(t testing.TB, bits uint8, build func(f *stackFixture)) 
 			ins.Op, ins.Symbol = ir.OpStackAddress, ""
 		}
 	}
-	p.StackAreas = []ir.StackArea{{Bytes: 64, Align: 8}, {Bytes: 16, Align: 8}}
-	if bits == 32 {
-		p.StackAreas[0].Align, p.StackAreas[1].Align = 4, 4
-	}
+	p.StackAreas = areas
 	out, err := ir.SealOwned(p)
 	if err != nil {
 		t.Fatal(err)
@@ -151,8 +158,22 @@ var stackAddressCases = []stackAddressCase{
 		f.callGo(f.entry, f.sa(f.entry, 0))
 		f.r.pb.Return(f.entry, f.x)
 	}},
-	{"passed to a C call", compile.ErrUnsupported, func(f *stackFixture) {
-		f.call(f.entry, ir.OpCallC, f.sa(f.entry, 0))
+	{"the target of a C call", compile.ErrUnsupported, func(f *stackFixture) {
+		f.r.pb.Append(f.entry, ir.Instruction{Op: ir.OpCallC, Args: []int{f.sa(f.entry, 0), f.x}})
+		f.r.pb.Return(f.entry, f.x)
+	}},
+	{"a narrow argument of a C call", compile.ErrUnsupported, func(f *stackFixture) {
+		narrow := f.r.pb.Append(f.entry, ir.Instruction{Op: ir.OpCastUnsigned, Bits: f.bits / 2, A: f.sa(f.entry, 0)})
+		f.call(f.entry, ir.OpCallC, narrow)
+		f.r.pb.Return(f.entry, f.x)
+	}},
+	{"passed to a C call and live after it", compile.ErrUnsupported, func(f *stackFixture) {
+		a := f.sa(f.entry, 0)
+		f.call(f.entry, ir.OpCallC, a)
+		f.r.pb.Return(f.entry, f.load(f.entry, a))
+	}},
+	{"passed to a system call", compile.ErrUnsupported, func(f *stackFixture) {
+		f.r.pb.Append(f.entry, ir.Instruction{Op: ir.OpSyscall, Args: []int{f.constant(f.entry, 39), f.sa(f.entry, 0)}})
 		f.r.pb.Return(f.entry, f.x)
 	}},
 	{"returned", compile.ErrUnsupported, func(f *stackFixture) {
@@ -244,6 +265,17 @@ var stackAddressCases = []stackAddressCase{
 		f.r.pb.Branch(head, &ir.PredicateExpr{Kind: ir.PredicateCompare, Condition: ir.BranchBelow, Value: next, Other: end, WithValue: true}, head, []int{next}, exit, nil)
 		f.callGo(exit, f.x)
 		f.r.pb.Return(exit, f.load(exit, f.op(exit, ir.OpAdd, f.sa(exit, 0), f.constant(exit, 8))))
+	}},
+	{"passed to a C call", nil, func(f *stackFixture) {
+		f.call(f.entry, ir.OpCallC, f.sa(f.entry, 0))
+		f.r.pb.Return(f.entry, f.x)
+	}},
+	{"passed to C calls with clean and maybe arguments", nil, func(f *stackFixture) {
+		m := f.selectValue(f.entry, f.x, f.op(f.entry, ir.OpAdd, f.sa(f.entry, 1), f.constant(f.entry, 8)), f.x)
+		r := f.call(f.entry, ir.OpCallC, f.x, m, f.op(f.entry, ir.OpSub, f.sa(f.entry, 1), f.sa(f.entry, 0)))
+		// r is 64 bits: two words on 386.
+		f.call(f.entry, ir.OpCallC, f.sa(f.entry, 1), r, f.op(f.entry, ir.OpAdd, f.sa(f.entry, 0), f.constant(f.entry, 64)))
+		f.r.pb.Return(f.entry, f.load(f.entry, f.sa(f.entry, 1)))
 	}},
 	{"product used before the call", nil, func(f *stackFixture) {
 		m := f.op(f.entry, ir.OpMul, f.sa(f.entry, 0), f.constant(f.entry, 2))

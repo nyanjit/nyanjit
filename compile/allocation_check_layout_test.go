@@ -127,7 +127,9 @@ type originalBaselineEngine struct {
 	frameValues, frameAddress bool
 	// OpStorePointer (store_pointer.go).
 	storePointers bool
-	wb            baselineWriteBarrier
+	// The area bridge (stack_bridge.go).
+	areaBridges map[uint32]areaBridgeMasks
+	wb          baselineWriteBarrier
 }
 
 func TestAllocationCheckerDisabledProgramLayout(t *testing.T) {

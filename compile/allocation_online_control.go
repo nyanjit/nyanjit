@@ -371,7 +371,7 @@ func allocateOnlineControl(e *Emitter, options compileOptions, kind emissionKind
 		if s := step.segment; s != nil {
 			bindVariableHomes(&program, e.source, s.start, e.homePlan, e.facts)
 		}
-		if bridgeManagedCCalls(&program, options, kind) != nil {
+		if bridgeManagedCCalls(&program, options, kind, e.bridgeView(step.segment)) != nil {
 			return onlineControl{}, false, nil
 		}
 		program.ReservedSlots = e.homeSlots

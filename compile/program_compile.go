@@ -40,6 +40,9 @@ type loweringInput struct {
 	// threaded holds the threaded program's instructions, which Lower
 	// returns to its pool once the input is done (see release).
 	threaded *threadedStorage
+	// bridges is the area bridge plan of source (stack_bridge.go), which
+	// each lowering plans for its options.
+	bridges *stackBridgePlan
 }
 
 // release ends the lowering of in: a Unit keeps only origin, promoted,
@@ -171,6 +174,9 @@ func preparedSource(source *ir.Program, sourceFacts *programFacts, promote bool,
 		return nil, nil, nil, nil, false, err
 	}
 	if snapshot != original {
+		// Legalization made snapshot: the area bridge's call record
+		// joins its stack areas.
+		reserveStackBridge(snapshot, options)
 		facts = newProgramFacts(snapshot)
 	}
 	return snapshot, facts, original, operations, promoted, nil

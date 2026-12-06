@@ -474,6 +474,8 @@ func i386CallArea(e *baselineEngine) int {
 		}
 		if r.op == ir.OpCallGo {
 			n += 8
+		} else if _, bridged := e.areaBridges[uint32(k)]; bridged {
+			n = 24 // the area bridge's region, layout and result
 		} else if e.options.ManagedCalls {
 			n = i386BridgeArea(r)
 			if e.callFloats(r) != 0 {

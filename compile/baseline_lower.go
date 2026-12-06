@@ -627,6 +627,14 @@ func (e *baselineEngine) call(i uint32, r *bRec) error {
 	}
 	if r.op == ir.OpSyscall {
 		e.put(bPhys{k: pkSyscall})
+	} else if area, ok := e.areaBridges[i]; bridge && ok {
+		// The gateway's arguments, the callee first, become the call
+		// record; the area bridge takes the region and the layout.
+		callee, words := dsts[0], dsts[1:len(args)]
+		if adapterReg >= 0 {
+			callee, words = adapterReg, dsts[:len(args)]
+		}
+		e.areaBridgeCall(effect, callee, words, area)
 	} else if bridge {
 		n := int(r.n) - 1
 		if adapter >= 0 {
