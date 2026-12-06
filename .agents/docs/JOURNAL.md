@@ -10669,3 +10669,48 @@ allocation-checker and poison builds; the 2,000-seed scoped-variable sweep
 with the two new configurations; QEMU (root, compile, irconform) on amd64,
 386, riscv64, loong64 and ppc64le. The listing differential (default mode)
 changes 296 to 589 rows per target, the declaration stores.
+
+## 2026-12-06 — arm64: shifted-register ORR, EOR and AND
+
+wao's request (2026-12-06), with Cortex-X925 measurements (core 7):
+`orr`/`eor w, w, w, lsl #k` take 1 cycle for any k; `add w, w, w, lsl
+#k` takes 1 for k <= 4 and 2 for k > 4, and in a load-to-use chain (two
+`ldrb`, combine, `and`, next address) costs about a cycle more per step
+than `lsl` plus `orr`. wao had rewritten disjoint `(x << k) | y` into an add
+so that the engine's shift-into-add fold fired: instructions -2.5%, but
+sqlite 2.4% slower (1197.1 -> 1225.8 ms, every pair; f412's get2byte and
+varint decoding, `add w0, w0, w3, lsl #8` after `ldrb`), and the memory
+benchmark 4.1% faster. A shifted ORR or EOR keeps the saved instruction
+without the add's latency.
+
+**Approved FORMS rows** (user, 2026-12-06): `OpScaled` takes its operation
+from `Arithmetic`: ADD (OpAdd, or unset as before), AND, ORR or EOR, each
+with C shifted left by log2(Imm), in the W and X forms; other operations are
+rejected. No new identifier. `validScaled` is shared by the encoders and
+the size function.
+
+**Rule:** `shiftFoldsIntoNext` accepts an OpOr, OpXor or OpAnd as the next
+record, as it accepts an OpAdd: a left shift by a constant, read only by
+that record, becomes its shifted operand; the record is an OpAddScaled
+whose `d` names the operation (0 for add). A folded AND sets no flags and
+is not a flag source (a branch on it compares). The cap on the add fold for
+k > 4 that wao suggested is a separate decision, timed in its own tree.
+
+**Effect:** wao's prof15 functions (arm64, with SkipDeadVarInitializers as
+wao sets it): 562 shifted ORR/EOR/AND, listing lines 661,396 -> 660,834,
+62 of 1,128 functions changed. The listing differential (41,222 rows per target) changes 645 arm64 rows
+and none elsewhere.
+
+**Tests:** `TestBaselineShiftedLogicalListing` (or, xor, and, add; 32 and
+64 bits; shifts 1 to 63; the shift on either side: one instruction, no
+LSL), `TestBaselineShiftedLogicalRun` (both tiers, against a Go model) and
+`TestBaselineShiftedByteGather` (`load8(p) << 8 | load8(p+1)`: two loads and
+`orr w, w, w, lsl #8`). main fails the logical shapes and the gather.
+
+**Planted faults:** EOR encoded as ORR (2,024 failures), the operation
+dropped from the record so every fold is an ADD (8,646), the W and X forms
+swapped (19); all caught.
+
+**Verification:** vet on six targets, the host and backend suites, the
+allocation-checker and poison builds, and the 2,000-seed scoped-variable
+sweep. Only arm64 listings change, so no QEMU run was needed.

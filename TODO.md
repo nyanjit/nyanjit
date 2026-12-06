@@ -1574,6 +1574,11 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
       16-bit ones (CompareSet's sign extension);
     - a dead `cset w6, cc` right before `csel x6, x7, x8, cc` on the same
       flags (a -1 or 0 select);
+    - shifted ORR/EOR/AND done (JOURNAL 2026-12-06 "arm64: shifted-register
+      ORR, EOR and AND"). Open: capping the shift-into-add fold at k <= 4
+      (wao: a shifted add with k > 4 costs a cycle when a load feeds it, but
+      saves an instruction in throughput-bound code); wao times it in its
+      own tree before any change;
     - in f412's b-tree search loop, the loop-invariant key is reloaded from
       `[sp, #16]` twice per iteration (the top cycle sample, though likely
       skid from the compare's mispredicts);
