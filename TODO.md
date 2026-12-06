@@ -2454,3 +2454,24 @@ peephole; porting one removes its opt-ins.
 - [ ] The fbench run kernels above the former optimized tier, now
   TierOptimized's own: pressure 3.55 and many-vars 1.73 (see
   "Optimized-on-baseline" above).
+
+## Checkpoints: follow-ups (2026-12-06)
+
+Phase 1 (resume records, the sequence layer, the control primitives) is in
+(JOURNAL 2026-12-06 "Checkpoints: resume records, the sequence layer and the
+control primitives"). Open:
+- phases 2 to 4 of jao's request, each needing its own approval:
+  ReturnAddress and FrameAddress; ThreadPointer and TP-offset relocations
+  for executables; frame descriptions for `.eh_frame`;
+- floating-point control state is not saved across a resume (MXCSR control
+  bits and the x87 control word, FPCR, fcsr, FPSCR), as glibc's setjmp does
+  not; decide whether to save it;
+- ppc64le VRSAVE is saved following glibc; the ELFv2 text on preserving it
+  was not found;
+- a checkpointing function reuses no spill slot at all, not only for values
+  live across a checkpoint: larger frames than needed;
+- the allocation checker treats a sequence record as having no effects, so
+  checkpoints are not checked in the `nyanjit_alloc_check` build;
+- 386 operands built at 64 bits (the low 32 bits count) are covered by
+  lowering tests only, not by execution;
+- a program with vectors and checkpoints is scalarized at both tiers.

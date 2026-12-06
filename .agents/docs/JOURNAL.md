@@ -10714,3 +10714,93 @@ swapped (19); all caught.
 **Verification:** vet on six targets, the host and backend suites, the
 allocation-checker and poison builds, and the 2,000-seed scoped-variable
 sweep. Only arm64 listings change, so no QEMU run was needed.
+
+## 2026-12-06 — Checkpoints: resume records, the sequence layer and the control primitives
+
+jao (a C compiler on nyanjit) makes setjmp/longjmp and the ucontext
+functions compiler built-ins: under the Go ABI and freestanding it cannot
+use libc's, and libc's context functions cannot cooperate with jao's unwind
+records (jao/docs/DESIGN-unwind.md 3.2, 3.3). It asked for checkpoint
+operations, a way to run a function on another stack, return and frame
+addresses, the thread pointer and frame descriptions. This entry is phase 1.
+
+**Design decisions** (the user's, 2026-12-06):
+- One *resume record* for both setjmp buffers and contexts, three native
+  words: the resume PC, the SP and a check word, scrambled with a key. A
+  record made by CheckpointStart (a function that has not started) is the
+  same object, so no CallOnStack: Resume delivers its value in the result
+  and the first argument register.
+- Compressed with the scrambling: the state a resume needs stays in the
+  checkpointing frame, which must be live anyway. Such a function saves
+  every callee-saved register in its prologue, pins nothing, and keeps
+  everything live across the Checkpoint in slots never reused; Resume
+  restores only PC and SP and the epilogue gives the caller its values.
+  Rejected: a record holding the registers (168 bytes on arm64, 64 on
+  amd64, which fills glibc's `__jmp_buf` with no room).
+- Hardened by default: PC and SP XORed with the key and rotated, a check
+  word over both; Resume traps on a mismatch (SIGTRAP on arm64, riscv64,
+  loong64, ppc64le; SIGILL on amd64, 386). The key is an operand the program
+  supplies, never a compile-time constant (nyanjit also serves AOT, so it
+  must not own the key); rejected: a key nyanjit generates or reads through
+  a fixed symbol.
+- Not on goroutine stacks: only C-ABI functions in ContextForeign or
+  ContextExternal with a stack. GC scanning would cope (pointer-free frames),
+  but the runtime copies goroutine stacks on growth and GC shrinking and
+  cannot fix stack addresses in the record or our frames, and goroutines
+  migrate between threads. Rejected: rebasing against `g.stack.hi`.
+- A sequence layer between the emitters and the assemblers (the user: the
+  whole-sequence assembler methods proposed first did not fit the
+  assembler): five machine primitives (OpStackPointer, OpSetStackPointer,
+  OpLocalAddress, OpJumpRegister, OpTrap) encoded by every target through
+  `Control(machine.Instruction) error`, and package `backend/sequence`
+  (RecordWords, Target, Checkpoint, CheckpointStart, Resume) composing them
+  once for all targets; each target publishes `Sequences()`.
+  `backend.NoRegister` names an absent register. Target-specific sequences
+  (Arm extensions) belong in that layer too.
+- All six backends support it equally (the user).
+
+**Approved identifiers:** `ir.OpCheckpoint` (A record, B key),
+`ir.OpCheckpointStart` (Args record, stack top, entry, key), `ir.TermResume`
+(Args record, value, key), `ir.ProgramBuilder.Resume`,
+`Builder.Checkpoint/CheckpointStart/Resume` (root and builder), the five
+machine opcodes, `Control` on all twelve assemblers, `backend.NoRegister`,
+the `sequence` package and six `Sequences()`. (`op.OpCheckpoint` and
+`op.OpCheckpointStart` exist because ir opcodes alias backend/op.)
+
+**Lowering:** the baseline engine on all six targets, both tiers; a program
+with checkpoints never goes to the SSA pipeline. A checkpoint is a call that
+clobbers every register; values live across it are spilled to slots never
+reused (no slot reuse at all in such functions); dirty Var parts are written
+back. The sequence is one physical record whose size is the sum of the
+machine sizes; jump immediates are relative to the sequence start. On
+ppc64le a checkpointing function also saves CR2-CR4, v20-v31 and VRSAVE
+(as glibc's setjmp does; the engine never saves them otherwise), also on its
+tail-call path. Hardened functions get a speculation barrier at the landing.
+
+**Tests:** the primitives (FORMS rows on all six targets, size agreement,
+objdump/x/arch decoding), the sequences (encoding and size on every target,
+an interpreter model that flips every record bit, host execution on arm64
+and amd64), the IR and builders (validation, 33 rejections), and the engine:
+setjmp/longjmp with values 7, 0 and all-ones, hardened; 40 integer and 24
+FP values across a resume through a chain that clobbers callee-saved
+registers; Vars in a loop; a Var home overwritten after the checkpoint; a
+caller's callee-saved values through a 3-deep chain; three checkpoints in
+one function; CheckpointStart ping-pong and an entry resuming the original
+record; traps in a child process with the expected signal; ErrUnsupported
+for Go ABI, ContextNative, ContextGoManaged and StackNoUse; listings that
+every callee-saved register is saved and nothing pinned; ppc64le CR2, v20 and
+VRSAVE through a native frame. Native and under QEMU on amd64, 386, riscv64,
+loong64 and ppc64le (POWER8 and POWER10).
+
+**Planted faults:** partial callee-saved saves, pinning left on, values
+keeping registers across the checkpoint, the trap branch removed, slot
+reuse, a value lent a Var's home (first missed; TestCheckpointVarHome added),
+no ppc64le extra saves, VRSAVE dropped: all caught.
+
+**Byte identity:** programs without checkpoints produce identical code
+(listing harness, six targets, both tiers, six configurations, 247,332 rows).
+Verification: vet on six targets (root and backend), host and backend
+suites, alloc-check and poison builds, the 2,000-seed Var sweep, the
+six-target listing differential (41,222 rows each, unchanged), and QEMU
+root, compile and irconform on amd64, 386, riscv64, loong64 and ppc64le:
+all pass.
