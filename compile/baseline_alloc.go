@@ -85,6 +85,10 @@ type baselineAllocState struct {
 	// shifted is an OpShiftLeft of the current block that the next record,
 	// an OpAdd, absorbs (shiftFoldsIntoNext), or noValue.
 	shifted uint32
+	// selectOnly is the block's flag source when it is an OpCompare whose
+	// only reader is an OpSelect's condition (noteCompare): when the select
+	// reads the flags, the compare's value is dead (dropCompareSet).
+	selectOnly uint32
 	// extended is a narrow load of the current block that the next record,
 	// an OpSignExtend, absorbs (loadExtendsIntoNext), or noValue.
 	extended uint32
@@ -2205,7 +2209,7 @@ func (e *baselineEngine) enterBlock(b int32) {
 	a := &e.alloc
 	blk := &e.blocks[b]
 	a.regVal = emptyRegVal
-	a.folded, a.shifted, a.extended = noValue, noValue, noValue
+	a.folded, a.shifted, a.extended, a.selectOnly = noValue, noValue, noValue, noValue
 	a.free = e.m.allocatable &^ a.pinned
 	a.poolFree = append(a.poolFree[:0], a.pool...)
 	a.vpoolFree = append(a.vpoolFree[:0], a.vpool...)
