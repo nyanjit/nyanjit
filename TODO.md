@@ -2500,3 +2500,17 @@ control primitives"). Open:
 - 386 operands built at 64 bits (the low 32 bits count) are covered by
   lowering tests only, not by execution;
 - a program with vectors and checkpoints is scalarized at both tiers.
+
+## Go pointer stores: follow-ups (2026-12-06)
+
+The write barrier is in (JOURNAL 2026-12-06 "Go pointer stores with Go's
+write barrier (for Ekuma)"). Open:
+- each new Go release: re-verify `gcWriteBarrier`'s register convention and
+  clobbers, re-measure the barrier chain's frames, then widen the
+  `go1.27 && !go1.28` constraint;
+- entry through `Code.Call` into a ContextNative function with
+  OpStorePointer is untested (the frame cap budgets for its gateway);
+- the online allocator (an internal switch) falls back to the direct walk
+  for programs with OpStorePointer;
+- a lost type descriptor through an interface's type word cannot be shown
+  by the tests (reflect caches the types they build).

@@ -11022,3 +11022,82 @@ suites, alloc-check and poison builds, the 2,000-seed Var sweep, the
 six-target listing differential against main (41,222 rows each, unchanged),
 and QEMU root, compile and irconform on amd64, 386, riscv64, loong64 and
 ppc64le: all pass.
+
+## 2026-12-06 — Go pointer stores with Go's write barrier (for Ekuma)
+
+Ekuma's JavaScript JIT compiles to NyanJIT Go-ABI leaf functions that store
+Go pointers into Go heap memory. Without a barrier it refused to run compiled
+code while the GC marked: 66% of entries on DeltaBlue, 67% Earley, 18%
+Splay, 15% RayTrace, 12% Boyer.
+
+**Preemption contract** (verified in go1.27.4 sources; published in the
+README on the user's word): a signal landing in code without funcinfo is no
+async safe point (`doSigPreempt`, `isAsyncSafePoint`); generated code has no
+stack-check prologue; registered managed frames are FuncFlagAsm with
+UnsafePoint -2; `setGCPhase` runs only with the world stopped. So code
+entered through LeafFunc or Func that makes no CallGo is not preempted,
+scanned or moved, and `runtime.writeBarrier` does not change during a run;
+any CallGo ends this. It rests on runtime behaviour, not a specification.
+Checkpoints are irrelevant there (C ABI, ContextForeign/External only).
+
+**Design decisions** (the user, 2026-12-06):
+- Inline barrier, as compiled Go does: test `runtime.writeBarrier`; if set,
+  call `runtime.gcWriteBarrier2`, write the new value to slot 0 and the old
+  `*A` (loaded after the call) to slot 1, then the plain store. Rejected:
+  calling a user Go function from leaf code (a callee can grow the stack or
+  be preempted through the unregistered frame, and has safe points, so the
+  GC phase could change and register-held pointers would be invisible).
+- Opt-in build tag `nyanjit_go_write_barrier`, linux/arm64 and amd64, Go
+  versions with a verified barrier protocol only (go1.27; the constraint is
+  `go1.27 && !go1.28`); elsewhere ErrUnsupported. The register convention
+  is not covered by Go's linkname promise (it changed in 1.21), hence the
+  gate; `writeBarrier` and `gcWriteBarrier2` themselves are push-linknamed.
+- Go-ABI functions in ContextNative (LeafFunc, Func) and ContextGoManaged;
+  both tiers, with the SSA pipeline lowering it natively.
+- Single-word stores; an interface is two (the type word too: types built
+  by reflect live in the GC heap); strings and slices barrier the data word.
+
+**Approved identifiers:** `op.OpStorePointer` (ir alias), root
+`Builder.StorePointer(address, value Value)`, `builder.Builder.StorePointer(
+address, value Value) error`, `machine.SelectedStorePointer`.
+
+**Lowering.** Fast path: the flag's address (a Template-linked symbol, or
+the address in SSA native emission), a 32-bit load, a branch (arm64 CBNZ;
+amd64 CMP and JNZ), the store. Slow path after the epilogue: save the
+registers the call may clobber that hold values (arm64 X25, X27, X16/X17 and
+all FP/SIMD at 128 bits when vectors live; amd64 R11 and all XMM), call
+`gcWriteBarrier2`, fill the slots (arm64 buffer in X25, amd64 in R11),
+restore, jump back. The baseline engine emits the call as a one-instruction
+sequence record; the SSA pipeline selects `SelectedStorePointer` and its
+control emitter places the stubs after the last return. Frame caps from the
+runtime's measured frames against Go's 800-byte nosplit allowance: 464 bytes
+on arm64 (chain 280 + gateway 32, 24 margin), 576 on amd64 (chain 176 + 8 +
+16, 32 margin).
+
+**Tests.** `TestStorePointerGC`: six scenarios (Ekuma's move pattern; over
+256 stores per call so the buffer flushes; 26 integers and 20 floats live;
+interfaces of a reflect type; vectors live; a pointer held only on the Go
+stack) in 11 configurations (LeafFunc and managed Func, engine and SSA,
+Lower and Stream, hardened), each child under `gccheckmark=1,clobberfree=1`
+with GOGC 1 and continuous `runtime.GC`; listings of both paths on both
+targets and tiers; FP saves; refusals untagged and tagged; frame caps; the
+Emitter. Ekuma's standalone reproducer (`wbrepro`): plain stores fail in 1
+to 4 rounds, with the barrier 200 rounds ok natively and 30 to 50 under QEMU
+amd64, both tiers.
+
+**Planted faults** (both tiers): a plain store (caught everywhere); slot 1
+left unwritten (caught everywhere); slot 1 given the new value (only the
+Go-stack scenario and the listing catch it: Ekuma's move pattern records the
+same object, which is why that scenario was added); X25 not saved (the live
+scenario); FP registers not saved (the GC runs catch it 1 to 4 times in 75,
+since flushes rarely touch FP registers: `TestStorePointerSavesFP` is the
+deterministic witness); the flag branch inverted (caught everywhere).
+
+**Merge.** The round was built on 2b9671b and merged onto 6c6cfc5 (frame
+values): OpStorePointer follows OpFrameAddress; its IR section is §4.11.
+Verification on the merged tree: vet on six targets (root and backend),
+host and backend suites with and without the tag, alloc-check and poison
+builds, the 2,000-seed Var sweep, the six-target listing differential
+against main (41,222 rows each, unchanged), QEMU root, compile and irconform
+on amd64, 386, riscv64, loong64 and ppc64le, and the tagged StorePointer
+tests (GC scenarios included) under QEMU amd64: all pass.
