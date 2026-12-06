@@ -10601,3 +10601,71 @@ their results take high registers (amd64 REX).
 allocation-checker and poison builds; QEMU (root, compile, irconform) on
 amd64, 386, riscv64, loong64 and ppc64le; the 2,000-seed scoped-variable
 sweep, and 500 seeds under QEMU on amd64.
+
+## 2026-12-06 — Dead initial zeros become opt-in
+
+The user kept the dead initial zeros (JOURNAL 2026-12-04, 7db41f6; wao's
+timing was layout noise around zero with up to 4% fewer instructions),
+but opt-in: writing every Var's initial value is the default, because a
+frame then holds no stale data from earlier code in a Var's register or
+home, which the user values for robustness. Approved API (2026-12-06):
+
+    // In compile.Func:
+    SkipDeadVarInitializers bool
+
+**Rule:** `skipInit` is the option without `Harden`. With it the engine
+behaves as 7db41f6 made it (deadPinnedSets, no move for a pinned Set
+nothing reads). Without it a pinned Set always moves its value, and the
+declaration's Set of an unpinned part with a constant initial value stores
+it to the part's home at once (`writeBack` in `setVar`); a non-constant
+initial value is already the content of the register that holds it. That
+is stronger than the behavior before 7db41f6, which left the last Var of
+each initialization chain dirty and let edge liveness drop a store every
+successor overwrote. The first version stored every initial value at its
+declaration; the gate showed it forcing a home and a store on a Var that
+lives in a register (`TestARM64MutableParameterUsesResultRegister`), so
+the store is for constants, which exist in no register.
+The constant rule of 7db41f6 (a constant names no part) stays in both
+modes: with the declaration store it no longer decides whether a zero is
+written. The SSA pipeline writes the zeros too (14 of 14 in the test
+shape, NYANJIT_INTERNAL_OPTIMIZED=ssa).
+
+Rejected: restoring the pre-7db41f6 code as the default (it did not write
+every initial value, so the option's contract would not hold); an option
+in the opposite sense, opting in to zeroing (the safe behavior should not
+need a setting); zeroing every Var home in the prologue once the frame is
+known (exact, but it inserts records after layout).
+
+**Effect:** wao's 1,128 functions (arm64, listed with the option set) are
+byte-identical to main; by default they grow from 661,396 to 669,102
+listing lines (+1.17%), `movz #0` 30,620 -> 35,754. wao sets the option.
+
+**Tests:** `TestBaselineDeadInitialListing` checks both modes on the 14-Var
+shape and that `Harden` ignores the option (listing lengths, since blinding
+keys are random); `TestBaselineDeadInitialDefault` declares 40 Vars, more
+than arm64 pins, whose zeros nothing reads: by default all 40 are written
+before the first branch (pinned registers and home stores), with the
+option none; `TestBaselineDeadInitialRun` runs both modes at both tiers.
+The scoped-variable fuzzer gains `Compile/C/Platform/SkipInit` and
+`Foreign/C/Platform/SkipInit`, so sweeps keep covering the opt-in path.
+Two older tests change: `TestBaselinePinShareListing`, which counts the
+stack accesses pinning removes, sets the option; and
+`TestVarSymbolInitializationKeepsRelocation` accepts the symbol's second
+relocation, from the declaration's store, while still rejecting a numeric
+zero.
+
+**Planted faults:**
+- no declaration store in the default: `TestBaselineDeadInitialDefault`
+  (0 zeros written of 40); the 14-Var shape alone missed it, since its
+  Vars are pinned or read;
+- the option honored under `Harden`: the Harden check (317 against 309
+  lines);
+- dead pinned Sets skipped in the default: the 14-Var check (2 zeros);
+- the constant rule gated by the option: equivalent with the declaration
+  store, so the rule is unconditional.
+
+**Verification:** vet on six targets, the host and backend suites, the
+allocation-checker and poison builds; the 2,000-seed scoped-variable sweep
+with the two new configurations; QEMU (root, compile, irconform) on amd64,
+386, riscv64, loong64 and ppc64le. The listing differential (default mode)
+changes 296 to 589 rows per target, the declaration stores.

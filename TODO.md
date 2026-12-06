@@ -1490,9 +1490,12 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
       - prologue zeros for Wasm locals (`mov xN, #0` 5,280 and their
         stores 2,010 before the first branch, stores 0.67-0.95% of guest
         operations), done without new API (JOURNAL 2026-12-04 "Baseline
-        engine: dead initial zeros"). Left: 528 zeros, most for locals that
-        some path reads before writing; a stored constant zero could use
-        the zero register (`str xzr`) where a target has one;
+        engine: dead initial zeros"), and opt-in since 2026-12-06
+        (`Func.SkipDeadVarInitializers`; JOURNAL "Dead initial zeros
+        become opt-in"): wao sets it to keep the saving. Left: 528 zeros,
+        most for locals that some path reads before writing; a stored
+        constant zero could use the zero register (`str xzr`) where a
+        target has one;
       - from wao's poll experiment of 2026-12-04 (all polls dropped, in a
         scratch build only): sqlite 6.4% slower in cycles, f77 (the VDBE
         interpreter, about 185 cases branching back to its loop head) 32%
