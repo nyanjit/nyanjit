@@ -10804,3 +10804,96 @@ suites, alloc-check and poison builds, the 2,000-seed Var sweep, the
 six-target listing differential (41,222 rows each, unchanged), and QEMU
 root, compile and irconform on amd64, 386, riscv64, loong64 and ppc64le:
 all pass.
+
+## 2026-12-06 — wao's timings of the compare and shifted-logical rounds, and the add-fold cap dropped
+
+wao timed the frozen trees on core 5 (GOMAXPROCS=1, ABBA x4 with 5 runs
+each; checksums correct in every run). a/b and c/d ran under load from two
+orphaned fuzz processes of another project, with wao's or/xor->add
+rewrite at every count; e/f and f/g ran with that rewrite off.
+
+| Pair | sqlite | Other benchmarks | Counters | Verdict |
+|---|---|---|---|---|
+| a -> b, compares of sign extensions at 32 bits (955bca9) | 1236.0 -> 1244.0 ms (+0.65%; b lost 3 rounds, tied 1) | flat | instructions -1.17%, cycles flat | kept by the user: within the noise of a loaded host (spread within one build about 3%); re-time when quiet |
+| c -> d, compare values with an immediate (47e57c8) | 1224.3 -> 1216.1 ms (-0.67%; won 3, tied 1) | flat | instructions -0.14% | kept |
+| e -> f, shifted ORR/EOR/AND (1cfbc8e) | 1188.8 -> 1179.1 ms (-0.82%; won 4 of 4) | flat | instructions -1.06%, cycles -0.56% | kept |
+| f -> g, add fold capped at shifts of 4 | 1181.4 -> 1170.3 ms (-0.94%; won 4 of 4) | memory 127.4 -> 132.7 ms (+4.2%, all 16 runs) | instructions +0.19%, cycles -0.64%, L1i refills 40.6M -> 13.9M | dropped |
+
+**The cap (not landed).** wao measured on Cortex-X925 that `add w, w, w,
+lsl #k` with k > 4 costs a cycle more than `lsl` plus a one-cycle operation
+when a load feeds the shifted operand. Tree g turned every shift-into-add
+fold with k > 4 back into LSL plus ADD: 2,343 sites in wao's prof15
+functions, 417 functions, 2,344 more instructions. The memory benchmark,
+throughput-bound, lost 4.2%. A variant g2 capped only load-fed shifts
+(a load, or its zero or sign extension, in the block): in wao's functions
+that is 4 sites in 2 functions, so g2 is essentially f, and sqlite's gain in
+g cannot come from the load latency the cap targets. It is most likely
+layout: g changed 417 functions and the L1i refills fell threefold.
+Decision (user, 2026-12-06): drop the cap; the fold stays for every shift
+count.
+
+**Non-adjacent shift fold, measured negative.** sqlite's hottest get2byte
+loads its second byte between the shift and the OR, so the fold (next
+record only) does not apply there. wao re-emitted the shift right before
+its reader on main 0bf01db, which made it fold: 1.49% fewer instructions,
+but sqlite about 0.9% slower in both ABBA orders (1205.1 -> 1214.5 and
+1190.5 -> 1202.0 ms), other benchmarks flat. wao's load-chain
+microbenchmark agreed (ORR LSL #8 8.1 cycles per step against 8.0 for LSL
+plus ORR). nyanjit therefore does not fold a shift into a later reader;
+wao dropped the re-emission.
+
+## 2026-12-06 — Baseline engine: a compare read only by a select sets no register
+
+wao's sqlite profile on main 50b79fb showed `cset w6, cc` right before
+`csel x6, x7, x8, cc` on the same flags (226 adjacent pairs in wao's prof15
+functions): an OpCompare value whose only reader is an OpSelect's
+condition. The select already reads the compare's flags (fusedCompare,
+bFlagSelect), so the value the CSET (amd64 and 386 SETcc and MOVZX) writes
+is never read.
+
+**Rule.** When noteCompare records an OpCompare as the flag source, it
+also notes whether the compare's first reader is an OpSelect of the block
+that reads it as its condition only, with no reader after it
+(`selectOnly`), at 32 bits, or at 64 where 64-bit values take one register
+(not 386's pairs). When that select then reads the flags (fusedCompare),
+`dropCompareSet` removes the value half: a CompareSet record becomes a
+plain compare record (pkCmp; a word compare at 32 bits except on 386), and
+the pkSetCond after compareImmediate's pkCmpImm is removed. The compare's
+register holds no value, and nothing reads it. When anything between the
+compare and the select ends the flags' reuse, the select reads the value
+and the set stays. Targets: arm64, amd64 and 386, whose compare sets every
+flag whatever the condition. Not ppc64le: its plain compare record (pkCmp)
+compares CR0 signed or unsigned as the branch after it needs, so before a
+select it compared signed (`cmplw` became `cmpw` for an unsigned below); a
+first version made that mistake, and the six-target listing differential's
+classification caught it (every other changed listing only lost its set),
+before QEMU ran; planted again, `TestBaselineSelectCompareRun` fails 512
+cases under QEMU on ppc64le. riscv64 and loong64 have no flags. No API.
+
+**Effect.** wao's prof15 functions on arm64: CSET 1,711 -> 1,021 (690
+removed, including non-adjacent ones), 210 functions changed, 690
+instructions fewer. The 32 adjacent CSET-CSEL pairs left are compares whose
+value is also read elsewhere (a join or a second select).
+
+**Tests.** `TestBaselineSelectCompareListing` (arm64, amd64, 386: no set
+when only the select reads the compare; a set when the value is read again
+or an add runs in between; register and immediate operands at 32 and 64
+bits) fails 100 shapes on main; `TestBaselineSelectCompareRun` runs every
+shape at both tiers against a Go model. Planted faults: ignoring later
+readers (3,360 run and 100 listing failures), dropping the set before the
+select has read the flags (1,920 and 100), a 32-bit compare as a 64-bit one
+(192), swapped operands (1,344): all caught.
+
+**Verification.** vet on six targets, host and backend suites, alloc-check
+and poison builds, the 2,000-seed Var sweep, the six-target listing
+differential (456 rows on arm64 and amd64, 168 on 386, each removing only a
+set; riscv64, loong64 and ppc64le unchanged), and QEMU root, compile and
+irconform on amd64, 386 and ppc64le: all pass.
+
+**Timing** (wao 7db7e8d, core 5, ABBA x4 with 5 runs each in both orders,
+host under load; checksums correct): trees wao-try-20261206h (main e1ea0f4)
+against i (this change): sqlite 1218.7 -> 1214.8 ms (-0.32%) h first and
+1199.9 -> 1195.9 ms (-0.33%) i first, i won 6 of 8 rounds; calls, memory
+and vector flat or slightly better; instructions -0.19%, cycles -1.7% (one
+counted run). Kept: nothing slower, the gain agrees in both orders though it
+sits inside the host's spread (about 1.5% per run).

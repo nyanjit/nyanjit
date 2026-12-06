@@ -1573,12 +1573,28 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
       1,149 -> 72). Left: the other targets' compare values, and 8 and
       16-bit ones (CompareSet's sign extension);
     - a dead `cset w6, cc` right before `csel x6, x7, x8, cc` on the same
-      flags (a -1 or 0 select);
+      flags: done on arm64, amd64 and 386 (JOURNAL 2026-12-06 "Baseline
+      engine: a compare read only by a select sets no register"; wao CSET
+      1,711 -> 1,021, sqlite -0.3%). Left: ppc64le, whose plain compare
+      takes its signedness from the branch after it;
     - shifted ORR/EOR/AND done (JOURNAL 2026-12-06 "arm64: shifted-register
-      ORR, EOR and AND"). Open: capping the shift-into-add fold at k <= 4
-      (wao: a shifted add with k > 4 costs a cycle when a load feeds it, but
-      saves an instruction in throughput-bound code); wao times it in its
-      own tree before any change;
+      ORR, EOR and AND"). The cap on the shift-into-add fold (k <= 4) was
+      timed and dropped (JOURNAL 2026-12-06 "wao's timings of the compare
+      and shifted-logical rounds, and the add-fold cap dropped"): memory 4.2%
+      slower, and only 4 of wao's 2,343 such sites are fed by a load;
+    - sqlite's sensitivity to layout: tree g (the dropped cap) changed 417
+      functions and cut L1i refills from 40.6M to 13.9M with sqlite 0.94%
+      faster, which the cap's own rule cannot explain. Worth a look at
+      function placement and alignment for wao's hot functions;
+    - re-time the 32-bit compares round (955bca9, +0.65% on a loaded host)
+      once the host is quiet;
+    - folding a constant shift into a later and/or/xor in the same block
+      (not just the next record), as in sqlite's get2byte, where the second
+      byte's load sits between: measured negative. wao re-emitted the shift
+      before its reader on 0bf01db: -1.49% instructions but sqlite about
+      0.9% slower in both ABBA orders (1205.1 -> 1214.5, 1190.5 -> 1202.0
+      ms), so folding a just-loaded byte's shift into ORR does not pay on
+      Cortex-X925. Not to be done; wao dropped the re-emission;
     - in f412's b-tree search loop, the loop-invariant key is reloaded from
       `[sp, #16]` twice per iteration (the top cycle sample, though likely
       skid from the compare's mispredicts);
