@@ -6,6 +6,9 @@ import "iter"
 // 127 name the FP/vector register file; see VectorRegister.
 type Register uint8
 
+// NoRegister names no register: a field or operand that holds it is absent.
+const NoRegister Register = 255
+
 // VectorRegister identifies SIMD storage without aliasing a GPR ordinal.
 // number is below 64. A target whose file is smaller rejects the numbers
 // past it; only ppc64 has 64 (VSR0-63).

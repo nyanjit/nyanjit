@@ -462,6 +462,8 @@ func amd64MoveSize(d, s int8) int {
 
 func (x amd64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 	switch p.k {
+	case pkSequence:
+		return e.sequenceBytes(p)
 	case pkLabel:
 		return 0
 	case pkMove:
@@ -969,6 +971,8 @@ func amd64EncodeFast(e *baselineEngine, a *targetamd64.ByteAssembler, p *bPhys, 
 func amd64EncodeOne(e *baselineEngine, a amd64Encoder, p *bPhys, pc int, labels []int32) error {
 	r11 := breg(amd64R11)
 	switch p.k {
+	case pkSequence:
+		return encodeSequence(e.seqs, a.(machine.Assembler), p, pc)
 	case pkLabel:
 	case pkMove:
 		amd64Move(a, p.a, p.b)

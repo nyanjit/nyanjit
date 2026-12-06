@@ -343,6 +343,8 @@ func instructionText(ins Instruction) string {
 		return fmt.Sprintf("%s %d, %d, %d", name, ins.A, ins.B, ins.C)
 	case Blr:
 		return "blr"
+	case trap:
+		return "trap"
 	case dcbt:
 		return fmt.Sprintf("dcbt 0, %s", registerName(gpr, uint32(ins.B)))
 	case popcntd:

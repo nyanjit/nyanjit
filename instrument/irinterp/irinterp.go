@@ -175,6 +175,9 @@ func Run(program ir.Input, args []uint64, opts *Options) (Result, error) {
 			return Result{}, err
 		}
 	}
+	if err := checkpoints(sealed); err != nil {
+		return Result{}, err
+	}
 	m := &machine{program: sealed, ops: sealed.Instructions()}
 	if opts != nil {
 		m.opts = *opts
@@ -1093,4 +1096,22 @@ func store(address uint64, size int, order ir.ByteOrder, x uint64) {
 		}
 		memory[n] = byte(x >> shift)
 	}
+}
+
+// checkpoints rejects resume records, which the interpreter does not model:
+// a Resume would need the checkpoint's frame, not only its values.
+func checkpoints(p *ir.SealedProgram) error {
+	for i, ins := range p.Instructions() {
+		if ins.Op == ir.OpCheckpoint || ins.Op == ir.OpCheckpointStart {
+			return fmt.Errorf("%s at value %d: %w", ins.Op, i, ErrUnsupported)
+		}
+	}
+	if c := p.Control(); c != nil {
+		for i, step := range c.Steps {
+			if !step.IsLabel && step.Term == ir.TermResume {
+				return fmt.Errorf("TermResume at step %d: %w", i, ErrUnsupported)
+			}
+		}
+	}
+	return nil
 }

@@ -232,6 +232,11 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 		return 16
 	case machine.OpAtomic:
 		return atomicSize(ins, false)
+	case machine.OpStackPointer, machine.OpSetStackPointer, machine.OpLocalAddress, machine.OpJumpRegister, machine.OpTrap:
+		if _, ok := controlWord(&ins); !ok {
+			return 0
+		}
+		return 4
 	}
 	// Only GP instructions and literal data remain. Validate their common
 	// fields directly, then validate operands in the same dispatch that sizes

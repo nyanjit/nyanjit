@@ -644,6 +644,8 @@ func (p *expansion) operation(ins machine.Instruction, pc int) error {
 		return p.compareSet(ins)
 	case machine.OpReverseBytes:
 		return p.reverseBytes(ins)
+	case machine.OpStackPointer, machine.OpSetStackPointer, machine.OpLocalAddress, machine.OpJumpRegister, machine.OpTrap:
+		return p.control(ins)
 	case machine.OpOnesCount:
 		native, ok := onesCountInstruction(ins.Bits, ins.A, ins.B)
 		if !ok {
@@ -1017,7 +1019,7 @@ func (ins Instruction) writesGeneral() bool {
 	case Std, Stdx, Stdbrx, Stb, Sth, Stw, stbx, sthx, stwx, Stdu, Stdux, Cmp, Cmpl, Cmpi, Cmpli, B, Bc, Blr, Mtlr, Mtctr, Bctrl, Bctr, Sc, Mcrxrx, Sync, Isync, SpeculationBarrier, Lfd, Stfd, Lfs, stfs, lfsx, lfdx, stfsx, stfdx, Fmr, Fneg, Fabs, Lvx, Stvx, Mtcrf, Mtvsrd, Mtvsrwa, Mtvsrwz, Xscvspdpn, Xscvdpspn, Xxsldwi, Fadd, Fsub, Fmul, Fdiv, Fmadd, Fsqrt, Frsp,
 		Fcfid, Fcfidu, Fctidz, Fctiduz, Fctiwz, Fctiwuz, Fcmpu, Cror, Crnor, tableWord, stbcx, sthcx, stwcx, stdcx:
 		return false
-	case dcbt, dcbtst:
+	case dcbt, dcbtst, trap:
 		return false
 	default:
 		return true
@@ -1098,7 +1100,7 @@ func (e *Emitter) SpecialWrites(ins machine.Instruction) []machine.Resource {
 	if ins.Op == machine.OpSetCount || ins.Op == machine.OpLoop || ins.Op == machine.OpJumpTable {
 		add(machine.ResourceCountRegister, 0)
 	}
-	if ins.Op == machine.OpTailCall {
+	if ins.Op == machine.OpTailCall || ins.Op == machine.OpJumpRegister {
 		// The frame it leaves restores LR; mtctr writes CTR.
 		add(machine.ResourceCountRegister, 0)
 	}

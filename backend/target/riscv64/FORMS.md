@@ -431,6 +431,29 @@ jumps to the target, so the callee returns to this function's caller.
 | `OpTailCall` | `Imm=32` | 12 | `ld ra, 0(sp); addi sp, sp, 32; jalr x0, 0(t6)`. |
 | `OpTailCall` | `Imm=2097152` | rejected | Frame adjustments are bounded to 1 MiB. |
 
+## Control
+
+A is a GP register other than x0, which reads as zero, and x2 (SP).
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpStackPointer` | `A=10` | 4 | `addi x10, x2, 0` (`mv a0, sp`): A gets the stack pointer. |
+| `OpStackPointer` | `A=2` | rejected | A must not be SP. |
+| `OpStackPointer` | `A=0` | rejected | A must not be x0. |
+| `OpStackPointer` | `V=A:1` | rejected | A must be a GP register. |
+| `OpSetStackPointer` | `A=10` | 4 | `addi x2, x10, 0` (`mv sp, a0`): SP gets A. |
+| `OpSetStackPointer` | `A=0` | rejected | A must not be x0. |
+| `OpLocalAddress` | `A=10 Imm=16` | 8 | `auipc x10, 0; addi x10, x10, 16`: A gets this instruction's address plus the signed byte offset Imm. Both parts are relative to the AUIPC: hi20 rounds Imm to the nearest 4 KiB, and the signed lo12 adds the rest. |
+| `OpLocalAddress` | `A=10 Imm=2147481599` | 8 | The largest offset, 2^31-0x801. |
+| `OpLocalAddress` | `A=10 SImm=-2147485696` | 8 | The most negative offset, -2^31-0x800. |
+| `OpLocalAddress` | `A=10 Imm=2147481600` | rejected | Outside the AUIPC reach. |
+| `OpLocalAddress` | `A=10 SImm=-2147485697` | rejected | Outside the AUIPC reach. |
+| `OpLocalAddress` | `A=2 Imm=0` | rejected | A must not be SP. |
+| `OpJumpRegister` | `A=10` | 4 | `jalr x0, 0(x10)` (`jr a0`): execution continues at the address in A. |
+| `OpJumpRegister` | `A=0` | rejected | A must not be x0. |
+| `OpTrap` | `Imm=0` | 4 | `ebreak`: a breakpoint fault (SIGTRAP on Linux). |
+| `OpTrap` | `Imm=1` | rejected | Imm must be 0. |
+
 ## Atomics
 
 `OpAtomic` performs the sequentially consistent atomic `Arith`

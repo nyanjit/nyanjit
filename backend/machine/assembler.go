@@ -353,6 +353,12 @@ func Visit(ins Instruction, assembler Assembler) error {
 			return ErrUnsupportedOperation
 		}
 		target.OnesCount(ins.Bits, ins.A, ins.B)
+	case OpStackPointer, OpSetStackPointer, OpLocalAddress, OpJumpRegister, OpTrap:
+		target, ok := assembler.(interface{ Control(Instruction) error })
+		if !ok {
+			return ErrUnsupportedOperation
+		}
+		return checkedAssemblyError(target.Control(ins), checked)
 	case OpShiftBy:
 		if target, ok := assembler.(interface{ ShiftByInstruction(Instruction) }); ok {
 			target.ShiftByInstruction(ins)

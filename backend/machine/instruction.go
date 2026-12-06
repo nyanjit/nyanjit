@@ -203,6 +203,25 @@ const (
 	// Targets encode it only where the CPU profile has a population-count
 	// instruction; compile lowers OnesCount inline elsewhere.
 	OpOnesCount
+	// Control operations. None of them reads or writes the flags, and the
+	// targets without an encoding reject them; each target's FORMS.md lists
+	// its forms. A is a general register other than the stack pointer and,
+	// on arm64, register 31.
+	//
+	// OpStackPointer writes the stack pointer to A.
+	OpStackPointer
+	// OpSetStackPointer writes A to the stack pointer.
+	OpSetStackPointer
+	// OpLocalAddress writes to A the address of this instruction plus the
+	// signed byte offset Imm (two's complement), computed PC-relatively, so
+	// the code stays position-independent. The reach is the target's: arm64
+	// accepts offsets within ±1 MiB, amd64 within the rel32 range.
+	OpLocalAddress
+	// OpJumpRegister continues execution at the address in A.
+	OpJumpRegister
+	// OpTrap stops execution with a fault: BRK #Imm on arm64 (Imm 0 to
+	// 0xffff, SIGTRAP on Linux) and UD2 on amd64 (Imm 0, SIGILL).
+	OpTrap
 	opcodeEnd // Keep last: the exclusive upper bound of recognized opcodes.
 )
 

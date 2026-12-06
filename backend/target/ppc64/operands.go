@@ -136,6 +136,12 @@ var operandFields = [...]operandField{
 	machine.OpAtomic:       fieldsABCD | fieldBits | fieldImm | fieldArithmetic,
 	// Data and Imm place the bytes in the pool; the expansion reads Disp.
 	machine.OpLiteralAddress: fieldA | fieldDisp,
+	// Control operations.
+	machine.OpStackPointer:    fieldA,
+	machine.OpSetStackPointer: fieldA,
+	machine.OpLocalAddress:    fieldA | fieldImm,
+	machine.OpJumpRegister:    fieldA,
+	machine.OpTrap:            fieldImm,
 }
 
 // clearUnused zeroes the fields i's opcode does not read.

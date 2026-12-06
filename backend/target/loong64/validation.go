@@ -211,6 +211,8 @@ func validSizeFields(i machine.Instruction) bool {
 		return i.Imm <= 1<<20
 	case machine.OpSaveLink, machine.OpRestoreLink, machine.OpSpill, machine.OpReload, machine.OpSaveCFloat, machine.OpRestoreCFloat:
 		return validSlot(i.Slot, 0)
+	case machine.OpStackPointer, machine.OpSetStackPointer, machine.OpLocalAddress, machine.OpJumpRegister, machine.OpTrap:
+		return validControl(i)
 	}
 	return true
 }

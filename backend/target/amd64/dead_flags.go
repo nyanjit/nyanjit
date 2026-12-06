@@ -259,6 +259,10 @@ func flagReads(i *machine.Instruction) machine.FlagMask {
 	switch i.Op {
 	case machine.OpJumpIf, machine.OpSelectFlags, machine.OpLiteralData:
 		return machine.FlagSign | machine.FlagZero | machine.FlagCarry
+	case machine.OpJumpRegister:
+		// The analysis cannot follow an indirect jump; its target may read
+		// any flag.
+		return machine.FlagSign | machine.FlagZero | machine.FlagCarry
 	case machine.OpWordCarry, machine.OpCarryBit:
 		if i.CarryMode == machine.CarryFlags {
 			return machine.FlagCarry

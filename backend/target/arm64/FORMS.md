@@ -575,6 +575,29 @@ jumps to the target, so the callee returns to this function's caller.
 | `OpTailCall` | `Imm=4096` | 20 | A frame above 240 bytes reloads LR, then adds to SP in steps. |
 | `OpTailCall` | `Imm=24` | rejected | Frames are 16-byte multiples. |
 
+## Control
+
+These operations read and write no flags. A is a GP register X0-X30:
+register 31 would encode SP or XZR in these fields.
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpStackPointer` | `A=0` | 4 | `ADD X0, SP, #0` (`MOV X0, SP`): A gets the stack pointer. |
+| `OpStackPointer` | `A=31` | rejected | Register 31 is not a GP destination here. |
+| `OpStackPointer` | `V=A:0` | rejected | A must be a GP register. |
+| `OpSetStackPointer` | `A=9` | 4 | `ADD SP, X9, #0` (`MOV SP, X9`): SP gets A. |
+| `OpSetStackPointer` | `A=31` | rejected | Register 31 is not a GP source here. |
+| `OpLocalAddress` | `A=0 Imm=1048575` | 4 | `ADR X0, .+Imm`: A gets this instruction's address plus the signed byte offset Imm, position-independent. Imm need not be aligned. |
+| `OpLocalAddress` | `A=7 SImm=-1048576` | 4 | The most negative offset, -1 MiB. |
+| `OpLocalAddress` | `A=0 Imm=1048576` | rejected | Outside ADR's ±1 MiB reach. |
+| `OpLocalAddress` | `A=0 SImm=-1048577` | rejected | Outside ADR's ±1 MiB reach. |
+| `OpLocalAddress` | `A=31 Imm=0` | rejected | Register 31 would be XZR. |
+| `OpJumpRegister` | `A=16` | 4 | `BR X16`: execution continues at the address in A. |
+| `OpJumpRegister` | `A=31` | rejected | Register 31 would be XZR. |
+| `OpTrap` | `Imm=0` | 4 | `BRK #0`: a breakpoint fault (SIGTRAP on Linux). Imm is the 16-bit comment field. |
+| `OpTrap` | `Imm=65535` | 4 | `BRK #0xffff`. |
+| `OpTrap` | `Imm=65536` | rejected | Imm must fit in 16 bits. |
+
 ## Atomics
 
 `OpAtomic` performs the sequentially consistent atomic `Arith` (`OpAtomicLoad`

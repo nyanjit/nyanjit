@@ -65,7 +65,9 @@ type baselineUnit struct {
 	pool    []uint64
 	// vshuffles are the engine's shuffle indices, which listings re-render
 	// (baselineEngine.vectorInstruction).
-	vshuffles  [][2]uint64
+	vshuffles [][2]uint64
+	// sequences are the engine's checkpoint sequences (pkSequence).
+	sequences  []bSequence
 	poolBase   int
 	tableBase  int // the embedded table's PC, or 0 without one
 	code       []byte
@@ -126,6 +128,9 @@ func (e *baselineEngine) unit() (*Unit, error) {
 
 // checkCallable applies Lower's context checks.
 func (e *baselineEngine) checkCallable() error {
+	if err := e.checkCheckpoints(); err != nil {
+		return err
+	}
 	o := &e.options
 	arch := e.target.architecture
 	if len(e.params) > abi.MaxArgumentsFor(arch) {
@@ -199,6 +204,10 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	var form uint8
 	if e.frameRecord && frame >= 16 && frame <= 1<<20 {
 		form = 1
+	}
+	if e.checkpoints && e.archID == archARM64 && form == 0 {
+		// A landing sets X29 to SP, as the frame record keeps it.
+		return nil, &LimitError{Kind: LimitFrameBytes, Needed: frame, Limit: 1 << 20, Arch: e.target.architecture, Detail: "checkpoint frame"}
 	}
 	start := a.reserve
 	if frame > 0 {
@@ -413,7 +422,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	*u = baselineUnit{
 		options: e.options, arch: e.arch, m: e.m, architecture: e.target.architecture,
 		phys: slices.Clone(pro), labels: slices.Clone(s.labels), symbols: slices.Clone(e.symbols),
-		pool: slices.Clone(s.pool), poolBase: s.poolBase, tableBase: s.tableBase, vshuffles: slices.Clone(e.vshuffles),
+		pool: slices.Clone(s.pool), poolBase: s.poolBase, tableBase: s.tableBase, vshuffles: slices.Clone(e.vshuffles), sequences: slices.Clone(e.seqs),
 		code: out.Bytes(), relocs: slices.Clone(out.Relocations()),
 		arity: len(e.params), paramTypes: e.paramTypes, finalizers: e.finalizers, boundary: e.f.Context.boundary(), native: e.target.native,
 		entry: entry,
@@ -676,7 +685,7 @@ func (e *baselineEngine) collectLiterals(ps []bPhys) {
 
 // renderListing replays the physical records into the text assembler.
 func (u *baselineUnit) renderListing() {
-	e := &baselineEngine{options: u.options, m: u.m, symbols: u.symbols, arch: u.arch, vshuffles: u.vshuffles}
+	e := &baselineEngine{options: u.options, m: u.m, symbols: u.symbols, arch: u.arch, vshuffles: u.vshuffles, seqs: u.sequences}
 	e.emit.poolBase, e.emit.tableBase, e.emit.framed = u.poolBase, u.tableBase, u.facts.frame > 0
 	enc := u.arch.encoder(e, true)
 	pc, err := u.arch.encode(e, enc, u.phys, 0, u.labels)
@@ -733,21 +742,31 @@ func (u *baselineUnit) templateFor(view abi.Report) (*execution.Template, error)
 }
 
 // lowerBaseline lowers a program in the baseline tier by feeding its
-// segments to a Stream.
-func lowerBaseline(t Target, program ir.Input, f Func, scalarize bool) (*Unit, error) {
+// segments to a Stream. checkpoints reports a program with a checkpoint
+// operation, which only the engine lowers: its result is final at either
+// tier, and it scalarizes vectors as TierBaseline does.
+func lowerBaseline(t Target, program ir.Input, f Func, scalarize bool) (u *Unit, checkpoints bool, err error) {
 	if len(f.Constants) != 0 {
 		bound, err := bindSymbols(program, f.Constants)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		program = bound
 		f.Constants = nil
 	}
 	var view ir.Program
 	if _, err := validatedSourceInto(program, &view); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	source := &view
+	checkpoints = programHasCheckpoints(source)
+	scalarize = scalarize || checkpoints
+	u, err = lowerBaselineSource(t, program, source, f, scalarize)
+	return u, checkpoints, err
+}
+
+// lowerBaselineSource is lowerBaseline for the validated source of program.
+func lowerBaselineSource(t Target, program ir.Input, source *ir.Program, f Func, scalarize bool) (*Unit, error) {
 	// At TierOptimized (scalarize false), vectors take the SSA pipeline,
 	// except where it scalarizes them: in programs with control flow or
 	// Vars, and on ppc64le. There the engine lowers the programs in which

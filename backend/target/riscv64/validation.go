@@ -220,6 +220,8 @@ func validSizeFields(i *machine.Instruction) bool {
 		machine.OpSaveCVector, machine.OpRestoreCVector, machine.OpSaveCondition, machine.OpRestoreCondition,
 		machine.OpVector, machine.OpVectorMove, machine.OpVectorSpill, machine.OpVectorReload:
 		return false // no riscv64 encoding
+	case machine.OpStackPointer, machine.OpSetStackPointer, machine.OpLocalAddress, machine.OpJumpRegister, machine.OpTrap:
+		return controlSize(i) != 0
 	case machine.OpSaveLink, machine.OpRestoreLink, machine.OpSpill, machine.OpReload, machine.OpSaveCFloat, machine.OpRestoreCFloat:
 		return validSlot(i.Slot, 0)
 	}

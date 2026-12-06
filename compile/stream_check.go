@@ -237,7 +237,7 @@ const (
 	cfParam
 )
 
-const checkOpcodeEnd = ir.OpMaxUnsigned + 1
+const checkOpcodeEnd = ir.OpCheckpointStart + 1
 
 // checkSimple marks the integer operations of two same-width operands and
 // no other rule, which instruction checks inline.
@@ -252,7 +252,7 @@ var checkFieldRules = func() (rules [256]checkFields) {
 	for o := ir.Opcode(0); o < checkOpcodeEnd; o++ {
 		flags := cfA
 		switch o {
-		case ir.OpParam, ir.OpLabelParam, ir.OpConst, ir.OpGet, ir.OpScopeEnter, ir.OpScopeLeave, ir.OpVConst, ir.OpVZero, ir.OpSyscall, ir.OpCallC, ir.OpCallGo, ir.OpFence:
+		case ir.OpParam, ir.OpLabelParam, ir.OpConst, ir.OpGet, ir.OpScopeEnter, ir.OpScopeLeave, ir.OpVConst, ir.OpVZero, ir.OpSyscall, ir.OpCallC, ir.OpCallGo, ir.OpFence, ir.OpCheckpointStart:
 			flags &^= cfA
 		case ir.OpStackAddress:
 			flags = cfImm
@@ -261,7 +261,8 @@ var checkFieldRules = func() (rules [256]checkFields) {
 		case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpAddScaled, ir.OpSelect, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMA, ir.OpFProductError, ir.OpMulHigh, ir.OpMulHighSigned, ir.OpFCompare, ir.OpCarryAdd, ir.OpBorrowSub, ir.OpAddWithCarry, ir.OpSubWithBorrow, ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy, ir.OpStore64, ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpVStore, ir.OpVInsert, ir.OpVInsertZero, ir.OpVCompare, ir.OpVCarrylessMul,
 			ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned,
 			ir.OpVShuffle, ir.OpCompare, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap,
-			ir.OpFMin, ir.OpFMax, ir.OpVFCompare, ir.OpVNarrowSigned, ir.OpVNarrowUnsigned, ir.OpMinSigned, ir.OpMinUnsigned, ir.OpMaxSigned, ir.OpMaxUnsigned:
+			ir.OpFMin, ir.OpFMax, ir.OpVFCompare, ir.OpVNarrowSigned, ir.OpVNarrowUnsigned, ir.OpMinSigned, ir.OpMinUnsigned, ir.OpMaxSigned, ir.OpMaxUnsigned,
+			ir.OpCheckpoint:
 			flags |= cfB
 		}
 		switch o {
@@ -292,6 +293,8 @@ var checkFieldRules = func() (rules [256]checkFields) {
 			flags |= cfEffect | cfArgs
 		case ir.OpScopeEnter, ir.OpScopeLeave:
 			flags |= cfArgs | cfScope
+		case ir.OpCheckpointStart:
+			flags |= cfArgs
 		}
 		switch o {
 		case ir.OpLoad64, ir.OpStore64, ir.OpLoad8, ir.OpStore8:
@@ -1065,6 +1068,8 @@ func (c *streamChecker) scalar(index int, ins *ir.Instruction, width uint8) erro
 		if !in(ins.A) {
 			return bad("needs a preceding input")
 		}
+	case ir.OpCheckpoint, ir.OpCheckpointStart:
+		return c.checkpoint(index, ins, width)
 	case ir.OpSyscall, ir.OpCallC, ir.OpCallGo:
 		if len(ins.Args) == 0 {
 			return bad("call needs at least one argument")
@@ -1303,6 +1308,8 @@ func stepRule(step *ir.ControlStep) string {
 		return "edge fields on return"
 	case step.Term == ir.TermTailCall && (len(step.Args) == 0 || !unset(step.To)):
 		return "tail call without a target, or with an edge"
+	case step.Term == ir.TermResume && (len(step.Args) != 3 || !unset(step.To) || !unset(step.Result)):
+		return "resume without exactly a record, a value and a key, or with an edge or a Result"
 	case step.Term != ir.TermReturn && len(step.ResultParts) != 0:
 		return "ResultParts on non-return terminator"
 	}
@@ -1311,8 +1318,8 @@ func stepRule(step *ir.ControlStep) string {
 
 // step checks the step of block b, whose code has parameters OpParams.
 func (c *streamChecker) step(step *ir.ControlStep, b int32, parameters int) error {
-	if step.Term > ir.TermReturn && step.Term != ir.TermTailCall && step.Term != ir.TermSwitch {
-		return checkInvalid(-1, 0, "segment %d does not end with a jump, branch, return, switch or tail call", b)
+	if step.Term > ir.TermReturn && step.Term != ir.TermTailCall && step.Term != ir.TermSwitch && step.Term != ir.TermResume {
+		return checkInvalid(-1, 0, "segment %d does not end with a jump, branch, return, switch, tail call or resume", b)
 	}
 	if rule := stepRule(step); rule != "" {
 		return checkInvalid(-1, 0, "segment %d: %s", b, rule)
@@ -1355,7 +1362,7 @@ func (c *streamChecker) step(step *ir.ControlStep, b int32, parameters int) erro
 			return checkInvalid(step.Selector, 0, "segment %d: switch selector must be a scalar of at most 64 bits", b)
 		}
 	}
-	if step.Term != ir.TermJump && step.Term != ir.TermTailCall && step.Term != ir.TermSwitch {
+	if step.Term != ir.TermJump && step.Term != ir.TermTailCall && step.Term != ir.TermSwitch && step.Term != ir.TermResume {
 		if err := value(step.Result, "Result"); err != nil {
 			return err
 		}
@@ -1410,6 +1417,10 @@ func (c *streamChecker) step(step *ir.ControlStep, b int32, parameters int) erro
 			}
 		}
 		c.tails = true
+	case ir.TermResume:
+		if err := c.resume(step, b); err != nil {
+			return err
+		}
 	case ir.TermJump:
 		edge(step.To, step.Args)
 	case ir.TermBranch:
@@ -1591,7 +1602,7 @@ func (c *streamChecker) finish() error {
 		switch c.blocks[0].term {
 		case ir.TermReturn:
 			return c.finishSingle()
-		case ir.TermTailCall:
+		case ir.TermTailCall, ir.TermResume:
 		default:
 			return checkInvalid(-1, 0, "a function of one segment must return")
 		}
@@ -1885,6 +1896,63 @@ func (c *streamChecker) dominance(labels int) error {
 			return checkInvalid(int(u.at), 0, "input %d is defined in a block that does not dominate this one", u.value)
 		}
 		return checkInvalid(-1, 0, "segment %d: operand %d is defined in a block that does not dominate this one", u.block, u.value)
+	}
+	return nil
+}
+
+// checkpoint is ir's validateCheckpoint: OpCheckpoint takes the record in A
+// and the key in B and returns a value of their width; OpCheckpointStart
+// takes the record, the stack top, the entry and the key in Args and has no
+// width or type. Every operand is a scalar of one width, 32 or 64 bits, and
+// the key is not an OpConst.
+func (c *streamChecker) checkpoint(index int, ins *ir.Instruction, width uint8) error {
+	o := ins.Op
+	operands := [2]int{ins.A, ins.B}
+	ids := operands[:]
+	if o == ir.OpCheckpointStart {
+		if ins.Bits != 0 || ins.Type != (ir.Type{}) {
+			return checkInvalid(index, o, "CheckpointStart has no width or type")
+		}
+		if len(ins.Args) != 4 {
+			return checkInvalid(index, o, "CheckpointStart takes a record, a stack top, an entry and a key, not %d operands", len(ins.Args))
+		}
+		ids = ins.Args
+		if id := ins.Args[0]; id >= 0 && id < index {
+			width = c.val(id).width
+		}
+	}
+	if width != 32 && width != 64 {
+		return checkInvalid(index, o, "%v needs the native width, 32 or 64 bits, not %d", o, width)
+	}
+	for _, id := range ids {
+		if id < 0 || id >= index || !c.val(id).value() {
+			return checkInvalid(index, o, "%v operand %d is not a preceding value", o, id)
+		}
+		if t := c.val(id).valueType(); t.Kind != ir.ScalarKind || t.LaneBits != width {
+			return checkInvalid(index, o, "%v operand %d must be a %d-bit scalar, as every operand", o, id, width)
+		}
+	}
+	if key := ids[len(ids)-1]; c.val(key).op == ir.OpConst {
+		return checkInvalid(index, o, "%v key %d is a compile-time constant", o, key)
+	}
+	return nil
+}
+
+// resume is ir's validateResume for the TermResume step of block b: the
+// record, the value and the key are scalars of one width, 32 or 64 bits, and
+// the key is not an OpConst.
+func (c *streamChecker) resume(step *ir.ControlStep, b int32) error {
+	width := c.val(step.Args[0]).valueType().LaneBits
+	if width != 32 && width != 64 {
+		return checkInvalid(-1, 0, "segment %d: resume record %d must be a 32- or 64-bit scalar", b, step.Args[0])
+	}
+	for _, id := range step.Args {
+		if t := c.val(id).valueType(); t.Kind != ir.ScalarKind || t.LaneBits != width {
+			return checkInvalid(-1, 0, "segment %d: resume operand %d must be a %d-bit scalar, as the record", b, id, width)
+		}
+	}
+	if key := step.Args[2]; c.val(key).op == ir.OpConst {
+		return checkInvalid(key, 0, "segment %d: resume key is a compile-time constant", b)
 	}
 	return nil
 }

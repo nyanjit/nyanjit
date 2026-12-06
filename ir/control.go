@@ -189,6 +189,13 @@ const (
 	// value Selector is below len(Cases) as an unsigned integer, and at To
 	// otherwise; every edge passes Args.
 	TermSwitch
+	// Checkpoints.
+	//
+	// TermResume returns a second time from the OpCheckpoint or enters the
+	// OpCheckpointStart function that filled the resume record Args[0],
+	// delivering the value Args[1], when the key Args[2] matches the one the
+	// record was filled with, and traps otherwise. It never falls through.
+	TermResume
 )
 
 // ControlStep names a label or a terminated instruction segment.
@@ -206,6 +213,8 @@ const (
 // arguments. Result is ignored on tail calls.
 // TermSwitch uses Selector, Cases, To (the default) and Args; its Result is 0
 // or -1.
+// TermResume uses Args only: the record, the value and the key. Its Result
+// is 0 or -1.
 //
 // Edge destinations not used by the terminator must be 0 or -1, and unused
 // argument lists, Predicate, Values and ResultParts must be empty. Validation
@@ -253,6 +262,9 @@ func controlStepFieldRule(step *ControlStep) string {
 	}
 	if step.Term == TermSwitch && !unset(step.Result) {
 		return "Result on switch"
+	}
+	if step.Term == TermResume && (len(step.Args) != 3 || !unset(step.To) || !unset(step.Result)) {
+		return "resume without exactly a record, a value and a key, or with an edge or a Result"
 	}
 	if step.Term != TermBranch && (step.Predicate != nil || len(step.Values) != 0 || len(step.OtherArgs) != 0 || !unset(step.Other)) {
 		return "branch-only fields on non-branch terminator"

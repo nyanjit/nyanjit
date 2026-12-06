@@ -463,7 +463,7 @@ func (r *segmentRecorder) program() (*ir.Program, error) {
 		}
 		enter.Args = append(enter.Args, variable.Initial...)
 	}
-	if r.segments == 1 && !r.firstLabels && r.steps[len(r.steps)-1].Term != ir.TermTailCall {
+	if term := r.steps[len(r.steps)-1].Term; r.segments == 1 && !r.firstLabels && term != ir.TermTailCall && term != ir.TermResume {
 		step := r.steps[len(r.steps)-1]
 		if step.Term != ir.TermReturn {
 			return nil, segmentError(-1, "a function of one segment must return")

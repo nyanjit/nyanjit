@@ -33,11 +33,12 @@ func instructionInputsInto(opcode Opcode, a, b, c int, args, dst []int) []int {
 	case OpAdd, OpSub, OpMul, OpAnd, OpOr, OpXor, OpAddScaled, OpFAdd, OpFSub, OpFMul, OpFDiv, OpMulHigh, OpMulHighSigned, OpFCompare, OpCarryAdd, OpBorrowSub, OpShiftLeftBy, OpShiftRightBy, OpShiftRightArithmeticBy, OpRotateLeftBy, OpRotateRightBy, OpStore64, OpStore8, OpStore16, OpStore32, OpVStore, OpVInsert, OpVInsertZero, OpVCompare, OpVCarrylessMul,
 		OpDiv, OpDivSigned, OpRem, OpRemSigned,
 		OpVShuffle, OpCompare, OpAtomicStore, OpAtomicAdd, OpAtomicAnd, OpAtomicOr, OpAtomicXor, OpAtomicSwap,
-		OpFMin, OpFMax, OpVFCompare, OpVNarrowSigned, OpVNarrowUnsigned, OpMinSigned, OpMinUnsigned, OpMaxSigned, OpMaxUnsigned:
+		OpFMin, OpFMax, OpVFCompare, OpVNarrowSigned, OpVNarrowUnsigned, OpMinSigned, OpMinUnsigned, OpMaxSigned, OpMaxUnsigned,
+		OpCheckpoint:
 		return append(dst, a, b)
 	case OpSelect, OpFMA, OpFProductError, OpAddWithCarry, OpSubWithBorrow, OpAtomicCompareSwap:
 		return append(dst, a, b, c)
-	case OpSyscall, OpCallC, OpCallGo:
+	case OpSyscall, OpCallC, OpCallGo, OpCheckpointStart:
 		return args
 	default:
 		return append(dst, a)

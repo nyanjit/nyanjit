@@ -377,7 +377,7 @@ func (e *baselineEngine) analyzeUses() error {
 				}
 			}
 			switch r.op {
-			case ir.OpCallC, ir.OpCallGo, ir.OpSyscall:
+			case ir.OpCallC, ir.OpCallGo, ir.OpSyscall, ir.OpCheckpointStart:
 				for _, v := range e.args[r.x : r.x+uint32(r.n)] {
 					if err := use(v, u, int(i)); err != nil {
 						return err

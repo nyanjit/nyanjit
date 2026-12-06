@@ -164,6 +164,9 @@ func (e *Emitter) AppendProgram(program ir.Input) error {
 	if sourceErr != nil || fragment.Control != nil || fragment.Arity != 0 {
 		return ErrInvalidFunction
 	}
+	if err := programCheckpoints(fragment); err != nil {
+		return err
+	}
 	e.steps = append(e.steps, emissionStep{kind: stepBuilder, fragment: fragment})
 	e.hasValue = true
 	return nil

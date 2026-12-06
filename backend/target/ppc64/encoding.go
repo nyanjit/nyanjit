@@ -419,6 +419,8 @@ func Encode(ins Instruction) (word uint32, err error) {
 		return 19<<26 | a<<21 | b<<16 | c<<11 | xo<<1, nil // BT, BA, BB
 	case Blr:
 		return 0x4e800020, nil
+	case trap:
+		return 0x7fe00008, nil // tw 31, 0, 0
 	case dcbt:
 		return x(278, 0, 0, b), nil
 	case popcntd, popcntw:

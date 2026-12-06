@@ -66,6 +66,9 @@ const (
 	// else 0 (arm64 CSET, amd64 SETcc and MOVZX), after the pkCmpImm of a
 	// compare value with a folded constant (compareImmediate).
 	pkSetCond
+	// pkSequence is a checkpoint's machine code: sequences[imm] of the
+	// engine, sz bytes (checkpoint.go).
+	pkSequence
 )
 
 // bPhys is one physical operation (16 bytes). Registers use the engine's
@@ -165,6 +168,10 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 			return s.call(e, i, r)
 		}
 		return e.call(i, r)
+	case ir.OpCheckpoint:
+		return e.lowerCheckpoint(i, r)
+	case ir.OpCheckpointStart:
+		return e.lowerCheckpointStart(i, r)
 	case bOpBlind, bOpBlindScaled, bOpBlindShift:
 		return e.lowerBlinded(i, r, k)
 	case ir.OpStackAddress:
@@ -742,6 +749,8 @@ func (e *baselineEngine) terminate(b int32) error {
 	switch blk.term {
 	case ir.TermTailCall:
 		return e.tailCall(b)
+	case ir.TermResume:
+		return e.resume(blk)
 	case ir.TermReturn:
 		if s, ok := e.arch.(baselineStackArch); ok {
 			if err := s.returnValue(e, blk); err != nil {

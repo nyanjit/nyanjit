@@ -251,7 +251,7 @@ func legalizeVectorsFor(source *ir.Program, options compileOptions, byteMemory, 
 			}
 			if step.Term == ir.TermSwitch {
 				step.Selector = scalar(step.Selector)
-			} else if step.Term != ir.TermJump {
+			} else if step.Term != ir.TermJump && step.Term != ir.TermResume {
 				step.Result = scalar(step.Result)
 			}
 			for j, id := range step.ResultParts {
@@ -438,7 +438,7 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 				return ErrInvalidFunction
 			}
 		}
-		if ins.Op != ir.OpCallC && ins.Op != ir.OpCallGo && ins.Op != ir.OpSyscall {
+		if ins.Op != ir.OpCallC && ins.Op != ir.OpCallGo && ins.Op != ir.OpSyscall && ins.Op != ir.OpCheckpointStart {
 			switch len(ins.InputsInto(inputBuffer[:0])) {
 			case 1:
 				copy.A = l.values[ins.A].lanes[0]
@@ -448,7 +448,7 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 				copy.A, copy.B, copy.C = l.values[ins.A].lanes[0], l.values[ins.B].lanes[0], l.values[ins.C].lanes[0]
 			}
 		}
-		if ins.Op == ir.OpCallC || ins.Op == ir.OpCallGo || ins.Op == ir.OpSyscall {
+		if ins.Op == ir.OpCallC || ins.Op == ir.OpCallGo || ins.Op == ir.OpSyscall || ins.Op == ir.OpCheckpointStart {
 			for i, input := range ins.Args {
 				copy.Args[i] = l.values[input].lanes[0]
 			}

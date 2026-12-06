@@ -39,7 +39,7 @@ var instructionFieldRules = func() [opcodeEnd]instructionFields {
 	for op := Opcode(0); op < opcodeEnd; op++ {
 		flags := fieldA
 		switch op {
-		case OpParam, OpLabelParam, OpConst, OpGet, OpScopeEnter, OpScopeLeave, OpVConst, OpVZero, OpSyscall, OpCallC, OpCallGo, OpFence:
+		case OpParam, OpLabelParam, OpConst, OpGet, OpScopeEnter, OpScopeLeave, OpVConst, OpVZero, OpSyscall, OpCallC, OpCallGo, OpFence, OpCheckpointStart:
 			flags &^= fieldA
 		case OpStackAddress:
 			flags = fieldImm
@@ -48,7 +48,8 @@ var instructionFieldRules = func() [opcodeEnd]instructionFields {
 		case OpAdd, OpSub, OpMul, OpAnd, OpOr, OpXor, OpAddScaled, OpSelect, OpFAdd, OpFSub, OpFMul, OpFDiv, OpFMA, OpFProductError, OpMulHigh, OpMulHighSigned, OpFCompare, OpCarryAdd, OpBorrowSub, OpAddWithCarry, OpSubWithBorrow, OpShiftLeftBy, OpShiftRightBy, OpShiftRightArithmeticBy, OpRotateLeftBy, OpRotateRightBy, OpStore64, OpStore8, OpStore16, OpStore32, OpVStore, OpVInsert, OpVInsertZero, OpVCompare, OpVCarrylessMul,
 			OpDiv, OpDivSigned, OpRem, OpRemSigned,
 			OpVShuffle, OpCompare, OpAtomicStore, OpAtomicAdd, OpAtomicAnd, OpAtomicOr, OpAtomicXor, OpAtomicSwap, OpAtomicCompareSwap,
-			OpFMin, OpFMax, OpVFCompare, OpVNarrowSigned, OpVNarrowUnsigned, OpMinSigned, OpMinUnsigned, OpMaxSigned, OpMaxUnsigned:
+			OpFMin, OpFMax, OpVFCompare, OpVNarrowSigned, OpVNarrowUnsigned, OpMinSigned, OpMinUnsigned, OpMaxSigned, OpMaxUnsigned,
+			OpCheckpoint:
 			flags |= fieldB
 		}
 		switch op {
@@ -83,6 +84,8 @@ var instructionFieldRules = func() [opcodeEnd]instructionFields {
 			flags |= fieldEffect | fieldArgs
 		case OpScopeEnter, OpScopeLeave:
 			flags |= fieldArgs | fieldScope
+		case OpCheckpointStart:
+			flags |= fieldArgs
 		}
 		switch op {
 		case OpLoad64, OpStore64, OpLoad8, OpStore8:

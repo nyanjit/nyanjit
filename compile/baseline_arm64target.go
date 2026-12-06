@@ -305,6 +305,8 @@ func arm64PairFits(e *baselineEngine, slot uint64) bool {
 
 func (x arm64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 	switch p.k {
+	case pkSequence:
+		return e.sequenceBytes(p)
 	case pkLabel:
 		return 0
 	case pkMove:
@@ -590,6 +592,8 @@ func arm64EncodeFast(e *baselineEngine, a *targetarm64.ByteAssembler, p *bPhys, 
 
 func arm64EncodeOne(e *baselineEngine, a arm64Encoder, p *bPhys, pc int, labels []int32) error {
 	switch p.k {
+	case pkSequence:
+		return encodeSequence(e.seqs, a.(machine.Assembler), p, pc)
 	case pkMemory:
 		return baselineEncodeMemory(a, p)
 	case pkLabel:

@@ -137,6 +137,12 @@ var operandFields = [...]operandField{
 	machine.OpCompareSet:   fieldsABC | fieldBits | fieldCondition,
 	machine.OpReverseBytes: fieldsAB | fieldBits,
 	machine.OpAtomic:       fieldsABC | fieldD | fieldBits | fieldImm | fieldArithmetic,
+	// Control operations.
+	machine.OpStackPointer:    fieldA,
+	machine.OpSetStackPointer: fieldA,
+	machine.OpLocalAddress:    fieldA | fieldImm,
+	machine.OpJumpRegister:    fieldA,
+	machine.OpTrap:            fieldImm,
 }
 
 // clearUnused zeroes the fields i's opcode does not read.

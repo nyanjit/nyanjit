@@ -96,16 +96,22 @@ func Lower(t Target, program ir.Input, f Func) (*Unit, error) {
 		return nil, ErrInvalidFunction
 	}
 	if t.resolved().spec.Tier == TierBaseline {
-		return lowerBaseline(t, program, f, true)
+		u, _, err := lowerBaseline(t, program, f, true)
+		return u, err
 	}
 	// TierOptimized lowers with the baseline engine where it can. Programs
 	// with vector operations, which the SSA pipeline lowers natively (but
 	// on ppc64le, see lowerBaseline), and any the engine refuses (a limit, an operation it does not implement)
 	// take the SSA pipeline, whose result and errors are the tier's. A
 	// goroutine-stack entry whose engine frame Bind refuses takes the SSA
-	// pipeline's unit if that one's frame fits.
-	if !optimizedSSA && !t.resolved().ssa {
-		u, err := lowerBaseline(t, program, f, false)
+	// pipeline's unit if that one's frame fits. A program with a checkpoint
+	// operation never takes the SSA pipeline: the engine's result and
+	// errors are final.
+	if !optimizedSSA && !t.resolved().ssa || programInputCheckpoints(program) {
+		u, checkpoints, err := lowerBaseline(t, program, f, false)
+		if checkpoints {
+			return u, err
+		}
 		if err == nil && u.baseline.exceedsGoroutineStack(f) {
 			s, err := lowerSSA(t, program, f)
 			if err == nil && !exceedsGoroutineStack(f, u.baseline.architecture, s.report.StackBytes+s.report.CallStackBytes) {

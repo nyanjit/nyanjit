@@ -136,13 +136,15 @@ var opcodeNames = []string{
 	"OpAtomic",
 	"OpLiteralAddress",
 	"OpOnesCount",
+	// Control operations.
+	"OpStackPointer", "OpSetStackPointer", "OpLocalAddress", "OpJumpRegister", "OpTrap",
 }
 
 func TestOpcodeNamesCoverMachine(t *testing.T) {
 	if !machine.Opcode(len(opcodeNames)-1).Valid() || machine.Opcode(len(opcodeNames)).Valid() {
 		t.Fatalf("opcodeNames has %d entries; update it with machine.Opcode", len(opcodeNames))
 	}
-	if machine.OpOnesCount != machine.Opcode(len(opcodeNames)-1) || machine.OpFrameEnter != 31 {
+	if machine.OpTrap != machine.Opcode(len(opcodeNames)-1) || machine.OpFrameEnter != 31 {
 		t.Fatal("opcodeNames order differs from machine.Opcode")
 	}
 }

@@ -297,6 +297,18 @@ const (
 	OpMinUnsigned
 	OpMaxSigned
 	OpMaxUnsigned
+	// Checkpoints (setjmp/longjmp-style resume records).
+	//
+	// OpCheckpoint fills the resume record at native-width address A with
+	// key B and returns 0. A later TermResume of the record returns from it
+	// a second time with the Resume's value. It writes memory and returns
+	// twice. Bits is the native width.
+	OpCheckpoint
+	// OpCheckpointStart fills the resume record Args[0] so that a Resume
+	// enters the C function Args[2] on a fresh stack below Args[1], with the
+	// Resume's value as its one argument; Args[3] is the key. It writes the
+	// record and defines no value.
+	OpCheckpointStart
 
 	opcodeEnd // Keep last: the exclusive upper bound of valid opcodes.
 )
@@ -307,7 +319,7 @@ func (op Opcode) ProducesValue() bool {
 	switch op {
 	case OpSet, OpScopeEnter, OpScopeLeave, OpStore64, OpStore8, OpStore16, OpStore32, OpVStore, OpAtomicStore, OpFence:
 		return false
-	case OpPrefetch:
+	case OpPrefetch, OpCheckpointStart:
 		return false
 	}
 	return op < opcodeEnd
@@ -418,6 +430,8 @@ func (op Opcode) String() string {
 		OpMinUnsigned:            "OpMinUnsigned",
 		OpMaxSigned:              "OpMaxSigned",
 		OpMaxUnsigned:            "OpMaxUnsigned",
+		OpCheckpoint:             "OpCheckpoint",
+		OpCheckpointStart:        "OpCheckpointStart",
 	}
 	if int(op) < len(names) && names[op] != "" {
 		return names[op]

@@ -221,6 +221,10 @@ func (v *baselineVectors) segment(e *baselineEngine, seg *ir.Segment, from int) 
 		if step.Args, err = v.scalars(step.Args, end, "tail call operand", false); err != nil {
 			return nil, err
 		}
+	case ir.TermResume:
+		if step.Args, err = v.scalars(step.Args, end, "resume operand", false); err != nil {
+			return nil, err
+		}
 	case ir.TermJump, ir.TermBranch, ir.TermSwitch:
 		if step.Term == ir.TermSwitch {
 			var ok bool

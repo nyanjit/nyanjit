@@ -438,6 +438,10 @@ func (e *baselineEngine) vectorSlot() int32 {
 // vectorPoolSlot returns a free block-local 16-byte slot pair.
 func (e *baselineEngine) vectorPoolSlot() int32 {
 	a := &e.alloc
+	if e.checkpoints {
+		// As poolSlot.
+		return e.vectorSlot()
+	}
 	if n := len(a.vpoolFree); n > 0 {
 		s := a.vpoolFree[n-1]
 		a.vpoolFree = a.vpoolFree[:n-1]

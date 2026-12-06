@@ -521,6 +521,32 @@ jumps to the target, so the callee returns to this function's caller.
 | `OpTailCall` | `Imm=32` | 12 | `ld.d r1, r3, 0; addi.d r3, r3, 32; jirl r0, r20, 0`. |
 | `OpTailCall` | `Imm=2097152` | rejected | Frame adjustments are bounded to 1 MiB. |
 
+## Control
+
+A is a GP register other than r0, which reads as zero, and r3 (SP).
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpStackPointer` | `A=4` | 4 | `or r4, r3, r0`: A gets the stack pointer. |
+| `OpStackPointer` | `A=3` | rejected | A must not be SP. |
+| `OpStackPointer` | `A=0` | rejected | A must not be r0. |
+| `OpSetStackPointer` | `A=4` | 4 | `or r3, r4, r0`: SP gets A. |
+| `OpSetStackPointer` | `A=0` | rejected | A must not be r0. |
+| `OpLocalAddress` | `A=4 Imm=16` | 4 | `pcaddi r4, 4`: A gets this instruction's address plus the signed byte offset Imm. PCADDI takes a multiple of 4 within ±2 MiB. |
+| `OpLocalAddress` | `A=4 Imm=2097148` | 4 | The largest PCADDI offset. |
+| `OpLocalAddress` | `A=4 SImm=-2097152` | 4 | The most negative PCADDI offset. |
+| `OpLocalAddress` | `A=4 Imm=2097152` | 8 | Beyond PCADDI: `pcaddu12i r4, hi20; addi.d r4, r4, lo12`, both relative to this instruction. |
+| `OpLocalAddress` | `A=4 Imm=6` | 8 | An offset that is not a multiple of 4 takes the long form. |
+| `OpLocalAddress` | `A=4 Imm=2147481599` | 8 | The largest offset, 2^31-2049. |
+| `OpLocalAddress` | `A=4 SImm=-2147483648` | 8 | The most negative offset, -2^31. |
+| `OpLocalAddress` | `A=4 Imm=2147481600` | rejected | Outside the PCADDU12I reach. |
+| `OpLocalAddress` | `A=4 SImm=-2147483649` | rejected | Outside the PCADDU12I reach. |
+| `OpLocalAddress` | `A=0 Imm=16` | rejected | A must not be r0. |
+| `OpJumpRegister` | `A=4` | 4 | `jirl r0, r4, 0`: execution continues at the address in A. |
+| `OpJumpRegister` | `A=3` | rejected | A must not be SP. |
+| `OpTrap` | `Imm=0` | 4 | `break 0`: a breakpoint fault (SIGTRAP on Linux). |
+| `OpTrap` | `Imm=1` | rejected | Imm must be 0; other BREAK codes raise other signals. |
+
 ## Atomics
 
 `OpAtomic` performs the sequentially consistent atomic `Arith`

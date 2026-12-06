@@ -107,6 +107,9 @@ func validInstructionRegisters(i *machine.Instruction) bool {
 		return validReverseBytes(i.Bits, i.A, i.B)
 	case machine.OpOnesCount:
 		return validOnesCount(i.Bits, i.A, i.B)
+	case machine.OpStackPointer, machine.OpSetStackPointer, machine.OpLocalAddress, machine.OpJumpRegister, machine.OpTrap:
+		_, ok := controlWord(i)
+		return ok
 	case machine.OpAtomic:
 		return validAtomic(i)
 	case machine.OpCarryBit, machine.OpWordCarry:

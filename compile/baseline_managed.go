@@ -11,6 +11,7 @@ import (
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/execution"
 	"github.com/moriyoshi/nyanjit/backend/machine"
+	targetppc64 "github.com/moriyoshi/nyanjit/backend/target/ppc64"
 	"github.com/moriyoshi/nyanjit/ir"
 )
 
@@ -355,33 +356,57 @@ func i386StoreBridgeWord(e *baselineEngine, v uint32, off uint64, wide bool) {
 // V20-V31 (12 aligned quadwords).
 const ppc64ManagedWords = 1 + 2*12
 
-// ppc64ManagedSaves reports whether the function is a Go-managed ppc64le C
-// entry with calls: Go clobbers the CR fields and vector registers the C ABI
-// preserves, so its frame saves them, as the optimized tier's entry
-// resources do.
+// ppc64ManagedSaves reports whether the function is a ppc64le C entry with
+// calls whose frame saves the CR fields and vector registers the C ABI
+// preserves, as the optimized tier's entry resources do: a Go-managed one,
+// whose Go callees clobber them, and one with an OpCheckpoint, which a
+// Resume reaches past native frames that may have changed them
+// (checkpoint.go).
 func ppc64ManagedSaves(e *baselineEngine) bool {
-	return e.options.ManagedCalls && e.options.ABI == abi.C && e.options.Stack == abi.StackPlatform && e.alloc.hasCall
+	return (e.options.ManagedCalls || e.checkpoints) && e.options.ABI == abi.C && e.options.Stack == abi.StackPlatform && e.alloc.hasCall
 }
 
 // ppc64ManagedResources emits the saves (after the frame is entered) or the
 // restores (before it is left) of CR2-CR4 and V20-V31 at the top of a frame
-// of frame bytes. R11 is free in the prologue and the epilogue.
-func ppc64ManagedResources(e *baselineEngine, o *ppcOut, frame int, save bool) {
+// of frame bytes, and with vrsave of VRSAVE in the word below them
+// (ppc64CheckpointWords). R11 is free in the prologue and the epilogue.
+func ppc64ManagedResources(e *baselineEngine, o *ppcOut, frame int, save, vrsave bool) {
 	const spillOffset = ppc64SpillOffset
 	cr := (frame - 8*ppc64ManagedWords - spillOffset) / 8
 	vector := func(k int) int { return (frame - 16*(12-k) - spillOffset) / 8 }
+	vr := int64(spillOffset + 8*(cr-1))
 	if save {
 		o.expand(e, machine.Instruction{Op: machine.OpSaveCondition, Slot: cr})
 		for k := range 12 {
 			o.expand(e, machine.Instruction{Op: machine.OpSaveCVector, A: 20 + backend.Register(k), Slot: vector(k)})
 		}
+		if vrsave {
+			o.word(ppc64MfVRSAVE11)
+			o.emit(ppcI{Op: targetppc64.Std, A: 11, B: 1, Imm: vr})
+		}
 		return
+	}
+	if vrsave {
+		o.emit(ppcI{Op: targetppc64.Ld, A: 11, B: 1, Imm: vr})
+		o.word(ppc64MtVRSAVE11)
 	}
 	for k := 11; k >= 0; k-- {
 		o.expand(e, machine.Instruction{Op: machine.OpRestoreCVector, A: 20 + backend.Register(k), Slot: vector(k)})
 	}
 	o.expand(e, machine.Instruction{Op: machine.OpRestoreCondition, Slot: cr})
 }
+
+// ppc64CheckpointWords is the frame word a ppc64le function with an
+// OpCheckpoint adds below the ones ppc64ManagedSaves adds: VRSAVE, which
+// glibc's setjmp saves too.
+const ppc64CheckpointWords = 1
+
+// mfspr r11, VRSAVE (SPR 256) and mtspr VRSAVE, r11, which the target's
+// instructions do not describe.
+const (
+	ppc64MfVRSAVE11 uint32 = 0x7d6042a6
+	ppc64MtVRSAVE11 uint32 = 0x7d6043a6
+)
 
 // ppc64ManagedReport adds the vector registers a Go-managed function's Go
 // callees clobber, which the engine does not model: V0-V31, less V20-V31

@@ -210,7 +210,8 @@ func (pb *ProgramBuilder) terminate(from Block, term ControlTerm, edges [2]Block
 	case TermBranch:
 		targets = 2
 	}
-	if term == TermTailCall && !pb.checkValues("tail call operand", args[0]) {
+	if term == TermTailCall && !pb.checkValues("tail call operand", args[0]) ||
+		term == TermResume && !pb.checkValues("resume operand", args[0]) {
 		return
 	}
 	for i := range targets {
@@ -337,6 +338,13 @@ func (pb *ProgramBuilder) Return(from Block, values ...int) {
 // function's own. The callee reuses the caller's frame.
 func (pb *ProgramBuilder) TailCall(from Block, target int, args ...int) {
 	pb.terminate(from, TermTailCall, [2]Block{}, [2][]int{append([]int{target}, args...)}, nil, nil)
+}
+
+// Resume ends block with a TermResume: it resumes the resume record at
+// address record, which an OpCheckpoint or OpCheckpointStart filled with the
+// same key, delivering value. It never falls through.
+func (pb *ProgramBuilder) Resume(block Block, record, value, key int) {
+	pb.terminate(block, TermResume, [2]Block{}, [2][]int{{record, value, key}}, nil, nil)
 }
 
 // predicateValues returns the operands of predicate in first-use order,
@@ -505,7 +513,7 @@ func (pb *ProgramBuilder) Seal() (*SealedProgram, error) {
 				arity++
 			}
 			switch ins.Op {
-			case OpSyscall, OpCallC, OpCallGo:
+			case OpSyscall, OpCallC, OpCallGo, OpCheckpointStart:
 				ins.Args = remapAll(ins.Args)
 			default:
 				switch len(ins.InputsInto(buffer[:0])) {
@@ -540,7 +548,7 @@ func (pb *ProgramBuilder) Seal() (*SealedProgram, error) {
 			for i, to := range block.cases {
 				step.Cases[i] = label[to]
 			}
-		case TermTailCall:
+		case TermTailCall, TermResume:
 			step.Args = remapAll(block.args[0])
 		case TermReturn:
 			step.Result = remap(block.result[0])

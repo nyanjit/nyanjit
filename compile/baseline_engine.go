@@ -9,6 +9,7 @@ import (
 	"github.com/moriyoshi/nyanjit/backend"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/moriyoshi/nyanjit/backend/sequence"
 	"github.com/moriyoshi/nyanjit/ir"
 )
 
@@ -230,6 +231,14 @@ type baselineEngine struct {
 	stack baselineStack
 	// floatEntry is the entry's float passing, set by checkFloats.
 	floatEntry baselineFloatEntry
+	// checkpoints: the function has an OpCheckpoint; checkpointOps: it has
+	// any checkpoint operation or a TermResume (checkpoint.go).
+	checkpoints, checkpointOps bool
+	// seqs are the code of the pkSequence records; seqTarget, once
+	// seqReady, is the target's sequence.Target with the engine's sizes.
+	seqs      []bSequence
+	seqTarget sequence.Target
+	seqReady  bool
 }
 
 // archID values: targets whose hot paths the engine calls directly.
@@ -318,6 +327,10 @@ func (e *baselineEngine) reset() {
 	e.loads, e.stores, e.branches, e.hasFunctionCall = false, false, false, false
 	e.vectors, e.wholeProgram, e.check, e.nativeVectors = nil, false, nil, false
 	e.stack.reset()
+	e.checkpoints, e.checkpointOps, e.seqReady = false, false, false
+	clear(e.seqs)
+	e.seqs = e.seqs[:0]
+	e.seqTarget = sequence.Target{}
 }
 
 // baselineDecayRecords is the record capacity (256 KiB of records) above
@@ -428,6 +441,11 @@ var baselineShapes = func() (s [256]opShape) {
 	for _, o := range []ir.Opcode{ir.OpCallC, ir.OpCallGo, ir.OpSyscall} {
 		s[o].call = true
 	}
+	// Checkpoints (checkpoint.go): OpCheckpoint is a call that reads and
+	// writes memory and returns a value; OpCheckpointStart writes its
+	// record, and its Args are its operands.
+	s[ir.OpCheckpoint] = opShape{operands: 2, value: true, ok: true, call: true}
+	s[ir.OpCheckpointStart] = opShape{ok: true, call: true}
 	for _, o := range []ir.Opcode{ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpMul, ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic} {
 		s[o].simple = true
 	}
@@ -467,8 +485,8 @@ func (e *baselineEngine) segment(seg *ir.Segment) error {
 		return baselineInvalid(-1, 0, "segment base %d does not continue at %d", seg.Base, base)
 	}
 	step := &seg.Step
-	if step.IsLabel || step.Term > ir.TermReturn && step.Term != ir.TermTailCall && step.Term != ir.TermSwitch {
-		return baselineInvalid(-1, 0, "segment %d does not end with a jump, branch, return, switch or tail call", len(e.blocks))
+	if step.IsLabel || step.Term > ir.TermReturn && step.Term != ir.TermTailCall && step.Term != ir.TermSwitch && step.Term != ir.TermResume {
+		return baselineInvalid(-1, 0, "segment %d does not end with a jump, branch, return, switch, tail call or resume", len(e.blocks))
 	}
 	if step.Start != base || step.End != base+len(seg.Code) {
 		return baselineInvalid(-1, 0, "segment %d step covers [%d, %d), not its code [%d, %d)", len(e.blocks), step.Start, step.End, base, base+len(seg.Code))
@@ -745,6 +763,25 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		}
 		e.scopes[top].position = int32(id + 1)
 		e.scopeStack = e.scopeStack[:len(e.scopeStack)-1]
+	case ir.OpCheckpoint:
+		// A call that clobbers every register (checkpoint.go).
+		e.checkpoints, e.checkpointOps = true, true
+		e.hasCall, e.blocks[len(e.blocks)-1].calls = true, true
+		e.memRead, e.memWrite = true, true
+	case ir.OpCheckpointStart:
+		if len(ins.Args) != 4 {
+			return baselineInvalid(id, ins.Op, "CheckpointStart takes 4 operands, not %d", len(ins.Args))
+		}
+		r.x, r.n = uint32(len(e.args)), uint16(len(ins.Args))
+		for _, x := range ins.Args {
+			v, err := e.operand(id, x, ins)
+			if err != nil {
+				return err
+			}
+			e.args = append(e.args, v)
+		}
+		e.checkpointOps = true
+		e.memWrite = true
 	case ir.OpCallC, ir.OpCallGo, ir.OpSyscall:
 		if len(ins.Args) == 0 {
 			return baselineInvalid(id, ins.Op, "call without a target")
@@ -864,6 +901,20 @@ func (e *baselineEngine) terminator(b int32, step *ir.ControlStep) error {
 		blk.pred, err = e.predicate(step.Predicate, end)
 	case ir.TermTailCall:
 		return e.tailCallTerminator(blk, step, value)
+	case ir.TermResume:
+		if len(step.Args) != 3 {
+			return baselineInvalid(-1, 0, "segment %d resumes with %d operands, not 3", b, len(step.Args))
+		}
+		blk.argStart, blk.nArgs = uint32(len(e.args)), 3
+		for _, x := range step.Args {
+			v, err := value(x, "resume operand")
+			if err != nil {
+				return err
+			}
+			e.args = append(e.args, v)
+		}
+		e.checkpointOps = true
+		e.memRead, e.memWrite = true, true
 	case ir.TermSwitch:
 		if len(step.Cases) == 0 {
 			return baselineInvalid(-1, 0, "segment %d switches without cases", b)

@@ -227,6 +227,8 @@ func rvNarrowSize(w uint8) int {
 
 func (x riscv64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 	switch p.k {
+	case pkSequence:
+		return e.sequenceBytes(p)
 	case pkLabel, pkCmp:
 		return 0
 	case pkMove:
@@ -520,6 +522,8 @@ func rvMove(a *targetriscv64.ByteAssembler, dst, src int8, w uint8) {
 
 func rvEncodeOne(e *baselineEngine, st *riscv64EmitState, a *targetriscv64.ByteAssembler, p *bPhys, pc int, labels []int32) error {
 	switch p.k {
+	case pkSequence:
+		return encodeSequence(e.seqs, a, p, pc)
 	case pkLabel:
 	case pkMove:
 		rvMove(a, p.a, p.b, p.w)

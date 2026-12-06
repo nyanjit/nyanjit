@@ -289,6 +289,8 @@ func ppcConstWords(v uint64) int {
 
 func (x ppc64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 	switch p.k {
+	case pkSequence:
+		return e.sequenceBytes(p)
 	case pkLabel:
 		return 0
 	case pkMove:
@@ -334,6 +336,14 @@ func (x ppc64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 	case pkFrameEnter, pkFrameLeave:
 		if ppc64ManagedSaves(e) {
 			p.sub = 1
+			if e.checkpoints {
+				p.sub = 2 // and VRSAVE
+			}
+		}
+	case pkTailCall:
+		if e.checkpoints && ppc64ManagedSaves(e) {
+			// A tail call leaves the frame as the epilogue does.
+			p.d = 1
 		}
 	case pkOp, pkOpImm:
 		if n := ppc64FastOpSize(p); n >= 0 {
@@ -365,6 +375,9 @@ func (ppc64BaselineArch) frame(e *baselineEngine, slots int, hasCall bool) (int,
 	}
 	if ppc64ManagedSaves(e) {
 		slots += ppc64ManagedWords
+		if e.checkpoints {
+			slots += ppc64CheckpointWords
+		}
 	}
 	frame := e.ppc64Emitter().FrameBytes(slots, hasCall)
 	if frame > e.options.StackBytesAvailable {
@@ -929,6 +942,20 @@ const (
 func ppc64EncodeOne(e *baselineEngine, o *ppcOut, ps []bPhys, i int, pc int, labels []int32) error {
 	p := &ps[i]
 	switch p.k {
+	case pkSequence:
+		// Each instruction through the Emitter, which sized it.
+		if p.imm >= uint64(len(e.seqs)) {
+			return fmt.Errorf("baseline ppc64le: sequence %d: %w", p.imm, ErrInvalidFunction)
+		}
+		s := &e.seqs[p.imm]
+		for k, ins := range s.ins {
+			if ins.Op == machine.OpJump || ins.Op == machine.OpJumpIf {
+				ins.Imm += uint64(pc)
+			}
+			o.pc = pc + int(s.at[k])
+			o.expand(e, ins)
+		}
+		return nil
 	case pkLabel:
 	case pkMove:
 		if p.w == 128 {
@@ -1080,14 +1107,17 @@ func ppc64EncodeOne(e *baselineEngine, o *ppcOut, ps []bPhys, i int, pc int, lab
 	case pkFrameEnter:
 		o.expand(e, machine.Instruction{Op: machine.OpFrameEnter, Imm: p.imm})
 		if p.sub != 0 {
-			ppc64ManagedResources(e, o, int(p.imm), true)
+			ppc64ManagedResources(e, o, int(p.imm), true, p.sub == 2)
 		}
 	case pkFrameLeave:
 		if p.sub != 0 {
-			ppc64ManagedResources(e, o, int(p.imm), false)
+			ppc64ManagedResources(e, o, int(p.imm), false, p.sub == 2)
 		}
 		o.expand(e, machine.Instruction{Op: machine.OpFrameLeave, Imm: p.imm})
 	case pkTailCall:
+		if p.d != 0 {
+			ppc64ManagedResources(e, o, int(p.imm), false, true)
+		}
 		o.expand(e, machine.Instruction{Op: machine.OpTailCall, Imm: p.imm})
 	case pkRet:
 		o.emit(ppcI{Op: targetppc64.Blr})

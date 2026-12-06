@@ -358,7 +358,9 @@ func (b *Builder) appendOp(operation *instruction) Value {
 	if b.seg != nil && b.seg.staged {
 		b.flushStaged()
 	}
-	if operation.Op == opCallC || operation.Op == opCallGo || operation.Op == opSyscall {
+	// A checkpoint is at least a call: a second return from it follows
+	// whatever the code after it, or a callee, did to memory.
+	if operation.Op == opCallC || operation.Op == opCallGo || operation.Op == opSyscall || operation.Op == ir.OpCheckpoint || operation.Op == ir.OpCheckpointStart {
 		b.dataEpoch++
 		b.validationEpoch++
 	}

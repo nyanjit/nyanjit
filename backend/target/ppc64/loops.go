@@ -211,6 +211,11 @@ func ppcFlagReads(ins machine.Instruction) machine.FlagMask {
 	if (ins.Op == machine.OpWordCarry || ins.Op == machine.OpCarryBit) && ins.CarryMode == machine.CarryFlags {
 		return machine.FlagCarry
 	}
+	if ins.Op == machine.OpJumpRegister {
+		// The analysis cannot follow an indirect jump; its target may read
+		// any flag.
+		return machine.FlagSign | machine.FlagZero | machine.FlagCarry
+	}
 	if ins.Op != machine.OpJumpIf && ins.Op != machine.OpSelectFlags {
 		return 0
 	}
@@ -228,7 +233,7 @@ func ppcFlagReads(ins machine.Instruction) machine.FlagMask {
 
 func usesPPCCount(ins machine.Instruction) bool {
 	return ins.Op == machine.OpSetCount || ins.Op == machine.OpLoop || ins.Op == machine.OpCallC || ins.Op == machine.OpCallGo ||
-		ins.Op == machine.OpTailCall || ins.Op == machine.OpJumpTable
+		ins.Op == machine.OpTailCall || ins.Op == machine.OpJumpTable || ins.Op == machine.OpJumpRegister
 }
 
 // Operand roles are conservative: unknown operations can neither free a

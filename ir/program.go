@@ -331,6 +331,11 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 				return invalidAt(spec.Instructions, index, "Prefetch needs a 32- or 64-bit address")
 			}
 		}
+		if ins.Op == OpCheckpoint || ins.Op == OpCheckpointStart {
+			if err := validateCheckpoint(ins, index, spec.Instructions); err != nil {
+				return err
+			}
+		}
 		if ins.Contract && ins.Op != OpFAdd {
 			return invalidAt(spec.Instructions, index, "Contract on an operation other than FAdd")
 		}
@@ -546,7 +551,7 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 				active = true
 				continue
 			}
-			if !active || step.Term > TermReturn && step.Term != TermTailCall && step.Term != TermSwitch || step.Start != position || step.Start > step.End || step.End > len(spec.Instructions) ||
+			if !active || step.Term > TermReturn && step.Term != TermTailCall && step.Term != TermSwitch && step.Term != TermResume || step.Start != position || step.Start > step.End || step.End > len(spec.Instructions) ||
 				step.LeaveStart != leavePosition || step.LeaveStart > step.LeaveEnd || step.LeaveEnd > len(spec.ScopeExits) {
 				return invalidRule("step %d: segment does not follow a label, or its terminator, instruction range or leave range is out of order", stepIndex)
 			}
@@ -612,7 +617,7 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 				return invalidRule("step %d: arity %d differs from segment parameter count %d", stepIndex, step.Arity, segmentParameters)
 			}
 			entrySegment = false
-			if step.Term != TermReturn && step.Term != TermTailCall && (step.To < 0 || step.To >= len(control.Labels)) {
+			if step.Term != TermReturn && step.Term != TermTailCall && step.Term != TermResume && (step.To < 0 || step.To >= len(control.Labels)) {
 				return invalidRule("step %d: jump target %d out of range", stepIndex, step.To)
 			}
 			if step.Term == TermBranch {
@@ -642,7 +647,7 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 					return invalidAt(spec.Instructions, step.Selector, "step %d: switch selector must be a scalar of at most 64 bits", stepIndex)
 				}
 			}
-			if step.Term != TermJump && step.Term != TermTailCall && step.Term != TermSwitch {
+			if step.Term != TermJump && step.Term != TermTailCall && step.Term != TermSwitch && step.Term != TermResume {
 				if !stepOperand(step.Result) || !variableValue(spec.Instructions[step.Result]) {
 					return invalidRule("step %d: Result %d must be a value defined before the segment's end", stepIndex, step.Result)
 				}
@@ -708,6 +713,12 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 					return err
 				}
 				tailCall = true
+				continue
+			}
+			if step.Term == TermResume {
+				if err := validateResume(spec, stepIndex, step); err != nil {
+					return err
+				}
 				continue
 			}
 			// A jump or branch keeps its edges on the stack.

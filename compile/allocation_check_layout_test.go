@@ -8,6 +8,7 @@ import (
 	"github.com/moriyoshi/nyanjit/backend"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/moriyoshi/nyanjit/backend/sequence"
 	"github.com/moriyoshi/nyanjit/ir"
 )
 
@@ -115,6 +116,11 @@ type originalBaselineEngine struct {
 	stack baselineStack
 	// floatEntry is the entry's float passing, set by checkFloats.
 	floatEntry baselineFloatEntry
+	// Checkpoints (checkpoint.go).
+	checkpoints, checkpointOps bool
+	seqs                       []bSequence
+	seqTarget                  sequence.Target
+	seqReady                   bool
 }
 
 func TestAllocationCheckerDisabledProgramLayout(t *testing.T) {

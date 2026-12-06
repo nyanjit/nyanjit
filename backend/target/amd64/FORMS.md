@@ -655,6 +655,32 @@ jumps to the target, so the callee returns to this function's caller.
 | `OpTailCall` | `Imm=32` | 12 | `add RSP, 32` first. Writes flags. |
 | `OpTailCall` | `Imm=2097152` | rejected | Frame adjustments are bounded to 1 MiB. |
 
+## Control
+
+These operations read and write no flags. A is a GP register other than
+RSP (4).
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpStackPointer` | `A=0` | 3 | `MOV RAX, RSP` (`48 89 E0`): A gets the stack pointer. |
+| `OpStackPointer` | `A=9` | 3 | `MOV R9, RSP` (`49 89 E1`): R8-R15 set REX.B. |
+| `OpStackPointer` | `A=4` | rejected | A must not be RSP. |
+| `OpStackPointer` | `A=16` | rejected | A must be a GP register. |
+| `OpSetStackPointer` | `A=0` | 3 | `MOV RSP, RAX` (`48 89 C4`): RSP gets A. |
+| `OpSetStackPointer` | `A=12` | 3 | `MOV RSP, R12` (`4C 89 E4`): R8-R15 set REX.R. |
+| `OpSetStackPointer` | `A=4` | rejected | A must not be RSP. |
+| `OpLocalAddress` | `A=0 Imm=16` | 7 | `LEA RAX, [RIP+9]` (`48 8D 05 09 00 00 00`): A gets this instruction's address plus the signed byte offset Imm. RIP-relative addressing counts from the next instruction, so disp32 is Imm-7. |
+| `OpLocalAddress` | `A=13 SImm=-2147483641` | 7 | `LEA R13, [RIP-0x80000000]` (`4C 8D 2D 00 00 00 80`): the most negative offset. |
+| `OpLocalAddress` | `A=0 Imm=2147483654` | 7 | The largest offset: disp32 is 0x7fffffff. |
+| `OpLocalAddress` | `A=0 SImm=-2147483642` | rejected | Imm-7 must fit in a signed 32-bit displacement. |
+| `OpLocalAddress` | `A=0 Imm=2147483655` | rejected | Imm-7 must fit in a signed 32-bit displacement. |
+| `OpLocalAddress` | `A=4 Imm=0` | rejected | A must not be RSP. |
+| `OpJumpRegister` | `A=0` | 2 | `JMP RAX` (`FF E0`, FF /4): execution continues at the address in A. |
+| `OpJumpRegister` | `A=11` | 3 | `JMP R11` (`41 FF E3`). |
+| `OpJumpRegister` | `A=4` | rejected | A must not be RSP. |
+| `OpTrap` | `Imm=0` | 2 | `UD2` (`0F 0B`): an invalid-opcode fault (SIGILL on Linux). |
+| `OpTrap` | `Imm=1` | rejected | Imm must be 0. |
+
 ## Atomics
 
 `OpAtomic` performs the atomic `Arith` (`OpAtomicLoad` … `OpAtomicCompareSwap`)

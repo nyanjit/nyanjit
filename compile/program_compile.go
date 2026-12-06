@@ -71,6 +71,9 @@ func makeLoweringInput(program ir.Input, deferHomes, promote bool, options ...co
 	if err != nil {
 		return nil, err
 	}
+	if err := programCheckpoints(&input.view); err != nil {
+		return nil, err
+	}
 	snapshot := &input.view
 	selectedOptions := compileOptions{}
 	if len(options) != 0 {

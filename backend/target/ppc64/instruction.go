@@ -186,6 +186,9 @@ const (
 	// rldimi inserts the rotated GPR B into A under the mask Mask to
 	// 63-Shift (MD form, the vector lane inserts' only user).
 	rldimi
+	// trap is tw 31, 0, 0: an unconditional trap (SIGTRAP on Linux). It
+	// stays unexported; Control names it for OpTrap.
+	trap
 )
 
 // Instruction is a concrete instruction selected by Emitter. A is the

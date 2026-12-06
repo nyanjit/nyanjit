@@ -348,6 +348,12 @@ func (e *baselineEngine) allocate() error {
 	if e.stack.slots != 0 {
 		a.used = regBit(e.m.transit) // the prologue zeroes the stack areas through it
 	}
+	if e.checkpoints {
+		// Every callee-saved register of the C convention is saved and
+		// restored (checkpoint.go).
+		e.m.saved |= checkpointSaved(e.target.architecture)
+		a.used |= e.m.saved
+	}
 	a.hasCall, a.flags = false, false
 	a.main, a.stubs = a.main[:0], a.stubs[:0]
 	// The prologue goes in front of the body without moving it: finish
@@ -435,7 +441,9 @@ func (e *baselineEngine) pinVars() {
 	vectors := e.vectorConsts && (e.archID == archARM64 || e.archID == archAMD64)
 	a.lparts, a.lloops = a.lparts[:0], false
 	a.nswaps = 0
-	if len(e.partVar) == 0 && !consts && !vectors || e.hasGoCall {
+	if len(e.partVar) == 0 && !consts && !vectors || e.hasGoCall || e.checkpointOps {
+		// A checkpointing function pins nothing: a resumed return finds
+		// every register clobbered (checkpoint.go).
 		return
 	}
 	// Vector parts stay out of caller-saved registers at call joins only
@@ -1248,7 +1256,7 @@ func (e *baselineEngine) vectorBit(v uint32) uint16 {
 // isCallRecord reports whether o is a call, which may overwrite every
 // pinned vector register.
 func isCallRecord(o ir.Opcode) bool {
-	return o == ir.OpCallC || o == ir.OpCallGo || o == ir.OpSyscall
+	return o == ir.OpCallC || o == ir.OpCallGo || o == ir.OpSyscall || o == ir.OpCheckpoint
 }
 
 // pinnedVector returns the register pinVectors pinned vector record v's
@@ -1749,7 +1757,7 @@ func (e *baselineEngine) resolveVars(b int32) {
 				r.op, r.a = bOpCopy, a.paramVal[j]
 			}
 			continue
-		case ir.OpCallC, ir.OpCallGo, ir.OpSyscall:
+		case ir.OpCallC, ir.OpCallGo, ir.OpSyscall, ir.OpCheckpointStart:
 			args := e.args[r.x : r.x+uint32(r.n)]
 			for k, x := range args {
 				args[k] = fwd(x)
@@ -1774,7 +1782,7 @@ func (e *baselineEngine) resolveVars(b int32) {
 	}
 	// The terminator's operands.
 	switch blk.term {
-	case ir.TermJump, ir.TermBranch, ir.TermTailCall, ir.TermSwitch:
+	case ir.TermJump, ir.TermBranch, ir.TermTailCall, ir.TermSwitch, ir.TermResume:
 		for k, x := range e.args[blk.argStart : blk.argStart+blk.nArgs] {
 			e.args[int(blk.argStart)+k] = fwd(x)
 		}
@@ -2088,7 +2096,7 @@ func (e *baselineEngine) nextUses(b int32) {
 		if blk.parts {
 			e.touch(blk.resultHi, T)
 		}
-	case ir.TermTailCall:
+	case ir.TermTailCall, ir.TermResume:
 		for _, v := range e.args[blk.argStart : blk.argStart+blk.nArgs] {
 			e.touch(v, T)
 		}
@@ -2098,7 +2106,7 @@ func (e *baselineEngine) nextUses(b int32) {
 		}
 		e.touch(blk.result, T)
 	}
-	if blk.term != ir.TermReturn && blk.term != ir.TermTailCall {
+	if blk.term != ir.TermReturn && blk.term != ir.TermTailCall && blk.term != ir.TermResume {
 		e.forEachEndPart(b, func(p int32) {
 			if !e.partLiveOut(b, p) {
 				return
@@ -2643,6 +2651,11 @@ func (e *baselineEngine) varHomeOf(p int32) int32 {
 // poolSlot returns a free block-local spill slot.
 func (e *baselineEngine) poolSlot() int32 {
 	a := &e.alloc
+	if e.checkpoints {
+		// No slot holds two values: the code after a landing reads what
+		// its slots held at the checkpoint (checkpoint.go).
+		return e.newSlot()
+	}
 	if n := len(a.poolFree); n > 0 {
 		s := a.poolFree[n-1]
 		a.poolFree = a.poolFree[:n-1]
@@ -2798,7 +2811,9 @@ func (e *baselineEngine) writeBack(p int32) {
 	// home, or homeOf would later reassign it while vfStored still claims
 	// the new home holds the value, and an edge would skip storing it.
 	cross := v < a.nrec && a.xid[v] >= 0
-	if s.fl&vfStored == 0 && !e.fixedValue(v) && !cross {
+	// Nor may a value live across a checkpoint name the home, which a
+	// later Set overwrites before a landing reads the value there.
+	if s.fl&vfStored == 0 && !e.fixedValue(v) && !cross && !e.checkpoints {
 		s.slot, s.fl = home, s.fl|vfStored
 		a.occupant[p] = v
 	}
@@ -3071,7 +3086,7 @@ func (e *baselineEngine) liveAcrossCall(v uint32) bool {
 	blk := &e.blocks[a.block]
 	end := min(next, blk.end)
 	for i := v + 1; i < end && i < blk.end; i++ {
-		if op := e.recs[i].op; op == ir.OpCallC || op == ir.OpCallGo || op == ir.OpSyscall {
+		if isCallRecord(e.recs[i].op) {
 			return true
 		}
 		if i-v > 64 {

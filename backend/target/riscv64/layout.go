@@ -91,6 +91,8 @@ func PhysicalSizeWithCPU(ins machine.Instruction, stack abi.StackPractice, profi
 		return jumpTableSize(&ins)
 	case machine.OpMulWide, machine.OpX87Result:
 		return 0 // 386 only
+	case machine.OpStackPointer, machine.OpSetStackPointer, machine.OpLocalAddress, machine.OpJumpRegister, machine.OpTrap:
+		return controlSize(&ins)
 	case machine.OpShiftBy:
 		return len(shiftByCPUWords(ins.Arithmetic, ins.Bits, ins.A, ins.B, ins.C, profile)) * 4
 	case machine.OpConst:

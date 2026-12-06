@@ -571,6 +571,29 @@ jumps to the target, so the callee returns to this function's caller.
 | `OpTailCall` | `Imm=0 Disp=1` | rejected | Copying arguments needs a frame. |
 | `OpTailCall` | `Imm=8` | rejected | A frame holds at least the four pushes. |
 
+## Control
+
+These operations read and write no flags. A is a GP register other than
+ESP (4).
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpStackPointer` | `A=0` | 2 | `mov EAX, ESP` (`89 E0`): A gets the stack pointer. |
+| `OpStackPointer` | `A=4` | rejected | A must not be ESP. |
+| `OpStackPointer` | `A=8` | rejected | A must be a GP register. |
+| `OpSetStackPointer` | `A=5` | 2 | `mov ESP, EBP` (`89 EC`): ESP gets A. |
+| `OpSetStackPointer` | `A=4` | rejected | A must not be ESP. |
+| `OpLocalAddress` | `A=0 Imm=16` | 9 | `call $+5; pop EAX; lea EAX, [EAX+11]` (`E8 00 00 00 00 58 8D 40 0B`): A gets this instruction's address plus the signed byte offset Imm. 386 has no EIP-relative form: the CALL pushes the address 5 bytes in and the POP takes it, so the LEA adds Imm-5. ESP ends unchanged, but the word below it is overwritten. |
+| `OpLocalAddress` | `A=0 SImm=-123` | 9 | The LEA takes a disp8 while Imm-5 is in -128..127. |
+| `OpLocalAddress` | `A=7 Imm=1000` | 12 | `lea EDI, [EDI+995]` takes a disp32 (`8D BF E3 03 00 00`). |
+| `OpLocalAddress` | `A=0 Imm=2147483652` | 12 | The largest offset: Imm-5 is 0x7fffffff. |
+| `OpLocalAddress` | `A=0 Imm=2147483653` | rejected | Imm-5 must fit in a signed 32-bit displacement. |
+| `OpLocalAddress` | `A=4 Imm=0` | rejected | A must not be ESP. |
+| `OpJumpRegister` | `A=0` | 2 | `jmp EAX` (`FF E0`, FF /4): execution continues at the address in A. |
+| `OpJumpRegister` | `A=4` | rejected | A must not be ESP. |
+| `OpTrap` | `Imm=0` | 2 | `ud2` (`0F 0B`): an invalid-opcode fault (SIGILL on Linux). |
+| `OpTrap` | `Imm=1` | rejected | Imm must be 0. |
+
 ## Atomics
 
 `OpAtomic` performs the atomic `Arith` (`OpAtomicLoad` … `OpAtomicCompareSwap`)

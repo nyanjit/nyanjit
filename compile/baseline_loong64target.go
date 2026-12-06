@@ -232,6 +232,8 @@ func loong64AdjustSize(n int) int { return 4 * ((n + 2031) / 2032) }
 
 func (loong64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 	switch p.k {
+	case pkSequence:
+		return e.sequenceBytes(p)
 	case pkLabel, pkCmp:
 		return 0
 	case pkMove:
@@ -617,6 +619,8 @@ func loong64FloatMove(a *targetloong64.ByteAssembler, d, s int8) {
 
 func loong64EncodeOne(e *baselineEngine, a *targetloong64.ByteAssembler, p *bPhys, pc int, labels []int32) error {
 	switch p.k {
+	case pkSequence:
+		return encodeSequence(e.seqs, a, p, pc)
 	case pkLabel:
 	case pkMove:
 		if p.a == p.b {

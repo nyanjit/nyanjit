@@ -578,6 +578,8 @@ func (s *i386EmitState) measurer(e *baselineEngine) *i386Enc {
 func (i386BaselineArch) size(e *baselineEngine, p *bPhys) int {
 	platform := e.options.Stack == abi.StackPlatform
 	switch p.k {
+	case pkSequence:
+		return e.sequenceBytes(p)
 	case pkLabel:
 		return 0
 	case pkMove:
@@ -971,6 +973,8 @@ func incomingOffset(s uint64) int { return 4 + 4*int(s-i386Incoming) }
 func (x *i386Enc) one(e *baselineEngine, p *bPhys, pc int, labels []int32) error {
 	a := x.a
 	switch p.k {
+	case pkSequence:
+		return encodeSequence(e.seqs, a.(machine.Assembler), p, pc)
 	case pkLabel:
 	case pkMove:
 		switch {

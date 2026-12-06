@@ -346,7 +346,7 @@ func sourceFloatingLabelParams(p *Program) [][]bool {
 	}
 	for s := range p.Control.Steps {
 		step := &p.Control.Steps[s]
-		if step.IsLabel || step.Term == TermTailCall {
+		if step.IsLabel || step.Term == TermTailCall || step.Term == TermResume {
 			continue
 		}
 		for _, edge := range []struct {
@@ -393,7 +393,17 @@ func sourceFloatingLabelParams(p *Program) [][]bool {
 }
 
 func sourceHasLoop(p *Program) bool {
-	if p == nil || p.Control == nil {
+	if p == nil {
+		return false
+	}
+	// A Resume returns from a Checkpoint again, which repeats the code
+	// after it.
+	for i := range p.Instructions {
+		if p.Instructions[i].Op == OpCheckpoint {
+			return true
+		}
+	}
+	if p.Control == nil {
 		return false
 	}
 	var buffer [16]int

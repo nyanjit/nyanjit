@@ -562,6 +562,31 @@ jumps to the target, so the callee returns to this function's caller.
 | `OpTailCall` | `Imm=32` | 24 | The frame is left as `OpFrameLeave` leaves it, restoring LR and r2, first. |
 | `OpTailCall` | `Imm=24` | rejected | Frames are 16-byte multiples. |
 
+## Control
+
+These operations write no CR field and no XER bit. A is a GPR other than r1
+(SP).
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpStackPointer` | `A=3` | 4 | `mr r3, r1` (`or r3, r1, r1`): A gets the stack pointer. |
+| `OpStackPointer` | `A=1` | rejected | A must not be SP. |
+| `OpStackPointer` | `A=32` | rejected | A must be a GPR. |
+| `OpSetStackPointer` | `A=3` | 4 | `mr r1, r3`: SP gets A. |
+| `OpSetStackPointer` | `A=1` | rejected | A must not be SP. |
+| `OpLocalAddress` | `A=3 Imm=24` | 20 | `mflr r12; bcl 20, 31, $+4; mflr r3; mtlr r12; addi r3, r3, 16`: A gets this instruction's address plus the signed byte offset Imm. POWER8 has no PC-relative add, so A reads the address BCL leaves in LR, 8 bytes in, and adds Imm-8. r12 holds LR meanwhile, and LR is restored. A must not be r0, r2, r12 or r13, as for `OpLiteralAddress`. |
+| `OpLocalAddress` | `A=3 Imm=8` | 16 | Imm-8 is zero: no add. |
+| `OpLocalAddress` | `A=3 Imm=65544` | 20 | `addis r3, r3, 1` alone: the low half of Imm-8 is zero. |
+| `OpLocalAddress` | `A=3 Imm=100000` | 24 | `addis` then `addi`. |
+| `OpLocalAddress` | `A=3 Imm=2147450887` | 24 | The largest offset: Imm-8 is 2^31-32769. |
+| `OpLocalAddress` | `A=3 Imm=2147450888` | rejected | Outside the ADDIS reach. |
+| `OpLocalAddress` | `A=12 Imm=24` | rejected | r12 holds LR during the sequence. |
+| `OpLocalAddress` | `A=0 Imm=24` | rejected | r0 reads as zero as the ADDI base. |
+| `OpJumpRegister` | `A=3` | 8 | `mtctr r3; bctr`: execution continues at the address in A. Writes CTR. |
+| `OpJumpRegister` | `A=1` | rejected | A must not be SP. |
+| `OpTrap` | `Imm=0` | 4 | `trap` (`tw 31, 0, 0`): a trap exception (SIGTRAP on Linux). |
+| `OpTrap` | `Imm=1` | rejected | Imm must be 0. |
+
 ## Atomics
 
 `OpAtomic` performs the sequentially consistent atomic `Arith` (`OpAtomicLoad`

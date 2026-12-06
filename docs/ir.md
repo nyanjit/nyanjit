@@ -58,14 +58,14 @@ A straight-line program (`Control == nil`) is one block. It returns the scalar v
 - `NewBlock(paramTypes...)` creates a block with parameters, and `BlockParam(block, i)` returns the ID of parameter `i`.
 - `Var(entry, type, initial...)` declares a mutable root-scope Var, set to its initial value IDs (one per part) at the current end of the open entry block, and returns its index.
 - `Append(block, instruction)` adds an instruction to any open block and returns its ID. Operands are earlier IDs. `OpGet` and `OpSet` may name Vars declared with `Var`; nested scopes are not available.
-- `Jump`, `Branch` (with a `PredicateExpr` over IDs), `Switch`, `Return` (one value, or a 128-bit low/high pair) and `TailCall` (a `TermTailCall` of a target and its arguments) terminate a block.
+- `Jump`, `Branch` (with a `PredicateExpr` over IDs), `Switch`, `Return` (one value, or a 128-bit low/high pair), `TailCall` (a `TermTailCall` of a target and its arguments) and `Resume` (a `TermResume` of a record, a value and a key, §4.9) terminate a block.
 - `Seal()` drops the blocks unreachable from the entry, lays the rest out in reverse postorder so dominators come first, numbers the instructions in that order and seals the program. A `*ValidationError` from it carries the builder's ID in `Index`.
 
 The builder checks operand IDs and edge argument counts as it goes; `Seal` returns the first error.
 
 ## 2. Values and numbering
 
-- **Value IDs.** Every instruction occupies one index, and an instruction that produces a value is referred to by that index. `Opcode.ProducesValue` says which opcodes produce one. Every opcode does except `OpSet`, `OpScopeEnter`, `OpScopeLeave`, `OpStore8`, `OpStore16`, `OpStore32`, `OpStore64`, `OpVStore`, `OpAtomicStore`, `OpFence` and `OpPrefetch`.
+- **Value IDs.** Every instruction occupies one index, and an instruction that produces a value is referred to by that index. `Opcode.ProducesValue` says which opcodes produce one. Every opcode does except `OpSet`, `OpScopeEnter`, `OpScopeLeave`, `OpStore8`, `OpStore16`, `OpStore32`, `OpStore64`, `OpVStore`, `OpAtomicStore`, `OpFence`, `OpPrefetch` and `OpCheckpointStart`.
 - **Operands.** `A`, `B`, `C` and `Args` hold operand value IDs. Each operand must name a value-producing instruction with a lower index than the user. Where the user is in a different block from the definition, the dominance rule (§6) also applies.
 - **Defined once.** Values are immutable. Mutable state lives in Vars (§7) or, in raw IR, is passed between blocks as label parameters (§5).
 - **Unused fields.** An opcode's unused fields must be zero or empty. This covers `A`, `B`, `C`, `Imm`, `Args`, `Data`, `Symbol`, `Variable`, `Effect`, `Contract`, `Aligned` and a non-native `ByteOrder`. `EntryReg` must be 0, or -1 on `OpLabelParam`. The compiler assigns registers; source IR never names them.
@@ -341,6 +341,36 @@ Only `OpVCompare` and `OpVFCompare` create masks, and masks have no memory form.
 
 These four opcodes need a scoped program, one with at least one Var or `ScopeExit`.
 
+### 4.9 Checkpoints
+
+A checkpoint is a `setjmp`/`longjmp`-style resume point. `OpCheckpoint` or `OpCheckpointStart` fills a *resume record*, and a later `TermResume` (§5.1) of the record transfers control to it.
+
+| Opcode | Operands | Result | Semantics |
+|---|---|---|---|
+| `OpCheckpoint` | `A` = record address; `B` = key | scalar `w`, the native width | Fills the record and returns 0. After a later `TermResume` of the record, it returns a second time, with the Resume's value. |
+| `OpCheckpointStart` | `Args` = record address, stack top, entry address, key; `Bits` and `Type` zero | none | Fills the record so that a `TermResume` of it calls the C function at the entry address on a fresh stack that starts below the stack top, with the Resume's value as its one argument. |
+
+`TermResume` takes `Args` = record address, value, key. The Builders spell these `Checkpoint(record, key)`, `CheckpointStart(record, stackTop, entry, key)` and `Resume(record, value, key)`, and `ProgramBuilder.Resume(block, record, value, key)`.
+
+**Operands.** Every operand is a scalar of the native width, and all operands of one operation, and an `OpCheckpoint`'s result, share that width. The IR is target-independent, so validation requires one width of 32 or 64 bits; the Builders require their process's native width, the width of `ParamNative` and `ConstNative` values. As for call addresses (§4.6), a 64-bit operand built by a 64-bit emitting process for 386 counts by its low 32 bits.
+
+**Returns twice.** `OpCheckpoint` returns 0 when it executes. Each `TermResume` of its record makes it return again, with the Resume's value delivered verbatim: a value of 0 returns 0, unlike C's `longjmp`, which turns 0 into 1. The program tells the two returns apart itself, for example by never resuming with 0.
+
+**The key.** Every checkpoint operation takes a key, and the key is mandatory. It is a per-process secret that the program supplies, and it is never a compile-time constant: validation rejects a key whose defining instruction is an `OpConst`, a number or a symbol address. Load it from memory at run time instead: a load from a constant address is fine. A `TermResume` must pass the key the record was filled with, or it traps: `BRK` (`SIGTRAP`) on arm64, `UD2` (`SIGILL`) on amd64 and 386, `EBREAK` (`SIGTRAP`) on riscv64, `BREAK` (`SIGTRAP`) on loong64 and `TRAP` (`SIGTRAP`) on ppc64le. The key keeps a corrupted or forged record from becoming a jump to an arbitrary address.
+
+**The record** is three native words, 24 bytes on the 64-bit targets and 12 on 386, aligned to a word. It may live anywhere the program can write: a stack area, a heap object or global memory. Its contents are nyanjit's (a scrambled PC, a scrambled stack pointer and a check word) and change between versions; the program must not read or write it except through these operations.
+
+**Where it is supported.** The baseline engine lowers checkpoints on every target, at both tiers, in functions with the C ABI in `ContextForeign` or `ContextExternal` that have a stack (`abi.StackPlatform`), hardened or not. Elsewhere `compile.Lower` and `compile.Stream` return an error wrapping `ErrUnsupported`. A program with a checkpoint operation never takes the SSA pipeline: at `TierOptimized` the engine lowers it, scalarizing any vector operations, and its errors are final; `compile.Emitter`, which builds on the SSA pipeline, refuses one. The IR interpreter (`instrument/irinterp`) rejects them with its `ErrUnsupported`.
+
+**What a checkpointing function costs.** A function with an `OpCheckpoint` saves every callee-saved register of the C convention in its prologue and restores them in its epilogues (on ppc64le also CR2-CR4, V20-V31 and VRSAVE, as glibc's `setjmp` does), since a `TermResume` reaches it without the epilogues of the frames it skips; it keeps no Var or constant pinned to a register; it has a frame (on arm64 with the AAPCS64 frame record); each `OpCheckpoint` acts as a call that clobbers every register, so the values live across it wait in stack slots, which no other value reuses. A hardened function has a speculation barrier at each `OpCheckpoint`'s second return.
+
+**The contract the program keeps.** A `TermResume` is valid only while:
+- the frame of the function that executed the `OpCheckpoint` is live: that function has not returned, and no tail call has replaced its frame;
+- it runs on the thread that filled the record;
+- the transfer crosses no Go frames, no `Code.Call` gateway, no cgo or system-stack transition and no signal frame, unless the program has already left them.
+
+Vars set after an `OpCheckpoint` have unspecified values after it returns a second time. The entry of an `OpCheckpointStart` is a C function of one native-width argument that never returns. Breaking the contract is undefined behavior, as for an invalid address.
+
 ## 5. Blocks and control flow
 
 ### 5.1 Structure
@@ -374,6 +404,7 @@ Each `ControlStep` is either a label or a segment.
 | `TermReturn` | `Result`, optional `ResultParts` | Return the scalar value `Result`, or the 128-bit pair `ResultParts` (`[low, high]`, `ResultParts[0] == Result`). |
 | `TermTailCall` | `Args` | Call the native address `Args[0]` with `Args[1:]` through the C ABI, as `OpCallC` does, and return the callee's integer result as the function's own; the callee reuses the caller's frame. `Args[0]` is a 32- or 64-bit scalar and each argument a scalar of at most 64 bits. `Result` is ignored. A program with a tail call returns scalars, never `ResultParts`. |
 | `TermSwitch` | `Selector`, `Cases`, `To`, `Args` | Continue at `Cases[Selector]` when `Selector` is below `len(Cases)`, and at `To` otherwise; every edge passes `Args`. |
+| `TermResume` | `Args` | Resume the record at `Args[0]` with the value `Args[1]` and the key `Args[2]` (§4.9): its `OpCheckpoint` returns again, or its `OpCheckpointStart` entry is called. It never falls through. `Args` holds exactly these three native-width scalars, the key is not an `OpConst`, and `Result` is 0 or -1. |
 
 Fields a terminator doesn't use must be empty. Unused label fields must be 0 or -1. `Result` is ignored on jumps. Either every return of a program is 128-bit (`ResultParts`) or none is.
 
@@ -383,7 +414,7 @@ Fields a terminator doesn't use must be empty. Unused label fields must be 0 or 
 
 ### 5.2 Blocks and label parameters
 
-**Blocks.** A block is a segment together with the label steps that precede it. The entry block is the first segment, and the first step's label is the entry label. Edges come from `TermJump` (`To`), `TermBranch` (`To` and `Other`) and `TermSwitch` (`To` and each of `Cases`); `TermReturn` and `TermTailCall` have none.
+**Blocks.** A block is a segment together with the label steps that precede it. The entry block is the first segment, and the first step's label is the entry label. Edges come from `TermJump` (`To`), `TermBranch` (`To` and `Other`) and `TermSwitch` (`To` and each of `Cases`); `TermReturn`, `TermTailCall` and `TermResume` have none.
 
 **Label parameters** are SSA block parameters. A label with `Params[l] > 0` receives, along every incoming edge, exactly `Params[l]` arguments. Each argument's type must equal the parameter's type: `ParamTypes[l][i]`, or `Scalar(ParamBits[l][i])`. Inside the block, `OpLabelParam` with `Imm == i` reads parameter `i`. Its type must equal the parameter's type, and for a mask parameter `Bits` is 64. Phis map directly onto label parameters.
 
@@ -495,7 +526,8 @@ A `Variable{Type, Scope, Region, Declaration, Initial, Immutable}` is mutable st
 - every load and store, including `OpVLoad` and `OpVStore`;
 - the atomic operations and `OpFence`, even when their result is unused;
 - `OpPrefetch`;
-- `OpSyscall`, `OpCallC` and `OpCallGo`, and the call of a `TermTailCall`, which follows every ordered instruction of its block.
+- `OpSyscall`, `OpCallC` and `OpCallGo`, and the call of a `TermTailCall`, which follows every ordered instruction of its block;
+- `OpCheckpoint` and `OpCheckpointStart`, which write their record, and the transfer of a `TermResume`, which follows every ordered instruction of its block. An `OpCheckpoint` is at least as strong as a call: it reads and writes memory and clobbers every register, and code after it may run again (§4.9).
 
 Loads are ordered too, so a load after a store to the same address sees the store.
 
@@ -524,7 +556,8 @@ For defined inputs, these transformations are unobservable except for floating-p
 - scopes and Vars;
 - call effects;
 - stack areas: each area's size and alignment, their total, and each `OpStackAddress` index and width.
-- atomic memory orders, and the address and operand widths of atomics.
+- atomic memory orders, and the address and operand widths of atomics;
+- checkpoints: operand counts, one native width of 32 or 64 bits, and a key that is not an `OpConst` (§4.9).
 
 **Errors.**
 - An invalid program returns an `*ir.ValidationError{Index, Op, Rule}`, which wraps `ErrInvalidProgram`:
