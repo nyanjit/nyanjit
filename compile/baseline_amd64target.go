@@ -92,6 +92,7 @@ type amd64Encoder interface {
 	CompareImmediate(backend.Register, int64)
 	CompareRegister(backend.Register, backend.Register)
 	Compare(machine.Instruction) error
+	SetCondition(op.BranchCondition, backend.Register)
 	Literal(machine.Instruction) error
 	Jump(int)
 	JumpIf(op.BranchCondition, int)
@@ -252,6 +253,10 @@ func (amd64BaselineArch) foldable(r *bRec, k int, imm uint64) bool {
 	switch r.op {
 	case ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor:
 		return (targetamd64.Policy{}).CanBinaryImmediate(r.op, amd64OpWidth(r.bits), imm)
+	case ir.OpCompare:
+		// CMP r32, imm (any 32-bit constant) or CMP r64, simm32
+		// (compareImmediate).
+		return r.bits == 32 || r.bits == 64 && int64(imm) >= -1<<31 && int64(imm) <= 1<<31-1
 	}
 	return false
 }
@@ -300,6 +305,10 @@ func (x amd64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]in
 		return nil
 	}
 	s := e.emit.amd64.features(e)
+	if r.op == ir.OpCompare && src[1] < 0 {
+		e.compareImmediate(r, dst, src[0])
+		return nil
+	}
 	p := bPhys{k: pkOp, sub: uint8(r.op), w: r.bits, a: dst, b: src[0], c: src[1], d: src[2], imm: r.imm}
 	switch r.op {
 	case ir.OpCastUnsigned, ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned, ir.OpFCompare:
@@ -510,6 +519,12 @@ func (x amd64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 		return 7
 	case pkFrameEnter, pkFrameLeave:
 		return 7
+	case pkSetCond:
+		// SETcc d8 and MOVZX d32, d8; RSP-R15 need REX in both.
+		if p.a >= 4 {
+			return 8
+		}
+		return 6
 	case pkJump:
 		return 5
 	case pkJumpIf, pkJumpIfLong:
@@ -899,6 +914,9 @@ func amd64EncodeFast(e *baselineEngine, a *targetamd64.ByteAssembler, p *bPhys, 
 		}
 		a.CompareImmediate(breg(p.b), int64(p.imm))
 		return nil
+	case pkSetCond:
+		a.SetCondition(op.BranchCondition(p.sub), breg(p.a))
+		return nil
 	case pkOp:
 		d, l, r, w := breg(p.a), breg(p.b), breg(p.c), p.w
 		switch o := ir.Opcode(p.sub); o {
@@ -1005,6 +1023,8 @@ func amd64EncodeOne(e *baselineEngine, a amd64Encoder, p *bPhys, pc int, labels 
 			return a.Compare(machine.Instruction{Op: machine.OpCompareImmediate, Bits: 32, A: breg(p.b), Imm: p.imm})
 		}
 		a.CompareImmediate(breg(p.b), int64(p.imm))
+	case pkSetCond:
+		a.SetCondition(op.BranchCondition(p.sub), breg(p.a))
 	case pkJump:
 		a.SetPC(pc)
 		if labels != nil {
@@ -1417,7 +1437,7 @@ func (amd64BaselineArch) compareFlags(e *baselineEngine, r *bRec, dst int8, src 
 func (amd64BaselineArch) flagsKept(records []bPhys) bool {
 	for i := range records {
 		switch p := &records[i]; p.k {
-		case pkMove, pkSpill, pkReload, pkLiteral, pkJumpIf, pkJump, pkLabel:
+		case pkMove, pkSpill, pkReload, pkLiteral, pkJumpIf, pkJump, pkLabel, pkSetCond:
 		case pkOp:
 			if o := ir.Opcode(p.sub); o != ir.OpCastUnsigned && o != ir.OpSignExtend {
 				return false

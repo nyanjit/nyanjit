@@ -146,3 +146,38 @@ func (e *TextAssembler) SelectFlags(dst, ifTrue, ifFalse backend.Register, condi
 	}
 	e.expansion(selectFlagsPlan(dst, ifTrue, ifFalse, condition, true))
 }
+
+// setConditionPlan sets d's low byte from condition c (SETcc) and
+// zero-extends it (MOVZX d32, d8).
+func setConditionPlan(c op.BranchCondition, d backend.Register, text bool) []expansionStep {
+	var x expansion
+	r := uint8(d)
+	cc := integerConditionCodes[c]
+	x.bytes(gpRR(false, 0, r, true, 0x0f, 0x90|cc))
+	if text {
+		x.describe("set%s %s", conditionSuffixes[cc], amd64RegisterNames8[r])
+	}
+	x.bytes(gpRR(false, r, r, true, 0x0f, 0xb6))
+	if text {
+		x.describe("movzx %s, %s", amd64RegisterNames32[r], amd64RegisterNames8[r])
+	}
+	return x.resolve()
+}
+
+// SetCondition sets GP register d to 1 when the flags satisfy integer
+// condition c, and to 0 otherwise: SETcc d8 then MOVZX d32, d8, 6 bytes, 8
+// for RSP-R15 (REX). It reads the flags, writes only d, and keeps the flags;
+// a Compare sets them first.
+func (e *ByteAssembler) SetCondition(c op.BranchCondition, d backend.Register) {
+	if !e.require(c <= op.BranchAbove && validGeneralRegisters(d)) {
+		return
+	}
+	e.expansion(setConditionPlan(c, d, false))
+}
+
+func (e *TextAssembler) SetCondition(c op.BranchCondition, d backend.Register) {
+	if !e.valid(func(enc *ByteAssembler) { enc.SetCondition(c, d) }) {
+		return
+	}
+	e.expansion(setConditionPlan(c, d, true))
+}

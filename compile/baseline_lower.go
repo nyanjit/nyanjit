@@ -62,6 +62,10 @@ const (
 	// prologue's and epilogues' callee-saved registers (calleeSaves).
 	pkSpillPair
 	pkReloadPair
+	// pkSetCond sets a to 1 when the flags satisfy integer condition sub,
+	// else 0 (arm64 CSET, amd64 SETcc and MOVZX), after the pkCmpImm of a
+	// compare value with a folded constant (compareImmediate).
+	pkSetCond
 )
 
 // bPhys is one physical operation (16 bytes). Registers use the engine's
@@ -995,6 +999,20 @@ func (e *baselineEngine) branchCompare(n *bPred, t, f, next int32) {
 		e.put(bPhys{k: pkCmp, sub: uint8(cond), w: w, b: left, c: e.m.cycle})
 	}
 	e.jumpIf(cond, t, f, next)
+}
+
+// compareImmediate lowers OpCompare record r whose constant operand the
+// target folds (foldable): a compare of src with the constant at r's width,
+// a word compare at 32 bits, then pkSetCond into dst. The flags are those a
+// register compare sets, so the compare stays a flag source (noteCompare).
+func (e *baselineEngine) compareImmediate(r *bRec, dst, src int8) {
+	imm := e.recs[r.b].imm
+	p := bPhys{k: pkCmpImm, sub: uint8(r.imm), w: r.bits, b: src, imm: imm}
+	if r.bits == 32 {
+		p.d, p.imm = bWordCompare, uint64(int64(int32(imm)))
+	}
+	e.put(p)
+	e.put(bPhys{k: pkSetCond, sub: uint8(r.imm), a: dst})
 }
 
 // bWordCompare in the d of a pkCmp or pkCmpImm makes it compare the

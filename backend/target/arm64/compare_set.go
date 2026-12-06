@@ -147,3 +147,20 @@ func branchConditionName(c op.BranchCondition) string {
 	code, _ := branchConditionCode(c)
 	return conditionMnemonics[code]
 }
+
+// SetCondition sets W d to 1 when the flags satisfy integer condition c, and
+// to 0 otherwise: CSET Wd, c (CSINC Wd, WZR, WZR with the inverse code), 4
+// bytes. It reads NZCV and writes only d; a Compare sets the flags first.
+func (e *ByteAssembler) SetCondition(c op.BranchCondition, d backend.Register) {
+	if !e.require(c <= op.BranchAbove && validGeneralRegisters(d)) {
+		return
+	}
+	e.words = append(e.words, cset(d, c))
+}
+
+func (e *TextAssembler) SetCondition(c op.BranchCondition, d backend.Register) {
+	if !e.valid(func(enc *ByteAssembler) { enc.SetCondition(c, d) }) {
+		return
+	}
+	e.line("cset %s, %s", registerName(xnOrZR, uint32(d), 32), conditionMnemonics[integerConditionCodes[c]])
+}

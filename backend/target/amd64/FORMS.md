@@ -345,6 +345,13 @@ without constructing names.
 | `OpJumpTable` | `A=0 B=1 Table=64` | rejected | The table needs a case and the default. |
 | `OpSetCount` | `A=1 Bits=64` | unsupported | No dedicated loop-count register setup. `OpLoop` uses RCX directly. |
 
+The byte and text assemblers also have `SetCondition`, which no machine
+operation selects: it sets a GP register to 1 when the flags satisfy an
+integer branch condition and to 0 otherwise, `SETcc d8; MOVZX d32, d8` (6
+bytes; 8 for RSP to R15, which need REX in both). It reads the flags, keeps
+them and writes only that register. The baseline engine emits it after an
+immediate `Compare` for an integer compare value with a constant operand.
+
 ## Floating point
 
 Scalar FP operands may be XMM registers or GP registers that hold the raw bit

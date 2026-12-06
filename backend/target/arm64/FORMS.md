@@ -266,6 +266,12 @@ per 4080 bytes (`AdjustSize(N)+4`). `FrameRecordEnterSize` and
 8(SP), spill slot 0's address, which the caller leaves unused. `OpFrameEnter` keeps Go's layout
 (LR at 0(SP), FP at -8(SP), below SP), which the Go runtime's unwinder needs.
 
+`SetCondition` on the same assemblers, which no machine operation selects
+either, sets W d to 1 when NZCV satisfies an integer branch condition and to
+0 otherwise: `CSET Wd, cond` (CSINC Wd, WZR, WZR with the inverse code, 4
+bytes). It reads NZCV and writes only d. The baseline engine emits it after
+an immediate `Compare` for an integer compare value with a constant operand.
+
 ## Compares and branches
 
 | Opcode | Example | Bytes | Constraints |

@@ -79,6 +79,7 @@ type arm64Encoder interface {
 	CompareImmediate(backend.Register, int64)
 	CompareRegister(backend.Register, backend.Register)
 	Compare(machine.Instruction) error
+	SetCondition(op.BranchCondition, backend.Register)
 	Literal(machine.Instruction) error
 	Jump(int)
 	JumpIfForm(op.BranchCondition, int, bool)
@@ -173,6 +174,19 @@ func (arm64BaselineArch) foldable(r *bRec, k int, imm uint64) bool {
 	case ir.OpMul:
 		// x*(2^k+1) is ADD x, x, LSL #k, in W for 32 bits.
 		return (r.bits == 64 || r.bits == 32 && imm <= 1<<31+1) && imm > 1 && (imm-1)&(imm-2) == 0
+	case ir.OpCompare:
+		// CMP or CMN with a 12-bit immediate, shifted or not
+		// (compareImmediate); W compares the constant's low word.
+		v := int64(imm)
+		if r.bits == 32 {
+			v = int64(int32(imm))
+		} else if r.bits != 64 {
+			return false
+		}
+		if v < 0 {
+			v = -v
+		}
+		return v <= 4095 || v&4095 == 0 && v <= 4095<<12
 	}
 	return false
 }
@@ -215,6 +229,10 @@ func (x arm64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]in
 	}
 	if r.op >= ir.OpAtomicLoad && r.op <= ir.OpFence {
 		e.lowerAtomic(r, dst, src, 0, false)
+		return nil
+	}
+	if r.op == ir.OpCompare && src[1] < 0 {
+		e.compareImmediate(r, dst, src[0])
 		return nil
 	}
 	p := bPhys{k: pkOp, sub: uint8(r.op), w: r.bits, a: dst, b: src[0], c: src[1], d: src[2], imm: r.imm}
@@ -313,7 +331,7 @@ func (x arm64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 		if n := arm64FastOpSize(p); n != 0 {
 			return n
 		}
-	case pkCmp, pkCmpImm, pkJump, pkJumpIf, pkCall, pkSyscall, pkRet, pkMemory, pkSpillPair, pkReloadPair:
+	case pkCmp, pkCmpImm, pkJump, pkJumpIf, pkCall, pkSyscall, pkRet, pkMemory, pkSpillPair, pkReloadPair, pkSetCond:
 		return 4
 	case pkJumpIfLong:
 		return 8
@@ -640,6 +658,8 @@ func arm64EncodeOne(e *baselineEngine, a arm64Encoder, p *bPhys, pc int, labels 
 			return a.Compare(machine.Instruction{Op: machine.OpCompareImmediate, Bits: 32, A: breg(p.b), Imm: p.imm})
 		}
 		a.CompareImmediate(breg(p.b), int64(p.imm))
+	case pkSetCond:
+		a.SetCondition(op.BranchCondition(p.sub), breg(p.a))
 	case pkJump:
 		a.SetPC(pc)
 		if labels != nil {
@@ -1061,7 +1081,7 @@ var arm64SwappedCondition = [...]op.BranchCondition{
 func (arm64BaselineArch) flagsKept(records []bPhys) bool {
 	for i := range records {
 		switch p := &records[i]; p.k {
-		case pkMove, pkConst, pkLiteral, pkJumpIf, pkJumpIfLong, pkJump, pkLabel:
+		case pkMove, pkConst, pkLiteral, pkJumpIf, pkJumpIfLong, pkJump, pkLabel, pkSetCond:
 		case pkSpill, pkReload:
 			if p.sz != 4 {
 				return false
