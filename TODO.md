@@ -2523,11 +2523,11 @@ outbound blocks; R2 (generated split prologues and generated-to-generated
 Go calls, reversing V1) after the write barrier; R3 general multi-results
 (Go callers may receive an error interface); R4 full Go assembler text.
 Open:
-- R1 step 2: the copying bridge for C calls with stack-address arguments
-  (pooled buffers cleared on return, size-capped, fresh in hardened code;
-  the callee's pointer is valid only during the call); the check marks such
-  calls instead of rejecting them and passes argument provenance to
-  lowering (a maybe argument needs the run-time range test);
+- R1 step 2, the area bridge, is in (JOURNAL 2026-12-07 "The area bridge:
+  C calls with stack addresses from Go-managed functions (R1 step 2)").
+  Open: the prologue-growth test cannot show that the bridge's own
+  `morestack` fired; the alignment fault is caught only off arm64; narrow
+  stack-derived C arguments are rejected rather than passed;
 - R2, R3 and R4: designs with exact signatures for approval;
 - OpStorePointer's stack-address ban follows Vars and label parameters but
   not memory: a stack address stored and loaded back in a non-managed or

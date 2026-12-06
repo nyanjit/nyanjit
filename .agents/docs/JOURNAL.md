@@ -11192,3 +11192,70 @@ backend), host and backend suites, alloc-check and poison builds, the
 2,000-seed Var sweep, the six-target listing differential against main
 (41,222 rows each, unchanged after the mask rule), and QEMU root, compile and
 irconform on amd64, 386, riscv64, loong64 and ppc64le: all pass.
+
+## 2026-12-07 — The area bridge: C calls with stack addresses from Go-managed functions (R1 step 2)
+
+R1 step 1 (a50194c) let Go-managed functions that call keep stack areas but
+rejected stack-derived C-call arguments: a C callee holds the address while
+a Go callback, or the gateway's own prologue, may move the goroutine stack.
+jao needs them for by-value records and outbound blocks over 8 words.
+
+**Design** (approved 2026-12-06; no new API). A C call with a stack or
+maybe argument goes through the unexported `cCallAreaBridge(region
+unsafe.Pointer, layout uintptr) uintptr` (386: `cdeclCallAreaBridge`)
+instead of the 0-8-word gateway:
+- Generated code fills a call record after the areas (8-byte words: the
+  region address as computed, the callee, a header with the count and the
+  stack, maybe and 386 two-word masks, the arguments; at most 88 bytes) and
+  makes a Go call with `region` and a layout word (region bytes, record
+  offset, the hardened bit).
+- The bridge copies the area region into a buffer congruent to it mod 16,
+  translates stack arguments (`a - raw + B`) and maybe arguments only within
+  `[raw, raw+size]` (a heap pointer from a mixed Select passes untouched),
+  calls C through `execution.CallForeign`, and copies back through `region`:
+  a typed pointer live across the call, which `copystack` adjusts in any
+  callback and the argument pointer map in the bridge's own `morestack`.
+  Translation uses the recorded `raw`, not `region`, since the stored
+  arguments are not adjusted.
+- Buffers: six pooled classes from 128 to 4,096 bytes, the used prefix
+  cleared before return; larger regions and every hardened call get a fresh
+  buffer. Contract (the user's): the address a C callee receives is valid
+  only for that call; objects a callee keeps across calls belong in heap or
+  C memory.
+- The check now accepts pointer-width stack and maybe C-call arguments,
+  still rejecting a stack-derived callee, a narrower stack-derived argument
+  and an argument also live after the call; Go, system and tail calls stay
+  rejected. Calls with clean arguments only keep the old gateway.
+
+**Lowering.** Engine: the existing gateway argument moves, stores into the
+record (slots excluded from the prologue's zeroing), then the Go call; on
+386 each record word is stored as 8 bytes. SSA: the record is one last stack
+area, the masks come from the selected call's argument IDs, and the last
+record word is stored through its own slot address because the SSA frame is
+sized from the highest slot an instruction names: without that the header
+overwrote the caller's return address, which the stack-move test caught as a
+crash. The allocation-check build treats the bridge as a managed call.
+
+**Tests** (both tiers and the SSA pipeline, C and Go ABI): a 9-word block
+filled by C and a record read by C with an out-parameter; C calling a Go
+callback that recurses 100,000 frames and runs GC under GOGC 1 from two
+goroutines, then writing through its pointer; prologue growth at depths 0 to
+600 (it cannot show that `morestack` fired); a maybe argument both ways;
+16-byte alignment at 8 depths (not on 386, whose areas align to 4); nested
+managed to C to Go to managed to C; pool hygiene and the hardened path
+through a test hook; the rule table (C calls lower; callee, narrow and
+live-after rows rejected). Natively, with `-race`, in the alloc-check build,
+and under QEMU on amd64, 386, riscv64, loong64 and ppc64le (POWER8 and 10);
+skipped: ppc64le's C-ABI managed variant (frame above 640 bytes) and 386's
+SSA run of the block test (ErrStackRequired).
+
+**Planted faults:** no copy-back; copy-back through the stale address (only
+the stack-move test); alignment ignored (only amd64 under QEMU: on arm64 the
+region always sits at a multiple of 16); stack arguments not translated; the
+pool buffer not cleared; maybe arguments always translated: all caught.
+Byte identity: 247,332 listing rows identical.
+Verification: vet on six targets (root and backend), host and backend
+suites, alloc-check and poison builds, the 2,000-seed Var sweep, the
+six-target listing differential against main (41,222 rows each,
+unchanged), and QEMU root, compile and irconform on amd64, 386, riscv64,
+loong64 and ppc64le: all pass.
