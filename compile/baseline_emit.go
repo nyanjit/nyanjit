@@ -131,6 +131,11 @@ func (e *baselineEngine) checkCallable() error {
 	if err := e.checkCheckpoints(); err != nil {
 		return err
 	}
+	// Before checkStorePointers: a StorePointer of a stack address is an
+	// invalid program in every build.
+	if err := e.checkStackAddresses(); err != nil {
+		return err
+	}
 	if err := e.checkStorePointers(); err != nil {
 		return err
 	}

@@ -28,12 +28,29 @@ type allocationFrameOp struct {
 	incoming   bool
 	rawStorage bool // Widthless baseline transit copies preserve undefined high halves.
 	words      int
+	// slotAddress marks an instruction that defines a stack area's
+	// address (machine.OpSlotAddress, the engine's pkSlotAddress), and
+	// managedCall a call of a Go-managed function, which may move the
+	// goroutine stack.
+	slotAddress, managedCall bool
 }
 type allocationFrameState struct {
 	regs  [256]int16
 	highs [256]int16
 	slots []int16
+	// The stack-address backstop (stack_addresses.go): addressRegs marks
+	// the registers that hold a stack area's address as OpSlotAddress
+	// defined it, and addressSlots the spill slots that hold one
+	// (frameAddress) or held one across a Go-managed call (frameStale).
+	addressRegs  [256]bool
+	addressSlots []uint8
 }
+
+const (
+	frameAddress uint8 = 1 + iota
+	frameStale
+)
+
 type allocationFrameBlock struct {
 	first, end int
 	succ       []int
@@ -98,7 +115,10 @@ func checkAllocationUnit(u *Unit) error {
 			ops[i].terminal = true
 		case pSaveCFloat, machine.OpSaveCVector:
 			protected[p.A] = true
+		case machine.OpSlotAddress:
+			ops[i].slotAddress = true
 		}
+		ops[i].managedCall = u.options.ManagedCalls && allocationCallOp(p)
 	}
 	allocationCheckTotals.optimizedFrames.Add(1)
 	return checkAllocationFrame(target, ops, slots, protected)
@@ -148,6 +168,7 @@ func checkBaselineAllocationFrame(e *baselineEngine, code []bPhys, slots int) er
 			o.ins.Op = machine.OpMove
 		case pkConst, pkLiteral, pkSymbol, pkSlotAddress, pkTable, pkReturnAddress, pkFrameAddress:
 			o.ins.Op = machine.OpConst
+			o.slotAddress = p.k == pkSlotAddress
 		case pkSpill:
 			o.rawStorage = e.target.architecture == "386" && p.w == 0 && p.a >= fpBase
 			o.ins.Op = machine.OpSpill
@@ -181,6 +202,7 @@ func checkBaselineAllocationFrame(e *baselineEngine, code []bPhys, slots int) er
 			if ir.Opcode(p.sub) == ir.OpCallGo {
 				o.ins.Op = machine.OpCallGo
 			}
+			o.managedCall = e.options.ManagedCalls
 		case pkSyscall:
 			if callIndex < len(e.checkCalls) {
 				o.call = &e.checkCalls[callIndex]
@@ -210,6 +232,23 @@ func checkBaselineAllocationFrame(e *baselineEngine, code []bPhys, slots int) er
 	allocationCheckTotals.baselinePhysical.Add(uint64(len(code)))
 	// Baseline engine slots are always eight bytes, also on the 386 target.
 	return checkAllocationFrame(target, ops, slots*2, protected)
+}
+
+// frameDefines reports whether checkAllocationFrame's walk gives p.A a new
+// token.
+func frameDefines(p machine.Instruction) bool {
+	switch p.Op {
+	case machine.OpMove, machine.OpFloatMove, machine.OpVectorMove,
+		machine.OpReload, machine.OpFloatReload, machine.OpVectorReload, machine.OpRestoreCFloat, machine.OpRestoreCVector,
+		machine.OpConst, machine.OpSymbol, machine.OpLiteralLoad, machine.OpSlotAddress, machine.OpLiteralAddress, machine.OpLoadIncoming:
+		return true
+	case machine.OpSpill, machine.OpFloatSpill, machine.OpVectorSpill, machine.OpSaveCFloat, machine.OpSaveCVector,
+		machine.OpSaveLink, machine.OpRestoreLink, machine.OpFrameEnter, machine.OpFrameLeave,
+		machine.OpCallC, machine.OpCallGo, machine.OpSyscall, machine.OpReturn, machine.OpTailCall,
+		machine.OpBarrier, machine.OpLiteralData, machine.OpJump, machine.OpJumpIf, machine.OpBranchZero, machine.OpBranchBit, machine.OpLoop, machine.OpJumpTable, machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpStore64, machine.OpStore8, machine.OpStore16, machine.OpStore32, machine.OpStoreAddress, machine.OpStoreOffset, machine.OpPrefetch, machine.OpSaveCondition, machine.OpRestoreCondition, machine.OpSetCount:
+		return false
+	}
+	return (p.Op != machine.OpVector || p.Arithmetic != ir.OpVStore) && (p.Op != machine.OpAtomic || p.Arithmetic != ir.OpAtomicStore)
 }
 
 func checkAllocationFrame(target machineTarget, ops []allocationFrameOp, slots int, protected map[physReg]bool) error {
@@ -263,7 +302,7 @@ func checkAllocationFrame(target machineTarget, ops []allocationFrameOp, slots i
 		}
 	}
 	states := make([]*allocationFrameState, len(blocks))
-	entry := &allocationFrameState{slots: make([]int16, slots)}
+	entry := &allocationFrameState{slots: make([]int16, slots), addressSlots: make([]uint8, slots)}
 	for i := range entry.slots {
 		entry.slots[i] = -1
 	}
@@ -289,11 +328,53 @@ func checkAllocationFrame(target machineTarget, ops []allocationFrameOp, slots i
 		queue = queue[1:]
 		queued[n] = false
 		in := states[n]
-		st := &allocationFrameState{regs: in.regs, highs: in.highs, slots: slices.Clone(in.slots)}
+		st := &allocationFrameState{regs: in.regs, highs: in.highs, slots: slices.Clone(in.slots), addressRegs: in.addressRegs, addressSlots: slices.Clone(in.addressSlots)}
 		b := blocks[n]
 		for i := b.first; i < b.end; i++ {
 			o := ops[i]
 			p := o.ins
+			// The stack-address backstop: no stack area's address is
+			// reloaded from a slot it was spilled to before a Go-managed
+			// call, which may have moved the stack. Only OpSlotAddress's
+			// own result, and its copies, are tracked.
+			address := false
+			switch p.Op {
+			case machine.OpMove:
+				address = st.addressRegs[p.B]
+			case machine.OpSpill:
+				for k := range o.words {
+					if j := p.Slot + k; j >= 0 && j < len(st.addressSlots) {
+						st.addressSlots[j] = 0
+						if st.addressRegs[p.A] {
+							st.addressSlots[j] = frameAddress
+						}
+					}
+				}
+			case machine.OpReload:
+				for k := range o.words {
+					if j := p.Slot + k; j >= 0 && j < len(st.addressSlots) && st.addressSlots[j] != 0 {
+						if st.addressSlots[j] == frameStale {
+							return fail(i, fmt.Sprintf("slot %d", j), "a stack area's address spilled before a Go-managed call (stack-address rule)")
+						}
+						address = true
+					}
+				}
+			default:
+				address = o.slotAddress
+			}
+			if o.managedCall {
+				for j, a := range st.addressSlots {
+					if a == frameAddress {
+						st.addressSlots[j] = frameStale
+					}
+				}
+			}
+			if frameDefines(p) {
+				st.addressRegs[p.A] = address
+			}
+			if o.managedCall {
+				st.addressRegs = [256]bool{}
+			}
 			switch p.Op {
 			case machine.OpMove, machine.OpFloatMove, machine.OpVectorMove:
 				st.regs[p.A] = st.regs[p.B]
@@ -388,10 +469,25 @@ func checkAllocationFrame(target machineTarget, ops []allocationFrameOp, slots i
 		for _, next := range b.succ {
 			changed := false
 			if states[next] == nil {
-				states[next] = &allocationFrameState{regs: st.regs, highs: st.highs, slots: slices.Clone(st.slots)}
+				states[next] = &allocationFrameState{regs: st.regs, highs: st.highs, slots: slices.Clone(st.slots), addressRegs: st.addressRegs, addressSlots: slices.Clone(st.addressSlots)}
 				changed = true
 			} else {
 				dst := states[next]
+				// A slot that holds a stale address on any path stays
+				// stale; a register keeps its mark only when every path
+				// agrees.
+				for j, v := range st.addressSlots {
+					if v > dst.addressSlots[j] {
+						dst.addressSlots[j] = v
+						changed = true
+					}
+				}
+				for r, v := range st.addressRegs {
+					if dst.addressRegs[r] && !v {
+						dst.addressRegs[r] = false
+						changed = true
+					}
+				}
 				for r, v := range st.regs {
 					if dst.regs[r] != v && dst.regs[r] != 0 {
 						dst.regs[r] = 0

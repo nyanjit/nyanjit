@@ -114,6 +114,11 @@ func preparedSource(source *ir.Program, sourceFacts *programFacts, promote bool,
 	if err := checkStackAreas(source.StackAreas, source.Instructions, options); err != nil {
 		return nil, nil, nil, nil, false, err
 	}
+	// The source as its front end wrote it: no later pass carries a stack
+	// address across a call (stack_addresses.go).
+	if err := checkProgramStackAddresses(source, options); err != nil {
+		return nil, nil, nil, nil, false, err
+	}
 	snapshot, facts = source, sourceFacts
 	lowered, tables := desugarSwitches(snapshot, !options.Harden, switchRegisterBits(targetArchitecture(options)))
 	if lowered != snapshot {

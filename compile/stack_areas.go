@@ -43,8 +43,8 @@ func stackAreaWords(areas []ir.StackArea, slotBytes int) int {
 }
 
 // checkStackAreas applies the target rules for stack areas that Lower
-// checks in both tiers: alignment, address width, the slot budget and the
-// Go-managed restriction on calls.
+// checks in both tiers: alignment, address width and the slot budget. The
+// uses of their addresses are checkStackAddresses' (stack_addresses.go).
 func checkStackAreas(areas []ir.StackArea, code []ir.Instruction, options compileOptions) error {
 	if len(areas) == 0 {
 		return nil
@@ -70,12 +70,6 @@ func checkStackAreas(areas []ir.StackArea, code []ir.Instruction, options compil
 		case ir.OpStackAddress:
 			if int(instructionBits(*ins)) != 8*slotBytes {
 				return fmt.Errorf("stack address at value %d has %d bits; %s addresses have %d: %w", id, instructionBits(*ins), arch, 8*slotBytes, ErrBackendLimit)
-			}
-		case ir.OpCallC, ir.OpCallGo, ir.OpSyscall:
-			if options.ManagedCalls {
-				// A Go callee, or the C gateway, may move the goroutine
-				// stack; the frame has no pointer map to fix area addresses.
-				return fmt.Errorf("Go-managed function with stack areas calls at value %d: %w", id, ErrUnsupported)
 			}
 		}
 	}

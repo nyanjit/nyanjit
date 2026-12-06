@@ -238,14 +238,21 @@ These representation differences are invisible at the IR level.
 
 | Opcode | Operands | Semantics |
 |---|---|---|
-| `OpStackAddress` | `Imm` = area index; `Bits` = 32 or 64, the target's pointer width | The address of `StackAreas[Imm]`. Pure: lowering may compute it again. |
+| `OpStackAddress` | `Imm` = area index; `Bits` = 32 or 64, the target's pointer width | The address of `StackAreas[Imm]`. Pure: lowering may compute it again, but in a `ContextGoManaged` function never across a call. |
 
 - `StackArea{Bytes, Align}`: `Bytes` is 1 to 65,536 and `Align` is 1, 2, 4, 8 or 16. The areas of a function total at most 65,536 bytes.
 - Each area is one instance per call, laid out statically. An address taken in a loop is the same on every iteration, and the area keeps its contents until the function returns.
 - Every area is zeroed when the function is entered, before any instruction runs, so a program never reads earlier frames' data.
 - With `abi.StackPlatform` the areas live in the frame; with `abi.StackNoUse` they live in the workspace that `Code.Call` supplies (`Report.WorkspaceBytes`). Either way their words count as spill words, and in the frame as frame bytes (§10).
-- An address may be passed to a C callee that does not keep it, or returned; it dangles once the function returns. Stores emit no write barrier, so an area must not hold Go pointers. `nyanjit.StackData[T]` accepts only pointer-free `T` and exposes an area as a `Data` view, with bounds-checked `Index`.
-- Lowering checks the target rules: `Bits` must be the pointer width, `Align` at most 16 (4 on 386, whose frames are 4-byte aligned), otherwise `ErrBackendLimit`. A `ContextGoManaged` function with areas cannot make calls (`ErrUnsupported`): a call can move the goroutine stack, and the frame has no pointer map that could fix the addresses.
+- An address may be passed to a C callee that does not keep it, or returned, except from a `ContextGoManaged` function (below); it dangles once the function returns. Stores emit no write barrier, so an area must not hold Go pointers. `nyanjit.StackData[T]` accepts only pointer-free `T` and exposes an area as a `Data` view, with bounds-checked `Index`.
+- Lowering checks the target rules: `Bits` must be the pointer width, `Align` at most 16 (4 on 386, whose frames are 4-byte aligned), otherwise `ErrBackendLimit`.
+- **Pointer stores.** In every context, an `OpStorePointer` (§4.11) whose address or value is derived from a stack address (below) makes the function invalid (`ErrInvalidFunction`): areas hold no Go pointers and the collector never scans them.
+- **Go-managed functions.** A `ContextGoManaged` function, with calls or without, never returns a stack-derived value (below), not even through `ResultParts`: it would dangle once the function returns, and the Go caller could take it for a pointer. Lowering (both tiers) returns `ErrUnsupported`.
+- **Go-managed functions that call.** A call can move the goroutine stack. The areas' contents move with the frame, but the frame has no pointer map, so an address it kept across the call, in a register, a spill, a home or memory, would still point into the old stack. In a `ContextGoManaged` function with areas and an `OpCallC`, `OpCallGo` or `OpSyscall`, lowering (both tiers) checks the provenance of every value and returns `ErrUnsupported` unless:
+  - no stack-derived value is live across a call, on any path of the control-flow graph (a loop's back edge included); the function computes `OpStackAddress` again after the call instead;
+  - a stack-derived value is used only as the address of a load, store, vector access, atomic or prefetch, an operand of an arithmetic operation, `OpSelect`, `OpCompare` or a branch predicate, a switch selector, or a label argument. Storing it as a value, setting it in a Var (or using it as an initial value or a scope capture), exporting it from a scope, and passing it to `OpCallGo`, to `OpCallC` (until C calls receive a copy of the areas) or to a system call are rejected.
+  - Provenance has three states. A value is *stack* if it is an `OpStackAddress`, a stack value plus or minus a clean one (`OpAdd`, `OpSub`, `OpAddScaled` with a clean or scale-1 index), a truncating `OpCastUnsigned` of one, or an `OpSelect` or label parameter all of whose inputs are stack. It is *maybe* if a `Select` or label parameter mixes stack and other values, or any other operation (a widening cast, a product, a shift, a clean value minus a stack one) has a stack or maybe operand. Results of loads, atomics, calls and comparisons are clean, and so is a stack value masked (`OpAnd`) by a constant with no bit at or above 16, such as an alignment test `address & 15`: a goroutine stack moves by a multiple of its size, at least 2 KiB, so those low bits never change. The difference of two stack values is clean: an offset between two addresses of the frame, which may live across calls and index an area afterwards. Every other mix, such as a stack address minus a heap address or a maybe value minus a stack one, stays tainted.
+  - Go-managed functions without calls, and other contexts, keep the rules above, apart from the return rule and the pointer-store rule.
 
 ### 4.6 Calls and system calls
 
@@ -603,7 +610,7 @@ For defined inputs, these transformations are unobservable except for floating-p
 - FMA availability;
 - call and syscall argument limits;
 - immediate ranges;
-- stack area alignment and address width, and the Go-managed rule on calls (§4.5).
+- stack area alignment and address width, and the Go-managed rules on returns and calls (§4.5).
 
 ## 10. Backend limits
 

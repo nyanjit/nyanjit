@@ -65,13 +65,7 @@ func (s *baselineStack) check(e *baselineEngine) error {
 	if len(s.areas) == 0 {
 		return nil
 	}
-	if err := checkStackAreas(s.areas, nil, e.options); err != nil {
-		return err
-	}
-	if e.options.ManagedCalls && (e.hasCall || e.hasSyscall) {
-		return fmt.Errorf("Go-managed function with stack areas makes calls: %w", ErrUnsupported)
-	}
-	return nil
+	return checkStackAreas(s.areas, nil, e.options)
 }
 
 // zeroRecords is the number of prologue records that zero the areas.

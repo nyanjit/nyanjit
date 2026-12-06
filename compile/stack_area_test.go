@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"regexp"
 	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/moriyoshi/nyanjit"
@@ -209,31 +208,24 @@ func TestStackAreaManagedFrameLimit(t *testing.T) {
 	}
 }
 
-// A Go-managed function with stack areas cannot make calls: a call may
-// move the goroutine stack under the areas' addresses.
-func TestStackAreaManagedCallsUnsupported(t *testing.T) {
+// A Go-managed function with stack areas may make calls when no address of
+// an area is live across them (stack_address_check_test.go has the rule):
+// this one stores to its area before the call and keeps nothing.
+func TestStackAreaManagedCalls(t *testing.T) {
 	if builder.NativeBits != 64 {
 		t.Skip("cross-target fixture uses 64-bit builder addresses")
 	}
-	for _, withArea := range []bool{false, true} {
-		p := finished(t, func(b *nyanjit.Builder) {
-			x := b.Param()
-			if withArea {
-				nyanjit.StackData[uint64](b).Store(x)
-			}
-			b.Return(b.CallC(b.Symbol("callee"), x))
-		})
-		for _, arch := range []string{"amd64", "arm64", "riscv64", "ppc64le", "loong64"} {
-			for _, tier := range stackTiers {
-				f := compile.Func{ABI: abi.Go, Context: compile.ContextGoManaged, AssumePointerFree: true,
-					Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
-				_, err := lowerUnit(p, compile.TargetSpec{Architecture: arch, Tier: tier}, f)
-				if withArea && (!errors.Is(err, compile.ErrUnsupported) || !strings.Contains(err.Error(), "stack areas")) {
-					t.Errorf("%s/%v: managed call with a stack area: %v", arch, tier, err)
-				}
-				if !withArea && err != nil && strings.Contains(err.Error(), "stack areas") {
-					t.Errorf("%s/%v: managed call without stack areas: %v", arch, tier, err)
-				}
+	p := finished(t, func(b *nyanjit.Builder) {
+		x := b.Param()
+		nyanjit.StackData[uint64](b).Store(x)
+		b.Return(b.CallC(b.Symbol("callee"), x))
+	})
+	for _, arch := range []string{"amd64", "arm64", "riscv64", "ppc64le", "loong64"} {
+		for _, tier := range stackTiers {
+			f := compile.Func{ABI: abi.Go, Context: compile.ContextGoManaged, AssumePointerFree: true,
+				Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
+			if _, err := lowerUnit(p, compile.TargetSpec{Architecture: arch, Tier: tier}, f); err != nil {
+				t.Errorf("%s/%v: managed call with a stack area: %v", arch, tier, err)
 			}
 		}
 	}
