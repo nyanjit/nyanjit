@@ -17,7 +17,7 @@ func (b *loweringInput) controlSegment(step ir.ControlStep, predicate *ir.Predic
 	ops := carve(&arena.ops, step.End-step.Start+1)
 	for _, ins := range b.code[step.Start:step.End] {
 		switch ins.Op {
-		case ir.OpCarryAdd, ir.OpBorrowSub, ir.OpMulHigh, ir.OpMulHighSigned, ir.OpFCompare, ir.OpCompare, ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned, ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy, opAdd, opSub, opMul, opAnd, opOr, opXor, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, opAddScaled, opStore64, opStore8, opStore16, opStore32:
+		case ir.OpCarryAdd, ir.OpBorrowSub, ir.OpMulHigh, ir.OpMulHighSigned, ir.OpFCompare, ir.OpCompare, ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned, ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy, opAdd, opSub, opMul, opAnd, opOr, opXor, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, opAddScaled, opStore64, opStore8, opStore16, opStore32, ir.OpStorePointer:
 			ins.A -= step.Start
 			ins.B -= step.Start
 		case opSelect:

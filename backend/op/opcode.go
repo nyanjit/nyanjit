@@ -317,6 +317,11 @@ const (
 	// OpFrameAddress is the canonical frame address (DWARF's CFA): the stack
 	// pointer at the function's call site just before the call instruction.
 	OpFrameAddress
+	// OpStorePointer stores B, a 64-bit Go pointer or nil, at address A with
+	// Go's write barrier: while the GC is marking, it first records B and the
+	// old *A in the write-barrier buffer, as compiled Go code does. It defines
+	// no value.
+	OpStorePointer
 
 	opcodeEnd // Keep last: the exclusive upper bound of valid opcodes.
 )
@@ -327,7 +332,7 @@ func (op Opcode) ProducesValue() bool {
 	switch op {
 	case OpSet, OpScopeEnter, OpScopeLeave, OpStore64, OpStore8, OpStore16, OpStore32, OpVStore, OpAtomicStore, OpFence:
 		return false
-	case OpPrefetch, OpCheckpointStart:
+	case OpPrefetch, OpCheckpointStart, OpStorePointer:
 		return false
 	}
 	return op < opcodeEnd
@@ -442,6 +447,7 @@ func (op Opcode) String() string {
 		OpCheckpointStart:        "OpCheckpointStart",
 		OpReturnAddress:          "OpReturnAddress",
 		OpFrameAddress:           "OpFrameAddress",
+		OpStorePointer:           "OpStorePointer",
 	}
 	if int(op) < len(names) && names[op] != "" {
 		return names[op]

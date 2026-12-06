@@ -242,6 +242,10 @@ type baselineEngine struct {
 	// frameValues: the function has an OpReturnAddress or OpFrameAddress;
 	// frameAddress: it has an OpFrameAddress (frame_values.go).
 	frameValues, frameAddress bool
+	// storePointers: the function has an OpStorePointer (store_pointer.go);
+	// wb holds its slow paths' save slots and symbols.
+	storePointers bool
+	wb            baselineWriteBarrier
 }
 
 // archID values: targets whose hot paths the engine calls directly.
@@ -331,6 +335,8 @@ func (e *baselineEngine) reset() {
 	e.vectors, e.wholeProgram, e.check, e.nativeVectors = nil, false, nil, false
 	e.stack.reset()
 	e.checkpoints, e.checkpointOps, e.seqReady = false, false, false
+	e.storePointers = false
+	e.wb.reset()
 	clear(e.seqs)
 	e.seqs = e.seqs[:0]
 	e.seqTarget = sequence.Target{}
@@ -412,6 +418,8 @@ var baselineShapes = func() (s [256]opShape) {
 		ir.OpCastUnsigned, ir.OpSignExtend, ir.OpLeadingZeros, ir.OpTrailingZeros, ir.OpOnesCount)
 	set(1, 0, false, false, ir.OpLoad8, ir.OpLoad16, ir.OpLoad32, ir.OpLoad64, ir.OpSet)
 	set(2, 0, false, false, ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpStore64)
+	// A store with Go's write barrier (store_pointer.go).
+	set(2, 0, false, false, ir.OpStorePointer)
 	set(2, 3, true, true, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv)
 	set(3, 7, true, true, ir.OpFMA, ir.OpFProductError)
 	set(1, 1, true, true, ir.OpFSqrt, ir.OpFConvert)
@@ -841,6 +849,13 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 	case ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpStore64:
 		e.memWrite, e.stores = true, true
 		e.markAddress(id, r, b)
+	case ir.OpStorePointer:
+		// Its slow path also loads the old pointer (store_pointer.go).
+		if bits != 64 || e.recs[r.b].bits != 64 {
+			return baselineInvalid(id, ins.Op, "StorePointer needs Bits 64 and a 64-bit value")
+		}
+		e.storePointers = true
+		e.memRead, e.memWrite, e.loads, e.stores = true, true, true, true
 	case ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap, ir.OpFence:
 		if err := e.atomic(id, ins); err != nil {
 			return err

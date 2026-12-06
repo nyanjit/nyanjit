@@ -95,6 +95,8 @@ type physicalProgram struct {
 	resultWords     [2]physReg // low word first; resultWordCount is one or two
 	resultWordCount uint8
 	flags           flagState
+	// barrierStubs are the body's OpStorePointer slow paths (store_pointer.go).
+	barrierStubs [][]physicalInsn
 }
 
 type flagState = machine.FlagState
@@ -159,6 +161,9 @@ type physicalEmitter struct {
 	// boundary (see floatEntryMoves and floatResultMoves). A 386 C result's
 	// OpX87Result takes its slot when the frame is finished.
 	entryMoves, floatResult []physicalInsn
+	// barrierStubs are the slow paths of the body's OpStorePointers
+	// (store_pointer.go), which the control emitter places.
+	barrierStubs [][]physicalInsn
 }
 
 func (e *physicalEmitter) machineStream() *machine.Stream {
@@ -418,7 +423,7 @@ func (e *physicalEmitter) bodyMode(result physReg, slots int, copyResult bool) (
 		e.move(e.resultReg, result)
 	}
 	stream := e.machineStream()
-	program := physicalProgram{stackBytes: frame, callAreaBytes: e.callAreaBytes, flags: stream.Flags()}
+	program := physicalProgram{stackBytes: frame, callAreaBytes: e.callAreaBytes, flags: stream.Flags(), barrierStubs: e.barrierStubs}
 	if !onlineAllocation {
 		program.fragmentStream = stream
 	}

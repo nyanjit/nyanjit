@@ -79,6 +79,12 @@ func planVariableHomesWithCalls(p *ir.Program, t machineTarget, facts *programFa
 				blocked[t.CallTargetRegister()] = true
 				continue
 			}
+			if i.Op == ir.OpStorePointer {
+				// Its fast path writes the call-target register, which
+				// also takes the barrier's call (store_pointer.go).
+				blocked[t.CallTargetRegister()] = true
+				continue
+			}
 			count := homeExpansion(t, p, i, &expansion)
 			for _, physical := range expansion[:count] {
 				for _, r := range writes.ImplicitWrites(physical) {

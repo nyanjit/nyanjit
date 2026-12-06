@@ -177,6 +177,8 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 		return e.lowerCheckpoint(i, r)
 	case ir.OpCheckpointStart:
 		return e.lowerCheckpointStart(i, r)
+	case ir.OpStorePointer:
+		return e.lowerStorePointer(i, r, k)
 	case bOpBlind, bOpBlindScaled, bOpBlindShift:
 		return e.lowerBlinded(i, r, k)
 	case ir.OpStackAddress:

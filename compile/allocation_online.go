@@ -129,6 +129,8 @@ func onlineEligible(program machineProgram, target machineTarget) bool {
 			if ins.Imm != 0 {
 				return false // float passing: the direct walk places FP arguments
 			}
+		case machine.SelectedStorePointer:
+			return false // the direct walk builds its slow path (store_pointer.go)
 		}
 	}
 	return true

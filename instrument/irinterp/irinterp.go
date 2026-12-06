@@ -629,6 +629,11 @@ func (m *machine) scalar(i int, ins *ir.Instruction) error {
 			m.memory = true
 		}
 		store(a().x, size, ins.ByteOrder, b().x)
+	case ir.OpStorePointer:
+		if a().t != exact || b().t != exact {
+			m.memory = true
+		}
+		storePointer(a().x, b().x)
 	case ir.OpCallC, ir.OpCallGo, ir.OpSyscall:
 		if m.opts.Call == nil {
 			return fmt.Errorf("%s at value %d without Options.Call: %w", ins.Op, i, ErrUnsupported)
@@ -1096,6 +1101,14 @@ func store(address uint64, size int, order ir.ByteOrder, x uint64) {
 		}
 		memory[n] = byte(x >> shift)
 	}
+}
+
+// storePointer stores pointer x at address as a Go pointer store, which Go
+// compiles with the write barrier that OpStorePointer's lowering emits: the
+// interpreter runs in the same process, so a byte-wise store of a Go pointer
+// into the heap could lose the object during marking.
+func storePointer(address, x uint64) {
+	*(*unsafe.Pointer)(pointer(address)) = pointer(x)
 }
 
 // checkpoints rejects resume records and frame values, which the

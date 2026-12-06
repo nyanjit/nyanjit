@@ -121,6 +121,13 @@ func preparedSource(source *ir.Program, sourceFacts *programFacts, promote bool,
 			return nil, nil, nil, nil, false, err
 		}
 	}
+	if snapshot.Control == nil && len(snapshot.ResultParts) == 0 && sourceStorePointers(snapshot) {
+		// The control emitter places OpStorePointer's slow paths
+		// (store_pointer.go): a straight-line program becomes one block.
+		if snapshot, facts, err = switchSource(singleBlockProgram(snapshot)); err != nil {
+			return nil, nil, nil, nil, false, err
+		}
+	}
 	crossBlock := false // snapshot is promotion's own output, with cross-block uses
 	if promote && len(snapshot.Variables) != 0 && !tables {
 		next := promoteVariables(snapshot, facts, promotionPolicyFor(options))

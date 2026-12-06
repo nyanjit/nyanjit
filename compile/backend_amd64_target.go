@@ -109,6 +109,11 @@ func (*amd64Target) CanReuse(ins machineInstruction, inputPosition int) bool {
 }
 
 func (t *amd64Target) FixedClobbers(ins machineInstruction) []physReg {
+	if ins.Op == machine.SelectedStorePointer {
+		// The flag's address and load, and the barrier's call target and
+		// buffer (store_pointer.go).
+		return []physReg{11}
+	}
 	if ins.Op == mAtomic {
 		return atomicFixedRegisters("amd64", ins.Arithmetic, ins.Bits)
 	}

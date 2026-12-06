@@ -773,6 +773,32 @@ func (b *Builder) store64Order(address, value Value, order ir.ByteOrder) error {
 	return nil
 }
 
+// StorePointer stores a Go pointer or nil, a 64-bit value, at a valid,
+// writable, 8-byte aligned native address with Go's write barrier, as
+// compiled Go code stores a pointer into the heap (OpStorePointer). Lowering
+// supports it only where docs/ir.md §4.11 says; elsewhere Lower returns an
+// error wrapping ErrUnsupported.
+func (b *Builder) StorePointer(address, value Value) error {
+	if err := requireScalars("StorePointer", address, value); err != nil {
+		return err
+	}
+	var err error
+	address, err = b.materialize(address)
+	if err != nil {
+		return err
+	}
+	value, err = b.materialize(value)
+	if err != nil {
+		return err
+	}
+	if b == nil || b.returned || !b.valid(address) || !b.valid(value) ||
+		address.Type().LaneBits != 64 && address.Type().LaneBits != NativeBits || value.Type().LaneBits != 64 {
+		return ErrInvalidFunction
+	}
+	b.append(instruction{Op: ir.OpStorePointer, A: address.id, B: value.id})
+	return nil
+}
+
 // Load8 reads one byte from a native address and zero-extends it to uint64.
 func (b *Builder) Load8(address Value) (Value, error) {
 	if err := requireScalars("Load8", address); err != nil {

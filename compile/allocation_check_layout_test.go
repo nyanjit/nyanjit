@@ -46,6 +46,8 @@ type originalPhysicalProgram struct {
 	resultWords     [2]physReg // low word first; resultWordCount is one or two
 	resultWordCount uint8
 	flags           flagState
+	// barrierStubs are the body's OpStorePointer slow paths (store_pointer.go).
+	barrierStubs [][]physicalInsn
 }
 
 type originalBaselineEngine struct {
@@ -123,6 +125,9 @@ type originalBaselineEngine struct {
 	seqReady                   bool
 	// Frame values (frame_values.go).
 	frameValues, frameAddress bool
+	// OpStorePointer (store_pointer.go).
+	storePointers bool
+	wb            baselineWriteBarrier
 }
 
 func TestAllocationCheckerDisabledProgramLayout(t *testing.T) {

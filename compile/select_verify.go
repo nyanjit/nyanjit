@@ -164,6 +164,8 @@ func verifySelectedProgram(source []ir.Instruction, selected machine.SelectedPro
 				originalMemory.store8(original[ins.A], byte(original[ins.B]))
 			case ir.OpStore64:
 				originalMemory.store64(original[ins.A], original[ins.B], ins.ByteOrder)
+			case ir.OpStorePointer:
+				originalMemory.store64(original[ins.A], original[ins.B], ir.ByteOrderNative)
 			case ir.OpPrefetch:
 				// A hint: no value and no memory effect.
 			case ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap:
@@ -304,6 +306,8 @@ func verifySelectedProgram(source []ir.Instruction, selected machine.SelectedPro
 				selectedMemory.store8(lowered[ins.A], byte(lowered[ins.B]))
 			case machine.SelectedStore64:
 				selectedMemory.store64(lowered[ins.A], lowered[ins.B], ins.ByteOrder)
+			case machine.SelectedStorePointer:
+				selectedMemory.store64(lowered[ins.A], lowered[ins.B], ir.ByteOrderNative)
 			case machine.SelectedStoreAddress:
 				selectedMemory.storeN((lowered[ins.A]+lowered[ins.B]*ins.Imm+ins.Disp)&verifyIntegerMask(registerBits), lowered[ins.C], foldedMemoryBits(ins.Bits), ins.ByteOrder)
 			case machine.SelectedStoreOffset:

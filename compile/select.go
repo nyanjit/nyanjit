@@ -266,6 +266,12 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 			inputs = append(inputBuffer[:0], ins.A)
 		case ir.OpStore64, ir.OpStore8, ir.OpStore16, ir.OpStore32:
 			inputs = append(inputBuffer[:0], ins.A, ins.B)
+		case ir.OpStorePointer:
+			// Lowering decides where the barrier exists (store_pointer.go).
+			if ins.A < 0 || ins.A >= id || ins.B < 0 || ins.B >= id || selectedInstructionBits(ops[ins.B]) != 64 {
+				return machine.SelectedProgram{}, backend.ErrInvalidFunction
+			}
+			inputs = append(inputBuffer[:0], ins.A, ins.B)
 		case ir.OpPrefetch:
 			if ins.A < 0 || ins.A >= id || ins.Imm > 0xff || !ir.PrefetchKind(ins.Imm).Valid() {
 				return machine.SelectedProgram{}, backend.ErrInvalidFunction
@@ -425,7 +431,7 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 	}
 	for id, ins := range ops {
 		if ins.Op == ir.OpGet || ins.Op == ir.OpSet || ins.Op == ir.OpScopeEnter || ins.Op == ir.OpScopeLeave || ins.Op == ir.OpVLoad || ins.Op == ir.OpVStore || ins.Op == ir.OpLoad64 || ins.Op == ir.OpLoad8 || ins.Op == ir.OpLoad16 || ins.Op == ir.OpLoad32 || ins.Op == ir.OpStore64 || ins.Op == ir.OpStore8 || ins.Op == ir.OpStore16 || ins.Op == ir.OpStore32 || ins.Op == ir.OpSyscall || ins.Op == ir.OpCallC || ins.Op == ir.OpCallGo ||
-			ins.Op == ir.OpPrefetch || ins.Op >= ir.OpAtomicLoad && ins.Op <= ir.OpFence {
+			ins.Op == ir.OpPrefetch || ins.Op == ir.OpStorePointer || ins.Op >= ir.OpAtomicLoad && ins.Op <= ir.OpFence {
 			mark(id)
 		}
 	}
@@ -1532,6 +1538,14 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 				return ins.A
 			}
 			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedPrefetch, Dst: -1, A: ins.A, Imm: ins.Imm})
+		case ir.OpStorePointer:
+			if !scheduled[ins.A] {
+				return ins.A
+			}
+			if !scheduled[ins.B] {
+				return ins.B
+			}
+			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedStorePointer, Dst: -1, A: ins.A, B: ins.B, Bits: 64})
 		case ir.OpSyscall:
 			for _, input := range ins.Args {
 				if !scheduled[input] {
@@ -1648,7 +1662,7 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 		}
 		boundaries[position] = len(program.Instructions)
 		if position < len(ops) && (ops[position].Op == ir.OpGet || ops[position].Op == ir.OpSet || ops[position].Op == ir.OpScopeEnter || ops[position].Op == ir.OpScopeLeave || ops[position].Op == ir.OpVLoad || ops[position].Op == ir.OpVStore || ops[position].Op == ir.OpLoad64 || ops[position].Op == ir.OpLoad8 || ops[position].Op == ir.OpLoad16 || ops[position].Op == ir.OpLoad32 || ops[position].Op == ir.OpStore64 || ops[position].Op == ir.OpStore8 || ops[position].Op == ir.OpStore16 || ops[position].Op == ir.OpStore32 || ops[position].Op == ir.OpSyscall || ops[position].Op == ir.OpCallC || ops[position].Op == ir.OpCallGo ||
-			ops[position].Op == ir.OpPrefetch || ops[position].Op >= ir.OpAtomicLoad && ops[position].Op <= ir.OpFence) {
+			ops[position].Op == ir.OpPrefetch || ops[position].Op == ir.OpStorePointer || ops[position].Op >= ir.OpAtomicLoad && ops[position].Op <= ir.OpFence) {
 			schedule(position)
 		}
 	}

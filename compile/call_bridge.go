@@ -12,7 +12,13 @@ import (
 // bridgeManagedCCalls changes only the execution transition of C call sites.
 // The original target and C arguments become arguments to a Go ABI helper;
 // that helper uses the runtime-aware foreign call boundary.
+//
+// It also prepares the program's SelectedStorePointers for kind
+// (prepareStorePointers), which every caller needs after selection too.
 func bridgeManagedCCalls(program *machineProgram, options compileOptions, kind emissionKind) error {
+	if err := prepareStorePointers(program, options, kind); err != nil {
+		return err
+	}
 	if !options.ManagedCalls && targetArchitecture(options) != "loong64" && targetArchitecture(options) != "riscv64" {
 		return nil
 	}

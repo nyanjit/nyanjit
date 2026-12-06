@@ -654,6 +654,15 @@ func (b *Builder) Store64(address, value Value) {
 	}
 }
 
+// StorePointer stores a Go pointer or nil, a 64-bit value, at an 8-byte
+// aligned native address with Go's write barrier (builder.Builder.StorePointer,
+// docs/ir.md §4.11).
+func (b *Builder) StorePointer(address, value Value) {
+	if b.ready() {
+		b.okDo(b.inner.StorePointer(address, value))
+	}
+}
+
 // Store8 writes the low byte of an integer value to a native address.
 func (b *Builder) Store8(address, value Value) {
 	if b.ready() {

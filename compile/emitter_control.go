@@ -276,6 +276,9 @@ func (e *Emitter) lower(options compileOptions, kind emissionKind) (emissionArti
 		artifact, report, err := e.lowerPass(options, kind)
 		var unsaved unsavedPreservedError
 		if !errors.As(err, &unsaved) {
+			if err == nil && e.hasStorePointers() {
+				err = checkStorePointerStack(targetArchitecture(options), report.StackBytes+report.CallStackBytes)
+			}
 			return artifact, report, err
 		}
 		added := false
@@ -420,6 +423,9 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		buffers = new(controlBuffers)
 	}
 	fragments := resetBufferTracked(&buffers.fragments, &buffers.history.fragments, len(e.steps))
+	// barrierStubs holds, per fragment, its OpStorePointer slow paths
+	// (store_pointer.go); nil without any.
+	var barrierStubs [][][]physicalInsn
 	var allocationSnapshots map[int]*allocationSnapshot
 	var allocationFinalCalls []allocationCallSummary
 	if allocationCheckEnabled {
@@ -515,7 +521,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	var onlinePredicates []*ir.PredicateExpr
 	var onlineClamps []int
 	var onlinePairs []map[int][2]physReg // per builder step: the 386 pairs its predicate compares
-	if onlineAllocation {
+	if onlineAllocation && !e.hasStorePointers() {
 		labelSlots := maxLogicalSlots
 		maxLogicalSlots = 0 // the labels' slots go unused
 		control, ok, err := allocateOnlineControl(e, options, kind, target, leaseFragmentEmitter, allocationBuffers,
@@ -910,6 +916,13 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		emitter.(*physicalEmitter).callAreaBytes = max(emitter.(*physicalEmitter).callAreaBytes, physical.callAreaBytes)
 		fragmentInsns += physical.code.count()
 		fragments[id] = fragmentBody(fragmentArena, &physical.code)
+		if len(physical.barrierStubs) != 0 {
+			if barrierStubs == nil {
+				barrierStubs = make([][][]physicalInsn, len(e.steps))
+			}
+			barrierStubs[id] = physical.barrierStubs
+			maxLogicalSlots = max(maxLogicalSlots, stubSpillSlots(physical.barrierStubs, target.RegisterBits()))
+		}
 		if fragmentMeasures != nil {
 			measuredInsns += physical.code.count()
 			fragmentMeasures[id] = carve(&measureArena, physical.code.count())
@@ -1157,6 +1170,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			stream.append(barrier)
 		}
 	}
+	var pendingStubs []pendingBarrierStub
 	var allocationLabelEntries map[ir.Label]*allocationSnapshot
 	if allocationCheckEnabled {
 		allocationLabelEntries = make(map[ir.Label]*allocationSnapshot)
@@ -1952,6 +1966,20 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			}
 			for n := range fragment {
 				ins := fragment[n].ins
+				if (ins.Op == pBranchZero || ins.Op == pJumpIf) && ins.Imm >= storePointerStubBase {
+					// An OpStorePointer's branch to its slow path, which
+					// returns to the store after it (store_pointer.go).
+					k := int(ins.Imm - storePointerStubBase)
+					if barrierStubs == nil || k >= len(barrierStubs[id]) {
+						return emissionArtifact{}, abi.EmissionReport{}, ErrInvalidFunction
+					}
+					stub, join := newInternalLabel(), newInternalLabel()
+					ins.Imm = uint64(stub)
+					stream.append(ins)
+					bindInternal(join)
+					pendingStubs = append(pendingStubs, pendingBarrierStub{stub: stub, join: join, code: barrierStubs[id][k]})
+					continue
+				}
 				if floatBranchValid && floatBranchDiscard && n == len(fragment)-1 {
 					ins.A = 31 // WZR discards CSET, retaining FCMP's NZCV.
 					stream.append(ins)
@@ -2159,6 +2187,15 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			stream.append(physicalInsn{Op: pReturn})
 		}
 	}
+	// The OpStorePointer slow paths follow the last return, each ending
+	// with a jump back to its store.
+	for _, p := range pendingStubs {
+		bindInternal(p.stub)
+		for _, ins := range p.code {
+			stream.append(ins)
+		}
+		stream.append(physicalInsn{Op: pJump, Imm: uint64(p.join)})
+	}
 	var layoutErr error
 	labels, layoutErr = compactControlStream(stream, labels, bound)
 	if layoutErr != nil {
@@ -2319,6 +2356,12 @@ func reportControlEffects(report *abi.EmissionReport, hasCall *bool, program *ma
 			}
 		case mSyscall:
 			report.HasSystemCalls, report.MayReadMemory, report.MayWriteMemory = true, true, true
+		case machine.SelectedStorePointer:
+			// The slow path calls the runtime: the frame (and on arm64 its
+			// saved LR) must exist (store_pointer.go).
+			*hasCall = true
+			report.ExplicitMemoryReads, report.MayReadMemory = true, true
+			report.ExplicitMemoryWrites, report.MayWriteMemory = true, true
 		case mLoad64, mLoad8, mLoad16, mLoad32, mLoadAddress, mLoadOffset:
 			report.ExplicitMemoryReads, report.MayReadMemory = true, true
 		case mStore64, mStore8, mStore16, mStore32, mStoreAddress, mStoreOffset:

@@ -163,6 +163,14 @@ func (u *baselineUnit) linkBridges() ([]byte, []machine.Relocation, error) {
 	var bridges, rest []machine.Relocation
 	bindings := map[string]uint64{}
 	for _, r := range u.relocs {
+		if address, ok, err := writeBarrierAddress(r.Symbol); ok {
+			if err != nil {
+				return nil, nil, err
+			}
+			bindings[r.Symbol] = address
+			bridges = append(bridges, r)
+			continue
+		}
 		if strings.HasPrefix(r.Symbol, floatAdapterPrefix) {
 			address, err := floatAdapterAddress(r.Symbol)
 			if err != nil {

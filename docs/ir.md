@@ -202,7 +202,7 @@ These representation differences are invisible at the IR level.
 - `ByteOrderNative` uses the target's order; all six targets are little-endian.
 - `ByteOrderLittleEndian` and `ByteOrderBigEndian` fix the order explicitly. Big-endian is valid at every width; a big-endian `OpLoad64` or `OpStore64` is a little-endian access with its bytes reversed (`ldbrx`/`stdbrx` on ppc64le, `revb.d` on loong64).
 
-**Ordering and validity.** Memory operations are ordered (§8). The program must supply valid addresses, and keep Go-owned memory alive for the whole access. Stores emit no write barrier, so they must not store Go pointers.
+**Ordering and validity.** Memory operations are ordered (§8). The program must supply valid addresses, and keep Go-owned memory alive for the whole access. Stores emit no write barrier, so they must not store Go pointers; `OpStorePointer` (§4.11) stores one with the barrier.
 
 | Opcode | Operands | Semantics |
 |---|---|---|
@@ -388,6 +388,18 @@ The Builders spell these `ReturnAddress()` and `FrameAddress()`; a program appen
 
 - `OpReturnAddress` lowers in every ABI and context. In a function entered through the `Code.Call` gateway it points into the gateway, and in Go-ABI code it is a Go return PC.
 - `OpFrameAddress` lowers where checkpoints do: in functions with the C ABI in `ContextForeign` or `ContextExternal` that have a stack (`abi.StackPlatform`), hardened or not, since a goroutine stack moves. Elsewhere `compile.Lower` and `compile.Stream` return an error wrapping `ErrUnsupported`.
+
+### 4.11 Pointer stores
+
+| Opcode | Operands | Semantics |
+|---|---|---|
+| `OpStorePointer` | `A` = address, 32 or 64 bits; `B` of 64 bits; `Bits` = 0 or 64, `Type` zero; native byte order | Stores `B`, a Go pointer or nil, at `A` with Go's write barrier. It defines no value. |
+
+`OpStorePointer` stores a Go pointer into Go heap memory as compiled Go code does (`cmd/compile/internal/ssa/writebarrier.go`): when the runtime's flag `runtime.writeBarrier` is set, while the garbage collector marks, it reserves two slots of the write-barrier buffer with `runtime.gcWriteBarrier2`, writes `B` to the first and the old value at `A` (loaded after the call) to the second, and then stores `B`. Ordinary stores (§4.5) emit no barrier. The Builders spell it `StorePointer(address, value)`.
+
+- **Operands.** `A` must be 8-byte aligned and writable; `B` is nil or a pointer to a live Go object, as Go's own stores require. The old value at `A` is read, so it must be nil or such a pointer too. A Go interface is two pointer words, both stored with `OpStorePointer` (types built with `reflect` live in the GC heap); a string or slice barriers only its data pointer.
+- **Where it is supported.** Validation accepts it everywhere. Lowering exists only in builds with the `nyanjit_go_write_barrier` tag on linux/amd64 and linux/arm64, without `nyanjit_no_goregister`, with a Go release whose barrier protocol nyanjit has verified (Go 1.27), for amd64 and arm64 targets, in Go-ABI functions of `ContextNative` or `ContextGoManaged` with `abi.StackPlatform`. Both the baseline engine and the SSA pipeline lower it, so it follows the usual tier rules, and `compile.Emitter` fragments may contain it. Elsewhere `compile.Lower`, `compile.Stream` and `compile.Emitter` return an error wrapping `ErrUnsupported`. The IR interpreter performs it as a Go pointer store.
+- **Code.** The fast path materializes the flag's address (a symbol the Template links, or with the SSA pipeline the address itself in native code), loads its first 32-bit word, branches on it and stores. The slow path, out of line after the function's epilogue, saves every register the barrier call may clobber that holds a value (on arm64 X25, X27 and the FP and SIMD registers; on amd64 the XMM registers), calls `gcWriteBarrier2`, fills the two slots, restores the registers and jumps back to the store. No GC safe point lies between the flag's load and the store. A function with `OpStorePointer` has a frame, and its stack use is limited to 464 bytes on arm64 and 576 on amd64 (§10).
 
 ## 5. Blocks and control flow
 
@@ -600,7 +612,7 @@ Lowering reports numeric limits as `*compile.LimitError{Kind, Needed, Limit, Arc
 | Kind | What it counts | What a front end can do |
 |---|---|---|
 | `LimitSpillWords` | Spill storage in words, including the homes reserved for Vars and parameters and the stack areas. The limit is 4,096 words. | Split the function. Shorten live ranges, for example by ending scopes or recomputing values. Use fewer or smaller Vars. |
-| `LimitFrameBytes` | A stack frame's bytes, for example a Go-managed frame above the managed-frame limit (640 bytes, 240 on 386), stack areas included. | Reduce spills, outgoing call space and stack areas, or use another context. |
+| `LimitFrameBytes` | A stack frame's bytes, for example a Go-managed frame above the managed-frame limit (640 bytes, 240 on 386), stack areas included, or the stack of a function with `OpStorePointer` above 464 bytes on arm64 or 576 on amd64 (§4.11). | Reduce spills, outgoing call space and stack areas, or use another context. |
 | `LimitPredicateNodes` | A branch predicate's expanded nodes, and a switch's cases (`MaxPredicateNodes`, 16,384 per predicate or switch and per program). | Split the condition across several branches, or compute part of it as a value. Split a large switch into a switch on the high part of the selector and switches on the low part. |
 | `LimitBranchRange` | A branch or literal-pool displacement beyond the instruction's reach (arm64 literals; control branches on some targets). | Split the function into smaller ones. |
 | `LimitArguments` | Entry parameters, raw-IR label parameters, or an outbound call's arguments. Both tiers report the same counts. | Pass extra values through memory, or split the call. |

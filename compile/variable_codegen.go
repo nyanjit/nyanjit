@@ -62,7 +62,7 @@ func scopeTemporaryDemandInto(p *ir.Program, wordBits uint8, facts *programFacts
 		words := (int(instructionBits(i)) + int(wordBits) - 1) / int(wordBits)
 		temporary := true
 		switch i.Op {
-		case ir.OpConst, ir.OpGet, ir.OpSet, ir.OpScopeEnter, ir.OpScopeLeave, ir.OpStore64, ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMA, ir.OpFSqrt, ir.OpFConvert, ir.OpFProductError:
+		case ir.OpConst, ir.OpGet, ir.OpSet, ir.OpScopeEnter, ir.OpScopeLeave, ir.OpStore64, ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpStorePointer, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMA, ir.OpFSqrt, ir.OpFConvert, ir.OpFProductError:
 			temporary = false
 		}
 		if pos+1 < len(p.Instructions) && p.Instructions[pos+1].Op == ir.OpSet && p.Instructions[pos+1].A == pos {

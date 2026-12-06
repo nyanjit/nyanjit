@@ -131,6 +131,9 @@ func (e *baselineEngine) checkCallable() error {
 	if err := e.checkCheckpoints(); err != nil {
 		return err
 	}
+	if err := e.checkStorePointers(); err != nil {
+		return err
+	}
 	o := &e.options
 	arch := e.target.architecture
 	if len(e.params) > abi.MaxArgumentsFor(arch) {
@@ -193,6 +196,9 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	}
 	frame, err := e.arch.frame(e, used, a.hasCall)
 	if err != nil {
+		return nil, err
+	}
+	if err := e.checkStorePointerFrame(frame); err != nil {
 		return nil, err
 	}
 	s.framed = frame > 0
@@ -437,6 +443,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 			twoResults: e.partsReturns != 0, hasCall: e.hasCall, hasGoCall: e.hasGoCall,
 			hasSyscall: e.hasSyscall, hasFunctionCall: e.hasFunctionCall, fpArith: e.fpArith,
 			memRead: e.memRead, memWrite: e.memWrite, loads: e.loads, stores: e.stores,
+			storePointers: e.storePointers,
 		},
 	}
 	if len(u.paramTypes) == 0 {
@@ -531,6 +538,7 @@ type baselineFacts struct {
 	fpArith            bool
 	memRead, memWrite  bool
 	loads, stores      bool
+	storePointers      bool
 }
 
 func baselineEncodeError(err error) error {
@@ -740,6 +748,15 @@ func (u *baselineUnit) templateFor(view abi.Report) (*execution.Template, error)
 			return
 		}
 		emission := emissionTemplate{Bytes: u.code, Report: u.frameReport(), Relocations: u.relocs}
+		if u.facts.storePointers && u.boundary != boundaryExternal {
+			// The write barrier's runtime addresses (store_pointer.go).
+			code, relocs, err := u.linkBridges()
+			if err != nil {
+				u.templateErr = err
+				return
+			}
+			emission.Bytes, emission.Relocations = code, relocs
+		}
 		u.template = newExecutableTemplate(emission, view, u.arity, u.paramBits, u.paramTypes, u.finalizers, u.options.ABI,
 			u.boundary == boundaryForeign, false, u.boundary == boundaryExternal, nil, u.options.Harden)
 	})

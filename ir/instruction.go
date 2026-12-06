@@ -125,10 +125,13 @@ const (
 	// Frame values: the return address and the canonical frame address.
 	OpReturnAddress = op.OpReturnAddress
 	OpFrameAddress  = op.OpFrameAddress
+	// OpStorePointer is a 64-bit store of a Go pointer with Go's write
+	// barrier (§4.11).
+	OpStorePointer = op.OpStorePointer
 )
 
 // opcodeEnd is the exclusive upper bound of valid opcodes.
-const opcodeEnd = OpFrameAddress + 1
+const opcodeEnd = OpStorePointer + 1
 
 // Instruction is a semantic operation. A, B, C, and Args refer to preceding
 // instruction indices in the same Program: values defined earlier in the same

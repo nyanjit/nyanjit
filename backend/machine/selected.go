@@ -108,6 +108,9 @@ const (
 	// SelectedBarrier emits the machine.Barrier in Imm (OpFence lowers to
 	// BarrierMemory).
 	SelectedBarrier
+	// SelectedStorePointer stores pointer B at address A with Go's write
+	// barrier (op.OpStorePointer). It defines no value.
+	SelectedStorePointer
 )
 
 // SelectedInstruction refers to virtual value IDs. The allocator replaces
@@ -194,7 +197,7 @@ func selectedInputsInto(operation SelectedOpcode, arithmetic op.Opcode, literalM
 		SelectedShift, SelectedLoad64, SelectedLoad8, SelectedLoad16, SelectedLoad32, SelectedLoadOffset, SelectedReverseBytes:
 		return append(dst, a)
 	case SelectedAndNot, SelectedCarryBit, SelectedMulHigh, SelectedMulHighSigned, SelectedFloatCompare, SelectedCompareSet, SelectedDivide, SelectedShiftBy, SelectedBinary, SelectedFloatBinary, SelectedScaled, SelectedStore64, SelectedStore8, SelectedStore16, SelectedStore32,
-		SelectedLoadAddress, SelectedStoreOffset:
+		SelectedLoadAddress, SelectedStoreOffset, SelectedStorePointer:
 		return append(dst, a, b)
 	case SelectedMulAdd, SelectedFloatFMA, SelectedStoreAddress:
 		return append(dst, a, b, c)

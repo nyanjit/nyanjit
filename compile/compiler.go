@@ -266,6 +266,11 @@ func lowerFunctionMode(ops []instruction, leaves []scopeEvent, arity, result int
 	if err := bridgeManagedCCalls(&program, options, kind); err != nil {
 		return loweringResult{}, err
 	}
+	if programStorePointers(&program) {
+		// Its slow path needs the control emitter (store_pointer.go), which
+		// a program with OpStorePointer always takes.
+		return loweringResult{}, fmt.Errorf("OpStorePointer outside control lowering: %w", ErrInvalidFunction)
+	}
 	var entryMoves []physicalInsn
 	if options.Floats != 0 {
 		physical := emitter.(*physicalEmitter)
@@ -3059,6 +3064,30 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 				physical.C = inputRegs[2]
 			}
 			emitter.vectorInstruction(physical)
+			alloc.Consume(inputs)
+			continue
+		}
+		if ins.Op == machine.SelectedStorePointer {
+			site := ssaStorePointer{
+				emitter: emitter.(*physicalEmitter), target: target, alloc: alloc, program: &program, registers: registers,
+				loopHomes: loopHomes, written: written,
+				loopHome: func(r physReg) bool { return loopHomes.reserves(r) },
+				home: func(r physReg) (machine.Home, bool) {
+					if program.HomePlan == nil || !claims.home(r) {
+						return machine.Home{}, false
+					}
+					for _, id := range homeIDs(claims.region) {
+						if h, ok := program.HomePlan.Lookup(claims.region, id); ok && h.Register == int(r) {
+							return h, true
+						}
+					}
+					return machine.Home{}, false
+				},
+			}
+			if err := site.emit(&ins, inputRegs[0], inputRegs[1]); err != nil {
+				return physicalProgram{}, 0, registerWrites{}, err
+			}
+			emitter.forgetFlags()
 			alloc.Consume(inputs)
 			continue
 		}

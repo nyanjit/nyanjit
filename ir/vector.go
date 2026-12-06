@@ -34,7 +34,7 @@ func instructionInputsInto(opcode Opcode, a, b, c int, args, dst []int) []int {
 		OpDiv, OpDivSigned, OpRem, OpRemSigned,
 		OpVShuffle, OpCompare, OpAtomicStore, OpAtomicAdd, OpAtomicAnd, OpAtomicOr, OpAtomicXor, OpAtomicSwap,
 		OpFMin, OpFMax, OpVFCompare, OpVNarrowSigned, OpVNarrowUnsigned, OpMinSigned, OpMinUnsigned, OpMaxSigned, OpMaxUnsigned,
-		OpCheckpoint:
+		OpCheckpoint, OpStorePointer:
 		return append(dst, a, b)
 	case OpSelect, OpFMA, OpFProductError, OpAddWithCarry, OpSubWithBorrow, OpAtomicCompareSwap:
 		return append(dst, a, b, c)

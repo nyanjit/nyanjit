@@ -237,7 +237,7 @@ const (
 	cfParam
 )
 
-const checkOpcodeEnd = ir.OpFrameAddress + 1
+const checkOpcodeEnd = ir.OpStorePointer + 1
 
 // checkSimple marks the integer operations of two same-width operands and
 // no other rule, which instruction checks inline.
@@ -263,7 +263,7 @@ var checkFieldRules = func() (rules [256]checkFields) {
 			ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned,
 			ir.OpVShuffle, ir.OpCompare, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap,
 			ir.OpFMin, ir.OpFMax, ir.OpVFCompare, ir.OpVNarrowSigned, ir.OpVNarrowUnsigned, ir.OpMinSigned, ir.OpMinUnsigned, ir.OpMaxSigned, ir.OpMaxUnsigned,
-			ir.OpCheckpoint:
+			ir.OpCheckpoint, ir.OpStorePointer:
 			flags |= cfB
 		}
 		switch o {
@@ -1076,6 +1076,8 @@ func (c *streamChecker) scalar(index int, ins *ir.Instruction, width uint8) erro
 		if width != 32 && width != 64 {
 			return bad("%v needs the native width, 32 or 64 bits, not %d", o, width)
 		}
+	case ir.OpStorePointer:
+		return c.storePointer(index, ins, width)
 	case ir.OpSyscall, ir.OpCallC, ir.OpCallGo:
 		if len(ins.Args) == 0 {
 			return bad("call needs at least one argument")
@@ -1940,6 +1942,29 @@ func (c *streamChecker) checkpoint(index int, ins *ir.Instruction, width uint8) 
 	}
 	if key := ids[len(ids)-1]; c.val(key).op == ir.OpConst {
 		return checkInvalid(index, o, "%v key %d is a compile-time constant", o, key)
+	}
+	return nil
+}
+
+// storePointer is ir's validateStorePointer: a width of 64 bits and no
+// Type, A a preceding 32- or 64-bit scalar address and B a preceding 64-bit
+// scalar.
+func (c *streamChecker) storePointer(index int, ins *ir.Instruction, width uint8) error {
+	o := ins.Op
+	if width != 64 || ins.Type != (ir.Type{}) {
+		return checkInvalid(index, o, "StorePointer has Bits 64 and no type")
+	}
+	if id := ins.A; id < 0 || id >= index || !c.val(id).value() {
+		return checkInvalid(index, o, "StorePointer needs a preceding address")
+	}
+	if t := c.val(ins.A).valueType(); t.Kind != ir.ScalarKind || t.LaneBits != 32 && t.LaneBits != 64 {
+		return checkInvalid(index, o, "StorePointer needs a 32- or 64-bit scalar address")
+	}
+	if id := ins.B; id < 0 || id >= index || !c.val(id).value() {
+		return checkInvalid(index, o, "StorePointer needs a preceding value")
+	}
+	if t := c.val(ins.B).valueType(); t.Kind != ir.ScalarKind || t.LaneBits != 64 {
+		return checkInvalid(index, o, "StorePointer needs a 64-bit scalar value")
 	}
 	return nil
 }

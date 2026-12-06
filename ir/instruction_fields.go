@@ -50,7 +50,7 @@ var instructionFieldRules = func() [opcodeEnd]instructionFields {
 			OpDiv, OpDivSigned, OpRem, OpRemSigned,
 			OpVShuffle, OpCompare, OpAtomicStore, OpAtomicAdd, OpAtomicAnd, OpAtomicOr, OpAtomicXor, OpAtomicSwap, OpAtomicCompareSwap,
 			OpFMin, OpFMax, OpVFCompare, OpVNarrowSigned, OpVNarrowUnsigned, OpMinSigned, OpMinUnsigned, OpMaxSigned, OpMaxUnsigned,
-			OpCheckpoint:
+			OpCheckpoint, OpStorePointer:
 			flags |= fieldB
 		}
 		switch op {

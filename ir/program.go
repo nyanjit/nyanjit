@@ -307,6 +307,11 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 		if ins.Op == OpStore64 && (ins.B < 0 || ins.B >= index || instructionWidth(&spec.Instructions[ins.B]) != 64) {
 			return invalidAt(spec.Instructions, index, "Store64 needs a 64-bit value")
 		}
+		if ins.Op == OpStorePointer {
+			if err := validateStorePointer(ins, index, spec.Instructions); err != nil {
+				return err
+			}
+		}
 		if bits := ins.NarrowMemoryBits(); bits != 0 {
 			if ins.Bits != bits || ins.A < 0 || ins.A >= index {
 				return invalidAt(spec.Instructions, index, "narrow memory operation needs Bits %d and a preceding address", bits)
@@ -423,7 +428,7 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 		}
 		validInput := func(id int) bool { return id >= 0 && id < index }
 		switch ins.Op {
-		case OpCarryAdd, OpBorrowSub, OpMulHigh, OpMulHighSigned, OpFCompare, OpCompare, OpDiv, OpDivSigned, OpRem, OpRemSigned, OpShiftLeftBy, OpShiftRightBy, OpShiftRightArithmeticBy, OpRotateLeftBy, OpRotateRightBy, OpAdd, OpSub, OpMul, OpAnd, OpOr, OpXor, OpAddScaled, OpFAdd, OpFSub, OpFMul, OpFDiv, OpStore64, OpStore8, OpStore16, OpStore32,
+		case OpCarryAdd, OpBorrowSub, OpMulHigh, OpMulHighSigned, OpFCompare, OpCompare, OpDiv, OpDivSigned, OpRem, OpRemSigned, OpShiftLeftBy, OpShiftRightBy, OpShiftRightArithmeticBy, OpRotateLeftBy, OpRotateRightBy, OpAdd, OpSub, OpMul, OpAnd, OpOr, OpXor, OpAddScaled, OpFAdd, OpFSub, OpFMul, OpFDiv, OpStore64, OpStore8, OpStore16, OpStore32, OpStorePointer,
 			OpFMin, OpFMax, OpMinSigned, OpMinUnsigned, OpMaxSigned, OpMaxUnsigned:
 			if !validInput(ins.A) || !validInput(ins.B) {
 				return invalidAt(spec.Instructions, index, "needs two preceding inputs")
