@@ -1596,8 +1596,12 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
       ms), so folding a just-loaded byte's shift into ORR does not pay on
       Cortex-X925. Not to be done; wao dropped the re-emission;
     - in f412's b-tree search loop, the loop-invariant key is reloaded from
-      `[sp, #16]` twice per iteration (the top cycle sample, though likely
-      skid from the compare's mispredicts);
+      `[sp, #16]` twice per iteration: the second reload belongs to a
+      repeated compare in a fall-through block. Reusing the flags across
+      such edges was built, verified and timed a tie (JOURNAL 2026-12-06
+      "Baseline engine: flags reused across a fall-through edge, measured
+      and dropped"); not landed. The first reload stays: the key is spilled
+      because every callee-saved register is taken;
     - the VDBE dispatch (TermSwitch, 185 cases, 152 targets) is an 8-deep
       compare tree: 2.4% of guest operations, 1.1% of guest cycles, about
       1% of branch misses. wao's bound for a table, at most ~1%, matches
@@ -2476,9 +2480,14 @@ peephole; porting one removes its opt-ins.
 Phase 1 (resume records, the sequence layer, the control primitives) is in
 (JOURNAL 2026-12-06 "Checkpoints: resume records, the sequence layer and the
 control primitives"). Open:
-- phases 2 to 4 of jao's request, each needing its own approval:
-  ReturnAddress and FrameAddress; ThreadPointer and TP-offset relocations
-  for executables; frame descriptions for `.eh_frame`;
+- phase 2 (ReturnAddress and FrameAddress) is in (JOURNAL 2026-12-06
+  "Frame values: return and frame addresses (checkpoints phase 2)").
+  Phases 3 and 4 need their own approval and wait for jao's numbers:
+  ThreadPointer and TP-offset relocations for executables; frame
+  descriptions for `.eh_frame`;
+- a Go-ABI or ContextNative function with ReturnAddress never takes the SSA
+  fallback a frame above the goroutine-stack Bind limit would otherwise
+  take: the engine's unit is returned as is;
 - floating-point control state is not saved across a resume (MXCSR control
   bits and the x87 control word, FPCR, fcsr, FPSCR), as glibc's setjmp does
   not; decide whether to save it;

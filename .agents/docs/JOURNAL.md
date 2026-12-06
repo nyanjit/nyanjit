@@ -10897,3 +10897,128 @@ against i (this change): sqlite 1218.7 -> 1214.8 ms (-0.32%) h first and
 and vector flat or slightly better; instructions -0.19%, cycles -1.7% (one
 counted run). Kept: nothing slower, the gain agrees in both orders though it
 sits inside the host's spread (about 1.5% per run).
+
+## 2026-12-06 — Baseline engine: flags reused across a fall-through edge, measured and dropped
+
+wao's sqlite profile on main 50b79fb: in f412's b-tree search, the key
+(spilled: every callee-saved register is taken) is reloaded from `[sp, #16]`
+twice per iteration. The two reloads belong to two compares of the same
+registers in a row: `ldr x16, [sp, #16]; cmp x16, x26; b.gt` ends one block
+and `ldr x16, [sp, #16]; cmp x16, x26; b.ge` begins the next, reached only
+by falling through. The second compare and its reload are redundant: the
+flags still hold.
+
+**Rule.** A TermBranch whose predicate is one comparison leaf that emitted
+one compare records it as carried (`noteCarry`) when its fall-through block
+is the next in layout, the taken block is another, and the fall-through
+block has no other predecessor; arm64 and amd64 only (their compares set
+every flag; 386's flagsKept keeps no labels or jumps, ppc64le compares
+signed or unsigned per branch), not hardened. That block's branch compare
+(`branchCompare`'s general path) skips its compare when it would put the
+same record (kind, width, word flag, registers, immediate) and
+`carriedCompare` finds: everything since keeps the flags (flagsKept), no
+unconditional jump and no label but the fall-through and the block's own,
+and each operand register holds what it held at the carried compare
+(`sameContent`: unwritten, or rewritten only by the same reload of a slot
+nothing stored to since, or the same constant). It then drops the operand
+loads when they only wrote the scratch registers. The carry is reset for
+every function. No API.
+
+**Effect.** wao's prof15 functions on arm64, against the dead-CSET round:
+19 instructions fewer in 9 functions; f412's search loop becomes `ldr x16,
+[sp, #16]; cmp x16, x26; b.gt; b.ge`.
+
+**Bug found while testing.** The first version kept the carry across
+functions; the engine is reused, so a later function's block with the same
+number matched a stale record index (an index-out-of-range panic in
+TestBaselineVectorVars, which would otherwise have been a silent miscompile
+whenever the index fell in range). The carry now resets with the record list.
+
+**Tests.** `TestBaselineCarriedCompareListing` (arm64 and amd64: one compare
+for the plain shape, a spilled operand reloaded into the scratch register
+and the same large constant on arm64; two or three for a different constant
+in the same scratch register, a second predecessor that arrives with other
+flags, a compare value set in between and an And predicate);
+`TestBaselineCarriedCompareRun` runs all seven shapes at both tiers against
+a Go model. Planted faults: no single-predecessor rule (102 run failures,
+after the shape was reworked so that the fall-through predecessor compares
+the same registers; the first shape missed it), register contents assumed
+unchanged (200), no flag check (660), And predicates and several compares
+accepted (750): caught. Accepting any label in between is not caught: with
+one predecessor and no jump in between, no other label can be on the path,
+so that check only backs up the others.
+
+**Verification.** vet on six targets, host and backend suites, alloc-check
+and poison builds, the 2,000-seed Var sweep, the six-target listing
+differential against the dead-CSET round (no row changes: the corpus has no
+fall-through block repeating its predecessor's compare), and QEMU root,
+compile and irconform on amd64, 386 and ppc64le: all pass.
+
+**Timing and decision.** wao (7db7e8d, core 5, ABBA x4 with 5 runs each in
+both orders; checksums correct), wao-try-20261206i against j: sqlite 1190.9
+-> 1193.6 ms (+0.23%) i first, 1202.0 -> 1201.9 ms (-0.01%) j first; calls,
+memory and vector identical; instructions -0.03%. A tie, as 19 static
+instructions predicted: not landed, by the keep rule (faster beyond noise).
+The rule adds cross-block flag state, whose first version already carried
+stale state into the next function. The code stays in
+`.agents-workspace/tmp/cc-20261206/work` (`noteCarry`, `carriedCompare`,
+`sameContent`) should a consumer with many such sites appear.
+
+## 2026-12-06 — Frame values: return and frame addresses (checkpoints phase 2)
+
+jao asked for phase 2 of its unwind request (jao/docs/DESIGN-unwind.md):
+telling a native caller from a jao caller of the same function, so that it
+pushes an unwind boundary record only for native callers. Until now jao
+treats every address-taken entry as a boundary.
+
+**Approved identifiers** (the user, 2026-12-06): `op.OpReturnAddress` and
+`op.OpFrameAddress` (ir aliases), values at the native width with no
+operands; root `Builder.ReturnAddress()` and `FrameAddress() Value`;
+`builder.Builder.ReturnAddress()` and `FrameAddress() (Value, error)`. No
+ProgramBuilder method and no machine opcode.
+
+**Semantics.** ReturnAddress is the address the function returns to, in
+every ABI and context (through the `Code.Call` gateway it points into the
+gateway; in Go-ABI code it is a Go return PC). FrameAddress is DWARF's
+canonical frame address, the SP at the call site before the call: entry SP
+on arm64, riscv64, loong64 and ppc64le, entry SP plus one word on amd64 and
+386. It is allowed only where checkpoints are (C ABI, ContextForeign or
+ContextExternal, platform stack), since goroutine stacks move; elsewhere
+ErrUnsupported. Rejected: FrameAddress everywhere with a stale-address
+caveat.
+
+**Lowering.** The baseline engine on all six targets at both tiers; a
+program with them never goes to the SSA pipeline (as with checkpoints). Each
+lowers to a physical record whose operand `finish` fixes once the frame size
+and form are known (`fixFrameValues`). A function that calls has a frame
+that saves the link register, and the engine never allocates the link
+register, so a frameless function reads it directly.
+
+| Target | ReturnAddress | FrameAddress |
+|---|---|---|
+| arm64 | no frame `mov Xd, X30`; C frame record (both forms) `ldr Xd, [SP, #8]`; Go layout `ldr Xd, [SP]` | `mov Xd, SP`, or `add Xd, SP, #frame` |
+| amd64 | `mov Rd, [RSP+frame]` | `mov Rd, RSP; lea Rd, [Rd+frame+8]` |
+| 386 | `mov Rd, [ESP+frame]` (frame includes the pushes) | `mov Rd, ESP; lea Rd, [Rd+frame+4]` |
+| riscv64 | no frame `addi xd, x1, 0`; else `ld xd, 0(x2)` | `addi xd, x2, 0`, or the frame added |
+| loong64 | no frame or a leaf keeping R1 `or rd, r1, r0`; else `ld.d rd, 0(r3)` | as riscv64 with r3 |
+| ppc64le | no frame `mflr rd`; ELFv2 frame `ld rd, frame+16(r1)`; Go layout `ld rd, 0(r1)` | `mr rd, r1`, or `addi`/`addis` of the frame |
+
+**Tests.** Return addresses equal the call sites in a JIT caller (offsets
+from its bound code), for a leaf, a function calling before the read and a
+large frame (above 496 bytes on arm64), at both tiers; frame addresses differ
+from the caller's by its stack bytes (plus a word on x86), and the saved
+return address sits where each target saves it; ErrUnsupported for Go ABI,
+ContextNative, ContextGoManaged and StackNoUse; listings per frame shape;
+stream checker, validation, builders and irinterp rejection. Natively and
+under QEMU on amd64, 386, riscv64, loong64 and ppc64le (POWER8 and POWER10).
+Planted faults: the link register read after a call, the amd64 frame
+address a word off, the frame size ignored, FrameAddress allowed in
+ContextNative: all caught.
+
+**Byte identity:** programs without them produce identical code on all six
+targets (41,222 listing rows each).
+Verification: vet on six targets (root and backend), host and backend
+suites, alloc-check and poison builds, the 2,000-seed Var sweep, the
+six-target listing differential against main (41,222 rows each, unchanged),
+and QEMU root, compile and irconform on amd64, 386, riscv64, loong64 and
+ppc64le: all pass.
