@@ -309,6 +309,14 @@ const (
 	// Resume's value as its one argument; Args[3] is the key. It writes the
 	// record and defines no value.
 	OpCheckpointStart
+	// Frame values: native-width values (Bits 64, or 32 on 386) without
+	// operands, pure and without memory effect.
+	//
+	// OpReturnAddress is the address the function returns to.
+	OpReturnAddress
+	// OpFrameAddress is the canonical frame address (DWARF's CFA): the stack
+	// pointer at the function's call site just before the call instruction.
+	OpFrameAddress
 
 	opcodeEnd // Keep last: the exclusive upper bound of valid opcodes.
 )
@@ -432,6 +440,8 @@ func (op Opcode) String() string {
 		OpMaxUnsigned:            "OpMaxUnsigned",
 		OpCheckpoint:             "OpCheckpoint",
 		OpCheckpointStart:        "OpCheckpointStart",
+		OpReturnAddress:          "OpReturnAddress",
+		OpFrameAddress:           "OpFrameAddress",
 	}
 	if int(op) < len(names) && names[op] != "" {
 		return names[op]

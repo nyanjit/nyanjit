@@ -69,6 +69,11 @@ const (
 	// pkSequence is a checkpoint's machine code: sequences[imm] of the
 	// engine, sz bytes (checkpoint.go).
 	pkSequence
+	// pkReturnAddress and pkFrameAddress are frame values, whose operands
+	// finish fixes once the frame is known (frame_values.go): a <- the
+	// link register (sub 0) or the word at SP+imm (sub 1), and a <- SP+imm.
+	pkReturnAddress
+	pkFrameAddress
 )
 
 // bPhys is one physical operation (16 bytes). Registers use the engine's
@@ -176,6 +181,9 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 		return e.lowerBlinded(i, r, k)
 	case ir.OpStackAddress:
 		e.lowerStackAddress(i, r)
+		return nil
+	case ir.OpReturnAddress, ir.OpFrameAddress:
+		e.lowerFrameValue(i, r)
 		return nil
 	}
 	if r.op == ir.OpShiftLeft && e.shiftFoldsIntoNext(i, r) {

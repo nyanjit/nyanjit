@@ -621,6 +621,8 @@ func loong64EncodeOne(e *baselineEngine, a *targetloong64.ByteAssembler, p *bPhy
 	switch p.k {
 	case pkSequence:
 		return encodeSequence(e.seqs, a, p, pc)
+	case pkReturnAddress, pkFrameAddress:
+		return encodeFrameValue(e, a, p, 1, 3)
 	case pkLabel:
 	case pkMove:
 		if p.a == p.b {

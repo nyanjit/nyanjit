@@ -956,6 +956,8 @@ func ppc64EncodeOne(e *baselineEngine, o *ppcOut, ps []bPhys, i int, pc int, lab
 			o.expand(e, ins)
 		}
 		return nil
+	case pkReturnAddress, pkFrameAddress:
+		return encodePPC64FrameValue(e, o, p)
 	case pkLabel:
 	case pkMove:
 		if p.w == 128 {

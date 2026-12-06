@@ -146,7 +146,7 @@ func checkBaselineAllocationFrame(e *baselineEngine, code []bPhys, slots int) er
 		switch p.k {
 		case pkMove, pkFloatABI:
 			o.ins.Op = machine.OpMove
-		case pkConst, pkLiteral, pkSymbol, pkSlotAddress, pkTable:
+		case pkConst, pkLiteral, pkSymbol, pkSlotAddress, pkTable, pkReturnAddress, pkFrameAddress:
 			o.ins.Op = machine.OpConst
 		case pkSpill:
 			o.rawStorage = e.target.architecture == "386" && p.w == 0 && p.a >= fpBase

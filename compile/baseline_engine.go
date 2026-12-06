@@ -239,6 +239,9 @@ type baselineEngine struct {
 	seqs      []bSequence
 	seqTarget sequence.Target
 	seqReady  bool
+	// frameValues: the function has an OpReturnAddress or OpFrameAddress;
+	// frameAddress: it has an OpFrameAddress (frame_values.go).
+	frameValues, frameAddress bool
 }
 
 // archID values: targets whose hot paths the engine calls directly.
@@ -331,6 +334,7 @@ func (e *baselineEngine) reset() {
 	clear(e.seqs)
 	e.seqs = e.seqs[:0]
 	e.seqTarget = sequence.Target{}
+	e.frameValues, e.frameAddress = false, false
 }
 
 // baselineDecayRecords is the record capacity (256 KiB of records) above
@@ -415,6 +419,8 @@ var baselineShapes = func() (s [256]opShape) {
 	set(1, 1, false, true, ir.OpFToSigned, ir.OpFToUnsigned)
 	set(2, 3, false, true, ir.OpFCompare)
 	set(0, 0, false, true, ir.OpStackAddress)
+	// Frame values (frame_values.go).
+	set(0, 0, false, true, ir.OpReturnAddress, ir.OpFrameAddress)
 	// Prefetch (§10).
 	set(1, 0, false, false, ir.OpPrefetch)
 	set(2, 0, false, true, ir.OpCompare) // w7 cmp
@@ -721,6 +727,10 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		}
 	case ir.OpStackAddress:
 		if err := e.stack.address(e, id, ins); err != nil {
+			return err
+		}
+	case ir.OpReturnAddress, ir.OpFrameAddress:
+		if err := e.frameValue(id, ins); err != nil {
 			return err
 		}
 	case ir.OpPrefetch:

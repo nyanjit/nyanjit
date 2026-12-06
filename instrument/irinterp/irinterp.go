@@ -1098,11 +1098,12 @@ func store(address uint64, size int, order ir.ByteOrder, x uint64) {
 	}
 }
 
-// checkpoints rejects resume records, which the interpreter does not model:
-// a Resume would need the checkpoint's frame, not only its values.
+// checkpoints rejects resume records and frame values, which the
+// interpreter does not model: a Resume would need the checkpoint's frame,
+// not only its values, and the frame values a native frame.
 func checkpoints(p *ir.SealedProgram) error {
 	for i, ins := range p.Instructions() {
-		if ins.Op == ir.OpCheckpoint || ins.Op == ir.OpCheckpointStart {
+		if ins.Op == ir.OpCheckpoint || ins.Op == ir.OpCheckpointStart || ins.Op == ir.OpReturnAddress || ins.Op == ir.OpFrameAddress {
 			return fmt.Errorf("%s at value %d: %w", ins.Op, i, ErrUnsupported)
 		}
 	}

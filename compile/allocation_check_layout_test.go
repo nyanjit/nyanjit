@@ -121,6 +121,8 @@ type originalBaselineEngine struct {
 	seqs                       []bSequence
 	seqTarget                  sequence.Target
 	seqReady                   bool
+	// Frame values (frame_values.go).
+	frameValues, frameAddress bool
 }
 
 func TestAllocationCheckerDisabledProgramLayout(t *testing.T) {

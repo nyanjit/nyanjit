@@ -122,10 +122,13 @@ const (
 	// OpCheckpointStart and resumed by TermResume.
 	OpCheckpoint      = op.OpCheckpoint
 	OpCheckpointStart = op.OpCheckpointStart
+	// Frame values: the return address and the canonical frame address.
+	OpReturnAddress = op.OpReturnAddress
+	OpFrameAddress  = op.OpFrameAddress
 )
 
 // opcodeEnd is the exclusive upper bound of valid opcodes.
-const opcodeEnd = OpCheckpointStart + 1
+const opcodeEnd = OpFrameAddress + 1
 
 // Instruction is a semantic operation. A, B, C, and Args refer to preceding
 // instruction indices in the same Program: values defined earlier in the same

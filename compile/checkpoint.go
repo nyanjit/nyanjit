@@ -38,8 +38,9 @@ import (
 //     home, so the slots the code after a landing reads still hold what they
 //     held at the OpCheckpoint.
 //
-// The SSA pipeline does not lower them: a program with a checkpoint never
-// takes it, and its entry points refuse one as a safety net.
+// The SSA pipeline does not lower them, nor frame values
+// (frame_values.go): a program with either never takes it, and its entry
+// points refuse one as a safety net.
 
 // isCheckpoint reports whether o is a checkpoint operation.
 func isCheckpoint(o ir.Opcode) bool { return o == ir.OpCheckpoint || o == ir.OpCheckpointStart }
@@ -49,11 +50,11 @@ func checkpointUnsupported(what string) error {
 	return fmt.Errorf("%s is lowered only by the baseline engine: %w", what, ErrUnsupported)
 }
 
-// checkpointCode returns checkpointUnsupported for the first checkpoint in
-// code or the steps, or nil.
+// checkpointCode returns checkpointUnsupported for the first checkpoint or
+// frame value (frame_values.go) in code or the steps, or nil.
 func checkpointCode(code []ir.Instruction, steps []ir.ControlStep) error {
 	for i := range code {
-		if isCheckpoint(code[i].Op) {
+		if isCheckpoint(code[i].Op) || isFrameValue(code[i].Op) {
 			return checkpointUnsupported(code[i].Op.String())
 		}
 	}
@@ -74,15 +75,19 @@ func programCheckpoints(p *ir.Program) error {
 	return checkpointCode(p.Instructions, steps)
 }
 
-// checkCheckpoints applies the checkpoints' context rule (docs/ir.md §4.9):
-// the C ABI, ContextForeign or ContextExternal, and a platform stack.
+// checkCheckpoints applies the checkpoints' context rule (docs/ir.md §4.9),
+// which OpFrameAddress shares (§4.10): the C ABI, ContextForeign or
+// ContextExternal, and a platform stack.
 func (e *baselineEngine) checkCheckpoints() error {
-	if !e.checkpointOps {
+	if !e.checkpointOps && !e.frameAddress {
 		return nil
 	}
 	o := &e.options
 	if o.ABI != abi.C || e.f.Context != ContextForeign && e.f.Context != ContextExternal || o.ManagedCalls ||
 		o.Stack != abi.StackPlatform || o.StackPointer != abi.StackPointerReserved {
+		if !e.checkpointOps {
+			return fmt.Errorf("FrameAddress needs a C-ABI function of ContextForeign or ContextExternal with a platform stack, since goroutine stacks move: %w", ErrUnsupported)
+		}
 		return fmt.Errorf("checkpoints need a C-ABI function of ContextForeign or ContextExternal with a platform stack: %w", ErrUnsupported)
 	}
 	return nil
@@ -403,8 +408,8 @@ func encodeSequence(seqs []bSequence, a machine.Assembler, p *bPhys, pc int) err
 	return nil
 }
 
-// programHasCheckpoints reports whether p has a checkpoint operation or a
-// TermResume.
+// programHasCheckpoints reports whether p has a checkpoint operation, a
+// TermResume or a frame value, which only the engine lowers.
 func programHasCheckpoints(p *ir.Program) bool { return programCheckpoints(p) != nil }
 
 // programInputCheckpoints is programHasCheckpoints for a program not yet

@@ -336,6 +336,11 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 				return err
 			}
 		}
+		if ins.Op == OpReturnAddress || ins.Op == OpFrameAddress {
+			if err := validateFrameValue(ins, index, spec.Instructions); err != nil {
+				return err
+			}
+		}
 		if ins.Contract && ins.Op != OpFAdd {
 			return invalidAt(spec.Instructions, index, "Contract on an operation other than FAdd")
 		}

@@ -975,6 +975,8 @@ func (x *i386Enc) one(e *baselineEngine, p *bPhys, pc int, labels []int32) error
 	switch p.k {
 	case pkSequence:
 		return encodeSequence(e.seqs, a.(machine.Assembler), p, pc)
+	case pkReturnAddress, pkFrameAddress:
+		return encodeX86FrameValue(a.(x86FrameValueAssembler), p, rx(p.a), 32)
 	case pkLabel:
 	case pkMove:
 		switch {

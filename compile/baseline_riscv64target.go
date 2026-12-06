@@ -524,6 +524,8 @@ func rvEncodeOne(e *baselineEngine, st *riscv64EmitState, a *targetriscv64.ByteA
 	switch p.k {
 	case pkSequence:
 		return encodeSequence(e.seqs, a, p, pc)
+	case pkReturnAddress, pkFrameAddress:
+		return encodeFrameValue(e, a, p, 1, 2)
 	case pkLabel:
 	case pkMove:
 		rvMove(a, p.a, p.b, p.w)

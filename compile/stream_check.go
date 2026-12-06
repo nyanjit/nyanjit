@@ -237,7 +237,7 @@ const (
 	cfParam
 )
 
-const checkOpcodeEnd = ir.OpCheckpointStart + 1
+const checkOpcodeEnd = ir.OpFrameAddress + 1
 
 // checkSimple marks the integer operations of two same-width operands and
 // no other rule, which instruction checks inline.
@@ -252,7 +252,8 @@ var checkFieldRules = func() (rules [256]checkFields) {
 	for o := ir.Opcode(0); o < checkOpcodeEnd; o++ {
 		flags := cfA
 		switch o {
-		case ir.OpParam, ir.OpLabelParam, ir.OpConst, ir.OpGet, ir.OpScopeEnter, ir.OpScopeLeave, ir.OpVConst, ir.OpVZero, ir.OpSyscall, ir.OpCallC, ir.OpCallGo, ir.OpFence, ir.OpCheckpointStart:
+		case ir.OpParam, ir.OpLabelParam, ir.OpConst, ir.OpGet, ir.OpScopeEnter, ir.OpScopeLeave, ir.OpVConst, ir.OpVZero, ir.OpSyscall, ir.OpCallC, ir.OpCallGo, ir.OpFence, ir.OpCheckpointStart,
+			ir.OpReturnAddress, ir.OpFrameAddress:
 			flags &^= cfA
 		case ir.OpStackAddress:
 			flags = cfImm
@@ -1070,6 +1071,11 @@ func (c *streamChecker) scalar(index int, ins *ir.Instruction, width uint8) erro
 		}
 	case ir.OpCheckpoint, ir.OpCheckpointStart:
 		return c.checkpoint(index, ins, width)
+	case ir.OpReturnAddress, ir.OpFrameAddress:
+		// ir's validateFrameValue.
+		if width != 32 && width != 64 {
+			return bad("%v needs the native width, 32 or 64 bits, not %d", o, width)
+		}
 	case ir.OpSyscall, ir.OpCallC, ir.OpCallGo:
 		if len(ins.Args) == 0 {
 			return bad("call needs at least one argument")

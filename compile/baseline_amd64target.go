@@ -973,6 +973,8 @@ func amd64EncodeOne(e *baselineEngine, a amd64Encoder, p *bPhys, pc int, labels 
 	switch p.k {
 	case pkSequence:
 		return encodeSequence(e.seqs, a.(machine.Assembler), p, pc)
+	case pkReturnAddress, pkFrameAddress:
+		return encodeX86FrameValue(a.(x86FrameValueAssembler), p, breg(p.a), 64)
 	case pkLabel:
 	case pkMove:
 		amd64Move(a, p.a, p.b)

@@ -248,6 +248,11 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		add(bPhys{k: pkTailCall, sub: form, imm: uint64(frame), w: tail.words})
 	}
 	pro = append(pro, a.stubs...)
+	if e.frameValues {
+		if err := e.fixFrameValues(pro, frame, form); err != nil {
+			return nil, err
+		}
+	}
 	if full := a.main[:cap(a.main)]; start >= len(full) || &pro[0] != &full[start] {
 		// The epilogue or the stubs outgrew main: keep the larger buffer.
 		a.main = pro[:0]

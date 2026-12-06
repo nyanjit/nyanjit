@@ -371,6 +371,24 @@ A checkpoint is a `setjmp`/`longjmp`-style resume point. `OpCheckpoint` or `OpCh
 
 Vars set after an `OpCheckpoint` have unspecified values after it returns a second time. The entry of an `OpCheckpointStart` is a C function of one native-width argument that never returns. Breaking the contract is undefined behavior, as for an invalid address.
 
+### 4.10 Frame values
+
+The frame values read where the running function was called from. Neither takes an operand.
+
+| Opcode | Operands | Result | Semantics |
+|---|---|---|---|
+| `OpReturnAddress` | none | scalar `w`, the native width | The address the function returns to. |
+| `OpFrameAddress` | none | scalar `w`, the native width | The canonical frame address (DWARF's CFA): the stack pointer at the function's call site just before the call instruction. |
+
+The Builders spell these `ReturnAddress()` and `FrameAddress()`; a program appends `ir.Instruction{Op: ir.OpReturnAddress, Bits: 64}` (32 on 386). Validation requires 32 or 64 bits, and lowering the target's native width, as for checkpoints (§4.9). Both are pure and touch no memory: lowering drops an unused one and may compute one again, and every evaluation in one call of the function gives the same value.
+
+**Per target.** The frame address is the stack pointer at the function's entry on arm64, riscv64, loong64 and ppc64le, and the entry stack pointer plus one word on amd64 and 386, whose call pushed the return address, which is the word just below the frame address there. On the link-register targets, a function that calls saves the link register in its prologue and `OpReturnAddress` reads the saved copy, so the value is right after any call: at `[SP+8]` in the AAPCS64 frame record and at `[SP]` in Go's layout on arm64, at the bottom of the frame on riscv64 and loong64, and in the ELFv2 LR save word of the caller's frame, 16 bytes above the frame address, on ppc64le. A function without a frame reads the link register itself.
+
+**Where they are supported.** The baseline engine lowers both on every target, at both tiers; as with checkpoints, a program with one never takes the SSA pipeline, and `compile.Emitter` and the IR interpreter refuse them.
+
+- `OpReturnAddress` lowers in every ABI and context. In a function entered through the `Code.Call` gateway it points into the gateway, and in Go-ABI code it is a Go return PC.
+- `OpFrameAddress` lowers where checkpoints do: in functions with the C ABI in `ContextForeign` or `ContextExternal` that have a stack (`abi.StackPlatform`), hardened or not, since a goroutine stack moves. Elsewhere `compile.Lower` and `compile.Stream` return an error wrapping `ErrUnsupported`.
+
 ## 5. Blocks and control flow
 
 ### 5.1 Structure
@@ -558,6 +576,7 @@ For defined inputs, these transformations are unobservable except for floating-p
 - stack areas: each area's size and alignment, their total, and each `OpStackAddress` index and width.
 - atomic memory orders, and the address and operand widths of atomics;
 - checkpoints: operand counts, one native width of 32 or 64 bits, and a key that is not an `OpConst` (§4.9).
+- frame values: no operands and a width of 32 or 64 bits (§4.10).
 
 **Errors.**
 - An invalid program returns an `*ir.ValidationError{Index, Op, Rule}`, which wraps `ErrInvalidProgram`:

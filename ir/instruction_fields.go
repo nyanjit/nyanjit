@@ -39,7 +39,8 @@ var instructionFieldRules = func() [opcodeEnd]instructionFields {
 	for op := Opcode(0); op < opcodeEnd; op++ {
 		flags := fieldA
 		switch op {
-		case OpParam, OpLabelParam, OpConst, OpGet, OpScopeEnter, OpScopeLeave, OpVConst, OpVZero, OpSyscall, OpCallC, OpCallGo, OpFence, OpCheckpointStart:
+		case OpParam, OpLabelParam, OpConst, OpGet, OpScopeEnter, OpScopeLeave, OpVConst, OpVZero, OpSyscall, OpCallC, OpCallGo, OpFence, OpCheckpointStart,
+			OpReturnAddress, OpFrameAddress:
 			flags &^= fieldA
 		case OpStackAddress:
 			flags = fieldImm

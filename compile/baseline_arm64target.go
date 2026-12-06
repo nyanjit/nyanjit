@@ -594,6 +594,8 @@ func arm64EncodeOne(e *baselineEngine, a arm64Encoder, p *bPhys, pc int, labels 
 	switch p.k {
 	case pkSequence:
 		return encodeSequence(e.seqs, a.(machine.Assembler), p, pc)
+	case pkReturnAddress, pkFrameAddress:
+		return encodeFrameValue(e, a.(frameValueAssembler), p, 30, 31)
 	case pkMemory:
 		return baselineEncodeMemory(a, p)
 	case pkLabel:
