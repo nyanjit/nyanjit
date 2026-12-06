@@ -605,6 +605,7 @@ Projects with their own IR, control model or calling scheme can use `nyanjit/bac
   - A `regalloc.Allocator` instead takes a whole `regalloc.Function`: values, the operands of each position with fixed, tied and early-clobber constraints and preferred registers, calls as `abi.CallEffect`s, the entry as an `abi.EntryLayout`, and blocks whose parameters receive edge arguments. The front end walks it in layout order and the allocator emits its spills, reloads, moves and edge transfers through the front end's `Mover`. `regalloc.Batch` allocates the whole function at once with liveness and live-range splitting;
   - `regalloc.Online` allocates as the front end walks, keeping values that cross blocks in home slots;
   - `regalloc.Verify` checks any implementation.
+- **`sequence`** composes target-independent instruction sequences, the resume-record `Checkpoint`, `CheckpointStart` and `Resume`, from machine primitives every target encodes through its assembler's `Control`; each target's `Sequences()` describes its registers.
 - **`execution` and `goregister`** map the code, register Go frames (each target's `GoFrame` describes them) and call into C (`execution.CallForeign`).
 
 `machine.Stream.AppendMeasured(ins, size, modified)` accepts a known nonnegative encoded size and a conservative Sign/Zero/Carry/Other mask for the exact instruction and target configuration. It skips target callbacks, invalidates facts for the changed flags and preserves the others. It creates no arithmetic facts for `BindFlagValue`.
@@ -613,7 +614,7 @@ The backend path of [examples/stackvm](examples/stackvm/compile.go) compiles a s
 
 ### Storing Go pointers
 
-Generated code may keep Go pointers in Go heap memory only through `StorePointer(address, pointer)` (IR `OpStorePointer`, see [the IR reference](docs/ir.md#410-pointer-stores)), which stores a 64-bit Go pointer or nil with Go's write barrier, as compiled Go code does: while the garbage collector marks, it first records the new pointer and the old `*address` in the runtime's write-barrier buffer. `Store64` and the other stores emit no barrier: a Go pointer they move between heap objects can be lost by a concurrent mark and freed while still reachable.
+Generated code may keep Go pointers in Go heap memory only through `StorePointer(address, pointer)` (IR `OpStorePointer`, see [the IR reference](docs/ir.md#411-pointer-stores)), which stores a 64-bit Go pointer or nil with Go's write barrier, as compiled Go code does: while the garbage collector marks, it first records the new pointer and the old `*address` in the runtime's write-barrier buffer. `Store64` and the other stores emit no barrier: a Go pointer they move between heap objects can be lost by a concurrent mark and freed while still reachable.
 
 - **Build tag.** Lowering exists only in builds with `-tags nyanjit_go_write_barrier` on linux/amd64 and linux/arm64, without `nyanjit_no_goregister`, and only with Go releases whose barrier protocol nyanjit has verified: Go 1.27. Everywhere else `compile.Lower` and Streams return an error wrapping `compile.ErrUnsupported` that names the tag; the Builders and IR validation accept the operation in every build.
 - **Where.** Go-ABI functions (`abi.Go`) of `ContextNative`, entered through `LeafFunc` or `Func`, or of `ContextGoManaged`, with a platform stack, at both tiers and in `compile.Emitter` fragments; the baseline engine and the SSA pipeline both lower them. The C ABI, `ContextForeign` and `ContextExternal` return `ErrUnsupported`.
@@ -621,6 +622,24 @@ Generated code may keep Go pointers in Go heap memory only through `StorePointer
 - **Composite values.** A Go interface is two pointer words: store both with `StorePointer`, the type word too, since types built with `reflect` live in the GC heap. A string or slice header barriers only its data pointer; its length and capacity are plain `Store64`s.
 
 **Go runtime contract.** Code entered through `LeafFunc` or `Func` that makes no `CallGo` contains no GC safe point: the goroutine is not asynchronously preempted, its stack is not scanned or moved while the code runs, and `runtime.writeBarrier` does not change. A `CallGo` ends this guarantee. It rests on the Go runtime's behaviour, verified for the supported Go releases (the runtime preempts asynchronously only at PCs with function metadata, generated code has no stack check, registered managed frames are marked as assembly and unsafe points, and the write-barrier flag changes only with the world stopped), not on a promise of the Go specification.
+
+### Checkpoints: setjmp, longjmp and contexts
+
+`Checkpoint(record, key)` saves where the function is into a *resume record* and returns 0; a later `Resume(record, value, key)` returns from that checkpoint again, with `value`. `CheckpointStart(record, stackTop, entry, key)` fills a record for a function that has not started yet: resuming it calls `entry` on the stack below `stackTop`. One record type covers C's `setjmp`/`longjmp` and the `makecontext`/`swapcontext` family (IR `OpCheckpoint`, `OpCheckpointStart` and `TermResume`; see [the IR reference](docs/ir.md#49-checkpoints)).
+
+- **Record.** Three native words, word-aligned, anywhere in memory the program owns: the resume PC, the stack pointer and a check word. The function that checkpoints saves every callee-saved register in its prologue and keeps its live values in its own frame, so the record holds nothing else.
+- **Key.** The PC and stack pointer are scrambled with a key, and the check word covers both. `Resume` recomputes it and traps on a mismatch (SIGTRAP on arm64, riscv64, loong64 and ppc64le; SIGILL on amd64 and 386), so a record overwritten by a bug or by an attacker without the key stops the process instead of jumping. The key is an operand the program supplies, such as a load of a per-process secret filled from `getrandom`; a key that is a constant (`OpConst`) fails validation, because it would be the same in every run of an AOT binary. A `Checkpoint` and its `Resume` must use the same key.
+- **Value.** `Resume` delivers its value as it is; C's rule that a `longjmp` of 0 returns 1 is the front end's.
+- **Where.** Functions with the C ABI in `ContextForeign` or `ContextExternal` that have a platform stack, on all six targets and at both tiers; elsewhere `Lower` returns `ErrUnsupported`. Goroutine stacks are excluded: the runtime moves them, and a goroutine can change threads.
+- **The caller's contract.** The checkpointing frame must still be live (not returned, not replaced by a tail call); a resume must not cross Go frames, a `Code.Call` gateway, a cgo or system-stack transition or a signal frame, and must stay on the same thread. A `CheckpointStart` entry is a C function of one native-width argument that never returns, and its stack must hold the `StackPolicy.BytesAvailable` of every function that runs on it. Vars changed after a checkpoint have unspecified values after a resumed return (C 7.13.2.1p3), and floating-point control state (rounding mode) is not restored, as with C's `setjmp`.
+
+`backend/sequence` builds the three instruction sequences from five machine primitives (`OpStackPointer`, `OpSetStackPointer`, `OpLocalAddress`, `OpJumpRegister`, `OpTrap`), which every target encodes; each target's `Sequences()` names its registers.
+
+### Return and frame addresses
+
+`ReturnAddress()` is the address the current function returns to, and `FrameAddress()` its canonical frame address, DWARF's CFA: the stack pointer at the call site just before the call (IR `OpReturnAddress` and `OpFrameAddress`; see [the IR reference](docs/ir.md#410-frame-values)). A runtime that keeps its own unwind chain can compare a return address with its code ranges to tell its own callers from native ones.
+
+`ReturnAddress` lowers in every ABI and context: through the `Code.Call` gateway it points into the gateway, and in Go-ABI code it is a Go return PC. `FrameAddress` lowers only where checkpoints do, since goroutine stacks move. Both lower on all six targets at both tiers.
 
 ## Safety / trust model
 
@@ -656,6 +675,7 @@ Managed `Bind` permanently retains code and metadata even after `Close`. Reuse b
 | `nyanjit/backend/abi` | backend | Calling conventions, call effects, CPU profiles, stack policies, emission reports. |
 | `nyanjit/backend/target/...` | backend | Per-ISA register files, policies, assemblers (bytes and text), sizes and Go frames. |
 | `nyanjit/backend/machine` | backend | IR-independent machine instruction stream: labels, layout, branch relaxation, literal pools, relocations. |
+| `nyanjit/backend/sequence` | backend | Target-independent instruction sequences built from machine primitives: the resume-record `Checkpoint`, `CheckpointStart` and `Resume`. |
 | `nyanjit/backend/regalloc` | backend | Register allocation: the `Allocator` protocol (`Batch`, `Online`, `Verify`), the client-driven `Residency` and their primitives. |
 | `nyanjit/backend/execution` | backend | Executable memory, `Template`, `Arena`, `Bind`, `Code`, typed Go function views. |
 | `nyanjit/backend/goregister` | backend | Go runtime frame registration. |
@@ -673,6 +693,7 @@ ir                                sealed programs and their analyses
 cpuprofile                        host ISA feature discovery
 execution                         executable memory and the call boundary
 target/amd64 … target/riscv64     per-architecture policy, sizes, assemblers and Go frames
+sequence                          instruction sequences composed from machine primitives
 machine                           selected instructions, the stream and its layout
 abi, regalloc, goregister         ABIs and reports, register allocation, Go runtime registration
 op                                operation vocabulary: opcodes, conditions, byte orders
