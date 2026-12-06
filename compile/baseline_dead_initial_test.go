@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	n "github.com/moriyoshi/nyanjit"
+	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/moriyoshi/nyanjit/compile"
 	"github.com/moriyoshi/nyanjit/ir"
 )
 
@@ -74,12 +76,42 @@ func deadInitialModel(x, m uint64) uint64 {
 	return m*sum ^ maybe
 }
 
-// TestBaselineDeadInitialListing checks on arm64 that the zeros of Vars
-// set on every path before a read are neither moved into their pinned
-// registers nor stored to their homes before the first branch, while the
-// Vars that may read their zero keep it.
-func TestBaselineDeadInitialListing(t *testing.T) {
-	l := callJoinListing(t, deadInitialBuild)
+// deadInitialListing lowers deadInitialBuild for arm64 as a C function, with
+// or without Func.SkipDeadVarInitializers and Func.Harden, and returns its
+// listing.
+func deadInitialListing(t *testing.T, skip, harden bool) string {
+	t.Helper()
+	return deadInitialLower(t, deadInitialBuild, skip, harden)
+}
+
+// deadInitialLower lowers build for arm64 as deadInitialListing does.
+func deadInitialLower(t *testing.T, build func(*n.Builder), skip, harden bool) string {
+	t.Helper()
+	target, err := compile.NewTarget(compile.TargetSpec{Architecture: "arm64", Tier: compile.TierBaseline})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := n.NewBuilder()
+	build(b)
+	p, err := b.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := compile.Func{ABI: abi.C, Context: compile.ContextForeign, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}, SkipDeadVarInitializers: skip, Harden: harden}
+	u, err := compile.Lower(target, p, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := u.Listing()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+// deadInitialZeros counts the zeros listing l materializes before its first
+// branch.
+func deadInitialZeros(l string) int {
 	zero := regexp.MustCompile(`^\s*[0-9a-f]+  movz [XW]\d+, #0x0$`)
 	branch := regexp.MustCompile(`^\s*[0-9a-f]+  (b\.|b |cbn?z |tbn?z |ret)`)
 	zeros := 0
@@ -91,8 +123,119 @@ func TestBaselineDeadInitialListing(t *testing.T) {
 			zeros++
 		}
 	}
+	return zeros
+}
+
+// TestBaselineDeadInitialListing checks on arm64 that with
+// SkipDeadVarInitializers the zeros of Vars set on every path before a read
+// are neither moved into their pinned registers nor stored to their homes
+// before the first branch, while the Vars that may read their zero keep it,
+// and that by default every Var's zero is written there.
+func TestBaselineDeadInitialListing(t *testing.T) {
+	l := deadInitialListing(t, true, false)
 	// maybe and acc, and at most one shared transit zero.
-	if zeros > 3 {
-		t.Errorf("%d zeros before the first branch, want at most 3 (maybe, acc):\n%s", zeros, l)
+	if zeros := deadInitialZeros(l); zeros > 3 {
+		t.Errorf("skipping: %d zeros before the first branch, want at most 3 (maybe, acc):\n%s", zeros, l)
+	}
+	// By default each of the deadInitialVars+2 Vars gets its zero: a pinned
+	// one in its register, another through the transit register to its
+	// home.
+	l = deadInitialListing(t, false, false)
+	if zeros := deadInitialZeros(l); zeros < deadInitialVars+2 {
+		t.Errorf("default: %d zeros before the first branch, want at least %d:\n%s", zeros, deadInitialVars+2, l)
+	}
+	// Harden ignores the option. Blinding keys are random, so compare the
+	// listings' lengths.
+	hard, hardSkip := deadInitialListing(t, false, true), deadInitialListing(t, true, true)
+	if a, b := strings.Count(hard, "\n"), strings.Count(hardSkip, "\n"); a != b {
+		t.Errorf("hardened: %d lines by default, %d with SkipDeadVarInitializers:\n%s\n%s", a, b, hard, hardSkip)
+	}
+}
+
+// deadInitialWideVars is the number of Vars deadInitialWideBuild declares:
+// more than arm64 pins, so most live in homes.
+const deadInitialWideVars = 40
+
+// deadInitialWideBuild builds f(x): deadInitialWideVars Vars start from one
+// zero and are set on both arms of a branch before any read; it returns
+// their sum.
+func deadInitialWideBuild(b *n.Builder) {
+	x := b.Param()
+	zero := b.Const(0)
+	vs := make([]n.Var, deadInitialWideVars)
+	for k := range vs {
+		vs[k] = b.Var(zero)
+	}
+	other, join := b.NewLabel(), b.NewLabel()
+	b.Branch(b.IsZero(x), other)
+	for k, v := range vs {
+		b.Set(v, b.Add(x, b.Const(uint64(k+1))))
+	}
+	b.Jump(join)
+	b.Bind(other)
+	for k, v := range vs {
+		b.Set(v, b.Const(uint64(3*k+1)))
+	}
+	b.Jump(join)
+	b.Bind(join)
+	s := b.Const(0)
+	for _, v := range vs {
+		s = b.Add(s, b.Get(v))
+	}
+	b.Return(s)
+}
+
+// deadInitialWrites counts the zeros listing l writes to Vars before its
+// first branch: moves of zero into registers other than the transit
+// registers X16 and X17 (pinned Vars), and stores of a register that holds
+// zero (homes).
+func deadInitialWrites(l string) int {
+	branch := regexp.MustCompile(`^\s*[0-9a-f]+  (b\.|b |cbn?z |tbn?z |ret)`)
+	zero := regexp.MustCompile(`^\s*[0-9a-f]+  movz X(\d+), #0x0$`)
+	store := regexp.MustCompile(`^\s*[0-9a-f]+  (str|stur) X(\d+), \[`)
+	pair := regexp.MustCompile(`^\s*[0-9a-f]+  stp X(\d+), X(\d+), \[`)
+	write := regexp.MustCompile(`^\s*[0-9a-f]+  [a-z]+ X(\d+),`)
+	zeros, writes := map[string]bool{}, 0
+	for _, s := range strings.Split(l, "\n") {
+		if branch.MatchString(s) {
+			break
+		}
+		switch {
+		case zero.MatchString(s):
+			r := zero.FindStringSubmatch(s)[1]
+			zeros[r] = true
+			if r != "16" && r != "17" {
+				writes++
+			}
+		case store.MatchString(s):
+			if zeros[store.FindStringSubmatch(s)[2]] {
+				writes++
+			}
+		case pair.MatchString(s):
+			m := pair.FindStringSubmatch(s)
+			for _, r := range m[1:] {
+				if zeros[r] {
+					writes++
+				}
+			}
+		case write.MatchString(s):
+			delete(zeros, write.FindStringSubmatch(s)[1])
+		}
+	}
+	return writes
+}
+
+// TestBaselineDeadInitialDefault checks on arm64 that by default every one
+// of deadInitialWideBuild's Vars gets its zero before the first branch, in
+// its pinned register or its home, though nothing reads it, and that with
+// SkipDeadVarInitializers none does.
+func TestBaselineDeadInitialDefault(t *testing.T) {
+	l := deadInitialLower(t, deadInitialWideBuild, false, false)
+	if w := deadInitialWrites(l); w < deadInitialWideVars {
+		t.Errorf("default: %d zeros written before the first branch, want %d:\n%s", w, deadInitialWideVars, l)
+	}
+	l = deadInitialLower(t, deadInitialWideBuild, true, false)
+	if w := deadInitialWrites(l); w != 0 {
+		t.Errorf("skipping: %d zeros written before the first branch, want 0:\n%s", w, l)
 	}
 }

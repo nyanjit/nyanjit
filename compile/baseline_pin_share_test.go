@@ -132,7 +132,9 @@ func bodyStackAccesses(l string) int {
 // registers: none of pinShareBuild's Vars waits in memory.
 func TestBaselinePinShareListing(t *testing.T) {
 	for _, fp := range []bool{false, true} {
-		l := callJoinListing(t, pinShareBuild(40, fp, 0, 0))
+		// Constant initial values stay unstored, as the test counts the
+		// stack accesses pinning removes (SkipDeadVarInitializers).
+		l := deadInitialLower(t, pinShareBuild(40, fp, 0, 0), true, false)
 		if k := bodyStackAccesses(l); k != 0 {
 			t.Errorf("fp %v: %d stack accesses, want 0:\n%s", fp, k, l)
 		}

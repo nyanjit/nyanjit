@@ -1675,7 +1675,9 @@ func (e *baselineEngine) allocBlock(b int32) error {
 		e.wordCompares(b)
 	}
 	e.nextUses(b)
-	e.deadPinnedSets(b)
+	if e.skipInit {
+		e.deadPinnedSets(b)
+	}
 	e.enterBlock(b)
 	for i := blk.first; i < blk.end; i++ {
 		if allocationCheckEnabled {

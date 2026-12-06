@@ -410,8 +410,16 @@ func TestVarSymbolInitializationKeepsRelocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if relocations := template.Relocations(); len(relocations) != 1 || relocations[0].Symbol != "var_initial" {
-		t.Fatalf("symbol was replaced with numeric zero:%+v", relocations)
+	// The declaration stores the initial value to the Var's home too
+	// (Func.SkipDeadVarInitializers off), so the symbol may load twice.
+	relocations := template.Relocations()
+	if len(relocations) == 0 {
+		t.Fatal("symbol was replaced with numeric zero")
+	}
+	for _, r := range relocations {
+		if r.Symbol != "var_initial" {
+			t.Fatalf("symbol was replaced with numeric zero:%+v", relocations)
+		}
 	}
 }
 

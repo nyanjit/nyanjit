@@ -147,6 +147,9 @@ func configs(p *Program) []Config {
 		o.PreferCompactLoops = true
 		cs = append(cs, Config{name: "Compile/C/Platform/Compact", opt: o})
 		o = plat(abi.C)
+		o.SkipDeadVarInitializers = true
+		cs = append(cs, Config{name: "Compile/C/Platform/SkipInit", opt: o})
+		o = plat(abi.C)
 		o.Stack.BytesAvailable = 128
 		cs = append(cs, Config{name: "Compile/C/Platform128", opt: o, errOK: true})
 		cs = append(cs, Config{name: "Go/Go/Platform+Func", opt: goManaged(abi.Go), fn: true}, Config{name: "Go/C/Platform", opt: goManaged(abi.C)})
@@ -156,6 +159,8 @@ func configs(p *Program) []Config {
 		foreign := plat(abi.C)
 		foreign.Context = compile.ContextForeign
 		cs = append(cs, Config{name: "Foreign/C/Platform", opt: foreign})
+		foreign.SkipDeadVarInitializers = true
+		cs = append(cs, Config{name: "Foreign/C/Platform/SkipInit", opt: foreign})
 	}
 	o := goManaged(abi.Go)
 	o.Stack.BytesAvailable = 4096

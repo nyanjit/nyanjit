@@ -346,15 +346,18 @@ func (e *baselineEngine) copyValue(i uint32, r *bRec, k int) {
 }
 
 // setVar lowers OpSet: a pinned part moves the value into its register,
-// unless nothing reads it (deadPinnedSets), and another part records the
-// value as its dirty content.
+// and another part records the value as its dirty content. With skipInit a
+// pinned Set nothing reads moves nothing (deadPinnedSets); without it a
+// declaration with a constant initial value stores it to the part's home at
+// once (Func.SkipDeadVarInitializers). Another initial value is the content
+// of the register that holds it.
 func (e *baselineEngine) setVar(i uint32, r *bRec, k int) {
 	a := &e.alloc
 	p := e.vars[r.x].part + int32(r.imm)
 	v := r.a
 	next := a.nu[k]
 	if pr := e.pinAt(p, a.block); pr >= 0 {
-		if e.deadSet(i) {
+		if e.skipInit && e.deadSet(i) {
 			e.advance(v, next)
 			return
 		}
@@ -385,6 +388,10 @@ func (e *baselineEngine) setVar(i uint32, r *bRec, k int) {
 			e.writeBack(old)
 		}
 		a.vs[v].vpart = p
+	}
+	if !e.skipInit && e.fixedValue(v) && int32(i) == e.vars[r.x].decl+int32(r.imm) {
+		// A constant initial value is in no register: store it now.
+		e.writeBack(p)
 	}
 	e.advance(v, next)
 }

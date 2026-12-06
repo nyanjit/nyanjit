@@ -151,7 +151,11 @@ type baselineEngine struct {
 	// deferFloat means branch leaves emit the FP compares they test alone
 	// (deferCompares); not under Harden.
 	deferFloat bool
-	m          baselineModel
+	// skipInit means Func.SkipDeadVarInitializers without Harden: Var
+	// initial values nothing reads are neither moved nor stored (setVar).
+	// Without it, a declaration writes its initial value at once.
+	skipInit bool
+	m        baselineModel
 
 	recs       []bRec
 	vblock     []uint32
@@ -276,6 +280,7 @@ func newBaselineEngine(t *resolvedTarget, f Func) (*baselineEngine, error) {
 		e.stack.reserve(1)
 	}
 	e.deferFloat = e.archID == archARM64 && !e.options.Harden
+	e.skipInit = e.options.SkipDeadVarInitializers && !e.options.Harden
 	e.m = arch.model(e.options)
 	if e.archID == archARM64 {
 		// Fresh options still carry the target's exact CPU and feature slices.
