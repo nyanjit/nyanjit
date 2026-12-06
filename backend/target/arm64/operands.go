@@ -62,7 +62,7 @@ var operandFields = [...]operandField{
 	machine.OpNarrow:           fieldsAB | fieldImm,
 	machine.OpSignExtend:       fieldsAB | fieldImm | fieldBits,
 	machine.OpShift:            fieldsAB | fieldBits | fieldImm | fieldArithmetic,
-	machine.OpScaled:           fieldsABC | fieldBits | fieldImm | fieldDisp,
+	machine.OpScaled:           fieldsABC | fieldBits | fieldImm | fieldDisp | fieldArithmetic,
 	machine.OpMulAdd:           fieldsABCD,
 	machine.OpSelect:           fieldsABCD,
 	machine.OpSelectFlags:      fieldA | fieldC | fieldD | fieldCondition,

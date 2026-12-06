@@ -765,6 +765,11 @@ func arm64EncodeOp(a arm64Encoder, p *bPhys) error {
 			a.Narrow(d, d, w)
 		}
 	case ir.OpAddScaled:
+		if p.d != 0 {
+			// A logical operation with a shifted register (lowerShiftedAdd).
+			a.ScaledInstruction(machine.Instruction{Op: machine.OpScaled, Bits: arm64OpWidth(w), A: d, B: s0, C: s1, Imm: p.imm, Arithmetic: op.Opcode(p.d)})
+			return nil
+		}
 		switch scale := p.imm; {
 		case scale == 0:
 			a.Move(d, s0)

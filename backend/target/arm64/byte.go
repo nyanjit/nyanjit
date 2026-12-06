@@ -247,23 +247,50 @@ func (e *ByteAssembler) Scaled(dst, base, index backend.Register, scale, disp ui
 	e.words = append(e.words, 0x8B000000|uint32(index)<<16|shift<<10|uint32(base)<<5|uint32(dst))
 }
 
-// ScaledInstruction encodes OpScaled i: A = B + C*Imm, Imm a power of two,
-// as ADD with a shifted register. Bits 32 is the W form, whose result is
-// zero-extended; Bits 0 or 64 is the X form, as Scaled.
-func (e *ByteAssembler) ScaledInstruction(i machine.Instruction) {
-	if i.Bits != 32 {
-		if !e.require(i.Bits == 0 || i.Bits == 64) {
-			return
-		}
-		e.Scaled(i.A, i.B, i.C, i.Imm, i.Disp)
-		return
-	}
-	if !e.require((i.Disp == 0) && (validGeneralRegisters(i.A, i.B, i.C)) && (i.Imm != 0 && (i.Imm&(i.Imm-1)) == 0 && i.Imm <= 1<<31)) {
-		return
-	}
+// scaledOperations are the 32-bit base words and mnemonics of OpScaled's
+// operations with a shifted register (LSL): ADD, and the logical AND, ORR
+// and EOR; bit 31 selects the X form.
+var scaledOperations = map[op.Opcode]struct {
+	word     uint32
+	mnemonic string
+}{
+	op.OpAdd: {0x0B000000, "add"}, op.OpAnd: {0x0A000000, "and"}, op.OpOr: {0x2A000000, "orr"}, op.OpXor: {0x4A000000, "eor"},
+}
 
-	shift := uint32(bits.TrailingZeros64(i.Imm))
-	e.words = append(e.words, 0x0B000000|uint32(i.C)<<16|shift<<10|uint32(i.B)<<5|uint32(i.A))
+// scaledOperation returns OpScaled's operation: Arithmetic, where unset
+// (OpParam) means OpAdd.
+func scaledOperation(i *machine.Instruction) (op.Opcode, bool) {
+	o := i.Arithmetic
+	if o == op.OpParam {
+		o = op.OpAdd
+	}
+	_, ok := scaledOperations[o]
+	return o, ok
+}
+
+// validScaled reports whether OpScaled i encodes: an operation of
+// scaledOperations, Bits 0, 32 or 64, a power-of-two Imm (at most 1<<31 in
+// the W form), no displacement and general registers.
+func validScaled(i *machine.Instruction) bool {
+	_, ok := scaledOperation(i)
+	return ok && i.Disp == 0 && i.Imm != 0 && i.Imm&(i.Imm-1) == 0 &&
+		(i.Bits == 0 || i.Bits == 64 || i.Bits == 32 && i.Imm <= 1<<31) && validGeneralRegisters(i.A, i.B, i.C)
+}
+
+// ScaledInstruction encodes OpScaled i: A = B op (C << log2(Imm)), Imm a
+// power of two, as ADD, AND, ORR or EOR with a shifted register
+// (Arithmetic; unset is ADD). Bits 32 is the W form, whose result is
+// zero-extended; Bits 0 or 64 is the X form.
+func (e *ByteAssembler) ScaledInstruction(i machine.Instruction) {
+	if !e.require(validScaled(&i)) {
+		return
+	}
+	o, _ := scaledOperation(&i)
+	word := scaledOperations[o].word | uint32(i.C)<<16 | uint32(bits.TrailingZeros64(i.Imm))<<10 | uint32(i.B)<<5 | uint32(i.A)
+	if i.Bits != 32 {
+		word |= 1 << 31
+	}
+	e.words = append(e.words, word)
 }
 
 func (e *ByteAssembler) MulAdd(dst, base, index, factor backend.Register) {

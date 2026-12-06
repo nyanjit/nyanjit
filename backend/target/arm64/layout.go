@@ -294,7 +294,7 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 		}
 		return 4
 	case machine.OpScaled:
-		if ins.Disp != 0 || ins.Imm == 0 || ins.Imm&(ins.Imm-1) != 0 || ins.Bits != 0 && ins.Bits != 32 && ins.Bits != 64 || ins.Bits == 32 && ins.Imm > 1<<31 {
+		if !validScaled(&ins) {
 			return 0
 		}
 		return 4

@@ -259,9 +259,8 @@ func (e *TextAssembler) Scaled(dst, base, index backend.Register, scale, disp ui
 	e.line("add %s, %s, %s, lsl #%d", registerName(xnOrZR, uint32(dst), 64), registerName(xnOrZR, uint32(base), 64), registerName(xnOrZR, uint32(index), 64), bits.TrailingZeros64(scale))
 }
 
-// ScaledInstruction encodes OpScaled i: A = B + C*Imm, Imm a power of two,
-// as ADD with a shifted register. Bits 32 is the W form, whose result is
-// zero-extended; Bits 0 or 64 is the X form, as Scaled.
+// ScaledInstruction encodes OpScaled i as ByteAssembler.ScaledInstruction
+// does.
 func (e *TextAssembler) ScaledInstruction(i machine.Instruction) {
 	if !e.valid(func(enc *ByteAssembler) { enc.ScaledInstruction(i) }) {
 		return
@@ -270,7 +269,8 @@ func (e *TextAssembler) ScaledInstruction(i machine.Instruction) {
 	if i.Bits == 32 {
 		width = 32
 	}
-	e.line("add %s, %s, %s, lsl #%d", registerName(xnOrZR, uint32(i.A), width), registerName(xnOrZR, uint32(i.B), width), registerName(xnOrZR, uint32(i.C), width), bits.TrailingZeros64(i.Imm))
+	o, _ := scaledOperation(&i)
+	e.line("%s %s, %s, %s, lsl #%d", scaledOperations[o].mnemonic, registerName(xnOrZR, uint32(i.A), width), registerName(xnOrZR, uint32(i.B), width), registerName(xnOrZR, uint32(i.C), width), bits.TrailingZeros64(i.Imm))
 }
 
 func (e *TextAssembler) MulAdd(dst, base, index, factor backend.Register) {

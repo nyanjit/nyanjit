@@ -106,6 +106,10 @@ reject 31 with an `overlaid register` error naming the `xn` field.
 | `OpSignExtend` | `A=0 B=1 Imm=8 Bits=16` | rejected | Bits is 0, 32 or 64. |
 | `OpScaled` | `A=0 B=1 C=2 Imm=8` | 4 | A = B + C*Imm (ADD with shifted register). Imm is a nonzero power of two. Disp must be 0. |
 | `OpScaled` | `A=0 B=1 C=2 Imm=4 Bits=32` | 4 | ADD W(A), W(B), W(C), LSL #2: the 32-bit form, whose result is zero-extended. Imm is at most 1<<31. Bits 0 or 64 is the X form. |
+| `OpScaled` | `A=0 B=1 C=2 Imm=256 Arith=OpOr` | 4 | ORR A, B, C, LSL #8: Arithmetic selects ADD (OpAdd, or unset), AND (OpAnd), ORR (OpOr) or EOR (OpXor), each with C shifted left by log2(Imm). |
+| `OpScaled` | `A=0 B=1 C=2 Imm=128 Arith=OpXor Bits=32` | 4 | EOR W(A), W(B), W(C), LSL #7: the W form, whose result is zero-extended. |
+| `OpScaled` | `A=0 B=1 C=2 Imm=8 Arith=OpAnd` | 4 | AND A, B, C, LSL #3. It sets no flags. |
+| `OpScaled` | `A=0 B=1 C=2 Imm=8 Arith=OpSub` | rejected | Only add, and, or and xor. |
 | `OpScaled` | `A=0 B=1 C=2 Imm=4 Bits=16` | rejected | Bits is 0, 32 or 64. |
 | `OpScaled` | `A=0 B=1 C=2 Imm=3` | rejected | The scale must be a power of two. |
 | `OpScaled` | `A=0 B=1 C=2 Imm=8 Disp=8` | rejected | No displacement. |

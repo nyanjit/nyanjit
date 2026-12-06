@@ -1401,9 +1401,10 @@ func (e *baselineEngine) foldsIntoNext(i uint32, r *bRec) bool {
 
 // shiftFoldsIntoNext reports whether record i (r), an arm64 OpShiftLeft of
 // 32 or 64 bits by a constant, is read only by the next record, a live
-// OpAdd of its width that reads it once and a non-constant once, and that
-// does not fold into the memory access after it (foldsIntoNext): the add
-// becomes ADD with a shifted register (lowerShiftedAdd).
+// OpAdd, OpOr, OpXor or OpAnd of its width that reads it once and a
+// non-constant once, and (an add) that does not fold into the memory access
+// after it (foldsIntoNext): the operation becomes ADD, ORR, EOR or AND with
+// a shifted register (lowerShiftedAdd).
 func (e *baselineEngine) shiftFoldsIntoNext(i uint32, r *bRec) bool {
 	a := &e.alloc
 	blk := &e.blocks[a.block]
@@ -1413,7 +1414,8 @@ func (e *baselineEngine) shiftFoldsIntoNext(i uint32, r *bRec) bool {
 		return false
 	}
 	m := &e.recs[c]
-	if m.op != ir.OpAdd || m.bits != r.bits || (m.a == i) == (m.b == i) || a.vs[c].next == noValue || m.fl&rfAddress != 0 && e.foldsIntoNext(c, m) {
+	if m.op != ir.OpAdd && m.op != ir.OpOr && m.op != ir.OpXor && m.op != ir.OpAnd ||
+		m.bits != r.bits || (m.a == i) == (m.b == i) || a.vs[c].next == noValue || m.fl&rfAddress != 0 && e.foldsIntoNext(c, m) {
 		return false
 	}
 	j, other := 0, m.b
@@ -1423,9 +1425,10 @@ func (e *baselineEngine) shiftFoldsIntoNext(i uint32, r *bRec) bool {
 	return !e.isConst(other) && a.nu[3*int(c-blk.first)+j] == noValue
 }
 
-// lowerShiftedAdd lowers OpAdd record i (r), which reads the deferred shift
-// e.alloc.shifted, as one ADD with a shifted register: an OpAddScaled by
-// 1 << the shift count.
+// lowerShiftedAdd lowers record i (r), an OpAdd, OpOr, OpXor or OpAnd that
+// reads the deferred shift e.alloc.shifted, as one operation with a shifted
+// register: an OpAddScaled by 1 << the shift count, whose d names the
+// operation unless it is an add (arm64ScaledOperation).
 func (e *baselineEngine) lowerShiftedAdd(i uint32, r *bRec, k int) error {
 	a := &e.alloc
 	sh := a.shifted
@@ -1446,6 +1449,9 @@ func (e *baselineEngine) lowerShiftedAdd(i uint32, r *bRec, k int) error {
 	dst := e.def(i, bankGP, 0)
 	p := e.slot()
 	p.k, p.sub, p.w, p.a, p.b, p.c, p.imm = pkOp, uint8(ir.OpAddScaled), r.bits, dst, base, index, 1<<sr.imm
+	if r.op != ir.OpAdd {
+		p.d = int8(r.op)
+	}
 	p.sz = uint8(e.arch.size(e, p))
 	e.defined(i)
 	return nil
