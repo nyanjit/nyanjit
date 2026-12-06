@@ -2514,3 +2514,23 @@ write barrier (for Ekuma)"). Open:
   for programs with OpStorePointer;
 - a lost type descriptor through an interface's type word cannot be shown
   by the tests (reflect caches the types they build).
+
+## Go-ABI requests from jao: follow-ups (2026-12-06)
+
+The user's decisions (JOURNAL 2026-12-06 "Stack areas in Go-managed
+functions that call (R1 step 1)"): R1 including by-value records and
+outbound blocks; R2 (generated split prologues and generated-to-generated
+Go calls, reversing V1) after the write barrier; R3 general multi-results
+(Go callers may receive an error interface); R4 full Go assembler text.
+Open:
+- R1 step 2: the copying bridge for C calls with stack-address arguments
+  (pooled buffers cleared on return, size-capped, fresh in hardened code;
+  the callee's pointer is valid only during the call); the check marks such
+  calls instead of rejecting them and passes argument provenance to
+  lowering (a maybe argument needs the run-time range test);
+- R2, R3 and R4: designs with exact signatures for approval;
+- OpStorePointer's stack-address ban follows Vars and label parameters but
+  not memory: a stack address stored and loaded back in a non-managed or
+  leaf function is not caught;
+- the ppc64le C-context managed execution test is skipped: the entry's
+  saves exceed the 640-byte managed frame limit (R2 lifts the cap).

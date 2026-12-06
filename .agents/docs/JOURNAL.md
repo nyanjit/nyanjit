@@ -11101,3 +11101,94 @@ builds, the 2,000-seed Var sweep, the six-target listing differential
 against main (41,222 rows each, unchanged), QEMU root, compile and irconform
 on amd64, 386, riscv64, loong64 and ppc64le, and the tagged StorePointer
 tests (GC scenarios included) under QEMU amd64: all pass.
+
+## 2026-12-06 — Stack areas in Go-managed functions that call (R1 step 1)
+
+jao asked (STUDY-go-abi.md section 2) for stack areas (arrays, records,
+address-taken locals, by-value records, outbound blocks) in ContextGoManaged
+functions that make calls, which were rejected outright: a call can move the
+goroutine stack, the frame is registered pointer-free, and any absolute
+stack address held in a register, a spill or an argument goes stale, while
+the area's contents move with the frame.
+
+**Design** (approved by the user, 2026-12-06; no new API): a liveness rule
+instead of the blanket rejection. In a managed function every register is
+lost at a call, so an address outlives one only in memory (a spill, a Var
+home, a store); the rule keeps stack-derived values out of all of them.
+- A three-state lattice per value: clean; stack (this frame's stack position
+  plus an offset a move does not change); maybe. OpStackAddress is stack;
+  stack plus or minus clean is stack; stack minus stack is clean (the only
+  way taint is removed: the user asked for differences, which C needs);
+  clean minus stack and stack plus stack are maybe; Select joins; widening
+  casts of non-clean values are maybe; loads, atomics, calls and compares
+  are clean; label parameters join their edge arguments and Gets join every
+  value set, both as worklist nodes.
+- In managed functions that call: stack and maybe values may be load and
+  store addresses, arithmetic, compare, predicate and switch operands, and
+  label arguments; never stored values, Var initial values or sets, scope
+  exports, Go, C (until the bridge), system or tail call arguments; never
+  live across any call (a CFG walk from each use back to the definition,
+  through loops). Label parameters are tracked rather than rejected, since
+  `StackData.Index` passes the base to its in-bounds block as one.
+- No Go-managed function, with or without calls, returns a stack-derived
+  value (the user: it can never be handled correctly); native, foreign and
+  external contexts may, as before.
+- An And of a definitely-stack value with a constant mask below 16 (not a
+  symbol) is clean: a stack move shifts every frame address by new.hi -
+  old.hi, and Go 1.27's stacks are power-of-two sized and at least 2,048
+  bytes aligned (stackalloc, stackpoolalloc, allocManual), so the low bits
+  survive; 16 is the largest alignment a stack area takes. The first
+  version tainted it: the gate's listing differential found two irconform
+  programs (`conf/stack/aligned-raw`, `two-areas`) returning an address's
+  misaligned low bits rejected in the Go-managed configuration, a false
+  positive the round's own identity run (made before the return rule
+  widened to leaf functions) had not seen.
+- OpStorePointer with a stack-derived address or value is ErrInvalidFunction
+  in every context (stack areas hold no Go pointers).
+- The check runs on the program before any rewrite: in the SSA tier's
+  preparedSource, before switch desugaring, Var promotion and threading, and
+  in the baseline engine on its recorded function. No later pass stretches a
+  stack value across a call (rematerialization is constants only; there is
+  no CSE or loop hoisting; pins, constant homes and edge hoisting act on
+  Vars, constants and moves); ARCHITECTURE.md records the invariant, and the
+  allocation-check build flags a slot address spilled before a managed call
+  and reloaded after it.
+- Rejected alternatives: keeping the blanket rule (no structs in jao's
+  Go-ABI bodies); rejecting label parameters (breaks `Index`); a same-block
+  rule (`Index` crosses blocks).
+
+**Step 2, not in this round:** C calls with stack-address arguments (by-value
+records, blocks over 8 words) through a bridge that copies the area region to
+a pooled buffer (cleared on return, size-capped, fresh in hardened code),
+translates the arguments and copies back; the address a C callee receives is
+valid only for that call (the user approved this contract).
+
+**Tests.** `TestStackAddressRule` on six targets and three paths (engine at
+both tiers, the SSA pipeline): live across a call in one block, a later
+block, a loop, through Select and a label parameter; stored; Var initial
+value and set; Go and C call arguments; returned; maybe minus stack; stack
+minus heap and heap minus stack; StorePointer; and the accepted shapes
+(recomputed after the call, compare, stack-stack differences indexing after
+calls, label parameters used before a call, pointer-bump loops).
+`TestStackAddressRuleWithoutManagedCalls`: managed leaves reject returns,
+native and foreign contexts still return. `TestStackAddressManagedCalls`
+runs arrays, records, address-taken locals and a live difference across Go
+calls that recurse 100,000 frames and run `runtime.GC` under GOGC 1 with
+allocating goroutines, C and Go managed functions, both tiers and the SSA
+pipeline; results match Go and the callee's frame is seen to move.
+Skipped: the ppc64le C-context run (a ppc64le C entry saves every
+nonvolatile register, a frame above the 640-byte managed limit) and 386's
+SSA run (ErrStackRequired).
+
+**Planted faults:** the liveness check off (every live-across row, and the
+allocation-check backstop at both tiers on every target); maybe minus stack
+treated as clean; returns allowed (with-calls and leaf rows); the SSA check
+off; the engine check off; every And treated as clean (54 failures over the
+mask rows): all caught. Byte identity: 247,332 listing rows,
+identical; no previously rejected corpus program lowers now (the corpus has
+no managed program with areas and calls).
+Verification on the tree merged onto 6358ff8: vet on six targets (root and
+backend), host and backend suites, alloc-check and poison builds, the
+2,000-seed Var sweep, the six-target listing differential against main
+(41,222 rows each, unchanged after the mask rule), and QEMU root, compile and
+irconform on amd64, 386, riscv64, loong64 and ppc64le: all pass.
