@@ -2541,13 +2541,11 @@ Open:
   stage 1, the byte-identical refactor, is in (JOURNAL 2026-12-07
   "Call-boundary Signatures (R3 stage 1: the byte-identical refactor)").
   Stage 2, extension by kind, is in (JOURNAL 2026-12-07 "Call-boundary
-  Signatures, stage 2: extension by kind at C boundaries"). Open: the
-  baseline engine rejects every CallWithEffect on 386 (pre-existing); nyancc's
-  2026-12-07 items: stack-address errors end with ErrUnsupported's
-  misleading text, ErrBackendLimit names no limit, BindGroup gives no
-  reason; an address ANDed with a mask clearing only low bits (alignas
-  above 16) should stay "stack"; the area bridge aligns its copy to 16
-  only; registrations are permanent (by design: record as a limit); stage 3, multiple
+  Signatures, stage 2: extension by kind at C boundaries"). The 386
+  CallWithEffect refusal and nyancc's 2026-12-07 items are fixed (JOURNAL
+  2026-12-07 "Small fixes: 386 call effects, custom clobbers, error wording,
+  rounded stack addresses, over-aligned areas"). Open: about 40 internal SSA
+  register-shape checks still return bare ErrBackendLimit; stage 3, multiple
   results (OpCallResult, Return/Results/Call of N words, per-word float
   lists, 386 ABI0 packing, the Bind signature encoding with kinds, Func and
   LeafFunc accepting by-value aggregates), the WordPointer width rule (a

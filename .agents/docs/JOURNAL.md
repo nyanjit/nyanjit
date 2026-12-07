@@ -11533,3 +11533,80 @@ sweep, the six-target listing differential against main (amd64, arm64, 386
 and ppc64le unchanged; riscv64 and loong64 4,006 changed rows each, all C
 entries), and QEMU root, compile and irconform on amd64, 386, riscv64,
 loong64 and ppc64le: all pass.
+
+## 2026-12-07 — Small fixes: 386 call effects, custom clobbers, error wording, rounded stack addresses, over-aligned areas
+
+A round of fixes from stage 2's findings and nyancc's 2026-12-07 requests.
+No exported identifier changed.
+
+**386 CallWithEffect.** The baseline engine refused every CallWithEffect on
+386 ("call effect does not match the 386 calling convention"), since before
+the Signature refactor: a PreflightCall effect lists its result only in
+ResultLocations (EAX:EDX), with an empty ResultRegisters entry, so the
+"result register is clobbered" check never matched; a cdecl float result
+in x87 ST0 was also refused by IR validation and the stream checker. Now one
+helper decides the result word's register for the engine, the SSA pipeline
+and the online allocator, and ST0 is accepted for float results.
+
+**Two older bugs found by the new run test.** At the baseline tier on every
+target, a custom effect's extra clobbers were ignored for values live across
+the call (only the entry's saves honoured them): a value in X19 on arm64
+came back corrupted. The SSA pipeline's 386 call path ignored the custom
+effect altogether. Both now honour the effect's clobbers.
+
+**Error wording** (nyancc): errors that wrap ErrUnsupported used to end with
+its text, "native execution is unsupported on this platform", also for the
+stack-address rule and about twenty other compile refusals that have
+nothing to do with the platform; they now end ": nyanjit: unsupported" and
+still match errors.Is(err, ErrUnsupported). ErrBackendLimit errors name the
+limit (128-bit Go and 386 results, gateway argument counts, the missing area
+bridge, 386 syscall operands, FMA). BindGroup names the member and the
+reason (no code, not ContextGoManaged, no split prologue with the build tag
+or Go version). About 40 internal SSA register-shape checks that user input
+should not reach still return the bare sentinel.
+
+**Rounded stack addresses** (nyancc): an OpAnd of a stack address with a
+constant that clears only bits below 2,048 and keeps every bit from 2,048 up
+now stays "stack": a goroutine stack moves by multiples of 2,048, so the
+rounded address moves with the frame, and its low bits (& 15) are clean.
+
+**Over-aligned stack areas** (nyancc): the area bridge copied the region
+congruent mod 16 only, so nyancc refused alignas above 16 for objects passed
+to C. ir.StackArea.Align now accepts any power of two up to 65,536 (it
+accepted 1 to 16), lowering caps it at 2,048 (an area aligned at run time
+keeps its alignment across stack moves only up to the move granularity),
+over-aligned areas take slack and are rounded at run time at both tiers
+(lifting 386's old limit of 4), and the bridge's layout word carries the
+largest alignment so its copy is congruent to the region modulo it; pool
+classes count the alignment slack, so 16-aligned regions keep their class.
+The user accepted this IR contract change (2026-12-07); objects aligned to
+4,096 or more must live in heap or C memory.
+
+**Docs.** README Safety (the rounding rule, the bridge's alignment,
+Go-managed registrations being permanent: 4,096 per process, the runtime
+cannot unregister a module and Close does not return them) and Errors;
+docs/ir.md (provenance, the Align range and rounding, the bridge, BindGroup).
+
+**Tests** (each fails without its fix, by a planted fault or on base): the
+effect result check on six targets and three pipelines; hand-assembled
+callees on six targets that clobber a callee-saved register (386 also with
+an x87 result); the old 386 skip in the signed-argument test removed; the
+error wording at three pipelines; BindGroup's reasons in the default and
+no-split builds; stack-address rows for rounded addresses (accepted:
+recomputed after the call, & 15 across a call; rejected: the rounded address
+across a call or returned, & 15 of a 4,096-rounded address); over-aligned
+addresses from 8 to 2,048 bytes at both tiers on platform stacks and
+workspaces; 32-, 64- and 256-byte areas passed to C at six depths and across
+a callback that moves the stack.
+
+**Listings:** no accepted program's code or report changed on six targets;
+the differing rows are refusal messages only (and 30 386 zero-on-entry rows
+now fail on the next check, a 64-bit address on 386, instead of alignment).
+Verification: vet on six targets (root and backend), host and backend
+suites by default, with nyanjit_no_split_prologue and with
+nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
+sweep, the six-target listing differential (only refusal messages differ;
+the 4,006 accepted riscv64 and loong64 rows that differ from the older
+reference are stage 2's 32-bit unsigned results, already on main), and QEMU
+root, compile and irconform on amd64, 386, riscv64, loong64 and ppc64le: all
+pass.
