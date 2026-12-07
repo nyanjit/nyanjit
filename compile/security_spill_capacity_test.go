@@ -13,7 +13,9 @@ func TestSecurityARM64SpillCapacity(t *testing.T) {
 		managed bool
 		limit   int
 	}{
-		{abi.C, false, 4095}, {abi.Go, false, 4086}, {abi.C, true, 4069},
+		// A C frame that is not Go-managed holds the AAPCS64 frame record,
+		// whose LR takes a word.
+		{abi.C, false, 4094}, {abi.Go, false, 4086}, {abi.C, true, 4069},
 	} {
 		for _, slots := range []int{tt.limit, tt.limit + 1} {
 			context := ContextNative

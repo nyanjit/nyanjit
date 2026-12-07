@@ -16,9 +16,15 @@ var arm64PhysicalSize = targetarm64.PhysicalSize
 type arm64TextAdapter struct {
 	*targetarm64.TextAssembler
 	wordForms map[int]machine.Instruction
+	record    bool // frames take the AAPCS64 frame record (arm64FrameRecord)
 }
 
 func (e *arm64TextAdapter) emitInstruction(ins machine.Instruction) error {
+	if e.record {
+		if handled, err := arm64RecordFrame(e.TextAssembler, ins); handled {
+			return err
+		}
+	}
 	if arm64WordForm(ins) {
 		if e.wordForms == nil {
 			e.wordForms = make(map[int]machine.Instruction)

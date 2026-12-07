@@ -9,17 +9,133 @@ import (
 	targetarm64 "github.com/moriyoshi/nyanjit/backend/target/arm64"
 )
 
-type arm64ByteAdapter struct{ *targetarm64.ByteAssembler }
+type arm64ByteAdapter struct {
+	*targetarm64.ByteAssembler
+	record bool // frames take the AAPCS64 frame record (arm64FrameRecord)
+}
 
 // emitInstruction keeps the word MADD encoding private to compile; the
 // public machine operation retains its 64-bit behavior.
 func (e *arm64ByteAdapter) emitInstruction(ins machine.Instruction) error {
+	if e.record {
+		if handled, err := arm64RecordFrame(e.ByteAssembler, ins); handled {
+			return err
+		}
+	}
 	if arm64WordForm(ins) {
 		var data [4]byte
 		binary.LittleEndian.PutUint32(data[:], arm64WordEncoding(ins))
 		return e.ByteAssembler.Literal(machine.Instruction{Op: machine.OpLiteralData, Data: data[:]})
 	}
 	return machine.Visit(ins, e.ByteAssembler)
+}
+
+// arm64FrameRecord reports whether the SSA pipeline's frames for options
+// take the AAPCS64 frame record, as the baseline engine's do (frameRecord):
+// a C frame on the platform stack that is not Go-managed. Go's layout saves
+// FP below SP, where a native callee's frame or a signal frame overwrites
+// it; Go-ABI and Go-managed frames keep that layout, which the Go runtime
+// unwinds. The record (FP, then LR) is at the frame's bottom, so X29 points
+// at it; LR takes the address of spill slot 0 in Go's layout, so the
+// assemblers address slots one word higher, as with one Go home (the
+// baseline engine reserves its slot 0 instead).
+func arm64FrameRecord(options compileOptions) bool {
+	return options.ABI == abi.C && options.Stack == abi.StackPlatform && !options.ManagedCalls
+}
+
+// arm64RecordHomes is the slot offset, in words above LR's, of a
+// frame-record function's spill slots.
+const arm64RecordHomes = 1
+
+// arm64RecordAssembler is the part of the arm64 assemblers that encodes
+// frame records.
+type arm64RecordAssembler interface {
+	FrameRecordEnter(int)
+	FrameRecordLeave(int)
+	TailCallRecord(int)
+	Err() error
+}
+
+// arm64RecordFrame encodes ins in its frame-record form when it opens or
+// leaves a frame, and reports whether it did. The forms take no outgoing
+// area, which arm64 frames never have.
+func arm64RecordFrame(a arm64RecordAssembler, ins machine.Instruction) (bool, error) {
+	switch ins.Op {
+	case machine.OpFrameEnter:
+		if ins.CallAreaBytes != 0 {
+			return true, machine.ErrUnsupportedOperation
+		}
+		a.FrameRecordEnter(int(ins.Imm))
+	case machine.OpFrameLeave:
+		a.FrameRecordLeave(int(ins.Imm))
+	case machine.OpTailCall:
+		if ins.Imm == 0 {
+			return false, nil // no frame: BR X16 alone
+		}
+		a.TailCallRecord(int(ins.Imm))
+	default:
+		return false, nil
+	}
+	return true, a.Err()
+}
+
+// arm64RecordSize sizes ins as arm64RecordFrame encodes it, and every other
+// instruction by size.
+func arm64RecordSize(ins physicalInsn, size func(physicalInsn) int) int {
+	switch ins.Op {
+	case machine.OpFrameEnter:
+		if ins.CallAreaBytes != 0 {
+			return 0
+		}
+		return targetarm64.FrameRecordEnterSize(int(ins.Imm))
+	case machine.OpFrameLeave:
+		return targetarm64.FrameRecordLeaveSize(int(ins.Imm))
+	case machine.OpTailCall:
+		if ins.Imm != 0 {
+			if n := targetarm64.FrameRecordLeaveSize(int(ins.Imm)); n != 0 {
+				return n + 4
+			}
+			return 0
+		}
+	}
+	return size(ins)
+}
+
+// The sizing functions of frame-record functions, without and with LSE.
+var arm64RecordSizeFuncs = [2]func(physicalInsn) int{
+	func(ins physicalInsn) int {
+		return arm64RecordSize(ins, arm64RecordPhysicalSize)
+	},
+	func(ins physicalInsn) int {
+		return arm64RecordSize(ins, arm64RecordLSEPhysicalSize)
+	},
+}
+
+func arm64RecordPhysicalSize(ins physicalInsn) int {
+	return targetarm64.PhysicalSize(ins, abi.StackPlatform, arm64RecordHomes)
+}
+
+func arm64RecordLSEPhysicalSize(ins physicalInsn) int {
+	if ins.Op == machine.OpAtomic {
+		return targetarm64.PhysicalSizeWithCPU(ins, abi.StackPlatform, arm64LSEProfile, arm64RecordHomes)
+	}
+	return targetarm64.PhysicalSize(ins, abi.StackPlatform, arm64RecordHomes)
+}
+
+// arm64Homes is the number of words between LR's and spill slot 0's in a
+// frame for options: Go's argument homes and the top word, or the frame
+// record's LR.
+func arm64Homes(options compileOptions) int {
+	if options.Stack != abi.StackPlatform {
+		return 0
+	}
+	if options.ABI == abi.Go || options.ManagedCalls {
+		return 8 + 1
+	}
+	if arm64FrameRecord(options) {
+		return arm64RecordHomes
+	}
+	return 0
 }
 
 func arm64WordForm(ins machine.Instruction) bool {
@@ -47,10 +163,7 @@ func (t *arm64Target) SupportsFloatFMA() bool { return t.profile.Has("fp") }
 func (*arm64Target) onesCountNative(uint8) bool { return true }
 
 func newARM64MachineTarget(options compileOptions) machineTarget {
-	homes := 0
-	if options.Stack == abi.StackPlatform && (options.ABI == abi.Go || options.ManagedCalls) {
-		homes = 9
-	}
+	homes := arm64Homes(options)
 	return &arm64Target{Policy: targetarm64.NewPolicy(options.ABI, options.Stack), profile: resolvedFeatures(options), stack: options.Stack, homes: homes}
 }
 
@@ -133,7 +246,10 @@ func arm64LSEFlagFacts(ins physicalInsn) flagState {
 
 func initARM64MachineEmitter(e *physicalEmitter, options compileOptions) {
 	frameBytes := arm64FrameBytes
-	if (options.ABI == abi.Go || options.ManagedCalls) && options.Stack == abi.StackPlatform {
+	homes := arm64Homes(options)
+	record := arm64FrameRecord(options)
+	switch {
+	case homes == 9:
 		frameBytes = func(slots int, hasCall bool) int {
 			if slots == 0 && !hasCall {
 				return 0
@@ -142,17 +258,27 @@ func initARM64MachineEmitter(e *physicalEmitter, options compileOptions) {
 			// frame before morestack. Keep those words below JIT spill slots.
 			return arm64FrameBytes(slots+8+1, hasCall)
 		}
-	}
-	homes := 0
-	if (options.ABI == abi.Go || options.ManagedCalls) && options.Stack == abi.StackPlatform {
-		homes = 9
+	case record:
+		frameBytes = arm64RecordFrameBytes
 	}
 	limit := maxSpillSlots
 	if options.Stack == abi.StackPlatform {
 		limit -= 1 + homes
 	}
+	lse := resolvedFeatures(options).Has("lse")
+	var size func(physicalInsn) int
+	switch {
+	case record && lse:
+		size = arm64RecordSizeFuncs[1]
+	case record:
+		size = arm64RecordSizeFuncs[0]
+	case lse:
+		size = arm64LSESizeFunc(options.Stack, homes)
+	default:
+		size = arm64SizeFunc(options.Stack, homes)
+	}
 	*e = physicalEmitter{arm64ScalarLiterals: true, vectorHomes: homes, spillLimit: limit,
-		size:          arm64SizeFunc(options.Stack, homes),
+		size:          size,
 		modifiedFlags: targetarm64.ModifiedFlags,
 		flagFacts:     targetarm64.FlagFacts,
 		frameBytes:    frameBytes,
@@ -174,9 +300,8 @@ func initARM64MachineEmitter(e *physicalEmitter, options compileOptions) {
 			return nil
 		}(),
 	}
-	if resolvedFeatures(options).Has("lse") {
+	if lse {
 		e.atomicKeepsFlags = true
-		e.size = arm64LSESizeFunc(options.Stack, homes)
 		e.flagFacts = arm64LSEFlagFacts
 		e.modifiedFlags = func(ins physicalInsn) machine.FlagMask {
 			if ins.Op == machine.OpAtomic {
@@ -188,16 +313,23 @@ func initARM64MachineEmitter(e *physicalEmitter, options compileOptions) {
 	e.zeroExtended = arm64ZeroExtended
 }
 
-func newARM64MachineAssembler(options compileOptions, kind emissionKind) machineAssembler {
-	goHomes := 0
-	if (options.ABI == abi.Go || options.ManagedCalls) && options.Stack == abi.StackPlatform {
-		goHomes = 8 + 1
+// arm64RecordFrameBytes is the frame of a frame-record function: the
+// record's two words, then the slots from 16(SP), and the top word, as
+// arm64FrameBytes lays out one more slot.
+func arm64RecordFrameBytes(slots int, hasCall bool) int {
+	if slots == 0 && !hasCall {
+		return 0
 	}
+	return arm64FrameBytes(slots+arm64RecordHomes, hasCall)
+}
+
+func newARM64MachineAssembler(options compileOptions, kind emissionKind) machineAssembler {
+	goHomes, record := arm64Homes(options), arm64FrameRecord(options)
 	if kind == emitText {
-		return &arm64TextAdapter{TextAssembler: targetarm64.NewTextAssembler(options.Stack, goHomes).WithCPU(resolvedFeatures(options))}
+		return &arm64TextAdapter{TextAssembler: targetarm64.NewTextAssembler(options.Stack, goHomes).WithCPU(resolvedFeatures(options)), record: record}
 	}
 	if kind == emitNative {
-		return &arm64ByteAdapter{ByteAssembler: targetarm64.NewByteAssembler(options.Stack, goHomes).WithCPU(resolvedFeatures(options))}
+		return &arm64ByteAdapter{ByteAssembler: targetarm64.NewByteAssembler(options.Stack, goHomes).WithCPU(resolvedFeatures(options)), record: record}
 	}
 	return nil
 }

@@ -267,7 +267,10 @@ bytes SP moves first, one `SUB SP, SP, #step` per 4080 bytes, then
 never below SP); leaving is `LDP X29, X30, [SP]` then one `ADD SP, SP, #step`
 per 4080 bytes (`AdjustSize(N)+4`). `FrameRecordEnterSize` and
 `FrameRecordLeaveSize` return these sizes. FP is then at 0(SP) and LR at
-8(SP), spill slot 0's address, which the caller leaves unused. `OpFrameEnter` keeps Go's layout
+8(SP), spill slot 0's address, which the caller leaves unused (compile's SSA
+pipeline encodes these forms in place of `OpFrameEnter`, `OpFrameLeave` and a
+framed `OpTailCall` for such frames, and addresses its slots one word higher,
+as with one Go home). `OpFrameEnter` keeps Go's layout
 (LR at 0(SP), FP at -8(SP), below SP), which the Go runtime's unwinder needs.
 
 `SetCondition` on the same assemblers, which no machine operation selects
