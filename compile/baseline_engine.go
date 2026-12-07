@@ -178,8 +178,11 @@ type baselineEngine struct {
 	vconsts [][2]uint64
 	// vshuffles holds the lane indices of shuffle records (bOpVShuffle) as
 	// the target encoders take them (shuffleImmediates).
-	vshuffles   [][2]uint64
-	effects     []abi.CallEffect
+	vshuffles [][2]uint64
+	effects   []abi.CallEffect
+	// signedCalls lists the C calls that sign-extend WordSigned arguments
+	// (signedCallArguments), by record in increasing order.
+	signedCalls []bSignedCall
 	params      []uint32 // OpParam IDs in order
 	paramTypes  []reflect.Type
 	finalizers  backend.Finalizers
@@ -328,6 +331,7 @@ func (e *baselineEngine) reset() {
 	e.cases = e.cases[:0]
 	e.vars, e.partVar, e.scopes, e.scopeStack = e.vars[:0], e.partVar[:0], e.scopes[:0], e.scopeStack[:0]
 	e.labelBlock, e.symbols, e.effects, e.params = e.labelBlock[:0], e.symbols[:0], e.effects[:0], e.params[:0]
+	e.signedCalls = e.signedCalls[:0]
 	e.vconsts, e.vshuffles = e.vconsts[:0], e.vshuffles[:0]
 	e.vectorConsts = false
 	e.paramTypes, e.finalizers = nil, nil
@@ -824,6 +828,9 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 			e.args = append(e.args, v)
 		}
 		r.imm = uint64(callFloats(ins))
+		if mask := signedCallArguments(e.target.architecture, ins); mask != 0 {
+			e.signedCalls = append(e.signedCalls, bSignedCall{rec: uint32(id), args: mask})
+		}
 		if ins.Effect != nil {
 			// The effect's Signature carries the call's float passing.
 			if effectFloats(ins.Effect) != callFloats(ins) {

@@ -280,6 +280,7 @@ func (i386BaselineArch) returnValue(e *baselineEngine, blk *bBlock) error {
 	a.used |= regBit(x86EAX) | regBit(x86EDX)
 	if e.valueBits(v) != 64 {
 		e.load(x86EAX, v)
+		e.signExtendResult(x86EAX)
 		e.put(bPhys{k: pkConst, a: x86EDX})
 		return nil
 	}
@@ -363,7 +364,8 @@ func (i386BaselineArch) call(e *baselineEngine, i uint32, r *bRec) error {
 		e.evict(reg)
 	}
 	off := uint64(0)
-	for _, v := range args[1:] {
+	signed := e.signedArguments(i)
+	for k, v := range args[1:] {
 		wide := e.valueBits(v) == 64
 		s := &a.vs[v]
 		w := uint8(32)
@@ -371,6 +373,9 @@ func (i386BaselineArch) call(e *baselineEngine, i uint32, r *bRec) error {
 			w = 64
 		}
 		switch {
+		case signed>>k&1 != 0:
+			i386SignedWord(e, v)
+			e.put(bPhys{k: pkOp, sub: i386ArgStore, w: 32, a: x86EAX, imm: off})
 		case s.reg >= 0:
 			e.put(bPhys{k: pkOp, sub: i386ArgStore, w: w, a: s.reg, imm: off})
 		case e.isConst(v) && e.recs[v].fl&rfSymbol == 0:
@@ -433,6 +438,20 @@ func (i386BaselineArch) call(e *baselineEngine, i uint32, r *bRec) error {
 	}
 	e.defined(i)
 	return nil
+}
+
+// i386SignedWord loads narrow value v into EAX sign-extended to 32 bits: a
+// WordSigned C argument (signedCallArguments).
+func i386SignedWord(e *baselineEngine, v uint32) {
+	bits := e.valueBits(v)
+	if e.isConst(v) && e.recs[v].fl&rfSymbol == 0 {
+		c := e.recs[v].imm << (64 - bits)
+		e.put(bPhys{k: pkConst, a: x86EAX, imm: uint64(uint32(int64(c) >> (64 - bits)))})
+		return
+	}
+	e.load(x86EAX, v)
+	e.put(bPhys{k: pkOp, sub: uint8(ir.OpSignExtend), w: 32, a: x86EAX, b: x86EAX, imm: uint64(bits)})
+	e.alloc.used |= regBit(x86EAX)
 }
 
 // i386X87Result takes C call record r's float result, value i, from ST(0),

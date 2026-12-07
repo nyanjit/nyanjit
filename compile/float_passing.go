@@ -19,7 +19,8 @@ import (
 // expects, and every return moves the integer result into the FP result
 // register (on 386, a C result into x87 ST(0)). Calls place float arguments
 // in FP registers directly (see the call lowering in allocateAndEmitMode).
-// WordSigned and WordPointer words lower as integer words.
+// WordSigned and WordPointer words lower as integer words (signed_words.go
+// extends narrow WordSigned ones at C boundaries).
 
 // validateEntrySignature checks the entry Signature sig against what
 // lowering for options supports: at most eight float parameters and no

@@ -58,7 +58,9 @@ func zeroExtendedCaller(arch string, wide, narrow uint64, promised bool) (*ir.Se
 // TestZeroExtendedNarrowListing checks where the promise removes code: a
 // callee compiled with Func.ZeroExtendedNarrow does not extend its 32-bit
 // parameters on entry, except on riscv64 and loong64, whose tail calls
-// pass them sign-extended (386 never extends 32-bit ones); a caller whose
+// pass them sign-extended (386 never extends 32-bit ones), and on riscv64
+// and loong64 returns its 32-bit result without the psABI's sign extension;
+// a caller whose
 // CallEffect promises reads the 32-bit result without extending it, and on
 // riscv64 and loong64 passes 32-bit arguments without sign-extending them.
 func TestZeroExtendedNarrowListing(t *testing.T) {
@@ -95,8 +97,10 @@ func TestZeroExtendedNarrowListing(t *testing.T) {
 		plain := lines(arch, compile.TierBaseline, callee, compile.Func{ABI: abi.C})
 		promised := lines(arch, compile.TierBaseline, callee, compile.Func{ABI: abi.C, ZeroExtendedNarrow: true})
 		// 386 never extends a 32-bit parameter: it fills the register.
+		// riscv64 and loong64 keep extending the parameters, and only the
+		// plain callee sign-extends its 32-bit result (their psABIs').
 		keeps := arch == "riscv64" || arch == "loong64"
-		if (keeps || arch == "386") && promised != plain || !keeps && arch != "386" && promised >= plain {
+		if arch == "386" && promised != plain || keeps && promised != plain-1 || !keeps && arch != "386" && promised >= plain {
 			t.Errorf("%s callee: %d lines promised, %d plain", arch, promised, plain)
 		}
 		if arch == "386" {

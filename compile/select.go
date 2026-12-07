@@ -1583,6 +1583,23 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 				program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedNarrow, Dst: callee, A: args[0], Imm: 32})
 				args[0] = callee
 			}
+			for mask, n := signedCallArguments(target.Architecture(), &ins), 1; mask != 0; mask, n = mask>>1, n+1 {
+				width := selectedInstructionBits(ops[ins.Args[n]])
+				if mask&1 == 0 || width >= 64 {
+					continue
+				}
+				// A WordSigned C argument the psABI has the caller
+				// sign-extend (signed_words.go): on 386 to the stack word,
+				// elsewhere to the register.
+				wide := newValueBits(64, false, 0)
+				program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedSignExtend, Dst: wide, A: args[n], Imm: uint64(width)})
+				args[n] = wide
+				if target.RegisterBits() == 32 {
+					args[n] = newRegisterValue()
+					program.Values[args[n]].Bits = 32
+					program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedNarrow, Dst: args[n], A: wide, Imm: 32})
+				}
+			}
 			floats := callFloats(&ins)
 			dst := id
 			width := selectedInstructionBits(ins)

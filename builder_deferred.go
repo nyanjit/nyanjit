@@ -728,9 +728,11 @@ func (b *Builder) Syscall(number Value, args ...Value) Value {
 	return b.okValue(b.inner.Syscall(number, args...))
 }
 
-// CallC records an indirect C ABI call. Integer argument extension follows the
-// target psABI: loong64/riscv64 sign-extend 32-bit IR values, including uint32.
-// Pass a 64-bit IR value for a 64-bit C parameter.
+// CallC records an indirect C ABI call of unsigned integer arguments.
+// Integer argument extension follows the target psABI: loong64/riscv64
+// sign-extend 32-bit IR values, including uint32. Use Call with WordSigned
+// words for signed parameters. Pass a 64-bit IR value for a 64-bit C
+// parameter.
 func (b *Builder) CallC(target Value, args ...Value) Value {
 	if !b.ready() {
 		return Value{}

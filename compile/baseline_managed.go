@@ -352,8 +352,9 @@ func i386BridgeCall(e *baselineEngine, i uint32, r *bRec) error {
 		}
 	}
 	area, bridged := e.areaBridges[i]
+	signed := e.signedArguments(i)
 	if bridged {
-		i386AreaRecord(e, args, adapter, uint16(mask), area)
+		i386AreaRecord(e, args, adapter, uint16(mask), area, signed)
 	} else if adapter >= 0 {
 		e.put(bPhys{k: pkSymbol, w: 32, a: x86EAX, imm: uint64(adapter)})
 		e.put(bPhys{k: pkOp, sub: i386ArgStore, w: 32, a: x86EAX, imm: 0})
@@ -369,6 +370,14 @@ func i386BridgeCall(e *baselineEngine, i uint32, r *bRec) error {
 		e.put(bPhys{k: pkConst, a: x86EAX, imm: mask})
 		e.put(bPhys{k: pkOp, sub: i386ArgStore, w: 32, a: x86EAX, imm: 4})
 		for k, v := range args[1:] {
+			if signed>>k&1 != 0 {
+				off := uint64(8 * (k + 1 + shift))
+				i386SignedWord(e, v)
+				e.put(bPhys{k: pkOp, sub: i386ArgStore, w: 32, a: x86EAX, imm: off})
+				e.put(bPhys{k: pkConst, a: x86EAX, imm: 0})
+				e.put(bPhys{k: pkOp, sub: i386ArgStore, w: 32, a: x86EAX, imm: off + 4})
+				continue
+			}
 			i386StoreBridgeWord(e, v, uint64(8*(k+1+shift)), e.valueBits(v) == 64)
 		}
 		if err := e.loadBridge(len(args) - 1 + shift); err != nil {
@@ -415,8 +424,9 @@ func i386BridgeCall(e *baselineEngine, i uint32, r *bRec) error {
 // target, then the arguments) for the area bridge, and the bridge's two
 // uint64 argument slots: the region and the layout (stack_bridge.go). With
 // float passing the adapter, symbol adapter, is the callee. Each record
-// word is 8 bytes, a 32-bit value zero-extended through XMM0.
-func i386AreaRecord(e *baselineEngine, args []uint32, adapter int, wide uint16, area areaBridgeMasks) {
+// word is 8 bytes, a 32-bit value zero-extended through XMM0. The arguments
+// signed marks (bit n: args[n+1]) are sign-extended to 32 bits first.
+func i386AreaRecord(e *baselineEngine, args []uint32, adapter int, wide uint16, area areaBridgeMasks, signed uint32) {
 	record := uint64(e.stack.recordSlot())
 	spill := func(word int) {
 		e.put(bPhys{k: pkSpill, a: x86X0, w: 64, imm: record + uint64(word)})
@@ -442,7 +452,16 @@ func i386AreaRecord(e *baselineEngine, args []uint32, adapter int, wide uint16, 
 	} else {
 		store(args[0], areaRecordCallee)
 	}
+	first := 0 // the record word of the first C argument
+	if adapter >= 0 {
+		first = 1 // after the target
+	}
 	for k, v := range words {
+		if k >= first && signed>>(k-first)&1 != 0 {
+			i386SignedWord(e, v)
+			narrow(areaRecordArguments + k)
+			continue
+		}
 		store(v, areaRecordArguments+k)
 	}
 	e.put(bPhys{k: pkConst, a: x86X0, imm: areaHeader(len(words), area, wide)})

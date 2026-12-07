@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"cmp"
 	"math/bits"
 	"slices"
 
@@ -622,6 +623,7 @@ func (e *baselineEngine) call(i uint32, r *bRec) error {
 		e.put(bPhys{k: pkSymbol, w: 64, a: adapterReg, imm: uint64(adapter)})
 		a.used |= regBit(adapterReg)
 	}
+	e.extendSignedArguments(i, args, dsts[:len(args)])
 	if fixer, ok := e.arch.(baselineCallFixer); ok {
 		fixer.fixCallArguments(e, r, args, dsts[:len(args)])
 	}
@@ -709,6 +711,49 @@ func (e *baselineEngine) zeroExtendedCall(r *bRec, bridge bool) bool {
 	return r.op == ir.OpCallC && !bridge && r.fl&rfEffect != 0 && e.effects[r.imm].ZeroExtendedNarrow
 }
 
+// bSignedCall marks the arguments of C call record rec that lowering
+// sign-extends (signedCallArguments): bit n for argument n+1 of the record.
+type bSignedCall struct {
+	rec, args uint32
+}
+
+// signedArguments returns the arguments of call record i that lowering
+// sign-extends, as signedCallArguments marks them.
+func (e *baselineEngine) signedArguments(i uint32) uint32 {
+	k, ok := slices.BinarySearchFunc(e.signedCalls, i, func(c bSignedCall, i uint32) int { return cmp.Compare(c.rec, i) })
+	if !ok {
+		return 0
+	}
+	return e.signedCalls[k].args
+}
+
+// extendSignedArguments sign-extends, in its argument register dsts[k], each
+// argument args[k] (k ≥ 1) of call record i that signedArguments marks.
+func (e *baselineEngine) extendSignedArguments(i uint32, args []uint32, dsts []int8) {
+	mask := e.signedArguments(i)
+	for k := 1; mask != 0 && k < len(args); k++ {
+		if mask&1 != 0 {
+			if bits := e.valueBits(args[k]); bits < 64 && dsts[k] < fpBase {
+				e.put(bPhys{k: pkOp, sub: uint8(ir.OpSignExtend), w: 64, a: dsts[k], b: dsts[k], imm: uint64(bits)})
+			}
+		}
+		mask >>= 1
+	}
+}
+
+// signExtendResult sign-extends a C entry's narrow result in reg as its
+// psABI has the callee do (entryResultExtension) before it returns.
+func (e *baselineEngine) signExtendResult(reg int8) {
+	w := uint8(64)
+	if e.target.architecture == "386" {
+		w = 32
+	}
+	if bits := entryResultExtension(e.options, e.target.architecture, w); bits != 0 {
+		e.put(bPhys{k: pkOp, sub: uint8(ir.OpSignExtend), w: w, a: reg, b: reg, imm: uint64(bits)})
+		e.alloc.used |= regBit(reg)
+	}
+}
+
 // lowBitsOnly reports whether every use of 32-bit call result i, on arm64
 // or amd64, reads only its low 32 bits, so it need not be zero-extended:
 // 32-bit register-form arithmetic and logic, whose results are
@@ -783,6 +828,9 @@ func (e *baselineEngine) terminate(b int32) error {
 				e.addMove(int16(e.m.results[1]), blk.resultHi)
 			}
 			e.resolveMoves()
+			if !blk.parts {
+				e.signExtendResult(e.m.results[0])
+			}
 		}
 		if a.next >= 0 {
 			e.put(bPhys{k: pkJump, imm: uint64(a.epilogue)})

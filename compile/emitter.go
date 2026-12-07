@@ -156,8 +156,9 @@ type physicalEmitter struct {
 	// compileOptions.
 	withholdPreserved bool
 	// entryMoves and floatResult convert an entry with float passing at its
-	// boundary (see floatEntryMoves and floatResultMoves). A 386 C result's
-	// OpX87Result takes its slot when the frame is finished.
+	// boundary (see floatEntryMoves and floatResultMoves); floatResult also
+	// sign-extends a narrow WordSigned C result (entryResultMoves). A 386 C
+	// result's OpX87Result takes its slot when the frame is finished.
 	entryMoves, floatResult []physicalInsn
 	// split is a Go-managed function's split prologue, which finishRegisters
 	// adds around the frame (split_prologue.go), or nil.

@@ -50,7 +50,21 @@ A 128-bit integer is two 64-bit `WordUnsigned` words, low first. The IR stays un
 
 `Program.Signature` describes the entry. A nil `Params` is derived as one `WordUnsigned` word per `OpParam` at its width, or a `WordPointer` word for a parameter with a `ParameterTypes` entry; a nil `Results` as one `WordUnsigned` word of the returned values' width (the widest return), or the two halves of a 128-bit result, or no word for a program without a return. A listed `Params` has one word per `OpParam` of the parameter's width, and a `WordPointer` for each parameter with a `ParameterTypes` entry. A listed `Results` has one word, or a 128-bit result's two halves, which every return (`Result`/`ResultParts`, or each `TermReturn` step) matches in count and width. `(*SealedProgram).Signature()` returns the signature with nil lists derived, and a lowering's `abi.Report.Signature()` and `execution.CodeOptions.Signature` carry it to execution. `ProgramBuilder.Param(entry, word)` and `ProgramBuilder.Results` list the words as they are declared.
 
-In this version a signature returns at most one word (or the 128-bit pair at an entry), and lowering passes `WordSigned` words as `WordUnsigned` ones.
+In this version a signature returns at most one word (or the 128-bit pair at an entry).
+
+**Extension by kind.** Inside a body every narrow integer is zero-extended in its register, which is the C form of a `WordUnsigned` word. At C boundaries (`OpCallC`, including Go-managed calls through the C gateway and the area bridge, and C-ABI entries) lowering adds what each psABI requires of a narrow `WordSigned` word, at both tiers. The rules follow the psABIs and what GCC 14 and Clang 19 emit for `signed char`, `short` and `int` on each target:
+
+| Target | `OpCallC` arguments (the caller extends) | C entry results (the callee extends) |
+|---|---|---|
+| amd64 | 8 and 16 bits sign-extended to 64 (Clang's callees rely on the extension to 32 bits) | 8, 16 and 32 bits sign-extended to 64 |
+| 386 | 8 and 16 bits sign-extended to the 32-bit stack word | 8 and 16 bits sign-extended in `EAX` |
+| arm64 | none (AAPCS64: the callee extends) | 8, 16 and 32 bits sign-extended to 64 |
+| riscv64, loong64 | 8 and 16 bits sign-extended to 64; every 32-bit argument, of either kind, sign-extended from bit 31 | 8, 16 and 32 bits sign-extended to 64, and a 32-bit `WordUnsigned` result too (callers rely on it) |
+| ppc64le | 8, 16 and 32 bits sign-extended to 64 (callees rely on it) | 8, 16 and 32 bits sign-extended to 64 (callers rely on it) |
+
+A `WordUnsigned` argument keeps its zero extension (riscv64 and loong64 sign-extend 32-bit ones, as their psABIs extend `unsigned int`), and a `WordUnsigned` result leaves zero-extended, except a 32-bit one on riscv64 and loong64, which leaves sign-extended from bit 31 for the same reason. `execution.Code.Call` and `CallPair` return a narrow integer result extended by its kind whatever the register holds: a `WordUnsigned` one zero-extended, a `WordSigned` one sign-extended (on 386, `CallPair`'s high word extends it to 64 bits). Where a psABI leaves upper bits unspecified (amd64 and arm64 results, arm64 arguments) the extension is not required, and the result rule keeps it the same on every target. Incoming values need nothing: a C entry's narrow parameters and an `OpCallC`'s narrow result are zero-extended at their width whatever the other side left above them, so a word's kind never changes what the body sees. Go boundaries (`OpCallGo`, Go-ABI entries) extend nothing: Go's ABI leaves the upper bits unspecified and Go extends at use.
+
+`compile.Func.ZeroExtendedNarrow` and a `CallEffect` that sets `ZeroExtendedNarrow` replace these rules between functions that agree on them: such a function returns narrow results of either kind zero-extended (also 32-bit ones on riscv64 and loong64), and such a call passes narrow arguments of either kind zero-extended (also 32-bit ones on riscv64 and loong64).
 
 **Sealing.** Compilers read programs through `ir.Input`:
 
@@ -290,12 +304,12 @@ ordinary 64-bit call arguments still take two stack words.
 
 **Arguments.**
 - Call arguments are scalars of at most 64 bits.
-- For C calls, 8- and 16-bit values are zero-extended. 32-bit values are extended as the psABI says: loong64 and riscv64 sign-extend them, including unsigned ones.
+- For C calls, 8- and 16-bit `WordUnsigned` values are zero-extended. 32-bit values are extended as the psABI says: loong64 and riscv64 sign-extend them, including unsigned ones. Narrow `WordSigned` values are sign-extended where the psABI has the caller do it (§1.1).
 - On 386, a 64-bit argument takes two stack words.
 - Go calls on 386 can't take two adjacent arguments narrower than 32 bits, because ABI0 packs them.
 - An `OpSyscall` on 386 is `INT 0x80`: it passes the low 32 bits of the number and of each argument (EAX, then EBX, ECX, EDX, ESI, EDI and EBP), and its 64-bit result (`Bits` 0 or 64) is EAX sign-extended, so `-errno` reads as on the 64-bit targets.
 
-**Results and stacks.** A call's `Bits` is its result word's width: the Builder's `CallC` and `CallGo` emit 64-bit results (`Bits == 0`), and `Call` the width of the signature's result word. An integer result of 8, 16 or 32 bits, of a call or a system call, is the low `Bits` bits of the result, zero-extended (§3). Calls need a platform stack (`abi.StackPlatform`).
+**Results and stacks.** A call's `Bits` is its result word's width: the Builder's `CallC` and `CallGo` emit 64-bit results (`Bits == 0`), and `Call` the width of the signature's result word. An integer result of 8, 16 or 32 bits, of a call or a system call, is the low `Bits` bits of the result, zero-extended (§3), whatever its kind and whatever the callee left above them. Calls need a platform stack (`abi.StackPlatform`).
 
 **Callable Go targets.** In `ContextGoManaged`, `OpCallGo` must select from a finite set of constants or symbols, through native-width casts, `OpSelect`, or scalar Vars. The proof includes every Var initializer and assignment, including unreachable or later assignments. `Bind` checks every candidate entry: an ordinary Go function, or the exact entry of a bound Go-ABI `ContextGoManaged` `Code` (an `EntryAddress`, or a member of the same `execution.BindGroup`, by its name), which checks the goroutine stack itself. Parameters, loads, arithmetic, label parameters, interior PCs and other generated entries cannot supply callable targets. See the [trust model](../README.md#safety--trust-model).
 

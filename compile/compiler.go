@@ -291,6 +291,8 @@ func lowerFunctionMode(ops []instruction, leaves []scopeEvent, arity, result int
 		}
 		physical.entryMoves = entryMoves
 		physical.floatResult = floatResultMoves(target, options.Floats, 0)
+	} else if extend := entryResultMoves(target, options, 0); extend != nil {
+		emitter.(*physicalEmitter).floatResult = extend
 	}
 	var entryWordBuffer [16]int
 	var entryFacts *programFacts

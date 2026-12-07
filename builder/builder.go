@@ -514,7 +514,11 @@ func (b *Builder) ParamWord(w abi.Word) (Value, error) {
 // ends, since the entry segment carries the Signature; without it, each
 // returned value is a WordUnsigned word. Every Return then returns values of
 // the declared widths. This version accepts one word, or the two 64-bit
-// WordUnsigned words of a 128-bit result.
+// WordUnsigned words of a 128-bit result. A C entry (without
+// compile.Func.ZeroExtendedNarrow) returns a narrow WordSigned result
+// sign-extended to the register, as riscv64, loong64 and ppc64le C callers
+// expect, and a narrow WordUnsigned one zero-extended, except a 32-bit one
+// on riscv64 and loong64, which their psABIs sign-extend from bit 31.
 func (b *Builder) Results(words ...abi.Word) error {
 	if b == nil || b.finished {
 		return fmt.Errorf("Results: builder is nil or finished: %w", ErrInvalidFunction)
@@ -942,10 +946,12 @@ func (b *Builder) Syscall(number Value, args ...Value) (Value, error) {
 }
 
 // CallC emits an indirect call through a native function address using the
-// platform C integer ABI. Arguments may have scalar widths up to 64 bits.
-// Values of 8 or 16 bits are zero-extended; use SignExtend first for signed char/short.
-// Integer arguments are extended according to the target psABI: loong64 and
-// riscv64 sign-extend 32-bit arguments to 64 bits, including uint32 values.
+// platform C integer ABI. Arguments may have scalar widths up to 64 bits and
+// are unsigned integers (WordUnsigned words): values of 8 or 16 bits are
+// zero-extended, and loong64 and riscv64 sign-extend 32-bit arguments to 64
+// bits, as their psABIs extend unsigned int. For a signed char, short or int
+// parameter, use Call with a WordSigned word, which lowering extends as the
+// target psABI requires.
 // Pass a 64-bit IR value (e.g. CastUnsigned(x, 64)) for a 64-bit C parameter.
 // On 386, values up to 32 bits take one stack word and 64-bit values take two.
 // It accepts the target's argument limit and
@@ -975,8 +981,11 @@ func (b *Builder) CallGo(target Value, args ...Value) (Value, error) {
 // the argument's width: WordFloat words travel in floating point registers
 // (at most eight), and a C call takes no WordPointer. A WordFloat result is
 // the bit pattern of its width. Without result words the call returns no
-// Value. In this version WordSigned words are passed like WordUnsigned ones,
-// as CallC describes, and a C call returns at most one word.
+// Value. A C call extends a narrow WordSigned argument as the target psABI
+// has the caller do (amd64 and 386 sign-extend 8- and 16-bit ones, ppc64le,
+// riscv64 and loong64 8-, 16- and 32-bit ones, arm64 none) and a WordUnsigned
+// one as CallC describes; a narrow result of either kind is its low bits,
+// zero-extended. A C call returns at most one word.
 func (b *Builder) Call(flavor abi.Flavor, target Value, sig abi.Signature, args ...Value) ([]Value, error) {
 	operation := opCallC
 	switch flavor {

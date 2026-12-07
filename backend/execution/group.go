@@ -143,7 +143,7 @@ func BindGroup(members []Member, bindings Symbols) ([]*Code, error) {
 	for i := range mappings {
 		m := &mappings[i]
 		at := start + offsets[i]
-		codes[i] = &Code{mem: mem, entry: Entry(mem[at:]), options: m.options, floats: m.floats, owner: m.owner, retained: m.retained}
+		codes[i] = &Code{mem: mem, entry: Entry(mem[at:]), options: m.options, floats: m.floats, result: resultExtensionOf(m.options), owner: m.owner, retained: m.retained}
 		m.publish(codes[i], share)
 	}
 	return codes, nil

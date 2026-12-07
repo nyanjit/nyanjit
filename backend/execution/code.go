@@ -37,7 +37,11 @@ type CodeOptions struct {
 	// Signature describes the entry's parameter and result words. Call and
 	// CallPair take one native word per parameter word (two for a 64-bit
 	// word on 32-bit hosts) and route WordFloat words through floating
-	// point registers; Func compares it with the Go function type. An empty
+	// point registers, and return a narrow integer result word extended by
+	// its kind: a WordUnsigned one zero-extended, a WordSigned one
+	// sign-extended, whatever the code left above its width (a C entry's
+	// psABI may leave it extended otherwise). Func compares it with the Go
+	// function type. An empty
 	// Results is one 64-bit WordUnsigned result word. Results holds at most
 	// one word, or the two 64-bit WordUnsigned words of a 128-bit C result
 	// on 64-bit hosts.
@@ -94,6 +98,7 @@ type Code struct {
 	entry       uintptr    // immutable after publication; state controls entry admission
 	options     CodeOptions
 	floats      *floatPlan // routes WordFloat words; nil when integer-only
+	result      resultExtension
 	state       atomic.Uint64
 	funcExposed bool
 	// owner counts options.Finalizers' Codes; nil once c's share ended.
@@ -309,7 +314,7 @@ func (m *mapping) body(mem []byte) []byte { return mem[m.offset : m.offset+m.siz
 
 // code returns the Code owning mem, a placed copy of the image.
 func (m *mapping) code(mem []byte, arena *Arena, shared *sharedRun) *Code {
-	return &Code{mem: mem, arena: arena, shared: shared, entry: Entry(mem[m.offset:]), options: m.options, floats: m.floats, owner: m.owner, retained: m.retained}
+	return &Code{mem: mem, arena: arena, shared: shared, entry: Entry(mem[m.offset:]), options: m.options, floats: m.floats, result: resultExtensionOf(m.options), owner: m.owner, retained: m.retained}
 }
 
 func freeMapping(mem []byte, arena *Arena) error {
@@ -344,7 +349,8 @@ func (c *Code) EntryAddress() (uintptr, error) {
 func (c *Code) argumentWords() int { return c.options.argumentWords() }
 
 // Call invokes any entry kind with raw native ABI argument words and returns
-// its first result word. Use c.Call(Words(values...)...) to marshal logical
+// its first result word; a narrow integer result is extended by its kind
+// (CodeOptions.Signature). Use c.Call(Words(values...)...) to marshal logical
 // arguments and keep pointer/aggregate roots alive through callbacks and stack
 // growth. Pass the original Words slice: copying its words drops ownership.
 // On 32-bit hosts a 64-bit result needs CallPair.
@@ -370,7 +376,8 @@ func (c *Code) Call(args ...uintptr) (uintptr, error) {
 // first. It serves C ABI functions returning two words and, on 32-bit hosts,
 // any result, whose 64-bit values arrive in EAX:EDX or the Go result slot.
 // On 64-bit hosts a one-word result is returned with hi zero; Wide joins the
-// words portably. Like Call, this is a raw boundary for every entry kind.
+// words portably, and on 32-bit hosts hi extends a narrow integer result as
+// lo is extended. Like Call, this is a raw boundary for every entry kind.
 // Use c.CallPair(Words(values...)...) and supply the compiled parameter types.
 // Its errors are Call's, except that a two-word result is accepted for C ABI
 // entries.
@@ -380,7 +387,61 @@ func (c *Code) CallPair(args ...uintptr) (uintptr, uintptr, error) {
 	return c.call(true, args)
 }
 
+// resultExtension is how Call and CallPair extend a narrow integer result
+// word, whatever the generated code left above its width: a C entry's
+// psABI may leave it sign-extended (riscv64 and loong64 extend unsigned int
+// too) or unspecified.
+type resultExtension struct {
+	bits   uint8 // the result's width when narrower than 64 bits, else 0
+	signed bool  // WordSigned: sign-extend; otherwise zero-extend
+}
+
+// resultExtensionOf returns the extension of options' result: one WordSigned
+// or WordUnsigned word of 8, 16 or 32 bits.
+func resultExtensionOf(options CodeOptions) resultExtension {
+	if len(options.Signature.Results) != 1 {
+		return resultExtension{}
+	}
+	w := options.Signature.Results[0]
+	if w.Kind != abi.WordSigned && w.Kind != abi.WordUnsigned || w.Bits >= 64 || w.Bits == 0 {
+		return resultExtension{}
+	}
+	return resultExtension{bits: w.Bits, signed: w.Kind == abi.WordSigned}
+}
+
+// apply extends the result words lo and hi: lo from the result's width to
+// the native word, and on 32-bit hosts hi as lo's 64-bit extension, so
+// Wide(lo, hi) is the 64-bit value.
+func (r resultExtension) apply(lo, hi uintptr) (uintptr, uintptr) {
+	if r.bits == 0 {
+		return lo, hi
+	}
+	if shift := uint(strconv.IntSize) - uint(r.bits); shift != 0 {
+		if r.signed {
+			lo = uintptr(int(lo<<shift) >> shift)
+		} else {
+			lo = lo << shift >> shift
+		}
+	}
+	if strconv.IntSize == 32 {
+		hi = 0
+		if r.signed {
+			hi = uintptr(int(lo) >> 31)
+		}
+	}
+	return lo, hi
+}
+
 func (c *Code) call(pair bool, args []uintptr) (uintptr, uintptr, error) {
+	lo, hi, err := c.callWords(pair, args)
+	if err != nil {
+		return lo, hi, err
+	}
+	lo, hi = c.result.apply(lo, hi)
+	return lo, hi, nil
+}
+
+func (c *Code) callWords(pair bool, args []uintptr) (uintptr, uintptr, error) {
 	if c == nil || c.entry == 0 {
 		return 0, 0, ErrClosed
 	}

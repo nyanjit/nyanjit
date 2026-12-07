@@ -10,7 +10,8 @@ import (
 // floatPassing is lowering's form of a boundary Signature's WordFloat words:
 // bit i marks argument i, and floatResult32 or floatResult64 a binary32 or
 // binary64 result. The selected OpCallC and OpCallGo instructions carry it in
-// Imm. Lowering treats WordSigned and WordPointer words as integer words.
+// Imm. Lowering treats WordSigned and WordPointer words as integer words;
+// signed_words.go adds the extensions of WordSigned ones at C boundaries.
 type floatPassing uint64
 
 const (

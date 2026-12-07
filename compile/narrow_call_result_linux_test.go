@@ -295,7 +295,9 @@ func TestNarrowSyscallResult(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				code, err := execution.NewCode(raw, execution.CodeOptions{ABI: abi.C}, nil)
+				// The Signature lets Code.Call zero-extend a 32-bit result,
+				// which riscv64 and loong64 C entries return sign-extended.
+				code, err := execution.NewCode(raw, execution.CodeOptions{ABI: abi.C, Signature: u.Report().Signature()}, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -412,7 +414,7 @@ func TestNarrowSyscallShapes(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				code, err := execution.NewCode(raw, execution.CodeOptions{ABI: abi.C}, nil)
+				code, err := execution.NewCode(raw, execution.CodeOptions{ABI: abi.C, Signature: u.Report().Signature()}, nil)
 				if err != nil {
 					t.Fatal(err)
 				}

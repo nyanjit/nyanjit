@@ -2197,7 +2197,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				written[2] = true
 			}
 			if !wideReturn {
-				for _, move := range floatResultMoves(target, options.Floats, x87Slot) {
+				for _, move := range entryResultMoves(target, options, x87Slot) {
 					stream.append(move)
 				}
 			}
