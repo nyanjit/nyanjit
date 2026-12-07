@@ -2559,3 +2559,12 @@ Open:
   leaf function is not caught;
 - the ppc64le C-context managed execution test is skipped: the entry's
   saves exceed the 640-byte managed frame limit (R2 lifts the cap).
+
+## SSA-pipeline arm64 C frames: follow-ups (2026-12-07)
+
+The SSA pipeline's arm64 C frames use the frame record (JOURNAL 2026-12-07
+"Miscompile: SSA-pipeline arm64 C frames kept X29 below SP"). Open:
+- frame invariants are checked per pipeline by dedicated tests only: a
+  corpus-wide check (every arm64 C frame: X29 equals SP after the prologue,
+  nothing stored below SP across a call) would have caught this class at
+  both tiers; the CFI round's per-instruction oracle can serve.

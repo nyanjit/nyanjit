@@ -11610,3 +11610,63 @@ the 4,006 accepted riscv64 and loong64 rows that differ from the older
 reference are stage 2's 32-bit unsigned results, already on main), and QEMU
 root, compile and irconform on amd64, 386, riscv64, loong64 and ppc64le: all
 pass.
+
+## 2026-12-07 — Miscompile: SSA-pipeline arm64 C frames kept X29 below SP
+
+The CFI design round (cfi-20261207) found that the SSA pipeline still opened
+arm64 C-ABI frames in Go's layout, the bug the baseline engine fixed on
+2026-12-04 and 2026-12-06: `str X30, [SP, #-48]!; stur X29, [SP, #-8]; sub
+X29, SP, #8`, so the saved X29 sat below SP across the function's calls,
+where a native callee's frame or a signal could overwrite it. Seen with a
+vector load and a C call in ContextExternal C code at the default
+TierOptimized (its SSA fallback); nyancc's vector code calling C was
+exposed.
+
+**Cause.** The SSA pipeline sends frames as machine.OpFrameEnter,
+OpFrameLeave and OpTailCall (compile/emitter_control.go, emitter.go,
+tailcall.go), which machine.Visit hands to the arm64 assembler's Go-layout
+FrameEnter/FrameLeave/TailCall; its arm64 adapters had no frame-record path,
+unlike the baseline engine (frameRecord, FrameRecordEnter). Every
+SSA-lowered arm64 frame with the C ABI, a platform stack and no managed
+calls was affected, in ContextNative, ContextForeign and ContextExternal:
+the TierOptimized fallback, the forced SSA pipeline, SSA-lowered Streams and
+the public Emitter. Go-ABI and Go-managed frames keep Go's layout, rightly.
+
+**Fix** (compile/backend_arm64_target.go, backend_arm64_text.go; no API, no
+FORMS row): for those frames the byte and text adapters encode the frame
+with the approved FrameRecordEnter, FrameRecordLeave and TailCallRecord
+(small frames, the SP-first form above 496 bytes, every epilogue, tail
+calls) and size them with FrameRecordEnterSize/LeaveSize; spill slots move
+one word up (LR sits at 8(SP) in the record), as the baseline's reserved
+slot 0 does, so the spill limit for these frames is 4,094 words instead of
+4,095 and some frames grow by 16 bytes, while the code shrinks by 8 bytes
+per frame. X29 equals SP after the prologue, so frame-pointer unwinding
+works.
+
+**Which test layer caught it:** none before; the baseline's frame-record
+tests ran the baseline engine only, and the corpus listing harness compares
+code, not frame invariants. Now: TestSSAFrameRecordSurvivesCallee (a
+baseline caller calls the SSA-lowered C function, whose frameless callee
+writes 16 words below its SP and whose walker reads its record: X29 equals
+SP, the record holds the caller's X29 and an LR inside the caller, the
+caller's X29 survives; small and large frames, return and tail call, the
+vector fallback and the forced pipeline) fails 28 ways without the fix
+("the caller's X29 is 0x5c5c5c5c5c5c5c50 after f returned"), and
+TestSSAFrameRecordListing (the exact prologue and every epilogue, no X29
+access below SP, leaves frameless, Go frames unchanged) fails 366 ways. A
+neighbouring fault (record encoding kept, slot shift removed) crashes the
+runtime test with SIGBUS.
+
+**Listings:** default corpus run, 48 arm64 TierOptimized C rows changed (46
+that took the SSA fallback, 2 hardened ones whose random draws differ),
+each 8 bytes shorter per frame; with NYANJIT_INTERNAL_OPTIMIZED=ssa, 2,248
+arm64 TierOptimized C rows (plus 5 Go-managed rows differing only in Go
+function addresses, binary layout); no other target, tier or ABI changed.
+Verification on main 308eced: vet on six targets (root and backend), host
+and backend suites by default, with nyanjit_no_split_prologue and with
+nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
+sweep, the six-target listing differential (the 48 arm64 TierOptimized C
+rows only), and QEMU root, compile and irconform on five targets. The 386
+compile run failed once, in the new listing test itself: it built its
+programs at the host's native width, so on 386 a 32-bit constant met 64-bit
+loads; a 64-bit constant fixes it (re-run on 386 under QEMU: passes).
