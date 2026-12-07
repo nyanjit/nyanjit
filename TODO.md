@@ -2568,3 +2568,17 @@ The SSA pipeline's arm64 C frames use the frame record (JOURNAL 2026-12-07
   corpus-wide check (every arm64 C frame: X29 equals SP after the prologue,
   nothing stored below SP across a call) would have caught this class at
   both tiers; the CFI round's per-instruction oracle can serve.
+
+## Multiple results: follow-ups (2026-12-08)
+
+Stage 3 of R3 is in (JOURNAL 2026-12-08 "Call-boundary Signatures, stage 3:
+multiple results and by-value Go aggregates"). Open:
+- the SSA pipeline spills and reloads every further result word and routes
+  every multi-word return through one exit: correct, not fast;
+- 386 programs with packed words or several results take the baseline
+  engine at both tiers; the SSA 386 path keeps one word per stack slot;
+- a 128-bit C result through the Go-managed gateway is still a backend
+  limit;
+- engineOnlyInput validates 386 Go programs twice in Lower;
+- the derivable *Registers string lists (R3 decision 7) are still to be
+  removed.

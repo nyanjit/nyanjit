@@ -11670,3 +11670,98 @@ rows only), and QEMU root, compile and irconform on five targets. The 386
 compile run failed once, in the new listing test itself: it built its
 programs at the host's native width, so on 386 a 32-bit constant met 64-bit
 loads; a 64-bit constant fixes it (re-run on 386 under QEMU: passes).
+
+## 2026-12-08 — Call-boundary Signatures, stage 3: multiple results and by-value Go aggregates
+
+nyancc's R3 asked for several results from Go-ABI boundaries: a value and
+an unwind status without a memory cell, and Go callers receiving `(T,
+error)`. Its reproducers failed: `Results(u, u); Return(x, y)` in a
+Go-managed function lowered to "function exceeds backend limits", and a
+two-result `Call` failed at Finish ("this version returns at most one").
+
+**Model** (approved in R3 rev 2 §6): `OpCallResult` (A the call, Imm the
+result index from 1, Bits the width) projects a call's further results; it
+directly follows its call in index order, and every result needs its
+projection. `ResultParts` holds 2 to 32 values, every return returns as
+many, and a derived Results takes the widest value per position. Go results
+follow ABIInternal: integer words from the first integer argument register,
+float words from the first FP register (at most 7 integer words on amd64,
+9 on arm64 and riscv64, 12 on ppc64le, 16 on loong64, 8 float words); on 386
+everything is in ABI0 stack slots with narrow words packed at their natural
+offsets and results after the arguments (9 words each way). C calls keep
+one result word or the 128-bit pair (OpCallResult projects its high word).
+Gated to Go 1.27 like split prologues.
+
+**Approved during the round** (the user, 2026-12-07): `func (c *Code)
+CallResults(results []uintptr, args ...uintptr) error` (host words, two per
+64-bit word on 386), and in instrument/irinterp `Options.CallResults
+func(Call) ([]uint64, error)` and `Result.Values []uint64`. The user asked
+why irinterp uses uint64 rather than uintptr: the interpreter evaluates IR
+for any target on any host, so a 64-bit result must fit on a 32-bit host;
+uintptr fits the host-word APIs (Code.Call, CallResults). A first name,
+Words, was rejected as suggesting machine words. Also approved: a
+WordPointer must have the target's pointer width at lowering
+(ErrInvalidFunction), except an entry parameter with a ParameterTypes
+entry, which on a 32-bit target lowers as a 64-bit integer word as before
+(strict rejection broke cross-lowering ValueParam programs built on a
+64-bit host for 386); Bind compares widths and kinds exactly (a call
+passing a 64-bit value to a narrower generated parameter, once accepted,
+is refused); 386 Go entries pack adjacent narrow parameters as ABI0 does
+(the old word-per-parameter layout misread them from Go callers).
+
+**Lowering.** Baseline engine, six targets: results bound to their
+registers right after the call, one parallel move at each return; result
+registers never hold pinned Vars or vector constants; 386 packs narrow
+arguments and results through EDX and stores several results at their ABI0
+offsets. SSA pipeline, five 64-bit targets: further results spill right
+after the call and reload through a compile-private selected op; every
+multi-word return jumps to one exit that loads the result registers (correct,
+not yet fast); 386 programs with packed words or several results take the
+engine at both tiers, as checkpoints do. The Bind signature encodes a
+header (parameter and result counts, pointer-live bit) and 4 bits per word,
+bound as `nyanjit.gocall.<k>.<n>.<w>`; an entry whose pointer parameter is
+live across a call is refused as a CallGo target. The pointer-liveness
+check (R1's machinery) rejects a Go pointer word live across a call, stored
+without StorePointer, set into a Var or exported from a scope in a calling
+function, or passed to C. Code.Func and LeafFunc accept several results and
+by-value strings, slices, interfaces, structs and one-element arrays, kinds
+strict, bools rejected, 386 field offsets checked.
+
+**Bugs found on the way:** the SSA pipeline accepted a C-ABI return of
+several words other than the 128-bit pair and failed late (the Stream
+checker disagreed with sealing; now a backend limit); CallResults
+round-tripped float32 results through float64, which canonicalized NaNs on
+riscv64 (QEMU caught it) and quieted signalling NaNs on arm64.
+
+**Tests.** nyancc's reproducers in all three pipelines on six targets;
+(int64, error) with nil, fresh and global errors under concurrent GC; mixed
+float and integer results reordered; strings, slices, interfaces and
+structs by value; group recursion with several results and refused
+mismatches; the pointer rules and the Bind refusal; a GOGC=1 gccheckmark
+child returning objects with finalizers; 386 packing; register limits per
+target; the C pair; the width rule both ways; CallResults kinds, widths, 386
+splitting and NaNs; irinterp's OpCallResult; new irconform cases
+(multi/returns, returns-branch, go-call) checked against generated code in
+every conformance configuration and the SSA pipeline; TestMultiResultFuzz,
+200 seeds of random result shapes at both tiers against irinterp. Planted
+faults (all caught): amd64 result registers swapped, a 386 packed argument
+at its own word, Bind ignoring kinds, the liveness check removed, a ppc64le
+signed C argument zero-extended, a narrow projection not extended, an
+unprojected result accepted, WordsOf accepting [2]int64, derived parameters
+reordered, the width rule or its exemption removed, CallResults' signed
+narrow result zero-extended or its Go path disabled or its float32 round
+trip, irinterp reading the wrong word, irconform's multi path disabled, the
+SSA C multi-word limit removed.
+
+**Listings** against main: no change in any non-Go-ABI variant; on every
+target 200 Go-ABI variants go from a limit error to OK (two-word returns now
+accepted); on 386, 1,536 Go-variant listings change between OK hashes (the
+ABI0 packing); new keys come from the multi/ cases.
+Verification on main 4b9b4df: vet on six targets (root and backend), host
+and backend suites by default, with nyanjit_no_split_prologue and with
+nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
+sweep, the six-target listing differential against a fresh copy of main
+(200 rows per target from a limit error to OK, 1,536 386 rows between OK
+hashes, 28 new rows; nothing went from OK to an error), and QEMU root,
+compile and irconform on amd64, 386, riscv64, loong64 and ppc64le: all
+pass.
