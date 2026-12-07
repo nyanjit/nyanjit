@@ -168,7 +168,12 @@ func TestUnitManagedGatewayOffsets(t *testing.T) {
 		t.Fatal(err)
 	}
 	legacyBytes, err := legacy.Bytes(nil)
-	if err != nil || !bytes.Equal(legacyBytes, u.emission.Bytes) {
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The template links the split prologue's morestack call.
+	emitted, _, err := linkMorestack(u.emission.Bytes, u.emission.Relocations)
+	if err != nil || !bytes.Equal(legacyBytes, emitted) {
 		t.Fatalf("native gateway bytes changed: %v", err)
 	}
 }

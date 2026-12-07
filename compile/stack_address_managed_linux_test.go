@@ -180,11 +180,10 @@ func TestStackAddressManagedCalls(t *testing.T) {
 	run := func(t *testing.T) {
 		for name, f := range managedFuncs() {
 			t.Run(name, func(t *testing.T) {
-				if runtime.GOARCH == "ppc64le" && name == "C" {
-					// A ppc64le C entry saves every nonvolatile register:
-					// with the Vars and calls here the frame needs over 700
-					// bytes even with one-word areas, above the 640-byte
-					// managed-frame limit.
+				// A ppc64le C entry saves every nonvolatile register: with
+				// the Vars and calls here its frame needs over 700 bytes,
+				// which its split prologue allows.
+				if runtime.GOARCH == "ppc64le" && name == "C" && !compile.SplitPrologues {
 					t.Skip("ppc64le managed C frame exceeds the managed-frame limit")
 				}
 				build, words := stackAddressManaged[[8]uint64](mover, shallow), 8

@@ -66,13 +66,22 @@ func controlSize(ins *machine.Instruction) int {
 
 // Control implements OpStackPointer (MOV ra, RSP), OpSetStackPointer (MOV
 // RSP, ra), OpLocalAddress (LEA ra, [RIP+disp32] with disp32 = Imm-7),
-// OpJumpRegister (JMP ra) and OpTrap (UD2).
+// OpJumpRegister (JMP ra) and OpTrap (UD2), and the split prologue's
+// OpStackCheck and OpMoreStack (split.go).
 func (e *ByteAssembler) Control(ins machine.Instruction) error {
-	if !isControl(ins.Op) {
+	if !isControl(ins.Op) && !isSplit(ins.Op) {
 		return machine.ErrUnsupportedOperation
 	}
 	if !e.require(validVisitFields(&ins) && validInstructionRegisters(&ins)) {
 		return e.err
+	}
+	if isSplit(ins.Op) {
+		code, ok := splitCode(e.code, &ins, e.pc, true)
+		if !e.require(ok) {
+			return e.err
+		}
+		e.code = code
+		return nil
 	}
 	code, ok := controlCode(e.code, &ins)
 	if !e.require(ok) {
@@ -87,6 +96,10 @@ func (e *TextAssembler) Control(ins machine.Instruction) error {
 		return err
 	}
 	clearUnused(&ins)
+	if isSplit(ins.Op) {
+		e.splitText(ins)
+		return nil
+	}
 	size := controlSize(&ins)
 	a := amd64Name(ins.A)
 	switch ins.Op {

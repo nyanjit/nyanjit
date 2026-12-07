@@ -67,7 +67,10 @@ type baselineUnit struct {
 	// (baselineEngine.vectorInstruction).
 	vshuffles [][2]uint64
 	// sequences are the engine's checkpoint sequences (pkSequence).
-	sequences  []bSequence
+	sequences []bSequence
+	// splitSlow is the label of a Go-managed function's split prologue
+	// slow path (split_prologue.go), or -1.
+	splitSlow  int32
 	poolBase   int
 	tableBase  int // the embedded table's PC, or 0 without one
 	code       []byte
@@ -225,6 +228,14 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		start--
 	}
 	start -= e.calleeSaves(nil, pkSpill, saved, uint64(saveBase)) + e.stack.zeroRecords()
+	var split baselineSplit
+	if splitManaged(&e.options) {
+		// The entry's label and the stack check (split_prologue.go).
+		start -= 2
+		if split, err = e.splitPrologue(frame); err != nil {
+			return nil, err
+		}
+	}
 	pro := a.main[start:start]
 	add := func(p bPhys) {
 		// Sized in place: &p passed to the interface method would escape.
@@ -232,6 +243,10 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		if q := &pro[len(pro)-1]; q.sz == 0 {
 			q.sz = uint8(e.arch.size(e, q))
 		}
+	}
+	if splitManaged(&e.options) {
+		add(bPhys{k: pkLabel, imm: uint64(split.entry)})
+		add(split.check)
 	}
 	if frame > 0 {
 		add(bPhys{k: pkFrameEnter, sub: form, imm: uint64(frame)})
@@ -259,6 +274,12 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		add(bPhys{k: pkTailCall, sub: form, imm: uint64(frame), w: tail.words})
 	}
 	pro = append(pro, a.stubs...)
+	if splitManaged(&e.options) {
+		// The slow path goes last.
+		for _, p := range split.slow {
+			add(p)
+		}
+	}
 	if e.frameValues {
 		if err := e.fixFrameValues(pro, frame, form); err != nil {
 			return nil, err
@@ -272,7 +293,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		pro = e.inlineEpilogue(pro, body)
 	}
 	if e.options.Harden {
-		pro = e.insertBarriers(pro, a.epilogue)
+		pro = e.insertBarriers(pro, a.epilogue, split.entry, split.slowLabel)
 	}
 	if allocationCheckEnabled {
 		if checkErr := checkBaselineAllocationFrame(e, pro, slots); checkErr != nil {
@@ -381,6 +402,10 @@ func (e *baselineEngine) finish() (*Unit, error) {
 			pc += int(p.sz)
 		}
 	}
+	if splitManaged(&e.options) {
+		// The check branches to the slow path, now laid out.
+		e.seqs[split.check.imm].ins[0].Disp = uint64(s.labels[split.slowLabel])
+	}
 	code := size
 	s.poolBase = 0
 	if len(s.pool) != 0 {
@@ -421,17 +446,10 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	if e.partsReturns != 0 && o.ABI != abi.C {
 		return nil, ErrBackendLimit
 	}
-	target := newMachineTarget(*o)
-	words := make([]int, len(e.params))
-	regBits := int(target.RegisterBits())
-	for k := range words {
-		words[k] = (int(e.recs[e.params[k]].bits) + regBits - 1) / regBits
-	}
-	entry, err := entryLayout(target, words)
+	entry, err := e.entryLayoutNow()
 	if err != nil {
 		return nil, err
 	}
-	entry = e.floatEntryLayout(entry)
 	// One allocation holds the Unit and its baseline part.
 	storage := &baselineUnitStorage{}
 	u := &storage.base
@@ -441,7 +459,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		pool: slices.Clone(s.pool), poolBase: s.poolBase, tableBase: s.tableBase, vshuffles: slices.Clone(e.vshuffles), sequences: slices.Clone(e.seqs),
 		code: out.Bytes(), relocs: slices.Clone(out.Relocations()),
 		arity: len(e.params), paramTypes: e.paramTypes, finalizers: e.finalizers, boundary: e.f.Context.boundary(), native: e.target.native,
-		entry: entry,
+		entry: entry, splitSlow: -1,
 		facts: baselineFacts{
 			blocks: len(e.blocks), frame: frame, slots: slots,
 			used: a.used, callers: a.callers, flags: a.flags, framedCall: a.hasCall,
@@ -460,6 +478,9 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	}
 	if e.options.ManagedCalls {
 		u.managed = e.managedUnit()
+	}
+	if splitManaged(&e.options) {
+		u.splitSlow = split.slowLabel
 	}
 	storage.unit = Unit{baseline: u, view: baselineReport{u}, options: e.options, boundary: u.boundary}
 	return &storage.unit, nil
@@ -561,11 +582,11 @@ func (u *baselineUnit) exceedsGoroutineStack(f Func) bool {
 }
 
 // exceedsGoroutineStack reports whether f is an entry for a goroutine stack
-// (a context other than ContextForeign and ContextExternal) whose stack use
-// exceeds what a Template's Bind accepts: 640 bytes, 240 on 386
-// (execution.NewCode).
+// without a split prologue (ContextNative, and ContextGoManaged in a build
+// without split prologues) whose stack use exceeds what a Template's Bind
+// accepts: 640 bytes, 240 on 386 (execution.NewCode).
 func exceedsGoroutineStack(f Func, architecture string, bytes int) bool {
-	if f.Context == ContextForeign || f.Context == ContextExternal {
+	if f.Context == ContextForeign || f.Context == ContextExternal || f.Context == ContextGoManaged && splitPrologues {
 		return false
 	}
 	limit := 640
@@ -645,6 +666,9 @@ func (u *baselineUnit) buildReport() abi.EmissionReport {
 	}
 	if own {
 		adjust.adjustReport(u, &r)
+	}
+	if splitManaged(o) {
+		splitReport(&r)
 	}
 	return r
 }
@@ -763,7 +787,7 @@ func (u *baselineUnit) templateFor(view abi.Report) (*execution.Template, error)
 			emission.Bytes, emission.Relocations = code, relocs
 		}
 		u.template = newExecutableTemplate(emission, view, u.arity, u.paramBits, u.paramTypes, u.finalizers, u.options.ABI,
-			u.boundary == boundaryForeign, false, u.boundary == boundaryExternal, nil, u.options.Harden)
+			u.boundary == boundaryForeign, false, u.boundary == boundaryExternal, nil, nil, u.options.Harden)
 	})
 	return u.template, u.templateErr
 }

@@ -237,6 +237,8 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 			return 0
 		}
 		return 4
+	case machine.OpStackCheck, machine.OpMoreStack:
+		return splitSize(&ins)
 	}
 	// Only GP instructions and literal data remain. Validate their common
 	// fields directly, then validate operands in the same dispatch that sizes
@@ -485,6 +487,21 @@ func ImplicitWrites(ins machine.Instruction) []backend.Register {
 		return nil
 	case machine.OpJumpTable:
 		return []backend.Register{16, 17}
+	case machine.OpStackCheck:
+		// The guard is loaded into X16 and SP-(Imm-128) built in X17.
+		if splitSize(&ins) == 0 {
+			return nil
+		}
+		if ins.Imm <= 128 {
+			return []backend.Register{16}
+		}
+		return []backend.Register{16, 17}
+	case machine.OpMoreStack:
+		// MOV X3, X30 before the call, which writes X30.
+		if splitSize(&ins) == 0 {
+			return nil
+		}
+		return []backend.Register{3, 30}
 	case machine.OpOnesCount:
 		// The AdvSIMD count works in V31.
 		if PhysicalSize(ins, abi.StackNoUse, 0) == 0 {

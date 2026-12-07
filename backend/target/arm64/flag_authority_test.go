@@ -10,7 +10,7 @@ import (
 // legacyWritesFlags is the independent pre-consolidation boolean oracle.
 func legacyWritesFlags(ins machine.Instruction) bool {
 	switch ins.Op {
-	case machine.OpCarryBit, machine.OpWordCarry, machine.OpShiftBy, machine.OpDec, machine.OpSelect, machine.OpSyscall, machine.OpCallC, machine.OpCallGo, machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpFloatCompare,
+	case machine.OpCarryBit, machine.OpWordCarry, machine.OpShiftBy, machine.OpDec, machine.OpSelect, machine.OpSyscall, machine.OpCallC, machine.OpCallGo, machine.OpStackCheck, machine.OpMoreStack, machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpFloatCompare,
 		machine.OpJumpTable, machine.OpCompareSet:
 		return true
 	case machine.OpDivide:

@@ -27,6 +27,12 @@ func fillCode(mem, code []byte, relocate func([]byte) error) error {
 
 func unmapCode(mem []byte) error { return syscall.Munmap(mem) }
 
+// reserveCode maps size writable bytes for code whose contents depend on
+// where it is mapped; fillCode then seals it.
+func reserveCode(size int) ([]byte, error) {
+	return syscall.Mmap(-1, 0, size, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_PRIVATE|syscall.MAP_ANON)
+}
+
 func pageSize() int { return syscall.Getpagesize() }
 
 // reserveArena reserves inaccessible address space without committing memory.

@@ -130,8 +130,16 @@ and is never allocatable. Each target's FORMS.md records its rules.
 **Go frames.** Generated code that calls Go functions must run in a frame the
 Go unwinder can walk. Each target's `GoFrame` builds the `goregister.Frame`
 for a laid-out function; set its name, argument bytes and `PointerFree`, and
-pass it to `goregister.Register` (through `execution.NewCode`'s registrar).
-Go calls must happen inside an open frame.
+pass it to `goregister.Register` (through `execution.NewCode`'s registrar),
+which takes a slice: several functions laid out back to back (each from its
+`Offset`, at least 16 bytes) register as one module. Go calls must happen
+inside an open frame. Without a stack check a frame must fit Go's nosplit
+allowance (640 bytes, 240 on 386). A function that begins with Go's split
+prologue, `machine.OpStackCheck` at SP delta zero branching to a slow path
+that stores the register arguments to the caller's spill area, calls
+`machine.OpMoreStack` and restarts, may set `Frame.Splittable` and use up to
+1 MiB; its SP table must give delta zero on the slow path too. Each target's
+FORMS.md lists the two operations' forms, registers and reach (Go 1.27).
 
 **C calls from Go-managed code.** `execution.CallForeign` performs the
 runtime-aware Go-to-C transition (through purego). Generated code running in

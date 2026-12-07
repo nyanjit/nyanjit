@@ -41,9 +41,13 @@ func round12RetryFixture(t *testing.T, name string) *ir.Program {
 // Online and at 640 with the direct walk. Their byte plans fit 640.
 var round12ManagedFixtures = []string{"loong64-managed-frame.json", "loong64-managed-control-frame.json"}
 
-// An ordinary managed plan can lower successfully above the managed-frame
-// limit; only callable-template construction used to reject it.
+// A managed plan above the former 640-byte managed-frame limit is final:
+// Go-managed frames have split prologues, so neither Lower nor Template
+// retries it with the narrow-memory byte plan any more.
 func TestRound12ManagedNarrowFrameRetry(t *testing.T) {
+	if !splitPrologues {
+		t.Skip("needs split prologues (split_gate_go127.go)")
+	}
 	WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's narrow-memory frame retry
 	// The fixtures' frames come from their Var homes.
 	withoutVarPromotion(t)
@@ -57,7 +61,133 @@ func TestRound12ManagedNarrowFrameRetry(t *testing.T) {
 			}
 			f := Func{ABI: abi.C, Context: ContextGoManaged, AssumePointerFree: true, Stack: StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 8192}, Harden: harden}
 			o := mustTarget(t, spec).options(f)
-			limit := newMachineTarget(o).ManagedFrameLimit()
+			const limit = 640 // the nosplit frame limit of a 64-bit target
+			input, err := inputForLowering(p, true, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			native, err := lowerUnitInputOnce(input, o, emitLayoutText, boundaryManaged)
+			if err != nil {
+				t.Fatal(err)
+			}
+			unit, err := lowerUnit(p, spec, f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			report := unit.Report()
+			if native.report.StackBytes > limit {
+				retried++
+			}
+			if report.StackBytes() != native.report.StackBytes || report.LoweringStats().NarrowMemoryRetries != 0 {
+				t.Fatalf("%s Harden=%v: frame=%d %+v, want the native plan's %d", name, harden, report.StackBytes(), report.LoweringStats(), native.report.StackBytes)
+			}
+			listing, err := unit.Listing()
+			if err != nil {
+				t.Fatal(err)
+			}
+			compatibility, err := lowerListing(p, spec, f)
+			if err != nil || !harden && compatibility != listing {
+				t.Fatalf("listing mismatch: %v", err)
+			}
+			template, err := unit.Template()
+			if runtime.GOOS == "linux" && runtime.GOARCH == "loong64" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(template.Report().Snapshot(), report.Snapshot()) {
+					t.Fatal("Template report changed retry plan")
+				}
+				repeated, err := unit.Template()
+				if err != nil || repeated != template {
+					t.Fatalf("repeated Template=%p,%v", repeated, err)
+				}
+			} else if !errors.Is(err, ErrUnsupported) {
+				t.Fatalf("cross Template=%v", err)
+			}
+			if !reflect.DeepEqual(unit.Report().Snapshot(), report.Snapshot()) {
+				t.Fatal("Template mutated Unit report")
+			}
+		}
+	}
+	if retried == 0 {
+		t.Fatal("no fixture exceeds the managed-frame limit natively")
+	}
+}
+
+// 386-1720001128 fits a 128-byte frame only through the byte plan under
+// either allocator; the managed fixtures, whose frames are split, never
+// retry.
+func TestRound12NarrowMemoryRetryStatistics(t *testing.T) {
+	if !splitPrologues {
+		t.Skip("needs split prologues (split_gate_go127.go)")
+	}
+	WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's narrow-memory retry
+	// The fixtures' frames come from their Var homes.
+	withoutVarPromotion(t)
+	managed := 0
+	for _, name := range append([]string{"386-1720001128.json"}, round12ManagedFixtures...) {
+		p := round12RetryFixture(t, name)
+		spec := TargetSpec{Architecture: "386"}
+		f := Func{Stack: StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 128}}
+		if strings.HasPrefix(name, "loong64-") {
+			spec.Architecture = "loong64"
+			f.Context = ContextGoManaged
+			f.AssumePointerFree = true
+			f.Stack.BytesAvailable = 8192
+		}
+		unit, err := lowerUnit(p, spec, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stats := unit.Report().LoweringStats()
+		if spec.Architecture == "loong64" {
+			if stats.NarrowMemoryRetries != 0 {
+				t.Fatalf("%s: a split frame retried: %+v", name, stats)
+			}
+			managed++
+			continue
+		}
+		if stats.NarrowMemoryRetries != 1 {
+			t.Fatalf("%s: %+v", name, stats)
+		}
+		source, _, err := legalizeVectorsWithMemoryFallback(p, mustTarget(t, spec).options(f), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plain, err := lowerUnit(source, spec, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expected := plain.Report().LoweringStats()
+		if expected.NarrowMemoryRetries != 0 || stats.Retries != expected.Retries || stats.Allocations != expected.Allocations {
+			t.Fatalf("narrow retry must be separate from speculative allocation retries: actual=%+v byte-plan=%+v", stats, expected)
+		}
+	}
+	if managed != len(round12ManagedFixtures) {
+		t.Fatalf("%d managed fixtures lowered, want %d", managed, len(round12ManagedFixtures))
+	}
+}
+
+// An ordinary managed plan can lower successfully above the managed-frame
+// limit; only callable-template construction used to reject it.
+func TestRound12ManagedNarrowFrameRetryWithoutSplitPrologues(t *testing.T) {
+	if splitPrologues {
+		t.Skip("split prologues replace this behaviour (split_gate_go127.go)")
+	}
+	WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's narrow-memory frame retry
+	// The fixtures' frames come from their Var homes.
+	withoutVarPromotion(t)
+	spec := TargetSpec{Architecture: "loong64"}
+	retried := 0
+	for _, name := range round12ManagedFixtures {
+		p := round12RetryFixture(t, name)
+		for _, harden := range []bool{false, true} {
+			if harden && p.Control != nil {
+				continue // loong64 hardens no control flow
+			}
+			f := Func{ABI: abi.C, Context: ContextGoManaged, AssumePointerFree: true, Stack: StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 8192}, Harden: harden}
+			o := mustTarget(t, spec).options(f)
+			limit := managedNosplitLimit(newMachineTarget(o))
 			input, err := inputForLowering(p, true, o)
 			if err != nil {
 				t.Fatal(err)
@@ -117,7 +247,10 @@ func TestRound12ManagedNarrowFrameRetry(t *testing.T) {
 
 // 386-1720001128 fits a 128-byte frame only through the byte plan under
 // either allocator; each allocator also retries one managed fixture.
-func TestRound12NarrowMemoryRetryStatistics(t *testing.T) {
+func TestRound12NarrowMemoryRetryStatisticsWithoutSplitPrologues(t *testing.T) {
+	if splitPrologues {
+		t.Skip("split prologues replace this behaviour (split_gate_go127.go)")
+	}
 	WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's narrow-memory retry
 	// The fixtures' frames come from their Var homes.
 	withoutVarPromotion(t)

@@ -84,6 +84,80 @@ func lp64PressureProgram(t *testing.T, count int) (*ir.Program, uint64) {
 }
 
 func TestLP64ManagedFrameAtLimit(t *testing.T) {
+	if !compile.SplitPrologues {
+		t.Skip("needs split prologues (split_gate_go127.go)")
+	}
+	fn := compile.Func{ABI: abi.C, Context: compile.ContextGoManaged, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}, AssumePointerFree: true}
+	foundLimit, foundAbove := false, false
+	for count := 1; count <= 80; count++ {
+		p, want := lp64PressureProgram(t, count)
+		// The lowering report gives the frame size without the managed-frame
+		// limit check that encoding a template applies.
+		report, err := lowerReport(p, managedSpec(), fn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		size := report.StackBytes()
+		t.Logf("integers=%d frame=%d", count, size)
+		if size < 640 {
+			continue
+		}
+		// Frames above the former 640-byte managed-frame limit bind and run
+		// too: the split prologue grows the stack for them.
+		template, err := lowerTemplate(p, managedSpec(), fn)
+		if err != nil {
+			t.Fatalf("frame %d: %v", size, err)
+		}
+		c, err := template.Bind(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := c.Call(execution.Words(uintptr(math.Float64bits(2.5)))...)
+		c.Close()
+		if err != nil || uint64(got) != want {
+			t.Fatalf("frame %d got %#x,%v want %#x", size, got, err, want)
+		}
+		t.Logf("%d-byte frame with %d live integers and 14 FP values survives three Go calls, GC and stack growth", size, count)
+		if size == 640 {
+			foundLimit = true
+		} else {
+			foundAbove = true
+			break
+		}
+	}
+	if !foundLimit || !foundAbove {
+		t.Fatalf("missing exact boundary coverage: limit=%v above=%v", foundLimit, foundAbove)
+	}
+}
+
+func TestLP64ManagedLeafAvoidsCallSaveSet(t *testing.T) {
+	b := n.NewBuilder()
+	b.Return(b.Add(b.Param(), b.Const(1)))
+	p, err := testFinishRaw(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template, err := lowerTemplate(p, managedSpec(), compile.Func{ABI: abi.C, Context: compile.ContextGoManaged, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}, AssumePointerFree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size := template.Report().StackBytes(); size != 0 {
+		t.Fatalf("leaf needs no frame, got %d bytes", size)
+	}
+	c, err := template.Bind(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if got, err := c.Call(execution.Words(41)...); err != nil || got != 42 {
+		t.Fatalf("got%d,%v", got, err)
+	}
+}
+
+func TestLP64ManagedFrameAtLimitWithoutSplitPrologues(t *testing.T) {
+	if compile.SplitPrologues {
+		t.Skip("split prologues replace this behaviour (split_gate_go127.go)")
+	}
 	fn := compile.Func{ABI: abi.C, Context: compile.ContextGoManaged, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}, AssumePointerFree: true}
 	foundLimit, foundAbove := false, false
 	for count := 1; count <= 80; count++ {
@@ -124,29 +198,5 @@ func TestLP64ManagedFrameAtLimit(t *testing.T) {
 	}
 	if !foundLimit || !foundAbove {
 		t.Fatalf("missing exact boundary coverage: limit=%v above=%v", foundLimit, foundAbove)
-	}
-}
-
-func TestLP64ManagedLeafAvoidsCallSaveSet(t *testing.T) {
-	b := n.NewBuilder()
-	b.Return(b.Add(b.Param(), b.Const(1)))
-	p, err := testFinishRaw(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	template, err := lowerTemplate(p, managedSpec(), compile.Func{ABI: abi.C, Context: compile.ContextGoManaged, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}, AssumePointerFree: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if size := template.Report().StackBytes(); size != 0 {
-		t.Fatalf("leaf needs no frame, got %d bytes", size)
-	}
-	c, err := template.Bind(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
-	if got, err := c.Call(execution.Words(41)...); err != nil || got != 42 {
-		t.Fatalf("got%d,%v", got, err)
 	}
 }

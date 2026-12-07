@@ -50,13 +50,25 @@ func controlWord(ins *machine.Instruction) (uint32, bool) {
 
 // Control implements OpStackPointer (MOV Xa, SP), OpSetStackPointer (MOV
 // SP, Xa), OpLocalAddress (ADR Xa, #Imm), OpJumpRegister (BR Xa) and
-// OpTrap (BRK #Imm). Each is one instruction word.
+// OpTrap (BRK #Imm), each one instruction word, and the split prologue's
+// OpStackCheck and OpMoreStack (split.go).
 func (e *ByteAssembler) Control(ins machine.Instruction) error {
-	if !isControl(ins.Op) {
+	if !isControl(ins.Op) && !isSplit(ins.Op) {
 		return machine.ErrUnsupportedOperation
 	}
 	if !e.require(validVisitFields(&ins)) {
 		return e.err
+	}
+	if isSplit(ins.Op) {
+		if !e.require(validInstructionRegisters(&ins)) {
+			return e.err
+		}
+		words, ok := splitWords(&ins, e.pc, true)
+		if !e.require(ok) {
+			return e.err
+		}
+		e.words = append(e.words, words...)
+		return nil
 	}
 	if ins.Op != machine.OpTrap && !e.requireRegister(xn, uint32(ins.A)) {
 		return e.err
@@ -74,6 +86,10 @@ func (e *TextAssembler) Control(ins machine.Instruction) error {
 		return err
 	}
 	clearUnused(&ins)
+	if isSplit(ins.Op) {
+		e.splitText(ins)
+		return nil
+	}
 	a := registerName(xn, uint32(ins.A), 64)
 	switch ins.Op {
 	case machine.OpStackPointer:

@@ -454,6 +454,37 @@ A is a GP register other than x0, which reads as zero, and x2 (SP).
 | `OpTrap` | `Imm=0` | 4 | `ebreak`: a breakpoint fault (SIGTRAP on Linux). |
 | `OpTrap` | `Imm=1` | rejected | Imm must be 0. |
 
+## Split prologue
+
+These operations make Go's split prologue (`OpStackCheck`, see the
+machine.OpStackCheck doc) and its slow path's call of
+`runtime.morestack_noctxt` (`OpMoreStack`). `OpStackCheck` reads Imm, the
+frame's stack-pointer drop F (0 to 1 MiB), and Disp, the PC of its branch
+target (the doc's Label), relative to the code as branch targets are. Its size
+depends on Imm alone, in three classes; an encoder rejects a Disp out of
+reach. With x = Imm-128, it branches when `SP-x` (or `SP` when Imm <= 128) is not
+above `g.stackguard0`, unsigned, and for the large class also when the
+subtraction wraps. g is X27 and `g.stackguard0` is at `16(X27)`. X6 holds the
+guard and X7 `SP-x`; both are scratch in the Go and the C ABI. RISC-V has no
+flags. The sequence skips a `jal x0, Label` when the frame fits, so Label must
+be within the JAL's ±1 MiB. The medium class takes x up to 2048, which one
+ADDI subtracts; larger frames take the large class. All words are
+uncompressed. `OpMoreStack` is `jalr x5, 0(A)`: X5 carries the return address
+into the slow path, and RA keeps the caller's.
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpStackCheck` | `Imm=128 Disp=64` | 12 | Small (Imm <= 128): `ld x6, 16(x27); bltu x6, x2, +8; jal x0, Label`. |
+| `OpStackCheck` | `Imm=0 Disp=64` | 12 | A frameless function takes the small class. |
+| `OpStackCheck` | `Imm=2176 Disp=64` | 16 | Medium (x <= 2048): `ld x6, 16(x27); addi x7, x2, -x; bltu x6, x7, +8; jal x0, Label`. |
+| `OpStackCheck` | `Imm=2177 Disp=64` | 28 | Large: `ld x6, 16(x27); lui x7, hi; addi x7, x7, lo; sub x7, x2, x7; bltu x2, x7, +8 (wrapped: to the jal); bltu x6, x7, +8; jal x0, Label`. |
+| `OpStackCheck` | `Imm=1048576 Disp=64` | 28 | The largest frame, 1 MiB. |
+| `OpStackCheck` | `Imm=1048577 Disp=64` | rejected | Imm is bounded to 1 MiB. |
+| `OpStackCheck` | `Imm=128 Disp=2097152` | rejected | Label must be within ±1 MiB of the JAL. |
+| `OpMoreStack` | `A=6` | 4 | `jalr x5, 0(x6)`: A holds `runtime.morestack_noctxt`'s address. |
+| `OpMoreStack` | `A=0` | rejected | A must not be x0. |
+| `OpMoreStack` | `A=2` | rejected | A must not be SP. |
+
 ## Atomics
 
 `OpAtomic` performs the sequentially consistent atomic `Arith`

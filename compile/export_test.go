@@ -90,3 +90,7 @@ func WithoutDirectFPReports(t interface{ Cleanup(func()) }) {
 	directFPReports = false
 	t.Cleanup(func() { directFPReports = old })
 }
+
+// SplitPrologues reports whether Go-managed functions get split prologues
+// in this build (split_gate_go127.go).
+const SplitPrologues = splitPrologues

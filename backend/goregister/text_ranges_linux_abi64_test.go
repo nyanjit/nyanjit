@@ -41,7 +41,7 @@ func TestRegisterRejectsTouchingTextRanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	frame := Frame{CodeBytes: page, PointerFree: true, SP: []SPPoint{{PC: 0, Delta: 0}}}
-	linked, err := Register(mem[:page], frame)
+	linked, err := Register(mem[:page], []Frame{frame})
 	if err != nil || !linked {
 		if !linked {
 			syscall.Munmap(mem)
@@ -49,7 +49,7 @@ func TestRegisterRejectsTouchingTextRanges(t *testing.T) {
 		t.Fatalf("first registration: linked=%t %v", linked, err)
 	}
 	// The first page is now retained by the runtime; the mapping stays allocated.
-	linked, err = Register(mem[page:], frame)
+	linked, err = Register(mem[page:], []Frame{frame})
 	if linked || !errors.Is(err, ErrInvalidFrame) {
 		t.Fatalf("touching registration: linked=%t err=%v", linked, err)
 	}

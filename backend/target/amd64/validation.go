@@ -208,6 +208,8 @@ func validSizeFields(i *machine.Instruction) bool {
 		return validPrefetch(*i)
 	case machine.OpStackPointer, machine.OpSetStackPointer, machine.OpLocalAddress, machine.OpJumpRegister, machine.OpTrap:
 		return controlSize(i) != 0
+	case machine.OpStackCheck, machine.OpMoreStack:
+		return splitSize(i) != 0
 	case machine.OpBinaryImmediate:
 		return (Policy{}).CanBinaryImmediate(i.Arithmetic, i.Bits, i.Imm)
 	case machine.OpBinary:

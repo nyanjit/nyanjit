@@ -196,7 +196,9 @@ func TestGoEntryReportsPreservedRegisterWrites(t *testing.T) {
 				found = true
 			}
 		}
-		if found != (flavor == abi.Go) {
+		// A C entry restores them, except that its split prologue's slow
+		// path may let Go code change them first (compile's splitReport).
+		if found != (flavor == abi.Go || compile.SplitPrologues) {
 			t.Fatalf("ABI%d report hides writes or exposes saved registers: %v", flavor, template.Report().ClobberedRegisters())
 		}
 		c, err := template.Bind(nil)

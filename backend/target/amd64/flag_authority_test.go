@@ -19,7 +19,7 @@ func legacyWritesFlags(ins machine.Instruction) bool {
 		return true
 	case machine.OpOnesCount:
 		return true // POPCNT writes all six arithmetic flags
-	case machine.OpTailCall:
+	case machine.OpTailCall, machine.OpStackCheck, machine.OpMoreStack:
 		return true
 	case machine.OpIntToFloat, machine.OpFloatToInt:
 		return convertWritesFlags(ins)

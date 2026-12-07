@@ -316,12 +316,21 @@ func (e *baselineEngine) clampWide(loc int16, w uint8) {
 	}
 }
 
+// barrierLabel reports whether p is a label that takes a barrier: not the
+// epilogue's, a tail call's, or a split prologue's entry and slow path
+// (split_prologue.go), which only the stack check and the slow path's
+// unconditional jump reach, and which spill nothing but the arguments.
+func (e *baselineEngine) barrierLabel(p *bPhys, epilogue, entry, slow int32) bool {
+	return p.k == pkLabel && p.imm != uint64(epilogue) && !e.tailEpilogue(p.imm) &&
+		!(splitManaged(&e.options) && (p.imm == uint64(entry) || p.imm == uint64(slow)))
+}
+
 // insertBarriers returns ps with a speculation barrier after every label
 // but the epilogue's, which only returning blocks jump to.
-func (e *baselineEngine) insertBarriers(ps []bPhys, epilogue int32) []bPhys {
+func (e *baselineEngine) insertBarriers(ps []bPhys, epilogue, entry, slow int32) []bPhys {
 	n := 0
 	for i := range ps {
-		if ps[i].k == pkLabel && ps[i].imm != uint64(epilogue) && !e.tailEpilogue(ps[i].imm) {
+		if e.barrierLabel(&ps[i], epilogue, entry, slow) {
 			n++
 		}
 	}
@@ -333,7 +342,7 @@ func (e *baselineEngine) insertBarriers(ps []bPhys, epilogue int32) []bPhys {
 	out := make([]bPhys, 0, len(ps)+n)
 	for i := range ps {
 		out = append(out, ps[i])
-		if ps[i].k == pkLabel && ps[i].imm != uint64(epilogue) && !e.tailEpilogue(ps[i].imm) {
+		if e.barrierLabel(&ps[i], epilogue, entry, slow) {
 			out = append(out, barrier)
 		}
 	}

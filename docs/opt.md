@@ -78,7 +78,8 @@ programs grow several-fold, especially on 386; the baseline tier can shrink
 on those same programs.
 
 A rewritten program can exceed the stack budget, `nyanjit.Compile`'s separate
-default call-frame limit (640 bytes, or 240 on 32-bit hosts), or an allocation
+call-frame limit for `ContextNative` entries (640 bytes, or 240 on 32-bit
+hosts; Go-managed frames have split prologues), or an allocation
 limit where the original compiled. `Lower` accepting a program does not
 establish that `nyanjit.Compile` can make it callable. An allocation limit
 reports `compile.ErrBackendLimit`. Compile the original when the rewritten

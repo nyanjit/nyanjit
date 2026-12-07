@@ -40,7 +40,7 @@ func ModifiedFlags(ins machine.Instruction) machine.FlagMask {
 		if ins.Arithmetic != op.OpRotateLeft && ins.Arithmetic != op.OpRotateRight {
 			return all
 		}
-	case machine.OpSelect, machine.OpCallC, machine.OpCallGo, machine.OpSyscall, machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpFloatCompare, machine.OpJumpTable, machine.OpCompareSet:
+	case machine.OpSelect, machine.OpCallC, machine.OpCallGo, machine.OpStackCheck, machine.OpMoreStack, machine.OpSyscall, machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpFloatCompare, machine.OpJumpTable, machine.OpCompareSet:
 		return all
 	}
 	return 0

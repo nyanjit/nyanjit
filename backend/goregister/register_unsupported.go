@@ -4,7 +4,7 @@ package goregister
 
 func Supported() bool { return false }
 
-func Register(_ []byte, _ Frame) (bool, error) { return false, ErrUnsupported }
+func Register(_ []byte, _ []Frame) (bool, error) { return false, ErrUnsupported }
 
 func RegisteredFunctions() (int, int) { return 0, MaxRegisteredFunctions }
 

@@ -139,70 +139,79 @@ func TestStackAreaBytesAvailable(t *testing.T) {
 	}
 }
 
-// A Go-managed frame holds the areas within the managed-frame limit (640
-// bytes on 64-bit targets, 240 on 386): Template returns a *LimitError
-// beyond it, never a crash, and the frames below it run.
-func TestStackAreaManagedFrameLimit(t *testing.T) {
+// A Go-managed frame holds its areas at any size: its split prologue grows
+// the goroutine stack, so the former managed-frame limit (640 bytes on
+// 64-bit targets, 240 on 386) is gone, also on a fresh goroutine.
+func TestStackAreaManagedLargeFrames(t *testing.T) {
+	if !compile.SplitPrologues {
+		t.Skip("needs split prologues (split_gate_go127.go)")
+	}
 	if !goregister.Supported() {
 		t.Skip("runtime module layout is unsupported")
 	}
 	bits := pointerBits(runtime.GOARCH)
 	for _, tier := range stackTiers {
 		for _, abiFlavor := range []abi.Flavor{abi.Go, abi.C} {
-			ran, limited := 0, 0
-			for _, words := range []int{1, 8, 32, 60, 100, 200} {
+			ran := 0
+			for _, words := range []int{1, 8, 32, 60, 100, 200, 1000} {
 				f := compile.Func{ABI: abiFlavor, Context: compile.ContextGoManaged, AssumePointerFree: true,
 					Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 1 << 14}}
 				u, err := lowerUnit(stackProgram(t, bits, words, int(bits/8)), compile.TargetSpec{Tier: tier}, f)
 				if err != nil {
 					t.Fatalf("%v/%v/%d words: %v", tier, abiFlavor, words, err)
 				}
+				// Split prologues lift the former 640-byte (240 on 386)
+				// managed-frame limit, for C entries on ppc64le too.
 				template, err := u.Template()
-				var limit *compile.LimitError
-				switch {
-				case errors.As(err, &limit):
-					if limit.Kind != compile.LimitFrameBytes || limit.Needed <= limit.Limit || limit.Needed < words*int(bits/8) {
-						t.Errorf("%v/%v/%d words: %v", tier, abiFlavor, words, err)
-					}
-					limited++
-					continue
-				case err != nil:
+				if err != nil {
 					t.Fatalf("%v/%v/%d words: %v", tier, abiFlavor, words, err)
-				case words*int(bits/8) > 640:
-					t.Fatalf("%v/%v/%d words: a frame above the managed limit was accepted", tier, abiFlavor, words)
 				}
 				code, err := template.Bind(nil)
 				if err != nil {
 					t.Fatalf("%v/%v/%d words: %v", tier, abiFlavor, words, err)
 				}
-				for _, x := range []uintptr{3, 0x77} {
+				run := func(x uintptr) {
 					var got uintptr
+					var err error
 					if abiFlavor == abi.Go && bits == 32 {
 						// A 386 Go-ABI entry writes an 8-byte result.
 						var fn func(uint32) uint64
 						if err := code.Func(&fn); err != nil {
-							t.Fatal(err)
+							t.Error(err)
+							return
 						}
 						got = uintptr(uint32(fn(uint32(x))))
 					} else if abiFlavor == abi.Go {
 						var fn func(uint64) uint64
 						if err := code.Func(&fn); err != nil {
-							t.Fatal(err)
+							t.Error(err)
+							return
 						}
 						got = uintptr(fn(uint64(x)))
 					} else if got, err = code.Call(x); err != nil {
-						t.Fatal(err)
+						t.Error(err)
+						return
 					}
 					if got != x {
 						t.Errorf("%v/%v/%d words: f(%#x) = %#x", tier, abiFlavor, words, x, got)
 					}
 				}
+				for _, x := range []uintptr{3, 0x77} {
+					run(x)
+					// A fresh goroutine starts with a small stack, which
+					// the split prologue grows.
+					done := make(chan struct{})
+					go func() {
+						defer close(done)
+						run(x)
+					}()
+					<-done
+				}
 				code.Close()
 				ran++
 			}
-			// ppc64le's managed C frames may leave no room for an area.
-			if ran == 0 && !(runtime.GOARCH == "ppc64le" && abiFlavor == abi.C) || limited == 0 {
-				t.Errorf("%v/%v: %d frames ran, %d over the limit", tier, abiFlavor, ran, limited)
+			if ran != 7 {
+				t.Errorf("%v/%v: %d frames ran", tier, abiFlavor, ran)
 			}
 		}
 	}
@@ -331,6 +340,78 @@ func TestStackAreaHardenClamp(t *testing.T) {
 			}
 			if !regexp.MustCompile(c.clamp).MatchString(listing) {
 				t.Errorf("%s/%v: no index clamp:\n%s", c.arch, tier, listing)
+			}
+		}
+	}
+}
+
+// A Go-managed frame holds the areas within the managed-frame limit (640
+// bytes on 64-bit targets, 240 on 386): Template returns a *LimitError
+// beyond it, never a crash, and the frames below it run.
+func TestStackAreaManagedFrameLimit(t *testing.T) {
+	if compile.SplitPrologues {
+		t.Skip("split prologues replace this behaviour (split_gate_go127.go)")
+	}
+	if !goregister.Supported() {
+		t.Skip("runtime module layout is unsupported")
+	}
+	bits := pointerBits(runtime.GOARCH)
+	for _, tier := range stackTiers {
+		for _, abiFlavor := range []abi.Flavor{abi.Go, abi.C} {
+			ran, limited := 0, 0
+			for _, words := range []int{1, 8, 32, 60, 100, 200} {
+				f := compile.Func{ABI: abiFlavor, Context: compile.ContextGoManaged, AssumePointerFree: true,
+					Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 1 << 14}}
+				u, err := lowerUnit(stackProgram(t, bits, words, int(bits/8)), compile.TargetSpec{Tier: tier}, f)
+				if err != nil {
+					t.Fatalf("%v/%v/%d words: %v", tier, abiFlavor, words, err)
+				}
+				template, err := u.Template()
+				var limit *compile.LimitError
+				switch {
+				case errors.As(err, &limit):
+					if limit.Kind != compile.LimitFrameBytes || limit.Needed <= limit.Limit || limit.Needed < words*int(bits/8) {
+						t.Errorf("%v/%v/%d words: %v", tier, abiFlavor, words, err)
+					}
+					limited++
+					continue
+				case err != nil:
+					t.Fatalf("%v/%v/%d words: %v", tier, abiFlavor, words, err)
+				case words*int(bits/8) > 640:
+					t.Fatalf("%v/%v/%d words: a frame above the managed limit was accepted", tier, abiFlavor, words)
+				}
+				code, err := template.Bind(nil)
+				if err != nil {
+					t.Fatalf("%v/%v/%d words: %v", tier, abiFlavor, words, err)
+				}
+				for _, x := range []uintptr{3, 0x77} {
+					var got uintptr
+					if abiFlavor == abi.Go && bits == 32 {
+						// A 386 Go-ABI entry writes an 8-byte result.
+						var fn func(uint32) uint64
+						if err := code.Func(&fn); err != nil {
+							t.Fatal(err)
+						}
+						got = uintptr(uint32(fn(uint32(x))))
+					} else if abiFlavor == abi.Go {
+						var fn func(uint64) uint64
+						if err := code.Func(&fn); err != nil {
+							t.Fatal(err)
+						}
+						got = uintptr(fn(uint64(x)))
+					} else if got, err = code.Call(x); err != nil {
+						t.Fatal(err)
+					}
+					if got != x {
+						t.Errorf("%v/%v/%d words: f(%#x) = %#x", tier, abiFlavor, words, x, got)
+					}
+				}
+				code.Close()
+				ran++
+			}
+			// ppc64le's managed C frames may leave no room for an area.
+			if ran == 0 && !(runtime.GOARCH == "ppc64le" && abiFlavor == abi.C) || limited == 0 {
+				t.Errorf("%v/%v: %d frames ran, %d over the limit", tier, abiFlavor, ran, limited)
 			}
 		}
 	}

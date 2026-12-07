@@ -2,6 +2,6 @@
 
 package compile
 
-func goUnwindFromProgram(physicalProgram) (goUnwindInfo, error) {
+func goUnwindFromProgram(physicalProgram, int) (goUnwindInfo, error) {
 	return goUnwindInfo{}, ErrUnsupported
 }

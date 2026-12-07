@@ -14,6 +14,7 @@ type machineAssembler interface {
 }
 
 func assembleProgram(program physicalProgram, assembler machineAssembler) (emissionArtifact, error) {
+	resolveSplit(&program)
 	var batch [decodeBatch]machine.Instruction
 	for first := 0; first < program.code.count(); {
 		insns := program.code.decodeFrom(first, batch[:])

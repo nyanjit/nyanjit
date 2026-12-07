@@ -9,12 +9,15 @@ import (
 
 	n "github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/moriyoshi/nyanjit/backend/execution"
 	"github.com/moriyoshi/nyanjit/backend/goregister"
 	"github.com/moriyoshi/nyanjit/compile"
 )
 
 func ordinaryGoTarget(x uint64) uint64 { return x + 1 }
 
+// Generated entries are CallGo targets only when they are bound Go-managed
+// Go entries, whose split prologue checks the stack.
 func TestGeneratedGoCallNestingRejected(t *testing.T) {
 	for _, kind := range []string{"leaf", "registered", "foreign"} {
 		t.Run(kind, func(t *testing.T) {
@@ -61,6 +64,19 @@ func TestGeneratedGoCallNestingRejected(t *testing.T) {
 					return
 				}
 				caller, err := n.Compile(p, managedSpec(), managed)
+				if kind == "registered" && compile.SplitPrologues {
+					// A bound Go-managed Go entry checks its own frame
+					// (split prologue), so it is a valid target.
+					if err != nil {
+						t.Errorf("split generated target rejected: %v", err)
+						return
+					}
+					defer caller.Close()
+					if r, err := caller.Call(execution.Words(uint64(41))...); err != nil || r != 41 {
+						t.Errorf("caller(41) = %d, %v", r, err)
+					}
+					return
+				}
 				if caller != nil {
 					caller.Close()
 				}

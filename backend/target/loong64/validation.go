@@ -213,6 +213,8 @@ func validSizeFields(i machine.Instruction) bool {
 		return validSlot(i.Slot, 0)
 	case machine.OpStackPointer, machine.OpSetStackPointer, machine.OpLocalAddress, machine.OpJumpRegister, machine.OpTrap:
 		return validControl(i)
+	case machine.OpStackCheck, machine.OpMoreStack:
+		return validSplit(i)
 	}
 	return true
 }

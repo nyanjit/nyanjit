@@ -16,8 +16,14 @@ func managedFuncs() map[string]compile.Func {
 	if runtime.GOARCH == "386" {
 		stack.BytesAvailable = 240
 	}
+	cStack := stack
+	if runtime.GOARCH == "ppc64le" && compile.SplitPrologues {
+		// A ppc64le C entry that calls saves every nonvolatile register,
+		// which takes over 640 bytes; its split prologue allows the frame.
+		cStack.BytesAvailable = 4096
+	}
 	return map[string]compile.Func{
-		"C":  {ABI: abi.C, Context: compile.ContextGoManaged, Stack: stack, AssumePointerFree: true},
+		"C":  {ABI: abi.C, Context: compile.ContextGoManaged, Stack: cStack, AssumePointerFree: true},
 		"Go": {ABI: abi.Go, Context: compile.ContextGoManaged, Stack: stack, AssumePointerFree: true},
 	}
 }

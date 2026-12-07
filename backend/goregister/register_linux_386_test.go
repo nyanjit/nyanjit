@@ -18,10 +18,10 @@ func TestRegister386PointerFreeLeaf(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	linked, err := goregister.Register(code, goregister.Frame{
+	linked, err := goregister.Register(code, []goregister.Frame{{
 		Name: "goregister.test386", CodeBytes: len(code),
 		SP: []goregister.SPPoint{{PC: 0, Delta: 0}}, PointerFree: true,
-	})
+	}})
 	if err != nil || !linked {
 		t.Fatalf("register 386 leaf: linked=%t err=%v", linked, err)
 	}

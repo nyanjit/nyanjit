@@ -64,13 +64,22 @@ func controlCode(code []byte, ins machine.Instruction) ([]byte, bool) {
 
 // Control implements OpStackPointer (MOV a, ESP), OpSetStackPointer (MOV
 // ESP, a), OpLocalAddress (CALL $+5; POP a; LEA a, [a+Imm-5]),
-// OpJumpRegister (JMP a) and OpTrap (UD2).
+// OpJumpRegister (JMP a) and OpTrap (UD2), and the split prologue's
+// OpStackCheck and OpMoreStack (split.go).
 func (e *ByteAssembler) Control(ins machine.Instruction) error {
-	if !isControl(ins.Op) {
+	if !isControl(ins.Op) && !isSplit(ins.Op) {
 		return machine.ErrUnsupportedOperation
 	}
 	if !e.require(validInstructionRegisters(ins)) {
 		return e.err
+	}
+	if isSplit(ins.Op) {
+		code, ok := splitCode(e.code, ins, e.pc, true)
+		if !e.require(ok) {
+			return e.err
+		}
+		e.code = code
+		return nil
 	}
 	code, ok := controlCode(e.code, ins)
 	if !e.require(ok) {
@@ -81,6 +90,13 @@ func (e *ByteAssembler) Control(ins machine.Instruction) error {
 }
 
 func (e *TextAssembler) Control(ins machine.Instruction) error {
+	if isSplit(ins.Op) {
+		if _, ok := splitCode(nil, ins, e.pc, true); !e.require(validInstructionRegisters(ins) && ok) {
+			return e.err
+		}
+		e.splitText(ins)
+		return e.ByteAssembler.Control(ins)
+	}
 	if !isControl(ins.Op) {
 		return machine.ErrUnsupportedOperation
 	}

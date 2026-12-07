@@ -200,11 +200,12 @@ func bridgeCopy(words int) func(b *n.Builder) {
 	}
 }
 
-// bridgeTiers lowers build at both tiers as managedTiers does, but skips a
-// ppc64le C entry, whose saves exceed the managed-frame limit.
+// bridgeTiers lowers build at both tiers as managedTiers does. A ppc64le C
+// entry, whose saves need a frame above the former 640-byte managed-frame
+// limit, runs too: its split prologue grows the stack.
 func bridgeTiers(t *testing.T, name string, f compile.Func, build func(*n.Builder)) [2]*execution.Code {
 	t.Helper()
-	if runtime.GOARCH == "ppc64le" && name == "C" {
+	if runtime.GOARCH == "ppc64le" && name == "C" && !compile.SplitPrologues {
 		t.Skip("ppc64le managed C frame exceeds the managed-frame limit")
 	}
 	codes, _ := managedTiers(t, f, build)
@@ -232,6 +233,16 @@ func bridgeRun(t *testing.T, body func(t *testing.T, name string, f compile.Func
 		compile.WithSSAPipeline(t)
 		run(t)
 	})
+}
+
+// bridgeHeapRoot keeps bridgeHeap's slices in the heap.
+var bridgeHeapRoot []uint64
+
+// bridgeHeap returns n words in the heap, whose address a stack move cannot
+// change, unlike a slice that does not escape.
+func bridgeHeap(n int) []uint64 {
+	bridgeHeapRoot = make([]uint64, n)
+	return bridgeHeapRoot
 }
 
 func bridgeCall(t *testing.T, k int, code *execution.Code, want uint64, args ...any) {
@@ -381,7 +392,9 @@ func TestStackAreaBridgeMaybe(t *testing.T) {
 			b.CallC(b.ConstNative(c.writeAt), m, v)
 			b.Return(area.At("[0]").Load())
 		})
-		heap := make([]uint64, 2)
+		// The slices must be in the heap: a split prologue may move this
+		// goroutine's stack during the calls.
+		heap := bridgeHeap(2)
 		address := uintptr(unsafe.Pointer(&heap[0]))
 		for k := range probes {
 			if probes[k] == nil || writes[k] == nil {
@@ -418,7 +431,7 @@ func TestStackAreaBridgeAlignment(t *testing.T) {
 		t.Skip("386 stack areas align to 4 bytes at most")
 	}
 	bridgeRun(t, func(t *testing.T, name string, f compile.Func) {
-		if runtime.GOARCH == "ppc64le" && name == "C" {
+		if runtime.GOARCH == "ppc64le" && name == "C" && !compile.SplitPrologues {
 			t.Skip("ppc64le managed C frame exceeds the managed-frame limit")
 		}
 		c := &bridgeCallees
@@ -535,7 +548,7 @@ func TestStackAreaBridgePool(t *testing.T) {
 		hardened := f
 		hardened.Harden = true
 		hardCodes := bridgeTiers(t, name, hardened, small)
-		dst := make([]uint64, 15)
+		dst := bridgeHeap(15)
 		address := uintptr(unsafe.Pointer(&dst[0]))
 		for k := range bigCodes {
 			if bigCodes[k] == nil || smallCodes[k] == nil || hardCodes[k] == nil {

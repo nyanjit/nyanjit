@@ -74,8 +74,9 @@ var optimizedSSA = os.Getenv("NYANJIT_INTERNAL_OPTIMIZED") == "ssa"
 // Programs that do not fit the target return ErrBackendLimit. When the limit
 // is a number, the error is a *LimitError (see docs/ir.md): LimitArguments for
 // too many entry parameters or outbound call arguments, LimitSpillWords for
-// spill storage, LimitFrameBytes for a Go-managed frame above the target's
-// limit, LimitPredicateNodes for an oversized predicate in a raw program,
+// spill storage, LimitFrameBytes for a frame above a limit (a Go-managed
+// frame above 1 MiB, or a ContextNative one with OpStorePointer above the
+// barrier's cap), LimitPredicateNodes for an oversized predicate in a raw program,
 // LimitBranchRange for an arm64 branch or literal load beyond its reach, and
 // LimitCrossBlockValues for too many values carried across blocks.
 //
@@ -386,7 +387,7 @@ func (u *Unit) encoded() (emissionTemplate, error) {
 		}
 		var unwind goUnwindInfo
 		if u.options.ManagedCalls {
-			unwind, err = goUnwindFromProgram(u.physical)
+			unwind, err = goUnwindFromProgram(u.physical, resolveSplit(&u.physical))
 			if err != nil {
 				u.encodingErr = err
 				return
@@ -430,7 +431,7 @@ func (u *Unit) Template() (*execution.Template, error) {
 				u.templateErr = err
 				return
 			}
-			u.executable = newExecutableTemplate(emission, u.view, u.input.arity, u.input.paramBits, u.input.origin.ParameterTypes, u.input.origin.Finalizers, u.options.ABI, false, false, true, nil, u.options.Harden)
+			u.executable = newExecutableTemplate(emission, u.view, u.input.arity, u.input.paramBits, u.input.origin.ParameterTypes, u.input.origin.Finalizers, u.options.ABI, false, false, true, nil, nil, u.options.Harden)
 			return
 		}
 		// Lower already checked the program against its call context.
@@ -441,14 +442,15 @@ func (u *Unit) Template() (*execution.Template, error) {
 				u.templateErr = ErrUnsupported
 				return
 			}
-			limit := target.ManagedFrameLimit()
 			switch {
-			case limit == 0:
+			case !target.managedFrames():
 				u.templateErr = fmt.Errorf("%s has no managed frame support: %w", target.Architecture(), ErrBackendLimit)
 			case u.report.WorkspaceBytes != 0:
 				u.templateErr = fmt.Errorf("managed entry requires %d workspace bytes: %w", u.report.WorkspaceBytes, ErrBackendLimit)
-			case u.report.StackBytes > limit:
-				u.templateErr = &LimitError{Kind: LimitFrameBytes, Needed: u.report.StackBytes, Limit: limit, Arch: target.Architecture(), Detail: "managed frame"}
+			case !splitPrologues && u.report.StackBytes > managedNosplitLimit(target):
+				u.templateErr = &LimitError{Kind: LimitFrameBytes, Needed: u.report.StackBytes, Limit: managedNosplitLimit(target), Arch: target.Architecture(), Detail: "managed frame"}
+			case splitPrologues && u.report.StackBytes+u.report.CallStackBytes > splitFrameLimit:
+				u.templateErr = &LimitError{Kind: LimitFrameBytes, Needed: u.report.StackBytes + u.report.CallStackBytes, Limit: splitFrameLimit, Arch: target.Architecture(), Detail: "managed frame"}
 			case u.report.StackBytes == 0 && u.report.HasFunctionCalls:
 				u.templateErr = fmt.Errorf("managed calls require a nonempty frame: %w", ErrBackendLimit)
 			}
@@ -456,7 +458,11 @@ func (u *Unit) Template() (*execution.Template, error) {
 				return
 			}
 		}
-		targets, err := callableGoTargets(u.input)
+		registerBits := uint8(64)
+		if targetArchitecture(u.options) == "386" {
+			registerBits = 32
+		}
+		targets, signatures, err := callableGoTargets(u.input, registerBits)
 		if err != nil {
 			u.templateErr = err
 			return
@@ -466,7 +472,13 @@ func (u *Unit) Template() (*execution.Template, error) {
 			u.templateErr = err
 			return
 		}
-		u.executable = newExecutableTemplate(emission, u.view, u.input.arity, u.input.paramBits, u.input.origin.ParameterTypes, u.input.origin.Finalizers, u.options.ABI, boundary == boundaryForeign, boundary == boundaryManaged, false, targets, u.options.Harden)
+		if boundary == boundaryManaged {
+			if emission.Bytes, emission.Relocations, err = linkMorestack(emission.Bytes, emission.Relocations); err != nil {
+				u.templateErr = err
+				return
+			}
+		}
+		u.executable = newExecutableTemplate(emission, u.view, u.input.arity, u.input.paramBits, u.input.origin.ParameterTypes, u.input.origin.Finalizers, u.options.ABI, boundary == boundaryForeign, boundary == boundaryManaged, false, targets, signatures, u.options.Harden)
 	})
 	return u.executable, u.templateErr
 }

@@ -28,3 +28,26 @@ func callWithABI(flavor abi.Flavor, address uintptr, args *ArgumentWords, worksp
 func callWithABIArity(flavor abi.Flavor, address uintptr, args *ArgumentWords, workspace uintptr, _ int) (uintptr, uintptr) {
 	return callWithABI(flavor, address, args, workspace)
 }
+
+func callGoManaged(address uintptr, args *ArgumentWords, workspace uintptr) uintptr
+func callManaged(address uintptr, args *ArgumentWords, workspace uintptr) (uintptr, uintptr)
+
+// callManagedEntry enters Go-managed code through the trampolines with a
+// spill area for its split prologue.
+func callManagedEntry(pair bool, flavor abi.Flavor, address uintptr, args *ArgumentWords, workspace uintptr, words int) (uintptr, uintptr) {
+	if !splitPrologues {
+		// The trampolines of code without split prologues.
+		if pair {
+			return callPair(address, args, workspace)
+		}
+		return callWithABIArity(flavor, address, args, workspace, words)
+	}
+	if flavor == abi.Go {
+		return callGoManaged(address, args, workspace), 0
+	}
+	lo, hi := callManaged(address, args, workspace)
+	if !pair {
+		hi = 0
+	}
+	return lo, hi
+}

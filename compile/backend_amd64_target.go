@@ -227,3 +227,5 @@ func amd64FlagMask(bmi2 bool) func(physicalInsn) machine.FlagMask {
 		return targetamd64.ModifiedFlags(ins)
 	}
 }
+
+func (*amd64Target) managedFrames() bool { return true }

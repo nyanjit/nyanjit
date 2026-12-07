@@ -222,6 +222,26 @@ const (
 	// OpTrap stops execution with a fault: BRK #Imm on arm64 (Imm 0 to
 	// 0xffff, SIGTRAP on Linux) and UD2 on amd64 (Imm 0, SIGILL).
 	OpTrap
+	// Split prologue operations. Each target's FORMS.md lists their forms,
+	// and the targets encode them through Control as well. OpStackCheck's
+	// branch target, the PC Label below, is in Disp.
+	//
+	// OpStackCheck is a Go split prologue's stack check. It branches to Label
+	// when the goroutine stack cannot hold Imm more bytes below SP and leave Go's
+	// 800-byte nosplit allowance: it compares SP-(Imm-128), or SP when Imm <= 128,
+	// with g.stackguard0, unsigned, and for Imm > 4096 also branches when the
+	// subtraction wraps. Imm is the frame's stack-pointer drop (amd64 and 386: not
+	// counting the return address). It reads the g register (386: through GS),
+	// writes the scratch registers its FORMS.md rows list and the flags, and runs
+	// before the frame is entered.
+	OpStackCheck
+	// OpMoreStack calls runtime.morestack_noctxt, whose address is in A, with the
+	// split-prologue link convention: amd64 and 386 CALL A; arm64 X3 = X30, BLR A;
+	// riscv64 JALR X5, A; loong64 R31 = R1, JIRL R1, A; ppc64le R5 = LR, MTCTR A,
+	// BCTRL. SP must be as at entry. The runtime resumes at the next instruction
+	// with every register but SP, the frame pointer, the link register and g
+	// clobbered.
+	OpMoreStack
 	opcodeEnd // Keep last: the exclusive upper bound of recognized opcodes.
 )
 

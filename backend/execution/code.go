@@ -56,7 +56,9 @@ type CodeOptions struct {
 	// must supply an accurate bound.
 	StackBytes int
 	// GoCallTargets describes fixed outbound Go calls. Callable templates reject
-	// generated and dynamic targets so per-entry stack bounds also bound chains.
+	// dynamic targets and generated ones other than the entries of bound
+	// Go-managed Go-ABI Codes, which check the goroutine stack themselves, so
+	// every frame either checks the stack or fits Go's nosplit allowance.
 	GoCallTargets []GoCallTarget
 	// External marks code that runs outside this process. NewCode and
 	// Template.Bind reject it with ErrExternalCallOnly; link it with
@@ -74,6 +76,10 @@ type CodeOptions struct {
 	// share for the process lifetime. Template.Bytes and LinkAt take no share:
 	// their caller keeps the resources alive.
 	Finalizers backend.Finalizers
+	// goCallSignatures are, for each GoCallTarget, the signatures of the
+	// calls that may reach it, which Bind takes from compile's symbol
+	// resolver (callSignature).
+	goCallSignatures [][]uint64
 }
 
 // ErrExternalCallOnly means the code may only run outside this process, for
@@ -97,6 +103,12 @@ type Code struct {
 	funcExposed bool
 	// owner counts options.Finalizers' Codes; nil once c's share ended.
 	owner *finalizerOwner
+	// retained are the references c holds to its generated CallGo targets,
+	// released with owner.
+	retained []*splitShare
+	// split is the share of a published split Code (go_target.go), which
+	// then holds owner and retained in their place.
+	split *splitShare
 }
 
 // codeClosed shares a word with the in-flight count. Closing and acquiring a
@@ -124,11 +136,14 @@ type FrameRegistrar func(mem []byte) (linked bool, err error)
 // ErrClosed when options.Finalizers have already run; and otherwise the error
 // from mapping memory or from register.
 func NewCode(code []byte, options CodeOptions, register FrameRegistrar) (*Code, error) {
-	return newCode(code, options, register, nil, nil)
+	return newCode(code, options, register, nil, nil, false)
 }
 
-func newCode(code []byte, options CodeOptions, register FrameRegistrar, relocations []machine.Relocation, arena *Arena) (*Code, error) {
-	m, err := prepareCode(code, options, register, relocations)
+// newCode is NewCode for code whose relocations the mapping address
+// resolves, placed in arena when it is not nil. split reports that register
+// registers a Splittable frame.
+func newCode(code []byte, options CodeOptions, register FrameRegistrar, relocations []machine.Relocation, arena *Arena, split bool) (*Code, error) {
+	m, err := prepareCode(code, options, register, relocations, split, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +154,7 @@ func newCode(code []byte, options CodeOptions, register FrameRegistrar, relocati
 		mem, err = mapCode(m.image, m.relocate)
 	}
 	if err != nil {
-		m.owner.cancel()
+		m.cancel()
 		return nil, err
 	}
 	if m.register != nil {
@@ -151,11 +166,13 @@ func newCode(code []byte, options CodeOptions, register FrameRegistrar, relocati
 			err = ErrInvalidCodeOptions
 		}
 		if err != nil {
-			m.owner.cancel()
+			m.cancel()
 			return nil, err
 		}
 	}
-	return m.code(mem, arena, nil), nil
+	c := m.code(mem, arena, nil)
+	m.publish(c, nil)
+	return c, nil
 }
 
 // mapping is a validated mapping image waiting to be placed.
@@ -168,25 +185,73 @@ type mapping struct {
 	options  CodeOptions
 	floats   *floatPlan
 	owner    *finalizerOwner // acquired for the Code; cancel it if none results
+	retained []*splitShare   // acquired with owner
+	split    bool            // a Splittable Go-managed frame
+}
+
+// cancel undoes the Finalizers shares prepareCode acquired, for a mapping
+// that became no Code.
+func (m *mapping) cancel() {
+	m.owner.cancel()
+	releaseRetained(m.retained)
+}
+
+// publish records c, the Code of m, when it is a Splittable entry
+// (go_target.go): of either ABI for the raw call helpers, and as a CallGo
+// target when it is Go-ABI; with share, or with a share of its
+// own when share is nil. c's Finalizers share and its references to its
+// callees move into the share, which keeps them while c or any caller of c
+// can run.
+func (m *mapping) publish(c *Code, share *splitShare) {
+	if !m.split || !m.options.GoManaged || !splitPrologues {
+		return
+	}
+	if share == nil {
+		share = newSplitShare(1)
+	}
+	share.mu.Lock()
+	share.owners = append(share.owners, listShare{owner: c.owner, list: m.options.Finalizers})
+	share.retained = append(share.retained, c.retained...)
+	share.mu.Unlock()
+	c.owner, c.retained, c.split = nil, nil, share
+	addSplitEntry(c.entry, splitEntry{share: share, signature: entrySignature(m.options), goABI: m.options.ABI == abi.Go})
 }
 
 // prepareCode validates options and builds the mapping image without
-// allocating executable memory.
-func prepareCode(code []byte, options CodeOptions, register FrameRegistrar, relocations []machine.Relocation) (mapping, error) {
+// allocating executable memory. split reports a Splittable frame, and
+// members the entries of a BindGroup's other members, which its Go calls
+// may reach.
+func prepareCode(code []byte, options CodeOptions, register FrameRegistrar, relocations []machine.Relocation, split bool, members map[uintptr]splitEntry) (mapping, error) {
 	if options.External {
 		return mapping{}, ErrExternalCallOnly
 	}
-	for _, target := range options.GoCallTargets {
+	var retained []*splitShare
+	for k, target := range options.GoCallTargets {
 		if target.Symbol != "" {
 			return mapping{}, ErrInvalidCodeOptions
 		}
-		if err := validateGoCallTarget(target.Address); err != nil {
+		var signatures []uint64
+		if k < len(options.goCallSignatures) {
+			signatures = options.goCallSignatures[k]
+		}
+		entry, generated, err := validateGoCallTarget(target.Address, members, signatures)
+		if err != nil {
 			return mapping{}, err
+		}
+		// A BindGroup's members share one share: calls among them take
+		// no reference, which would never end.
+		if _, member := members[uintptr(target.Address)]; generated && !member {
+			retained = append(retained, entry.share)
 		}
 	}
 	limit := 640
 	if strconv.IntSize == 32 {
 		limit = 240
+	}
+	if split {
+		// The split prologue grows the goroutine stack to hold the frame;
+		// goregister bounds it.
+		limit = 1 << 20
 	}
 	if options.Foreign {
 		// Larger foreign frames need guard-page probes. Until emitted, allow
@@ -239,7 +304,14 @@ func prepareCode(code []byte, options CodeOptions, register FrameRegistrar, relo
 	if !owner.acquire() {
 		return mapping{}, ErrClosed
 	}
-	return mapping{image: image, offset: offset, size: len(code), relocate: relocate, register: register, options: options, floats: floats, owner: owner}, nil
+	for i, share := range retained {
+		if !share.acquire() {
+			owner.cancel()
+			releaseRetained(retained[:i])
+			return mapping{}, ErrClosed
+		}
+	}
+	return mapping{image: image, offset: offset, size: len(code), relocate: relocate, register: register, options: options, floats: floats, owner: owner, retained: retained, split: split}, nil
 }
 
 // body returns the function body within mem, a placed copy of the image.
@@ -247,7 +319,7 @@ func (m *mapping) body(mem []byte) []byte { return mem[m.offset : m.offset+m.siz
 
 // code returns the Code owning mem, a placed copy of the image.
 func (m *mapping) code(mem []byte, arena *Arena, shared *sharedRun) *Code {
-	return &Code{mem: mem, arena: arena, shared: shared, entry: Entry(mem[m.offset:]), options: m.options, floats: m.floats, owner: m.owner}
+	return &Code{mem: mem, arena: arena, shared: shared, entry: Entry(mem[m.offset:]), options: m.options, floats: m.floats, owner: m.owner, retained: m.retained}
 }
 
 func freeMapping(mem []byte, arena *Arena) error {
@@ -257,10 +329,15 @@ func freeMapping(mem []byte, arena *Arena) error {
 	return Unmap(mem)
 }
 
-// EntryAddress returns the executable entry point for trusted raw calls. It
-// cannot be used as a callable CallGo target. Its owner must keep this
-// Code open for the generated caller's entire lifetime. It returns ErrClosed
-// after Close.
+// EntryAddress returns the executable entry point for trusted raw calls. A
+// CallGo target accepts it only when this is a bound Go-ABI Go-managed Code
+// with a split prologue that checks the goroutine stack, and the call's
+// signature matches; a caller bound with it keeps this Code's Finalizers
+// for as long as the caller can run. Otherwise its owner must keep this
+// Code open for the generated caller's entire lifetime. The package-level
+// Call helpers refuse the entry of a Go-managed Code with a split prologue:
+// call it through Call, CallPair or Func, whose trampolines hold its spill
+// area. It returns ErrClosed after Close.
 func (c *Code) EntryAddress() (uintptr, error) {
 	if c == nil {
 		return 0, ErrClosed
@@ -399,23 +476,36 @@ func (c *Code) Close() error {
 	c.mu.Lock()
 	c.state.Or(codeClosed)
 	err := c.releaseMapping()
-	owner := c.takeOwner()
+	owner, retained, split := c.takeOwner()
 	c.mu.Unlock()
 	owner.release(c.options.Finalizers)
+	releaseRetained(retained)
+	if split != nil {
+		split.release()
+	}
 	return err
 }
 
-// takeOwner returns c's Finalizers share once c is closed and no call is in
-// progress, except for Code whose entry Func exposed: its function values
-// stay callable. The caller holds c.mu and releases the share after
-// unlocking, since Finalizers may call back into this package.
-func (c *Code) takeOwner() *finalizerOwner {
-	if c.owner == nil || c.funcExposed || c.state.Load() != codeClosed {
-		return nil
+// takeOwner returns c's Finalizers share, and those it retains of its
+// generated CallGo targets, once c is closed and no call is in progress,
+// except for Code whose entry Func exposed: its function values stay
+// callable. The caller holds c.mu and releases the shares after unlocking,
+// since Finalizers may call back into this package.
+func (c *Code) takeOwner() (*finalizerOwner, []*splitShare, *splitShare) {
+	if c.owner == nil && c.retained == nil && c.split == nil || c.funcExposed || c.state.Load() != codeClosed {
+		return nil, nil, nil
 	}
-	owner := c.owner
-	c.owner = nil
-	return owner
+	owner, retained, split := c.owner, c.retained, c.split
+	c.owner, c.retained, c.split = nil, nil, nil
+	return owner, retained, split
+}
+
+// releaseRetained ends the references a closed Code held to its generated
+// CallGo targets.
+func releaseRetained(retained []*splitShare) {
+	for _, share := range retained {
+		share.release()
+	}
 }
 
 func (c *Code) releaseMapping() error {
@@ -453,8 +543,12 @@ func (c *Code) endCall() {
 		// sees our zero count itself or leaves reclamation to this call.
 		c.mu.Lock()
 		_ = c.releaseMapping()
-		owner := c.takeOwner()
+		owner, retained, split := c.takeOwner()
 		c.mu.Unlock()
 		owner.release(c.options.Finalizers)
+		releaseRetained(retained)
+		if split != nil {
+			split.release()
+		}
 	}
 }

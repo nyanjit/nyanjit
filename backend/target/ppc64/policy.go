@@ -100,9 +100,6 @@ func (policy Policy) Integer128Result() ([2]backend.Register, bool) {
 	return [2]backend.Register{3, 4}, true
 }
 
-// ManagedFrameLimit is supplied by the native compiler target, which also
-// knows whether a C entry is configured for a Go-managed context.
-func (Policy) ManagedFrameLimit() int { return 0 }
 func (policy Policy) PreservesRegister(register backend.Register) bool {
 	// R2 is fixed and never allocated. Calls and frames restore their saved
 	// TOC; the transient call effect still conservatively lists it in preflight.

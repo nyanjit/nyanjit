@@ -189,7 +189,9 @@ func TestPPC64GoCallArityAndCEntryPreservation(t *testing.T) {
 		if err != nil || uint64(got) != want {
 			t.Fatalf("entry %d = %d, %v; want %d", flavor, got, err, want)
 		}
-		if flavor == abi.C {
+		// The split prologue's slow path may let Go code change them before
+		// the C entry saves them (compile's splitReport).
+		if flavor == abi.C && !compile.SplitPrologues {
 			report := template.Report()
 			for _, name := range []string{"R2", "R14", "R29", "R31"} {
 				if slices.Contains(report.ClobberedRegisters(), name) {

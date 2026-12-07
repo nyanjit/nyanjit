@@ -22,10 +22,6 @@ func (p Policy) Integer128Result() ([2]backend.Register, bool) {
 	return [2]backend.Register{0, 1}, p.ABIFlavor() == abi.C
 }
 
-// ManagedFrameLimit bounds a generated frame within Go's 800-byte nosplit
-// reserve, leaving room for the execution gateway and call linkage.
-func (Policy) ManagedFrameLimit() int { return 640 }
-
 // Compare consumes a comparison whose scalar operands have already been
 // normalized to the comparison width: 64 bits (Bits 0 or 64), or 32 bits,
 // which compares the registers' low words as 32-bit values.

@@ -60,7 +60,7 @@ func (a *Arena) BindAll(templates []*Template, bindings Symbols) ([]*Code, error
 	// Each prepared mapping holds a Finalizers share for its Code.
 	cancel := func() {
 		for i := range mappings {
-			mappings[i].owner.cancel()
+			mappings[i].cancel()
 		}
 	}
 	for i, t := range templates {
@@ -142,6 +142,9 @@ func (a *Arena) bindMappings(mappings []mapping) ([]*Code, error) {
 	}
 	if err = a.registerRun(run, mappings, codes); err != nil {
 		return nil, err
+	}
+	for i := range mappings {
+		mappings[i].publish(codes[i], nil)
 	}
 	return codes, nil
 }

@@ -42,7 +42,7 @@ func TestGoCallTrampolinesRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = validateGoCallTarget(uint64(pc)); err != nil {
+	if _, _, err = validateGoCallTarget(uint64(pc), nil, nil); err != nil {
 		t.Fatalf("ordinary Go function rejected: %v", err)
 	}
 }
@@ -56,7 +56,7 @@ func TestGoCallTargetRejectsExecutionHelpers(t *testing.T) {
 		"(*Code).Call": (*Code).Call, "(*Code).CallPair": (*Code).CallPair, "Map": Map, "Unmap": Unmap,
 	}
 	for name, fn := range helpers {
-		if err := validateGoCallTarget(uint64(reflect.ValueOf(fn).Pointer())); !errors.Is(err, backend.ErrInvalidFunction) {
+		if _, _, err := validateGoCallTarget(uint64(reflect.ValueOf(fn).Pointer()), nil, nil); !errors.Is(err, backend.ErrInvalidFunction) {
 			t.Errorf("%s accepted as a CallGo target: %v", name, err)
 		}
 	}

@@ -39,6 +39,24 @@ func PhysicalSize(i machine.Instruction, s abi.StackPractice, goHomes int) int {
 // ImplicitWrites derives the exact reserved-register writes from the same plan
 // that supplies bytes, listings and sizes. Stores/branches have no GP destination.
 func ImplicitWrites(i machine.Instruction, s abi.StackPractice, goHomes int) []backend.Register {
+	switch i.Op {
+	case machine.OpStackCheck:
+		// The split prologue's scratch registers: the guard in R12 and
+		// SP-(Imm-128) in R13.
+		if !validSplit(i) {
+			return nil
+		}
+		if i.Imm <= 128 {
+			return []backend.Register{12}
+		}
+		return []backend.Register{12, 13}
+	case machine.OpMoreStack:
+		// R31 = R1 before JIRL R1, which links through R1.
+		if !validSplit(i) {
+			return nil
+		}
+		return []backend.Register{31, 1}
+	}
 	if i.Op == machine.OpAtomic {
 		// The temporaries follow from Arithmetic and Bits alone, so a
 		// register-free template still names them for Var-home planning.

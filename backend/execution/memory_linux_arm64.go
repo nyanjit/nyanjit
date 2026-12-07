@@ -35,9 +35,19 @@ func callWithABIArity(flavor abi.Flavor, address uintptr, args *ArgumentWords, w
 func callManaged(address uintptr, args *ArgumentWords, workspace uintptr) uintptr
 func callPairManaged(address uintptr, args *ArgumentWords, workspace uintptr) (uintptr, uintptr)
 
+func callManagedSplit(address uintptr, args *ArgumentWords, workspace uintptr) uintptr
+func callPairManagedSplit(address uintptr, args *ArgumentWords, workspace uintptr) (uintptr, uintptr)
+
 // callManagedEntry enters Go-managed code without the gap unmanaged code
-// needs, so its frame record is the one Go's stack copy adjusts.
+// needs, so its frame record is the one Go's stack copy adjusts, and with a
+// spill area for its split prologue where it has one.
 func callManagedEntry(pair bool, _ abi.Flavor, address uintptr, args *ArgumentWords, workspace uintptr, _ int) (uintptr, uintptr) {
+	if splitPrologues {
+		if pair {
+			return callPairManagedSplit(address, args, workspace)
+		}
+		return callManagedSplit(address, args, workspace), 0
+	}
 	if pair {
 		return callPairManaged(address, args, workspace)
 	}

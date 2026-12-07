@@ -113,10 +113,22 @@ func TestBaselineManagedEveryTarget(t *testing.T) {
 				if flavor != abi.C {
 					continue
 				}
+				// The entry saves them, but its split prologue's slow
+				// path runs Go code (morestack) before the saves: the
+				// report lists those Go code may clobber, and keeps the
+				// others (g and the frame pointer).
+				effect, err := compile.PreflightCall(abi.CallSpec{Architecture: arch, Kind: abi.FunctionCall, ABI: abi.Go})
+				if err != nil {
+					t.Fatal(err)
+				}
+				goClobbers := slices.Concat(effect.ClobberedRegisters, effect.ClobberedFPRegisters, effect.ClobberedSpecialRegisters)
 				clobbered := slices.Concat(r.ClobberedRegisters(), r.ClobberedFPRegisters(), r.ClobberedSpecialRegisters())
 				for _, name := range managedPreserved[arch] {
-					if slices.Contains(clobbered, name) {
-						t.Fatalf("%s tier %d: C-preserved %s reported clobbered: %v", arch, k, name, clobbered)
+					if !compile.SplitPrologues {
+						goClobbers = nil // without the slow path the entry keeps them
+					}
+					if slices.Contains(clobbered, name) != slices.Contains(goClobbers, name) {
+						t.Fatalf("%s tier %d: C-preserved %s: reported %t, morestack may clobber it %t: %v", arch, k, name, slices.Contains(clobbered, name), slices.Contains(goClobbers, name), clobbered)
 					}
 				}
 			}
@@ -165,8 +177,8 @@ func TestBaselineManagedAcceptance(t *testing.T) {
 			}
 		}
 	}
-	// Frame limits can differ between the tiers; a baseline frame above
-	// the managed-frame limit gives a LimitError at Template.
+	// Frames can differ between the tiers; a baseline frame above the
+	// former managed-frame limit binds, since its prologue splits.
 	target, err := compile.NewTarget(compile.TargetSpec{Tier: compile.TierBaseline})
 	if err != nil {
 		t.Fatal(err)
@@ -186,8 +198,13 @@ func TestBaselineManagedAcceptance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var limit *compile.LimitError
-	if _, err := u.Template(); !errors.As(err, &limit) || limit.Kind != compile.LimitFrameBytes || limit.Needed != u.Report().StackBytes() {
+	// A split prologue lifts the former 640-byte managed-frame limit.
+	if !compile.SplitPrologues {
+		var limit *compile.LimitError
+		if _, err := u.Template(); !errors.As(err, &limit) || limit.Kind != compile.LimitFrameBytes || limit.Needed != u.Report().StackBytes() {
+			t.Fatalf("%d-byte frame: Template = %v", u.Report().StackBytes(), err)
+		}
+	} else if _, err := u.Template(); err != nil || u.Report().StackBytes() <= 640 {
 		t.Fatalf("%d-byte frame: Template = %v", u.Report().StackBytes(), err)
 	}
 }

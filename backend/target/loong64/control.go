@@ -40,8 +40,15 @@ func shortLocalAddress(offset int64) bool {
 // r3, a, r0), OpLocalAddress (PCADDI a, Imm/4 when Imm is a multiple of 4
 // within ±2 MiB, else PCADDU12I and ADDI.D), OpJumpRegister (JIRL r0, a, 0)
 // and OpTrap (BREAK 0, SIGTRAP on Linux). None of them writes a register
-// other than A, or r3 for OpSetStackPointer.
+// other than A, or r3 for OpSetStackPointer. It also encodes the split
+// prologue's OpStackCheck and OpMoreStack (split.go).
 func (e *ByteAssembler) Control(i machine.Instruction) error {
+	if isSplit(i.Op) {
+		if e.require(validInstructionRegisters(i) && validSplit(i)) {
+			e.split(i)
+		}
+		return e.err
+	}
 	if !isControl(i.Op) {
 		return machine.ErrUnsupportedOperation
 	}

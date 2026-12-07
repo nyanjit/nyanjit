@@ -110,6 +110,8 @@ func validInstructionRegisters(i *machine.Instruction) bool {
 	case machine.OpStackPointer, machine.OpSetStackPointer, machine.OpLocalAddress, machine.OpJumpRegister, machine.OpTrap:
 		_, ok := controlWord(i)
 		return ok
+	case machine.OpStackCheck, machine.OpMoreStack:
+		return splitSize(i) != 0
 	case machine.OpAtomic:
 		return validAtomic(i)
 	case machine.OpCarryBit, machine.OpWordCarry:

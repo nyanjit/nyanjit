@@ -230,6 +230,9 @@ func (e *Emitter) Emit(t Target, f Func) ([]byte, abi.Report, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	if artifact.code, artifact.relocations, err = linkMorestack(artifact.code, artifact.relocations); err != nil {
+		return nil, nil, err
+	}
 	if len(artifact.relocations) != 0 {
 		return nil, nil, ErrUnboundSymbol
 	}
@@ -278,7 +281,7 @@ func (e *Emitter) lower(options compileOptions, kind emissionKind) (emissionArti
 		artifact, report, err := e.lowerPass(options, kind)
 		var unsaved unsavedPreservedError
 		if !errors.As(err, &unsaved) {
-			if err == nil && e.hasStorePointers() {
+			if err == nil && e.hasStorePointers() && !splitManaged(&options) {
 				err = checkStorePointerStack(targetArchitecture(options), report.StackBytes+report.CallStackBytes)
 			}
 			return artifact, report, err
@@ -351,7 +354,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	if emitter == nil || !kind.layout() && assembler == nil {
 		return emissionArtifact{}, abi.EmissionReport{}, ErrUnsupported
 	}
-	if options.ManagedCalls && target.ManagedFrameLimit() == 0 {
+	if options.ManagedCalls && !target.managedFrames() {
 		return emissionArtifact{}, abi.EmissionReport{}, ErrUnsupported
 	}
 	immediates := predicateImmediates{target: target, size: emitter.(*physicalEmitter).size, homes: e.homePlan, stack: options.Stack, harden: options.Harden}
@@ -1122,6 +1125,26 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	if frame+report.CallStackBytes > options.StackBytesAvailable {
 		return emissionArtifact{}, abi.EmissionReport{}, ErrStackRequired
 	}
+	var entryParams []uint8
+	for _, step := range e.steps {
+		if step.segment != nil && step.segment.arity > 0 {
+			entryParams = entryParamBits(step.segment.ops)
+		} else if step.fragment != nil && step.fragment.Arity > 0 {
+			entryParams = entryParamBits(step.fragment.Instructions)
+		}
+		if entryParams != nil {
+			break
+		}
+	}
+	split, err := newSplitPlan(options, target.Architecture(), entryParams)
+	if err != nil {
+		return emissionArtifact{}, abi.EmissionReport{}, err
+	}
+	if split != nil {
+		// The stack check at the entry, which the slow path jumps back to
+		// (split_prologue.go).
+		stream.append(split.check(frame))
+	}
 	if frame != 0 {
 		stream.append(physicalInsn{Op: pFrameEnter, Imm: uint64(frame), CallAreaBytes: stream.callAreaBytes})
 	}
@@ -1135,18 +1158,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		stream.append(physicalInsn{Op: save.Save, A: save.Register, Slot: save.Slot})
 	}
 	if options.Floats != 0 {
-		var params []uint8
-		for _, step := range e.steps {
-			if step.segment != nil && step.segment.arity > 0 {
-				params = entryParamBits(step.segment.ops)
-			} else if step.fragment != nil && step.fragment.Arity > 0 {
-				params = entryParamBits(step.fragment.Instructions)
-			}
-			if params != nil {
-				break
-			}
-		}
-		moves, err := floatEntryMoves(target, options.Floats, params)
+		moves, err := floatEntryMoves(target, options.Floats, entryParams)
 		if err != nil {
 			return emissionArtifact{}, abi.EmissionReport{}, err
 		}
@@ -1171,6 +1183,11 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		if options.Harden {
 			stream.append(barrier)
 		}
+	}
+	var splitEntry ir.Label
+	if split != nil {
+		splitEntry = newInternalLabel()
+		labels[splitEntry], bound[splitEntry] = 0, true
 	}
 	var pendingStubs []pendingBarrierStub
 	var allocationLabelEntries map[ir.Label]*allocationSnapshot
@@ -2235,6 +2252,18 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			return emissionArtifact{}, abi.EmissionReport{}, layoutErr
 		}
 	}
+	if split != nil {
+		// The split prologue's slow path goes last, after the layout
+		// passes: only the stack check reaches it, through a branch target
+		// they do not follow (resolveSplit sets it).
+		// No speculation barrier: only the stack check reaches it.
+		slow := newInternalLabel()
+		labels[slow], bound[slow] = stream.machineStream().PC(), true
+		for _, ins := range split.slowPath(nil) {
+			stream.append(ins)
+		}
+		stream.append(physicalInsn{Op: pJump, Imm: uint64(splitEntry)})
+	}
 	resolved, err := machine.ResolveBranches(stream.machineStream(), labels, bound, target.BranchFits)
 	if err != nil {
 		if errors.Is(err, machine.ErrBranchOutOfRange) {
@@ -2276,6 +2305,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		physical.code.add(ins, resolved[n].PC)
 	}
 	codeBytes := finishOrMeasureLiterals(&physical, kind)
+	resolveSplit(&physical)
 	if !unchanged {
 		recordImplicitWrites(target, physical, &written)
 		if missing := unsavedPreservedWrites(target, stream, &written); len(missing) != 0 {
@@ -2289,8 +2319,8 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			return emissionArtifact{}, abi.EmissionReport{}, err
 		}
 	}
-	if kind == emitNative && options.ManagedCalls && target.ManagedFrameLimit() > 0 {
-		artifact.goUnwind, err = goUnwindFromProgram(physical)
+	if kind == emitNative && options.ManagedCalls && target.managedFrames() {
+		artifact.goUnwind, err = goUnwindFromProgram(physical, resolveSplit(&physical))
 		if err != nil {
 			return emissionArtifact{}, abi.EmissionReport{}, err
 		}
@@ -2326,6 +2356,9 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	}
 	if err := applyFloatReport(&report, options.Floats); err != nil {
 		return emissionArtifact{}, abi.EmissionReport{}, err
+	}
+	if splitManaged(&options) {
+		splitReport(&report)
 	}
 	return artifact, report, nil
 }

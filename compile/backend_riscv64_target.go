@@ -110,3 +110,5 @@ func (t *riscv64Target) onesCountNative(uint8) bool { return t.profile.Has("zbb"
 func (t *riscv64Target) CanReverseBytes(w uint8) bool {
 	return t.profile.Has("zbb") && (w == 16 || w == 32 || w == 64)
 }
+
+func (*riscv64Target) managedFrames() bool { return true }

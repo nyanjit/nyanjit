@@ -225,3 +225,5 @@ func (t *arm64Target) ImplicitWrites(ins machine.Instruction) []backend.Register
 	}
 	return targetarm64.ImplicitWrites(ins)
 }
+
+func (*arm64Target) managedFrames() bool { return true }

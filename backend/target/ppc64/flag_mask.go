@@ -19,7 +19,7 @@ func (e *Emitter) ModifiedFlags(ins machine.Instruction) machine.FlagMask {
 			}
 		}
 	})
-	if ins.Op == machine.OpCallC || ins.Op == machine.OpCallGo || ins.Op == machine.OpSyscall {
+	if ins.Op == machine.OpCallC || ins.Op == machine.OpCallGo || ins.Op == machine.OpMoreStack || ins.Op == machine.OpSyscall {
 		modified |= machine.FlagSign | machine.FlagZero | machine.FlagCarry
 		if expanded {
 			modified |= machine.FlagOther

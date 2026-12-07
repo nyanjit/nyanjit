@@ -146,6 +146,9 @@ var operandFields = [...]operandField{
 	machine.OpLocalAddress:    fieldA | fieldImm,
 	machine.OpJumpRegister:    fieldA,
 	machine.OpTrap:            fieldImm,
+	// Split prologue operations: Disp is OpStackCheck's branch target.
+	machine.OpStackCheck: fieldImm | fieldDisp,
+	machine.OpMoreStack:  fieldA,
 }
 
 // clearUnused zeroes the fields i's opcode does not read.

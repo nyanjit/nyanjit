@@ -69,6 +69,9 @@ func TestLimitErrorArguments(t *testing.T) {
 }
 
 func TestLimitErrorFrameBytes(t *testing.T) {
+	if !compile.SplitPrologues {
+		t.Skip("needs split prologues (split_gate_go127.go)")
+	}
 	b := nyanjit.NewBuilder()
 	x := b.Param()
 	vars := make([]nyanjit.Var, 30)
@@ -97,12 +100,18 @@ func TestLimitErrorFrameBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	fn := compile.Func{ABI: abi.C, Context: compile.ContextGoManaged, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}, AssumePointerFree: true}
-	// Both tiers check the managed frame before the host.
+	// Neither tier limits a managed frame to the nosplit allowance any
+	// more (240 bytes on 386): the split prologue grows the stack. Only the
+	// host check remains, on a host that is not 386.
 	for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
-		_, err = lowerTemplate(p, compile.TargetSpec{Architecture: "386", Tier: tier}, fn)
-		limit := limitError(t, err, compile.LimitFrameBytes)
-		if limit.Arch != "386" || limit.Limit != 240 || limit.Needed <= limit.Limit {
-			t.Fatalf("tier %d: %+v", tier, limit)
+		u, err := lowerUnit(p, compile.TargetSpec{Architecture: "386", Tier: tier}, fn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = u.Template()
+		var limit *compile.LimitError
+		if errors.As(err, &limit) || u.Report().StackBytes() <= 240 {
+			t.Fatalf("tier %d: %d-byte frame: %v", tier, u.Report().StackBytes(), err)
 		}
 	}
 }
@@ -160,5 +169,47 @@ func TestTargetTier(t *testing.T) {
 	}
 	if optimized, _ := compile.NewTarget(compile.TargetSpec{Architecture: "arm64"}); optimized == baseline {
 		t.Fatal("baseline and optimized Targets are the same")
+	}
+}
+
+func TestLimitErrorFrameBytesWithoutSplitPrologues(t *testing.T) {
+	if compile.SplitPrologues {
+		t.Skip("split prologues replace this behaviour (split_gate_go127.go)")
+	}
+	b := nyanjit.NewBuilder()
+	x := b.Param()
+	vars := make([]nyanjit.Var, 30)
+	for k := range vars {
+		vars[k] = b.Var(b.Add(x, b.Const(uint64(k))))
+	}
+	loop, done := b.NewLabel(), b.NewLabel()
+	b.Jump(loop)
+	b.Bind(loop)
+	values := make([]nyanjit.Value, len(vars))
+	for k := range vars {
+		values[k] = b.Get(vars[k])
+	}
+	for k := range vars {
+		b.Set(vars[k], b.Add(b.Mul(values[k], b.Const(3)), values[(k+1)%len(vars)]))
+	}
+	b.Jump(done)
+	b.Bind(done)
+	sum := b.Get(vars[0])
+	for _, v := range vars[1:] {
+		sum = b.Add(sum, b.Get(v))
+	}
+	b.Return(sum)
+	p, err := b.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fn := compile.Func{ABI: abi.C, Context: compile.ContextGoManaged, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}, AssumePointerFree: true}
+	// Both tiers check the managed frame before the host.
+	for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
+		_, err = lowerTemplate(p, compile.TargetSpec{Architecture: "386", Tier: tier}, fn)
+		limit := limitError(t, err, compile.LimitFrameBytes)
+		if limit.Arch != "386" || limit.Limit != 240 || limit.Needed <= limit.Limit {
+			t.Fatalf("tier %d: %+v", tier, limit)
+		}
 	}
 }

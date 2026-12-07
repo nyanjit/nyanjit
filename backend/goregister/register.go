@@ -24,20 +24,29 @@ type SPPoint struct {
 	Delta int
 }
 
-// Frame describes one pointer-free generated function covering all of code.
-// The runtime receives empty argument and local pointer maps. CodeBytes must
-// equal len(code), and FrameBytes is the largest stack pointer delta. SP must
-// begin at PC zero and give each change in stack pointer depth.
+// Frame describes one pointer-free generated function. The runtime receives
+// empty argument and local pointer maps. FrameBytes is the largest stack
+// pointer delta. SP must begin at PC zero and give each change in stack
+// pointer depth.
 type Frame struct {
 	// Name is the function name shown in Go stack traces. An empty name uses
 	// "goregister.generated".
-	Name       string
+	Name string
+	// Offset is the function's first byte in the registered code. The frames
+	// of one Register call cover the code in order, each at least 16 bytes.
+	Offset     int
 	CodeBytes  int
 	FrameBytes int
-	ArgBytes   int // input and result stack bytes for a 386 Go ABI entry
-	SP         []SPPoint
+	ArgBytes   int       // input and result stack bytes for a 386 Go ABI entry
+	SP         []SPPoint // PCs relative to Offset
 	// PointerFree asserts that no stack-resident Go address is live in this
 	// frame. Heap targets must stay live across every callback; raw uintptr
 	// values do not supply GC roots. Stack addresses must never enter it.
 	PointerFree bool
+	// Splittable asserts that the function begins with Go's split prologue: at
+	// SP delta zero it checks its frame against g.stackguard0, and on failure
+	// spills its register arguments to the caller's spill area, calls
+	// runtime.morestack_noctxt, reloads them and restarts at its entry. Its
+	// FrameBytes may then reach 1 MiB instead of the nosplit limit.
+	Splittable bool
 }

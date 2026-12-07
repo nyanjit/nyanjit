@@ -117,11 +117,8 @@ func newPPC64MachineAssembler(options compileOptions, kind emissionKind) machine
 	return &ppc64AssemblyAdapter{emitter: emitter, assembler: assembler}
 }
 
-func (target *ppc64Target) ManagedFrameLimit() int {
-	if target.managed || target.ABIFlavor() == abi.Go {
-		return 640
-	}
-	return 0
+func (target *ppc64Target) managedFrames() bool {
+	return target.managed || target.ABIFlavor() == abi.Go
 }
 
 func ppc64EntrySaves(options compileOptions) []physReg {

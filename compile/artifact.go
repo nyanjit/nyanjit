@@ -19,7 +19,7 @@ type emissionTemplate struct {
 	goUnwind    goUnwindInfo
 }
 
-func newExecutableTemplate(emission emissionTemplate, report abi.Report, arity int, paramBits []uint8, parameterTypes []reflect.Type, finalizers backend.Finalizers, flavor abi.Flavor, foreign, goManaged, external bool, targets []execution.GoCallTarget, harden bool) *execution.Template {
+func newExecutableTemplate(emission emissionTemplate, report abi.Report, arity int, paramBits []uint8, parameterTypes []reflect.Type, finalizers backend.Finalizers, flavor abi.Flavor, foreign, goManaged, external bool, targets []execution.GoCallTarget, signatures [][]uint64, harden bool) *execution.Template {
 	info := emission.goUnwind
 	words := entryArgumentWords(emission.Report, arity)
 	argBytes := 0
@@ -34,8 +34,8 @@ func newExecutableTemplate(emission emissionTemplate, report abi.Report, arity i
 		Floats: emission.Report.Floats, Finalizers: finalizers,
 	}, goregister.Frame{
 		Name: "nyanjit.generated", CodeBytes: info.CodeBytes,
-		FrameBytes: info.FrameBytes, ArgBytes: argBytes, SP: info.SP, PointerFree: goManaged,
-	}, resolveMathBindings)
+		FrameBytes: info.FrameBytes, ArgBytes: argBytes, SP: info.SP, PointerFree: goManaged, Splittable: goManaged && splitPrologues,
+	}, goCallSignatureBindings(resolveMathBindings, signatures))
 }
 
 // entryArgumentWords counts the native words of the entry parameters. Only

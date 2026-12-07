@@ -26,10 +26,12 @@ func lowerUnitPlan(input *loweringInput, options compileOptions, kind emissionKi
 	if input == nil {
 		return unit, err
 	}
+	// A Go-managed frame with a split prologue has no limit of its own; one
+	// without (split_gate_off.go) fits the nosplit allowance.
 	managedLimit := 0
-	if boundary == boundaryManaged {
+	if boundary == boundaryManaged && !splitPrologues {
 		if target := newMachineTarget(options); target != nil {
-			managedLimit = target.ManagedFrameLimit()
+			managedLimit = managedNosplitLimit(target)
 		}
 	}
 	// Saving preserved registers can need more frame than the spills they

@@ -587,6 +587,38 @@ These operations write no CR field and no XER bit. A is a GPR other than r1
 | `OpTrap` | `Imm=0` | 4 | `trap` (`tw 31, 0, 0`): a trap exception (SIGTRAP on Linux). |
 | `OpTrap` | `Imm=1` | rejected | Imm must be 0. |
 
+## Split prologue
+
+These operations make Go's split prologue (`OpStackCheck`, see the
+machine.OpStackCheck doc) and its slow path's call of
+`runtime.morestack_noctxt` (`OpMoreStack`). `OpStackCheck` reads Imm, the
+frame's stack-pointer drop F (0 to 1 MiB), and Disp, the PC of its branch
+target (the doc's Label), relative to the code as branch targets are. Its size
+depends on Imm alone, in three classes; an encoder rejects a Disp out of
+reach. With x = Imm-128, it branches when `SP-x` (or `SP` when Imm <= 128) is not
+above `g.stackguard0`, unsigned, and for the large class also when the
+subtraction wraps. g is R30 and `g.stackguard0` is at `16(R30)`. R11 holds the
+guard and R12 `SP-x`; both are scratch in the Go and the C ABI. The sequence
+writes CR0. It skips a `b Label` when the frame fits, so Label must be within
+the B's ±32 MiB. `OpMoreStack` is `mflr r5; mtctr A; bctrl`: R5 carries the
+caller's return address to `morestack`; it writes LR, CTR, the CR fields and
+every register the runtime clobbers.
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpStackCheck` | `Imm=128 Disp=64` | 16 | Small (Imm <= 128): `ld r11, 16(r30); cmpld r11, r1; blt +8; b Label`. |
+| `OpStackCheck` | `Imm=0 Disp=64` | 16 | A frameless function takes the small class. |
+| `OpStackCheck` | `Imm=4096 Disp=64` | 20 | Medium (Imm <= 4096): `ld r11, 16(r30); addi r12, r1, -x; cmpld r11, r12; blt +8; b Label`. |
+| `OpStackCheck` | `Imm=4097 Disp=64` | 36 | Large: `lis r12, x>>16; ori r12, r12, x&0xffff; cmpld r1, r12; blt +20 (wrapped: to the b); subf r12, r12, r1; ld r11, 16(r30); cmpld r11, r12; blt +8; b Label`. |
+| `OpStackCheck` | `Imm=1048576 Disp=64` | 36 | The largest frame, 1 MiB. |
+| `OpStackCheck` | `Imm=1048577 Disp=64` | rejected | Imm is bounded to 1 MiB. |
+| `OpStackCheck` | `Imm=128 Disp=67108864` | rejected | Label must be within ±32 MiB of the B. |
+| `OpMoreStack` | `A=12` | 12 | `mflr r5; mtctr r12; bctrl`: A holds `runtime.morestack_noctxt`'s address. |
+| `OpMoreStack` | `A=5` | rejected | The link move overwrites R5 first. |
+| `OpMoreStack` | `A=1` | rejected | A must not be SP. |
+| `OpMoreStack` | `A=0` | rejected | A must not be r0. |
+| `OpMoreStack` | `A=32` | rejected | A must be a GPR. |
+
 ## Atomics
 
 `OpAtomic` performs the sequentially consistent atomic `Arith` (`OpAtomicLoad`

@@ -31,7 +31,10 @@ func isControl(op machine.Opcode) bool {
 // control expands a control operation. A is a GPR other than r1, and for
 // OpLocalAddress also other than r0, r2, r12 and r13 (see
 // validLiteralAddressDestination).
-func (p *expansion) control(ins machine.Instruction) error {
+func (p *expansion) control(ins machine.Instruction, pc int) error {
+	if isSplit(ins.Op) {
+		return p.split(ins, pc)
+	}
 	a := ins.A
 	switch ins.Op {
 	case machine.OpStackPointer, machine.OpSetStackPointer, machine.OpJumpRegister:
@@ -83,12 +86,12 @@ func (p *expansion) control(ins machine.Instruction) error {
 // controlSequence expands a control operation at PC pc, or reports why it
 // has no encoding.
 func controlSequence(ins machine.Instruction, pc int) ([]Instruction, error) {
-	if !isControl(ins.Op) || ins.ByteOrder != op.ByteOrderNative {
+	if !isControl(ins.Op) && !isSplit(ins.Op) || ins.ByteOrder != op.ByteOrderNative {
 		return nil, machine.ErrUnsupportedOperation
 	}
 	clearUnused(&ins)
 	var p expansion
-	if err := p.control(ins); err != nil {
+	if err := p.control(ins, pc); err != nil {
 		return nil, err
 	}
 	for i := range p.instructions {
@@ -101,7 +104,8 @@ func controlSequence(ins machine.Instruction, pc int) ([]Instruction, error) {
 }
 
 // Control encodes OpStackPointer, OpSetStackPointer, OpLocalAddress,
-// OpJumpRegister and OpTrap as Emitter expands them, and returns
+// OpJumpRegister and OpTrap, and the split prologue's OpStackCheck and
+// OpMoreStack (split.go), as Emitter expands them, and returns
 // ErrUnsupportedOperation for any other operation.
 func (e *ByteAssembler) Control(ins machine.Instruction) error {
 	if e.err != nil {
@@ -120,7 +124,8 @@ func (e *ByteAssembler) Control(ins machine.Instruction) error {
 }
 
 // Control renders OpStackPointer, OpSetStackPointer, OpLocalAddress,
-// OpJumpRegister and OpTrap as Emitter expands them, and returns
+// OpJumpRegister and OpTrap, and the split prologue's OpStackCheck and
+// OpMoreStack (split.go), as Emitter expands them, and returns
 // ErrUnsupportedOperation for any other operation.
 func (e *TextAssembler) Control(ins machine.Instruction) error {
 	if e.err != nil {

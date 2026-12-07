@@ -118,13 +118,6 @@ func (p Policy) Integer128Result() ([2]backend.Register, bool) {
 	return [2]backend.Register{4, 5}, p.flavor == abi.C
 }
 
-// ManagedFrameLimit leaves 160 bytes of Go's 800-byte NOSPLIT reserve for
-// 40-byte invocation gateway and up to 120 bytes of auto-NOSPLIT leaf frame
-// (obj/loong64 marks leaves only when their full frame is < StackSmall=128).
-// morestack switches to g0 without allocating a user-stack frame;
-// generated outgoing argument homes are already included in the frame size.
-// Keep the registration bound in goregister in sync.
-func (Policy) ManagedFrameLimit() int        { return 640 }
 func (Policy) CanShiftBy(w uint8) bool       { return w == 8 || w == 16 || w == 32 || w == 64 }
 func (Policy) CanMulHigh(w uint8) bool       { return w == 8 || w == 16 || w == 32 || w == 64 }
 func (Policy) CanMulHighSigned(w uint8) bool { return validWidth(w) }
@@ -161,7 +154,7 @@ func (Policy) BranchFits(i machine.Instruction, from, to, _ int) bool {
 // integer flags (LA64 has no integer condition-code register).
 func (Policy) SpecialWrites(i machine.Instruction) []machine.Resource {
 	switch i.Op {
-	case machine.OpFloatUnary, machine.OpFloatBinary, machine.OpFloatFMA, machine.OpCallC, machine.OpCallGo:
+	case machine.OpFloatUnary, machine.OpFloatBinary, machine.OpFloatFMA, machine.OpCallC, machine.OpCallGo, machine.OpMoreStack:
 		return []machine.Resource{{Class: machine.ResourceFloatingStatus}}
 	case machine.OpIntToFloat, machine.OpFloatToInt:
 		// ffint and ftintrz raise inexact and invalid.

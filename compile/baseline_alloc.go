@@ -363,6 +363,10 @@ func (e *baselineEngine) allocate() error {
 	// The prologue goes in front of the body without moving it: finish
 	// writes it at the end of this reserve.
 	a.reserve = 1 + bits.OnesCount64(e.m.saved) + e.stack.zeroRecords()
+	if splitManaged(&e.options) {
+		// The entry's label and the stack check of the split prologue.
+		a.reserve += 2
+	}
 	for range a.reserve {
 		a.main = append(a.main, bPhys{})
 	}

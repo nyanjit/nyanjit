@@ -644,8 +644,9 @@ func (p *expansion) operation(ins machine.Instruction, pc int) error {
 		return p.compareSet(ins)
 	case machine.OpReverseBytes:
 		return p.reverseBytes(ins)
-	case machine.OpStackPointer, machine.OpSetStackPointer, machine.OpLocalAddress, machine.OpJumpRegister, machine.OpTrap:
-		return p.control(ins)
+	case machine.OpStackPointer, machine.OpSetStackPointer, machine.OpLocalAddress, machine.OpJumpRegister, machine.OpTrap,
+		machine.OpStackCheck, machine.OpMoreStack:
+		return p.control(ins, pc)
 	case machine.OpOnesCount:
 		native, ok := onesCountInstruction(ins.Bits, ins.A, ins.B)
 		if !ok {
@@ -1108,7 +1109,7 @@ func (e *Emitter) SpecialWrites(ins machine.Instruction) []machine.Resource {
 		ins.Op == machine.OpFloatCompare {
 		add(machine.ResourceFloatingStatus, 0)
 	}
-	if ins.Op == machine.OpCallC || ins.Op == machine.OpCallGo {
+	if ins.Op == machine.OpCallC || ins.Op == machine.OpCallGo || ins.Op == machine.OpMoreStack {
 		add(machine.ResourceLinkRegister, 0)
 		add(machine.ResourceCountRegister, 0)
 		add(machine.ResourceIntegerStatus, 0)

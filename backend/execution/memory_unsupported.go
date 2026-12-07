@@ -6,6 +6,7 @@ import "github.com/moriyoshi/nyanjit/backend/abi"
 
 func mapCode([]byte, func([]byte) error) ([]byte, error)                          { return nil, ErrUnsupported }
 func unmapCode([]byte) error                                                      { return nil }
+func reserveCode(int) ([]byte, error)                                             { return nil, ErrUnsupported }
 func entry([]byte) uintptr                                                        { return 0 }
 func scratch(int) ([]byte, error)                                                 { return nil, ErrUnsupported }
 func freeScratch([]byte) error                                                    { return nil }

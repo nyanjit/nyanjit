@@ -93,6 +93,8 @@ func PhysicalSizeWithCPU(ins machine.Instruction, stack abi.StackPractice, profi
 		return 0 // 386 only
 	case machine.OpStackPointer, machine.OpSetStackPointer, machine.OpLocalAddress, machine.OpJumpRegister, machine.OpTrap:
 		return controlSize(&ins)
+	case machine.OpStackCheck, machine.OpMoreStack:
+		return splitSize(&ins)
 	case machine.OpShiftBy:
 		return len(shiftByCPUWords(ins.Arithmetic, ins.Bits, ins.A, ins.B, ins.C, profile)) * 4
 	case machine.OpConst:
@@ -238,6 +240,24 @@ func memorySize(offset int64) int {
 // ImplicitWrites reports reserved integer registers modified by expansion of
 // a physical operation. X30 and X31 are outside the allocator's register pool.
 func ImplicitWrites(ins machine.Instruction, stack abi.StackPractice, goHomes int) []backend.Register {
+	switch ins.Op {
+	case machine.OpStackCheck:
+		// The split prologue's scratch registers, outside the reserved
+		// pair: the guard in X6, SP-(Imm-128) in X7.
+		if splitSize(&ins) == 0 {
+			return nil
+		}
+		if ins.Imm <= 128 {
+			return []backend.Register{6}
+		}
+		return []backend.Register{6, 7}
+	case machine.OpMoreStack:
+		// JALR X5 links through X5.
+		if splitSize(&ins) == 0 {
+			return nil
+		}
+		return []backend.Register{5}
+	}
 	if ins.Op == machine.OpAtomic {
 		// The temporaries follow from Arithmetic and Bits alone, so a
 		// register-free template still names them for Var-home planning.

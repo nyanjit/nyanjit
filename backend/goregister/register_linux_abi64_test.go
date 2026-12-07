@@ -59,7 +59,7 @@ func TestRegisterRejectsInvalidFrame(t *testing.T) {
 			frame := base
 			frame.SP = append([]SPPoint(nil), base.SP...)
 			test.edit(&frame)
-			linked, err := Register(code, frame)
+			linked, err := Register(code, []Frame{frame})
 			if linked || !errors.Is(err, ErrInvalidFrame) {
 				t.Fatalf("Register = (%t, %v), want (false, ErrInvalidFrame)", linked, err)
 			}

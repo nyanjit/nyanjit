@@ -29,6 +29,12 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 	if ins.Op == machine.OpFloatCompare && ins.Imm >= uint64(len(floatCompareForms)) {
 		return 0 // Visit narrows Imm to the condition byte
 	}
+	if isSplit(ins.Op) {
+		if !ins.ByteOrder.Valid() || ins.ByteOrder != op.ByteOrderNative || !validInstructionRegisters(ins) {
+			return 0
+		}
+		return splitSize(ins) // measured without a branch target
+	}
 	if ins.PreserveFlags && ins.ByteOrder == op.ByteOrderNative {
 		if f, ok := preservedFor(ins); ok {
 			return f.size() // measured without an encoder

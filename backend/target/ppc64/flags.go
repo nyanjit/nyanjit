@@ -30,7 +30,7 @@ func (e *Emitter) FlagFacts(ins machine.Instruction) machine.FlagState {
 	if carry {
 		state.Modified |= machine.FlagCarry
 	}
-	if ins.Op == machine.OpCallC || ins.Op == machine.OpCallGo || ins.Op == machine.OpSyscall {
+	if ins.Op == machine.OpCallC || ins.Op == machine.OpCallGo || ins.Op == machine.OpMoreStack || ins.Op == machine.OpSyscall {
 		state.Modified |= machine.FlagSign | machine.FlagZero | machine.FlagCarry
 		return state
 	}

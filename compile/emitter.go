@@ -161,6 +161,9 @@ type physicalEmitter struct {
 	// boundary (see floatEntryMoves and floatResultMoves). A 386 C result's
 	// OpX87Result takes its slot when the frame is finished.
 	entryMoves, floatResult []physicalInsn
+	// split is a Go-managed function's split prologue, which finishRegisters
+	// adds around the frame (split_prologue.go), or nil.
+	split *splitPlan
 	// barrierStubs are the slow paths of the body's OpStorePointers
 	// (store_pointer.go), which the control emitter places.
 	barrierStubs [][]physicalInsn
@@ -483,7 +486,7 @@ func (e *physicalEmitter) finishRegisters(result physReg, slots int, destination
 		pool = 1
 	}
 	// A leaf without entry preservation can finish its existing stream.
-	if frame == 0 && len(e.entrySaves) == 0 && len(e.entryFloatSaves) == 0 && len(resources) == 0 && e.goReturnOffset == 0 && len(e.entryMoves) == 0 {
+	if frame == 0 && len(e.entrySaves) == 0 && len(e.entryFloatSaves) == 0 && len(resources) == 0 && e.goReturnOffset == 0 && len(e.entryMoves) == 0 && e.split == nil {
 		stream.Append(physicalInsn{Op: pReturn})
 		if err := e.elideBodyFlags(); err != nil {
 			return physicalProgram{}, err
@@ -504,6 +507,9 @@ func (e *physicalEmitter) finishRegisters(result physReg, slots int, destination
 	// keeps its measured sizes and only the frame instructions are measured.
 	var prologueBuffer, epilogueBuffer [8]physicalInsn
 	prologue, insns := prologueBuffer[:0], epilogueBuffer[:0]
+	if e.split != nil {
+		prologue = append(prologue, e.split.check(frame))
+	}
 	if frame != 0 {
 		prologue = append(prologue, physicalInsn{Op: pFrameEnter, Imm: uint64(frame), CallAreaBytes: e.callAreaBytes})
 	}
@@ -537,6 +543,10 @@ func (e *physicalEmitter) finishRegisters(result physReg, slots int, destination
 		)
 	}
 	insns = append(insns, physicalInsn{Op: pReturn})
+	if e.split != nil {
+		// The slow path, after the return, jumps back to the entry.
+		insns = append(e.split.slowPath(insns), physicalInsn{Op: pJump})
+	}
 	body := stream.Instructions()
 	extras := countExtras(prologue) + countExtras(body) + countExtras(insns) + pool
 	program := physicalProgram{code: newPhysicalCode(len(prologue)+len(body)+len(insns)+pool, extras), stackBytes: frame}

@@ -127,7 +127,7 @@ func (test386Target) CallTargetRegister() physReg          { return 0 }
 func (test386Target) LinkRegister() (physReg, bool)        { return 0, false }
 func (test386Target) ReturnAddress() machine.ReturnAddress { return machine.ReturnAddress{} }
 func (test386Target) Integer128Result() ([2]physReg, bool) { return [2]physReg{}, false }
-func (test386Target) ManagedFrameLimit() int               { return 0 }
+func (test386Target) managedFrames() bool                  { return false }
 func (test386Target) NativeByteOrder() ir.ByteOrder        { return ir.ByteOrderLittleEndian }
 func (test386Target) PhysicalRegisters() backend.RegisterSet {
 	return backend.NewRegisterSet(0, 1, 2, 3, 4, 5, 6, 7)

@@ -144,8 +144,9 @@ integer and sixteen FP argument registers; the current leaf invocation API
 still accepts at most eight native argument words.
 
 L2 supports C calls/callbacks and registered pointer-free Go calls, with
-sixteen Go argument registers, their caller-owned homes, and a 640-byte managed
-frame limit, including outgoing call space and register preservation. C entries
+sixteen Go argument registers, their caller-owned homes, and a split prologue
+that grows the goroutine stack for frames of any size (the former 640-byte
+managed-frame limit is gone). C entries
 restore R23–R31 and F24–F31 across Go calls; Go's R22
 remains reserved. Tests cover GC, stack growth, panic unwinding, reentry, and a
 real pthread entering a Go callback before reentering registered generated code.

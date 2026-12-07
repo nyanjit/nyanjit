@@ -136,7 +136,7 @@ func pcTarget(opcode machine.Opcode) string {
 	switch opcode {
 	case machine.OpJump, machine.OpJumpIf, machine.OpBranchZero, machine.OpBranchBit, machine.OpLoop:
 		return "Imm"
-	case machine.OpLiteralLoad, machine.OpLiteralAddress:
+	case machine.OpLiteralLoad, machine.OpLiteralAddress, machine.OpStackCheck:
 		return "Disp"
 	case machine.OpJumpTable:
 		return "Table"

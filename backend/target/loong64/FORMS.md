@@ -547,6 +547,39 @@ A is a GP register other than r0, which reads as zero, and r3 (SP).
 | `OpTrap` | `Imm=0` | 4 | `break 0`: a breakpoint fault (SIGTRAP on Linux). |
 | `OpTrap` | `Imm=1` | rejected | Imm must be 0; other BREAK codes raise other signals. |
 
+## Split prologue
+
+These operations make Go's split prologue (`OpStackCheck`, see the
+machine.OpStackCheck doc) and its slow path's call of
+`runtime.morestack_noctxt` (`OpMoreStack`). `OpStackCheck` reads Imm, the
+frame's stack-pointer drop F (0 to 1 MiB), and Disp, the PC of its branch
+target (the doc's Label), relative to the code as branch targets are. Its size
+depends on Imm alone, in three classes; an encoder rejects a Disp out of
+reach. With x = Imm-128, it branches when `SP-x` (or `SP` when Imm <= 128) is not
+above `g.stackguard0`, unsigned, and for the large class also when the
+subtraction wraps. g is R22 and `g.stackguard0` is at `16(R22)`. R12 holds
+the guard (then the comparisons) and R13 `SP-x`; both are scratch in the Go
+and the C ABI. LoongArch has no flags. The branches are BEQZ/BNEZ, so Label
+must be within ±4 MiB of each. The medium class takes x up to 2048, which one
+ADDI.D subtracts; larger frames take the large class. `OpMoreStack` is
+`or r31, r1, r0; jirl r1, A, 0`: R31 carries the caller's return address to
+`morestack`, and JIRL writes R1.
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpStackCheck` | `Imm=128 Disp=64` | 12 | Small (Imm <= 128): `ld.d r12, r22, 16; sltu r12, r12, r3; beqz r12, Label`. |
+| `OpStackCheck` | `Imm=0 Disp=64` | 12 | A frameless function takes the small class. |
+| `OpStackCheck` | `Imm=2176 Disp=64` | 16 | Medium (x <= 2048): `ld.d r12, r22, 16; addi.d r13, r3, -x; sltu r12, r12, r13; beqz r12, Label`. |
+| `OpStackCheck` | `Imm=2177 Disp=64` | 32 | Large: `lu12i.w r13, x>>12; ori r13, r13, x&0xfff; sub.d r13, r3, r13; sltu r12, r3, r13; bnez r12, Label; ld.d r12, r22, 16; sltu r12, r12, r13; beqz r12, Label`. |
+| `OpStackCheck` | `Imm=1048576 Disp=64` | 32 | The largest frame, 1 MiB. |
+| `OpStackCheck` | `Imm=1048577 Disp=64` | rejected | Imm is bounded to 1 MiB. |
+| `OpStackCheck` | `Imm=128 Disp=8388608` | rejected | Label must be within ±4 MiB of the BEQZ. |
+| `OpMoreStack` | `A=12` | 8 | `or r31, r1, r0; jirl r1, r12, 0` (`0015003F`, `4C000181`): A holds `runtime.morestack_noctxt`'s address. |
+| `OpMoreStack` | `A=1` | rejected | A must not be the link register. |
+| `OpMoreStack` | `A=31` | rejected | The link move overwrites R31 first. |
+| `OpMoreStack` | `A=3` | rejected | A must not be SP. |
+| `OpMoreStack` | `A=0` | rejected | A must not be r0. |
+
 ## Atomics
 
 `OpAtomic` performs the sequentially consistent atomic `Arith`

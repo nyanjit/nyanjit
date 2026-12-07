@@ -19,7 +19,7 @@ func TestLP64ManagedFrameBoundary(t *testing.T) {
 	}
 	for _, size := range []int{624, 640, 656} {
 		info := Frame{CodeBytes: len(code), FrameBytes: size, SP: []SPPoint{{PC: 0, Delta: 0}}, PointerFree: true}
-		m, err := newJITModule(layoutForVersion(runtime.Version()), code, info)
+		m, err := newJITModule(layoutForVersion(runtime.Version()), code, []Frame{info})
 		if size > 640 {
 			if m != nil || !errors.Is(err, ErrInvalidFrame) {
 				t.Fatalf("frame %d: module=%v error=%v, want ErrInvalidFrame", size, m, err)

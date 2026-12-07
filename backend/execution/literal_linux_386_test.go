@@ -68,7 +68,7 @@ func Test386LiteralPatchedBeforeFrameRegistration(t *testing.T) {
 			t.Error("runtime registration saw unpatched literal")
 		}
 		return true, nil
-	}, rs, nil)
+	}, rs, nil, false)
 	if e != nil {
 		t.Fatal(e)
 	}

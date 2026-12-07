@@ -59,13 +59,22 @@ func controlSize(ins *machine.Instruction) int {
 
 // Control implements OpStackPointer (MV a, SP), OpSetStackPointer (MV SP,
 // a), OpLocalAddress (AUIPC and ADDI), OpJumpRegister (JR a) and OpTrap
-// (EBREAK, SIGTRAP on Linux).
+// (EBREAK, SIGTRAP on Linux), and the split prologue's OpStackCheck and
+// OpMoreStack (split.go).
 func (e *ByteAssembler) Control(ins machine.Instruction) error {
-	if !isControl(ins.Op) {
+	if !isControl(ins.Op) && !isSplit(ins.Op) {
 		return machine.ErrUnsupportedOperation
 	}
 	if !e.require(validVisitFields(&ins) && validInstructionRegisters(&ins)) {
 		return e.err
+	}
+	if isSplit(ins.Op) {
+		words, ok := splitWords(&ins, e.pc, true)
+		if !e.require(ok) {
+			return e.err
+		}
+		e.words = append(e.words, words...)
+		return nil
 	}
 	words, ok := controlWords(&ins)
 	if !e.require(ok) {

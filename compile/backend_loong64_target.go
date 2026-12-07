@@ -108,3 +108,5 @@ func newLoong64MachineAssembler(o compileOptions, k emissionKind) machineAssembl
 	}
 	return nil
 }
+
+func (*loong64Target) managedFrames() bool { return true }

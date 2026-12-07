@@ -37,7 +37,10 @@ type machineTarget interface {
 	CallTargetRegister() physReg
 	ReturnAddress() machine.ReturnAddress
 	Integer128Result() ([2]physReg, bool)
-	ManagedFrameLimit() int
+	// managedFrames reports whether the target lays out Go-managed frames:
+	// every target but ppc64le, where a C entry that is not Go-managed has
+	// its own frame convention.
+	managedFrames() bool
 	BranchFits(machine.Instruction, int, int, int) bool
 }
 
@@ -232,7 +235,7 @@ func lowerFunctionMode(ops []instruction, leaves []scopeEvent, arity, result int
 	if target == nil {
 		return loweringResult{}, ErrUnsupported
 	}
-	if options.ManagedCalls && target.ManagedFrameLimit() == 0 {
+	if options.ManagedCalls && !target.managedFrames() {
 		return loweringResult{}, ErrUnsupported
 	}
 	if target.RegisterBits() != 32 && target.RegisterBits() != 64 {
@@ -275,6 +278,11 @@ func lowerFunctionMode(ops []instruction, leaves []scopeEvent, arity, result int
 		// a program with OpStorePointer always takes.
 		return loweringResult{}, fmt.Errorf("OpStorePointer outside control lowering: %w", ErrInvalidFunction)
 	}
+	split, err := newSplitPlan(options, target.Architecture(), entryParamBits(ops))
+	if err != nil {
+		return loweringResult{}, err
+	}
+	emitter.(*physicalEmitter).split = split
 	var entryMoves []physicalInsn
 	if options.Floats != 0 {
 		physical := emitter.(*physicalEmitter)
@@ -363,6 +371,7 @@ func lowerFunctionMode(ops []instruction, leaves []scopeEvent, arity, result int
 		return loweringResult{}, err
 	}
 	codeBytes := finishOrMeasureLiterals(&physical, kind)
+	resolveSplit(&physical)
 	recordImplicitWrites(target, physical, &written)
 	output := emissionArtifact{physical: &physical, stackBytes: physical.stackBytes}
 	if !kind.layout() {
@@ -372,8 +381,8 @@ func lowerFunctionMode(ops []instruction, leaves []scopeEvent, arity, result int
 		}
 	}
 	var goUnwind goUnwindInfo
-	if kind == emitNative && options.ManagedCalls && target.ManagedFrameLimit() > 0 {
-		goUnwind, err = goUnwindFromProgram(physical)
+	if kind == emitNative && options.ManagedCalls && target.managedFrames() {
+		goUnwind, err = goUnwindFromProgram(physical, resolveSplit(&physical))
 		if err != nil {
 			return loweringResult{}, err
 		}
@@ -470,6 +479,9 @@ func lowerFunctionMode(ops []instruction, leaves []scopeEvent, arity, result int
 	}
 	if err := applyFloatReport(&report, options.Floats); err != nil {
 		return loweringResult{}, err
+	}
+	if splitManaged(&options) {
+		splitReport(&report)
 	}
 	return loweringResult{physical: output.physical, code: output.code, report: report, assembly: output.assembly, relocations: output.relocations, goUnwind: goUnwind}, nil
 }

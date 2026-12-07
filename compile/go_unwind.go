@@ -18,8 +18,10 @@ import (
 
 // goUnwindFromProgram describes a native managed frame to the Go unwinder
 // with the host target's GoFrame. Go calls additionally need the frame open:
-// the runtime walks through it from their return PCs.
-func goUnwindFromProgram(program physicalProgram) (goUnwindInfo, error) {
+// the runtime walks through it from their return PCs. slow is the PC of
+// the split prologue's slow path, which runs at SP delta zero to the end of
+// the code (split_prologue.go), or negative for none.
+func goUnwindFromProgram(program physicalProgram, slow int) (goUnwindInfo, error) {
 	var goFrame func([]machine.LocatedInstruction, int, int) (goregister.Frame, error)
 	switch runtime.GOARCH {
 	case "amd64":
@@ -46,6 +48,19 @@ func goUnwindFromProgram(program physicalProgram) (goUnwindInfo, error) {
 		}
 		if program.code.opAt(n) == pCallGo && frame.SP[point].Delta == 0 {
 			return goUnwindInfo{}, ErrStackRequired
+		}
+	}
+	if slow >= 0 {
+		if slow >= program.codeBytes || frame.SP[len(frame.SP)-1].PC > slow {
+			return goUnwindInfo{}, fmt.Errorf("split prologue slow path at %d: %w", slow, ErrInvalidFunction)
+		}
+		// A point that repeats its predecessor's delta would end the
+		// runtime's table early.
+		if last := frame.SP[len(frame.SP)-1]; last.PC == slow {
+			frame.SP = frame.SP[:len(frame.SP)-1]
+		}
+		if frame.SP[len(frame.SP)-1].Delta != 0 {
+			frame.SP = append(frame.SP, goregister.SPPoint{PC: slow, Delta: 0})
 		}
 	}
 	return goUnwindInfo{CodeBytes: frame.CodeBytes, FrameBytes: frame.FrameBytes, SP: frame.SP}, nil

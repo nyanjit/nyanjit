@@ -223,15 +223,25 @@ func encodePCValues(length int, points []SPPoint) ([]byte, error) {
 	var result []byte
 	var tmp [binary.MaxVarintLen32]byte
 	previous := int32(-1)
-	for i, point := range points {
+	for i := 0; i < len(points); {
+		point := points[i]
+		value := int32(point.Delta)
+		// A zero change ends the runtime's table, so one entry covers the
+		// following points that repeat its value.
+		next := i + 1
+		for next < len(points) && int32(points[next].Delta) == value {
+			if points[next].PC <= points[next-1].PC {
+				return nil, ErrInvalidFrame
+			}
+			next++
+		}
 		end := length
-		if i+1 < len(points) {
-			end = points[i+1].PC
+		if next < len(points) {
+			end = points[next].PC
 		}
 		if point.PC < 0 || point.PC >= end || end > length || point.PC%quantum != 0 || end%quantum != 0 {
 			return nil, ErrInvalidFrame
 		}
-		value := int32(point.Delta)
 		change := value - previous
 		encoded := uint32(change<<1) ^ uint32(change>>31)
 		n := binary.PutUvarint(tmp[:], uint64(encoded))
@@ -239,94 +249,204 @@ func encodePCValues(length int, points []SPPoint) ([]byte, error) {
 		n = binary.PutUvarint(tmp[:], uint64((end-point.PC)/quantum))
 		result = append(result, tmp[:n]...)
 		previous = value
+		i = next
 	}
 	return append(result, 0), nil
 }
 
 func align8(value int) int { return (value + 7) &^ 7 }
 
-func newJITModule(layout runtimeLayout, code []byte, info Frame) (*jitRegisteredModule, error) {
-	frameAlignment := int(unsafe.Sizeof(uintptr(0)))
-	if runtime.GOARCH == "arm64" || runtime.GOARCH == "riscv64" || runtime.GOARCH == "loong64" {
-		frameAlignment = 16
-	}
-	maxFrameBytes := 240
-	if runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64" || runtime.GOARCH == "loong64" || runtime.GOARCH == "riscv64" {
+// maxSplitFrameBytes bounds a Splittable frame: the runtime grows the
+// goroutine stack to hold it, so only a sanity bound applies.
+const maxSplitFrameBytes = 1 << 20
+
+// minFunctionBytes is the linker's MINFUNC: findfunctab's 256-byte
+// subbuckets can then index at most 256 functions per 4,096-byte bucket.
+const minFunctionBytes = 16
+
+// The findfunctab geometry of runtime/symtab.go (abi.FuncTabBucketSize).
+const (
+	funcTabBucketBytes    = 4096
+	funcTabSubbuckets     = 16
+	funcTabSubbucketBytes = funcTabBucketBytes / funcTabSubbuckets
+)
+
+// nosplitFrameLimit is the largest frame of a function without a split
+// prologue, which runs in Go's 800-byte nosplit allowance.
+func nosplitFrameLimit() int {
+	switch runtime.GOARCH {
+	case "amd64", "arm64", "loong64", "riscv64":
 		// Leave 160 bytes of Go's 800-byte nosplit reserve for gateways.
 		// LoongArch/RISC-V morestack switches to g0 without a user-stack
 		// frame; outgoing argument homes count toward FrameBytes already.
 		// The LoongArch invocation gateway uses 40 bytes and automatic
 		// NOSPLIT leaves have at most 120 bytes (strictly < StackSmall=128).
-		maxFrameBytes = 640
+		return 640
+	case "ppc64le":
+		return 640
 	}
-	if runtime.GOARCH == "ppc64le" {
-		maxFrameBytes = 640
+	return 240
+}
+
+// validFrames checks that frames describe functions covering code in order.
+func validFrames(layout runtimeLayout, code []byte, frames []Frame) error {
+	frameAlignment := int(unsafe.Sizeof(uintptr(0)))
+	if runtime.GOARCH == "arm64" || runtime.GOARCH == "riscv64" || runtime.GOARCH == "loong64" {
+		frameAlignment = 16
 	}
-	if len(code) == 0 || len(code) != info.CodeBytes || len(code)%pcQuantum() != 0 ||
-		uint64(len(code)) > uint64(^uint32(0)) || info.FrameBytes < 0 ||
-		info.FrameBytes > maxFrameBytes || info.FrameBytes%frameAlignment != 0 ||
-		info.ArgBytes < 0 || info.ArgBytes > 4096 || info.ArgBytes%frameAlignment != 0 ||
-		strings.IndexByte(info.Name, 0) >= 0 {
-		return nil, ErrInvalidFrame
+	if len(code) == 0 || len(frames) == 0 || len(frames) > len(code)/minFunctionBytes+1 ||
+		len(code)%pcQuantum() != 0 || uint64(len(code)) > uint64(^uint32(0)) {
+		return ErrInvalidFrame
 	}
-	for _, point := range info.SP {
-		if point.Delta < 0 || point.Delta > info.FrameBytes {
-			return nil, ErrInvalidFrame
+	next := 0
+	for i := range frames {
+		info := &frames[i]
+		limit := nosplitFrameLimit()
+		if info.Splittable {
+			if !splitPrologues || layout != layout127 {
+				return ErrUnsupported
+			}
+			limit = maxSplitFrameBytes
+		}
+		if !info.PointerFree || info.Offset != next || info.CodeBytes <= 0 ||
+			info.CodeBytes > len(code)-info.Offset || info.CodeBytes%pcQuantum() != 0 ||
+			len(frames) > 1 && i+1 < len(frames) && info.CodeBytes < minFunctionBytes ||
+			info.FrameBytes < 0 || info.FrameBytes > limit || info.FrameBytes%frameAlignment != 0 ||
+			info.ArgBytes < 0 || info.ArgBytes > 4096 || info.ArgBytes%frameAlignment != 0 ||
+			strings.IndexByte(info.Name, 0) >= 0 {
+			return ErrInvalidFrame
+		}
+		for _, point := range info.SP {
+			if point.Delta < 0 || point.Delta > info.FrameBytes {
+				return ErrInvalidFrame
+			}
+		}
+		if info.Splittable {
+			// The assertion is checked: the function must begin with a
+			// stack check that covers its frame.
+			if covers, ok := splitCheckCovers(runtime.GOARCH, code[info.Offset:info.Offset+info.CodeBytes]); !ok || covers < info.FrameBytes {
+				return ErrInvalidFrame
+			}
+		}
+		next += info.CodeBytes
+	}
+	if next != len(code) {
+		return ErrInvalidFrame
+	}
+	return nil
+}
+
+// functionTables are one function's PC value tables, appended to pctab.
+type functionTables struct {
+	pcsp, unsafePC, stackPC, unknownPC int
+}
+
+func appendFunctionTables(pctab []byte, info *Frame) ([]byte, functionTables, error) {
+	var offsets functionTables
+	for _, table := range []struct {
+		offset *int
+		points []SPPoint
+	}{
+		{&offsets.pcsp, info.SP},
+		{&offsets.unsafePC, []SPPoint{{PC: 0, Delta: -2}}},
+		{&offsets.stackPC, []SPPoint{{PC: 0, Delta: 0}}},
+		{&offsets.unknownPC, []SPPoint{{PC: 0, Delta: -1}}},
+	} {
+		encoded, err := encodePCValues(info.CodeBytes, table.points)
+		if err != nil {
+			return nil, functionTables{}, err
+		}
+		*table.offset = len(pctab)
+		pctab = append(pctab, encoded...)
+	}
+	return pctab, offsets, nil
+}
+
+// findFuncTab builds the runtime's findfunctab for functions starting at
+// entries within length bytes, as cmd/link's findfunctab does: each
+// subbucket names the first function overlapping it, as a delta from its
+// bucket's first.
+func findFuncTab(entries []int, length int) []byte {
+	buckets := (length + funcTabBucketBytes - 1) / funcTabBucketBytes
+	indexes := make([]int, buckets*funcTabSubbuckets)
+	for i := range indexes {
+		indexes[i] = len(entries)
+	}
+	for i, start := range entries {
+		end := length
+		if i+1 < len(entries) {
+			end = entries[i+1]
+		}
+		for pc := start; pc < end; pc += funcTabSubbucketBytes {
+			indexes[pc/funcTabSubbucketBytes] = min(indexes[pc/funcTabSubbucketBytes], i)
+		}
+		last := (end - 1) / funcTabSubbucketBytes
+		indexes[last] = min(indexes[last], i)
+	}
+	table := make([]byte, buckets*(4+funcTabSubbuckets))
+	for b := range buckets {
+		base := indexes[b*funcTabSubbuckets]
+		binary.NativeEndian.PutUint32(table[b*(4+funcTabSubbuckets):], uint32(base))
+		for j := range funcTabSubbuckets {
+			table[b*(4+funcTabSubbuckets)+4+j] = uint8(indexes[b*funcTabSubbuckets+j] - base)
 		}
 	}
-	pcsp, err := encodePCValues(len(code), info.SP)
-	if err != nil {
-		return nil, err
-	}
-	unsafePC, err := encodePCValues(len(code), []SPPoint{{PC: 0, Delta: -2}})
-	if err != nil {
-		return nil, err
-	}
-	stackPC, err := encodePCValues(len(code), []SPPoint{{PC: 0, Delta: 0}})
-	if err != nil {
-		return nil, err
-	}
-	unknownPC, err := encodePCValues(len(code), []SPPoint{{PC: 0, Delta: -1}})
-	if err != nil {
+	return table
+}
+
+func newJITModule(layout runtimeLayout, code []byte, frames []Frame) (*jitRegisteredModule, error) {
+	if err := validFrames(layout, code, frames); err != nil {
 		return nil, err
 	}
 	pctab := []byte{0} // A zero offset means an absent PC table.
-	pcspOff := len(pctab)
-	pctab = append(pctab, pcsp...)
-	unsafeOff := len(pctab)
-	pctab = append(pctab, unsafePC...)
-	stackOff := len(pctab)
-	pctab = append(pctab, stackPC...)
-	unknownOff := len(pctab)
-	pctab = append(pctab, unknownPC...)
+	tables := make([]functionTables, len(frames))
+	for i := range frames {
+		var err error
+		if pctab, tables[i], err = appendFunctionTables(pctab, &frames[i]); err != nil {
+			return nil, err
+		}
+	}
 
-	const funcSize = 44
-	const funcOff = 16 // two functab entries, aligned to 8 bytes
-	functab := make([]byte, funcOff+funcSize+2*4+2*4)
-	binary.NativeEndian.PutUint32(functab[4:], funcOff)
-	binary.NativeEndian.PutUint32(functab[8:], uint32(len(code)))
-	fn := functab[funcOff:]
-	binary.NativeEndian.PutUint32(fn[4:], 1) // name offset zero means unnamed
-	binary.NativeEndian.PutUint32(fn[8:], uint32(info.ArgBytes))
-	binary.NativeEndian.PutUint32(fn[16:], uint32(pcspOff))
-	binary.NativeEndian.PutUint32(fn[20:], uint32(unknownOff))
-	binary.NativeEndian.PutUint32(fn[24:], uint32(unknownOff))
-	binary.NativeEndian.PutUint32(fn[28:], 2)          // unsafe point and stack-map index
-	binary.NativeEndian.PutUint32(fn[32:], ^uint32(0)) // no compilation unit
-	fn[41] = 4                                         // abi.FuncFlagAsm: no asynchronous preemption
-	fn[43] = 2                                         // argument and local pointer maps
-	binary.NativeEndian.PutUint32(fn[44:], uint32(unsafeOff))
-	binary.NativeEndian.PutUint32(fn[48:], uint32(stackOff))
+	// pclntable: nfunc+1 functab entries, the last one the end of the code,
+	// then each function's _func with its two PC data and two funcdata
+	// offsets, aligned to 8 bytes.
+	const funcSize = 44 + 2*4 + 2*4
+	n := len(frames)
+	funcOff := align8(8 * (n + 1))
+	functab := make([]byte, funcOff+n*align8(funcSize))
+	names := []byte{0}
+	entries := make([]int, n)
+	for i := range frames {
+		info := &frames[i]
+		entries[i] = info.Offset
+		off := funcOff + i*align8(funcSize)
+		binary.NativeEndian.PutUint32(functab[8*i:], uint32(info.Offset))
+		binary.NativeEndian.PutUint32(functab[8*i+4:], uint32(off))
+		functionName := info.Name
+		if functionName == "" {
+			functionName = "goregister.generated"
+		}
+		fn := functab[off:]
+		binary.NativeEndian.PutUint32(fn[0:], uint32(info.Offset))
+		binary.NativeEndian.PutUint32(fn[4:], uint32(len(names))) // name offset zero means unnamed
+		names = append(append(names, functionName...), 0)
+		binary.NativeEndian.PutUint32(fn[8:], uint32(info.ArgBytes))
+		binary.NativeEndian.PutUint32(fn[16:], uint32(tables[i].pcsp))
+		binary.NativeEndian.PutUint32(fn[20:], uint32(tables[i].unknownPC))
+		binary.NativeEndian.PutUint32(fn[24:], uint32(tables[i].unknownPC))
+		binary.NativeEndian.PutUint32(fn[28:], 2)          // unsafe point and stack-map index
+		binary.NativeEndian.PutUint32(fn[32:], ^uint32(0)) // no compilation unit
+		fn[41] = 4                                         // abi.FuncFlagAsm: no asynchronous preemption
+		fn[43] = 2                                         // argument and local pointer maps
+		binary.NativeEndian.PutUint32(fn[44:], uint32(tables[i].unsafePC))
+		binary.NativeEndian.PutUint32(fn[48:], uint32(tables[i].stackPC))
+	}
+	binary.NativeEndian.PutUint32(functab[8*n:], uint32(len(code)))
 	// Both maps have one entry and zero pointer bits. Managed pointers are
 	// excluded until value types and liveness are available.
 	funcdata := make([]byte, 8)
 	binary.NativeEndian.PutUint32(funcdata, 1)
 
-	functionName := info.Name
-	if functionName == "" {
-		functionName = "goregister.generated"
-	}
-	names := append(append([]byte{0}, functionName...), 0)
 	files := []byte("?\x00")
 	headerSize := int(unsafe.Sizeof(jitPCHeader{}))
 	nameOff := headerSize
@@ -341,15 +461,13 @@ func newJITModule(layout runtimeLayout, code []byte, info Frame) (*jitRegistered
 	copy(metadata[pclnOff:], functab)
 	hdr := (*jitPCHeader)(unsafe.Pointer(&metadata[0]))
 	hdr.magic, hdr.minLC, hdr.ptrSize = 0xfffffff1, uint8(pcQuantum()), uint8(unsafe.Sizeof(uintptr(0)))
-	hdr.nfunc = 1
+	hdr.nfunc = uintptr(n)
 	hdr.funcnameOffset = uintptr(nameOff)
 	hdr.cuOffset = uintptr(cuOff)
 	hdr.filetabOffset = uintptr(fileOff)
 	hdr.pctabOffset = uintptr(pctabOff)
 	hdr.pclnOffset = uintptr(pclnOff)
-	// One function covers the whole code mapping. Every lookup bucket thus
-	// starts at function index zero, including its sixteen subbuckets.
-	buckets := make([]byte, ((len(code)+4095)/4096)*20)
+	buckets := findFuncTab(entries, len(code))
 	name := fmt.Sprintf("goregister.module.%d", jitModuleSequence.Add(1))
 	start := uintptr(unsafe.Pointer(&code[0]))
 	// plugin.lastmoduleinit compares even empty data, BSS, and type ranges
@@ -372,7 +490,7 @@ func newJITModule(layout runtimeLayout, code []byte, info Frame) (*jitRegistered
 		pcHeader: hdr, funcnametab: metadata[nameOff:cuOff],
 		filetab: metadata[fileOff:pctabOff], pctab: metadata[pctabOff:pclnOff],
 		pclntable:   metadata[pclnOff:],
-		ftab:        unsafe.Slice((*jitFuncTab)(unsafe.Pointer(&metadata[pclnOff])), 2),
+		ftab:        unsafe.Slice((*jitFuncTab)(unsafe.Pointer(&metadata[pclnOff])), n+1),
 		findfunctab: uintptr(unsafe.Pointer(&buckets[0])),
 		minpc:       start, maxpc: start + uintptr(len(code)),
 		text: start, etext: start + uintptr(len(code)),
@@ -409,14 +527,16 @@ func newJITModule(layout runtimeLayout, code []byte, info Frame) (*jitRegistered
 	return retained, nil
 }
 
-// Register publishes code as a pointer-free Go function. Code must already be
-// executable and remain immutable. It retains runtime metadata for the process
-// lifetime. linked reports whether the runtime can see the module; once true,
-// the caller must never unmap code, even if Register returns an error.
-func Register(code []byte, info Frame) (linked bool, err error) {
-	if !info.PointerFree {
-		return false, ErrInvalidFrame
-	}
+// Register publishes the functions frames describe, which together cover
+// code, as one Go module: one registration of MaxRegisteredFunctions.
+// A Splittable frame's code must begin with a stack check (each target's
+// OpStackCheck) that covers its FrameBytes; Register returns
+// ErrInvalidFrame otherwise. Code must already be executable and remain
+// immutable. It retains runtime
+// metadata for the process lifetime. linked reports whether the runtime can
+// see the module; once true, the caller must never unmap code, even if
+// Register returns an error.
+func Register(code []byte, frames []Frame) (linked bool, err error) {
 	layout := layoutForVersion(runtime.Version())
 	if layout == layoutUnknown {
 		return false, ErrUnsupported
@@ -426,7 +546,7 @@ func Register(code []byte, info Frame) (linked bool, err error) {
 	if len(jitRegistry.modules) >= registrationLimit {
 		return false, ErrRegistrationLimit
 	}
-	retained, err := newJITModule(layout, code, info)
+	retained, err := newJITModule(layout, code, frames)
 	if err != nil {
 		return false, err
 	}

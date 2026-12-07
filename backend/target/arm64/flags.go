@@ -88,7 +88,7 @@ func FlagFacts(ins machine.Instruction) machine.FlagState {
 		if ins.Arithmetic != op.OpRotateLeft && ins.Arithmetic != op.OpRotateRight {
 			s.Modified = all
 		}
-	case machine.OpSelect, machine.OpCallC, machine.OpCallGo, machine.OpSyscall, machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpFloatCompare,
+	case machine.OpSelect, machine.OpCallC, machine.OpCallGo, machine.OpStackCheck, machine.OpMoreStack, machine.OpSyscall, machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpFloatCompare,
 		machine.OpJumpTable, machine.OpCompareSet:
 		s.Modified = all
 	}

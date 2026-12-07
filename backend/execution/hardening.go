@@ -33,22 +33,28 @@ func mappingBody(code []byte, harden, registered bool, random io.Reader) ([]byte
 	}
 	image := make([]byte, offset+len(code)+extra)
 	if harden {
-		trap := []byte{0xcc} // INT3 on either x86 target.
-		switch runtime.GOARCH {
-		case "arm64":
-			trap = []byte{0, 0, 0x20, 0xd4} // BRK #0
-		case "riscv64":
-			trap = []byte{0x73, 0, 0x10, 0} // EBREAK
-		case "loong64":
-			trap = []byte{0, 0, 0x2a, 0} // BREAK 0
-		case "ppc64le":
-			trap = make([]byte, 4)
-			binary.LittleEndian.PutUint32(trap, 0x7fe00008) // TRAP
-		}
-		for n := 0; n < offset; n++ {
-			image[n] = trap[n%len(trap)]
-		}
+		fillTraps(image[:offset])
 	}
 	copy(image[offset:], code)
 	return image, offset, nil
+}
+
+// fillTraps fills b, which starts at an instruction boundary, with trap
+// instructions.
+func fillTraps(b []byte) {
+	trap := []byte{0xcc} // INT3 on either x86 target.
+	switch runtime.GOARCH {
+	case "arm64":
+		trap = []byte{0, 0, 0x20, 0xd4} // BRK #0
+	case "riscv64":
+		trap = []byte{0x73, 0, 0x10, 0} // EBREAK
+	case "loong64":
+		trap = []byte{0, 0, 0x2a, 0} // BREAK 0
+	case "ppc64le":
+		trap = make([]byte, 4)
+		binary.LittleEndian.PutUint32(trap, 0x7fe00008) // TRAP
+	}
+	for n := range b {
+		b[n] = trap[n%len(trap)]
+	}
 }

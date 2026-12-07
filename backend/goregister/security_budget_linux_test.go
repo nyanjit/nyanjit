@@ -17,7 +17,7 @@ func TestSecurityRegistrationBudget(t *testing.T) {
 	if used != limit {
 		t.Fatal("bad budget statistics")
 	}
-	linked, e := Register([]byte{1}, Frame{CodeBytes: 1, PointerFree: true})
+	linked, e := Register([]byte{1}, []Frame{{CodeBytes: 1, PointerFree: true}})
 	if linked || !errors.Is(e, ErrRegistrationLimit) {
 		t.Fatalf("registration crossed budget: linked=%v err=%v", linked, e)
 	}

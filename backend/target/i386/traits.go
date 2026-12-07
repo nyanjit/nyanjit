@@ -21,9 +21,6 @@ func (p Policy) Integer128Result() ([2]backend.Register, bool) {
 	return [2]backend.Register{0, 2}, false
 }
 
-// ManagedFrameLimit is the bounded generated-frame size accepted by runtime metadata registration.
-func (Policy) ManagedFrameLimit() int { return 240 }
-
 // Compare consumes a comparison whose scalar operands have already been
 // normalized to the full comparison width. These backends' legacy comparison
 // forms support 32-bit operands; narrower forms need an explicit implementation.

@@ -594,6 +594,37 @@ ESP (4).
 | `OpTrap` | `Imm=0` | 2 | `ud2` (`0F 0B`): an invalid-opcode fault (SIGILL on Linux). |
 | `OpTrap` | `Imm=1` | rejected | Imm must be 0. |
 
+## Split prologue
+
+These operations make Go's split prologue (`OpStackCheck`, see the
+machine.OpStackCheck doc) and its slow path's call of
+`runtime.morestack_noctxt` (`OpMoreStack`). `OpStackCheck` reads Imm, the
+frame's stack-pointer drop F (0 to 1 MiB), and Disp, the PC of its branch
+target (the doc's Label), relative to the code as branch targets are. Its size
+depends on Imm alone, in three classes; an encoder rejects a Disp out of
+reach. With x = Imm-128, it branches when `SP-x` (or `SP` when Imm <= 128) is below or
+equal to `g.stackguard0`, unsigned, and for the large class also when the
+subtraction wraps. g is read through GS, as Go's linux/386 code reads it:
+`mov ECX, GS:[0]; mov ECX, [ECX-4]` (`65 8B 0D 00 00 00 00 8B 49 FC`), and
+`g.stackguard0` is at `[ECX+8]`. ECX and EAX are scratch in both ABIs; EAX
+holds `SP-x`. The sequence writes the flags. The branches are JBE/JB rel32.
+`OpMoreStack` is `CALL A`; it writes the flags and every register the runtime
+clobbers.
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpStackCheck` | `Imm=128 Disp=64` | 19 | Small (Imm <= 128): the g load, `cmp ESP, [ECX+8]; jbe Label` (`3B 61 08`, `0F 86 rel32`). |
+| `OpStackCheck` | `Imm=0 Disp=64` | 19 | A frameless function takes the small class. |
+| `OpStackCheck` | `Imm=4096 Disp=64` | 26 | Medium (Imm <= 4096): the g load, `lea EAX, [ESP-x]; cmp EAX, [ECX+8]; jbe Label` (`8D 84 24 disp32`, `3B 41 08`, `0F 86 rel32`). |
+| `OpStackCheck` | `Imm=4097 Disp=64` | 32 | Large: the g load, `mov EAX, ESP; sub EAX, x; jb Label; cmp EAX, [ECX+8]; jbe Label` (`89 E0`, `2D imm32`, `0F 82 rel32`, `3B 41 08`, `0F 86 rel32`). |
+| `OpStackCheck` | `Imm=1048576 Disp=64` | 32 | The largest frame, 1 MiB. |
+| `OpStackCheck` | `Imm=1048577 Disp=64` | rejected | Imm is bounded to 1 MiB. |
+| `OpStackCheck` | `Imm=128 Disp=4294967296` | rejected | Label must be within the rel32 reach. |
+| `OpMoreStack` | `A=0` | 2 | `call EAX` (`FF D0`): A holds `runtime.morestack_noctxt`'s address. |
+| `OpMoreStack` | `A=1` | 2 | `call ECX` (`FF D1`). |
+| `OpMoreStack` | `A=4` | rejected | A must not be ESP. |
+| `OpMoreStack` | `A=8` | rejected | A must be a GP register. |
+
 ## Atomics
 
 `OpAtomic` performs the atomic `Arith` (`OpAtomicLoad` … `OpAtomicCompareSwap`)

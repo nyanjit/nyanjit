@@ -16,7 +16,7 @@ func buildPreservedAllocatable(t machineTarget) []physReg {
 	switch t.Architecture() {
 	case "amd64":
 		registers = []physReg{3, 12, 13, 15}
-		if t.ABIFlavor() == abi.C && t.ManagedFrameLimit() == 0 {
+		if t.ABIFlavor() == abi.C && !t.managedFrames() {
 			registers = append(registers, 5)
 		}
 	case "386":

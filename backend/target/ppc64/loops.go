@@ -233,7 +233,7 @@ func ppcFlagReads(ins machine.Instruction) machine.FlagMask {
 
 func usesPPCCount(ins machine.Instruction) bool {
 	return ins.Op == machine.OpSetCount || ins.Op == machine.OpLoop || ins.Op == machine.OpCallC || ins.Op == machine.OpCallGo ||
-		ins.Op == machine.OpTailCall || ins.Op == machine.OpJumpTable || ins.Op == machine.OpJumpRegister
+		ins.Op == machine.OpTailCall || ins.Op == machine.OpJumpTable || ins.Op == machine.OpJumpRegister || ins.Op == machine.OpMoreStack
 }
 
 // Operand roles are conservative: unknown operations can neither free a

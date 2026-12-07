@@ -4,6 +4,7 @@ package compile
 
 import (
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/moriyoshi/nyanjit/backend/abi"
@@ -35,24 +36,27 @@ func TestManagedCEntryCallPreservesEntryABI(t *testing.T) {
 	} else {
 		preserved = []string{"X8", "X9", "X18", "X19", "X20", "X21", "X22", "X23", "X24", "X25", "X26", "X27"}
 	}
+	// The entry saves the C-preserved registers, but its split prologue's
+	// slow path runs Go code (morestack) before the saves: the report lists
+	// those Go code may clobber and keeps the others (g, the frame pointer).
+	effect, err := cachedCallEffect(abi.CallSpec{Architecture: runtime.GOARCH, Kind: abi.FunctionCall, ABI: abi.Go})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !splitPrologues {
+		// Without the slow path the entry preserves them all.
+		effect = abi.CallEffect{}
+	}
 	for _, name := range preserved {
-		for _, clobbered := range report.ClobberedRegisters() {
-			if clobbered == name {
-				t.Fatalf("preserved %s reported clobbered", name)
-			}
+		listed := slices.Contains(report.ClobberedRegisters(), name)
+		if listed != slices.Contains(effect.ClobberedRegisters, name) {
+			t.Fatalf("preserved %s: reported %t", name, listed)
 		}
 	}
-	if runtime.GOARCH == "arm64" {
-		for _, name := range report.ClobberedFPRegisters() {
-			if name == "V8" || name == "V15" {
-				t.Fatalf("saved C ABI vector register %s reported clobbered", name)
-			}
-		}
-	} else if runtime.GOARCH == "riscv64" {
-		for _, name := range report.ClobberedFPRegisters() {
-			if name == "F8" || name == "F9" || name == "F18" || name == "F27" {
-				t.Fatalf("saved C ABI floating-point register %s reported clobbered", name)
-			}
+	for _, name := range []string{"V8", "V15", "F8", "F9", "F18", "F27"} {
+		listed := slices.Contains(report.ClobberedFPRegisters(), name)
+		if listed != slices.Contains(effect.ClobberedFPRegisters, name) {
+			t.Fatalf("saved C ABI FP register %s: reported %t", name, listed)
 		}
 	}
 }

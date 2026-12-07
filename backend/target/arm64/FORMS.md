@@ -598,6 +598,38 @@ register 31 would encode SP or XZR in these fields.
 | `OpTrap` | `Imm=65535` | 4 | `BRK #0xffff`. |
 | `OpTrap` | `Imm=65536` | rejected | Imm must fit in 16 bits. |
 
+## Split prologue
+
+These operations make Go's split prologue (`OpStackCheck`, see the
+machine.OpStackCheck doc) and its slow path's call of
+`runtime.morestack_noctxt` (`OpMoreStack`). `OpStackCheck` reads Imm, the
+frame's stack-pointer drop F (0 to 1 MiB), and Disp, the PC of its branch
+target (the doc's Label), relative to the code as branch targets are. Its size
+depends on Imm alone, in three classes; an encoder rejects a Disp out of
+reach. With x = Imm-128, it branches when `SP-x` (or `SP` when Imm <= 128) is lower or
+same than `g.stackguard0`, unsigned, and for the large class also when the
+subtraction borrows. g is X28 and `g.stackguard0` is at `[X28, #16]`. X16
+holds the guard and X17 `SP-x`; both are scratch in the Go and the C ABI. The
+sequence writes NZCV. The branches are B.cond, so Label must be within
+±1 MiB of each. `OpMoreStack` is `mov X3, X30; blr A`: X3 carries the
+caller's return address to `morestack`, and BLR writes X30. It clobbers the
+flags and every register the runtime clobbers.
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpStackCheck` | `Imm=128 Disp=64` | 12 | Small (Imm <= 128): `ldr X16, [X28, #16]; cmp SP, X16; b.ls Label` (`F9400B90`, `EB3063FF`, B.LS). |
+| `OpStackCheck` | `Imm=0 Disp=64` | 12 | A frameless function takes the small class. |
+| `OpStackCheck` | `Imm=4096 Disp=64` | 16 | Medium (Imm <= 4096): `ldr X16, [X28, #16]; sub X17, SP, #x; cmp X17, X16; b.ls Label`. |
+| `OpStackCheck` | `Imm=4097 Disp=64` | 28 | Large: `ldr X16, [X28, #16]; movz X17, #x[0:16]; movk X17, #x[16:32], lsl #16; subs X17, SP, X17, uxtx; b.lo Label; cmp X17, X16; b.ls Label`. |
+| `OpStackCheck` | `Imm=1048576 Disp=64` | 28 | The largest frame, 1 MiB. |
+| `OpStackCheck` | `Imm=1048577 Disp=64` | rejected | Imm is bounded to 1 MiB. |
+| `OpStackCheck` | `Imm=128 Disp=2097152` | rejected | Label must be within ±1 MiB of the B.LS. |
+| `OpStackCheck` | `Imm=128 Disp=62` | rejected | Label must be word-aligned. |
+| `OpMoreStack` | `A=16` | 8 | `mov X3, X30; blr X16` (`AA1E03E3`, `D63F0200`): A holds `runtime.morestack_noctxt`'s address. |
+| `OpMoreStack` | `A=3` | rejected | The link move overwrites X3 first. |
+| `OpMoreStack` | `A=30` | rejected | A must not be the link register. |
+| `OpMoreStack` | `A=31` | rejected | Register 31 is not a GP source here. |
+
 ## Atomics
 
 `OpAtomic` performs the sequentially consistent atomic `Arith` (`OpAtomicLoad`

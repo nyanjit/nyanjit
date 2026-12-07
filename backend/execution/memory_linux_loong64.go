@@ -37,3 +37,23 @@ func callWithABI(flavor abi.Flavor, address uintptr, args *ArgumentWords, worksp
 func callWithABIArity(flavor abi.Flavor, address uintptr, args *ArgumentWords, workspace uintptr, _ int) (uintptr, uintptr) {
 	return callWithABI(flavor, address, args, workspace)
 }
+
+func callManaged(address uintptr, args *ArgumentWords, workspace uintptr) (uintptr, uintptr)
+
+// callManagedEntry enters Go-managed code through the trampoline with a
+// spill area for its split prologue. The first eight integer argument
+// registers coincide for C and Go ABIInternal.
+func callManagedEntry(pair bool, flavor abi.Flavor, address uintptr, args *ArgumentWords, workspace uintptr, words int) (uintptr, uintptr) {
+	if !splitPrologues {
+		// The trampolines of code without split prologues.
+		if pair {
+			return callPair(address, args, workspace)
+		}
+		return callWithABIArity(flavor, address, args, workspace, words)
+	}
+	lo, hi := callManaged(address, args, workspace)
+	if !pair {
+		hi = 0
+	}
+	return lo, hi
+}

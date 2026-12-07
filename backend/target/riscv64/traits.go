@@ -22,12 +22,6 @@ func (p Policy) Integer128Result() ([2]backend.Register, bool) {
 	return [2]backend.Register{10, 11}, p.ABIFlavor() == abi.C
 }
 
-// ManagedFrameLimit leaves 160 bytes of Go's 800-byte NOSPLIT reserve for
-// the ABI0 wrapper and morestack. RISC-V morestack has no user-stack frame;
-// outgoing register-argument homes are included in the generated frame.
-// Keep the registration bound in goregister in sync.
-func (Policy) ManagedFrameLimit() int { return 640 }
-
 // Compare consumes a comparison whose scalar operands have already been
 // normalized to the full comparison width. These backends' legacy comparison
 // forms support 64-bit operands; narrower forms need an explicit implementation.

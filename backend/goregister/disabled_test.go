@@ -11,7 +11,7 @@ func TestRegistrationDisabled(t *testing.T) {
 	if Supported() {
 		t.Fatal("managed registration enabled")
 	}
-	if _, err := Register([]byte{0}, Frame{}); !errors.Is(err, ErrUnsupported) {
+	if _, err := Register([]byte{0}, nil); !errors.Is(err, ErrUnsupported) {
 		t.Fatal(err)
 	}
 	if _, err := RuntimeEntry("runtime.GC"); !errors.Is(err, ErrUnsupported) {

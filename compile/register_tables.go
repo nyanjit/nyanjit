@@ -128,7 +128,7 @@ func memoPreservedRegisters(memo *tableMemo, t machineTarget) []physReg {
 // memoPreservedRegistersKeyed is memoPreservedRegisters by the list's full
 // key.
 func memoPreservedRegistersKeyed(memo *tableMemo, t machineTarget) []physReg {
-	key := registerListKey{architecture: t.Architecture(), extraBP: t.ABIFlavor() == abi.C && t.ManagedFrameLimit() == 0}
+	key := registerListKey{architecture: t.Architecture(), extraBP: t.ABIFlavor() == abi.C && !t.managedFrames()}
 	if t.Registers().Len() > len(key.registers) {
 		return buildPreservedAllocatable(t)
 	}

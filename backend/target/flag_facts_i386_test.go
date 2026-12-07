@@ -180,7 +180,7 @@ func TestI386FlagFactsMatchEncoding(t *testing.T) {
 			facts := i386.FlagFacts(ins)
 			want := union
 			switch ins.Op {
-			case machine.OpCallC, machine.OpCallGo, machine.OpSyscall, machine.OpTailCall:
+			case machine.OpCallC, machine.OpCallGo, machine.OpSyscall, machine.OpTailCall, machine.OpMoreStack:
 				want = machine.FlagSign | machine.FlagZero | machine.FlagCarry
 			}
 			if facts.Modified != want {

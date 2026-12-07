@@ -58,11 +58,13 @@ const (
 )
 
 // storePointerFrameCaps bound the stack (StackBytes plus CallStackBytes) of
-// a function with an OpStorePointer: its slow path runs gcWriteBarrier,
-// wbBufFlush and systemstack below the function's frame, on the goroutine
-// stack, within the 800 bytes that Go guarantees below the SP of the last
-// function that checked the stack (the nosplit allowance,
-// internal/abi.StackNosplitBase). Measured by disassembly on Go 1.27:
+// a ContextNative function with an OpStorePointer: its slow path runs
+// gcWriteBarrier, wbBufFlush and systemstack below the function's frame, on
+// the goroutine stack, within the 800 bytes that Go guarantees below the SP
+// of the last function that checked the stack (the nosplit allowance,
+// internal/abi.StackNosplitBase). A ContextGoManaged function is that
+// function itself (its split prologue, split_prologue.go), so the caps do not
+// apply to it. Measured by disassembly on Go 1.27:
 //
 //   - arm64: the chain takes 280 bytes (gcWriteBarrier 224, wbBufFlush 32,
 //     systemstack 16 and the frame pointer systemstack saves below its SP),
@@ -135,7 +137,9 @@ func (e *baselineEngine) checkStorePointers() error {
 // checkStorePointerFrame checks a function with an OpStorePointer against
 // storePointerFrameCap, given its frame bytes.
 func (e *baselineEngine) checkStorePointerFrame(frame int) error {
-	if !e.storePointers {
+	if !e.storePointers || splitManaged(&e.options) {
+		// A Go-managed function checks its own frame and Go's nosplit
+		// allowance below it in its split prologue.
 		return nil
 	}
 	bytes := frame

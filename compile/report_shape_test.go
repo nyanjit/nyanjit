@@ -4,8 +4,10 @@ package compile_test
 
 import (
 	"errors"
+	"maps"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/moriyoshi/nyanjit/backend/abi"
@@ -90,9 +92,18 @@ func TestReportSliceShapesAreConsistent(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				want := maps.Clone(want)
 				for _, snapshot := range []abi.EmissionReport{report.Snapshot(), report.Snapshot().Clone()} {
 					shape := map[string]string{}
 					reportSliceShapes(reflect.ValueOf(snapshot), "report", shape)
+					if strings.HasSuffix(entry, "GoManaged") && compile.SplitPrologues {
+						// A split prologue's slow path clobbers what Go code
+						// may (compile.splitReport).
+						for _, key := range []string{"report.ClobberedRegisters", "report.ClobberedFPRegisters", "report.ClobberedSpecialRegisters"} {
+							delete(shape, key)
+							delete(want, key)
+						}
+					}
 					if !reflect.DeepEqual(shape, want) {
 						t.Fatalf("inconsistent report slices: want %v, got %v", want, shape)
 					}

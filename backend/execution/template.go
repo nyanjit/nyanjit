@@ -98,7 +98,12 @@ func (t *Template) resolveSymbols(symbols Symbols) (map[string]uint64, error) {
 	if t.resolve == nil {
 		return symbols, nil
 	}
-	return t.resolve(t.relocations, symbols)
+	resolved, err := t.resolve(t.relocations, symbols)
+	if err != nil {
+		return nil, err
+	}
+	resolved, _, err = takeCallSignatures(symbols, resolved, len(t.options.GoCallTargets))
+	return resolved, err
 }
 
 // Bind links symbols, maps the code, and registers its Go frame if required.
@@ -125,7 +130,7 @@ func (t *Template) bind(bindings Symbols, arena *Arena) (*Code, error) {
 	if err != nil {
 		return nil, err
 	}
-	handle, err := newCode(code, options, register, local, arena)
+	handle, err := newCode(code, options, register, local, arena, t.split())
 	if err != nil {
 		return nil, bindError(err)
 	}
@@ -138,7 +143,7 @@ func (t *Template) prepare(bindings Symbols) (mapping, error) {
 	if err != nil {
 		return mapping{}, err
 	}
-	m, err := prepareCode(code, options, register, local)
+	m, err := prepareCode(code, options, register, local, t.split(), nil)
 	if err != nil {
 		return mapping{}, bindError(err)
 	}
@@ -164,10 +169,13 @@ func (t *Template) link(bindings Symbols) ([]byte, CodeOptions, FrameRegistrar, 
 			symbols = append(symbols, r)
 		}
 	}
+	var signatures [][]uint64
 	if t.resolve != nil {
-		var err error
-		bindings, err = t.resolve(symbols, bindings)
+		resolved, err := t.resolve(symbols, bindings)
 		if err != nil {
+			return nil, CodeOptions{}, nil, nil, err
+		}
+		if bindings, signatures, err = takeCallSignatures(bindings, resolved, len(t.options.GoCallTargets)); err != nil {
 			return nil, CodeOptions{}, nil, nil, err
 		}
 	}
@@ -180,11 +188,12 @@ func (t *Template) link(bindings Symbols) ([]byte, CodeOptions, FrameRegistrar, 
 	var register FrameRegistrar
 	if t.options.GoManaged {
 		register = func(mem []byte) (bool, error) {
-			return goregister.Register(mem, t.frame)
+			return goregister.Register(mem, []goregister.Frame{t.frame})
 		}
 	}
 	options := t.options
 	options.GoCallTargets = append([]GoCallTarget(nil), t.options.GoCallTargets...)
+	options.goCallSignatures = signatures
 	for i := range options.GoCallTargets {
 		target := &options.GoCallTargets[i]
 		if target.Symbol != "" {
@@ -198,6 +207,9 @@ func (t *Template) link(bindings Symbols) ([]byte, CodeOptions, FrameRegistrar, 
 	}
 	return code, options, register, local, nil
 }
+
+// split reports whether t's code registers a Splittable Go-managed frame.
+func (t *Template) split() bool { return t.options.GoManaged && t.frame.Splittable }
 
 // bindError maps Go runtime registration errors to the package's.
 func bindError(err error) error {

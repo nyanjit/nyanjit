@@ -192,3 +192,5 @@ func (*i386Target) ImplicitWrites(ins machine.Instruction) []physReg {
 	}
 	return nil
 }
+
+func (*i386Target) managedFrames() bool { return true }

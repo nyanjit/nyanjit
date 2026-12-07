@@ -40,12 +40,15 @@ import (
 // a target is not fixed.
 type baselineGoTargets struct {
 	targets []execution.GoCallTarget
-	err     error
+	// signatures are, for each target, the signatures of the calls that
+	// may reach it (go_targets.go).
+	signatures [][]uint64
+	err        error
 }
 
 // managedModel adjusts the register model for a Go-managed function.
 func (e *baselineEngine) managedModel() {
-	e.managed.targets, e.managed.err = e.managed.targets[:0], nil
+	e.managed.targets, e.managed.signatures, e.managed.err = e.managed.targets[:0], nil, nil
 	m := &e.m
 	// The frame is a Go entry's, as the optimized tier lays it out.
 	g := e.options
@@ -100,21 +103,35 @@ func (e *baselineEngine) checkManaged() error {
 // managedTargets records the fixed set of possible destinations of every
 // CallGo, using the same provenance proof as the optimized tier.
 func (e *baselineEngine) managedTargets() {
-	proof := goTargetProof{source: &baselineGoTargetSource{engine: e}}
-	for _, r := range e.recs {
+	var sites []goCallSite
+	registerBits := uint8(64)
+	if e.target.architecture == "386" {
+		registerBits = 32
+	}
+	for i := range e.recs {
+		r := &e.recs[i]
 		if r.op == ir.OpCallGo {
-			if err := proof.add(int(e.args[r.x])); err != nil {
-				e.managed.err = err
-				return
+			words := 0
+			for _, v := range e.args[r.x+1 : r.x+uint32(r.n)] {
+				words += callArgumentWords(registerBits, e.valueBits(v))
 			}
+			sites = append(sites, goCallSite{target: int(e.args[r.x]), signature: goCallSignature(int(r.n)-1, words, e.callFloats(r))})
 		}
 	}
-	e.managed.targets = append(e.managed.targets[:0], proof.targets...)
+	if len(sites) == 0 {
+		return
+	}
+	targets, signatures, err := proveGoCallTargets(&baselineGoTargetSource{engine: e}, sites)
+	if err != nil {
+		e.managed.err = err
+		return
+	}
+	e.managed.targets, e.managed.signatures = append(e.managed.targets[:0], targets...), signatures
 }
 
 // managedUnit returns the CallGo targets for the unit.
 func (e *baselineEngine) managedUnit() baselineGoTargets {
-	return baselineGoTargets{targets: slices.Clone(e.managed.targets), err: e.managed.err}
+	return baselineGoTargets{targets: slices.Clone(e.managed.targets), signatures: e.managed.signatures, err: e.managed.err}
 }
 
 // bridgeEffect returns the effect of the gateway call that replaces C call
@@ -211,6 +228,15 @@ func (u *baselineUnit) linkBridges() ([]byte, []machine.Relocation, error) {
 				return nil, nil, err
 			}
 			bindings[r.Symbol] = address
+			bridges = append(bridges, r)
+			continue
+		}
+		if r.Symbol == morestackSymbol {
+			address, err := morestackAddress()
+			if err != nil {
+				return nil, nil, err
+			}
+			bindings[r.Symbol] = uint64(address)
 			bridges = append(bridges, r)
 			continue
 		}
@@ -548,15 +574,16 @@ func (u *baselineUnit) managedFrameError() error {
 	if target == nil {
 		return ErrUnsupported
 	}
-	limit := target.ManagedFrameLimit()
 	report := u.frameReport()
 	switch {
-	case limit == 0:
+	case !target.managedFrames():
 		return fmt.Errorf("%s has no managed frame support: %w", target.Architecture(), ErrBackendLimit)
 	case report.WorkspaceBytes != 0:
 		return fmt.Errorf("managed entry requires %d workspace bytes: %w", report.WorkspaceBytes, ErrBackendLimit)
-	case report.StackBytes > limit:
-		return &LimitError{Kind: LimitFrameBytes, Needed: report.StackBytes, Limit: limit, Arch: target.Architecture(), Detail: "managed frame"}
+	case !splitPrologues && report.StackBytes > managedNosplitLimit(target):
+		return &LimitError{Kind: LimitFrameBytes, Needed: report.StackBytes, Limit: managedNosplitLimit(target), Arch: target.Architecture(), Detail: "managed frame"}
+	case splitPrologues && report.StackBytes+report.CallStackBytes > splitFrameLimit:
+		return &LimitError{Kind: LimitFrameBytes, Needed: report.StackBytes + report.CallStackBytes, Limit: splitFrameLimit, Arch: target.Architecture(), Detail: "managed frame"}
 	case report.StackBytes == 0 && u.facts.hasFunctionCall:
 		return fmt.Errorf("managed calls require a nonempty frame: %w", ErrBackendLimit)
 	}
@@ -580,7 +607,7 @@ func (u *baselineUnit) managedTemplate(view abi.Report) (*execution.Template, er
 	}
 	emission := emissionTemplate{Bytes: code, Report: report, Relocations: relocs, goUnwind: unwind}
 	return newExecutableTemplate(emission, view, u.arity, u.paramBits, u.paramTypes, u.finalizers, u.options.ABI,
-		false, true, false, u.managed.targets, u.options.Harden), nil
+		false, true, false, u.managed.targets, u.managed.signatures, u.options.Harden), nil
 }
 
 // goUnwind builds the unit's Go unwind table with the host target's GoFrame,
@@ -620,5 +647,9 @@ func (u *baselineUnit) goUnwind() (goUnwindInfo, error) {
 		}
 		pc += sz
 	}
-	return goUnwindFromProgram(program)
+	slow := -1
+	if u.splitSlow >= 0 {
+		slow = int(u.labels[u.splitSlow])
+	}
+	return goUnwindFromProgram(program, slow)
 }

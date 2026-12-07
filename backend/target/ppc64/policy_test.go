@@ -50,9 +50,6 @@ func TestRegisterPolicyReservesRuntimeAndExpansionState(t *testing.T) {
 		if policy.ResourceName(address.Resource) != "LR" {
 			t.Fatal("return address name is not LR")
 		}
-		if policy.ManagedFrameLimit() != 0 {
-			t.Fatal("unimplemented native metadata must not advertise managed calls")
-		}
 	}
 }
 

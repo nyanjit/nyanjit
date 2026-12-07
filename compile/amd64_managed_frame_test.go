@@ -50,9 +50,14 @@ func TestAMD64ManagedFramesLeaveTopWord(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The frame follows the split prologue's stack check.
 			var frame int
-			if _, err := fmt.Sscanf(strings.SplitN(listing, "\n", 2)[0], "0000  sub RSP, %d", &frame); err != nil {
-				t.Fatalf("%v %d: no frame in %q", flavor, count, strings.SplitN(listing, "\n", 2)[0])
+			start := strings.Index(listing, "  sub RSP, ")
+			if start < 0 {
+				t.Fatalf("%v %d: no frame in %q", flavor, count, listing)
+			}
+			if _, err := fmt.Sscanf(listing[start:], "  sub RSP, %d", &frame); err != nil {
+				t.Fatalf("%v %d: no frame in %q", flavor, count, listing[start:])
 			}
 			if top := fmt.Sprintf("[RSP + %d]", frame-8); strings.Contains(listing, top) {
 				t.Fatalf("%v %d live values: frame %d uses its top word %s\n%s", flavor, count, frame, top, listing)
