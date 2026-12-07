@@ -2540,8 +2540,14 @@ Open:
 - R3 (call-boundary Signatures, r3-20261207/proposal.md rev 2, approved):
   stage 1, the byte-identical refactor, is in (JOURNAL 2026-12-07
   "Call-boundary Signatures (R3 stage 1: the byte-identical refactor)").
-  Open: stage 2, C argument and C entry result extension by WordSigned in
-  both tiers (then nyancc's manual sign extension goes); stage 3, multiple
+  Stage 2, extension by kind, is in (JOURNAL 2026-12-07 "Call-boundary
+  Signatures, stage 2: extension by kind at C boundaries"). Open: the
+  baseline engine rejects every CallWithEffect on 386 (pre-existing); nyancc's
+  2026-12-07 items: stack-address errors end with ErrUnsupported's
+  misleading text, ErrBackendLimit names no limit, BindGroup gives no
+  reason; an address ANDed with a mask clearing only low bits (alignas
+  above 16) should stay "stack"; the area bridge aligns its copy to 16
+  only; registrations are permanent (by design: record as a limit); stage 3, multiple
   results (OpCallResult, Return/Results/Call of N words, per-word float
   lists, 386 ABI0 packing, the Bind signature encoding with kinds, Func and
   LeafFunc accepting by-value aggregates), the WordPointer width rule (a

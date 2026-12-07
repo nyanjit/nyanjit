@@ -11442,3 +11442,86 @@ suites by default, with nyanjit_no_split_prologue and with
 nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
 sweep, the six-target listing differential, and QEMU root, compile and
 irconform on amd64, 386, riscv64, loong64 and ppc64le: all pass.
+
+## 2026-12-07 — Call-boundary Signatures, stage 2: extension by kind at C boundaries
+
+Stage 1 (ee3db03) carried WordSigned through the API but lowered it like
+WordUnsigned. Stage 2 makes lowering extend narrow integers by kind at C
+boundaries, so front ends no longer sign-extend `signed char` and `short`
+by hand (nyancc's cCallArgument), and nyanjit's C entries return what C
+callers expect.
+
+**How the rules were chosen.** No cross compilers are installed on the host;
+Clang 19.1.7 (image bao-ci-cpp-clang, all six targets) and GCC 14
+(bao-ci-cross: x86_64 with -m32, aarch64, loongarch64, powerpc64le) ran in
+`--rm` containers named `nyanjit-*`, pinned to CPUs 6-11, compiling probes
+of caller and callee handling of signed and unsigned char, short and int
+as arguments and results (r3s2-20261207/cprobe/). Findings: amd64 callers
+of both extend char and short to 32 bits and Clang's callees rely on it;
+386 callers extend to the stack word, callees do not rely on it; arm64
+callers do not extend and callees extend themselves (AAPCS64 leaves the
+upper bits unspecified); riscv64 and loong64 extend by type with every
+32-bit value, unsigned too, sign-extended from bit 31, and callees and
+callers rely on it both ways; ppc64le extends by type both ways and relies
+on it.
+
+| Target | WordSigned C call arguments | C entry results |
+|---|---|---|
+| amd64 | 8/16 sign-extended to 64 | WordSigned sign-extended (not required) |
+| 386 | 8/16 sign-extended to 32 | WordSigned sign-extended in EAX (not required) |
+| arm64 | none | WordSigned sign-extended (not required) |
+| riscv64, loong64 | 8/16 sign-extended; 32-bit as before for both kinds | WordSigned sign-extended; 32-bit WordUnsigned sign-extended from bit 31 (required) |
+| ppc64le | 8/16/32 sign-extended | WordSigned sign-extended (required) |
+
+C entry parameters are unchanged (zero-extended at their width, upper bits
+never trusted), and so are C call results (re-zero-extended to the IR
+contract whatever the callee left). Go boundaries are unchanged.
+ZeroExtendedNarrow still overrides: its entries return zero-extended
+results and calls whose effect promises it pass zero-extended arguments.
+
+**A pre-existing psABI violation fixed** (the user, 2026-12-07): riscv64 and
+loong64 C entries returned a 32-bit unsigned result zero-extended, but both
+psABIs require sign extension from bit 31 and Clang's callers rely on it
+(`use_ui(f, 0x80000000)` read 0x80000000 instead of 0xffffffff80000000).
+They now extend it, which changes existing code on those two targets only;
+`Code.Call` and `CallPair` extend a narrow integer result by its kind on
+every target, so Go callers keep seeing a zero-extended unsigned value (on
+386, CallPair's high word follows the low word's kind). Rejected: keeping
+byte identity with a documented WordSigned workaround.
+
+**Lowering.** A new compile/signed_words.go holds the rule; the baseline
+engine extends arguments in their registers after the argument moves
+(covering the managed gateway, float adapters and the area bridge; 386
+through EAX on the direct, gateway and area-record paths) and results at
+every return; the SSA pipeline inserts the extension before the call at
+selection and applies the result moves at every exit.
+
+**Tests.** Clang-compiled stubs on six targets: raw argument reporters at
+three positions and four kind/width patterns; callees relying on the
+caller's extension; callers relying on the callee's (use_*); entries with
+garbage upper bits; the managed gateway, Go-managed C and Go entries and
+the area bridge; listings counting the extension instructions per target
+and tier and asserting identical code for Go calls and entries,
+ZeroExtendedNarrow and arm64 C calls; streams equal to Lower. Planted
+faults: no 8-bit extension on ppc64le, zero- instead of sign-extension,
+narrow C call results not re-zero-extended, extension applied to Go calls
+(only the listing test's Go-call identity check catches it: the corpus has
+no WordSigned programs), C entry results not extended, the uint32 rule off,
+Code.Call's extension removed: all caught.
+
+**Listings.** Programs without WordSigned are identical on amd64, 386,
+arm64 and ppc64le; on riscv64 and loong64 exactly the C entries returning a
+32-bit unsigned result change (4,006 rows each in the round's 44,444-row
+run): one extension before each return, and in 8 rows a literal pool
+shifted by it; with the rule toggled off both targets reproduce main.
+
+**Open:** the baseline engine rejects every CallWithEffect on 386 ("call
+effect does not match the 386 calling convention"), as it did before stage
+1; a separate round fixes it.
+Verification: vet on six targets (root and backend), host and backend
+suites by default, with nyanjit_no_split_prologue and with
+nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
+sweep, the six-target listing differential against main (amd64, arm64, 386
+and ppc64le unchanged; riscv64 and loong64 4,006 changed rows each, all C
+entries), and QEMU root, compile and irconform on amd64, 386, riscv64,
+loong64 and ppc64le: all pass.
