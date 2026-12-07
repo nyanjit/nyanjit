@@ -11443,6 +11443,14 @@ nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
 sweep, the six-target listing differential, and QEMU root, compile and
 irconform on amd64, 386, riscv64, loong64 and ppc64le: all pass.
 
+## 2026-12-07 — jao renamed nyancc
+
+The C compiler built on nyanjit, called jao in earlier entries, TODO items
+and test comments, is now nyancc (its user's decision, 2026-12-07). TODO.md
+and the test comments use the new name; earlier journal entries keep the
+old one, since the journal is append-only. Its session and repository may
+still appear as jao (/home/moriyoshi/src/jao) until they are renamed.
+
 ## 2026-12-07 — Call-boundary Signatures, stage 2: extension by kind at C boundaries
 
 Stage 1 (ee3db03) carried WordSigned through the API but lowered it like
