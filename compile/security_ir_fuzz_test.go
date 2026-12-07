@@ -262,7 +262,10 @@ func securityMutate(r *rand.Rand, p *ir.Program) {
 		case 0:
 			p.Result = securityPickIndex(r, len(p.Instructions))
 		case 1:
-			p.Arity = securityPickIndex(r, 3)
+			p.Signature.Params = make([]abi.Word, securityPickIndex(r, 3))
+			for i := range p.Signature.Params {
+				p.Signature.Params[i] = abi.Word{Bits: 64}
+			}
 		case 2:
 			p.ResultParts = []int{p.Result, securityPickIndex(r, len(p.Instructions))}
 		case 3:
@@ -310,7 +313,7 @@ func securityIRSeeds() []*ir.Program {
 	}
 	// A vector ResultParts operand passed Validate and panicked in Lower
 	// (security audit 2026-10-25, F18).
-	g := &ir.Program{Instructions: []ir.Instruction{{Op: ir.OpParam}, {Op: ir.OpVSplat, Type: ir.Vec(2, 64), Bits: 64, A: 0}}, Arity: 1, Result: 0, ResultParts: []int{0, 1}}
+	g := &ir.Program{Instructions: []ir.Instruction{{Op: ir.OpParam}, {Op: ir.OpVSplat, Type: ir.Vec(2, 64), Bits: 64, A: 0}}, Result: 0, ResultParts: []int{0, 1}}
 	seeds = append(seeds, a, b, c, d, e, f, g)
 	for _, name := range []string{"testdata/security-scopeleave-args-1.json", "testdata/security-scopeleave-args-2.json"} {
 		raw, err := securityScopeArgsCases.ReadFile(name)

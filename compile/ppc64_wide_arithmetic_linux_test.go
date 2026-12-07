@@ -171,7 +171,7 @@ func TestPPC64SharedCarryIsMaterialized(t *testing.T) {
 			carry, high, low = ir.OpBorrowSub, ir.OpSubWithBorrow, ir.OpSub
 		}
 		ops := []ir.Instruction{{Op: ir.OpParam, Bits: 64}, {Op: ir.OpParam, Bits: 64}, {Op: ir.OpParam, Bits: 64}, {Op: ir.OpParam, Bits: 64}, {Op: low, Bits: 64, A: 0, B: 2}, {Op: carry, Bits: 64, A: 0, B: 2}, {Op: high, Bits: 64, A: 1, B: 3, C: 5}, {Op: ir.OpXor, Bits: 64, A: 6, B: 5}}
-		program := &ir.Program{Instructions: ops, Arity: 4, Result: 4, ResultParts: []int{4, 7}}
+		program := &ir.Program{Instructions: ops, Result: 4, ResultParts: []int{4, 7}}
 		spec, options := compile.TargetSpec{}, compile.Func{Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 65536}}
 		listing, err := lowerListing(program, spec, options)
 		if err != nil {

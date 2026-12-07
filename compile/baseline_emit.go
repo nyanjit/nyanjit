@@ -602,14 +602,13 @@ func (u *baselineUnit) frameReport() abi.EmissionReport {
 	f := &u.facts
 	r := abi.EmissionReport{
 		Architecture: u.architecture, ArgumentLocations: u.entry.arguments,
-		ResultLocation: u.entry.result, ResultWords: 1, StackBytes: f.frame,
-		Floats: u.options.Floats,
+		ResultLocations: []abi.ValueLocation{u.entry.result}, StackBytes: f.frame,
+		Signature: u.options.signature,
 	}
 	if f.twoResults {
-		r.ResultWords = 2
-		r.ResultLocation.Words = []abi.WordLocation{
-			{Storage: abi.Register, Register: u.arch.registerName(u.m.results[0])},
-			{Storage: abi.Register, Register: u.arch.registerName(u.m.results[1])},
+		r.ResultLocations = []abi.ValueLocation{
+			abi.RegisterValue(u.arch.registerName(u.m.results[0])),
+			abi.RegisterValue(u.arch.registerName(u.m.results[1])),
 		}
 	}
 	if u.options.Stack != abi.StackPlatform && f.slots != 0 {
@@ -630,7 +629,10 @@ func (u *baselineUnit) buildReport() abi.EmissionReport {
 	r.CPU, r.ABI, r.GoManaged = reportCPU(*o), o.ABI, o.ManagedCalls
 	r.Stack, r.StackPointer = o.Stack, o.StackPointer
 	r.ArgumentRegisters = make([]string, u.arity)
-	r.ResultRegister = singleABIRegister(u.entry.result)
+	r.ResultRegisters = make([]string, len(r.ResultLocations))
+	for i, location := range r.ResultLocations {
+		r.ResultRegisters[i] = singleABIRegister(location)
+	}
 	r.FlagsClobbered, r.CodeBytes, r.WorkspaceAlignment = f.flags, len(u.code), 8
 	r.SpillStorage = abi.SpillNone
 	r.FPStatusModified = f.fpArith || f.hasCall

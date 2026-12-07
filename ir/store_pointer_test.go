@@ -8,7 +8,7 @@ import (
 // storePointerProgram is f(address, value): StorePointer, then return the
 // address; edit adjusts it before validation.
 func storePointerProgram(edit func(p *Program)) *Program {
-	p := &Program{Arity: 2, Result: 0, Instructions: []Instruction{
+	p := &Program{Result: 0, Instructions: []Instruction{
 		{Op: OpParam}, {Op: OpParam},
 		{Op: OpStorePointer, A: 0, B: 1},
 	}}
@@ -26,10 +26,10 @@ func TestStorePointerValidation(t *testing.T) {
 		"plain":            nil,
 		"Bits 64":          func(p *Program) { p.Instructions[2].Bits = 64 },
 		"32-bit address":   func(p *Program) { p.Instructions[0].Bits = 32 },
-		"constant nil":     func(p *Program) { p.Arity, p.Instructions[1] = 1, Instruction{Op: OpConst} },
-		"symbol value":     func(p *Program) { p.Arity, p.Instructions[1] = 1, Instruction{Op: OpConst, Symbol: "x"} },
+		"constant nil":     func(p *Program) { p.Instructions[1] = Instruction{Op: OpConst} },
+		"symbol value":     func(p *Program) { p.Instructions[1] = Instruction{Op: OpConst, Symbol: "x"} },
 		"same operand":     func(p *Program) { p.Instructions[2].B = 0 },
-		"loaded pointer":   func(p *Program) { p.Arity, p.Instructions[1] = 1, Instruction{Op: OpLoad64, A: 0, Bits: 64} },
+		"loaded pointer":   func(p *Program) { p.Instructions[1] = Instruction{Op: OpLoad64, A: 0, Bits: 64} },
 		"explicit scalars": func(p *Program) { p.Instructions[0].Type, p.Instructions[1].Type = Scalar(64), Scalar(64) },
 	} {
 		if err := storePointerProgram(edit).Validate(); err != nil {
@@ -48,7 +48,7 @@ func TestStorePointerValidation(t *testing.T) {
 		"aligned":         func(p *Program) { p.Instructions[2].Aligned = true },
 		"C operand":       func(p *Program) { p.Instructions[2].C = 1 },
 		"immediate":       func(p *Program) { p.Instructions[2].Imm = 1 },
-		"vector value":    func(p *Program) { p.Arity, p.Instructions[1] = 1, Instruction{Op: OpVZero, Type: Vec(2, 64), Bits: 64} },
+		"vector value":    func(p *Program) { p.Instructions[1] = Instruction{Op: OpVZero, Type: Vec(2, 64), Bits: 64} },
 		"no value":        func(p *Program) { p.Instructions = append(p.Instructions, Instruction{Op: OpStorePointer, A: 0, B: 2}) },
 		"used as a value": func(p *Program) { p.Instructions = append(p.Instructions, Instruction{Op: OpAdd, A: 2, B: 0}) },
 	} {

@@ -11,7 +11,7 @@ import (
 )
 
 func productErrorProgram() *ir.Program {
-	return &ir.Program{Arity: 2, Result: 3, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 64}, {Op: ir.OpParam, Bits: 64}, {Op: ir.OpFMul, Bits: 64, A: 0, B: 1}, {Op: ir.OpFProductError, Bits: 64, A: 0, B: 1, C: 2}}}
+	return &ir.Program{Result: 3, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 64}, {Op: ir.OpParam, Bits: 64}, {Op: ir.OpFMul, Bits: 64, A: 0, B: 1}, {Op: ir.OpFProductError, Bits: 64, A: 0, B: 1, C: 2}}}
 }
 
 func TestExactProductPublicIRContract(t *testing.T) {
@@ -20,7 +20,6 @@ func TestExactProductPublicIRContract(t *testing.T) {
 	// contract; compiling them must not promise profile-independent results.
 	for _, ab := range [][2]float64{{0x1p1000, 0x1p-990}, {math.MaxFloat64, 0.5}} {
 		p := productErrorProgram()
-		p.Arity = 0
 		p.Instructions[0] = ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: math.Float64bits(ab[0])}
 		p.Instructions[1] = ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: math.Float64bits(ab[1])}
 		if err := p.Validate(); err != nil {

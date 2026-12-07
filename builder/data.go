@@ -2,6 +2,7 @@ package builder
 
 import (
 	"fmt"
+	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/ir"
 	"reflect"
 	"strconv"
@@ -79,6 +80,7 @@ func newDataParam(b *Builder, t reflect.Type, name string, writable, slice bool)
 		parameterType = reflect.PointerTo(t)
 	}
 	b.parameterTypes[b.arity-1] = parameterType
+	b.sig.Params[len(b.sig.Params)-1].Kind = abi.WordPointer
 	root, err := b.Var(base)
 	if err != nil {
 		return Data{}, fmt.Errorf("%s: %w", name, err)

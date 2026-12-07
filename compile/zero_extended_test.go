@@ -18,7 +18,7 @@ func TestNarrowedExpansionsDoNotRepeatMasks(t *testing.T) {
 			if op == ir.OpRotateLeft && arch != "ppc64le" {
 				continue
 			}
-			p := &ir.Program{Arity: 2, Result: 4, Instructions: []ir.Instruction{
+			p := &ir.Program{Result: 4, Instructions: []ir.Instruction{
 				{Op: ir.OpParam, Bits: 32}, {Op: ir.OpParam, Bits: 32},
 				{Op: op, Bits: 32, A: 0, B: 1},
 				{Op: ir.OpCastUnsigned, Bits: 32, A: 2},
@@ -111,7 +111,7 @@ func TestARM64ImmediateShiftZeroExtension(t *testing.T) {
 func TestARM64ImmediateShiftMasks(t *testing.T) {
 	WithSSAPipeline(t) // SSA pipeline: reads the SSA unit's physical code
 	for _, op := range []ir.Opcode{ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight} {
-		p := &ir.Program{Arity: 1, Result: 2, Instructions: []ir.Instruction{
+		p := &ir.Program{Result: 2, Instructions: []ir.Instruction{
 			{Op: ir.OpParam, Bits: 32},
 			{Op: op, Bits: 32, A: 0, Imm: 3},
 			{Op: ir.OpCastUnsigned, Bits: 64, A: 1},

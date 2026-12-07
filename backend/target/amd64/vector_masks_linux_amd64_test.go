@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"testing"
 	"unsafe"
 
@@ -47,7 +48,7 @@ func runMask(t *testing.T, ins machine.Instruction, in [3][16]byte) [16]byte {
 	if got, want := len(e.Bytes()), VectorSize(ins, abi.StackNoUse, 0); got < want {
 		t.Fatalf("%+v: VectorSize %d exceeds the code", ins, want)
 	}
-	code, err := execution.NewCode(e.Bytes(), execution.CodeOptions{ABI: abi.C, Arity: 4}, nil)
+	code, err := execution.NewCode(e.Bytes(), execution.CodeOptions{ABI: abi.C, Signature: abi.Signature{Params: slices.Repeat([]abi.Word{{Bits: 64}}, 4)}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

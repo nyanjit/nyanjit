@@ -43,34 +43,14 @@ type floatPlan struct {
 	bits  [maxArguments]uint8
 }
 
-// validFloatPassing checks floats against an entry's arity and parameter
-// widths: marks only for existing parameters of 32 or 64 bits, one result
-// width and at most eight float parameters.
-func validFloatPassing(floats abi.FloatPassing, arity int, paramBits []uint8) bool {
-	if floats&abi.FloatResult32 != 0 && floats&abi.FloatResult64 != 0 {
-		return false
-	}
-	count := 0
-	for i := range 62 {
-		if !floats.Argument(i) {
-			continue
-		}
-		if i >= arity || paramBits != nil && paramBits[i] != 32 && paramBits[i] != 64 {
-			return false
-		}
-		count++
-	}
-	return count <= maxFloatArguments
-}
-
-// newFloatPlan returns the routing for options, nil when the float passing
-// changes no register, or ErrUnsupported where the host has no convention.
+// newFloatPlan returns the routing for options, nil when its WordFloat
+// words change no register, or ErrUnsupported where the host has no
+// convention.
 func newFloatPlan(options CodeOptions) (*floatPlan, error) {
-	floats := options.Floats
-	if floats == 0 {
+	if !options.hasFloats() {
 		return nil, nil
 	}
-	plan := &floatPlan{result: floats.ResultBits()}
+	plan := &floatPlan{result: options.floatResultBits()}
 	if runtime.GOARCH == "386" {
 		// Arguments and Go ABI0 results stay in stack words.
 		if options.ABI != abi.C || plan.result == 0 {
@@ -79,23 +59,35 @@ func newFloatPlan(options CodeOptions) (*floatPlan, error) {
 		plan.x87 = true
 		return plan, nil
 	}
-	spec := abi.CallSpec{Architecture: runtime.GOARCH, Kind: abi.FunctionCall, ABI: options.ABI, ArgumentCount: options.Arity}
+	// The integer convention of the same words, and the routed one.
+	integerWords := make([]abi.Word, options.arity())
+	for i := range integerWords {
+		integerWords[i] = abi.Word{Bits: 64}
+	}
+	spec := abi.CallSpec{Architecture: runtime.GOARCH, Kind: abi.FunctionCall, ABI: options.ABI, Signature: abi.Signature{Params: integerWords}}
 	integer, err := abi.PreflightCall(spec)
 	if err != nil {
 		return nil, ErrUnsupported
 	}
-	spec.Floats = floats
+	routedWords := make([]abi.Word, options.arity())
+	for i, w := range options.Signature.Params {
+		routedWords[i] = abi.Word{Bits: 64}
+		if w.Kind == abi.WordFloat {
+			routedWords[i] = w
+		}
+	}
+	spec.Signature.Params = routedWords
 	routed, err := abi.PreflightCall(spec)
-	if err != nil || len(routed.ArgumentRegisters) != options.Arity {
+	if err != nil || len(routed.ArgumentRegisters) != options.arity() {
 		return nil, ErrInvalidCodeOptions
 	}
 	next := int8(0)
 	for i, name := range routed.ArgumentRegisters {
 		plan.bits[i] = 64
-		if options.ParamBits != nil && options.ParamBits[i] == 32 {
+		if options.Signature.Params[i].Bits == 32 {
 			plan.bits[i] = 32
 		}
-		if floats.Argument(i) {
+		if options.floatParam(i) {
 			plan.index[i], plan.fp[i] = next, true
 			next++
 			continue
@@ -212,7 +204,7 @@ func (c *Code) callFloats(entry uintptr, args []uintptr, workspace uintptr) (lo,
 	c.floats.fill(block, args)
 	enterFloat(c.floats, c.options.GoManaged, c.options.ABI, block, workspace)
 	lo, hi = c.floats.results(block)
-	if strconv.IntSize == 64 && c.options.ResultWords != 2 {
+	if strconv.IntSize == 64 && c.options.resultWords() != 2 {
 		hi = 0
 	}
 	*block = floatCall{}

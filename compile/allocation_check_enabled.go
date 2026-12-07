@@ -728,7 +728,7 @@ func (c *allocationChecker) call(p machine.Instruction) error {
 		kind = abi.SystemCall
 	}
 	words := selectedArgumentWordsInto(c.program, ins.Args[1:], nil)
-	effect, e := abi.PreflightCall(abi.CallSpec{Architecture: c.target.Architecture(), Kind: kind, ABI: flavor, ArgumentCount: len(ins.Args) - 1, ArgumentWords: words, Floats: abi.FloatPassing(ins.Imm)})
+	effect, e := abi.PreflightCall(callSpec(c.target.Architecture(), kind, flavor, len(ins.Args)-1, words, floatPassing(ins.Imm)))
 	if e != nil {
 		return e
 	}

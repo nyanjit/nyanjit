@@ -94,7 +94,7 @@ func (r *SegmentRecorder) Program() (*ir.Program, error) {
 		return nil, errors.New("no segments")
 	}
 	first := r.Segments[0]
-	p.Arity, p.ParameterTypes = first.Step.Arity, first.ParameterTypes
+	p.ParameterTypes = first.ParameterTypes
 	for _, v := range p.Variables {
 		if v.Immutable {
 			enter := &p.Instructions[v.Declaration]
@@ -201,7 +201,7 @@ func ProgramDifference(a, b *ir.Program) string {
 		x, y any
 	}{
 		{"Variables", ca.Variables, cb.Variables}, {"ScopeExits", ca.ScopeExits, cb.ScopeExits},
-		{"Arity", ca.Arity, cb.Arity}, {"Result", ca.Result, cb.Result}, {"ResultParts", ca.ResultParts, cb.ResultParts},
+		{"Params", countParams(ca), countParams(cb)}, {"Result", ca.Result, cb.Result}, {"ResultParts", ca.ResultParts, cb.ResultParts},
 		{"ParameterTypes", ca.ParameterTypes, cb.ParameterTypes}, {"Control", ca.Control == nil, cb.Control == nil},
 	} {
 		if !reflect.DeepEqual(field.x, field.y) {
@@ -283,4 +283,15 @@ func canonicalProgram(p *ir.Program) *ir.Program {
 		}
 	}
 	return p
+}
+
+// countParams counts p's entry parameters.
+func countParams(p *ir.Program) int {
+	n := 0
+	for _, ins := range p.Instructions {
+		if ins.Op == ir.OpParam {
+			n++
+		}
+	}
+	return n
 }

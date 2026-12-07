@@ -51,7 +51,7 @@ func storePointerNeedsTag(t *testing.T) {
 			bits = 32
 		}
 		for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
-			p := &ir.Program{Arity: 2, Result: 0, Instructions: []ir.Instruction{
+			p := &ir.Program{Result: 0, Instructions: []ir.Instruction{
 				{Op: ir.OpParam, Bits: bits}, {Op: ir.OpParam}, {Op: ir.OpStorePointer, A: 0, B: 1},
 			}}
 			if err := p.Validate(); err != nil {

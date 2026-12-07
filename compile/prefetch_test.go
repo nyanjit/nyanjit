@@ -20,7 +20,7 @@ func TestPrefetchListing(t *testing.T) {
 		if arch == "386" {
 			bits = 32
 		}
-		program, err := ir.Seal(&ir.Program{Arity: 1, Result: 4, Instructions: []ir.Instruction{
+		program, err := ir.Seal(&ir.Program{Result: 4, Instructions: []ir.Instruction{
 			{Op: ir.OpParam, Bits: bits},
 			{Op: ir.OpPrefetch, A: 0, Imm: uint64(ir.PrefetchRead)},
 			{Op: ir.OpConst, Bits: bits},
@@ -66,7 +66,7 @@ func TestPrefetchValidation(t *testing.T) {
 		{Op: ir.OpPrefetch, A: 1},
 		{Op: ir.OpPrefetch, A: 0, ByteOrder: ir.ByteOrderLittleEndian},
 	} {
-		_, err := ir.Seal(&ir.Program{Arity: 1, Result: 0, Instructions: []ir.Instruction{
+		_, err := ir.Seal(&ir.Program{Result: 0, Instructions: []ir.Instruction{
 			{Op: ir.OpParam},
 			{Op: ir.OpConst, Bits: 16},
 			ins,

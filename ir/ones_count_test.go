@@ -12,7 +12,7 @@ import (
 func TestOnesCountValidation(t *testing.T) {
 	program := func(op ir.Opcode, ins ir.Instruction) *ir.Program {
 		ins.Op = op
-		return &ir.Program{Arity: 2, Result: 2, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 32}, {Op: ir.OpParam, Bits: 64}, ins}}
+		return &ir.Program{Result: 2, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 32}, {Op: ir.OpParam, Bits: 64}, ins}}
 	}
 	for _, valid := range []ir.Instruction{{Bits: 32, A: 0}, {Bits: 64, A: 1}, {A: 1}} {
 		for _, op := range []ir.Opcode{ir.OpOnesCount, ir.OpLeadingZeros} {
@@ -22,7 +22,7 @@ func TestOnesCountValidation(t *testing.T) {
 		}
 	}
 	for _, width := range []uint8{8, 16} {
-		p := &ir.Program{Arity: 1, Result: 1, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: width}, {Op: ir.OpOnesCount, Bits: width, A: 0}}}
+		p := &ir.Program{Result: 1, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: width}, {Op: ir.OpOnesCount, Bits: width, A: 0}}}
 		if err := p.Validate(); err != nil {
 			t.Fatalf("width %d: %v", width, err)
 		}
@@ -51,7 +51,7 @@ func TestOnesCountValidation(t *testing.T) {
 		}
 	}
 	// A vector operand.
-	p := &ir.Program{Arity: 1, Result: 2, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 32}, {Op: ir.OpVSplat, Type: ir.Vec(4, 32), Bits: 32, A: 0}, {Op: ir.OpOnesCount, Bits: 32, A: 1}}}
+	p := &ir.Program{Result: 2, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 32}, {Op: ir.OpVSplat, Type: ir.Vec(4, 32), Bits: 32, A: 0}, {Op: ir.OpOnesCount, Bits: 32, A: 1}}}
 	if err := p.Validate(); !errors.Is(err, ir.ErrInvalidProgram) {
 		t.Errorf("accepted a vector operand: %v", err)
 	}

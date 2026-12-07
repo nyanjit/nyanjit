@@ -1,6 +1,7 @@
 package compile_test
 
 import (
+	"github.com/moriyoshi/nyanjit/backend/abi"
 	"regexp"
 	"testing"
 
@@ -41,7 +42,7 @@ func setConditionShapes() []setConditionShape {
 func setConditionBuild(s setConditionShape) (*ir.SealedProgram, error) {
 	pb := ir.NewProgramBuilder()
 	e := pb.Entry()
-	x := pb.Param(e, ir.Scalar(s.bits))
+	x := pb.Param(e, abi.Word{Bits: s.bits})
 	k := pb.Append(e, ir.Instruction{Op: ir.OpConst, Bits: s.bits, Imm: s.c})
 	c := pb.Append(e, ir.Instruction{Op: ir.OpCompare, Bits: s.bits, A: x, B: k, Imm: uint64(s.cond)})
 	pb.Return(e, pb.Append(e, ir.Instruction{Op: ir.OpCastUnsigned, Bits: 64, A: c}))
@@ -136,7 +137,7 @@ func TestBaselineSetConditionListing(t *testing.T) {
 func setConditionManyBuild(bits uint8, cond ir.BranchCondition) (*ir.SealedProgram, error) {
 	pb := ir.NewProgramBuilder()
 	e := pb.Entry()
-	x := pb.Param(e, ir.Scalar(bits))
+	x := pb.Param(e, abi.Word{Bits: bits})
 	var cs []int
 	for _, c := range setConditionConstants {
 		k := pb.Append(e, ir.Instruction{Op: ir.OpConst, Bits: bits, Imm: setConditionWidth(bits, c)})

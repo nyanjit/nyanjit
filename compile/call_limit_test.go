@@ -15,7 +15,7 @@ import (
 func callOverLimit(op ir.Opcode, count int, shape string) *ir.SealedProgram {
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	x := pb.Param(entry, ir.Scalar(64))
+	x := pb.Param(entry, abi.Word{Bits: 64})
 	call := func(block ir.Block, base int) int {
 		args := []int{base}
 		for range count {
@@ -64,7 +64,7 @@ func TestLimitErrorCallArgumentsBothTiers(t *testing.T) {
 		} {
 			c.spec.Architecture = arch
 			// Find the limit: PreflightCall's LimitError at a large count.
-			c.spec.ArgumentCount = 64
+			c.spec.Signature = wordsSignature(64, 64)
 			_, err := compile.PreflightCall(c.spec)
 			want := limitError(t, err, compile.LimitArguments)
 			count := want.Limit + 1

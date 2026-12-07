@@ -21,8 +21,8 @@ func zzEarly(np int) *ir.SealedProgram {
 	entry := pb.Entry()
 	bits := uint8(builder.NativeBits)
 	native := ir.Scalar(bits)
-	base := pb.Param(entry, native)
-	count := pb.Param(entry, native)
+	base := pb.Param(entry, abi.Word{Bits: native.LaneBits})
+	count := pb.Param(entry, abi.Word{Bits: native.LaneBits})
 	types := rawTypes(native, np+1)
 	loop, exit, bail, early := pb.NewBlock(types...), pb.NewBlock(types...), pb.NewBlock(types...), pb.NewBlock(types...)
 	args := []int{count}

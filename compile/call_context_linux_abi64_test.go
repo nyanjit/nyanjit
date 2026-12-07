@@ -16,7 +16,7 @@ func TestManagedCEntryCallPreservesEntryABI(t *testing.T) {
 		{Op: ir.OpParam, Bits: 64},
 		{Op: ir.OpConst, Imm: 1},
 		{Op: ir.OpCallGo, Args: []int{1, 0}},
-	}, Arity: 1, Result: 2}
+	}, Result: 2}
 	stackBytes := 240
 	if runtime.GOARCH == "riscv64" {
 		stackBytes = 512

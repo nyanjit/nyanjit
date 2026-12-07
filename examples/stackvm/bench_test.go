@@ -71,7 +71,7 @@ func BenchmarkRun(b *testing.B) {
 						b.Fatal(err)
 					}
 					code, err := execution.NewCode(f.Code, execution.CodeOptions{
-						ABI: abi.C, Foreign: true, Arity: q.Params, StackBytes: f.FrameBytes,
+						ABI: abi.C, Foreign: true, Signature: nativeSignature(q.Params), StackBytes: f.FrameBytes,
 					}, nil)
 					if err != nil {
 						b.Fatal(err)

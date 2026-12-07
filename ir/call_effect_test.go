@@ -8,15 +8,18 @@ import (
 	"github.com/moriyoshi/nyanjit/ir"
 )
 
+// oneWordSignature is one 64-bit argument and result word.
+var oneWordSignature = abi.Signature{Params: []abi.Word{{Bits: 64}}, Results: []abi.Word{{Bits: 64}}}
+
 // A custom call effect must describe a function call that some target could
 // accept. Lowering matches the remaining fields against the chosen target.
 func TestValidateCallEffect(t *testing.T) {
-	valid, err := abi.PreflightCall(abi.CallSpec{Architecture: "amd64", Kind: abi.FunctionCall, ABI: abi.C, ArgumentCount: 1})
+	valid, err := abi.PreflightCall(abi.CallSpec{Architecture: "amd64", Kind: abi.FunctionCall, ABI: abi.C, Signature: oneWordSignature})
 	if err != nil {
 		t.Fatal(err)
 	}
 	program := func(op ir.Opcode, effect *abi.CallEffect) *ir.Program {
-		return &ir.Program{Arity: 2, Result: 2, Instructions: []ir.Instruction{
+		return &ir.Program{Result: 2, Instructions: []ir.Instruction{
 			{Op: ir.OpParam}, {Op: ir.OpParam}, {Op: op, Args: []int{0, 1}, Effect: effect},
 		}}
 	}
@@ -24,8 +27,8 @@ func TestValidateCallEffect(t *testing.T) {
 		t.Fatalf("preflight effect rejected: %v", err)
 	}
 	for _, callABI := range []abi.Flavor{abi.C, abi.Go} {
-		// 386 results live in ResultLocation, not a single result register.
-		effect, err := abi.PreflightCall(abi.CallSpec{Architecture: "386", Kind: abi.FunctionCall, ABI: callABI, ArgumentCount: 1})
+		// 386 results live in ResultLocations, not a single result register.
+		effect, err := abi.PreflightCall(abi.CallSpec{Architecture: "386", Kind: abi.FunctionCall, ABI: callABI, Signature: oneWordSignature})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -55,7 +58,8 @@ func TestValidateCallEffect(t *testing.T) {
 		"abi":             {ir.OpCallGo, &valid},
 		"architecture":    {ir.OpCallC, mutate(func(e *abi.CallEffect) { e.Architecture = "" })},
 		"number register": {ir.OpCallC, mutate(func(e *abi.CallEffect) { e.NumberRegister = "RAX" })},
-		"result":          {ir.OpCallC, mutate(func(e *abi.CallEffect) { e.ResultRegister, e.ResultLocation = "", abi.ValueLocation{} })},
+		"result":          {ir.OpCallC, mutate(func(e *abi.CallEffect) { e.ResultRegisters, e.ResultLocations = nil, nil })},
+		"signature":       {ir.OpCallC, mutate(func(e *abi.CallEffect) { e.Signature.Params[0].Kind = abi.WordSigned })},
 		"result clobber":  {ir.OpCallC, mutate(func(e *abi.CallEffect) { e.ClobberedRegisters = nil })},
 	} {
 		if err := program(c.op, c.effect).Validate(); !errors.Is(err, ir.ErrInvalidProgram) {

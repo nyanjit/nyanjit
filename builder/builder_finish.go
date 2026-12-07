@@ -61,7 +61,7 @@ func (b *Builder) Finish() (*ir.SealedProgram, error) {
 	}
 	program := &ir.Program{
 		Instructions: b.finishCode(), ScopeExits: b.leaves, Variables: b.variables,
-		Control: control, Arity: b.arity, Result: result,
+		Control: control, Result: result, Signature: b.sig.Clone(),
 		ResultParts: b.resultParts, StackAreas: b.stackAreas,
 	}
 	if len(b.parameterTypes) != 0 {

@@ -156,7 +156,7 @@ func fpClobbersFromPhysical(program physicalProgram, emitter machineEmitter, tar
 		default:
 			continue
 		}
-		effect, err := cachedCallEffect(abi.CallSpec{Architecture: architecture, Kind: abi.FunctionCall, ABI: flavor})
+		effect, err := cachedCall(architecture, abi.FunctionCall, flavor, 0, nil, 0)
 		if err != nil {
 			return nil, err
 		}

@@ -29,20 +29,20 @@ func quiet32(x uint32) uint32 {
 
 // f(a int32, x float32, y float64) in cdecl stack words.
 func TestFloatPassing386(t *testing.T) {
-	floats := abi.FloatArgument(1) | abi.FloatArgument(2)
+	floats := uint64(1<<1 | 1<<2)
 	kernels := []struct {
 		code   []byte
-		result abi.FloatPassing
+		result uint64
 	}{
-		{[]byte{0xdd, 0x44, 0x24, 0x0c, 0xc3}, abi.FloatResult64}, // fld qword [esp+12]
-		{[]byte{0xd9, 0x44, 0x24, 0x08, 0xc3}, abi.FloatResult32}, // fld dword [esp+8]
-		{[]byte{0x8b, 0x44, 0x24, 0x08, 0xc3}, 0},                 // mov eax, [esp+8]
+		{[]byte{0xdd, 0x44, 0x24, 0x0c, 0xc3}, floatResult64}, // fld qword [esp+12]
+		{[]byte{0xd9, 0x44, 0x24, 0x08, 0xc3}, floatResult32}, // fld dword [esp+8]
+		{[]byte{0x8b, 0x44, 0x24, 0x08, 0xc3}, 0},             // mov eax, [esp+8]
 	}
 	singles := []uint32{0x3fc00000, 0x80000000, 0x00000001, 0x7f800001, 0x7fc12345}
 	doubles := []uint64{0x3ff8000000000000, 0x8000000000000000, 0x0000000000000001, 0x7ff0000000000001, 0x7ff8dead0000beef}
 	for _, entry := range []floatEntry{{}, {managed: true}, {foreign: true}} {
 		for _, k := range kernels {
-			options := CodeOptions{ABI: abi.C, Arity: 3, ArgumentWords: 4, ParamBits: []uint8{32, 32, 64}, Floats: floats | k.result, Foreign: entry.foreign, GoManaged: entry.managed}
+			options := CodeOptions{ABI: abi.C, Signature: signatureFor([]uint8{32, 32, 64}, floats|k.result), Foreign: entry.foreign, GoManaged: entry.managed}
 			var register FrameRegistrar
 			if entry.managed {
 				register = func([]byte) (bool, error) { return true, nil }
@@ -57,9 +57,9 @@ func TestFloatPassing386(t *testing.T) {
 				got := uint64(lo) | uint64(hi)<<32
 				want := uint64(x)
 				switch k.result {
-				case abi.FloatResult64:
+				case floatResult64:
 					want = quiet64(y)
-				case abi.FloatResult32:
+				case floatResult32:
 					want = uint64(quiet32(x))
 				}
 				if err != nil || got != want && k.result != 0 || k.result == 0 && uint32(lo) != x {
@@ -77,7 +77,7 @@ func TestFloatPassing386(t *testing.T) {
 func TestFloatPassing386Func(t *testing.T) {
 	// Go ABI0: copy the float64 argument at 4(SP) to the result slot at 12(SP).
 	code := []byte{0x8b, 0x44, 0x24, 0x04, 0x89, 0x44, 0x24, 0x0c, 0x8b, 0x44, 0x24, 0x08, 0x89, 0x44, 0x24, 0x10, 0xc3}
-	options := CodeOptions{ABI: abi.Go, Arity: 1, ArgumentWords: 2, ParamBits: []uint8{64}, Floats: abi.FloatArgument(0) | abi.FloatResult64}
+	options := CodeOptions{ABI: abi.Go, Signature: signatureFor([]uint8{64}, 1<<0|floatResult64)}
 	c, err := NewCode(code, options, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -92,7 +92,7 @@ func TestFloatPassing386Func(t *testing.T) {
 	if lo, hi, err := c.CallPair(uintptr(uint32(math.Float64bits(3))), uintptr(math.Float64bits(3)>>32)); err != nil || Wide(lo, hi) != math.Float64bits(3) {
 		t.Fatalf("CallPair: %#x %#x %v", lo, hi, err)
 	}
-	options.Floats = abi.FloatArgument(0) | abi.FloatResult32
+	options.Signature = signatureFor([]uint8{64}, 1<<0|floatResult32)
 	c, err = NewCode(code, options, nil)
 	if err != nil {
 		t.Fatal(err)

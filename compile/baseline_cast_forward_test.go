@@ -34,7 +34,7 @@ var castForwardShapes = []struct {
 func castForwardBuild(shape string) (*ir.SealedProgram, error) {
 	pb := ir.NewProgramBuilder()
 	e := pb.Entry()
-	p, x, y := pb.Param(e, ir.Scalar(64)), pb.Param(e, ir.Scalar(64)), pb.Param(e, ir.Scalar(64))
+	p, x, y := pb.Param(e, abi.Word{Bits: 64}), pb.Param(e, abi.Word{Bits: 64}), pb.Param(e, abi.Word{Bits: 64})
 	add := func(b ir.Block, ins ir.Instruction) int { return pb.Append(b, ins) }
 	narrow := func(b ir.Block, v int, bits uint8) int {
 		return add(b, ir.Instruction{Op: ir.OpCastUnsigned, Bits: bits, A: v})

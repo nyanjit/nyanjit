@@ -26,6 +26,7 @@ import (
 	"log"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -221,7 +222,7 @@ func storeBuffering(t *target, instructions []machine.Instruction, rounds int) (
 	if err != nil {
 		return 0, err
 	}
-	code, err := execution.NewCode(bytes, execution.CodeOptions{ABI: abi.C, Foreign: true, Arity: 2}, nil)
+	code, err := execution.NewCode(bytes, execution.CodeOptions{ABI: abi.C, Foreign: true, Signature: abi.Signature{Params: []abi.Word{{Bits: uint8(strconv.IntSize)}, {Bits: uint8(strconv.IntSize)}}}}, nil)
 	if err != nil {
 		return 0, err
 	}

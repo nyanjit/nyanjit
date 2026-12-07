@@ -116,6 +116,8 @@ type originalBaselineEngine struct {
 	check        *streamChecker
 	// stack holds the stack areas (baseline_stack.go).
 	stack baselineStack
+	// entry is the entry's Signature as the program lists it.
+	entry abi.Signature
 	// floatEntry is the entry's float passing, set by checkFloats.
 	floatEntry baselineFloatEntry
 	// Checkpoints (checkpoint.go).

@@ -19,7 +19,7 @@ func TestMemoryAddressWidthsAreUniform(t *testing.T) {
 				case OpLoad32, OpStore32:
 					width = 32
 				}
-				p := &Program{Instructions: []Instruction{{Op: OpParam, Bits: bits}, {Op: OpConst, Bits: 64, Imm: 7}, {Op: op, Bits: width, A: 0, B: 1}}, Arity: 1, Result: 1}
+				p := &Program{Instructions: []Instruction{{Op: OpParam, Bits: bits}, {Op: OpConst, Bits: 64, Imm: 7}, {Op: op, Bits: width, A: 0, B: 1}}, Result: 1}
 				if op.ProducesValue() {
 					p.Instructions[2].B = 0
 				}

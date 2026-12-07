@@ -32,7 +32,7 @@ func (c aliasPredicateCase) String() string {
 func (c aliasPredicateCase) build() (*ir.SealedProgram, error) {
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	x := pb.Param(entry, ir.Scalar(64))
+	x := pb.Param(entry, abi.Word{Bits: 64})
 	one := pb.Append(entry, ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: 1})
 	sum := pb.Append(entry, ir.Instruction{Op: c.op, Bits: 64, A: x, B: one})
 	copied := pb.Append(entry, ir.Instruction{Op: ir.OpCastUnsigned, Bits: 64, A: sum})

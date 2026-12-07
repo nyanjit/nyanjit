@@ -2,6 +2,7 @@ package builder
 
 import (
 	"fmt"
+	"github.com/moriyoshi/nyanjit/backend/abi"
 	"math"
 	"reflect"
 	"sort"
@@ -264,7 +265,7 @@ func (s *segmentState) appendInstruction(i *instruction, id int) {
 			}
 		}
 	}
-	if i.Args != nil || i.Data != nil || i.Effect != nil || i.Symbol != "" {
+	if i.Args != nil || i.Data != nil || i.Effect != nil || i.Signature != nil || i.Symbol != "" {
 		s.payloads = true
 	}
 	n := len(s.code)
@@ -296,7 +297,7 @@ func copyInstruction(d, i *instruction) {
 	d.Variable, d.Type, d.Op, d.Bits = i.Variable, i.Type, i.Op, i.Bits
 	d.EntryReg, d.A, d.B, d.C, d.Imm = i.EntryReg, i.A, i.B, i.C, i.Imm
 	d.ByteOrder, d.Aligned, d.Contract = i.ByteOrder, i.Aligned, i.Contract
-	d.Data, d.Symbol, d.Args, d.Effect = i.Data, i.Symbol, i.Args, i.Effect
+	d.Data, d.Symbol, d.Args, d.Effect, d.Signature = i.Data, i.Symbol, i.Args, i.Effect, i.Signature
 }
 
 // allocInts returns n integers of the open block's slab.
@@ -355,6 +356,12 @@ func (b *Builder) emitSegment(end, varEnd, leaveEnd int, step ir.ControlStep, fi
 	out.Labels, out.Base, out.Code = s.labels, s.codeBase, s.code[:n]
 	out.Variables, out.ScopeExits = b.variables[s.varBase:varEnd], s.leaves[:leaveEnd]
 	out.Step, out.ParameterTypes = step, nil
+	out.Signature = abi.Signature{}
+	if s.emitted == 0 {
+		// The entry segment carries the Signature; Results is refused
+		// after it.
+		out.Signature = b.sig
+	}
 	out.StackAreas = b.stackAreas[s.areaBase:]
 	out.Finalizers = b.segmentFinalizers()
 	s.areaBase = len(b.stackAreas)
@@ -409,6 +416,7 @@ func (b *Builder) emitSegment(end, varEnd, leaveEnd int, step ir.ControlStep, fi
 		}
 	}
 	out.Labels, out.Code, out.Variables, out.ScopeExits, out.ParameterTypes, out.StackAreas = nil, nil, nil, nil, nil, nil
+	out.Signature = abi.Signature{}
 	out.Finalizers = nil
 	out.Step.ResultParts, out.Step.Values, out.Step.Args, out.Step.OtherArgs, out.Step.Predicate = nil, nil, nil, nil, nil
 	out.Step.Cases = nil
@@ -674,7 +682,7 @@ func (b *Builder) appendPlain(operation op, typ ir.Type, bits uint8, variable, x
 	d.EntryReg, d.A, d.B, d.C, d.Imm = 0, x, y, 0, imm
 	d.ByteOrder, d.Aligned, d.Contract = 0, false, false
 	if s.payloads {
-		d.Data, d.Symbol, d.Args, d.Effect = nil, "", nil, nil
+		d.Data, d.Symbol, d.Args, d.Effect, d.Signature = nil, "", nil, nil, nil
 	}
 	s.codeHigh = max(s.codeHigh, n+1)
 	b.codeSize++

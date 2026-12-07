@@ -184,7 +184,7 @@ func TestLoong64LSXAliasedDestinations(t *testing.T) {
 					}
 					a.Constant(4, 0)
 					a.Ret()
-					c, err := execution.NewCode(a.Bytes(), execution.CodeOptions{ABI: abi.C, Arity: 3}, nil)
+					c, err := execution.NewCode(a.Bytes(), execution.CodeOptions{ABI: abi.C, Signature: nativeSignature(3)}, nil)
 					if err != nil {
 						t.Fatal(err)
 					}

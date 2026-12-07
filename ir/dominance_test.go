@@ -129,7 +129,7 @@ func TestDominanceDeepChain(t *testing.T) {
 func diamond(use int) *Program {
 	return &Program{
 		Instructions: []Instruction{{Op: OpParam}, {Op: OpConst, Imm: 1}, {Op: OpAdd, A: 0, B: 1}, {Op: OpXor, A: 0, B: use}},
-		Arity:        1, Result: -1,
+		Result:       -1,
 		Control: &Control{Labels: []bool{true, true, true, true}, LabelScopes: make([]int, 4), Params: make([]int, 4), ParamBits: make([][]uint8, 4),
 			Steps: []ControlStep{
 				{IsLabel: true, Label: 0}, {Start: 0, End: 2, Arity: 1, Term: TermBranch, To: 1, Other: 2, Result: 0, Values: []int{0},
@@ -170,7 +170,7 @@ func TestValidateDominance(t *testing.T) {
 func TestValidateRejectsMixedReturnWidths(t *testing.T) {
 	p := &Program{
 		Instructions: []Instruction{{Op: OpParam}, {Op: OpConst}, {Op: OpConst, Imm: 1}},
-		Arity:        1, Result: -1,
+		Result:       -1,
 		Control: &Control{Labels: []bool{true, true, true}, LabelScopes: make([]int, 3), Params: make([]int, 3), ParamBits: make([][]uint8, 3),
 			Steps: []ControlStep{
 				{IsLabel: true, Label: 0}, {Start: 0, End: 2, Arity: 1, Term: TermBranch, To: 1, Other: 2, Result: 0, Values: []int{0},
@@ -189,7 +189,7 @@ func TestValidateRejectsMixedReturnWidths(t *testing.T) {
 func TestValidateUnreachableUses(t *testing.T) {
 	p := &Program{
 		Instructions: []Instruction{{Op: OpParam}, {Op: OpConst, Imm: 1}, {Op: OpAdd, A: 0, B: 1}, {Op: OpXor, A: 2, B: 0}},
-		Arity:        1, Result: -1,
+		Result:       -1,
 		Control: &Control{Labels: []bool{true, true, true, true}, LabelScopes: make([]int, 4), Params: make([]int, 4), ParamBits: make([][]uint8, 4),
 			Steps: []ControlStep{
 				{IsLabel: true, Label: 0}, {Start: 0, End: 2, Arity: 1, Term: TermJump, To: 3},
@@ -210,7 +210,7 @@ func TestValidateAliasedLabelParameters(t *testing.T) {
 	aliased := func(second []uint8) *Program {
 		return &Program{
 			Instructions: []Instruction{{Op: OpParam}, {Op: OpLabelParam, Imm: 0}},
-			Arity:        1, Result: -1,
+			Result:       -1,
 			Control: &Control{Labels: []bool{true, true, true}, LabelScopes: make([]int, 3),
 				Params: []int{0, 1, len(second)}, ParamBits: [][]uint8{nil, {64}, second},
 				Steps: []ControlStep{
@@ -233,12 +233,12 @@ func TestValidateAliasedLabelParameters(t *testing.T) {
 // or mask of the same lane width is not one (security audit 2026-10-25, F18).
 func TestValidateResultPartsRequireScalars(t *testing.T) {
 	for _, part := range []Instruction{{Op: OpVSplat, Type: Vec(2, 64), Bits: 64, A: 0}, {Op: OpVCompare, Type: Mask(2), Bits: 64, A: 1, B: 1, Imm: uint64(BranchEqual)}} {
-		straight := &Program{Instructions: []Instruction{{Op: OpParam}, {Op: OpVSplat, Type: Vec(2, 64), Bits: 64, A: 0}, part}, Arity: 1, Result: 0, ResultParts: []int{0, 2}}
+		straight := &Program{Instructions: []Instruction{{Op: OpParam}, {Op: OpVSplat, Type: Vec(2, 64), Bits: 64, A: 0}, part}, Result: 0, ResultParts: []int{0, 2}}
 		if err := straight.Validate(); !errors.Is(err, ErrInvalidProgram) {
 			t.Errorf("straight-line %v ResultParts: %v", part.Type, err)
 		}
 		control := &Program{
-			Instructions: []Instruction{{Op: OpParam}, {Op: OpVSplat, Type: Vec(2, 64), Bits: 64, A: 0}, part}, Arity: 1, Result: -1,
+			Instructions: []Instruction{{Op: OpParam}, {Op: OpVSplat, Type: Vec(2, 64), Bits: 64, A: 0}, part}, Result: -1,
 			Control: &Control{Labels: []bool{true}, LabelScopes: make([]int, 1), Params: make([]int, 1), ParamBits: make([][]uint8, 1),
 				Steps: []ControlStep{{IsLabel: true, Label: 0}, {Start: 0, End: 3, Arity: 1, Term: TermReturn, Result: 0, ResultParts: []int{0, 2}}}},
 		}
@@ -256,7 +256,7 @@ func TestValidateNarrowCompareImmediates(t *testing.T) {
 		value := Instruction{Op: OpCastUnsigned, Bits: bits, A: 0}
 		return &Program{
 			Instructions: []Instruction{{Op: OpParam}, value, {Op: OpConst, Imm: 1}, {Op: OpConst, Imm: 0}},
-			Arity:        1, Result: -1,
+			Result:       -1,
 			Control: &Control{Labels: []bool{true, true, true}, LabelScopes: make([]int, 3), Params: make([]int, 3), ParamBits: make([][]uint8, 3),
 				Steps: []ControlStep{
 					{IsLabel: true, Label: 0}, {Start: 0, End: 2, Arity: 1, Term: TermBranch, To: 1, Other: 2, Result: 1, Values: []int{1},

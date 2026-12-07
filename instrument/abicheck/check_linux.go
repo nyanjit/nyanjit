@@ -103,7 +103,7 @@ func entryWords(r abi.Report) (int, error) {
 			words++
 		}
 	}
-	if result := r.ResultLocation(); len(result.Words) != 0 && result.Words[0] != resultWord(r.ABI(), words) {
+	if results := r.ResultLocations(); len(results) != 0 && len(results[0].Words) != 0 && results[0].Words[0] != resultWord(r.ABI(), words) {
 		return 0, ErrUnsupported
 	}
 	return words, nil

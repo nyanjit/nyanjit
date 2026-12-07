@@ -48,8 +48,10 @@ type Case struct {
 	// and writes, or zero. Check fills it with a fixed pattern before each
 	// run and compares it afterwards.
 	Buffer int
-	// Floats is the entry's float passing; inputs are bit patterns as before.
-	Floats abi.FloatPassing
+	// Signature, when it lists words, is the entry's Signature, which Check
+	// gives the built program (ir.Program.Signature): its WordFloat words
+	// travel in floating point registers. Inputs are bit patterns as before.
+	Signature abi.Signature
 }
 
 // crossBlockPrefix names cases that use a value in a later block it
@@ -89,6 +91,9 @@ func check(t testing.TB, target compile.Target, c Case, harden bool) {
 		}
 		t.Fatalf("%s: build: %v", c.Name, err)
 	}
+	if program, err = withSignature(program, c.Signature); err != nil {
+		t.Fatalf("%s: signature: %v", c.Name, err)
+	}
 	var result ir.Instruction
 	if control := program.Control(); control != nil {
 		for _, step := range control.Steps {
@@ -126,13 +131,13 @@ func check(t testing.TB, target compile.Target, c Case, harden bool) {
 		{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: stack}},
 		{ABI: abi.C},
 	} {
-		f.Harden, f.Floats = harden, c.Floats
+		f.Harden = harden
 		if external {
 			f.Context = compile.ContextExternal
 		}
 		unit, err := compile.Lower(target, program, f)
-		if err == nil && unit.Report().Floats() != c.Floats {
-			t.Fatalf("%s: report float passing %#x, want %#x", c.Name, uint64(unit.Report().Floats()), uint64(c.Floats))
+		if err == nil && !unit.Report().Signature().Equal(program.Signature()) {
+			t.Fatalf("%s: report signature %+v, want %+v", c.Name, unit.Report().Signature(), program.Signature())
 		}
 		if err == nil {
 			var template *execution.Template
@@ -218,7 +223,7 @@ func check(t testing.TB, target compile.Target, c Case, harden bool) {
 				matched = true
 			}
 		}
-		if !matched && x87Quiets(target, c.Floats, want, lo) {
+		if !matched && x87Quiets(target, program.Signature(), want, lo) {
 			matched = true
 		}
 		if !matched {
@@ -236,14 +241,21 @@ func externalCode(template *execution.Template) (*execution.Code, error) {
 		return nil, err
 	}
 	r := template.Report()
-	words := 0
-	for _, location := range r.ArgumentLocations() {
-		words += len(location.Words)
-	}
 	return execution.NewCode(code, execution.CodeOptions{
-		ABI: r.ABI(), Arity: len(r.ArgumentLocations()), ArgumentWords: words, ResultWords: r.ResultWords(),
-		WorkspaceBytes: r.WorkspaceBytes(), StackBytes: r.StackBytes() + r.CallStackBytes(), Floats: r.Floats(),
+		ABI: r.ABI(), Signature: r.Signature(),
+		WorkspaceBytes: r.WorkspaceBytes(), StackBytes: r.StackBytes() + r.CallStackBytes(),
 	}, nil)
+}
+
+// withSignature returns program with the entry Signature sig, or program
+// itself when sig lists no words.
+func withSignature(program *ir.SealedProgram, sig abi.Signature) (*ir.SealedProgram, error) {
+	if len(sig.Params) == 0 && len(sig.Results) == 0 {
+		return program, nil
+	}
+	p := program.Clone()
+	p.Signature = sig.Clone()
+	return ir.SealOwned(p)
 }
 
 func argument(bits uint8, x uint64) any {

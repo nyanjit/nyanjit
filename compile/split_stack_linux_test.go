@@ -71,6 +71,37 @@ func splitTemplate(t *testing.T, tier compile.Tier, ssa bool, f compile.Func, bu
 	return template
 }
 
+// splitSignatureTemplate is splitTemplate for an entry with Signature sig:
+// the Builder finishes the program, which Lower lowers.
+func splitSignatureTemplate(t *testing.T, tier compile.Tier, ssa bool, f compile.Func, sig abi.Signature, build func(*n.Builder)) *execution.Template {
+	t.Helper()
+	if ssa {
+		compile.WithSSAPipeline(t)
+	}
+	target, err := compile.NewTarget(compile.TargetSpec{Tier: tier})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := n.NewBuilder()
+	build(b)
+	p, err := b.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err = withSignature(p, sig); err != nil {
+		t.Fatal(err)
+	}
+	u, err := compile.Lower(target, p, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template, err := u.Template()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return template
+}
+
 func needSplit(t *testing.T) {
 	t.Helper()
 	if !goregister.Supported() {
@@ -372,8 +403,11 @@ func TestSplitStackSpillLayout(t *testing.T) {
 	for _, p := range splitPipelines {
 		t.Run(p.name, func(t *testing.T) {
 			f := managedGo(1 << 16)
-			f.Floats = abi.FloatArgument(3)
-			template := splitTemplate(t, p.tier, p.ssa, f, func(b *n.Builder) {
+			sig := abi.Signature{
+				Params:  []abi.Word{{Kind: abi.WordSigned, Bits: 32}, {Kind: abi.WordSigned, Bits: 32}, {Kind: abi.WordSigned, Bits: 64}, {Kind: abi.WordFloat, Bits: 32}},
+				Results: []abi.Word{{Kind: abi.WordSigned, Bits: 64}},
+			}
+			template := splitSignatureTemplate(t, p.tier, p.ssa, f, sig, func(b *n.Builder) {
 				a, c := b.ParamBits(32), b.ParamBits(32)
 				d, e := b.ParamBits(64), b.ParamBits(32)
 				area := n.StackData[[512]uint64](b)
@@ -906,9 +940,8 @@ func TestSplitStackCallSignatures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	floatF := managedGo(1 << 10)
-	floatF.Floats = abi.FloatArgument(0)
-	floatCallee, err := splitTemplate(t, compile.TierOptimized, false, floatF, func(b *n.Builder) { b.Return(b.CastUnsigned(b.Param(), 64)) }).Bind(nil)
+	floatSig := abi.Signature{Params: []abi.Word{{Kind: abi.WordFloat, Bits: 64}}}
+	floatCallee, err := splitSignatureTemplate(t, compile.TierOptimized, false, managedGo(1<<10), floatSig, func(b *n.Builder) { b.Return(b.CastUnsigned(b.Param(), 64)) }).Bind(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -916,7 +949,7 @@ func TestSplitStackCallSignatures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	call := func(arity int, floats abi.FloatPassing) *execution.Template {
+	call := func(arity int, floats uint64) *execution.Template {
 		return splitTemplate(t, compile.TierOptimized, false, managedGo(1<<10), func(b *n.Builder) {
 			x := b.Param()
 			// A stack area above the call's arguments, whose canaries a
@@ -929,7 +962,7 @@ func TestSplitStackCallSignatures(t *testing.T) {
 			for k := range args {
 				args[k] = x
 			}
-			r := b.CallGoWithFloats(b.CastNative(b.Symbol("callee")), floats, args...)
+			r := floatCall(b, abi.Go, b.CastNative(b.Symbol("callee")), floats, args...)
 			for k := range 8 {
 				r = b.Add(r, b.Xor(area.At(fmt.Sprintf("[%d]", k)).Load(), b.Const(uint64(0xc0de00+k))))
 			}
@@ -938,7 +971,7 @@ func TestSplitStackCallSignatures(t *testing.T) {
 	}
 	for _, c := range []struct {
 		arity  int
-		floats abi.FloatPassing
+		floats uint64
 		target uint64
 		ok     bool
 	}{
@@ -946,9 +979,9 @@ func TestSplitStackCallSignatures(t *testing.T) {
 		{1, 0, uint64(entry), false},
 		{0, 0, uint64(entry), false},
 		{7, 0, uint64(entry), false},
-		{1, abi.FloatArgument(0), uint64(floatEntry), true},
+		{1, fArg(0), uint64(floatEntry), true},
 		{1, 0, uint64(floatEntry), false},
-		{6, abi.FloatResult64, uint64(entry), false},
+		{6, fResult64, uint64(entry), false},
 	} {
 		code, err := call(c.arity, c.floats).Bind(execution.Symbols{"callee": c.target})
 		if !c.ok {
@@ -1023,7 +1056,7 @@ func TestSplitRawFrameChecked(t *testing.T) {
 		word = []byte{0x20, 0, 0x80, 0x4e}
 	}
 	code := bytes.Repeat(word, 64/len(word))
-	options := execution.CodeOptions{ABI: abi.Go, GoManaged: true, Arity: 0, StackBytes: 1024}
+	options := execution.CodeOptions{ABI: abi.Go, GoManaged: true, StackBytes: 1024}
 	if runtime.GOARCH == "386" {
 		options.StackBytes = 512
 	}
@@ -1101,7 +1134,7 @@ func TestSplitCallSignatureCountsDefaultWidth(t *testing.T) {
 	if runtime.GOARCH == "386" {
 		pointer = 32
 	}
-	p := &ir.Program{Arity: 1, Result: 3, Instructions: []ir.Instruction{
+	p := &ir.Program{Result: 3, Instructions: []ir.Instruction{
 		{Op: ir.OpParam, Bits: 64},
 		{Op: ir.OpConst, Imm: 41}, // Bits 0: 64 bits
 		{Op: ir.OpConst, Bits: pointer, Symbol: "callee"},

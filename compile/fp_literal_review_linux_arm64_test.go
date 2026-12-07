@@ -40,7 +40,7 @@ func largeLiteralReviewProgram(n int) *ir.Program {
 	ins = append(ins, ir.Instruction{Op: ir.OpFMul, Bits: 64, A: 3, B: len(ins) - 1})
 	ins = append(ins, ir.Instruction{Op: ir.OpXor, Bits: 64, A: prev, B: len(ins) - 1})
 	ins = append(ins, ir.Instruction{Op: ir.OpXor, Bits: 64, A: prev, B: len(ins) - 1})
-	return &ir.Program{Arity: 2, Result: len(ins) - 1, Instructions: ins}
+	return &ir.Program{Result: len(ins) - 1, Instructions: ins}
 }
 
 func TestARM64LargeFunctionLiteralReach(t *testing.T) {

@@ -40,6 +40,8 @@ type streamChecker struct {
 	entryLabel  int
 	params      int
 	paramTypes  int // ParameterTypes entries on the first segment
+	// sig is the first segment's Signature, which every return matches.
+	sig abi.Signature
 	// deferred is a step error of the first segment, which a function of
 	// that one returning segment does not have: it has no control, and its
 	// step gives only the Result and ResultParts kept here.
@@ -55,6 +57,9 @@ type streamChecker struct {
 	lparams   []checkLabelParam
 	ints      []int32
 	uses      []checkUse
+	// noResult lists the calls whose Signature lists no result, whose
+	// values no instruction or step may use.
+	noResult []int32
 
 	vars    []checkVar
 	scopes  []checkScope  // entered scopes in order; 0 is the root
@@ -189,6 +194,7 @@ func putStreamChecker(c *streamChecker) {
 		return
 	}
 	c.vals, c.blocks, c.edges, c.lparams, c.ints, c.uses = c.vals[:0], c.blocks[:0], c.edges[:0], c.lparams[:0], c.ints[:0], c.uses[:0]
+	c.noResult = c.noResult[:0]
 	c.binding, c.bindScope, c.pending, c.left, c.waiting = c.binding[:0], c.bindScope[:0], c.pending[:0], c.left[:0], c.waiting[:0]
 	clear(c.vars)
 	c.vars = c.vars[:0]
@@ -198,6 +204,7 @@ func putStreamChecker(c *streamChecker) {
 	clear(c.state)
 	clear(c.sizes)
 	c.segments, c.firstLabels, c.entryLabel, c.params, c.paramTypes = 0, false, 0, 0, 0
+	c.sig = abi.Signature{}
 	c.e, c.n, c.err = nil, 0, nil
 	c.deferred, c.result, c.parts, c.nParts = nil, 0, [2]int{}, 0
 	c.exitPos, c.exits, c.predicates = 0, 0, 0
@@ -225,6 +232,7 @@ const (
 	cfData
 	cfSymbol
 	cfEffect
+	cfSignature
 	cfArgs
 	cfOrder
 	cfAligned
@@ -274,7 +282,7 @@ var checkFieldRules = func() (rules [256]checkFields) {
 		case ir.OpConst, ir.OpLabelParam, ir.OpGet, ir.OpSet, ir.OpScopeEnter, ir.OpScopeLeave, ir.OpAddScaled, ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight, ir.OpSignExtend, ir.OpVExtract, ir.OpVInsert, ir.OpVInsertZero, ir.OpVCompare, ir.OpVCarrylessMul,
 			ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned, ir.OpFToSigned, ir.OpFToUnsigned, ir.OpFCompare,
 			ir.OpVExtendUnsigned, ir.OpVExtendSigned, ir.OpCompare, ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap, ir.OpFence,
-			ir.OpCallC, ir.OpCallGo, ir.OpPrefetch, ir.OpVFCompare:
+			ir.OpPrefetch, ir.OpVFCompare:
 			flags |= cfImm
 		}
 		switch o {
@@ -290,7 +298,9 @@ var checkFieldRules = func() (rules [256]checkFields) {
 			flags |= cfSymbol
 		}
 		switch o {
-		case ir.OpCallC, ir.OpCallGo, ir.OpSyscall:
+		case ir.OpCallC, ir.OpCallGo:
+			flags |= cfEffect | cfSignature | cfArgs
+		case ir.OpSyscall:
 			flags |= cfEffect | cfArgs
 		case ir.OpScopeEnter, ir.OpScopeLeave:
 			flags |= cfArgs | cfScope
@@ -340,6 +350,8 @@ func checkFieldRule(i *ir.Instruction, fields checkFields) string {
 		return "Symbol"
 	case i.Effect != nil && fields&cfEffect == 0:
 		return "Effect"
+	case i.Signature != nil && fields&cfSignature == 0:
+		return "Signature"
 	case len(i.Args) != 0 && fields&cfArgs == 0:
 		return "Args"
 	case i.Aligned && fields&cfAligned == 0:
@@ -434,8 +446,14 @@ func (c *streamChecker) begin(seg *ir.Segment) error {
 				return checkInvalid(-1, 0, "parameter type %s is not a struct, array, slice or pointer", t)
 			}
 		}
+		if err := checkSegmentSignature(seg); err != nil {
+			return err
+		}
+		c.sig = seg.Signature.Clone()
 	} else if len(seg.Labels) == 0 {
 		return checkInvalid(seg.Base, 0, "segment %d binds no label", c.segments)
+	} else if seg.Signature.Params != nil || seg.Signature.Results != nil {
+		return checkInvalid(-1, 0, "Signature on segment %d", c.segments)
 	}
 	scope := int32(c.scopes[c.stack[len(c.stack)-1]].id)
 	labels := int32(len(c.ints))
@@ -664,6 +682,9 @@ func (c *streamChecker) blockOf(id int) int {
 // for at < 0) of block b: earlier in b, or in an earlier block, which Unit
 // checks dominates b.
 func (c *streamChecker) input(id, at int, b int32) error {
+	if len(c.noResult) != 0 && slices.Contains(c.noResult, int32(id)) {
+		return checkInvalid(id, 0, "the call's Signature lists no result, but its value is used")
+	}
 	blk := &c.blocks[b]
 	if id >= int(blk.start) && id < int(blk.end) {
 		return nil
@@ -686,7 +707,7 @@ func (c *streamChecker) instruction(index int, ins *ir.Instruction, b int32) err
 	}
 	fields := checkFieldRules[o]
 	if ins.EntryReg|ins.Variable|len(ins.Data)|len(ins.Symbol)|len(ins.Args) != 0 ||
-		ins.ByteOrder != ir.ByteOrderNative || ins.Effect != nil || ins.Contract || ins.Aligned || fields&cfScope != 0 {
+		ins.ByteOrder != ir.ByteOrderNative || ins.Effect != nil || ins.Signature != nil || ins.Contract || ins.Aligned || fields&cfScope != 0 {
 		if field := checkFieldRule(ins, fields); field != "" {
 			return checkInvalid(index, o, "unused or invalid %s", field)
 		}
@@ -1082,11 +1103,15 @@ func (c *streamChecker) scalar(index int, ins *ir.Instruction, width uint8) erro
 		if len(ins.Args) == 0 {
 			return bad("call needs at least one argument")
 		}
-		if err := checkCallEffect(o, ins.Effect); err != nil {
+		results := 1
+		if ins.Signature != nil {
+			results = len(ins.Signature.Results)
+		}
+		if err := checkCallEffect(o, ins.Effect, results); err != nil {
 			return err
 		}
-		if ins.Imm != 0 {
-			if err := c.callFloats(index, ins, width); err != nil {
+		if o != ir.OpSyscall {
+			if err := c.callSignature(index, ins, width); err != nil {
 				return err
 			}
 		}
@@ -1148,31 +1173,68 @@ func (c *streamChecker) atomic(index int, ins *ir.Instruction, width uint8) erro
 	return nil
 }
 
-// callFloats is ir's validateCallFloats.
-func (c *streamChecker) callFloats(index int, ins *ir.Instruction, width uint8) error {
+// callSignature is ir's validateCallSignature.
+func (c *streamChecker) callSignature(index int, ins *ir.Instruction, width uint8) error {
 	bad := func(format string, args ...any) error { return checkInvalid(index, ins.Op, format, args...) }
-	floats := abi.FloatPassing(ins.Imm)
-	arguments := len(ins.Args) - 1
-	switch {
-	case ins.Op == ir.OpSyscall:
-		return bad("system call has float passing")
-	case floats&abi.FloatResult32 != 0 && floats&abi.FloatResult64 != 0:
-		return bad("call marks both float result widths")
-	case arguments < 62 && uint64(floats)&(1<<62-1)>>arguments != 0:
-		return bad("call marks a float argument it does not pass")
-	case floats.ResultBits() != 0 && width != floats.ResultBits():
-		return bad("call with a %d-bit float result has %d bits", floats.ResultBits(), width)
+	if sig := ins.Signature; sig != nil {
+		if len(sig.Params) != len(ins.Args)-1 {
+			return bad("Signature lists %d argument words for %d arguments", len(sig.Params), len(ins.Args)-1)
+		}
+		for n, w := range sig.Params {
+			if a := c.val(ins.Args[n+1]).width; !validIRWord(w) || w.Bits != a {
+				return bad("Signature argument %d (kind %d, %d bits) does not describe a %d-bit argument", n, w.Kind, w.Bits, a)
+			}
+		}
+		switch {
+		case len(sig.Results) > 1:
+			return bad("call Signature lists %d result words; a call returns at most one", len(sig.Results))
+		case len(sig.Results) == 1 && (!validIRWord(sig.Results[0]) || sig.Results[0].Bits != width):
+			return bad("call Signature result (kind %d, %d bits) differs from the call's %d bits", sig.Results[0].Kind, sig.Results[0].Bits, width)
+		}
+		if ins.Op == ir.OpCallC {
+			for _, words := range [2][]abi.Word{sig.Params, sig.Results} {
+				for _, w := range words {
+					if w.Kind == abi.WordPointer {
+						return bad("C call passes or returns a WordPointer")
+					}
+				}
+			}
+		}
+		if len(sig.Results) == 0 {
+			c.noResult = append(c.noResult, int32(index))
+		}
 	}
-	for n, id := range ins.Args[1:] {
-		if a := c.val(id).width; floats.Argument(n) && a != 32 && a != 64 {
-			return bad("float argument %d has %d bits", n, a)
+	if effect := ins.Effect; effect != nil {
+		listed := len(effect.Signature.Params) != 0 || len(effect.Signature.Results) != 0
+		var equal bool
+		if sig := ins.Signature; sig != nil {
+			equal = effect.Signature.Equal(*sig)
+		} else {
+			equal = len(effect.Signature.Params) == len(ins.Args)-1 && len(effect.Signature.Results) == 1 && effect.Signature.Results[0] == abi.Word{Bits: width}
+			for n, w := range effect.Signature.Params {
+				equal = equal && n+1 < len(ins.Args) && w == abi.Word{Bits: c.val(ins.Args[n+1]).width}
+			}
+		}
+		if listed && !equal || !listed && callFloats(ins) != 0 {
+			return bad("call Effect's Signature differs from the call's")
 		}
 	}
 	return nil
 }
 
+// validIRWord is ir's validWord.
+func validIRWord(w abi.Word) bool {
+	switch w.Kind {
+	case abi.WordUnsigned, abi.WordSigned:
+		return w.Bits == 8 || w.Bits == 16 || w.Bits == 32 || w.Bits == 64
+	case abi.WordFloat, abi.WordPointer:
+		return w.Bits == 32 || w.Bits == 64
+	}
+	return false
+}
+
 // checkCallEffect is ir's validateCallEffect.
-func checkCallEffect(o ir.Opcode, effect *abi.CallEffect) error {
+func checkCallEffect(o ir.Opcode, effect *abi.CallEffect, results int) error {
 	if effect == nil {
 		return nil
 	}
@@ -1188,18 +1250,23 @@ func checkCallEffect(o ir.Opcode, effect *abi.CallEffect) error {
 		return bad("has no architecture")
 	case effect.NumberRegister != "":
 		return bad("has a system call number register")
-	case effect.ResultRegister == "" && len(effect.ResultLocation.Words) == 0:
+	case results == 0:
+		return nil
+	case len(effect.ResultLocations) == 0 || len(effect.ResultLocations[0].Words) == 0:
 		return bad("describes no result")
-	case effect.ResultRegister == "":
+	}
+	result := abi.SingleRegister(effect.ResultLocations[0])
+	if result == "" {
 		return nil
 	}
 	for _, name := range effect.ClobberedRegisters {
-		if name == effect.ResultRegister {
+		if name == result {
 			return nil
 		}
 	}
+	float := len(effect.Signature.Results) != 0 && effect.Signature.Results[0].Kind == abi.WordFloat
 	for _, name := range effect.ClobberedFPRegisters {
-		if effect.Floats.ResultBits() != 0 && name == effect.ResultRegister {
+		if float && name == result {
 			return nil
 		}
 	}
@@ -1406,6 +1473,17 @@ func (c *streamChecker) step(step *ir.ControlStep, b int32, parameters int) erro
 	case ir.TermReturn:
 		if c.val(step.Result).valueType().Kind != ir.ScalarKind {
 			return checkInvalid(step.Result, 0, "segment %d: returned value must be a scalar", b)
+		}
+		if results := c.sig.Results; results != nil {
+			pair := len(results) == 2
+			switch {
+			case len(step.ResultParts) != 0 && !pair:
+				return checkInvalid(-1, 0, "a 128-bit return does not match the %d result words of Signature", len(results))
+			case len(step.ResultParts) == 0 && len(results) != 1:
+				return checkInvalid(-1, 0, "a return of one value does not match the %d result words of Signature", len(results))
+			case len(step.ResultParts) == 0 && c.val(step.Result).width != results[0].Bits:
+				return checkInvalid(-1, 0, "a returned value's width differs from the %d-bit result word of Signature", results[0].Bits)
+			}
 		}
 		if len(step.ResultParts) != 0 {
 			c.wideReturn = true
@@ -1984,6 +2062,49 @@ func (c *streamChecker) resume(step *ir.ControlStep, b int32) error {
 	}
 	if key := step.Args[2]; c.val(key).op == ir.OpConst {
 		return checkInvalid(key, 0, "segment %d: resume key is a compile-time constant", b)
+	}
+	return nil
+}
+
+// checkSegmentSignature is ir's validateEntrySignature for the first
+// segment, which holds every OpParam, and its Signature's result words; the
+// returns are checked as they arrive (step). A later segment lists no
+// Signature (begin).
+func checkSegmentSignature(seg *ir.Segment) error {
+	sig := seg.Signature
+	if sig.Params != nil {
+		n := 0
+		for i := range seg.Code {
+			ins := &seg.Code[i]
+			if ins.Op != ir.OpParam {
+				continue
+			}
+			width := ins.Bits
+			if width == 0 {
+				width = 64
+			}
+			if ins.Type.Kind == ir.VectorKind {
+				width = 0
+			}
+			if n >= len(sig.Params) || !validIRWord(sig.Params[n]) || sig.Params[n].Bits != width {
+				return checkInvalid(-1, 0, "Signature parameter %d does not describe a %d-bit parameter", n, width)
+			}
+			if n < len(seg.ParameterTypes) && seg.ParameterTypes[n] != nil && sig.Params[n].Kind != abi.WordPointer {
+				return checkInvalid(-1, 0, "Signature parameter %d has a ParameterTypes entry but is not a WordPointer", n)
+			}
+			n++
+		}
+		if n != len(sig.Params) {
+			return checkInvalid(-1, 0, "Signature lists %d parameter words for %d parameters", len(sig.Params), n)
+		}
+	}
+	for i, w := range sig.Results {
+		if !validIRWord(w) {
+			return checkInvalid(-1, 0, "Signature result %d (kind %d, %d bits) is not a valid word", i, w.Kind, w.Bits)
+		}
+	}
+	if len(sig.Results) > 1 && (len(sig.Results) != 2 || sig.Results[0] != abi.Word{Bits: 64} || sig.Results[1] != abi.Word{Bits: 64}) {
+		return checkInvalid(-1, 0, "Signature lists %d result words; a function returns one word or a 128-bit result's two 64-bit WordUnsigned halves", len(sig.Results))
 	}
 	return nil
 }

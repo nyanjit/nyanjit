@@ -334,7 +334,7 @@ func TestBindAllErrorsLeaveArenaUnchanged(t *testing.T) {
 	defer held.Close()
 	unbound := NewTemplate(make([]byte, 16), nil, []machine.Relocation{{Symbol: "missing", Encoding: machine.RelocAMD64Immediate}}, CodeOptions{ABI: abi.C}, goregister.Frame{})
 	external := NewTemplate(returnBytes(1, 0), nil, nil, CodeOptions{ABI: abi.C, External: true}, goregister.Frame{})
-	invalid := NewTemplate(returnBytes(1, 0), nil, nil, CodeOptions{ABI: abi.C, Arity: -1}, goregister.Frame{})
+	invalid := NewTemplate(returnBytes(1, 0), nil, nil, CodeOptions{ABI: abi.C, Signature: abi.Signature{Params: []abi.Word{{Bits: 7}}}}, goregister.Frame{})
 	page := a.page
 	big := returnTemplate(1, page, false) // over a page of nops
 	cases := []struct {

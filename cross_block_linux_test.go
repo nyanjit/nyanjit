@@ -290,7 +290,7 @@ func TestCrossBlockBlockParameters(t *testing.T) {
 	}{
 		"diamond": {func(pb *ir.ProgramBuilder) {
 			entry := pb.Entry()
-			x, y := pb.Param(entry, u64), pb.Param(entry, u64)
+			x, y := pb.Param(entry, abi.Word{Bits: u64.LaneBits}), pb.Param(entry, abi.Word{Bits: u64.LaneBits})
 			t3 := pb.Append(entry, ir.Instruction{Op: ir.OpMul, A: x, B: constant(pb, entry, 3)})
 			left, right, join := pb.NewBlock(), pb.NewBlock(), pb.NewBlock(u64)
 			pb.Branch(entry, isZero(y), left, nil, right, nil)
@@ -309,7 +309,7 @@ func TestCrossBlockBlockParameters(t *testing.T) {
 		}},
 		"loop state": {func(pb *ir.ProgramBuilder) {
 			entry := pb.Entry()
-			x, y := pb.Param(entry, u64), pb.Param(entry, u64)
+			x, y := pb.Param(entry, abi.Word{Bits: u64.LaneBits}), pb.Param(entry, abi.Word{Bits: u64.LaneBits})
 			loop, done := pb.NewBlock(u64, u64), pb.NewBlock(u64)
 			pb.Jump(entry, loop, constant(pb, entry, 0), pb.Append(entry, ir.Instruction{Op: ir.OpAnd, A: x, B: constant(pb, entry, 15)}))
 			acc, i := pb.BlockParam(loop, 0), pb.BlockParam(loop, 1)
@@ -327,7 +327,7 @@ func TestCrossBlockBlockParameters(t *testing.T) {
 		}},
 		"irreducible": {func(pb *ir.ProgramBuilder) {
 			entry := pb.Entry()
-			x, y := pb.Param(entry, u64), pb.Param(entry, u64)
+			x, y := pb.Param(entry, abi.Word{Bits: u64.LaneBits}), pb.Param(entry, abi.Word{Bits: u64.LaneBits})
 			step := pb.Append(entry, ir.Instruction{Op: ir.OpAdd, A: y, B: constant(pb, entry, 1)})
 			a, c, done := pb.NewBlock(u64), pb.NewBlock(u64), pb.NewBlock(u64)
 			pb.Branch(entry, compare(x, ir.BranchAbove, y), a, []int{constant(pb, entry, 0)}, c, []int{constant(pb, entry, 1)})
@@ -350,7 +350,7 @@ func TestCrossBlockBlockParameters(t *testing.T) {
 			// The back edge rotates three parameters, and the exit edge
 			// passes them swapped: every edge needs a parallel copy.
 			entry := pb.Entry()
-			x, y := pb.Param(entry, u64), pb.Param(entry, u64)
+			x, y := pb.Param(entry, abi.Word{Bits: u64.LaneBits}), pb.Param(entry, abi.Word{Bits: u64.LaneBits})
 			loop, done := pb.NewBlock(u64, u64, u64, u64), pb.NewBlock(u64, u64, u64)
 			pb.Jump(entry, loop, x, y, pb.Append(entry, ir.Instruction{Op: ir.OpXor, A: x, B: y}), constant(pb, entry, 5))
 			a, b, c, n := pb.BlockParam(loop, 0), pb.BlockParam(loop, 1), pb.BlockParam(loop, 2), pb.BlockParam(loop, 3)

@@ -30,7 +30,7 @@ func TestPPC64ForeignCallbackPreservesVector(t *testing.T) {
 		ppc64.Instruction{Op: ppc64.Lvx, A: 20, B: 3, C: 11},
 		ppc64.Instruction{Op: ppc64.Addi, A: 3},
 		ppc64.Instruction{Op: ppc64.Blr},
-	), execution.CodeOptions{ABI: abi.Go, Arity: 1}, nil)
+	), execution.CodeOptions{ABI: abi.Go, Signature: nativeSignature(1)}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

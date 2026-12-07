@@ -21,7 +21,7 @@ func ctrLoopProgram(t *testing.T, useCounter bool) *ir.Program {
 	pb := r.pb
 	entry := pb.Entry()
 	word := ir.Scalar(64)
-	n := pb.Param(entry, word)
+	n := pb.Param(entry, abi.Word{Bits: word.LaneBits})
 	loop, done := pb.NewBlock(word, word), pb.NewBlock(word, word)
 	pb.Branch(entry, rawIsZero(n), done, []int{r.constant(entry, 64, 0), n}, loop, []int{n, r.constant(entry, 64, 0)})
 	state := r.params(loop, 2)
@@ -125,7 +125,7 @@ func TestPPC64CTRLoopLongBranchPreservesCounter(t *testing.T) {
 	pb := r.pb
 	entry := pb.Entry()
 	word := ir.Scalar(64)
-	n := pb.Param(entry, word)
+	n := pb.Param(entry, abi.Word{Bits: word.LaneBits})
 	loop, done := pb.NewBlock(word, word), pb.NewBlock(word)
 	pb.Jump(entry, loop, n, r.constant(entry, 64, 0))
 	state := r.params(loop, 2)

@@ -38,7 +38,7 @@ func NewTemplate(code []byte, report abi.Report, relocations []machine.Relocatio
 // NewTemplateWithResolver adds automatic built-in symbol resolution to a template.
 func NewTemplateWithResolver(code []byte, report abi.Report, relocations []machine.Relocation, options CodeOptions, frame goregister.Frame, resolver SymbolResolver) *Template {
 	frame.SP = append([]goregister.SPPoint(nil), frame.SP...)
-	options.ParamBits = append([]uint8(nil), options.ParamBits...)
+	options.Signature = options.Signature.Clone()
 	options.ParameterTypes = append([]reflect.Type(nil), options.ParameterTypes...)
 	options.GoCallTargets = append([]GoCallTarget(nil), options.GoCallTargets...)
 	return &Template{code: append([]byte(nil), code...), report: report, relocations: append([]machine.Relocation(nil), relocations...), options: options, frame: frame, resolve: resolver}

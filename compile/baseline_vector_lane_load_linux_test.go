@@ -76,7 +76,7 @@ func upperHalfClobberer(t *testing.T) uintptr {
 	for _, w := range words {
 		code = append(code, byte(w), byte(w>>8), byte(w>>16), byte(w>>24))
 	}
-	c, err := execution.NewCode(code, execution.CodeOptions{ABI: abi.C, Arity: 1, ArgumentWords: 1, ResultWords: 1}, nil)
+	c, err := execution.NewCode(code, execution.CodeOptions{ABI: abi.C, Signature: wordsSignature(1, 64)}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,7 +9,7 @@ import (
 func TestCrowdedLabelClassSlots(t *testing.T) {
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	x := pb.Param(entry, ir.Scalar(64))
+	x := pb.Param(entry, abi.Word{Bits: 64})
 	typ := ir.Scalar(64)
 	head, body := pb.NewBlock(typ, typ, typ), pb.NewBlock(typ, typ, typ)
 	pb.Jump(entry, head, x, x, x)

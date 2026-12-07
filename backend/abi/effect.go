@@ -5,15 +5,24 @@ import "slices"
 // Clone returns an independent resource/effect report snapshot.
 // Nil and non-nil empty slices retain their shape, including nested locations.
 func (report EmissionReport) Clone() EmissionReport {
-	strings := len(report.CPU.Extensions) + len(report.ArgumentRegisters) + len(report.ClobberedRegisters) + len(report.ClobberedFPRegisters) + len(report.ClobberedSpecialRegisters)
-	words := len(report.ResultLocation.Words)
+	report.Signature = report.Signature.Clone()
+	stringFields := []*[]string{&report.CPU.Extensions, &report.ArgumentRegisters, &report.ResultRegisters, &report.ClobberedRegisters, &report.ClobberedFPRegisters, &report.ClobberedSpecialRegisters}
+	strings := 0
+	for _, field := range stringFields {
+		strings += len(*field)
+	}
+	words := 0
 	for _, location := range report.ArgumentLocations {
 		words += len(location.Words)
 	}
+	for _, location := range report.ResultLocations {
+		words += len(location.Words)
+	}
+	locations := len(report.ArgumentLocations) + len(report.ResultLocations)
 	// Empty payloads need no storage. Detach even empty slices from their
 	// backing arrays, preserving shape without retaining caller capacity.
-	if strings == 0 && words == 0 && len(report.ArgumentLocations) == 0 && len(report.VectorOperations) == 0 {
-		for _, field := range []*[]string{&report.CPU.Extensions, &report.ArgumentRegisters, &report.ClobberedRegisters, &report.ClobberedFPRegisters, &report.ClobberedSpecialRegisters} {
+	if strings == 0 && words == 0 && locations == 0 && len(report.VectorOperations) == 0 {
+		for _, field := range stringFields {
 			if *field != nil {
 				*field = []string{}
 			}
@@ -21,8 +30,8 @@ func (report EmissionReport) Clone() EmissionReport {
 		if report.ArgumentLocations != nil {
 			report.ArgumentLocations = []ValueLocation{}
 		}
-		if report.ResultLocation.Words != nil {
-			report.ResultLocation.Words = []WordLocation{}
+		if report.ResultLocations != nil {
+			report.ResultLocations = []ValueLocation{}
 		}
 		if report.VectorOperations != nil {
 			report.VectorOperations = []VectorOperation{}
@@ -31,40 +40,43 @@ func (report EmissionReport) Clone() EmissionReport {
 	}
 	// Pack ordinary scalar reports in one typed allocation. Large reports use
 	// the general slabs below; each slice is clipped to protect its siblings.
-	if strings <= 8 && words <= 4 && len(report.ArgumentLocations) <= 2 && len(report.VectorOperations) == 0 {
+	if strings <= 8 && words <= 4 && locations <= 3 && len(report.VectorOperations) == 0 {
 		storage := new(struct {
 			strings   [8]string
-			arguments [2]ValueLocation
+			locations [3]ValueLocation
 			words     [4]WordLocation
 		})
 		data := storage.strings[:]
-		for _, field := range []*[]string{&report.CPU.Extensions, &report.ArgumentRegisters, &report.ClobberedRegisters, &report.ClobberedFPRegisters, &report.ClobberedSpecialRegisters} {
+		for _, field := range stringFields {
 			if *field != nil {
 				n := copy(data, *field)
 				*field, data = data[:n:n], data[n:]
 			}
 		}
-		if report.ArgumentLocations != nil {
-			n := copy(storage.arguments[:], report.ArgumentLocations)
-			report.ArgumentLocations = storage.arguments[:n:n]
-		}
+		dataLocations := storage.locations[:]
 		dataWords := storage.words[:]
-		copyWords := func(location *ValueLocation) {
-			if location.Words != nil {
-				n := copy(dataWords, location.Words)
-				location.Words, dataWords = dataWords[:n:n], dataWords[n:]
+		for _, list := range []*[]ValueLocation{&report.ArgumentLocations, &report.ResultLocations} {
+			if *list == nil {
+				continue
+			}
+			n := copy(dataLocations, *list)
+			*list, dataLocations = dataLocations[:n:n], dataLocations[n:]
+			for i := range *list {
+				location := &(*list)[i]
+				if location.Words != nil {
+					n := copy(dataWords, location.Words)
+					location.Words, dataWords = dataWords[:n:n], dataWords[n:]
+				}
 			}
 		}
-		for i := range report.ArgumentLocations {
-			copyWords(&report.ArgumentLocations[i])
+		if report.VectorOperations != nil {
+			report.VectorOperations = []VectorOperation{}
 		}
-		copyWords(&report.ResultLocation)
-		report.VectorOperations = slices.Clone(report.VectorOperations)
 		return report
 	}
-	packStrings(&report.CPU.Extensions, &report.ArgumentRegisters, &report.ClobberedRegisters, &report.ClobberedFPRegisters, &report.ClobberedSpecialRegisters)
+	packStrings(stringFields...)
 	report.VectorOperations = slices.Clone(report.VectorOperations)
-	report.ArgumentLocations, report.ResultLocation = cloneLocations(report.ArgumentLocations, report.ResultLocation)
+	report.ArgumentLocations, report.ResultLocations = cloneLocations(report.ArgumentLocations, report.ResultLocations)
 
 	return report
 }
@@ -72,8 +84,9 @@ func (report EmissionReport) Clone() EmissionReport {
 // Clone makes a callee-effect snapshot independent of every variable-length
 // register and ABI-location field, preserving nil versus non-nil empty slices.
 func (effect CallEffect) Clone() CallEffect {
-	packStrings(&effect.ArgumentRegisters, &effect.ClobberedRegisters, &effect.ClobberedFPRegisters, &effect.ClobberedSpecialRegisters)
-	effect.ArgumentLocations, effect.ResultLocation = cloneLocations(effect.ArgumentLocations, effect.ResultLocation)
+	effect.Signature = effect.Signature.Clone()
+	packStrings(&effect.ArgumentRegisters, &effect.ResultRegisters, &effect.ClobberedRegisters, &effect.ClobberedFPRegisters, &effect.ClobberedSpecialRegisters)
+	effect.ArgumentLocations, effect.ResultLocations = cloneLocations(effect.ArgumentLocations, effect.ResultLocations)
 
 	return effect
 }
@@ -95,24 +108,28 @@ func packStrings(fields ...*[]string) {
 	}
 }
 
-func cloneLocations(arguments []ValueLocation, result ValueLocation) ([]ValueLocation, ValueLocation) {
-	count := len(result.Words)
-	for _, location := range arguments {
-		count += len(location.Words)
+// cloneLocations copies two location lists and their words into fresh
+// storage, preserving nil versus empty shapes.
+func cloneLocations(arguments, results []ValueLocation) ([]ValueLocation, []ValueLocation) {
+	count := 0
+	for _, list := range [2][]ValueLocation{arguments, results} {
+		for _, location := range list {
+			count += len(location.Words)
+		}
 	}
 	words := make([]WordLocation, count)
-	arguments = slices.Clone(arguments)
-	for i := range arguments {
-		if arguments[i].Words == nil {
-			continue
+	clone := func(list []ValueLocation) []ValueLocation {
+		list = slices.Clone(list)
+		for i := range list {
+			if list[i].Words == nil {
+				continue
+			}
+			n := copy(words, list[i].Words)
+			list[i].Words = words[:n:n]
+			words = words[n:]
 		}
-		n := copy(words, arguments[i].Words)
-		arguments[i].Words = words[:n:n]
-		words = words[n:]
+		return list
 	}
-	if result.Words != nil {
-		n := copy(words, result.Words)
-		result.Words = words[:n:n]
-	}
-	return arguments, result
+	arguments = clone(arguments)
+	return arguments, clone(results)
 }

@@ -70,7 +70,7 @@ func TestSealedProgramPublicIdentity(t *testing.T) {
 		t.Fatalf("public identity: %v", typ)
 	}
 	pointer := reflect.PointerTo(typ)
-	methods := []string{"Clone", "Len", "Arity", "Result", "Instructions", "Variables", "ScopeExits", "Control", "ResultParts", "ParameterTypes", "Finalizers", "Analysis", "StackAreas"}
+	methods := []string{"Clone", "Len", "Arity", "Signature", "Result", "Instructions", "Variables", "ScopeExits", "Control", "ResultParts", "ParameterTypes", "Finalizers", "Analysis", "StackAreas"}
 	if pointer.NumMethod() != len(methods) {
 		t.Fatalf("public methods: %d", pointer.NumMethod())
 	}

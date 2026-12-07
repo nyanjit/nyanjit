@@ -42,8 +42,8 @@ func TestWideReturnCallPair(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.ResultWords() != 2 || len(report.ResultLocation().Words) != 2 {
-		t.Fatalf("result report = %+v", report.ResultLocation())
+	if locations := report.ResultLocations(); len(locations) != 2 || len(report.Signature().Results) != 2 {
+		t.Fatalf("result report = %+v", locations)
 	}
 	code, err := compileCode(program, compile.TargetSpec{}, f)
 	if err != nil {
@@ -177,7 +177,7 @@ func TestWideReturnAcrossLabels(t *testing.T) {
 	if _, err := lowerTemplate(program, compile.TargetSpec{}, foreign); !errors.Is(err, ErrBackendLimit) {
 		t.Fatalf("foreign wide return error = %v", err)
 	}
-	if report := template.Report(); report.ResultWords() != 2 || len(report.ResultLocation().Words) != 2 {
+	if report := template.Report(); len(report.ResultLocations()) != 2 || len(report.Signature().Results) != 2 {
 		t.Fatalf("result report = %+v", report.Snapshot())
 	}
 	code, err := template.Bind(nil)

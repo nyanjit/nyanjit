@@ -18,9 +18,9 @@ func TestCheckpointsUnsupported(t *testing.T) {
 	}
 	params := []ir.Instruction{{Op: ir.OpParam}, {Op: ir.OpParam}, {Op: ir.OpParam}, {Op: ir.OpParam}}
 	for name, p := range map[string]*ir.Program{
-		"Checkpoint":      {Arity: 4, Result: 4, Instructions: append(params[:4:4], ir.Instruction{Op: ir.OpCheckpoint, A: 0, B: 1})},
-		"CheckpointStart": {Arity: 4, Result: 0, Instructions: append(params[:4:4], ir.Instruction{Op: ir.OpCheckpointStart, Args: []int{0, 1, 2, 3}})},
-		"Resume":          {Arity: 4, Result: -1, Instructions: params, Control: control(4, ir.ControlStep{Term: ir.TermResume, Result: -1, Args: []int{0, 1, 2}})},
+		"Checkpoint":      {Result: 4, Instructions: append(params[:4:4], ir.Instruction{Op: ir.OpCheckpoint, A: 0, B: 1})},
+		"CheckpointStart": {Result: 0, Instructions: append(params[:4:4], ir.Instruction{Op: ir.OpCheckpointStart, Args: []int{0, 1, 2, 3}})},
+		"Resume":          {Result: -1, Instructions: params, Control: control(4, ir.ControlStep{Term: ir.TermResume, Result: -1, Args: []int{0, 1, 2}})},
 	} {
 		for _, contract := range []bool{false, true} {
 			if _, err := irinterp.Run(p, []uint64{1, 2, 3, 4}, &irinterp.Options{Contract: contract}); !errors.Is(err, irinterp.ErrUnsupported) {

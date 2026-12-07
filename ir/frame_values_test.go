@@ -14,7 +14,7 @@ func TestFrameValueValidation(t *testing.T) {
 			t.Errorf("%v inputs %v", o, got)
 		}
 		program := func(ins Instruction) *Program {
-			return &Program{Arity: 1, Instructions: []Instruction{{Op: OpParam}, ins}, Result: 1}
+			return &Program{Instructions: []Instruction{{Op: OpParam}, ins}, Result: 1}
 		}
 		for _, bits := range []uint8{0, 32, 64} {
 			if err := program(Instruction{Op: o, Bits: bits}).Validate(); err != nil {

@@ -20,7 +20,7 @@ func TestSignExtendToNarrowWidth(t *testing.T) {
 				continue
 			}
 			pb := ir.NewProgramBuilder()
-			x := pb.Param(pb.Entry(), ir.Scalar(64))
+			x := pb.Param(pb.Entry(), abi.Word{Bits: 64})
 			v := pb.Append(pb.Entry(), ir.Instruction{Op: ir.OpSignExtend, Bits: bits, A: x, Imm: uint64(from)})
 			// Widening to 64 bits must not reveal sign bits above Bits.
 			wide := pb.Append(pb.Entry(), ir.Instruction{Op: ir.OpCastUnsigned, Bits: 64, A: v})

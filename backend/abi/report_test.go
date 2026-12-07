@@ -11,9 +11,10 @@ func TestReportGettersCoverEveryField(t *testing.T) {
 	report := EmissionReport{
 		CPU: CPUProfile{Level: "v", Extensions: []string{"e"}}, VectorOperations: []VectorOperation{{Position: 1}},
 		AssumedVectorBytes: 2, Architecture: "a", ABI: Go, PPC64CPU: 1, GoManaged: true, Stack: StackPlatform,
-		StackPointer: StackPointerOrdinary, ArgumentRegisters: []string{"r"}, ResultRegister: "r0",
-		ArgumentLocations: []ValueLocation{{Words: []WordLocation{{Register: "r"}}}}, ResultLocation: ValueLocation{Words: []WordLocation{{Register: "r0"}}},
-		ResultWords: 2, WorkspaceRegister: "w", ClobberedRegisters: []string{"c"}, ClobberedFPRegisters: []string{"f"},
+		StackPointer: StackPointerOrdinary, Signature: Signature{Params: []Word{{Bits: 64}}, Results: []Word{{Kind: WordFloat, Bits: 32}}},
+		ArgumentRegisters: []string{"r"}, ResultRegisters: []string{"r0"},
+		ArgumentLocations: []ValueLocation{{Words: []WordLocation{{Register: "r"}}}}, ResultLocations: []ValueLocation{{Words: []WordLocation{{Register: "r0"}}}},
+		WorkspaceRegister: "w", ClobberedRegisters: []string{"c"}, ClobberedFPRegisters: []string{"f"},
 		ClobberedSpecialRegisters: []string{"s"}, FlagsClobbered: true, FPStatusModified: true, ExplicitMemoryReads: true,
 		ExplicitMemoryWrites: true, MayReadMemory: true, MayWriteMemory: true, HasSystemCalls: true, HasFunctionCalls: true,
 		CodeBytes: 3, WorkspaceBytes: 4, WorkspaceAlignment: 8, StackBytes: 16, CallStackBytes: 32, SpillStorage: SpillStack,
@@ -38,13 +39,15 @@ func TestReportGettersCoverEveryField(t *testing.T) {
 	}
 	view.ArgumentRegisters()[0] = "changed"
 	view.ArgumentLocations()[0].Words[0].Register = "changed"
-	view.ResultLocation().Words[0].Register = "changed"
+	view.ResultLocations()[0].Words[0].Register = "changed"
+	view.ResultRegisters()[0] = "changed"
+	view.Signature().Params[0].Bits = 8
 	view.CPU().Extensions[0] = "changed"
 	view.VectorOperations()[0].Position = 9
 	view.Snapshot().ClobberedRegisters[0] = "changed"
 	report.ClobberedFPRegisters[0] = "changed"
 	if got := view.Snapshot(); got.ArgumentRegisters[0] != "r" || got.ArgumentLocations[0].Words[0].Register != "r" ||
-		got.ResultLocation.Words[0].Register != "r0" || got.CPU.Extensions[0] != "e" || got.VectorOperations[0].Position != 1 ||
+		got.ResultLocations[0].Words[0].Register != "r0" || got.ResultRegisters[0] != "r0" || got.Signature.Params[0].Bits != 64 || got.CPU.Extensions[0] != "e" || got.VectorOperations[0].Position != 1 ||
 		got.ClobberedRegisters[0] != "c" || got.ClobberedFPRegisters[0] != "f" {
 		t.Fatalf("report view shares storage: %+v", got)
 	}

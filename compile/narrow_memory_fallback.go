@@ -80,7 +80,7 @@ func lowerUnitPlan(input *loweringInput, options compileOptions, kind emissionKi
 	retry := &loweringInput{
 		source: fallback, facts: facts, code: fallback.Instructions,
 		leaves: fallback.ScopeExits, control: fallback.Control,
-		arity: fallback.Arity, result: fallback.Result, resultParts: fallback.ResultParts,
+		arity: input.arity, result: fallback.Result, resultParts: fallback.ResultParts,
 		paramBits: input.paramBits, vectorOperations: operations, origin: input.origin,
 	}
 	retried, fallbackErr := lowerUnitInputOnce(retry, options, kind, boundary)

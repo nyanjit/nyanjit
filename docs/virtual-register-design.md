@@ -106,11 +106,10 @@ subword arguments retain a word-sized slot. `Code.Call` supplies EBP workspace
 for spilling Go entries as well as C entries. Managed Go entries and direct
 `Code.Func` calls still require `WorkspaceBytes == 0`.
 
-`abi.ClassifyEntry`, `Classify386CEntry` and `Classify386GoEntry` take a slice
-of word counts. `abi.CallSpec.ArgumentWords` supplies the corresponding call
-signature alongside `ArgumentCount`; nil defaults to one native word per
-argument. Explicit two-word counts describe 64-bit arguments on 386. Compiler
-lowering always supplies actual widths, including
+`abi.ClassifyEntry("386", flavor, sig)` and `abi.PreflightCall` with a
+`CallSpec.Signature` lay these words out from the signature's widths: a word
+of up to 32 bits takes one stack word and a 64-bit word two. Compiler
+lowering always describes the actual widths, including
 scoped preflight and `EmissionReport.ArgumentLocations`. The runtime counts
 these reported words for `Code.Call` arity and Go frame argument metadata.
 

@@ -19,7 +19,7 @@ import (
 func sealedView(p *ir.SealedProgram) *ir.Program {
 	return &ir.Program{
 		ParameterTypes: p.ParameterTypes(), Variables: p.Variables(), Instructions: p.Instructions(),
-		ScopeExits: p.ScopeExits(), Control: p.Control(), Arity: p.Arity(), Result: p.Result(),
+		ScopeExits: p.ScopeExits(), Control: p.Control(), Result: p.Result(),
 		ResultParts: p.ResultParts(), StackAreas: p.StackAreas(),
 	}
 }

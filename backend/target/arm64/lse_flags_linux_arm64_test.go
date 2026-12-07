@@ -3,6 +3,7 @@
 package arm64
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/moriyoshi/nyanjit/backend/abi"
@@ -65,7 +66,7 @@ func TestLSEFlagLivenessExecutes(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			code, err := execution.NewCode(asm.Bytes(), execution.CodeOptions{ABI: abi.C, Arity: 1}, nil)
+			code, err := execution.NewCode(asm.Bytes(), execution.CodeOptions{ABI: abi.C, Signature: abi.Signature{Params: slices.Repeat([]abi.Word{{Bits: 64}}, 1)}}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

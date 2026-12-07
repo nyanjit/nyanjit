@@ -3,6 +3,7 @@
 package i386_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/moriyoshi/nyanjit/backend"
@@ -73,7 +74,7 @@ func TestLEAExecution(t *testing.T) {
 		if e.Err() != nil {
 			t.Fatalf("%+v: %v", ins, e.Err())
 		}
-		code, err := execution.NewCode(e.Bytes(), execution.CodeOptions{ABI: abi.C, Arity: 2, ArgumentWords: 2}, nil)
+		code, err := execution.NewCode(e.Bytes(), execution.CodeOptions{ABI: abi.C, Signature: abi.Signature{Params: slices.Repeat([]abi.Word{{Bits: 32}}, 2)}}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

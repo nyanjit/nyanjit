@@ -19,7 +19,7 @@ func translateIR(p *Program, bits uint8) (*ir.SealedProgram, error) {
 	entry := pb.Entry()
 	locals := make([]int, p.Locals)
 	for i := 0; i < p.Params; i++ {
-		locals[i] = pb.Param(entry, word)
+		locals[i] = pb.Param(entry, abi.Word{Bits: word.LaneBits})
 	}
 	zero := pb.Append(entry, ir.Instruction{Op: ir.OpConst, Bits: bits})
 	for i := p.Params; i < p.Locals; i++ {

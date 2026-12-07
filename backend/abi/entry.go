@@ -1,69 +1,113 @@
 package abi
 
-// EntryLayout describes the scalar words at a generated function boundary.
+// EntryLayout describes the words at a generated function boundary: one
+// location per parameter word and one per result word.
 type EntryLayout struct {
-	Arguments []ValueLocation
-	Result    ValueLocation
+	Arguments, Results []ValueLocation
 }
 
-// ClassifyEntry assigns arguments with the supplied native word counts to ABI locations.
-// The 386 C convention uses stack arguments and EAX:EDX; register-based
-// targets supply their register names through paramName and resultName.
-func ClassifyEntry(architecture string, flavor Flavor, argumentWords []int, maxArgs int, paramName func(int) string, resultName string) (EntryLayout, error) {
-	arity := len(argumentWords)
-	if architecture == "386" {
-		if flavor == C {
-			return Classify386CEntry(argumentWords)
+// ClassifyEntry assigns the words of sig to the entry locations of a
+// generated function with convention flavor on architecture. Integer and
+// pointer parameters take the integer argument registers in order and
+// float parameters the FP ones (ppc64le C floats skip their positional
+// integer register); a result is in the result register of its class, the
+// two words of a 128-bit C result in the integer result pair. 386 passes
+// parameters in stack words (two for a 64-bit word) and returns a C result
+// in EAX:EDX (a float in x87 ST(0)) and a Go result in the two-word slot
+// after the arguments. More parameters than MaxArgumentsFor allows, or more
+// than eight float parameters, return ErrBackendLimit; malformed words
+// ErrInvalidSpec.
+func ClassifyEntry(architecture string, flavor Flavor, sig Signature) (EntryLayout, error) {
+	if architecture == "ppc64le" {
+		profile, err := NewPPC64Profile(architecture, flavor)
+		if err != nil {
+			return EntryLayout{}, err
 		}
-		if flavor == Go {
-			return Classify386GoEntry(argumentWords)
-		}
-		return EntryLayout{}, ErrUnsupportedABI
+		return profile.classifyEntry(sig, MaxArgumentsFor(architecture))
 	}
+	return classifyEntry(architecture, flavor, sig, MaxArgumentsFor(architecture), entryRegisters(architecture, flavor))
+}
+
+// entryRegisters returns the integer argument registers of an entry
+// convention, in order.
+func entryRegisters(architecture string, flavor Flavor) []string {
+	switch architecture {
+	case "amd64":
+		if flavor == Go {
+			return []string{"RAX", "RBX", "RCX", "RDI", "RSI", "R8"}
+		}
+		return []string{"RDI", "RSI", "RDX", "RCX", "R8", "R9"}
+	case "arm64":
+		return registerNamesX[:8]
+	case "riscv64":
+		return []string{"X10", "X11", "X12", "X13", "X14", "X15", "X16", "X17"}
+	case "loong64":
+		return []string{"R4", "R5", "R6", "R7", "R8", "R9", "R10", "R11"}
+	}
+	return nil
+}
+
+func classifyEntry(architecture string, flavor Flavor, sig Signature, maxArgs int, registers []string) (EntryLayout, error) {
 	if flavor != C && flavor != Go {
 		return EntryLayout{}, ErrUnsupportedABI
 	}
-	if arity < 0 || arity > maxArgs {
-		return EntryLayout{}, ErrBackendLimit
+	for _, words := range [2][]Word{sig.Params, sig.Results} {
+		for _, w := range words {
+			if !validWord(architecture, w) {
+				return EntryLayout{}, ErrInvalidSpec
+			}
+		}
 	}
-	if paramName == nil || resultName == "" {
+	if len(sig.Results) > 1 && (flavor != C || architecture == "386" || !integerPair(sig.Results)) ||
+		flavor == C && len(sig.Results) != 0 && sig.Results[0].Kind == WordPointer {
 		return EntryLayout{}, ErrInvalidSpec
 	}
-	data := make([]WordLocation, arity+1)
-	data[arity] = WordLocation{Storage: Register, Register: resultName}
-	layout := EntryLayout{Arguments: make([]ValueLocation, arity), Result: ValueLocation{Words: data[arity : arity+1 : arity+1]}}
-	for i := range layout.Arguments {
-		name := paramName(i)
-		if name == "" {
-			return EntryLayout{}, ErrInvalidSpec
+	if floatWords(sig.Params) > maxFloatArguments {
+		return EntryLayout{}, ErrBackendLimit
+	}
+	if architecture == "386" {
+		words := make([]int, len(sig.Params))
+		for i, w := range sig.Params {
+			words[i] = nativeWords(architecture, w)
 		}
+		arguments, end, err := stack386Arguments(words, 4, 8)
+		if err != nil {
+			return EntryLayout{}, err
+		}
+		layout := EntryLayout{Arguments: arguments}
+		switch {
+		case len(sig.Results) == 0:
+		case flavor == Go:
+			layout.Results = []ValueLocation{stackValue(end, end+4)}
+		case sig.Results[0].Kind == WordFloat:
+			layout.Results = []ValueLocation{registerValue("ST0")}
+		default:
+			layout.Results = []ValueLocation{{Words: []WordLocation{
+				{Storage: Register, Register: "EAX"},
+				{Storage: Register, Register: "EDX"},
+			}}}
+		}
+		return layout, nil
+	}
+	arity := len(sig.Params)
+	if registers == nil {
+		return EntryLayout{}, ErrUnsupported
+	}
+	if arity > maxArgs || arity > len(registers) {
+		return EntryLayout{}, ErrBackendLimit
+	}
+	names := registers[:arity]
+	if floatWords(sig.Params) != 0 {
+		names = floatRegisters(architecture, flavor, names, sig.Params)
+	}
+	layout := EntryLayout{Arguments: make([]ValueLocation, arity)}
+	data := make([]WordLocation, arity)
+	for i, name := range names {
 		data[i] = WordLocation{Storage: Register, Register: name}
 		layout.Arguments[i] = ValueLocation{Words: data[i : i+1 : i+1]}
 	}
+	_, layout.Results = resultLocations(architecture, flavor, sig.Results)
 	return layout, nil
-}
-
-// Classify386CEntry describes cdecl arguments: values up to 32 bits occupy
-// one stack word; 64-bit values occupy two consecutive words, low word first.
-func Classify386CEntry(argumentWords []int) (EntryLayout, error) {
-	arguments, _, err := stack386Arguments(argumentWords, 4, 8)
-	if err != nil {
-		return EntryLayout{}, err
-	}
-	return EntryLayout{Arguments: arguments, Result: ValueLocation{Words: []WordLocation{
-		{Storage: Register, Register: "EAX"},
-		{Storage: Register, Register: "EDX"},
-	}}}, nil
-}
-
-// Classify386GoEntry describes the stack-based 386 Go ABI. The caller owns
-// the argument words and the two-word result slot immediately after them.
-func Classify386GoEntry(argumentWords []int) (EntryLayout, error) {
-	arguments, end, err := stack386Arguments(argumentWords, 4, 8)
-	if err != nil {
-		return EntryLayout{}, err
-	}
-	return EntryLayout{Arguments: arguments, Result: stackValue(end, end+4)}, nil
 }
 
 func stack386Arguments(argumentWords []int, offset, limit int) ([]ValueLocation, int, error) {

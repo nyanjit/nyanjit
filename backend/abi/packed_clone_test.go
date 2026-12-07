@@ -8,14 +8,14 @@ func TestSmallPackedReportClone(t *testing.T) {
 		ArgumentRegisters: []string{"x0"}, ClobberedRegisters: []string{"x1"},
 		ClobberedFPRegisters: []string{},
 		ArgumentLocations:    []ValueLocation{{Words: []WordLocation{{Register: "x0"}}}, {Words: []WordLocation{}}},
-		ResultLocation:       ValueLocation{Words: []WordLocation{{Register: "x1"}}},
+		ResultLocations:      []ValueLocation{{Words: []WordLocation{{Register: "x1"}}}},
 	}
 	clone := source.Clone()
 	clone.CPU.Extensions[0] = "changed"
 	clone.ArgumentRegisters = append(clone.ArgumentRegisters, "append")
 	clone.ArgumentLocations[0].Words = append(clone.ArgumentLocations[0].Words, WordLocation{Register: "append"})
 	clone.ArgumentLocations[1].Words = append(clone.ArgumentLocations[1].Words, WordLocation{Register: "empty append"})
-	if source.CPU.Extensions[0] != "fp" || clone.ClobberedRegisters[0] != "x1" || source.ArgumentLocations[0].Words[0].Register != "x0" || clone.ResultLocation.Words[0].Register != "x1" {
+	if source.CPU.Extensions[0] != "fp" || clone.ClobberedRegisters[0] != "x1" || source.ArgumentLocations[0].Words[0].Register != "x0" || clone.ResultLocations[0].Words[0].Register != "x1" {
 		t.Fatal("small packed clone aliases source or sibling storage")
 	}
 	if clone.ClobberedFPRegisters == nil || clone.ClobberedSpecialRegisters != nil {
@@ -29,14 +29,14 @@ func TestPackedCloneFieldsAreIndependent(t *testing.T) {
 		ArgumentRegisters: []string{"x0"}, ClobberedRegisters: []string{"x1"},
 		ClobberedFPRegisters: []string{}, ClobberedSpecialRegisters: nil,
 		ArgumentLocations: []ValueLocation{{Words: []WordLocation{{Register: "x0"}}}, {Words: []WordLocation{}}, {Words: nil}},
-		ResultLocation:    ValueLocation{Words: []WordLocation{{Register: "x1"}}},
+		ResultLocations:   []ValueLocation{{Words: []WordLocation{{Register: "x1"}}}},
 	}
 	clone := source.Clone()
 	clone.ArgumentRegisters = append(clone.ArgumentRegisters, "append")
 	clone.CPU.Extensions[0] = "changed"
 	clone.ArgumentLocations[0].Words = append(clone.ArgumentLocations[0].Words, WordLocation{Register: "append"})
 	clone.ArgumentLocations[1].Words = append(clone.ArgumentLocations[1].Words, WordLocation{Register: "empty append"})
-	if clone.ClobberedRegisters[0] != "x1" || clone.ResultLocation.Words[0].Register != "x1" {
+	if clone.ClobberedRegisters[0] != "x1" || clone.ResultLocations[0].Words[0].Register != "x1" {
 		t.Fatal("append overwrote a packed sibling")
 	}
 	if source.CPU.Extensions[0] != "fp" || source.ArgumentLocations[0].Words[0].Register != "x0" {
@@ -45,11 +45,11 @@ func TestPackedCloneFieldsAreIndependent(t *testing.T) {
 	if clone.ClobberedFPRegisters == nil || clone.ClobberedSpecialRegisters != nil || clone.ArgumentLocations[2].Words != nil {
 		t.Fatal("empty slice shape changed")
 	}
-	effect := CallEffect{ArgumentRegisters: source.ArgumentRegisters, ArgumentLocations: source.ArgumentLocations, ResultLocation: source.ResultLocation, ClobberedRegisters: source.ClobberedRegisters}
+	effect := CallEffect{ArgumentRegisters: source.ArgumentRegisters, ArgumentLocations: source.ArgumentLocations, ResultLocations: source.ResultLocations, ClobberedRegisters: source.ClobberedRegisters}
 	copied := effect.Clone()
 	copied.ArgumentLocations[0].Words = append(copied.ArgumentLocations[0].Words, WordLocation{Register: "append"})
 	copied.ArgumentRegisters = append(copied.ArgumentRegisters, "append")
-	if copied.ResultLocation.Words[0].Register != "x1" || copied.ClobberedRegisters[0] != "x1" {
+	if copied.ResultLocations[0].Words[0].Register != "x1" || copied.ClobberedRegisters[0] != "x1" {
 		t.Fatal("effect append overwrote a sibling")
 	}
 }

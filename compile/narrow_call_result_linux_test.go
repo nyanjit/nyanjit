@@ -43,7 +43,7 @@ func TestNarrowCallResult(t *testing.T) {
 		if callOp == ir.OpCallC {
 			cb := ir.NewProgramBuilder()
 			ce := cb.Entry()
-			cx := cb.Param(ce, ir.Scalar(32))
+			cx := cb.Param(ce, abi.Word{Bits: 32})
 			cx64 := cb.Append(ce, ir.Instruction{Op: ir.OpCastUnsigned, Bits: 64, A: cx})
 			a := cb.Append(ce, ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: k1})
 			b := cb.Append(ce, ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: k2})
@@ -79,7 +79,7 @@ func TestNarrowCallResult(t *testing.T) {
 			for _, use := range []string{"cast", "narrow-op", "narrow-add", "narrow-sub", "narrow-mul", "compare", "compare-signed", "compare-select", "cast-down", "branch-zero", "mixed-wide", "return", "label", "var", "live-call", "spill-call", "edge-other", "and", "or", "xor", "shift-left", "shift-right", "dead"} {
 				pb := ir.NewProgramBuilder()
 				e := pb.Entry()
-				x := pb.Param(e, ir.Scalar(32))
+				x := pb.Param(e, abi.Word{Bits: 32})
 				target := pb.Append(e, ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: uint64(addr)})
 				zero := pb.Append(e, ir.Instruction{Op: ir.OpConst, Bits: bits, Imm: 0})
 				v := -1
@@ -438,7 +438,7 @@ func TestNarrowSyscallStoreOnly(t *testing.T) {
 			pb := ir.NewProgramBuilder()
 			e := pb.Entry()
 			ptrBits := uint8(unsafe.Sizeof(uintptr(0)) * 8)
-			ptr := pb.Param(e, ir.Scalar(ptrBits))
+			ptr := pb.Param(e, abi.Word{Bits: ptrBits})
 			nr := pb.Append(e, ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: uint64(syscall.SYS_CLOSE)})
 			fd := pb.Append(e, ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: ^uint64(0)})
 			x := pb.Append(e, ir.Instruction{Op: ir.OpSyscall, Bits: width, Args: []int{nr, fd}})
@@ -472,7 +472,7 @@ func TestNarrowSyscallStoreOnly(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			c, err := execution.NewCode(raw, execution.CodeOptions{ABI: abi.C, Arity: 1}, nil)
+			c, err := execution.NewCode(raw, execution.CodeOptions{ABI: abi.C, Signature: nativeSignature(1)}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

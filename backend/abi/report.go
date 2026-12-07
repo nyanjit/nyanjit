@@ -13,15 +13,14 @@ type Report interface {
 	GoManaged() bool
 	Stack() StackPractice
 	StackPointer() StackPointerRole
+	// Signature is the entry's: its parameter and result words.
+	Signature() Signature
 	ArgumentRegisters() []string
-	ResultRegister() string
+	ResultRegisters() []string
 	ArgumentLocations() []ValueLocation
-	ResultLocation() ValueLocation
-	// ResultWords counts logical uint64 words; a scalar uint64 on 386 still
-	// occupies two physical 32-bit registers.
-	ResultWords() int
-	// Floats is the entry's float passing.
-	Floats() FloatPassing
+	// ResultLocations places each result word. On 386 a scalar integer
+	// result occupies EAX:EDX (C) or the two-word result slot (Go).
+	ResultLocations() []ValueLocation
 	WorkspaceRegister() string
 	// ClobberedRegisters excludes trampoline writes.
 	ClobberedRegisters() []string
@@ -71,18 +70,17 @@ func (v *reportView) PPC64CPU() PPC64CPU             { return v.r.PPC64CPU }
 func (v *reportView) GoManaged() bool                { return v.r.GoManaged }
 func (v *reportView) Stack() StackPractice           { return v.r.Stack }
 func (v *reportView) StackPointer() StackPointerRole { return v.r.StackPointer }
+func (v *reportView) Signature() Signature           { return v.r.Signature.Clone() }
 func (v *reportView) ArgumentRegisters() []string    { return cloneStrings(v.r.ArgumentRegisters) }
-func (v *reportView) ResultRegister() string         { return v.r.ResultRegister }
+func (v *reportView) ResultRegisters() []string      { return cloneStrings(v.r.ResultRegisters) }
 func (v *reportView) ArgumentLocations() []ValueLocation {
-	locations, _ := cloneLocations(v.r.ArgumentLocations, ValueLocation{})
+	locations, _ := cloneLocations(v.r.ArgumentLocations, nil)
 	return locations
 }
-func (v *reportView) ResultLocation() ValueLocation {
-	_, result := cloneLocations(nil, v.r.ResultLocation)
-	return result
+func (v *reportView) ResultLocations() []ValueLocation {
+	_, results := cloneLocations(nil, v.r.ResultLocations)
+	return results
 }
-func (v *reportView) ResultWords() int               { return v.r.ResultWords }
-func (v *reportView) Floats() FloatPassing           { return v.r.Floats }
 func (v *reportView) WorkspaceRegister() string      { return v.r.WorkspaceRegister }
 func (v *reportView) ClobberedRegisters() []string   { return cloneStrings(v.r.ClobberedRegisters) }
 func (v *reportView) ClobberedFPRegisters() []string { return cloneStrings(v.r.ClobberedFPRegisters) }

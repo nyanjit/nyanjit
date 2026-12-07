@@ -80,7 +80,7 @@ func TestNarrowMemoryAddressAndEndianListing(t *testing.T) {
 							if bits == 32 {
 								load, store = ir.OpLoad32, ir.OpStore32
 							}
-							p := &ir.Program{Arity: 2, Result: 6, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 64}, {Op: ir.OpParam, Bits: 64}, {Op: ir.OpConst, Bits: 64, Imm: disp}, {Op: ir.OpAdd, Bits: 64, A: 0, B: 2}, {Op: store, Bits: bits, A: 3, B: 1, Aligned: aligned, ByteOrder: order}, {Op: load, Bits: bits, A: 3, Aligned: aligned, ByteOrder: order}, {Op: ir.OpCastUnsigned, Bits: 64, A: 5}}}
+							p := &ir.Program{Result: 6, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 64}, {Op: ir.OpParam, Bits: 64}, {Op: ir.OpConst, Bits: 64, Imm: disp}, {Op: ir.OpAdd, Bits: 64, A: 0, B: 2}, {Op: store, Bits: bits, A: 3, B: 1, Aligned: aligned, ByteOrder: order}, {Op: load, Bits: bits, A: 3, Aligned: aligned, ByteOrder: order}, {Op: ir.OpCastUnsigned, Bits: 64, A: 5}}}
 							s, e := lowerListing(p, compile.TargetSpec{Architecture: arch}, compile.Func{Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 8192}})
 							if e != nil {
 								t.Fatalf("disp%x: %v", disp, e)

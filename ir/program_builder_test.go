@@ -2,6 +2,7 @@ package ir_test
 
 import (
 	"errors"
+	"github.com/moriyoshi/nyanjit/backend/abi"
 	"testing"
 
 	"github.com/moriyoshi/nyanjit/ir"
@@ -12,7 +13,7 @@ import (
 func sumBelow() (*ir.ProgramBuilder, int) {
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	n := pb.Param(entry, ir.Scalar(64))
+	n := pb.Param(entry, abi.Word{Bits: 64})
 	loop := pb.NewBlock(ir.Scalar(64), ir.Scalar(64))
 	body, done := pb.NewBlock(), pb.NewBlock()
 	zero := pb.Append(entry, ir.Instruction{Op: ir.OpConst})
@@ -55,7 +56,7 @@ func TestProgramBuilderSealsSSAProgram(t *testing.T) {
 func TestProgramBuilderRejectsNonDominatingUse(t *testing.T) {
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	x := pb.Param(entry, ir.Scalar(64))
+	x := pb.Param(entry, abi.Word{Bits: 64})
 	left, right, join := pb.NewBlock(), pb.NewBlock(), pb.NewBlock()
 	pb.Branch(entry, &ir.PredicateExpr{Kind: ir.PredicateCompare, Condition: ir.BranchEqual, Value: x}, left, nil, right, nil)
 	y := pb.Append(left, ir.Instruction{Op: ir.OpAdd, A: x, B: x})
@@ -79,16 +80,16 @@ func TestProgramBuilderErrors(t *testing.T) {
 			pb.Jump(pb.Entry(), pb.NewBlock(ir.Scalar(64)))
 		},
 		"non-value operand": func(pb *ir.ProgramBuilder) {
-			x := pb.Param(pb.Entry(), ir.Scalar(64))
+			x := pb.Param(pb.Entry(), abi.Word{Bits: 64})
 			store := pb.Append(pb.Entry(), ir.Instruction{Op: ir.OpStore64, A: x, B: x})
 			pb.Return(pb.Entry(), store)
 		},
 		"param outside entry": func(pb *ir.ProgramBuilder) {
 			b := pb.NewBlock()
-			pb.Param(b, ir.Scalar(64))
+			pb.Param(b, abi.Word{Bits: 64})
 		},
 		"terminated twice": func(pb *ir.ProgramBuilder) {
-			x := pb.Param(pb.Entry(), ir.Scalar(64))
+			x := pb.Param(pb.Entry(), abi.Word{Bits: 64})
 			pb.Return(pb.Entry(), x)
 			pb.Return(pb.Entry(), x)
 		},
@@ -99,28 +100,28 @@ func TestProgramBuilderErrors(t *testing.T) {
 			pb.Return(pb.Entry(), v)
 		},
 		"tail call of a non-value": func(pb *ir.ProgramBuilder) {
-			x := pb.Param(pb.Entry(), ir.Scalar(64))
+			x := pb.Param(pb.Entry(), abi.Word{Bits: 64})
 			pb.TailCall(pb.Entry(), x, 99)
 		},
 		"Var outside the entry block": func(pb *ir.ProgramBuilder) {
-			x := pb.Param(pb.Entry(), ir.Scalar(64))
+			x := pb.Param(pb.Entry(), abi.Word{Bits: 64})
 			b := pb.NewBlock()
 			pb.Jump(pb.Entry(), b)
 			pb.Var(b, ir.Scalar(64), x)
 			pb.Return(b, x)
 		},
 		"Var after the entry is terminated": func(pb *ir.ProgramBuilder) {
-			x := pb.Param(pb.Entry(), ir.Scalar(64))
+			x := pb.Param(pb.Entry(), abi.Word{Bits: 64})
 			pb.Return(pb.Entry(), x)
 			pb.Var(pb.Entry(), ir.Scalar(64), x)
 		},
 		"Var initial value count": func(pb *ir.ProgramBuilder) {
-			x := pb.Param(pb.Entry(), ir.Scalar(64))
+			x := pb.Param(pb.Entry(), abi.Word{Bits: 64})
 			pb.Var(pb.Entry(), ir.Scalar(128), x)
 			pb.Return(pb.Entry(), x)
 		},
 		"Var initial of the wrong type": func(pb *ir.ProgramBuilder) {
-			x := pb.Param(pb.Entry(), ir.Scalar(64))
+			x := pb.Param(pb.Entry(), abi.Word{Bits: 64})
 			pb.Var(pb.Entry(), ir.Scalar(32), x)
 			pb.Return(pb.Entry(), x)
 		},
@@ -129,7 +130,7 @@ func TestProgramBuilderErrors(t *testing.T) {
 			pb.Return(pb.Entry(), v)
 		},
 		"Get of the wrong width": func(pb *ir.ProgramBuilder) {
-			x := pb.Param(pb.Entry(), ir.Scalar(64))
+			x := pb.Param(pb.Entry(), abi.Word{Bits: 64})
 			v := pb.Var(pb.Entry(), ir.Scalar(64), x)
 			g := pb.Append(pb.Entry(), ir.Instruction{Op: ir.OpGet, Variable: v, Type: ir.Scalar(32), Bits: 32})
 			pb.Return(pb.Entry(), g)
@@ -150,7 +151,7 @@ func TestProgramBuilderErrors(t *testing.T) {
 
 func TestProgramBuilderDropsUnreachableBlocks(t *testing.T) {
 	pb := ir.NewProgramBuilder()
-	x := pb.Param(pb.Entry(), ir.Scalar(64))
+	x := pb.Param(pb.Entry(), abi.Word{Bits: 64})
 	dead := pb.NewBlock()
 	pb.Append(dead, ir.Instruction{Op: ir.OpConst, Imm: 7})
 	pb.Return(pb.Entry(), x)
@@ -167,7 +168,7 @@ func TestProgramBuilderDropsUnreachableBlocks(t *testing.T) {
 func TestProgramBuilderReadmeExample(t *testing.T) {
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	n := pb.Param(entry, ir.Scalar(64))
+	n := pb.Param(entry, abi.Word{Bits: 64})
 	loop := pb.NewBlock(ir.Scalar(64)) // one block parameter
 	done := pb.NewBlock()
 	pb.Jump(entry, loop, n)
@@ -209,8 +210,8 @@ func TestProgramBuilderSealCopiesData(t *testing.T) {
 func TestProgramBuilderTailCall(t *testing.T) {
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	target := pb.Param(entry, ir.Scalar(64))
-	x := pb.Param(entry, ir.Scalar(32))
+	target := pb.Param(entry, abi.Word{Bits: 64})
+	x := pb.Param(entry, abi.Word{Bits: 32})
 	tail, done := pb.NewBlock(), pb.NewBlock()
 	pb.Branch(entry, &ir.PredicateExpr{Kind: ir.PredicateCompare, Condition: ir.BranchEqual, Value: x}, done, nil, tail, nil)
 	pb.Return(done, target)
@@ -249,7 +250,7 @@ func TestProgramBuilderTailCall(t *testing.T) {
 func TestProgramBuilderTailCallValidation(t *testing.T) {
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	narrow := pb.Param(entry, ir.Scalar(16))
+	narrow := pb.Param(entry, abi.Word{Bits: 16})
 	pb.TailCall(entry, narrow)
 	_, err := pb.Seal()
 	var invalid *ir.ValidationError
@@ -265,7 +266,7 @@ func TestProgramBuilderVar(t *testing.T) {
 	s64 := ir.Scalar(64)
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	x := pb.Param(entry, s64)
+	x := pb.Param(entry, abi.Word{Bits: s64.LaneBits})
 	zero := pb.Append(entry, ir.Instruction{Op: ir.OpConst, Bits: 64})
 	acc := pb.Var(entry, s64, x)
 	i := pb.Var(entry, s64, zero)
@@ -305,7 +306,7 @@ func TestProgramBuilderVar128(t *testing.T) {
 	s64 := ir.Scalar(64)
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	lo, hi := pb.Param(entry, s64), pb.Param(entry, s64)
+	lo, hi := pb.Param(entry, abi.Word{Bits: s64.LaneBits}), pb.Param(entry, abi.Word{Bits: s64.LaneBits})
 	v := pb.Var(entry, ir.Scalar(128), lo, hi)
 	next := pb.NewBlock()
 	pb.Jump(entry, next)

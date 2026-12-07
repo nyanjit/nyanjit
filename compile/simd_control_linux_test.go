@@ -71,7 +71,7 @@ func TestSIMDTypedBlockParametersLoop(t *testing.T) {
 	entry := pb.Entry()
 	native := ir.Scalar(uint8(strconv.IntSize))
 	shape, mask := ir.Vec(16, 8), ir.Mask(16)
-	out, p, n := pb.Param(entry, native), pb.Param(entry, native), pb.Param(entry, native)
+	out, p, n := pb.Param(entry, abi.Word{Bits: native.LaneBits}), pb.Param(entry, abi.Word{Bits: native.LaneBits}), pb.Param(entry, abi.Word{Bits: native.LaneBits})
 	splat := func(block ir.Block, x uint64) int {
 		return pb.Append(block, ir.Instruction{Op: ir.OpVSplat, Type: shape, Bits: 8, A: r.constant(block, 8, x)})
 	}

@@ -25,21 +25,17 @@ type funcval struct {
 // variable; invalid destinations return ErrSignature. On error, its value is
 // unchanged. The code must use the Go ABI with no workspace (StackPlatform).
 //
-// The function's integer parameters must match the compiled widths in order.
-// Pointer parameters must match the exact transferable struct or array type
-// recorded by PointerParam. By-value structs, arrays and slices are rejected:
-// Go's ABI splits them rather than using the address convention of Words.
-// The signature may return nothing or one integer of at most 64 bits; bits wider
-// than the compiled result are unspecified. On 386 the generated epilogue
-// always stores both 32-bit result words, so the signature must return one
-// 64-bit integer.
-//
-// CodeOptions.Floats decides where float32 and float64 may appear: exactly
-// at the parameters it marks, with a width equal to the compiled one, and as
-// the result when it marks one, float32 for abi.FloatResult32 and float64 for
-// abi.FloatResult64. Unmarked floating point values travel as integer bit
-// patterns. On 386 a float result must be float64, for the 8-byte result
-// slot, so a binary32 result has no Func signature there.
+// The function type's Signature (SignatureOf) must list
+// CodeOptions.Signature's parameter words exactly, kinds included: an int8
+// parameter is a WordSigned word and a uint8 one WordUnsigned, a float64 a
+// WordFloat, and a pointer parameter a WordPointer whose exact transferable
+// struct or array type PointerParam recorded in ParameterTypes. Booleans and
+// by-value structs, arrays, slices, strings and interfaces are rejected.
+// The signature may return nothing or one integer or float of the result
+// word's kind; an integer of another width than the compiled result reads
+// its low bits, and bits wider than the compiled result are unspecified. On 386 the generated epilogue always stores
+// both 32-bit result words, so the signature must return one 64-bit value,
+// and a binary32 result has no Func signature there.
 //
 // Func retains c and permanently quarantines its executable mapping. Existing
 // function values remain callable after Close; new calls through Code fail.
@@ -66,7 +62,7 @@ func (c *Code) Func(fptr any) error {
 	default:
 		return ErrUnsupported
 	}
-	if c.options.ABI != abi.Go || c.options.Foreign || c.options.WorkspaceBytes != 0 || c.options.ResultWords > 1 {
+	if c.options.ABI != abi.Go || c.options.Foreign || c.options.WorkspaceBytes != 0 || c.options.resultWords() > 1 {
 		return ErrInvalidCodeOptions
 	}
 	typ := target.Elem().Type()
@@ -106,9 +102,9 @@ func checkFuncType(t reflect.Type, options CodeOptions) error {
 }
 
 func checkFuncTypeFor(arch string, t reflect.Type, options CodeOptions) error {
-	if t.Kind() != reflect.Func || t.IsVariadic() || t.NumIn() != options.Arity ||
-		len(options.ParamBits) != options.Arity || t.NumOut() > 1 ||
-		len(options.ParameterTypes) != 0 && len(options.ParameterTypes) != options.Arity {
+	arity := options.arity()
+	if t.Kind() != reflect.Func || t.IsVariadic() || t.NumIn() != arity || t.NumOut() > 1 ||
+		len(options.ParameterTypes) != 0 && len(options.ParameterTypes) != arity {
 		return ErrSignature
 	}
 	for i := range t.NumIn() {
@@ -120,21 +116,32 @@ func checkFuncTypeFor(arch string, t reflect.Type, options CodeOptions) error {
 		if expected != nil && in != expected || in.Kind() == reflect.Pointer && expected == nil {
 			return ErrSignature
 		}
-		allowed := integerKind(in.Kind()) || in.Kind() == reflect.Pointer &&
+		allowed := integerKind(in.Kind()) || floatKind(in.Kind()) || in.Kind() == reflect.Pointer &&
 			(in.Elem().Kind() == reflect.Struct || in.Elem().Kind() == reflect.Array) && transferable(in.Elem())
-		if options.Floats.Argument(i) {
-			allowed = floatKind(in.Kind())
+		if !allowed {
+			return ErrSignature
 		}
-		if !allowed || options.ParamBits[i] == 0 || uint8(in.Size()*8) != options.ParamBits[i] {
+		words, err := WordsOf(in)
+		if err != nil || len(words) != 1 || words[0] != options.Signature.Params[i] {
 			return ErrSignature
 		}
 	}
-	if bits := options.Floats.ResultBits(); bits != 0 {
-		if t.NumOut() != 1 || !floatKind(t.Out(0).Kind()) || uint8(t.Out(0).Size()*8) != bits || arch == "386" && bits != 64 {
+	if t.NumOut() == 1 {
+		out := t.Out(0)
+		if !integerKind(out.Kind()) && !floatKind(out.Kind()) {
 			return ErrSignature
 		}
-	} else if t.NumOut() == 1 && !integerKind(t.Out(0).Kind()) {
-		return ErrSignature
+		words, err := WordsOf(out)
+		if err != nil || len(words) != 1 {
+			return ErrSignature
+		}
+		got, want := words[0], abi.Word{Bits: 64}
+		if len(options.Signature.Results) != 0 {
+			want = options.Signature.Results[0]
+		}
+		if got.Kind != want.Kind || want.Kind == abi.WordFloat && got.Bits != want.Bits {
+			return ErrSignature
+		}
 	}
 	// A 386 Go-ABI entry writes an 8-byte result slot; a narrower or absent
 	// result would let it overwrite the caller's frame.

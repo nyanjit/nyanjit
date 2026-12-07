@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"testing"
 	"unsafe"
+
+	"github.com/moriyoshi/nyanjit/backend/abi"
 )
 
 func TestFuncStructPointerSignatures(t *testing.T) {
@@ -14,8 +16,8 @@ func TestFuncStructPointerSignatures(t *testing.T) {
 		Inner struct{ Data [3]float64 }
 	}
 	native := uint8(strconv.IntSize)
-	options := CodeOptions{Arity: 1, ParamBits: []uint8{native}}
-	for _, typ := range []reflect.Type{reflect.TypeFor[func(*record) uint64](), reflect.TypeFor[func(*[4]uint16) uint64](), reflect.TypeFor[func(*struct{ C []uint64 }) int64]()} {
+	options := CodeOptions{Signature: abi.Signature{Params: []abi.Word{{Kind: abi.WordPointer, Bits: native}}}}
+	for _, typ := range []reflect.Type{reflect.TypeFor[func(*record) uint64](), reflect.TypeFor[func(*[4]uint16) uint64](), reflect.TypeFor[func(*struct{ C []uint64 }) uint64]()} {
 		options.ParameterTypes = []reflect.Type{typ.In(0)}
 		if err := checkFuncType(typ, options); err != nil {
 			t.Fatal(err)
@@ -35,17 +37,21 @@ func TestFuncStructPointerSignatures(t *testing.T) {
 			t.Errorf("%s: %v", typ, err)
 		}
 	}
-	options.ParamBits[0] = 96 - native // opposite of the native 32/64 width
+	options.Signature.Params[0].Bits = 96 - native // opposite of the native 32/64 width
 	if err := checkFuncType(reflect.TypeFor[func(*record)](), options); !errors.Is(err, ErrSignature) {
 		t.Fatalf("pointer width mismatch: %v", err)
+	}
+	options.Signature.Params[0] = abi.Word{Bits: native} // an integer, not a WordPointer
+	if err := checkFuncType(reflect.TypeFor[func(*record)](), options); !errors.Is(err, ErrSignature) {
+		t.Fatalf("pointer kind mismatch: %v", err)
 	}
 }
 
 // A 386 Go-ABI entry stores both result words, so a direct function value must
 // reserve an 8-byte result (security audit 2026-10-25, F17).
 func TestFuncResultWidthOn386(t *testing.T) {
-	options := CodeOptions{Arity: 1, ParamBits: []uint8{32}}
-	for _, typ := range []reflect.Type{reflect.TypeFor[func(uint32) uint64](), reflect.TypeFor[func(uint32) int64]()} {
+	options := CodeOptions{Signature: abi.Signature{Params: []abi.Word{{Bits: 32}}}}
+	for _, typ := range []reflect.Type{reflect.TypeFor[func(uint32) uint64]()} {
 		if err := checkFuncTypeFor("386", typ, options); err != nil {
 			t.Errorf("%s: %v", typ, err)
 		}

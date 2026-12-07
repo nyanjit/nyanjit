@@ -79,7 +79,7 @@ func straight(ins ...ir.Instruction) func() (*ir.SealedProgram, error) {
 				arity++
 			}
 		}
-		return ir.Seal(&ir.Program{Instructions: ins, Arity: arity, Result: len(ins) - 1})
+		return ir.Seal(&ir.Program{Instructions: ins, Result: len(ins) - 1})
 	}
 }
 
@@ -177,7 +177,7 @@ func integerCases() []Case {
 	cases = append(cases, Case{Name: "integer/result-parts", Inputs: binary(64), Build: func() (*ir.SealedProgram, error) {
 		return ir.Seal(&ir.Program{Instructions: append(params(64, 64),
 			ir.Instruction{Op: ir.OpMul, A: 0, B: 1}, ir.Instruction{Op: ir.OpMulHigh, Bits: 64, A: 0, B: 1}),
-			Arity: 2, Result: 2, ResultParts: []int{2, 3}})
+			Result: 2, ResultParts: []int{2, 3}})
 	}})
 	return cases
 }

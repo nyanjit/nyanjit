@@ -11,7 +11,7 @@ func TestNarrowMemoryValidation(t *testing.T) {
 		if bits == 32 {
 			load, store = ir.OpLoad32, ir.OpStore32
 		}
-		original := &ir.Program{Arity: 2, Result: 3, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 32}, {Op: ir.OpParam, Bits: 64}, {Op: store, Bits: bits, A: 0, B: 1, Aligned: true}, {Op: load, Bits: bits, A: 0, Aligned: true}}}
+		original := &ir.Program{Result: 3, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 32}, {Op: ir.OpParam, Bits: 64}, {Op: store, Bits: bits, A: 0, B: 1, Aligned: true}, {Op: load, Bits: bits, A: 0, Aligned: true}}}
 		if e := original.Validate(); e != nil {
 			t.Fatal(e)
 		}

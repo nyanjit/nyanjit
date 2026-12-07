@@ -246,7 +246,7 @@ func (v *baselineVectors) segment(e *baselineEngine, seg *ir.Segment, from int) 
 		}
 	}
 	v.seg = ir.Segment{Labels: seg.Labels, Base: outBase, Code: v.out.Instructions[outBase:], Variables: v.out.Variables[firstVar:],
-		ScopeExits: exits, Step: step, ParameterTypes: seg.ParameterTypes, Finalizers: seg.Finalizers}
+		ScopeExits: exits, Step: step, ParameterTypes: seg.ParameterTypes, Signature: seg.Signature, Finalizers: seg.Finalizers}
 	return &v.seg, nil
 }
 

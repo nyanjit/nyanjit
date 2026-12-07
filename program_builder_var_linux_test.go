@@ -26,7 +26,7 @@ func buildVarLoop(t *testing.T) *ir.SealedProgram {
 	s64 := ir.Scalar(64)
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	n, x := pb.Param(entry, s64), pb.Param(entry, s64)
+	n, x := pb.Param(entry, abi.Word{Bits: s64.LaneBits}), pb.Param(entry, abi.Word{Bits: s64.LaneBits})
 	constant := func(b ir.Block, v uint64) int {
 		return pb.Append(b, ir.Instruction{Op: ir.OpConst, Imm: v, Bits: 64})
 	}

@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/big"
 	"math/rand/v2"
+	"slices"
 	"testing"
 
 	"github.com/moriyoshi/nyanjit/backend"
@@ -143,7 +144,7 @@ func buildExpansion(t *testing.T, load func(e *i386.ByteAssembler, word func(bac
 	if e.Err() != nil {
 		t.Fatalf("%+v: %v", body, e.Err())
 	}
-	code, err := execution.NewCode(e.Bytes(), execution.CodeOptions{ABI: abi.C, Arity: 4, ArgumentWords: 4}, nil)
+	code, err := execution.NewCode(e.Bytes(), execution.CodeOptions{ABI: abi.C, Signature: abi.Signature{Params: slices.Repeat([]abi.Word{{Bits: 32}}, 4)}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +241,7 @@ func buildFloatResult(t *testing.T, load func(e *i386.ByteAssembler, word func(b
 	if e.Err() != nil {
 		t.Fatalf("%+v: %v", body, e.Err())
 	}
-	code, err := execution.NewCode(e.Bytes(), execution.CodeOptions{ABI: abi.C, Arity: 4, ArgumentWords: 4}, nil)
+	code, err := execution.NewCode(e.Bytes(), execution.CodeOptions{ABI: abi.C, Signature: abi.Signature{Params: slices.Repeat([]abi.Word{{Bits: 32}}, 4)}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,6 +3,7 @@
 package riscv64
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/moriyoshi/nyanjit/backend"
@@ -28,7 +29,7 @@ func TestCFloatSaveRestore(t *testing.T) {
 			a.RestoreCFloat(backend.Register(reg), 1)
 			a.FrameLeave(frame)
 			a.Ret()
-			code, err := execution.NewCode(a.Bytes(), execution.CodeOptions{ABI: abi.C, Arity: 1}, nil)
+			code, err := execution.NewCode(a.Bytes(), execution.CodeOptions{ABI: abi.C, Signature: abi.Signature{Params: slices.Repeat([]abi.Word{{Bits: 64}}, 1)}}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

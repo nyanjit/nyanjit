@@ -10,7 +10,7 @@ import (
 // Arguments with bits above the width are truncated to it first.
 func TestOnesCount(t *testing.T) {
 	for _, w := range []uint8{8, 16, 32, 64} {
-		p := &ir.Program{Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: w}, {Op: ir.OpOnesCount, Bits: w, A: 0}}, Arity: 1, Result: 1}
+		p := &ir.Program{Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: w}, {Op: ir.OpOnesCount, Bits: w, A: 0}}, Result: 1}
 		x := uint64(0x9e3779b97f4a7c15)
 		for k := 0; k < 4096; k++ {
 			input := x

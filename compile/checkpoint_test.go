@@ -21,7 +21,7 @@ func checkpointPrograms(bits uint8) map[string]*ir.Program {
 	}
 	program := func(code []ir.Instruction, arity int, step ir.ControlStep) *ir.Program {
 		step.End, step.Arity, step.To, step.Other = len(code), arity, -1, -1
-		return &ir.Program{Arity: arity, Instructions: code, Result: -1, Control: &ir.Control{
+		return &ir.Program{Instructions: code, Result: -1, Control: &ir.Control{
 			Labels: []bool{true}, LabelScopes: []int{0}, Params: []int{0}, ParamBits: [][]uint8{nil},
 			Steps: []ir.ControlStep{{IsLabel: true}, step},
 		}}

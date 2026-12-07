@@ -35,7 +35,7 @@ func fpClobberingLeaf(t *testing.T) uint64 {
 	for _, w := range words {
 		code = append(code, byte(w), byte(w>>8), byte(w>>16), byte(w>>24))
 	}
-	c, err := execution.NewCode(code, execution.CodeOptions{ABI: abi.C, Arity: 1, ArgumentWords: 1, ResultWords: 1}, nil)
+	c, err := execution.NewCode(code, execution.CodeOptions{ABI: abi.C, Signature: wordsSignature(1, 64)}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,8 +365,8 @@ func homeProgram(seed int64, leaf uint64, shapes map[string]int) (*ir.SealedProg
 	g := &homeGen{r: rand.New(rand.NewSource(seed)), pb: ir.NewProgramBuilder(), leaf: leaf, shapes: shapes}
 	e := g.pb.Entry()
 	g.cur = e
-	g.trip = g.pb.Param(e, ir.Scalar(64))
-	g.fp = [2]int{g.pb.Param(e, ir.Scalar(64)), g.pb.Param(e, ir.Scalar(32))}
+	g.trip = g.pb.Param(e, abi.Word{Bits: 64})
+	g.fp = [2]int{g.pb.Param(e, abi.Word{Bits: 64}), g.pb.Param(e, abi.Word{Bits: 32})}
 	nf := 2 + g.r.Intn(4)
 	if g.r.Intn(6) == 0 {
 		g.shapes["pressure"]++

@@ -109,7 +109,7 @@ func vectorLaneLoadProgram(t *testing.T, callee uintptr, shape string) ir.Input 
 		return p
 	}
 	typ := ir.Vec(4, 32)
-	p := &ir.Program{Arity: 3, Result: 9, Instructions: []ir.Instruction{
+	p := &ir.Program{Result: 9, Instructions: []ir.Instruction{
 		{Op: ir.OpParam, Bits: 64}, {Op: ir.OpParam, Bits: 64}, {Op: ir.OpParam, Bits: 64},
 		{Op: ir.OpLoad32, Bits: 32, A: 0},
 		{Op: ir.OpVZero, Type: typ, Bits: 32},

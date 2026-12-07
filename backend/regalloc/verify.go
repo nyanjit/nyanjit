@@ -490,7 +490,7 @@ func (v *verifier) position(s cells, p int) {
 		for i, o := range v.ops {
 			c := o.Fixed.Words != 0
 			if o.Def {
-				c = c || effect != nil && def == 0 && len(effect.ResultLocation.Words) != 0
+				c = c || effect != nil && def == 0 && len(firstLocation(effect.ResultLocations).Words) != 0
 				def++
 			} else {
 				c = c || effect != nil && use < len(effect.ArgumentLocations) && len(effect.ArgumentLocations[use].Words) != 0 &&
@@ -545,8 +545,8 @@ func (v *verifier) position(s cells, p int) {
 			if o.Fixed.Words != 0 && g != o.Fixed {
 				v.fail("%s: definition %d in %v, fixed to %v", where, o.Value, g, o.Fixed)
 			}
-			if effect != nil && def == 0 && len(effect.ResultLocation.Words) != 0 {
-				if want, ok := v.registersNamed(effect.ResultLocation); ok && g != want {
+			if effect != nil && def == 0 && len(firstLocation(effect.ResultLocations).Words) != 0 {
+				if want, ok := v.registersNamed(firstLocation(effect.ResultLocations)); ok && g != want {
 					v.fail("%s: call result %d in %v, want %v", where, o.Value, g, want)
 				}
 			}
@@ -598,7 +598,7 @@ func (v *verifier) position(s cells, p int) {
 			}
 		}
 		if returns && use == 0 {
-			if want, ok := v.registersNamed(v.f.Layout().Result); ok && g != want {
+			if want, ok := v.registersNamed(firstLocation(v.f.Layout().Results)); ok && g != want {
 				v.fail("%s: returned value %d in %v, want %v", where, o.Value, g, want)
 			}
 		}

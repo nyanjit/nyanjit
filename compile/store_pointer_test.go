@@ -19,7 +19,7 @@ import (
 // address; with area > 0 the function also has a stack area of that many
 // bytes, whose address it stores to the pointer's slot first.
 func storePointerProgram(area int) *ir.Program {
-	p := &ir.Program{Arity: 2, Result: 0, Instructions: []ir.Instruction{
+	p := &ir.Program{Result: 0, Instructions: []ir.Instruction{
 		{Op: ir.OpParam}, {Op: ir.OpParam}, {Op: ir.OpStorePointer, A: 0, B: 1},
 	}}
 	if area > 0 {
@@ -236,7 +236,7 @@ func TestStorePointerFrameCap(t *testing.T) {
 // fragment, which the SSA pipeline lowers: listed for both targets with the
 // slow path after the exit, and emitted for the host.
 func TestStorePointerEmitter(t *testing.T) {
-	fragment := &ir.Program{Arity: 0, Result: 3, Instructions: []ir.Instruction{
+	fragment := &ir.Program{Result: 3, Instructions: []ir.Instruction{
 		{Op: ir.OpConst, Imm: 0x1000}, {Op: ir.OpConst, Imm: 0}, {Op: ir.OpStorePointer, A: 0, B: 1}, {Op: ir.OpConst, Imm: 7},
 	}}
 	for _, arch := range []string{"arm64", "amd64"} {

@@ -357,7 +357,7 @@ func allocateOnlineControl(e *Emitter, options compileOptions, kind emissionKind
 		var params []int
 		if s := step.segment; s == nil {
 			f := step.fragment
-			program, err = selectProgramResultParts(f.Instructions, f.ScopeExits, f.Arity, f.Result, f.ResultParts, target, e.scratch)
+			program, err = selectProgramResultParts(f.Instructions, f.ScopeExits, programParams(f), f.Result, f.ResultParts, target, e.scratch)
 		} else if len(s.resultParts) != 0 {
 			program, err = selectProgramResultParts(s.ops, s.leaves, s.arity, s.result, s.resultParts, target, e.scratch)
 			ops, params = s.ops, s.params
@@ -753,7 +753,7 @@ func allocateOnlineControl(e *Emitter, options compileOptions, kind emissionKind
 	}
 	layout := abi.EntryLayout{Arguments: arguments}
 	if returns {
-		layout.Result = entry.result
+		layout.Results = []abi.ValueLocation{entry.result}
 	}
 	b.SetLayout(layout)
 	// Each jump or branch passes its arguments to the parameters the

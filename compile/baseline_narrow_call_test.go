@@ -42,9 +42,9 @@ func TestBaselineNarrowCallResultUses(t *testing.T) {
 		r := newRawIR()
 		pb := r.pb
 		entry := pb.Entry()
-		fn := pb.Param(entry, ir.Scalar(64))
-		x := pb.Param(entry, ir.Scalar(32))
-		address := pb.Param(entry, ir.Scalar(64))
+		fn := pb.Param(entry, abi.Word{Bits: 64})
+		x := pb.Param(entry, abi.Word{Bits: 32})
+		address := pb.Param(entry, abi.Word{Bits: 64})
 		call := pb.Append(entry, ir.Instruction{Op: ir.OpCallC, Bits: 32, Args: []int{fn, x}})
 		v := c.use(r, entry, call, x, address)
 		if c.name != "wide" {

@@ -3,6 +3,7 @@
 package compile_test
 
 import (
+	"github.com/moriyoshi/nyanjit/backend/abi"
 	"runtime"
 	"strings"
 	"testing"
@@ -18,7 +19,7 @@ func TestCompactZeroCountdownExecution(t *testing.T) {
 	pb := r.pb
 	entry := pb.Entry()
 	word := ir.Scalar(64)
-	n := pb.Param(entry, word)
+	n := pb.Param(entry, abi.Word{Bits: word.LaneBits})
 	loop, done := pb.NewBlock(word), pb.NewBlock(word)
 	pb.Branch(entry, rawIsZero(n), done, []int{n}, loop, []int{n})
 	next := r.op(loop, ir.OpSub, 64, pb.BlockParam(loop, 0), r.constant(loop, 64, 1))

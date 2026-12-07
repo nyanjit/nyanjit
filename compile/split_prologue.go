@@ -287,7 +287,7 @@ func newSplitPlan(options compileOptions, architecture string, bits []uint8) (*s
 	if architecture == "386" {
 		return plan, nil
 	}
-	layout, err := floatCallEffect(abi.CallSpec{Architecture: architecture, Kind: abi.FunctionCall, ABI: options.ABI, ArgumentCount: len(bits), Floats: options.Floats})
+	layout, err := floatCall(architecture, abi.FunctionCall, options.ABI, len(bits), nil, options.Floats)
 	if err != nil {
 		return nil, err
 	}
@@ -350,7 +350,7 @@ func resolveSplit(program *physicalProgram) int {
 // follow the check. The report lists that set, which contains every scratch
 // and link register named above.
 func splitReport(r *abi.EmissionReport) {
-	effect, err := cachedCallEffect(abi.CallSpec{Architecture: r.Architecture, Kind: abi.FunctionCall, ABI: abi.Go})
+	effect, err := cachedCall(r.Architecture, abi.FunctionCall, abi.Go, 0, nil, 0)
 	if err != nil {
 		return
 	}

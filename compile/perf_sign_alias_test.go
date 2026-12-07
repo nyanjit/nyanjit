@@ -3,6 +3,7 @@
 package compile_test
 
 import (
+	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/instrument/workload"
 	"github.com/moriyoshi/nyanjit/ir"
 )
@@ -18,7 +19,7 @@ const signAliasPrefix = 64
 func signAliases(n int) *ir.SealedProgram {
 	pb := ir.NewProgramBuilder()
 	entry, yes, no := pb.Entry(), pb.NewBlock(), pb.NewBlock()
-	a, c := pb.Param(entry, ir.Scalar(32)), pb.Param(entry, ir.Scalar(32))
+	a, c := pb.Param(entry, abi.Word{Bits: 32}), pb.Param(entry, abi.Word{Bits: 32})
 	for range signAliasPrefix * n {
 		a = pb.Append(entry, ir.Instruction{Op: ir.OpSignExtend, Bits: 64, A: a, Imm: 32})
 	}

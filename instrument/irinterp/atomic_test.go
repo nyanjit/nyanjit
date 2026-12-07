@@ -23,7 +23,7 @@ func TestAtomics(t *testing.T) {
 		}
 		return &ir.Program{Instructions: []ir.Instruction{
 			{Op: ir.OpParam, Bits: 64}, {Op: ir.OpParam, Bits: bits}, {Op: ir.OpParam, Bits: bits}, ins, {Op: ir.OpFence},
-		}, Arity: 3, Result: 3}
+		}, Result: 3}
 	}
 	memory[0] = 0x1122334455667788
 	// A byte at offset 2 of the word: add wraps within the byte.

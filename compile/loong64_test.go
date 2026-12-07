@@ -29,7 +29,7 @@ func TestLoong64PhaseBoundaries(t *testing.T) {
 			t.Fatalf("FP lowering failed: %v", e)
 		}
 	}
-	p := &ir.Program{Arity: 1, Result: 1, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 64}, {Op: ir.OpCallC, Bits: 64, Args: []int{0}}}}
+	p := &ir.Program{Result: 1, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 64}, {Op: ir.OpCallC, Bits: 64, Args: []int{0}}}}
 	_, err := lowerListing(p, compile.TargetSpec{Architecture: "loong64"}, compile.Func{Context: compile.ContextExternal, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}})
 	if err != nil {
 		t.Fatalf("call lowering failed: %v", err)

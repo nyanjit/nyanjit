@@ -135,7 +135,7 @@ func stackCases() []Case {
 // sum of what it stores and loads back through each area.
 func stackAligned() (*ir.SealedProgram, error) {
 	bits := nativeBits
-	p := &ir.Program{Arity: 2}
+	p := &ir.Program{}
 	add := func(ins ir.Instruction) int {
 		p.Instructions = append(p.Instructions, ins)
 		return len(p.Instructions) - 1

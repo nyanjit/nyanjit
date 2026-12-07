@@ -56,7 +56,7 @@ func TestAMD64NarrowBinaryImmediates(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			selected, err := compile.SelectProgram(program.Instructions, program.ScopeExits, program.Arity,
+			selected, err := compile.SelectProgram(program.Instructions, program.ScopeExits, paramCount(program),
 				program.Result, nil, abi.MaxArguments(), amd64.NewPolicy(abi.C, abi.StackNoUse))
 			if err != nil {
 				t.Fatal(err)

@@ -34,11 +34,16 @@ func TestAllocationCheckerConformancePrograms(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
+					if len(c.Signature.Params) != 0 || len(c.Signature.Results) != 0 {
+						if p, err = withSignature(p, c.Signature); err != nil {
+							t.Fatal(err)
+						}
+					}
 					target, err := compile.NewTarget(compile.TargetSpec{Architecture: test.arch})
 					if err != nil {
 						t.Fatal(err)
 					}
-					_, err = compile.Lower(target, p, compile.Func{ABI: abi.C, Floats: c.Floats, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 16384}})
+					_, err = compile.Lower(target, p, compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 16384}})
 					if err != nil {
 						t.Fatal(err)
 					}

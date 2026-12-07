@@ -206,7 +206,7 @@ func TestComposedPredicates(t *testing.T) {
 func TestDecrementBranchUsesResult(t *testing.T) {
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	count := pb.Param(entry, ir.Scalar(64))
+	count := pb.Param(entry, abi.Word{Bits: 64})
 	loop, done := pb.NewBlock(ir.Scalar(64)), pb.NewBlock()
 	pb.Jump(entry, loop, count)
 	one := pb.Append(loop, ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: 1})
@@ -324,7 +324,7 @@ func TestLabelEdgeParallelCopies(t *testing.T) {
 func TestConditionalEdgeStagesLargeComparison(t *testing.T) {
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	x := pb.Param(entry, ir.Scalar(64))
+	x := pb.Param(entry, abi.Word{Bits: 64})
 	yes, no := pb.NewBlock(ir.Scalar(64)), pb.NewBlock(ir.Scalar(64))
 	predicate := &ir.PredicateExpr{Kind: ir.PredicateCompare, Condition: ir.BranchEqual, Value: x, Immediate: 10000}
 	pb.Branch(entry, predicate, yes, []int{x}, no, []int{x})

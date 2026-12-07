@@ -21,7 +21,7 @@ func TestSIMDPublicZeroAndInsertZero(t *testing.T) {
 				typ := ir.Vec(total/uint16(bits), bits)
 				lane := uint64(typ.Lanes - 1)
 				value := uint64(0x8123456789abcdef) & (^uint64(0) >> (64 - bits))
-				p := &ir.Program{Arity: 1, Result: 5, Instructions: []ir.Instruction{
+				p := &ir.Program{Result: 5, Instructions: []ir.Instruction{
 					{Op: ir.OpParam, Bits: builder.NativeBits},
 					{Op: ir.OpConst, Bits: bits, Imm: value},
 					{Op: ir.OpVZero, Type: typ, Bits: bits},
@@ -67,7 +67,7 @@ func TestSIMDInsertZeroOverwritesLane(t *testing.T) {
 				for _, vectors := range []compile.VectorPolicy{compile.VectorsAuto(), compile.VectorsOff()} {
 					mask := ^uint64(0) >> (64 - bits)
 					first, second := uint64(0xa5a5a5a5a5a5a5a5)&mask, uint64(0x123456789abcdef0)&mask
-					p := &ir.Program{Arity: 1, Result: 8, Instructions: []ir.Instruction{
+					p := &ir.Program{Result: 8, Instructions: []ir.Instruction{
 						{Op: ir.OpParam, Bits: builder.NativeBits},
 						{Op: ir.OpConst, Bits: bits, Imm: first},
 						{Op: ir.OpConst, Bits: bits, Imm: second},

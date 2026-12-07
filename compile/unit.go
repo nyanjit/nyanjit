@@ -153,7 +153,8 @@ func lowerSSA(t Target, program ir.Input, f Func) (*Unit, error) {
 		input.release()
 		return nil, err
 	}
-	if err := validateEntryFloats(input.origin, input.paramBits, options.Floats); err != nil {
+	options.setEntry(derivedSignature(input.origin))
+	if err := validateEntrySignature(options.signature, options); err != nil {
 		return fail(err)
 	}
 	if err := checkTailCalls(input.source, f, targetArchitecture(options)); err != nil {

@@ -3,7 +3,6 @@ package compile
 import (
 	"fmt"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/machine"
 	"github.com/moriyoshi/nyanjit/ir"
 )
@@ -145,7 +144,7 @@ func stackBridgeProvenance(p *ir.Program, options compileOptions) *stackAddressC
 func legalizedBridgeMasks(c *stackAddressCheck, ins *ir.Instruction, id int) (areaBridgeMasks, int) {
 	stack, maybe := c.bridgeMasks(id)
 	count := len(ins.Args) - 1
-	if abi.FloatPassing(ins.Imm) != 0 {
+	if callFloats(ins) != 0 {
 		stack, maybe, count = stack<<1, maybe<<1, count+1
 	}
 	return areaBridgeMasks{stack: stack, maybe: maybe}, count

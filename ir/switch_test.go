@@ -2,6 +2,7 @@ package ir_test
 
 import (
 	"errors"
+	"github.com/moriyoshi/nyanjit/backend/abi"
 	"testing"
 
 	"github.com/moriyoshi/nyanjit/ir"
@@ -14,7 +15,7 @@ func switchProgram(t *testing.T) *ir.Program {
 	i64 := ir.Scalar(64)
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	s, x := pb.Param(entry, ir.Scalar(32)), pb.Param(entry, i64)
+	s, x := pb.Param(entry, abi.Word{Bits: 32}), pb.Param(entry, abi.Word{Bits: i64.LaneBits})
 	// A vector the tests may switch on instead.
 	pb.Append(entry, ir.Instruction{Op: ir.OpVSplat, Type: ir.Vec(2, 64), Bits: 64, A: x})
 	a, b, c := pb.NewBlock(i64), pb.NewBlock(i64), pb.NewBlock(i64)
@@ -51,7 +52,7 @@ func TestProgramBuilderSwitch(t *testing.T) {
 	// Every destination takes Args, so their parameter lists must agree.
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	s := pb.Param(entry, ir.Scalar(64))
+	s := pb.Param(entry, abi.Word{Bits: 64})
 	one, none := pb.NewBlock(ir.Scalar(64)), pb.NewBlock()
 	pb.Switch(entry, s, []ir.Block{one, none}, one, s)
 	if _, err := pb.Seal(); !errors.Is(err, ir.ErrInvalidProgram) {
@@ -59,7 +60,7 @@ func TestProgramBuilderSwitch(t *testing.T) {
 	}
 	pb = ir.NewProgramBuilder()
 	entry = pb.Entry()
-	s = pb.Param(entry, ir.Scalar(64))
+	s = pb.Param(entry, abi.Word{Bits: 64})
 	pb.Switch(entry, s, nil, entry)
 	if _, err := pb.Seal(); !errors.Is(err, ir.ErrInvalidProgram) {
 		t.Fatalf("switch without cases: %v", err)
@@ -108,7 +109,7 @@ func TestSwitchPredicateBudget(t *testing.T) {
 	build := func(n int, extra bool) error {
 		pb := ir.NewProgramBuilder()
 		entry := pb.Entry()
-		s := pb.Param(entry, ir.Scalar(64))
+		s := pb.Param(entry, abi.Word{Bits: 64})
 		target := pb.NewBlock()
 		list := make([]ir.Block, n)
 		for i := range list {

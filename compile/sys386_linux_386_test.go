@@ -31,7 +31,7 @@ func run386Syscall(t *testing.T, tier compile.Tier, harden bool, build func(*nya
 		t.Fatal(err)
 	}
 	r := u.Report()
-	c, err := execution.NewCode(code, execution.CodeOptions{ABI: r.ABI(), Arity: len(args), ArgumentWords: 2 * len(args), StackBytes: r.StackBytes() + r.CallStackBytes()}, nil)
+	c, err := execution.NewCode(code, execution.CodeOptions{ABI: r.ABI(), Signature: wordsSignature(len(args), 64), StackBytes: r.StackBytes() + r.CallStackBytes()}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

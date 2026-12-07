@@ -24,7 +24,7 @@ func TestNarrowMemoryByteFallbackRoundTrip(t *testing.T) {
 				if bits == 32 {
 					load, store = ir.OpLoad32, ir.OpStore32
 				}
-				program := &ir.Program{Arity: 2, Result: 4, Instructions: []ir.Instruction{
+				program := &ir.Program{Result: 4, Instructions: []ir.Instruction{
 					{Op: ir.OpParam, Bits: strconv.IntSize},
 					{Op: ir.OpParam, Bits: 64},
 					{Op: store, Bits: bits, A: 0, B: 1, ByteOrder: order},

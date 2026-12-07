@@ -228,7 +228,7 @@ func TestPPC64DecrementLoopReusesCR0(t *testing.T) {
 	r := newRawIR()
 	pb := r.pb
 	entry := pb.Entry()
-	n := pb.Param(entry, ir.Scalar(64))
+	n := pb.Param(entry, abi.Word{Bits: 64})
 	loop, done := pb.NewBlock(ir.Scalar(64)), pb.NewBlock()
 	pb.Jump(entry, loop, n)
 	next := r.op(loop, ir.OpSub, 64, pb.BlockParam(loop, 0), r.constant(loop, 64, 1))
@@ -320,14 +320,14 @@ func TestPPC64CallInvalidatesArithmeticFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = execution.Unmap(memory) })
-	effect, err := abi.PreflightCall(abi.CallSpec{ABI: abi.C, ArgumentCount: 1})
+	effect, err := abi.PreflightCall(abi.CallSpec{ABI: abi.C, Signature: wordsSignature(1, 64)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	b := nyanjit.NewBuilder()
 	x, y := b.Param(), b.Param()
 	sum := b.Add(x, y)
-	b.CallCWithEffect(b.Const(uint64(execution.Entry(memory))), effect, sum)
+	b.CallWithEffect(b.Const(uint64(execution.Entry(memory))), effect, sum)
 	code, listing, _ := ppcFlagCode(t, b, b.Carry(sum).And(b.IsZero(sum)), cpu)
 	if !strings.Contains(listing, ": cmp") {
 		t.Fatalf("C call left stale arithmetic flags:\n%s", listing)

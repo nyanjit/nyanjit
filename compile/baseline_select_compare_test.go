@@ -1,6 +1,7 @@
 package compile_test
 
 import (
+	"github.com/moriyoshi/nyanjit/backend/abi"
 	"regexp"
 	"testing"
 
@@ -42,8 +43,8 @@ func selectCompareShapes() []selectCompareShape {
 func selectCompareBuild(s selectCompareShape) (*ir.SealedProgram, error) {
 	pb := ir.NewProgramBuilder()
 	e := pb.Entry()
-	x, y := pb.Param(e, ir.Scalar(s.bits)), pb.Param(e, ir.Scalar(s.bits))
-	p, q := pb.Param(e, ir.Scalar(s.bits)), pb.Param(e, ir.Scalar(s.bits))
+	x, y := pb.Param(e, abi.Word{Bits: s.bits}), pb.Param(e, abi.Word{Bits: s.bits})
+	p, q := pb.Param(e, abi.Word{Bits: s.bits}), pb.Param(e, abi.Word{Bits: s.bits})
 	if s.imm {
 		y = pb.Append(e, ir.Instruction{Op: ir.OpConst, Bits: s.bits, Imm: selectCompareConstant})
 	}

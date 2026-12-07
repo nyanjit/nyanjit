@@ -24,16 +24,33 @@ A `Program` is a mutable, target-independent function:
 | Field | Meaning |
 |---|---|
 | `Instructions` | The instruction sequence. An instruction's index is its value ID (§2). |
-| `Arity` | The number of entry parameters, which must equal the number of `OpParam` instructions. |
+| `Signature` | The entry's `abi.Signature` (§1.1): `Params`, one word per `OpParam` in order, and `Results`, the words every return returns. A nil list is derived. |
 | `Result` | Straight-line programs: the value returned. Control programs: `-1`, or any value-producing instruction (it is not what the function returns; `TermReturn` steps are). |
 | `ResultParts` | Straight-line programs only: `[low, high]` 64-bit values of a 128-bit result, with `ResultParts[0] == Result`. Empty for a single-word result. |
 | `Control` | Labeled control flow (§5), or nil for a straight-line program. |
 | `Variables`, `ScopeExits` | Scoped mutable storage and nested scopes (§7). Both are optional. |
 | `StackAreas` | Fixed-size stack areas that `OpStackAddress` addresses by index (§4.5). Optional. |
 | `Finalizers` | Optional `backend.Finalizers` that release host resources the code reaches through compiled-in addresses, such as memory pinned by `nyanjit.ValueCell`. Every Code built from the program shares one count: the list runs once, last registered first, when the last of those Codes is closed, and binding afterwards returns `execution.ErrClosed`. `Clone` shares the list rather than copying it. Each `Segment` carries the Finalizers registered in it, and the function's list appends them in order. Not part of any wire format. |
-| `ParameterTypes` | Optional host Go aggregate types for the entry parameters (`reflect.Type` of a struct, array, slice or pointer; nil entries are raw scalars). When present it has exactly `Arity` entries. It describes how an executable `Func` wrapper passes arguments, and is not part of any wire format. |
+| `ParameterTypes` | Optional host Go aggregate types for the entry parameters (`reflect.Type` of a struct, array, slice or pointer; nil entries are raw scalars). When present it has exactly one entry per `OpParam`. It describes how an executable `Func` wrapper passes arguments, and is not part of any wire format. |
 
 A straight-line program (`Control == nil`) is one block. It returns the scalar value `Result` (or the pair `ResultParts`).
+
+### 1.1 Signatures
+
+An `abi.Signature` lists the words of a call boundary, its `Params` and `Results`, each an `abi.Word{Kind, Bits}`:
+
+| Kind | Meaning |
+|---|---|
+| `abi.WordUnsigned` | An integer of 8, 16, 32 or 64 bits that C conventions zero-extend. The zero value. |
+| `abi.WordSigned` | An integer of 8, 16, 32 or 64 bits that C conventions sign-extend. |
+| `abi.WordFloat` | An IEEE binary32 or binary64 bit pattern (32 or 64 bits) that travels in a floating point register. |
+| `abi.WordPointer` | A Go pointer, nil or to a live Go object, of the target's pointer width (32 or 64 bits; this version lowers it as an integer word of its width). C calls and C entry results reject it. |
+
+A 128-bit integer is two 64-bit `WordUnsigned` words, low first. The IR stays untyped: a word's kind changes only the boundary, never what the body sees. Every entry parameter arrives zero-extended in its register whatever its kind (§3).
+
+`Program.Signature` describes the entry. A nil `Params` is derived as one `WordUnsigned` word per `OpParam` at its width, or a `WordPointer` word for a parameter with a `ParameterTypes` entry; a nil `Results` as one `WordUnsigned` word of the returned values' width (the widest return), or the two halves of a 128-bit result, or no word for a program without a return. A listed `Params` has one word per `OpParam` of the parameter's width, and a `WordPointer` for each parameter with a `ParameterTypes` entry. A listed `Results` has one word, or a 128-bit result's two halves, which every return (`Result`/`ResultParts`, or each `TermReturn` step) matches in count and width. `(*SealedProgram).Signature()` returns the signature with nil lists derived, and a lowering's `abi.Report.Signature()` and `execution.CodeOptions.Signature` carry it to execution. `ProgramBuilder.Param(entry, word)` and `ProgramBuilder.Results` list the words as they are declared.
+
+In this version a signature returns at most one word (or the 128-bit pair at an entry), and lowering passes `WordSigned` words as `WordUnsigned` ones.
 
 **Sealing.** Compilers read programs through `ir.Input`:
 
@@ -262,8 +279,8 @@ These representation differences are invisible at the IR level.
 
 | Opcode | Operands | Semantics |
 |---|---|---|
-| `OpCallC` | `Args[0]` = native code address; `Args[1:]` = arguments; optional `Effect`; `Imm` = `abi.FloatPassing` | Calls through the platform C ABI and returns the integer result register, or the FP result register for a float result. |
-| `OpCallGo` | `Args[0]` = Go function code pointer; `Args[1:]`; optional `Effect`; `Imm` = `abi.FloatPassing` | Calls a pointer-free Go function with scalar arguments through the Go register ABI (ABI0 word slots on 386), and returns the result register. |
+| `OpCallC` | `Args[0]` = native code address; `Args[1:]` = arguments; optional `Effect`; optional `Signature` | Calls through the platform C ABI and returns the integer result register, or the FP result register for a float result. |
+| `OpCallGo` | `Args[0]` = Go function code pointer; `Args[1:]`; optional `Effect`; optional `Signature` | Calls a pointer-free Go function with scalar arguments through the Go register ABI (ABI0 word slots on 386), and returns the result register. |
 | `OpSyscall` | `Args[0]` = system call number; up to 6 more `Args` | Makes a raw Linux system call and returns its result, with errors as negative values. A result of 8, 16 or 32 bits is zero-extended (see Results and stacks). |
 
 Call addresses must be valid for the target. On 386, calls use the low 32 bits
@@ -278,23 +295,23 @@ ordinary 64-bit call arguments still take two stack words.
 - Go calls on 386 can't take two adjacent arguments narrower than 32 bits, because ABI0 packs them.
 - An `OpSyscall` on 386 is `INT 0x80`: it passes the low 32 bits of the number and of each argument (EAX, then EBX, ECX, EDX, ESI, EDI and EBP), and its 64-bit result (`Bits` 0 or 64) is EAX sign-extended, so `-errno` reads as on the 64-bit targets.
 
-**Results and stacks.** The Builder emits call results as 64-bit values (`Bits == 0`), or 32-bit ones for an `abi.FloatResult32` result. An integer result of 8, 16 or 32 bits, of a call or a system call, is the low `Bits` bits of the result, zero-extended (§3). Calls need a platform stack (`abi.StackPlatform`).
+**Results and stacks.** A call's `Bits` is its result word's width: the Builder's `CallC` and `CallGo` emit 64-bit results (`Bits == 0`), and `Call` the width of the signature's result word. An integer result of 8, 16 or 32 bits, of a call or a system call, is the low `Bits` bits of the result, zero-extended (§3). Calls need a platform stack (`abi.StackPlatform`).
 
 **Callable Go targets.** In `ContextGoManaged`, `OpCallGo` must select from a finite set of constants or symbols, through native-width casts, `OpSelect`, or scalar Vars. The proof includes every Var initializer and assignment, including unreachable or later assignments. `Bind` checks every candidate entry: an ordinary Go function, or the exact entry of a bound Go-ABI `ContextGoManaged` `Code` (an `EntryAddress`, or a member of the same `execution.BindGroup`, by its name), which checks the goroutine stack itself. Parameters, loads, arithmetic, label parameters, interior PCs and other generated entries cannot supply callable targets. See the [trust model](../README.md#safety--trust-model).
 
-**Split prologues.** Every `ContextGoManaged` function begins with Go's split prologue at both tiers: at SP delta zero it compares its frame with `g.stackguard0` (`machine.OpStackCheck`) and, when the goroutine stack cannot hold the frame and Go's 800-byte nosplit allowance below it, branches to an out-of-line slow path that stores its register arguments to the caller's spill area in Go's layout (each at its natural size and alignment, in order; 386 passes none in registers), calls `runtime.morestack_noctxt` (`machine.OpMoreStack`), loads them again and restarts at the entry. The registered frame is `goregister.Frame.Splittable`, so its size is bounded only by `StackPolicy.BytesAvailable`, the spill words and a 1 MiB sanity bound, and recursion through `OpCallGo` grows the goroutine stack as Go code does. The protocol is verified for Go 1.27 only. Built with another Go release (or with the `nyanjit_no_split_prologue` build tag), Go-managed functions keep their behaviour without it: no stack check, frames limited to 640 bytes (240 on 386, a `*LimitError` from `Template`), and generated entries rejected as `OpCallGo` targets; `execution.BindGroup` then returns `ErrInvalidCodeOptions`. Bind checks that each call's signature (arguments, native argument words, result words and float marks) matches a generated target's.
+**Split prologues.** Every `ContextGoManaged` function begins with Go's split prologue at both tiers: at SP delta zero it compares its frame with `g.stackguard0` (`machine.OpStackCheck`) and, when the goroutine stack cannot hold the frame and Go's 800-byte nosplit allowance below it, branches to an out-of-line slow path that stores its register arguments to the caller's spill area in Go's layout (each at its natural size and alignment, in order; 386 passes none in registers), calls `runtime.morestack_noctxt` (`machine.OpMoreStack`), loads them again and restarts at the entry. The registered frame is `goregister.Frame.Splittable`, so its size is bounded only by `StackPolicy.BytesAvailable`, the spill words and a 1 MiB sanity bound, and recursion through `OpCallGo` grows the goroutine stack as Go code does. The protocol is verified for Go 1.27 only. Built with another Go release (or with the `nyanjit_no_split_prologue` build tag), Go-managed functions keep their behaviour without it: no stack check, frames limited to 640 bytes (240 on 386, a `*LimitError` from `Template`), and generated entries rejected as `OpCallGo` targets; `execution.BindGroup` then returns `ErrInvalidCodeOptions`. Bind checks that each call's signature (arguments, native argument words, result words and float words) matches a generated target's.
 
-**Float passing.** `Imm` is an `abi.FloatPassing` (`Builder.CallCWithFloats`, `CallGoWithFloats`): bit *i* marks `Args[1+i]` as a value that travels in a floating point register, and `FloatResult32` or `FloatResult64` marks a binary32 or binary64 result. Zero passes everything in integer registers. The IR stays untyped: a marked value is the IEEE bit pattern, and lowering converts at the boundary to the target's representation (riscv64 NaN-boxes binary32; ppc64le holds it in double format). `compile.Func.Floats` marks the generated function's own parameters and result the same way.
-- Validation requires marks only for arguments the call passes, each 32 or 64 bits wide, at most one result width, and a call `Bits` equal to that width. `OpSyscall` keeps `Imm == 0`.
+**Signatures and float passing.** A call's `Signature` (`*abi.Signature`, §1.1; `Builder.Call`) describes its boundary. Nil passes every argument as a `WordUnsigned` word at its width and returns one `WordUnsigned` word of the call's `Bits`, which is what `CallC` and `CallGo` emit. A `WordFloat` word travels in a floating point register. The IR stays untyped: a float word is the IEEE bit pattern, and lowering converts at the boundary to the target's representation (riscv64 NaN-boxes binary32; ppc64le holds it in double format). The entry's `Program.Signature` describes the generated function's own parameters and results the same way. `Imm` is 0.
+- Validation requires one word per argument of the argument's width, at most one result word, of the call's `Bits`, and no `WordPointer` on `OpCallC`. With no result word the call's value is unspecified, and validation rejects a use of it. Other opcodes, `OpSyscall` included, take no `Signature`.
 - Integer and float arguments take their own register sequences, except that a ppc64le C float argument skips its positional GPR. On 386 every argument stays in stack words; only a C result changes, arriving in x87 `ST(0)`.
 - **386 x87:** `FLD` turns a signaling NaN into a quiet NaN, so a 386 C float result (of a call, or of a C entry) is the one exception to bit-exact float passing, in line with "NaN payloads are target-dependent".
-- `FloatPassing` describes prototyped callees. For a variadic C callee, amd64 sets `AL` to the number of XMM argument registers used, so marked variadic `double`s are correct there. On riscv64 and loong64 a variadic `double` travels in integer registers: leave it unmarked. ppc64le passes variadic floats in both register files; leave them unmarked there too.
-- At most 8 arguments may be marked, within the target's argument count (§10); no argument is passed on the stack except on 386.
+- A signature describes a prototyped callee. For a variadic C callee, amd64 sets `AL` to the number of XMM argument registers used, so variadic `double`s passed as `WordFloat` words are correct there. On riscv64 and loong64 a variadic `double` travels in integer registers: pass it as a `WordUnsigned` word. ppc64le passes variadic floats in both register files; pass them as `WordUnsigned` words there too.
+- At most 8 arguments may be `WordFloat` words, within the target's argument count (§10); no argument is passed on the stack except on 386.
 - A Go-managed C call with float passing goes through a generated adapter, so it takes one argument fewer than an integer one.
 
 **`Effect`.** An `abi.CallEffect` replaces the conservative effect the ABI would otherwise assume. It may narrow the clobbered registers and the memory effects, and it must include every transitive callee's effects.
-- Validation requires a `FunctionCall` effect for the call's ABI, naming an architecture, with no number register, describing a result, and clobbering its result register (an FP one for a float result).
-- Lowering rejects an effect that differs from the selected target's convention, including an `Effect.Floats` other than the call's `Imm`; `CallCWithEffect` and `CallGoWithEffect` take their float passing from it.
+- Validation requires a `FunctionCall` effect for the call's ABI, naming an architecture, with no number register, describing a result when the call has a result word, and clobbering its result register (an FP one for a float result). An effect whose `Signature` lists words must list the call's signature (derived when the call has none); an effect without one fits only a call without `WordFloat` words.
+- Lowering rejects an effect that differs from the selected target's convention; `Builder.CallWithEffect` takes the call's convention and signature from it.
 - `OpSyscall` takes no `Effect`.
 
 **Argument limits.** Argument counts are limited per target (§10).
@@ -466,7 +483,7 @@ Label parameters belong to raw IR (`ProgramBuilder`, or a `Program` filled in di
 Two rules apply:
 - The entry label takes no parameters.
 - A block with parameters needs at least one incoming edge, to any of its labels.
-- In a function with entry parameters (`Arity > 0`), no edge enters the entry block: its `OpParam`s read the arguments as passed. A loop that starts at the top of the function needs its own header label after the entry block.
+- In a function with entry parameters (any `OpParam`), no edge enters the entry block: its `OpParam`s read the arguments as passed. A loop that starts at the top of the function needs its own header label after the entry block.
 
 **Scope boundaries.** When the program has Vars, every edge's target label must belong to the scope active at the end of the jumping segment (`LabelScopes[l] == ScopeAt(step.End)`), so a branch can't cross a scope boundary. Programs without Vars don't check `LabelScopes`.
 
@@ -612,7 +629,7 @@ For defined inputs, these transformations are unobservable except for floating-p
 
 **After validation.** Compiler entry points accept only validated programs. Target-specific rules are checked when lowering, which can return `ErrBackendLimit`, a `compile.LimitError`, `ErrUnsupported` or `ErrCPUUnsupported`. These rules include:
 
-- an `Effect` that must match the target convention, and `compile.Func.Floats` that must mark 32- or 64-bit parameters and, for a float result, returns of that width;
+- an `Effect` that must match the target convention, at most 8 `WordFloat` entry parameters and no `WordPointer` result of a C entry;
 - FMA availability;
 - call and syscall argument limits;
 - immediate ranges;

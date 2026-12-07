@@ -137,7 +137,7 @@ func (e *baselineEngine) managedUnit() baselineGoTargets {
 // bridgeEffect returns the effect of the gateway call that replaces C call
 // record r: a Go call whose arguments are the target and r's arguments.
 func (e *baselineEngine) bridgeEffect(r *bRec) (abi.CallEffect, error) {
-	return cachedCallEffect(abi.CallSpec{Architecture: e.target.architecture, Kind: abi.FunctionCall, ABI: abi.Go, ArgumentCount: int(r.n)})
+	return cachedCall(e.target.architecture, abi.FunctionCall, abi.Go, int(r.n), nil, 0)
 }
 
 // floatBridge returns the effect of the gateway call that replaces C call
@@ -155,7 +155,7 @@ func (e *baselineEngine) floatBridge(r *bRec) (abi.CallEffect, int, error) {
 		widths[k] = e.valueBits(v)
 	}
 	e.symbols = append(e.symbols, floatAdapterSymbol(floats, floatAdapterBits(e.target.architecture, floats, widths)))
-	effect, err := cachedCallEffect(abi.CallSpec{Architecture: e.target.architecture, Kind: abi.FunctionCall, ABI: abi.Go, ArgumentCount: n + 1})
+	effect, err := cachedCall(e.target.architecture, abi.FunctionCall, abi.Go, n+1, nil, 0)
 	return effect, len(e.symbols) - 1, err
 }
 

@@ -32,7 +32,7 @@ func TestSecurityManagedCallsAcceptWords(t *testing.T) {
 			options := CodeOptions{ABI: abi.C, GoManaged: managed}
 			var args []uintptr
 			if aggregate {
-				options.Arity = 1
+				options.Signature = abi.Signature{Params: []abi.Word{{Kind: abi.WordPointer, Bits: pointerBits}}}
 				options.ParameterTypes = []reflect.Type{reflect.TypeFor[*struct{ Value uint64 }]()}
 				// The raw boundary cannot know these words' logical Go type. This
 				// return-only fixture safely proves it does not perform that check.
@@ -83,7 +83,7 @@ func TestSecurityFuncSurvivesClose(t *testing.T) {
 }
 
 func TestSecurityNewCodeArity(t *testing.T) {
-	_, err := NewCode(securityReturnBytes(), CodeOptions{Arity: abi.MaxArgumentsFor(runtime.GOARCH) + 1}, nil)
+	_, err := NewCode(securityReturnBytes(), CodeOptions{Signature: nativeSignature(abi.MaxArgumentsFor(runtime.GOARCH) + 1)}, nil)
 	if !errors.Is(err, ErrInvalidCodeOptions) {
 		t.Fatalf("unpassable arity accepted: %v", err)
 	}

@@ -134,7 +134,7 @@ func TestLegalizationCapacityIncludesByteMemoryAndStack(t *testing.T) {
 		options := mustTarget(t, TargetSpec{Architecture: arch}).options(Func{})
 		for _, order := range []ir.ByteOrder{ir.ByteOrderNative, ir.ByteOrderBigEndian} {
 			for _, byteMemory := range []bool{false, true} {
-				p := &ir.Program{Arity: 1, Result: 2, StackAreas: []ir.StackArea{{Bytes: 1032, Align: int(bits / 8)}}, Instructions: []ir.Instruction{
+				p := &ir.Program{Result: 2, StackAreas: []ir.StackArea{{Bytes: 1032, Align: int(bits / 8)}}, Instructions: []ir.Instruction{
 					{Op: ir.OpParam, Bits: bits},
 					{Op: ir.OpStackAddress, Bits: bits},
 					{Op: ir.OpLoad32, Bits: 32, A: 0, ByteOrder: order},

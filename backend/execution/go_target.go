@@ -9,7 +9,6 @@ import (
 	"sync/atomic"
 
 	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/goregister"
 )
 
@@ -94,22 +93,14 @@ type splitEntry struct {
 // 386), the result words and the float marks of the arguments and result.
 // Compile passes each call site's (goCallSignaturePrefix); Bind compares it
 // with the callee's.
-func callSignature(arity, words, results int, floats abi.FloatPassing) uint64 {
-	marks := uint64(floats) & 0xff
-	return uint64(arity)&0xff | uint64(words)&0xff<<8 | uint64(results)&0xff<<16 | marks<<24 | uint64(floats)>>62<<32
+func callSignature(arity, words, results int, floats uint64) uint64 {
+	marks := floats & 0xff
+	return uint64(arity)&0xff | uint64(words)&0xff<<8 | uint64(results)&0xff<<16 | marks<<24 | floats>>62<<32
 }
 
 // entrySignature is the signature of an entry with options.
 func entrySignature(options CodeOptions) uint64 {
-	words := options.ArgumentWords
-	if words == 0 {
-		words = options.Arity
-	}
-	results := options.ResultWords
-	if results == 0 {
-		results = 1
-	}
-	return callSignature(options.Arity, words, results, options.Floats)
+	return callSignature(options.arity(), options.argumentWords(), options.resultWords(), floatMarks(options.Signature))
 }
 
 // goCallSignaturePrefix begins the names of the bindings by which compile's

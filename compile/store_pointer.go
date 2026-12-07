@@ -624,7 +624,7 @@ func singleBlockProgram(p *ir.Program) *ir.Program {
 	q := p.Clone()
 	q.Control = &ir.Control{
 		Labels: []bool{true}, LabelScopes: []int{0}, Params: []int{0}, ParamBits: [][]uint8{nil},
-		Steps: []ir.ControlStep{{IsLabel: true}, {Term: ir.TermReturn, End: len(q.Instructions), Arity: q.Arity, Result: q.Result, To: -1, Other: -1}},
+		Steps: []ir.ControlStep{{IsLabel: true}, {Term: ir.TermReturn, End: len(q.Instructions), Arity: programParams(q), Result: q.Result, To: -1, Other: -1}},
 	}
 	return q
 }

@@ -47,7 +47,7 @@ func TestCalleePreservationDependsOnEntryABI(t *testing.T) {
 func TestLP64CStackAlignmentEffect(t *testing.T) {
 	for _, arch := range []string{"loong64", "riscv64"} {
 		for _, count := range []int{0, 8} {
-			effect, err := abi.PreflightCall(abi.CallSpec{Architecture: arch, Kind: abi.FunctionCall, ABI: abi.C, ArgumentCount: count})
+			effect, err := abi.PreflightCall(abi.CallSpec{Architecture: arch, Kind: abi.FunctionCall, ABI: abi.C, Signature: callSignature(count)})
 			if err != nil {
 				t.Fatal(err)
 			}

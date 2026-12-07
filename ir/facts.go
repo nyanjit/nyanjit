@@ -22,9 +22,6 @@ func newFacts(p *Program, regions []int) *facts {
 		}
 		f.EntryParamBits = append(f.EntryParamBits, bits)
 	}
-	if len(f.EntryParamBits) != p.Arity {
-		f.EntryParamBits = nil
-	}
 	return f
 }
 

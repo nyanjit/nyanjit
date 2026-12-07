@@ -99,6 +99,16 @@ func (b *Builder) okValue(v Value, err error) Value {
 	return v
 }
 
+// okValues is okValue for the n result Values of a call: on an error, n
+// zero Values.
+func (b *Builder) okValues(v []Value, n int, err error) []Value {
+	if err != nil {
+		b.failOp(err)
+		return make([]Value, n)
+	}
+	return v
+}
+
 func (b *Builder) okPred(p Predicate, err error) Predicate {
 	if err != nil {
 		b.failOp(err)
@@ -299,6 +309,23 @@ func (b *Builder) ParamNative() Value {
 		return Value{}
 	}
 	return b.okValue(b.inner.ParamNative())
+}
+
+// ParamWord adds an entry parameter described by w, at w.Bits (see
+// builder.Builder.ParamWord).
+func (b *Builder) ParamWord(w abi.Word) Value {
+	if !b.ready() {
+		return Value{}
+	}
+	return b.okValue(b.inner.ParamWord(w))
+}
+
+// Results declares the words the function returns. Call it before the first
+// Return; without it, each returned value is a WordUnsigned word.
+func (b *Builder) Results(words ...abi.Word) {
+	if b.ready() {
+		b.okDo(b.inner.Results(words...))
+	}
 }
 
 // Const creates a 64-bit integer constant.
@@ -720,41 +747,30 @@ func (b *Builder) CallGo(target Value, args ...Value) Value {
 	return b.okValue(b.inner.CallGo(target, args...))
 }
 
-// CallCWithFloats is CallC with argument and result float passing floats. A
-// float result has the width FloatResult32 or FloatResult64 names.
-func (b *Builder) CallCWithFloats(target Value, floats abi.FloatPassing, args ...Value) Value {
+// Call records a call to target through flavor's convention with signature
+// sig, which describes args, and returns one Value per result word (see
+// builder.Builder.Call).
+func (b *Builder) Call(flavor abi.Flavor, target Value, sig abi.Signature, args ...Value) []Value {
 	if !b.ready() {
-		return Value{}
+		return make([]Value, len(sig.Results))
 	}
-	return b.okValue(b.inner.CallCWithFloats(target, floats, args...))
+	values, err := b.inner.Call(flavor, target, sig, args...)
+	return b.okValues(values, len(sig.Results), err)
 }
 
-// CallGoWithFloats is CallGo with float passing floats (Go ABIInternal, or
-// ABI0 stack words on 386).
-func (b *Builder) CallGoWithFloats(target Value, floats abi.FloatPassing, args ...Value) Value {
-	if !b.ready() {
-		return Value{}
+// CallWithEffect is Call with flavor effect.ABI and signature
+// effect.Signature, and the callee's known effect (see
+// builder.Builder.CallWithEffect).
+func (b *Builder) CallWithEffect(target Value, effect abi.CallEffect, args ...Value) []Value {
+	n := len(effect.Signature.Results)
+	if len(effect.Signature.Params) == 0 && n == 0 {
+		n = 1
 	}
-	return b.okValue(b.inner.CallGoWithFloats(target, floats, args...))
-}
-
-// CallCWithEffect records a C ABI call with a supplied effect summary.
-// Arguments follow CallC's target psABI width/extension rules; the float
-// passing is effect.Floats.
-func (b *Builder) CallCWithEffect(target Value, effect abi.CallEffect, args ...Value) Value {
 	if !b.ready() {
-		return Value{}
+		return make([]Value, n)
 	}
-	return b.okValue(b.inner.CallCWithEffect(target, effect, args...))
-}
-
-// CallGoWithEffect records a Go ABI call with a supplied effect summary. Its
-// float passing is effect.Floats.
-func (b *Builder) CallGoWithEffect(target Value, effect abi.CallEffect, args ...Value) Value {
-	if !b.ready() {
-		return Value{}
-	}
-	return b.okValue(b.inner.CallGoWithEffect(target, effect, args...))
+	values, err := b.inner.CallWithEffect(target, effect, args...)
+	return b.okValues(values, n, err)
 }
 
 // Compare compares two Values and returns a deferred predicate.
@@ -841,10 +857,12 @@ func (b *Builder) Branch(predicate Predicate, target Label) {
 	}
 }
 
-// Return ends the block or function with value as its result.
-func (b *Builder) Return(value Value) {
+// Return ends the block or function with values as its results: one scalar
+// or 128-bit value, or a 128-bit result's two 64-bit halves (see
+// builder.Builder.Return).
+func (b *Builder) Return(values ...Value) {
 	if b.ready() {
-		b.okDo(b.inner.Return(value))
+		b.okDo(b.inner.Return(values...))
 	}
 }
 

@@ -19,7 +19,7 @@ func tailCallProgram(t *testing.T, params []uint8, args ...int) *ir.SealedProgra
 	for i, bits := range params {
 		code[i] = ir.Instruction{Op: ir.OpParam, Bits: bits}
 	}
-	program, err := ir.Seal(&ir.Program{Arity: len(params), Instructions: code, Control: &ir.Control{
+	program, err := ir.Seal(&ir.Program{Instructions: code, Control: &ir.Control{
 		Labels: []bool{true}, LabelScopes: []int{0}, Params: []int{0}, ParamBits: [][]uint8{nil},
 		Steps: []ir.ControlStep{{IsLabel: true}, {Term: ir.TermTailCall, End: len(code), Arity: len(code), Result: -1, To: -1, Other: -1, Args: append([]int{0}, args...)}},
 	}})

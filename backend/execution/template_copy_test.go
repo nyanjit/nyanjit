@@ -9,14 +9,14 @@ import (
 func TestTemplateOwnsFrameSP(t *testing.T) {
 	frame := goregister.Frame{SP: make([]goregister.SPPoint, 1)}
 	code := []byte{1, 2, 3}
-	options := CodeOptions{ParamBits: []uint8{64}}
+	options := CodeOptions{Signature: abi.Signature{Params: []abi.Word{{Bits: 64}}}}
 	report := abi.EmissionReport{CPU: abi.CPUProfile{Extensions: []string{"fp"}}}
 	template := NewTemplate(code, abi.NewReport(report), nil, options, frame)
 	code[0] = 99
 	frame.SP[0] = goregister.SPPoint{PC: 99}
-	options.ParamBits[0] = 8
+	options.Signature.Params[0].Bits = 8
 	report.CPU.Extensions[0] = "changed"
-	if template.code[0] != 1 || template.frame.SP[0].PC != 0 || template.options.ParamBits[0] != 64 || template.report.CPU().Extensions[0] != "fp" {
+	if template.code[0] != 1 || template.frame.SP[0].PC != 0 || template.options.Signature.Params[0].Bits != 64 || template.report.CPU().Extensions[0] != "fp" {
 		t.Fatal("template aliases constructor input")
 	}
 }

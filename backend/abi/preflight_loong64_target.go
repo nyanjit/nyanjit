@@ -5,8 +5,8 @@ import "strconv"
 // LP64D and Go ABIInternal register tables: la-abi-specs/lapcs.adoc and
 // Go 1.26/1.27 internal/abi/abi_loong64.go. Go reserves R22/R29/R30.
 func preflightLoong64Call(s CallSpec) (CallEffect, error) {
-	e := CallEffect{Architecture: "loong64", Kind: s.Kind, ABI: s.ABI, ResultRegister: "R4", MayReadMemory: true, MayWriteMemory: true, Precision: EffectConservative}
-	for i := 0; i < s.ArgumentCount; i++ {
+	e := CallEffect{Architecture: "loong64", Kind: s.Kind, ABI: s.ABI, MayReadMemory: true, MayWriteMemory: true, Precision: EffectConservative}
+	for i := 0; i < len(s.Signature.Params); i++ {
 		e.ArgumentRegisters = append(e.ArgumentRegisters, "R"+strconv.Itoa(4+i))
 	}
 	if s.Kind == SystemCall {

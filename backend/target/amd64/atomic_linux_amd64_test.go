@@ -3,6 +3,7 @@
 package amd64
 
 import (
+	"slices"
 	"sync"
 	"testing"
 	"unsafe"
@@ -51,7 +52,7 @@ func buildAtomic(t *testing.T, ins machine.Instruction, moves [][2]backend.Regis
 	if e.Err() != nil {
 		t.Fatalf("%+v: %v", ins, e.Err())
 	}
-	code, err := execution.NewCode(e.Bytes(), execution.CodeOptions{ABI: abi.C, Arity: 3}, nil)
+	code, err := execution.NewCode(e.Bytes(), execution.CodeOptions{ABI: abi.C, Signature: abi.Signature{Params: slices.Repeat([]abi.Word{{Bits: 64}}, 3)}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

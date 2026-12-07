@@ -4,6 +4,7 @@ package amd64
 
 import (
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/moriyoshi/nyanjit/backend"
@@ -32,7 +33,7 @@ func runExpansion(t *testing.T, ins machine.Instruction, load func(e *ByteAssemb
 	if e.Err() != nil {
 		t.Fatalf("%+v: %v", ins, e.Err())
 	}
-	code, err := execution.NewCode(e.Bytes(), execution.CodeOptions{ABI: abi.C, Arity: 2}, nil)
+	code, err := execution.NewCode(e.Bytes(), execution.CodeOptions{ABI: abi.C, Signature: abi.Signature{Params: slices.Repeat([]abi.Word{{Bits: 64}}, 2)}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

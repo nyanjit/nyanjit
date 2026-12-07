@@ -15,7 +15,7 @@ func laneMoveProgram(t, r ir.Type, op ir.Opcode, indices []byte, imm uint64) *ir
 	if op != ir.OpVShuffle {
 		b = 0
 	}
-	return &ir.Program{Arity: 2, Result: 6, Instructions: []ir.Instruction{
+	return &ir.Program{Result: 6, Instructions: []ir.Instruction{
 		{Op: ir.OpParam, Bits: 64},
 		{Op: ir.OpParam, Bits: 64},
 		{Op: ir.OpVLoad, Type: t, Bits: t.LaneBits, A: 0},

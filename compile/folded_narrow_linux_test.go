@@ -28,7 +28,7 @@ func TestFoldedNarrowOffsets(t *testing.T) {
 				for _, harden := range []bool{false, true} {
 					t.Run(fmt.Sprintf("w%d/o%d/t%d/h%t", tc.width, offset, tier, harden), func(t *testing.T) {
 						ab := uint8(builder.NativeBits)
-						p := &ir.Program{Arity: 2, Result: 7, Instructions: []ir.Instruction{
+						p := &ir.Program{Result: 7, Instructions: []ir.Instruction{
 							{Op: ir.OpParam, Bits: ab}, {Op: ir.OpParam, Bits: 64},
 							{Op: ir.OpConst, Bits: ab, Imm: uint64(offset) & (^uint64(0) >> (64 - ab))},
 							{Op: ir.OpAdd, Bits: ab, A: 0, B: 2},
@@ -89,7 +89,7 @@ func TestFoldedNarrowIndexed(t *testing.T) {
 						t.Run(fmt.Sprintf("w%d/s%d/d%d/t%d/h%t", tc.width, scale, int64(disp), tier, harden), func(t *testing.T) {
 							native := uint8(builder.NativeBits)
 							disp := disp & (^uint64(0) >> (64 - native))
-							p := &ir.Program{Arity: 3, Result: 11, Instructions: []ir.Instruction{
+							p := &ir.Program{Result: 11, Instructions: []ir.Instruction{
 								{Op: ir.OpParam, Bits: native}, {Op: ir.OpParam, Bits: 32}, {Op: ir.OpParam, Bits: 64},
 								{Op: ir.OpCastUnsigned, Bits: native, A: 1},
 								{Op: ir.OpAddScaled, Bits: native, A: 0, B: 3, Imm: scale},
@@ -156,7 +156,7 @@ func TestFoldedNarrowLoadCast(t *testing.T) {
 		for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
 			t.Run(fmt.Sprintf("width%d/to%d/tier%d", tc.width, tc.narrowed, tier), func(t *testing.T) {
 				native := uint8(builder.NativeBits)
-				p := &ir.Program{Arity: 1, Result: 5, Instructions: []ir.Instruction{
+				p := &ir.Program{Result: 5, Instructions: []ir.Instruction{
 					{Op: ir.OpParam, Bits: native},
 					{Op: ir.OpConst, Bits: native, Imm: 4},
 					{Op: ir.OpAdd, Bits: native, A: 0, B: 1},

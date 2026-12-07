@@ -28,7 +28,7 @@ func scalingShapes() []scalingShape {
 func newScaling(registers int) *genFunction {
 	g := &genFunction{constants: map[int]uint64{}, calls: map[int]*abi.CallEffect{}, returns: map[int]bool{}}
 	g.config = Config{Registers: named(gprs(registers), names(registers)), SlotLimit: 1 << 30}
-	g.layout.Result = registerLoc("r0")
+	g.layout.Results = []abi.ValueLocation{registerLoc("r0")}
 	return g
 }
 

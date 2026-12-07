@@ -9,7 +9,7 @@ import (
 // tailProgram is f(target, x) = target(x, x) as a tail call; edit adjusts
 // its one segment step before validation.
 func tailProgram(edit func(p *Program, step *ControlStep)) *Program {
-	p := &Program{Arity: 2, Instructions: []Instruction{{Op: OpParam}, {Op: OpParam, Bits: 32}}, Control: &Control{
+	p := &Program{Instructions: []Instruction{{Op: OpParam}, {Op: OpParam, Bits: 32}}, Control: &Control{
 		Labels: []bool{true}, LabelScopes: []int{0}, Params: []int{0}, ParamBits: [][]uint8{nil},
 		Steps: []ControlStep{{IsLabel: true}, {Term: TermTailCall, End: 2, Arity: 2, Result: -1, To: -1, Other: -1, Args: []int{0, 1, 1}}},
 	}}
@@ -40,7 +40,7 @@ func TestTailCallValidation(t *testing.T) {
 		}
 	}
 	// A tail call returns a scalar: a program may not also return pairs.
-	wide := &Program{Arity: 2, Instructions: []Instruction{{Op: OpParam}, {Op: OpParam}}, Control: &Control{
+	wide := &Program{Instructions: []Instruction{{Op: OpParam}, {Op: OpParam}}, Control: &Control{
 		Labels: []bool{true, true}, LabelScopes: []int{0, 0}, Params: []int{0, 0}, ParamBits: [][]uint8{nil, nil},
 		Steps: []ControlStep{
 			{IsLabel: true},

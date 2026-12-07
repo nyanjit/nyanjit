@@ -18,7 +18,7 @@ func TestScopedParameterInitializersAcrossTargets(t *testing.T) {
 				for initial := 0; initial < max(1, arity); initial++ {
 					t.Run(fmt.Sprintf("%s/%d/%d/%d", architecture, flavor, arity, initial), func(t *testing.T) {
 						// Raw IR avoids the host Builder's own entry-arity limit.
-						p := &ir.Program{Arity: arity}
+						p := &ir.Program{}
 						for i := 0; i < arity; i++ {
 							p.Instructions = append(p.Instructions, ir.Instruction{Op: ir.OpParam})
 						}
@@ -73,14 +73,12 @@ func TestControlParameterPlacementAndArity(t *testing.T) {
 	}
 	p := base.Clone()
 	p.Instructions[0].Op = ir.OpConst
-	p.Arity = 0
 	assertInvalidAllEntries(t, p)
 	p = base.Clone()
 	for i, step := range p.Control.Steps {
 		if i > 1 && !step.IsLabel {
 			p.Instructions[step.Start].Op = ir.OpParam
 			p.Control.Steps[i].Arity = 1
-			p.Arity++
 			break
 		}
 	}

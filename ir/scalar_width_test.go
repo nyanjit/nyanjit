@@ -15,7 +15,7 @@ func TestScalarOperandWidths(t *testing.T) {
 	unary := []ir.Opcode{ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight}
 	for _, width := range []uint8{8, 16, 32, 64} {
 		for _, op := range append(binary, unary...) {
-			p := &ir.Program{Arity: 1, Result: 2, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: width}, {Op: ir.OpConst, Bits: width, Imm: 0x7e}, {Op: op, Bits: width, A: 0, B: 1, Imm: 1}}}
+			p := &ir.Program{Result: 2, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: width}, {Op: ir.OpConst, Bits: width, Imm: 0x7e}, {Op: op, Bits: width, A: 0, B: 1, Imm: 1}}}
 			if op == ir.OpShiftLeft || op == ir.OpShiftRight || op == ir.OpShiftRightArithmetic || op == ir.OpRotateLeft || op == ir.OpRotateRight {
 				p.Instructions[2].B = 0
 			} else if op != ir.OpAddScaled {
@@ -48,7 +48,7 @@ func TestScalarOperandWidths(t *testing.T) {
 func TestScalarWidthExceptions(t *testing.T) {
 	// A narrow condition chooses equal-width arms. Explicit casts and shift
 	// counts retain their independent width contracts.
-	p := &ir.Program{Arity: 2, Result: 3, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 8}, {Op: ir.OpParam, Bits: 32}, {Op: ir.OpConst, Bits: 32}, {Op: ir.OpSelect, Bits: 32, A: 0, B: 1, C: 2}}}
+	p := &ir.Program{Result: 3, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 8}, {Op: ir.OpParam, Bits: 32}, {Op: ir.OpConst, Bits: 32}, {Op: ir.OpSelect, Bits: 32, A: 0, B: 1, C: 2}}}
 	if err := p.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestScalarWidthExceptions(t *testing.T) {
 		}
 	}
 	for _, operation := range []ir.Opcode{ir.OpCastUnsigned, ir.OpSignExtend, ir.OpShiftLeftBy, ir.OpRotateRightBy, ir.OpLoad64} {
-		q := &ir.Program{Arity: 2, Result: 2, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 32}, {Op: ir.OpParam, Bits: 8}, {Op: operation, Bits: 64, A: 0, B: 1, Imm: 32}}}
+		q := &ir.Program{Result: 2, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 32}, {Op: ir.OpParam, Bits: 8}, {Op: operation, Bits: 64, A: 0, B: 1, Imm: 32}}}
 		q.Instructions[2].B = 0
 		q.Instructions[2].Imm = 0
 		if operation == ir.OpSignExtend {
@@ -77,7 +77,7 @@ func TestScalarWidthExceptions(t *testing.T) {
 }
 
 func TestXorWidthMismatchReview(t *testing.T) {
-	p := &ir.Program{Arity: 1, Result: 2, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 8}, {Op: ir.OpConst, Bits: 16, Imm: 0x7e}, {Op: ir.OpXor, Bits: 8, A: 0, B: 1}}}
+	p := &ir.Program{Result: 2, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 8}, {Op: ir.OpConst, Bits: 16, Imm: 0x7e}, {Op: ir.OpXor, Bits: 8, A: 0, B: 1}}}
 	if err := p.Validate(); !errors.Is(err, ir.ErrInvalidProgram) {
 		t.Fatalf("review repro accepted: %v", err)
 	}

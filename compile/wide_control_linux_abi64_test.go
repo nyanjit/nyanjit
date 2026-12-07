@@ -38,10 +38,10 @@ func TestEmitterWideFragmentExit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.ResultWords() != 2 || len(report.ResultLocation().Words) != 2 {
+	if len(report.Signature().Results) != 2 || len(report.ResultLocations()) != 2 {
 		t.Fatalf("result report = %+v", report.Snapshot())
 	}
-	code, err := execution.NewCode(bytes, execution.CodeOptions{ABI: abi.C, ResultWords: report.ResultWords()}, nil)
+	code, err := execution.NewCode(bytes, execution.CodeOptions{ABI: abi.C, Signature: report.Signature()}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

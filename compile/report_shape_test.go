@@ -40,7 +40,7 @@ func reportSliceShapes(v reflect.Value, path string, out map[string]string) {
 func TestReportSliceShapesAreConsistent(t *testing.T) {
 	fixtures := map[string]*ir.Program{
 		"constant":  {Instructions: []ir.Instruction{{Op: ir.OpConst, Bits: 32, Imm: 7}}, Result: 0},
-		"arguments": {Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 32}, {Op: ir.OpParam, Bits: 32}, {Op: ir.OpAdd, Bits: 32, A: 0, B: 1}}, Arity: 2, Result: 2},
+		"arguments": {Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 32}, {Op: ir.OpParam, Bits: 32}, {Op: ir.OpAdd, Bits: 32, A: 0, B: 1}}, Result: 2},
 	}
 	for name, p := range fixtures {
 		spec := compile.TargetSpec{Architecture: runtime.GOARCH}

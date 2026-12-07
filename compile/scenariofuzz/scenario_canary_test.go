@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"unsafe"
@@ -162,7 +163,7 @@ func newScenarioCanary(t *testing.T, target *execution.Code) (*scenarioCanary, e
 	// This small caller plus shape17 and its recorder stays below the foreign
 	// boundary's 4KiB budget; the caller itself uses at most 512 bytes.
 	_ = frame
-	c.wrapper, err = execution.NewCode(body, execution.CodeOptions{ABI: abi.C, Foreign: true, Arity: 6, ArgumentWords: 6, StackBytes: 4096}, nil)
+	c.wrapper, err = execution.NewCode(body, execution.CodeOptions{ABI: abi.C, Foreign: true, Signature: canarySignature(), StackBytes: 4096}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -404,7 +405,7 @@ func TestScenarioCanaryDetectsClobber(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			code, err := execution.NewCode(body, execution.CodeOptions{ABI: abi.C, Arity: 6, ArgumentWords: 6}, nil)
+			code, err := execution.NewCode(body, execution.CodeOptions{ABI: abi.C, Signature: canarySignature()}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -535,4 +536,13 @@ func scenarioObserve17(arch string, unit *compile.Unit) (map[string]int, error) 
 		}
 	}
 	return out, nil
+}
+
+// canarySignature is six native-word parameters and a 64-bit result.
+func canarySignature() abi.Signature {
+	sig := abi.Signature{Params: make([]abi.Word, 6), Results: []abi.Word{{Bits: 64}}}
+	for i := range sig.Params {
+		sig.Params[i] = abi.Word{Bits: uint8(strconv.IntSize)}
+	}
+	return sig
 }

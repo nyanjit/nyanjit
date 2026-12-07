@@ -1,6 +1,7 @@
 package irconform
 
 import (
+	"github.com/moriyoshi/nyanjit/backend/abi"
 	"math"
 
 	"github.com/moriyoshi/nyanjit/ir"
@@ -44,7 +45,7 @@ func paramCases() []Case {
 	// arguments, so each edge needs its own copies.
 	built("branch-same-target", binary(64), func(pb *ir.ProgramBuilder) {
 		entry := pb.Entry()
-		x, y := pb.Param(entry, i64), pb.Param(entry, i64)
+		x, y := pb.Param(entry, abi.Word{Bits: 64}), pb.Param(entry, abi.Word{Bits: 64})
 		join := pb.NewBlock(i64, i64)
 		sum, diff := add(pb, entry, ir.OpAdd, 64, x, y), add(pb, entry, ir.OpSub, 64, y, x)
 		pb.Branch(entry, compareValues(ir.BranchLess, x, y), join, []int{sum, x}, join, []int{diff, add(pb, entry, ir.OpXor, 64, x, y)})
@@ -54,7 +55,7 @@ func paramCases() []Case {
 	// Each target takes a different number of arguments.
 	built("branch-two-targets", binary(64), func(pb *ir.ProgramBuilder) {
 		entry := pb.Entry()
-		x, y := pb.Param(entry, i64), pb.Param(entry, i64)
+		x, y := pb.Param(entry, abi.Word{Bits: 64}), pb.Param(entry, abi.Word{Bits: 64})
 		one, two := pb.NewBlock(i64), pb.NewBlock(i64, i64, i64)
 		pb.Branch(entry, compareValues(ir.BranchBelow, y, x), one, []int{y}, two, []int{y, x, y})
 		pb.Return(one, shift(pb, one, ir.OpRotateLeft, pb.BlockParam(one, 0), 9))
@@ -65,7 +66,7 @@ func paramCases() []Case {
 	// used directly by dominance.
 	built("loop", loopInputs, func(pb *ir.ProgramBuilder) {
 		entry := pb.Entry()
-		k, seed, step := pb.Param(entry, i64), pb.Param(entry, i64), pb.Param(entry, i64)
+		k, seed, step := pb.Param(entry, abi.Word{Bits: 64}), pb.Param(entry, abi.Word{Bits: 64}), pb.Param(entry, abi.Word{Bits: 64})
 		n := count(pb, entry, k)
 		head, body, exit := pb.NewBlock(i64, i64), pb.NewBlock(), pb.NewBlock(i64)
 		pb.Jump(entry, head, constant(pb, entry, 64, 0), seed)
@@ -79,7 +80,7 @@ func paramCases() []Case {
 	// critical, and its copies form a two-cycle.
 	built("swap", loopInputs, func(pb *ir.ProgramBuilder) {
 		entry := pb.Entry()
-		k, a0, b0 := pb.Param(entry, i64), pb.Param(entry, i64), pb.Param(entry, i64)
+		k, a0, b0 := pb.Param(entry, abi.Word{Bits: 64}), pb.Param(entry, abi.Word{Bits: 64}), pb.Param(entry, abi.Word{Bits: 64})
 		head, exit := pb.NewBlock(i64, i64, i64), pb.NewBlock(i64, i64)
 		pb.Jump(entry, head, a0, b0, count(pb, entry, k))
 		a, b, n := pb.BlockParam(head, 0), pb.BlockParam(head, 1), pb.BlockParam(head, 2)
@@ -93,7 +94,7 @@ func paramCases() []Case {
 	// A pure swap, with no other work, on the back edge.
 	built("swap-pure", loopInputs, func(pb *ir.ProgramBuilder) {
 		entry := pb.Entry()
-		k, a0, b0 := pb.Param(entry, i64), pb.Param(entry, i64), pb.Param(entry, i64)
+		k, a0, b0 := pb.Param(entry, abi.Word{Bits: 64}), pb.Param(entry, abi.Word{Bits: 64}), pb.Param(entry, abi.Word{Bits: 64})
 		head, body, exit := pb.NewBlock(i64, i64, i64), pb.NewBlock(), pb.NewBlock()
 		pb.Jump(entry, head, a0, b0, count(pb, entry, k))
 		a, b, n := pb.BlockParam(head, 0), pb.BlockParam(head, 1), pb.BlockParam(head, 2)
@@ -104,7 +105,7 @@ func paramCases() []Case {
 	// A three-cycle rotation through a body block.
 	built("rotate3", loopInputs, func(pb *ir.ProgramBuilder) {
 		entry := pb.Entry()
-		k, a0, b0 := pb.Param(entry, i64), pb.Param(entry, i64), pb.Param(entry, i64)
+		k, a0, b0 := pb.Param(entry, abi.Word{Bits: 64}), pb.Param(entry, abi.Word{Bits: 64}), pb.Param(entry, abi.Word{Bits: 64})
 		c0 := add(pb, entry, ir.OpXor, 64, a0, b0)
 		head, body, exit := pb.NewBlock(i64, i64, i64, i64), pb.NewBlock(), pb.NewBlock()
 		pb.Jump(entry, head, a0, b0, c0, count(pb, entry, k))
@@ -118,7 +119,7 @@ func paramCases() []Case {
 	// parameter to another, and keeps one in place.
 	built("duplicate-and-forward", loopInputs, func(pb *ir.ProgramBuilder) {
 		entry := pb.Entry()
-		k, a0, b0 := pb.Param(entry, i64), pb.Param(entry, i64), pb.Param(entry, i64)
+		k, a0, b0 := pb.Param(entry, abi.Word{Bits: 64}), pb.Param(entry, abi.Word{Bits: 64}), pb.Param(entry, abi.Word{Bits: 64})
 		head, body, exit := pb.NewBlock(i64, i64, i64, i64), pb.NewBlock(), pb.NewBlock()
 		pb.Jump(entry, head, a0, a0, b0, count(pb, entry, k))
 		a, b, c, n := pb.BlockParam(head, 0), pb.BlockParam(head, 1), pb.BlockParam(head, 2), pb.BlockParam(head, 3)
@@ -133,7 +134,7 @@ func paramCases() []Case {
 	built("rotate-many", loopInputs, func(pb *ir.ProgramBuilder) {
 		const width = 20
 		entry := pb.Entry()
-		k, a0, b0 := pb.Param(entry, i64), pb.Param(entry, i64), pb.Param(entry, i64)
+		k, a0, b0 := pb.Param(entry, abi.Word{Bits: 64}), pb.Param(entry, abi.Word{Bits: 64}), pb.Param(entry, abi.Word{Bits: 64})
 		types := make([]ir.Type, width+1)
 		for i := range types {
 			types[i] = i64
@@ -177,7 +178,7 @@ func paramCases() []Case {
 		built("narrow-"+itoa(w), inputs, func(pb *ir.ProgramBuilder) {
 			t := ir.Scalar(w)
 			entry := pb.Entry()
-			x, y := pb.Param(entry, t), pb.Param(entry, t)
+			x, y := pb.Param(entry, abi.Word{Bits: t.LaneBits}), pb.Param(entry, abi.Word{Bits: t.LaneBits})
 			head, body, exit := pb.NewBlock(t, t, t), pb.NewBlock(), pb.NewBlock(t)
 			pb.Jump(entry, head, x, y, constant(pb, entry, w, 5))
 			a, b, n := pb.BlockParam(head, 0), pb.BlockParam(head, 1), pb.BlockParam(head, 2)
@@ -202,7 +203,7 @@ func paramCases() []Case {
 		built("float-loop-"+itoa(w), inputs, func(pb *ir.ProgramBuilder) {
 			t := ir.Scalar(w)
 			entry := pb.Entry()
-			x, y := pb.Param(entry, t), pb.Param(entry, t)
+			x, y := pb.Param(entry, abi.Word{Bits: t.LaneBits}), pb.Param(entry, abi.Word{Bits: t.LaneBits})
 			head, body, exit := pb.NewBlock(t, t, i64), pb.NewBlock(), pb.NewBlock(t)
 			pb.Jump(entry, head, x, y, constant(pb, entry, 64, 4))
 			f, g, n := pb.BlockParam(head, 0), pb.BlockParam(head, 1), pb.BlockParam(head, 2)
@@ -214,7 +215,7 @@ func paramCases() []Case {
 		built("float-merge-"+itoa(w), inputs, func(pb *ir.ProgramBuilder) {
 			t := ir.Scalar(w)
 			entry := pb.Entry()
-			x, y := pb.Param(entry, t), pb.Param(entry, t)
+			x, y := pb.Param(entry, abi.Word{Bits: t.LaneBits}), pb.Param(entry, abi.Word{Bits: t.LaneBits})
 			join := pb.NewBlock(t, t)
 			sum, product := add(pb, entry, ir.OpFAdd, w, x, y), add(pb, entry, ir.OpFMul, w, x, y)
 			less := pb.Append(entry, ir.Instruction{Op: ir.OpFCompare, Bits: w, A: x, B: y, Imm: uint64(ir.FloatLess)})
@@ -227,7 +228,7 @@ func paramCases() []Case {
 	// pair.
 	built("wide-pair", loopInputs, func(pb *ir.ProgramBuilder) {
 		entry := pb.Entry()
-		k, lo0, hi0 := pb.Param(entry, i64), pb.Param(entry, i64), pb.Param(entry, i64)
+		k, lo0, hi0 := pb.Param(entry, abi.Word{Bits: 64}), pb.Param(entry, abi.Word{Bits: 64}), pb.Param(entry, abi.Word{Bits: 64})
 		head, body, exit := pb.NewBlock(i64, i64, i64), pb.NewBlock(), pb.NewBlock()
 		pb.Jump(entry, head, lo0, hi0, count(pb, entry, k))
 		lo, hi, n := pb.BlockParam(head, 0), pb.BlockParam(head, 1), pb.BlockParam(head, 2)

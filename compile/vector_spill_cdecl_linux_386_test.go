@@ -28,7 +28,7 @@ func Test386VectorSpillPreservesCalleeRegisters(t *testing.T) {
 		0xd1, 0xe2, 0x09, 0xd1, 0x89, 0xc8, 0x31, 0xd2,
 		0x83, 0xc4, 4, 0x5d, 0x5f, 0x5e, 0x5b, 0xc3,
 	}
-	caller, err := execution.NewCode(callerBytes, execution.CodeOptions{ABI: abi.C, Arity: 3}, nil)
+	caller, err := execution.NewCode(callerBytes, execution.CodeOptions{ABI: abi.C, Signature: nativeSignature(3)}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

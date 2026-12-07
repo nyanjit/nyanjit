@@ -55,7 +55,9 @@ var (
 )
 
 // PreflightCall describes a call or syscall's conservative machine effects
-// before the operation is lowered. It does not inspect the callee body.
+// before the operation is lowered. It does not inspect the callee body. The
+// effect's Signature is a copy of spec.Signature, and its argument and
+// result locations follow it word by word.
 func PreflightCall(spec CallSpec) (CallEffect, error) {
 	architecture := spec.Architecture
 	if architecture == "" {
@@ -74,21 +76,12 @@ func PreflightCall(spec CallSpec) (CallEffect, error) {
 			limit = MaxGoCallArguments()
 		}
 	}
-	if spec.ArgumentCount < 0 || spec.ArgumentCount > limit || spec.Kind == SystemCall && spec.ArgumentCount > 6 {
+	count := len(spec.Signature.Params)
+	if count > limit || spec.Kind == SystemCall && count > 6 {
 		return CallEffect{}, ErrBackendLimit
 	}
-	if spec.ArgumentWords != nil {
-		if len(spec.ArgumentWords) != spec.ArgumentCount {
-			return CallEffect{}, ErrInvalidSpec
-		}
-		for _, words := range spec.ArgumentWords {
-			if words != 1 && words != 2 {
-				return CallEffect{}, ErrInvalidSpec
-			}
-		}
-	}
-	if spec.Floats != 0 && (spec.Kind != FunctionCall || !validFloats(spec.Floats, spec.ArgumentCount)) {
-		return CallEffect{}, ErrInvalidSpec
+	if err := validCallSignature(architecture, spec); err != nil {
+		return CallEffect{}, err
 	}
 	if spec.Kind == FunctionCall {
 		if spec.ABI != C && spec.ABI != Go {
@@ -117,7 +110,7 @@ func PreflightCall(spec CallSpec) (CallEffect, error) {
 		var profile PPC64Profile
 		profile, err = NewPPC64Profile(architecture, spec.ABI)
 		if err == nil {
-			effect, err = profile.PreflightCall(spec.Kind, spec.ArgumentCount)
+			return profile.PreflightCall(spec.Kind, spec.Signature)
 		}
 	default:
 		return CallEffect{}, ErrUnsupported
@@ -125,40 +118,65 @@ func PreflightCall(spec CallSpec) (CallEffect, error) {
 	if err != nil {
 		return CallEffect{}, err
 	}
+	finishEffect(&effect, architecture, spec.Signature)
+	return effect, nil
+}
+
+// validCallSignature checks spec.Signature's words for a call on
+// architecture: well-formed words, at most eight float arguments, integer
+// words only for system calls, no WordPointer for C, and at most one
+// result word or, for a C function call on a 64-bit target, the two words
+// of a 128-bit integer.
+func validCallSignature(architecture string, spec CallSpec) error {
+	sig := spec.Signature
+	for _, words := range [2][]Word{sig.Params, sig.Results} {
+		for _, w := range words {
+			if !validWord(architecture, w) {
+				return ErrInvalidSpec
+			}
+			if spec.Kind == SystemCall && w.Kind != WordUnsigned && w.Kind != WordSigned ||
+				spec.ABI == C && w.Kind == WordPointer {
+				return ErrInvalidSpec
+			}
+		}
+	}
+	if floatWords(sig.Params) > maxFloatArguments {
+		return ErrBackendLimit
+	}
+	if len(sig.Results) > 1 && (spec.Kind != FunctionCall || spec.ABI != C || architecture == "386" || !integerPair(sig.Results)) {
+		return ErrInvalidSpec
+	}
+	return nil
+}
+
+// finishEffect completes a target's integer-register effect for sig: the
+// argument locations, float arguments in FP registers, and the result
+// locations. On 386 arguments stay in stack words and only a C float
+// result moves, to x87 ST(0).
+func finishEffect(effect *CallEffect, architecture string, sig Signature) {
+	effect.Signature = sig.Clone()
+	if architecture == "386" {
+		// preflightI386Call placed the result; a C float result is in ST(0).
+		if effect.Kind == FunctionCall && effect.ABI == C && len(sig.Results) != 0 && sig.Results[0].Kind == WordFloat {
+			effect.ResultLocations = []ValueLocation{registerValue("ST0")}
+		}
+		if effect.ResultLocations != nil {
+			effect.ResultRegisters = make([]string, len(effect.ResultLocations))
+			for i, location := range effect.ResultLocations {
+				effect.ResultRegisters[i] = SingleRegister(location)
+			}
+		}
+	} else {
+		if floatWords(sig.Params) != 0 {
+			effect.ArgumentRegisters = floatRegisters(architecture, effect.ABI, effect.ArgumentRegisters, sig.Params)
+		}
+		effect.ResultRegisters, effect.ResultLocations = resultLocations(architecture, effect.ABI, sig.Results)
+	}
 	if effect.ArgumentLocations == nil {
 		effect.ArgumentLocations = make([]ValueLocation, len(effect.ArgumentRegisters))
 		for i, name := range effect.ArgumentRegisters {
 			effect.ArgumentLocations[i] = registerValue(name)
 		}
-	}
-	if len(effect.ResultLocation.Words) == 0 && effect.ResultRegister != "" {
-		effect.ResultLocation = registerValue(effect.ResultRegister)
-	}
-	if spec.Floats != 0 {
-		floatEffect(&effect, architecture, spec.Floats)
-	}
-	return effect, nil
-}
-
-// floatEffect moves the marked arguments and result of effect to FP
-// registers. On 386 arguments stay in stack words and only a C result
-// moves, to x87 ST(0).
-func floatEffect(effect *CallEffect, architecture string, floats FloatPassing) {
-	effect.Floats = floats
-	if architecture == "386" {
-		if effect.ABI == C && floats.ResultBits() != 0 {
-			effect.ResultLocation = registerValue("ST0")
-		}
-		return
-	}
-	names, result := floatRegisters(architecture, effect.ABI, effect.ArgumentRegisters, floats)
-	effect.ArgumentRegisters = names
-	effect.ArgumentLocations = make([]ValueLocation, len(names))
-	for i, name := range names {
-		effect.ArgumentLocations[i] = registerValue(name)
-	}
-	if result != "" {
-		effect.ResultRegister, effect.ResultLocation = result, registerValue(result)
 	}
 }
 

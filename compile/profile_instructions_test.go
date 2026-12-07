@@ -46,7 +46,7 @@ func TestProfileInstructionSelection(t *testing.T) {
 			b.Return(v)
 			p := finishCrossAssembly(t, b)
 			if tc.name == "mulhigh" {
-				p = &ir.Program{Arity: 2, Result: 2, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 64}, {Op: ir.OpParam, Bits: 64}, {Op: ir.OpMulHigh, Bits: 64, A: 0, B: 1}}}
+				p = &ir.Program{Result: 2, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 64}, {Op: ir.OpParam, Bits: 64}, {Op: ir.OpMulHigh, Bits: 64, A: 0, B: 1}}}
 			}
 			for _, enabled := range []bool{false, true} {
 				spec := compile.TargetSpec{Architecture: tc.arch}

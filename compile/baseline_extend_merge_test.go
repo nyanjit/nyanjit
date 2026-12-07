@@ -35,7 +35,7 @@ var extendShapes = []struct {
 func extendBuild(shape string) (*ir.SealedProgram, error) {
 	pb := ir.NewProgramBuilder()
 	e := pb.Entry()
-	p, x, y := pb.Param(e, ir.Scalar(64)), pb.Param(e, ir.Scalar(64)), pb.Param(e, ir.Scalar(64))
+	p, x, y := pb.Param(e, abi.Word{Bits: 64}), pb.Param(e, abi.Word{Bits: 64}), pb.Param(e, abi.Word{Bits: 64})
 	add := func(b ir.Block, ins ir.Instruction) int { return pb.Append(b, ins) }
 	widen := func(b ir.Block, v int) int { return add(b, ir.Instruction{Op: ir.OpCastUnsigned, Bits: 64, A: v}) }
 	twice := func(b ir.Block, v int, from uint64) int {

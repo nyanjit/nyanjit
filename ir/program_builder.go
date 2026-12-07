@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"github.com/moriyoshi/nyanjit/backend/abi"
 )
 
 // Block identifies a block of a ProgramBuilder.
@@ -29,6 +31,9 @@ type ProgramBuilder struct {
 	err    error
 	sealed bool
 	vars   []builderVar
+	// sig collects the parameter words Param declares and the result words
+	// Results declares (nil until it is called).
+	sig abi.Signature
 }
 
 // builderVar is a root-scope Var: its type, the ID of its first
@@ -114,18 +119,32 @@ func (pb *ProgramBuilder) checkValues(what string, ids []int) bool {
 	return true
 }
 
-// Param appends a function parameter of scalar type t to the entry block and
-// returns its ID. Parameters are numbered in the order Param declares them.
-func (pb *ProgramBuilder) Param(entry Block, t Type) int {
+// Param appends a function parameter described by w to the entry block and
+// returns its ID, a w.Bits-wide scalar. Parameters are numbered in the order
+// Param declares them; the program's Signature lists their words.
+func (pb *ProgramBuilder) Param(entry Block, w abi.Word) int {
 	block := pb.open(entry)
 	if block == nil {
 		return -1
 	}
-	if entry != pb.Entry() || t.Kind != ScalarKind || !t.Valid() || t.LaneBits > 64 {
-		pb.fail("Param needs the entry block and a scalar type of at most 64 bits")
+	if entry != pb.Entry() || !validWord(w) {
+		pb.fail("Param needs the entry block and a valid word")
 		return -1
 	}
-	return pb.add(entry, block, Instruction{Op: OpParam, Bits: t.LaneBits})
+	pb.sig.Params = append(pb.sig.Params, w)
+	return pb.add(entry, block, Instruction{Op: OpParam, Bits: w.Bits})
+}
+
+// Results declares the words every return of the program returns. Without
+// it, each returned value is a WordUnsigned word of its width.
+func (pb *ProgramBuilder) Results(words ...abi.Word) {
+	switch {
+	case pb.err != nil:
+	case pb.sealed:
+		pb.fail("already sealed")
+	default:
+		pb.sig.Results = append([]abi.Word{}, words...)
+	}
 }
 
 // NewBlock returns a new block whose parameters have the given types.
@@ -323,8 +342,9 @@ func (pb *ProgramBuilder) Switch(from Block, selector int, cases []Block, otherw
 	}
 }
 
-// Return ends block from by returning value. Two values return a 128-bit
-// result as its low and high 64-bit halves.
+// Return ends block from by returning values, which match the declared
+// Results. One value is a scalar result; two values return a 128-bit result
+// as its low and high 64-bit halves. Other counts are not supported yet.
 func (pb *ProgramBuilder) Return(from Block, values ...int) {
 	if pb.err == nil && len(values) != 1 && len(values) != 2 {
 		pb.fail("Return takes one value or two halves, not %d", len(values))
@@ -477,7 +497,7 @@ func (pb *ProgramBuilder) Seal() (*SealedProgram, error) {
 		}
 		return out
 	}
-	p := &Program{Instructions: make([]Instruction, 0, len(handle)), Result: -1}
+	p := &Program{Instructions: make([]Instruction, 0, len(handle)), Result: -1, Signature: pb.sig.Clone()}
 	control := &Control{
 		Labels: make([]bool, len(order)), LabelScopes: make([]int, len(order)),
 		Params: make([]int, len(order)), ParamBits: make([][]uint8, len(order)),
@@ -529,7 +549,6 @@ func (pb *ProgramBuilder) Seal() (*SealedProgram, error) {
 			}
 			p.Instructions = append(p.Instructions, ins)
 		}
-		p.Arity += arity
 		step := ControlStep{Start: start, End: len(p.Instructions), Term: block.term, Arity: arity, To: -1, Other: -1}
 		switch block.term {
 		case TermJump:

@@ -101,7 +101,7 @@ func TestNarrowCallCompareSelectDoesNotWiden(t *testing.T) {
 func TestFloatCallDoesNotDisableCompareSelectFusion(t *testing.T) {
 	for _, arch := range []string{"arm64", "amd64", "ppc64le"} {
 		target := newMachineTarget(uncheckedTarget(TargetSpec{Architecture: arch}).options(Func{ABI: abi.C}))
-		ops := []instruction{{Op: ir.OpConst, Bits: 64, Imm: 1}, {Op: ir.OpCallC, Bits: 32, Imm: uint64(abi.FloatResult32), Args: []int{0}}, {Op: ir.OpConst, Bits: 32, Imm: 7}, {Op: ir.OpCompare, Bits: 32, A: 1, B: 2, Imm: uint64(ir.BranchEqual)}, {Op: ir.OpConst, Bits: 32, Imm: 1}, {Op: ir.OpSelect, Bits: 32, A: 3, B: 4, C: 2}}
+		ops := []instruction{{Op: ir.OpConst, Bits: 64, Imm: 1}, {Op: ir.OpCallC, Bits: 32, Signature: &abi.Signature{Results: []abi.Word{{Kind: abi.WordFloat, Bits: 32}}}, Args: []int{0}}, {Op: ir.OpConst, Bits: 32, Imm: 7}, {Op: ir.OpCompare, Bits: 32, A: 1, B: 2, Imm: uint64(ir.BranchEqual)}, {Op: ir.OpConst, Bits: 32, Imm: 1}, {Op: ir.OpSelect, Bits: 32, A: 3, B: 4, C: 2}}
 		p, err := selectProgram(ops, nil, 0, 5, target)
 		if err != nil {
 			t.Errorf("%s: %v", arch, err)

@@ -4,6 +4,7 @@ package riscv64_test
 
 import (
 	"encoding/binary"
+	"slices"
 	"syscall"
 	"testing"
 	"unsafe"
@@ -35,7 +36,7 @@ func TestScaledAddressWithLargeDisplacement(t *testing.T) {
 			a.StoreAddress(10, 11, 12, 8, test.disp)
 			a.LoadAddress(10, 10, 11, 8, test.disp)
 			a.Ret()
-			code, err := execution.NewCode(a.Bytes(), execution.CodeOptions{ABI: abi.C, Arity: 3}, nil)
+			code, err := execution.NewCode(a.Bytes(), execution.CodeOptions{ABI: abi.C, Signature: abi.Signature{Params: slices.Repeat([]abi.Word{{Bits: 64}}, 3)}}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -98,7 +99,7 @@ func TestIndexedLoadAcrossBranchUsesExpandedSize(t *testing.T) {
 	if got := a.AssembledSize(); got != stream.PC() {
 		t.Fatalf("assembler emitted %d bytes, stream counted %d", got, stream.PC())
 	}
-	code, err := execution.NewCode(a.Bytes(), execution.CodeOptions{ABI: abi.C, Arity: 3}, nil)
+	code, err := execution.NewCode(a.Bytes(), execution.CodeOptions{ABI: abi.C, Signature: abi.Signature{Params: slices.Repeat([]abi.Word{{Bits: 64}}, 3)}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

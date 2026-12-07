@@ -33,7 +33,7 @@ func TestPPC64ProfilesDescribeIndependentBoundaries(t *testing.T) {
 			if profile.Frame() != test.frame || profile.ByteOrder() != test.order {
 				t.Fatalf("profile = frame %+v, order %v", profile.Frame(), profile.ByteOrder())
 			}
-			layout, err := profile.ClassifyEntry(len(test.arguments))
+			layout, err := profile.ClassifyEntry(callSignature(len(test.arguments)))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -42,10 +42,10 @@ func TestPPC64ProfilesDescribeIndependentBoundaries(t *testing.T) {
 					t.Errorf("argument %d = %+v, want %s", i, argument, test.arguments[i])
 				}
 			}
-			if _, err := profile.ClassifyEntry(len(test.arguments) + 1); !errors.Is(err, abi.ErrBackendLimit) {
+			if _, err := profile.ClassifyEntry(callSignature(len(test.arguments) + 1)); !errors.Is(err, abi.ErrBackendLimit) {
 				t.Fatalf("excess arity = %v", err)
 			}
-			effect, err := profile.PreflightCall(abi.FunctionCall, len(test.arguments))
+			effect, err := profile.PreflightCall(abi.FunctionCall, callSignature(len(test.arguments)))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -73,12 +73,19 @@ func TestPPC64PairLocationsKeepLogicalLowFirst(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		result, err := profile.ClassifyResult(128)
+		layout, err := profile.ClassifyEntry(abi.Signature{Results: unsignedWords(2, 64)})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(result.Words) != 2 || result.Words[0].Register != test.low || result.Words[1].Register != test.high {
+		if result := layout.Results; len(result) != 2 || abi.SingleRegister(result[0]) != test.low || abi.SingleRegister(result[1]) != test.high {
 			t.Fatalf("%s result = %+v", test.architecture, result)
+		}
+		goProfile, err := abi.NewPPC64Profile(test.architecture, abi.Go)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := goProfile.ClassifyEntry(abi.Signature{Results: unsignedWords(2, 64)}); !errors.Is(err, abi.ErrInvalidSpec) {
+			t.Fatalf("Go pair result = %v", err)
 		}
 	}
 }
@@ -95,7 +102,7 @@ func TestPPC64ProfileRejectsUnsupportedTargetsAndFlavors(t *testing.T) {
 		}
 	}
 	var empty abi.PPC64Profile
-	if _, err := empty.ClassifyEntry(0); !errors.Is(err, abi.ErrInvalidSpec) {
+	if _, err := empty.ClassifyEntry(abi.Signature{}); !errors.Is(err, abi.ErrInvalidSpec) {
 		t.Fatalf("zero profile = %v", err)
 	}
 }
@@ -105,17 +112,17 @@ func TestPPC64SyscallEffectsPreserveReturnAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	effect, err := profile.PreflightCall(abi.SystemCall, 6)
+	effect, err := profile.PreflightCall(abi.SystemCall, callSignature(6))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if effect.NumberRegister != "R0" || effect.ResultRegister != "R3" || effect.RequiresCallStack || effect.Precision != abi.EffectPlatformGuaranteed {
+	if effect.NumberRegister != "R0" || effect.ResultRegisters[0] != "R3" || effect.RequiresCallStack || effect.Precision != abi.EffectPlatformGuaranteed {
 		t.Fatalf("syscall = %+v", effect)
 	}
 	if slices.Contains(effect.ClobberedSpecialRegisters, "LR") || slices.Contains(effect.ClobberedSpecialRegisters, "CTR") || len(effect.ClobberedFPRegisters) != 0 {
 		t.Fatalf("syscall clobbers preserved state: %+v", effect)
 	}
-	if _, err := profile.PreflightCall(abi.SystemCall, 7); !errors.Is(err, abi.ErrBackendLimit) {
+	if _, err := profile.PreflightCall(abi.SystemCall, callSignature(7)); !errors.Is(err, abi.ErrBackendLimit) {
 		t.Fatalf("syscall excess arity = %v", err)
 	}
 }
@@ -125,18 +132,20 @@ func TestCallEffectCloneOwnsAllLocationsAndResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	effect, err := profile.PreflightCall(abi.FunctionCall, 1)
+	effect, err := profile.PreflightCall(abi.FunctionCall, callSignature(1))
 	if err != nil {
 		t.Fatal(err)
 	}
 	clone := effect.Clone()
 	clone.ArgumentRegisters[0] = "changed"
 	clone.ArgumentLocations[0].Words[0].Register = "changed"
-	clone.ResultLocation.Words[0].Register = "changed"
+	clone.ResultLocations[0].Words[0].Register = "changed"
+	clone.ResultRegisters[0] = "changed"
+	clone.Signature.Params[0].Bits = 8
 	clone.ClobberedRegisters[0] = "changed"
 	clone.ClobberedFPRegisters[0] = "changed"
 	clone.ClobberedSpecialRegisters[0] = "changed"
-	if effect.ArgumentRegisters[0] != "R3" || effect.ArgumentLocations[0].Words[0].Register != "R3" || effect.ResultLocation.Words[0].Register != "R3" || slices.Contains(effect.ClobberedRegisters, "changed") || slices.Contains(effect.ClobberedFPRegisters, "changed") || slices.Contains(effect.ClobberedSpecialRegisters, "changed") {
+	if effect.ArgumentRegisters[0] != "R3" || effect.ArgumentLocations[0].Words[0].Register != "R3" || effect.ResultLocations[0].Words[0].Register != "R3" || effect.ResultRegisters[0] != "R3" || effect.Signature.Params[0].Bits != 64 || slices.Contains(effect.ClobberedRegisters, "changed") || slices.Contains(effect.ClobberedFPRegisters, "changed") || slices.Contains(effect.ClobberedSpecialRegisters, "changed") {
 		t.Fatal("cloned effect aliases original storage")
 	}
 }

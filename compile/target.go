@@ -331,7 +331,7 @@ func (t *resolvedTarget) options(f Func) compileOptions {
 		ABI: f.ABI, ManagedCalls: f.Context == ContextGoManaged,
 		Stack: f.Stack.Practice, StackPointer: f.Stack.Pointer, StackBytesAvailable: f.Stack.BytesAvailable,
 		AssumePointerFree: f.AssumePointerFree, PreferCompactLoops: f.PreferCompactLoops, Harden: f.Harden, LoopAlignment: uint8(t.spec.LoopAlignment),
-		Floats: f.Floats, external: f.Context == ContextExternal, ZeroExtendedNarrow: f.ZeroExtendedNarrow,
+		external: f.Context == ContextExternal, ZeroExtendedNarrow: f.ZeroExtendedNarrow,
 		SkipDeadVarInitializers: f.SkipDeadVarInitializers,
 	}
 }
@@ -354,8 +354,11 @@ type compileOptions struct {
 	ZeroExtendedNarrow bool
 	// SkipDeadVarInitializers is Func.SkipDeadVarInitializers.
 	SkipDeadVarInitializers bool
-	// Floats is the entry's float passing (Func.Floats).
-	Floats abi.FloatPassing
+	// Floats is the float passing of the entry Signature (setEntry).
+	Floats floatPassing
+	// signature is the entry's Signature with nil lists derived, which the
+	// report carries (setEntry).
+	signature abi.Signature
 	// external lowers a ContextExternal function, which runs outside this
 	// process: built-in tables (ir.MathPi4Symbol) are embedded in its literal
 	// pool instead of linked to this process's copies.
@@ -411,10 +414,6 @@ type Func struct {
 	// constants), and every entry must name a used symbol. Leave it empty to
 	// bind symbols when a template is bound or linked instead.
 	Constants map[string]uint64
-	// Floats marks entry parameters and the result that travel in floating
-	// point registers. Marked parameters must be 32- or 64-bit; a marked result
-	// requires every returned value to have that width.
-	Floats abi.FloatPassing
 	// CheckSegments makes a TierBaseline Stream check the segments it
 	// receives against every rule ir.Seal applies to the function, so it
 	// rejects what Seal would. Without it, the Stream checks only what the
@@ -480,4 +479,9 @@ func (c Context) boundary() callableBoundary {
 		return boundaryExternal
 	}
 	return boundaryLeaf
+}
+
+// setEntry records the entry Signature sig (nil lists derived) in o.
+func (o *compileOptions) setEntry(sig abi.Signature) {
+	o.signature, o.Floats = sig, signatureFloats(sig)
 }

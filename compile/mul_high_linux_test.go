@@ -24,7 +24,7 @@ func TestUnsignedHighMultiplyWidthsAndAliasing(t *testing.T) {
 					result = len(ops) - 1
 				}
 			}
-			code, err := nyanjit.Compile(&ir.Program{Instructions: ops, Arity: 2, Result: result}, compile.TargetSpec{}, compile.Func{Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 65536}})
+			code, err := nyanjit.Compile(&ir.Program{Instructions: ops, Result: result}, compile.TargetSpec{}, compile.Func{Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 65536}})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -36,7 +36,7 @@ var narrowSignShapes = []string{
 func narrowSignBuild(shape string) (*ir.SealedProgram, error) {
 	pb := ir.NewProgramBuilder()
 	e := pb.Entry()
-	x, y := pb.Param(e, ir.Scalar(64)), pb.Param(e, ir.Scalar(64))
+	x, y := pb.Param(e, abi.Word{Bits: 64}), pb.Param(e, abi.Word{Bits: 64})
 	add := func(b ir.Block, ins ir.Instruction) int { return pb.Append(b, ins) }
 	konst := func(b ir.Block, bits uint8, v uint64) int {
 		return add(b, ir.Instruction{Op: ir.OpConst, Bits: bits, Imm: v})

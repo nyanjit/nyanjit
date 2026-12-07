@@ -76,7 +76,7 @@ func pinnedCallBuild(callee uintptr, seed uint64) func(*n.Builder) {
 				// register too, so an integer after it would not be the
 				// callee's first.
 				fl := b.FFromUnsigned(expr(1+next(3)), 64)
-				r = b.CallCWithFloats(b.ConstNative(callee), abi.FloatArgument(1), expr(1+next(4)), fl)
+				r = floatCall(b, abi.C, b.ConstNative(callee), fArg(1), expr(1+next(4)), fl)
 			}
 			b.Set(h, b.Add(m, r))
 		}

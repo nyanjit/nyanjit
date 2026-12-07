@@ -143,7 +143,7 @@ func TestUnitManagedGatewayOffsets(t *testing.T) {
 	if runtime.GOOS != "linux" || !hostBackend() {
 		t.Skip("no native backend")
 	}
-	p := &ir.Program{Arity: 1, Result: 2, Instructions: []ir.Instruction{
+	p := &ir.Program{Result: 2, Instructions: []ir.Instruction{
 		{Op: ir.OpParam, Bits: 64}, {Op: ir.OpConst, Bits: 64, Imm: 0x12345678},
 		{Op: ir.OpCallC, Bits: 64, Args: []int{1, 0}},
 	}}
@@ -182,7 +182,7 @@ func TestUnitTemplateBindsIndependentSymbols(t *testing.T) {
 	if runtime.GOOS != "linux" || !hostBackend() {
 		t.Skip("no native backend")
 	}
-	p := &ir.Program{Arity: 1, Result: 2, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 32}, {Op: ir.OpConst, Bits: 32, Symbol: "increment"}, {Op: ir.OpAdd, Bits: 32, A: 0, B: 1}}}
+	p := &ir.Program{Result: 2, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 32}, {Op: ir.OpConst, Bits: 32, Symbol: "increment"}, {Op: ir.OpAdd, Bits: 32, A: 0, B: 1}}}
 	u, err := lowerUnit(p, TargetSpec{}, Func{})
 	if err != nil {
 		t.Fatal(err)

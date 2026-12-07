@@ -21,24 +21,26 @@ func rootEntryLayout(layout abi.EntryLayout, err error) (abiEntryLayout, error) 
 	case err != nil:
 		return abiEntryLayout{}, fmt.Errorf("%w: %w", ErrInvalidFunction, err)
 	}
-	return abiEntryLayout{arguments: layout.Arguments, result: layout.Result}, nil
+	var result abi.ValueLocation
+	if len(layout.Results) != 0 {
+		result = layout.Results[0]
+	}
+	return abiEntryLayout{arguments: layout.Arguments, result: result}, nil
 }
 
+// entryLayout classifies an entry of target's convention whose parameters
+// occupy argumentWords native words, as integer words, and its scalar
+// result. The body is lowered for this layout; a float passing rewrites the
+// reported one (applyFloatReport).
 func entryLayout(target machineTarget, argumentWords []int) (abiEntryLayout, error) {
-	layout, err := abi.ClassifyEntry(target.Architecture(), target.ABIFlavor(), argumentWords, abi.MaxArgumentsFor(target.Architecture()),
-		func(index int) string {
-			r, ok := target.ParamRegister(index)
-			if !ok {
-				return ""
-			}
-			return target.RegisterName(r)
-		},
-		target.RegisterName(target.ResultRegister()))
+	spec := callSpec(target.Architecture(), abi.FunctionCall, target.ABIFlavor(), len(argumentWords), argumentWords, 0)
+	layout, err := abi.ClassifyEntry(target.Architecture(), target.ABIFlavor(), spec.Signature)
 	return rootEntryLayout(layout, err)
 }
 
 func c386EntryLayout(argumentWords []int) (abiEntryLayout, error) {
-	layout, err := abi.Classify386CEntry(argumentWords)
+	spec := callSpec("386", abi.FunctionCall, abi.C, len(argumentWords), argumentWords, 0)
+	layout, err := abi.ClassifyEntry("386", abi.C, spec.Signature)
 	return rootEntryLayout(layout, err)
 }
 

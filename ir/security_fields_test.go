@@ -18,9 +18,6 @@ func TestSecurityUnusedSourceFields(t *testing.T) {
 		{Op: OpVZero, Type: Vec(2, 64), Bits: 64, ByteOrder: ByteOrderBigEndian},
 	} {
 		p := &Program{Instructions: []Instruction{ins}, Result: 0}
-		if ins.Op == OpParam {
-			p.Arity = 1
-		}
 		if err := p.Validate(); !errors.Is(err, ErrInvalidProgram) {
 			t.Fatalf("unused fields accepted: %+v: %v", ins, err)
 		}

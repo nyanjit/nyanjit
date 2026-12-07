@@ -24,7 +24,7 @@ func TestGoldenWaiversArePinned(t *testing.T) {
 		t.Fatal(err)
 	}
 	vector := sealed.Clone()
-	product := &ir.Program{Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 32}, {Op: ir.OpParam, Bits: 32}, {Op: ir.OpMulHigh, Bits: 32, A: 0, B: 1}}, Arity: 2, Result: 2}
+	product := &ir.Program{Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 32}, {Op: ir.OpParam, Bits: 32}, {Op: ir.OpMulHigh, Bits: 32, A: 0, B: 1}}, Result: 2}
 
 	dir := t.TempDir()
 	write := func(name string, value any) string {
@@ -126,7 +126,7 @@ func TestGoldenWaiversArePinned(t *testing.T) {
 
 	// An amd64 record from before dead-flag elision is accepted only when
 	// lowering without elision reproduces it.
-	add := &ir.Program{Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 64}, {Op: ir.OpConst, Bits: 64, Imm: 7}, {Op: ir.OpAdd, Bits: 64, A: 0, B: 1}}, Arity: 1, Result: 2}
+	add := &ir.Program{Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 64}, {Op: ir.OpConst, Bits: 64, Imm: 7}, {Op: ir.OpAdd, Bits: 64, A: 0, B: 1}}, Result: 2}
 	for _, entry := range []string{"assembly", "lower"} {
 		r := record("amd64", entry)
 		before, err := replayAPIEntry(r, add, true)

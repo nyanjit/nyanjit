@@ -56,10 +56,11 @@ func (b *Builder) appendRecord(i *instruction, scope int) {
 }
 
 type instructionExtra struct {
-	Data   []byte
-	Symbol string
-	Args   []int
-	Effect *abi.CallEffect
+	Data      []byte
+	Symbol    string
+	Args      []int
+	Effect    *abi.CallEffect
+	Signature *abi.Signature
 }
 type storedInstruction struct {
 	Imm                         uint64
@@ -75,8 +76,8 @@ type storedInstruction struct {
 
 func storeInstruction(i instruction) storedInstruction {
 	s := storedInstruction{Imm: i.Imm, A: i.A, B: i.B, C: i.C, Variable: i.Variable, EntryReg: i.EntryReg, Type: i.Type, Op: i.Op, Bits: i.Bits, ByteOrder: i.ByteOrder, Contract: i.Contract, Aligned: i.Aligned}
-	if i.Data != nil || i.Symbol != "" || i.Args != nil || i.Effect != nil {
-		s.extra = &instructionExtra{Data: i.Data, Symbol: i.Symbol, Args: i.Args, Effect: i.Effect}
+	if i.Data != nil || i.Symbol != "" || i.Args != nil || i.Effect != nil || i.Signature != nil {
+		s.extra = &instructionExtra{Data: i.Data, Symbol: i.Symbol, Args: i.Args, Effect: i.Effect, Signature: i.Signature}
 	}
 	return s
 }
@@ -87,6 +88,7 @@ func (s *storedInstruction) expand() instruction {
 		i.Symbol = e.Symbol
 		i.Args = e.Args
 		i.Effect = e.Effect
+		i.Signature = e.Signature
 	}
 	return i
 }
@@ -111,6 +113,7 @@ func (s *storedInstruction) writeTo(i *instruction) {
 		i.Symbol = e.Symbol
 		i.Args = e.Args
 		i.Effect = e.Effect
+		i.Signature = e.Signature
 	}
 }
 

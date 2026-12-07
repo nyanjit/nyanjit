@@ -124,7 +124,7 @@ func TestBaselineUnitViews(t *testing.T) {
 		t.Fatalf("RegisterScopes: %v", err)
 	}
 	r := u.Report()
-	if r.Architecture() != "arm64" || r.CodeBytes() == 0 || len(r.ArgumentRegisters()) != 1 || r.ResultRegister() != "X0" {
+	if r.Architecture() != "arm64" || r.CodeBytes() == 0 || len(r.ArgumentRegisters()) != 1 || r.ResultRegisters()[0] != "X0" {
 		t.Fatalf("report: %+v", r.Snapshot())
 	}
 }

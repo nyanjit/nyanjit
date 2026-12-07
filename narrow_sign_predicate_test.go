@@ -29,7 +29,7 @@ func (c narrowSignCase) String() string {
 func (c narrowSignCase) build() (*ir.SealedProgram, error) {
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	x := pb.Param(entry, ir.Scalar(32))
+	x := pb.Param(entry, abi.Word{Bits: 32})
 	one := pb.Append(entry, ir.Instruction{Op: ir.OpConst, Bits: 32, Imm: 1})
 	v := pb.Append(entry, ir.Instruction{Op: ir.OpAdd, Bits: 32, A: x, B: one})
 	bits := uint8(32)

@@ -302,8 +302,8 @@ func TestPPC64LogicalPairOrderAndWideMultiply(t *testing.T) {
 		if err != nil || uint64(gotLow) != wantLow || uint64(gotHigh) != wantHigh {
 			t.Fatalf("pair multiply %v = %#x:%#x, %v; want %#x:%#x", multiply, gotHigh, gotLow, err, wantHigh, wantLow)
 		}
-		if report.ResultLocation.Words[0].Register != "R3" {
-			t.Fatalf("logical low result location = %+v", report.ResultLocation)
+		if report.ResultLocations[0].Words[0].Register != "R3" {
+			t.Fatalf("logical low result location = %+v", report.ResultLocations)
 		}
 	}
 }

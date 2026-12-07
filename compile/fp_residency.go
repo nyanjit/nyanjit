@@ -29,7 +29,7 @@ func fpInstruction(i machineInstruction) bool {
 // With temps, the result's values and instructions live in its buffers
 // until the next call.
 func assignFloatResidency(program machineProgram, wordBits uint8, loopHomes *loopConstantHomes, temps ...*allocationTemps) machineProgram {
-	needed := program.ResultAsFloat
+	needed := resultAsFloat(program)
 	needed = needed || program.HomePlan.NeedsFloating()
 	for _, v := range program.Values {
 		needed = needed || v.Class == backend.Float
@@ -61,7 +61,7 @@ func assignFloatResidency(program machineProgram, wordBits uint8, loopHomes *loo
 		isFP := func(n int) bool {
 			return fpInstruction(i) || i.Op == mFloatToInt || i.Op == mFloatCompare ||
 				i.Op == machine.SelectedHomeSet && program.HomePlan != nil && program.HomePlan.FloatHomes[i.Variable] ||
-				(i.Op == mCallC || i.Op == mCallGo) && n > 0 && wordBits == 64 && abi.FloatPassing(i.Imm).Argument(n-1)
+				(i.Op == mCallC || i.Op == mCallGo) && n > 0 && wordBits == 64 && floatPassing(i.Imm).Argument(n-1)
 		}
 		for n, id := range inputs {
 			// An instruction that reads a value twice in the same bank, as
@@ -85,7 +85,7 @@ func assignFloatResidency(program machineProgram, wordBits uint8, loopHomes *loo
 		}
 	}
 	if !program.DiscardResult {
-		if program.ResultAsFloat {
+		if resultAsFloat(program) {
 			fpUses[program.Result]++
 		} else {
 			generalUses[program.Result]++
@@ -109,7 +109,7 @@ func assignFloatResidency(program machineProgram, wordBits uint8, loopHomes *loo
 		}
 		// A float call result arrives in an FP register; on 386 only a C
 		// result does, from x87 ST(0).
-		if bits := abi.FloatPassing(i.Imm).ResultBits(); bits != 0 && (i.Op == mCallC || i.Op == mCallGo && wordBits == 64) {
+		if bits := floatPassing(i.Imm).ResultBits(); bits != 0 && (i.Op == mCallC || i.Op == mCallGo && wordBits == 64) {
 			program.Values[i.Dst].Class = backend.Float
 			program.Values[i.Dst].Bits = bits
 		}
@@ -238,7 +238,7 @@ func assignFloatResidency(program machineProgram, wordBits uint8, loopHomes *loo
 			mapped = make([]int, 0, len(inputs))
 		}
 		for n, id := range inputs {
-			if (i.Op == mCallC || i.Op == mCallGo) && n > 0 && wordBits == 64 && abi.FloatPassing(i.Imm).Argument(n-1) {
+			if (i.Op == mCallC || i.Op == mCallGo) && n > 0 && wordBits == 64 && floatPassing(i.Imm).Argument(n-1) {
 				// A float argument travels in an FP register (386 passes
 				// stack words).
 				mapped = append(mapped, toFloat(id, width(id)))
@@ -306,7 +306,7 @@ func assignFloatResidency(program machineProgram, wordBits uint8, loopHomes *loo
 	}
 	boundary[len(original)] = len(out)
 	if !program.DiscardResult {
-		if program.ResultAsFloat {
+		if resultAsFloat(program) {
 			program.Result = toFloat(program.Result, width(program.Result))
 		} else {
 			program.Result = toGeneral(program.Result)
@@ -366,3 +366,8 @@ var floatRegisterSets = func() map[string][]physReg {
 	}
 	return out
 }()
+
+// resultAsFloat reports whether program leaves its result in an FP register.
+func resultAsFloat(program machineProgram) bool {
+	return len(program.Signature.Results) != 0 && program.Signature.Results[0].Kind == abi.WordFloat
+}

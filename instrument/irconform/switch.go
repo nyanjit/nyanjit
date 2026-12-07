@@ -1,6 +1,7 @@
 package irconform
 
 import (
+	"github.com/moriyoshi/nyanjit/backend/abi"
 	"strconv"
 
 	"github.com/moriyoshi/nyanjit"
@@ -44,7 +45,7 @@ func switchParamsTable() (*ir.SealedProgram, error) {
 	i64, i32, i8 := ir.Scalar(64), ir.Scalar(32), ir.Scalar(8)
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	s, x, y := pb.Param(entry, i8), pb.Param(entry, i64), pb.Param(entry, i64)
+	s, x, y := pb.Param(entry, abi.Word{Bits: i8.LaneBits}), pb.Param(entry, abi.Word{Bits: i64.LaneBits}), pb.Param(entry, abi.Word{Bits: i64.LaneBits})
 	narrow := pb.Append(entry, ir.Instruction{Op: ir.OpCastUnsigned, Bits: 32, A: y})
 	blocks := make([]ir.Block, 4)
 	for i := range blocks {
@@ -158,7 +159,7 @@ func switchParams() (*ir.SealedProgram, error) {
 	i64 := ir.Scalar(64)
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	s, x, y := pb.Param(entry, i64), pb.Param(entry, i64), pb.Param(entry, i64)
+	s, x, y := pb.Param(entry, abi.Word{Bits: i64.LaneBits}), pb.Param(entry, abi.Word{Bits: i64.LaneBits}), pb.Param(entry, abi.Word{Bits: i64.LaneBits})
 	sum := pb.Append(entry, ir.Instruction{Op: ir.OpAdd, Bits: 64, A: x, B: y})
 	blocks := make([]ir.Block, 4)
 	for i := range blocks {
@@ -180,7 +181,7 @@ func switchParamsLoop() (*ir.SealedProgram, error) {
 	i64, i32 := ir.Scalar(64), ir.Scalar(32)
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	k, seed := pb.Param(entry, i64), pb.Param(entry, i64)
+	k, seed := pb.Param(entry, abi.Word{Bits: i64.LaneBits}), pb.Param(entry, abi.Word{Bits: i64.LaneBits})
 	constant := func(b ir.Block, bits uint8, x uint64) int {
 		return pb.Append(b, ir.Instruction{Op: ir.OpConst, Bits: bits, Imm: x})
 	}

@@ -232,7 +232,7 @@ func overflowUseProgram(op ir.Opcode, w uint8, pick, use int, not bool) *ir.Seal
 	r := newRawIR()
 	pb := r.pb
 	entry := pb.Entry()
-	x, y := pb.Param(entry, ir.Scalar(w)), pb.Param(entry, ir.Scalar(w))
+	x, y := pb.Param(entry, abi.Word{Bits: w}), pb.Param(entry, abi.Word{Bits: w})
 	s := r.op(entry, op, w, x, y)
 	var values []int
 	p := &ir.PredicateExpr{Kind: ir.PredicateCompare, HasAnchor: true, Anchor: s}

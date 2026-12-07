@@ -414,7 +414,7 @@ func (o *Online) read() error {
 		}
 	}
 	var err error
-	if o.result, _, err = o.resolve(f.layout.Result); err != nil {
+	if o.result, _, err = o.resolve(firstLocation(f.layout.Results)); err != nil {
 		return err
 	}
 	// Edges first, so that a fused walk below can add their arguments as uses
@@ -567,7 +567,7 @@ func (o *Online) read() error {
 					return err
 				}
 				if effect != nil && def == 0 {
-					if g, ok, err := o.resolve(effect.ResultLocation); err != nil {
+					if g, ok, err := o.resolve(firstLocation(effect.ResultLocations)); err != nil {
 						return err
 					} else if ok {
 						target = g
@@ -584,7 +584,7 @@ func (o *Online) read() error {
 				}
 				if returns && use == 0 {
 					if o.result.Words == 0 {
-						return invalid("result location %v", f.layout.Result)
+						return invalid("result location %v", firstLocation(f.layout.Results))
 					}
 					target = o.result
 				}

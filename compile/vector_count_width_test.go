@@ -20,7 +20,7 @@ func TestVectorCountWidths(t *testing.T) {
 				for _, op := range []ir.Opcode{ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy} {
 					for _, vectors := range policies {
 						t.Run(fmt.Sprintf("%s/lane%d/count%d/op%d/scalar%v", arch, lane, bits, op, vectors != VectorsAuto()), func(t *testing.T) {
-							p := &ir.Program{Arity: 2, Result: 4, Instructions: []ir.Instruction{
+							p := &ir.Program{Result: 4, Instructions: []ir.Instruction{
 								{Op: ir.OpParam, Bits: word}, {Op: ir.OpParam, Bits: bits},
 								{Op: ir.OpVLoad, Type: ir.Vec(128/uint16(lane), lane), Bits: lane, A: 0},
 								{Op: op, Type: ir.Vec(128/uint16(lane), lane), Bits: lane, A: 2, B: 1},

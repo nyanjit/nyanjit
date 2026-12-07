@@ -163,7 +163,7 @@ func (e *Emitter) AppendProgram(program ir.Input) error {
 		return ErrInvalidFunction
 	}
 	fragment, _, sourceErr := validatedSource(program)
-	if sourceErr != nil || fragment.Control != nil || fragment.Arity != 0 {
+	if sourceErr != nil || fragment.Control != nil || programParams(fragment) != 0 {
 		return ErrInvalidFunction
 	}
 	if err := programCheckpoints(fragment); err != nil {
@@ -222,7 +222,7 @@ func (e *Emitter) Exit() error {
 // ErrStackRequired, ErrExternalCallOnly, and ErrBackendLimit or a
 // *LimitError for fragments that do not fit the target.
 func (e *Emitter) Emit(t Target, f Func) ([]byte, abi.Report, error) {
-	options, err := emitterOptions(t, f)
+	options, err := e.emitterOptions(t, f)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -243,7 +243,7 @@ func (e *Emitter) Emit(t Target, f Func) ([]byte, abi.Report, error) {
 // Its Func rules and errors match Emit's, except that any target can be
 // listed and symbols stay unbound.
 func (e *Emitter) EmitAssembly(t Target, f Func) (string, error) {
-	options, err := emitterOptions(t, f)
+	options, err := e.emitterOptions(t, f)
 	if err != nil {
 		return "", err
 	}
@@ -251,12 +251,30 @@ func (e *Emitter) EmitAssembly(t Target, f Func) (string, error) {
 	return artifact.assembly, err
 }
 
-func emitterOptions(t Target, f Func) (compileOptions, error) {
+func (e *Emitter) emitterOptions(t Target, f Func) (compileOptions, error) {
 	if t == nil || t.resolved() == nil || len(f.Constants) != 0 ||
 		f.Context != ContextNative && f.Context != ContextGoManaged {
 		return compileOptions{}, ErrInvalidFunction
 	}
-	return t.resolved().options(f), nil
+	options := t.resolved().options(f)
+	options.setEntry(e.entrySignature())
+	return options, validateEntrySignature(options.signature, options)
+}
+
+// entrySignature is the Signature of the function the fragments form: no
+// parameters, and the result words of the last fragment's Signature.
+func (e *Emitter) entrySignature() abi.Signature {
+	sig := abi.Signature{Params: []abi.Word{}, Results: []abi.Word{}}
+	if e == nil {
+		return sig
+	}
+	for i := len(e.steps) - 1; i >= 0; i-- {
+		if step := &e.steps[i]; step.kind == stepBuilder && step.fragment != nil {
+			sig.Results = derivedSignature(step.fragment).Results
+			break
+		}
+	}
+	return sig
 }
 
 // unsavedPreservedError reports callee-preserved registers that a lowering
@@ -506,19 +524,12 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	report := abi.EmissionReport{
 		Architecture: target.Architecture(), ABI: options.ABI, PPC64CPU: ppc64CPULevel(target), CPU: reportCPU(options), GoManaged: options.ManagedCalls,
 		Stack: options.Stack, StackPointer: options.StackPointer,
-		ResultRegister:     target.RegisterName(target.ResultRegister()),
-		ResultLocation:     resultLayout.result,
-		ResultWords:        1,
+		ResultRegisters:    []string{target.RegisterName(target.ResultRegister())},
+		ResultLocations:    []abi.ValueLocation{resultLayout.result},
 		WorkspaceAlignment: int(target.RegisterBits() / 8),
 	}
 	if wideReturn {
-		report.ResultWords = 2
-		report.ResultRegister = ""
-		pair, _ := target.Integer128Result()
-		report.ResultLocation.Words = []abi.WordLocation{
-			{Storage: abi.Register, Register: target.RegisterName(pair[0])},
-			{Storage: abi.Register, Register: target.RegisterName(pair[1])},
-		}
+		report.ResultRegisters, report.ResultLocations = pairResults(target)
 	}
 	// With the switch on, Online allocates the segments as one function
 	// when it can; the steps then keep its edges' moves.
@@ -539,7 +550,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 					report.ArgumentRegisters = make([]string, s.arity)
 					report.ArgumentLocations = entry.arguments
 					if target.Architecture() == "386" && options.ABI == abi.Go {
-						report.ResultLocation = entry.result
+						report.ResultLocations = []abi.ValueLocation{entry.result}
 					}
 					for i := range report.ArgumentRegisters {
 						report.ArgumentRegisters[i] = singleABIRegister(entry.arguments[i])
@@ -685,7 +696,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				report.ArgumentRegisters = make([]string, s.arity)
 				report.ArgumentLocations = entry.arguments
 				if target.Architecture() == "386" && options.ABI == abi.Go {
-					report.ResultLocation = entry.result
+					report.ResultLocations = []abi.ValueLocation{entry.result}
 				}
 				for i := range report.ArgumentRegisters {
 					report.ArgumentRegisters[i] = singleABIRegister(entry.arguments[i])
@@ -693,7 +704,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			}
 		} else {
 			fragment := step.fragment
-			program, err = selectProgramResultParts(fragment.Instructions, fragment.ScopeExits, fragment.Arity, fragment.Result, fragment.ResultParts, target, e.scratch)
+			program, err = selectProgramResultParts(fragment.Instructions, fragment.ScopeExits, programParams(fragment), fragment.Result, fragment.ResultParts, target, e.scratch)
 		}
 		if err != nil {
 			return emissionArtifact{}, abi.EmissionReport{}, err
@@ -711,7 +722,11 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		if directJump && program.DirectExports {
 			for n, x := range program.Exports {
 				if x == program.Result && program.ExportRegisters[n] >= 0 && backend.IsVectorRegister(physReg(program.ExportRegisters[n])) {
-					program.ResultAsFloat = true
+					bits := uint8(64)
+					if program.Values[x].Bits == 32 {
+						bits = 32
+					}
+					program.Signature.Results = []abi.Word{{Kind: abi.WordFloat, Bits: bits}}
 				}
 			}
 		}
@@ -878,7 +893,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				producer := step.segment.ops[value]
 				call := producer.Op == ir.OpCallC || producer.Op == ir.OpCallGo || producer.Op == ir.OpSyscall
 				safe := call && selectedInstructionBits(producer) == 32 && len(step.segment.leaves) == 0 &&
-					(producer.Op == ir.OpSyscall || abi.FloatPassing(producer.Imm).ResultBits() == 0)
+					(producer.Op == ir.OpSyscall || callFloats(&producer).ResultBits() == 0)
 				for _, x := range edge.args {
 					if x == value {
 						safe = false
@@ -1129,7 +1144,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	for _, step := range e.steps {
 		if step.segment != nil && step.segment.arity > 0 {
 			entryParams = entryParamBits(step.segment.ops)
-		} else if step.fragment != nil && step.fragment.Arity > 0 {
+		} else if step.fragment != nil && programParams(step.fragment) > 0 {
 			entryParams = entryParamBits(step.fragment.Instructions)
 		}
 		if entryParams != nil {
@@ -2354,7 +2369,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	if err != nil {
 		return emissionArtifact{}, abi.EmissionReport{}, err
 	}
-	if err := applyFloatReport(&report, options.Floats); err != nil {
+	if err := applyFloatReport(&report, options.signature); err != nil {
 		return emissionArtifact{}, abi.EmissionReport{}, err
 	}
 	if splitManaged(&options) {

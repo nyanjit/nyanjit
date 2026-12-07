@@ -17,9 +17,9 @@ func TestPreflightCallBoundaryEffects(t *testing.T) {
 		name string
 		spec abi.CallSpec
 	}{
-		{name: "C function", spec: abi.CallSpec{Kind: abi.FunctionCall, ABI: abi.C, ArgumentCount: 2}},
-		{name: "Go function", spec: abi.CallSpec{Kind: abi.FunctionCall, ABI: abi.Go, ArgumentCount: 2}},
-		{name: "system call", spec: abi.CallSpec{Kind: abi.SystemCall, ABI: abi.C, ArgumentCount: 2}},
+		{name: "C function", spec: abi.CallSpec{Kind: abi.FunctionCall, ABI: abi.C, Signature: nativeCallSignature(2)}},
+		{name: "Go function", spec: abi.CallSpec{Kind: abi.FunctionCall, ABI: abi.Go, Signature: nativeCallSignature(2)}},
+		{name: "system call", spec: abi.CallSpec{Kind: abi.SystemCall, ABI: abi.C, Signature: nativeCallSignature(2)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			effect, err := compile.PreflightCall(tc.spec)
@@ -29,8 +29,8 @@ func TestPreflightCallBoundaryEffects(t *testing.T) {
 			if effect.Architecture != runtime.GOARCH || effect.Kind != tc.spec.Kind || effect.ABI != tc.spec.ABI {
 				t.Fatalf("boundary identity = %+v, want %s / %d / %d", effect, runtime.GOARCH, tc.spec.Kind, tc.spec.ABI)
 			}
-			if len(effect.ArgumentRegisters) != tc.spec.ArgumentCount || effect.ResultRegister == "" ||
-				!slices.Contains(effect.ClobberedRegisters, effect.ResultRegister) {
+			if len(effect.ArgumentRegisters) != len(tc.spec.Signature.Params) || len(effect.ResultRegisters) != 1 || effect.ResultRegisters[0] == "" ||
+				!slices.Contains(effect.ClobberedRegisters, effect.ResultRegisters[0]) {
 				t.Fatalf("incomplete register effect: %+v", effect)
 			}
 			if effect.FlagsClobbered != (runtime.GOARCH != "riscv64") || !effect.MayReadMemory || !effect.MayWriteMemory {
@@ -63,7 +63,7 @@ func TestPreflightCallArchitectureConventions(t *testing.T) {
 			"arm64": {"X0", "X1"}, "amd64": {"RDI", "RSI"}, "riscv64": {"X10", "X11"},
 		}[runtime.GOARCH]},
 	} {
-		effect, err := compile.PreflightCall(abi.CallSpec{Kind: tc.kind, ABI: tc.abi, ArgumentCount: 2})
+		effect, err := compile.PreflightCall(abi.CallSpec{Kind: tc.kind, ABI: tc.abi, Signature: nativeCallSignature(2)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -97,9 +97,9 @@ func TestPreflightCallRejectsInvalidSpecifications(t *testing.T) {
 		want error
 	}{
 		{name: "kind", spec: abi.CallSpec{Kind: abi.CallKind(255)}, want: ErrInvalidFunction},
-		{name: "negative count", spec: abi.CallSpec{ArgumentCount: -1}, want: ErrBackendLimit},
-		{name: "too many arguments", spec: abi.CallSpec{ArgumentCount: backendMaxArgs + 1}, want: ErrBackendLimit},
-		{name: "too many syscall arguments", spec: abi.CallSpec{Kind: abi.SystemCall, ArgumentCount: 7}, want: ErrBackendLimit},
+		{name: "malformed word", spec: abi.CallSpec{Signature: abi.Signature{Params: []abi.Word{{Bits: 7}}}}, want: ErrInvalidFunction},
+		{name: "too many arguments", spec: abi.CallSpec{Signature: nativeCallSignature(backendMaxArgs + 1)}, want: ErrBackendLimit},
+		{name: "too many syscall arguments", spec: abi.CallSpec{Kind: abi.SystemCall, Signature: nativeCallSignature(7)}, want: ErrBackendLimit},
 		{name: "unknown function ABI", spec: abi.CallSpec{Kind: abi.FunctionCall, ABI: abi.Flavor(255)}, want: ErrUnsupportedABI},
 		{name: "Go syscall ABI", spec: abi.CallSpec{Kind: abi.SystemCall, ABI: abi.Go}, want: ErrUnsupportedABI},
 	} {
@@ -154,8 +154,8 @@ func TestOutboundCallAnalysisAndExecutionBoundary(t *testing.T) {
 	}
 }
 
-func TestCallCWithEffectCopiesAndUsesSummary(t *testing.T) {
-	effect, err := compile.PreflightCall(abi.CallSpec{Kind: abi.FunctionCall, ABI: abi.C, ArgumentCount: 1})
+func TestCallWithEffectCopiesAndUsesSummary(t *testing.T) {
+	effect, err := compile.PreflightCall(abi.CallSpec{Kind: abi.FunctionCall, ABI: abi.C, Signature: abi.Signature{Params: []abi.Word{{Bits: 64}}, Results: []abi.Word{{Bits: 64}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,11 +169,11 @@ func TestCallCWithEffectCopiesAndUsesSummary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := b.CallCWithEffect(target, effect, argument)
+	results, err := b.CallWithEffect(target, effect, argument)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := b.Return(result); err != nil {
+	if err := b.Return(results[0]); err != nil {
 		t.Fatal(err)
 	}
 	effect.ArgumentRegisters[0] = "invalid"

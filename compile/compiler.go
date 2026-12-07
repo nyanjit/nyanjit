@@ -396,10 +396,9 @@ func lowerFunctionMode(ops []instruction, leaves []scopeEvent, arity, result int
 		Stack:              options.Stack,
 		StackPointer:       options.StackPointer,
 		ArgumentRegisters:  make([]string, arity),
-		ResultRegister:     singleABIRegister(entry.result),
+		ResultRegisters:    []string{singleABIRegister(entry.result)},
 		ArgumentLocations:  entry.arguments,
-		ResultLocation:     entry.result,
-		ResultWords:        1,
+		ResultLocations:    []abi.ValueLocation{entry.result},
 		FlagsClobbered:     emitter.flagsClobbered(),
 		CodeBytes:          codeBytes,
 		WorkspaceBytes:     workspaceBytes,
@@ -415,7 +414,7 @@ func lowerFunctionMode(ops []instruction, leaves []scopeEvent, arity, result int
 		}
 	}
 	if len(resultParts) != 0 {
-		report.ResultWords = 2
+		report.ResultRegisters, report.ResultLocations = pairResults(target)
 	}
 	if workspaceBytes != 0 {
 		report.WorkspaceRegister = target.RegisterName(target.WorkspaceRegister())
@@ -477,7 +476,7 @@ func lowerFunctionMode(ops []instruction, leaves []scopeEvent, arity, result int
 	if err != nil {
 		return loweringResult{}, err
 	}
-	if err := applyFloatReport(&report, options.Floats); err != nil {
+	if err := applyFloatReport(&report, options.signature); err != nil {
 		return loweringResult{}, err
 	}
 	if splitManaged(&options) {
@@ -850,7 +849,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 		if ins.Op == mCallGo {
 			flavor = abi.Go
 		}
-		effect, err := floatCallEffect(abi.CallSpec{Architecture: target.Architecture(), Kind: kind, ABI: flavor, ArgumentCount: len(ins.Args) - 1, ArgumentWords: argumentWords(ins.Args[1:]), Floats: abi.FloatPassing(ins.Imm)})
+		effect, err := floatCall(target.Architecture(), kind, flavor, len(ins.Args)-1, argumentWords(ins.Args[1:]), floatPassing(ins.Imm))
 		if err != nil {
 			return physicalProgram{}, 0, registerWrites{}, err
 		}
@@ -1115,7 +1114,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 		if ins.Op == mCallGo {
 			flavor = abi.Go
 		}
-		effect, err := floatCallEffect(abi.CallSpec{Architecture: target.Architecture(), Kind: kind, ABI: flavor, ArgumentCount: len(ins.Args) - 1, ArgumentWords: argumentWords(ins.Args[1:]), Floats: abi.FloatPassing(ins.Imm)})
+		effect, err := floatCall(target.Architecture(), kind, flavor, len(ins.Args)-1, argumentWords(ins.Args[1:]), floatPassing(ins.Imm))
 		if err != nil {
 			return err
 		}
@@ -1129,7 +1128,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 		for _, name := range effect.ArgumentRegisters {
 			clobbers[name] = true
 		}
-		clobbers[effect.NumberRegister], clobbers[effect.ResultRegister] = true, true
+		clobbers[effect.NumberRegister], clobbers[resultRegister(&effect)] = true, true
 		if kind == abi.SystemCall && target.Architecture() == "386" {
 			clobbers["EDX"] = true // the result's sign-extended high word
 		}
@@ -1347,7 +1346,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			if ins.Op == mCallGo {
 				callABI = abi.Go
 			}
-			if _, err := floatCallEffect(abi.CallSpec{Architecture: target.Architecture(), Kind: abi.FunctionCall, ABI: callABI, ArgumentCount: len(inputs) - 1, ArgumentWords: argumentWords(inputs[1:]), Floats: abi.FloatPassing(ins.Imm)}); err != nil {
+			if _, err := floatCall(target.Architecture(), abi.FunctionCall, callABI, len(inputs)-1, argumentWords(inputs[1:]), floatPassing(ins.Imm)); err != nil {
 				return physicalProgram{}, 0, registerWrites{}, err
 			}
 			argumentOffset := uint64(0)
@@ -1425,7 +1424,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			if valueWords(ins.Dst) == 1 {
 				result.Words = 1 // a binary32 result in EAX
 			}
-			if bits := abi.FloatPassing(ins.Imm).ResultBits(); bits != 0 && ins.Op == mCallC {
+			if bits := floatPassing(ins.Imm).ResultBits(); bits != 0 && ins.Op == mCallC {
 				// A cdecl float result arrives in x87 ST(0).
 				if result, err = alloc.Choose(ins.Dst, regalloc.Pins{}); err != nil {
 					return physicalProgram{}, 0, registerWrites{}, err
@@ -1484,18 +1483,18 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			if ins.Op == mCallGo {
 				flavor = abi.Go
 			}
-			floats := abi.FloatPassing(ins.Imm)
-			effect, err := floatCallEffect(abi.CallSpec{Architecture: target.Architecture(), Kind: kind, ABI: flavor, ArgumentCount: len(inputs) - 1, ArgumentWords: argumentWords(inputs[1:]), Floats: floats})
+			floats := floatPassing(ins.Imm)
+			effect, err := floatCall(target.Architecture(), kind, flavor, len(inputs)-1, argumentWords(inputs[1:]), floats)
 			if err != nil {
 				return physicalProgram{}, 0, registerWrites{}, err
 			}
 			if ins.Effect != nil {
 				custom := *ins.Effect
 				if kind != abi.FunctionCall || custom.Kind != abi.FunctionCall || custom.ABI != flavor ||
-					custom.Architecture != effect.Architecture || custom.ResultRegister != effect.ResultRegister ||
+					custom.Architecture != effect.Architecture || resultRegister(&custom) != resultRegister(&effect) ||
 					custom.NumberRegister != "" || custom.RequiresCallStack != effect.RequiresCallStack ||
 					custom.StackAlignment != effect.StackAlignment || len(custom.ArgumentRegisters) != len(effect.ArgumentRegisters) ||
-					custom.Floats != floats {
+					effectFloats(&custom) != floats {
 					return physicalProgram{}, 0, registerWrites{}, callEffectMismatch(target)
 				}
 				for i, name := range custom.ArgumentRegisters {
@@ -1508,12 +1507,12 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 					if _, ok := physicalByName(name); !ok {
 						return physicalProgram{}, 0, registerWrites{}, callEffectMismatch(target)
 					}
-					if name == custom.ResultRegister {
+					if name == resultRegister(&custom) {
 						resultIncluded = true
 					}
 				}
 				for _, name := range custom.ClobberedFPRegisters {
-					resultIncluded = resultIncluded || floats.ResultBits() != 0 && name == custom.ResultRegister
+					resultIncluded = resultIncluded || floats.ResultBits() != 0 && name == resultRegister(&custom)
 				}
 				if !resultIncluded {
 					return physicalProgram{}, 0, registerWrites{}, callEffectMismatch(target)
@@ -1799,7 +1798,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			}
 			if bits := floats.ResultBits(); bits != 0 {
 				// The FP result register may lie outside the FP pool.
-				resultReg, ok := floatRegisterNamed(target.Architecture(), effect.ResultRegister)
+				resultReg, ok := floatRegisterNamed(target.Architecture(), resultRegister(&effect))
 				if !ok || program.Values[ins.Dst].Class != backend.Float {
 					return physicalProgram{}, 0, registerWrites{}, ErrBackendLimit
 				}
@@ -1817,7 +1816,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 					allocationCheck.defined(ins.Dst, result)
 				}
 			} else {
-				resultReg, ok := physicalByName(effect.ResultRegister)
+				resultReg, ok := physicalByName(resultRegister(&effect))
 				if !ok {
 					return physicalProgram{}, 0, registerWrites{}, ErrBackendLimit
 				}

@@ -5,6 +5,7 @@ package scenariofuzz
 import (
 	"encoding/binary"
 	"fmt"
+	"github.com/moriyoshi/nyanjit/ir"
 	"reflect"
 	"runtime"
 	"testing"
@@ -84,7 +85,7 @@ func compareScenarioTrace(want, got []scenarioCall) error {
 
 // buildScenarioRecorder binds its trace buffer as a constant. Arguments need
 // no reserved context slot, so the same recorder also accepts corpus callees.
-func buildScenarioRecorder(t *testing.T, buf *scenarioTraceBuffer, id uint64, widths []uint8, floats abi.FloatPassing) (*execution.Code, uint64) {
+func buildScenarioRecorder(t *testing.T, buf *scenarioTraceBuffer, id uint64, widths []uint8, floats uint64) (*execution.Code, uint64) {
 	t.Helper()
 	c, addr, err := buildScenarioRecorderChecked(buf, id, widths, floats)
 	if err != nil {
@@ -92,7 +93,7 @@ func buildScenarioRecorder(t *testing.T, buf *scenarioTraceBuffer, id uint64, wi
 	}
 	return c, addr
 }
-func buildScenarioRecorderChecked(buf *scenarioTraceBuffer, id uint64, widths []uint8, floats abi.FloatPassing) (*execution.Code, uint64, error) {
+func buildScenarioRecorderChecked(buf *scenarioTraceBuffer, id uint64, widths []uint8, floats uint64) (*execution.Code, uint64, error) {
 	if len(widths) > scenarioMaxArgs {
 		return nil, 0, fmt.Errorf("recorder arity %d exceeds%d", len(widths), scenarioMaxArgs)
 	}
@@ -122,7 +123,18 @@ func buildScenarioRecorderChecked(buf *scenarioTraceBuffer, id uint64, widths []
 	if err != nil {
 		return nil, 0, err
 	}
-	code, err := n.Compile(p, compile.TargetSpec{}, compile.Func{ABI: abi.C, Floats: floats, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 32768}})
+	if floats != 0 {
+		sig, err := markedSignature(widths, floats, nil)
+		if err != nil {
+			return nil, 0, err
+		}
+		q := p.Clone()
+		q.Signature = sig
+		if p, err = ir.SealOwned(q); err != nil {
+			return nil, 0, err
+		}
+	}
+	code, err := n.Compile(p, compile.TargetSpec{}, compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 32768}})
 	if err != nil {
 		return nil, 0, err
 	}

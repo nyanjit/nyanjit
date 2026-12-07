@@ -49,7 +49,14 @@ type Program struct {
 	Instructions   []Instruction
 	ScopeExits     []ScopeExit
 	Control        *Control
-	Arity          int
+	// Signature describes the entry: Params, one word per OpParam, and Results,
+	// one word per returned value. A nil list is derived as WordUnsigned words
+	// of the IR widths; a listed word must have the IR value's width.
+	// Validation also requires a WordPointer for each parameter with a
+	// ParameterTypes entry (which a derived list gives it), at most one
+	// result word or a 128-bit result's two 64-bit WordUnsigned halves, and
+	// listed results that every return matches.
+	Signature abi.Signature
 	// Result must name a value. Control programs may use -1 (no global result).
 	Result int
 	// ResultParts contains the low and high 64-bit value IDs for a 128-bit
@@ -72,9 +79,6 @@ func (p *Program) Validate() error { return p.validate(nil) }
 func (p *Program) validate(regions *[]int) error {
 	if p == nil {
 		return invalidRule("nil program")
-	}
-	if len(p.ParameterTypes) != 0 && len(p.ParameterTypes) != p.Arity {
-		return invalidRule("ParameterTypes has %d entries for arity %d", len(p.ParameterTypes), p.Arity)
 	}
 	for _, typ := range p.ParameterTypes {
 		if typ != nil && typ.Kind() != reflect.Struct && typ.Kind() != reflect.Array && typ.Kind() != reflect.Slice && typ.Kind() != reflect.Pointer {
@@ -140,7 +144,7 @@ func (p *Program) Clone() *Program {
 		Variables:      make([]Variable, len(p.Variables)),
 		Instructions:   make([]Instruction, len(p.Instructions)),
 		ScopeExits:     make([]ScopeExit, len(p.ScopeExits)),
-		Control:        cloneControl(p.Control), Arity: p.Arity, Result: p.Result,
+		Control:        cloneControl(p.Control), Signature: p.Signature.Clone(), Result: p.Result,
 		ResultParts: append([]int(nil), p.ResultParts...),
 		StackAreas:  append([]StackArea(nil), p.StackAreas...),
 	}
@@ -160,9 +164,9 @@ func (p *Program) Clone() *Program {
 
 func validateProgram(spec *Program, regionsOut *[]int) error {
 	var inputBuffer [4]int
-	if spec.Arity < 0 || len(spec.Instructions) == 0 ||
+	if len(spec.Instructions) == 0 ||
 		spec.Control == nil && (spec.Result < 0 || spec.Result >= len(spec.Instructions)) {
-		return invalidRule("program needs a nonnegative arity, instructions, and a Result in range")
+		return invalidRule("program needs instructions and a Result in range")
 	}
 	if spec.Control == nil || spec.Result != -1 {
 		if spec.Result < 0 || spec.Result >= len(spec.Instructions) || !variableValue(spec.Instructions[spec.Result]) {
@@ -455,11 +459,15 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 					return invalidAt(spec.Instructions, index, "call argument %d is not a preceding value", id)
 				}
 			}
-			if err := validateCallEffect(ins.Op, ins.Effect); err != nil {
+			results := 1
+			if ins.Signature != nil {
+				results = len(ins.Signature.Results)
+			}
+			if err := validateCallEffect(ins.Op, ins.Effect, results); err != nil {
 				return atInstruction(err, spec.Instructions, index)
 			}
-			if ins.Imm != 0 {
-				if err := validateCallFloats(spec.Instructions, index); err != nil {
+			if ins.Op != OpSyscall {
+				if err := validateCallSignature(spec.Instructions, index); err != nil {
 					return err
 				}
 			}
@@ -518,8 +526,26 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 			return invalidRule("scope %d: not nested in parent scope %d", exit.ID, exit.Parent)
 		}
 	}
-	if parameters != spec.Arity {
-		return invalidRule("parameter count %d differs from arity %d", parameters, spec.Arity)
+	if len(spec.ParameterTypes) != 0 && len(spec.ParameterTypes) != parameters {
+		return invalidRule("ParameterTypes has %d entries for %d parameters", len(spec.ParameterTypes), parameters)
+	}
+	if spec.Signature.Params != nil || spec.Signature.Results != nil {
+		widths := make([]uint8, 0, parameters)
+		for index := range spec.Instructions {
+			if ins := &spec.Instructions[index]; ins.Op == OpParam {
+				width := instructionWidth(ins)
+				if ins.Type.Kind == VectorKind {
+					width = 0
+				}
+				widths = append(widths, width)
+			}
+		}
+		if err := validateEntrySignature(spec, widths); err != nil {
+			return err
+		}
+	}
+	if err := validateUnspecifiedCallUses(spec); err != nil {
+		return err
 	}
 
 	if control := spec.Control; control != nil {
@@ -788,8 +814,8 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 		}
 		// The entry block's OpParams read the arguments where the ABI put
 		// them, which no edge restores.
-		if spec.Arity > 0 && incoming[0] != 0 {
-			return invalidRule("an edge enters the entry block, which reads the %d entry parameters", spec.Arity)
+		if parameters > 0 && incoming[0] != 0 {
+			return invalidRule("an edge enters the entry block, which reads the %d entry parameters", parameters)
 		}
 		if len(outer) != 0 {
 			graph := newBlockGraph(control)
@@ -896,35 +922,10 @@ func validatePredicate(root *PredicateExpr, validValue func(int) bool, values []
 	return nil
 }
 
-// validateCallFloats checks the abi.FloatPassing in a call's Imm: marks only
-// for arguments that exist, each 32 or 64 bits wide, and one result width,
-// which the call's own width must match. System calls take none.
-func validateCallFloats(instructions []Instruction, index int) error {
-	ins := &instructions[index]
-	floats := abi.FloatPassing(ins.Imm)
-	arguments := len(ins.Args) - 1
-	switch {
-	case ins.Op == OpSyscall:
-		return invalidAt(instructions, index, "system call has float passing")
-	case floats&abi.FloatResult32 != 0 && floats&abi.FloatResult64 != 0:
-		return invalidAt(instructions, index, "call marks both float result widths")
-	case arguments < 62 && uint64(floats)&(1<<62-1)>>arguments != 0:
-		return invalidAt(instructions, index, "call marks a float argument it does not pass")
-	case floats.ResultBits() != 0 && instructionWidth(ins) != floats.ResultBits():
-		return invalidAt(instructions, index, "call with a %d-bit float result has %d bits", floats.ResultBits(), instructionWidth(ins))
-	}
-	for n, id := range ins.Args[1:] {
-		if width := instructionWidth(&instructions[id]); floats.Argument(n) && width != 32 && width != 64 {
-			return invalidAt(instructions, index, "float argument %d has %d bits", n, width)
-		}
-	}
-	return nil
-}
-
 // validateCallEffect checks the parts of a custom call effect that no target
 // could accept. Lowering still matches the remaining fields against the
 // selected target's calling convention.
-func validateCallEffect(op Opcode, effect *abi.CallEffect) error {
+func validateCallEffect(op Opcode, effect *abi.CallEffect, results int) error {
 	if effect == nil {
 		return nil
 	}
@@ -942,18 +943,23 @@ func validateCallEffect(op Opcode, effect *abi.CallEffect) error {
 		return invalid("has no architecture")
 	case effect.NumberRegister != "":
 		return invalid("has a system call number register")
-	case effect.ResultRegister == "" && len(effect.ResultLocation.Words) == 0:
+	case results == 0:
+		return nil
+	case len(effect.ResultLocations) == 0 || len(effect.ResultLocations[0].Words) == 0:
 		return invalid("describes no result")
-	case effect.ResultRegister == "":
+	}
+	result := abi.SingleRegister(effect.ResultLocations[0])
+	if result == "" {
 		return nil
 	}
 	for _, name := range effect.ClobberedRegisters {
-		if name == effect.ResultRegister {
+		if name == result {
 			return nil
 		}
 	}
+	float := len(effect.Signature.Results) != 0 && effect.Signature.Results[0].Kind == abi.WordFloat
 	for _, name := range effect.ClobberedFPRegisters {
-		if effect.Floats.ResultBits() != 0 && name == effect.ResultRegister {
+		if float && name == result {
 			return nil
 		}
 	}

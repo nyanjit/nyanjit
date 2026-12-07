@@ -20,7 +20,7 @@ import (
 func edgeHoistBuild(live bool) (*ir.SealedProgram, error) {
 	pb := ir.NewProgramBuilder()
 	e := pb.Entry()
-	x, y := pb.Param(e, ir.Scalar(64)), pb.Param(e, ir.Scalar(64))
+	x, y := pb.Param(e, abi.Word{Bits: 64}), pb.Param(e, abi.Word{Bits: 64})
 	add := func(b ir.Block, ins ir.Instruction) int { return pb.Append(b, ins) }
 	k := func(b ir.Block, v uint64) int { return add(b, ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: v}) }
 	a := add(e, ir.Instruction{Op: ir.OpAdd, Bits: 64, A: x, B: k(e, 1)})
@@ -63,7 +63,7 @@ func edgeHoistModel(live bool, x, y uint64) uint64 {
 func edgeHoistLoopBuild(extra int) (*ir.SealedProgram, error) {
 	pb := ir.NewProgramBuilder()
 	e := pb.Entry()
-	x, y := pb.Param(e, ir.Scalar(64)), pb.Param(e, ir.Scalar(64))
+	x, y := pb.Param(e, abi.Word{Bits: 64}), pb.Param(e, abi.Word{Bits: 64})
 	add := func(b ir.Block, ins ir.Instruction) int { return pb.Append(b, ins) }
 	k := func(b ir.Block, v uint64) int { return add(b, ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: v}) }
 	types := []ir.Type{ir.Scalar(64)}
@@ -116,7 +116,7 @@ func edgeHoistLoopModel(extra int, x, y uint64) uint64 {
 func edgeHoistFloatBuild() (*ir.SealedProgram, error) {
 	pb := ir.NewProgramBuilder()
 	e := pb.Entry()
-	x, y := pb.Param(e, ir.Scalar(64)), pb.Param(e, ir.Scalar(64))
+	x, y := pb.Param(e, abi.Word{Bits: 64}), pb.Param(e, abi.Word{Bits: 64})
 	add := func(b ir.Block, ins ir.Instruction) int { return pb.Append(b, ins) }
 	k := func(b ir.Block, v uint64) int { return add(b, ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: v}) }
 	kf := add(e, ir.Instruction{Op: ir.OpFFromSigned, Bits: 64, A: y})
@@ -210,7 +210,7 @@ func endsInReturn(l string) bool {
 func edgeHoistFlagsBuild() (*ir.SealedProgram, error) {
 	pb := ir.NewProgramBuilder()
 	e := pb.Entry()
-	x, y := pb.Param(e, ir.Scalar(64)), pb.Param(e, ir.Scalar(64))
+	x, y := pb.Param(e, abi.Word{Bits: 64}), pb.Param(e, abi.Word{Bits: 64})
 	add := func(b ir.Block, ins ir.Instruction) int { return pb.Append(b, ins) }
 	k := func(b ir.Block, v uint64) int { return add(b, ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: v}) }
 	blkA, blkB, blkR := pb.NewBlock(), pb.NewBlock(), pb.NewBlock()

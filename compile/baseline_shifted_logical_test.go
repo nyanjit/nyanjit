@@ -39,7 +39,7 @@ func shiftedLogicalShapes() []shiftedLogicalShape {
 func shiftedLogicalBuild(s shiftedLogicalShape) (*ir.SealedProgram, error) {
 	pb := ir.NewProgramBuilder()
 	e := pb.Entry()
-	x, y := pb.Param(e, ir.Scalar(s.bits)), pb.Param(e, ir.Scalar(s.bits))
+	x, y := pb.Param(e, abi.Word{Bits: s.bits}), pb.Param(e, abi.Word{Bits: s.bits})
 	sh := pb.Append(e, ir.Instruction{Op: ir.OpShiftLeft, Bits: s.bits, A: x, Imm: s.k})
 	a, b := sh, y
 	if s.swapped {
@@ -112,7 +112,7 @@ func TestBaselineShiftedLogicalListing(t *testing.T) {
 func byteGatherBuild() (*ir.SealedProgram, error) {
 	pb := ir.NewProgramBuilder()
 	e := pb.Entry()
-	p := pb.Param(e, ir.Scalar(64))
+	p := pb.Param(e, abi.Word{Bits: 64})
 	widen := func(v int) int { return pb.Append(e, ir.Instruction{Op: ir.OpCastUnsigned, Bits: 32, A: v}) }
 	hi := widen(pb.Append(e, ir.Instruction{Op: ir.OpLoad8, Bits: 8, A: p}))
 	lo := widen(pb.Append(e, ir.Instruction{Op: ir.OpLoad8, Bits: 8, A: pb.Append(e, ir.Instruction{Op: ir.OpAdd, Bits: 64, A: p, B: pb.Append(e, ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: 1})})}))

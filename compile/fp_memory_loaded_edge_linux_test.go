@@ -28,9 +28,9 @@ func TestLoadedFloat32SlotToGeneralLabelHome(t *testing.T) {
 					pb := ir.NewProgramBuilder()
 					entry := pb.Entry()
 					typ := ir.Scalar(32)
-					x := pb.Param(entry, ir.Scalar(uint8(unsafe.Sizeof(uintptr(0))*8)))
-					y := pb.Param(entry, typ)
-					z := pb.Param(entry, typ)
+					x := pb.Param(entry, abi.Word{Bits: uint8(unsafe.Sizeof(uintptr(0)) * 8)})
+					y := pb.Param(entry, abi.Word{Bits: typ.LaneBits})
+					z := pb.Param(entry, abi.Word{Bits: typ.LaneBits})
 					con := func(bits uint64) int { return pb.Append(entry, ir.Instruction{Op: ir.OpConst, Bits: 32, Imm: bits}) }
 					binary := func(op ir.Opcode, a, b int) int {
 						return pb.Append(entry, ir.Instruction{Op: op, Bits: 32, A: a, B: b})

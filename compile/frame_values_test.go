@@ -35,7 +35,7 @@ func frameValueProgram(t *testing.T, o ir.Opcode, bits uint8, call, large bool) 
 		code = append(code, ir.Instruction{Op: ir.OpAdd, A: result, B: v, Bits: bits})
 		result = len(code) - 1
 	}
-	p, err := ir.Seal(&ir.Program{Arity: 1, Instructions: code, Result: result})
+	p, err := ir.Seal(&ir.Program{Instructions: code, Result: result})
 	if err != nil {
 		t.Fatal(err)
 	}

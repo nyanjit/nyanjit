@@ -97,7 +97,7 @@ func makeLoweringInput(program ir.Input, deferHomes, promote bool, options ...co
 		view:   input.view,
 		source: snapshot, fallbackSource: original, origin: &input.view, homes: homes, facts: facts,
 		code: snapshot.Instructions, leaves: snapshot.ScopeExits, vectorOperations: vectorOperations,
-		arity: snapshot.Arity, result: snapshot.Result, resultParts: snapshot.ResultParts,
+		arity: len(paramBits), result: snapshot.Result, resultParts: snapshot.ResultParts,
 		paramBits: paramBits, promoted: promoted, threaded: threaded,
 	}
 	if snapshot.Control != nil {
@@ -261,7 +261,63 @@ func promotedSource(program *ir.Program) (*ir.Program, *programFacts, error) {
 func sealedView(sealed *ir.SealedProgram, view *ir.Program) {
 	*view = ir.Program{
 		ParameterTypes: sealed.ParameterTypes(), Finalizers: sealed.Finalizers(), Variables: sealed.Variables(), Instructions: sealed.Instructions(),
-		ScopeExits: sealed.ScopeExits(), Control: sealed.Control(), Arity: sealed.Arity(), Result: sealed.Result(),
+		ScopeExits: sealed.ScopeExits(), Control: sealed.Control(), Signature: viewSignature(sealed), Result: sealed.Result(),
 		ResultParts: sealed.ResultParts(), StackAreas: sealed.StackAreas(),
 	}
+}
+
+// viewSignature returns a Signature equivalent to sealed's listing for a
+// view that passes may seal again: its derived parameter words, which always
+// fit the IR, and its result words only when they list a kind other than
+// WordUnsigned, so a derived result list (the widest of returns that may
+// differ in width) is derived again rather than checked as listed.
+func viewSignature(sealed *ir.SealedProgram) abi.Signature {
+	sig := sealed.Signature()
+	for _, w := range sig.Results {
+		if w.Kind != abi.WordUnsigned {
+			return sig
+		}
+	}
+	sig.Results = nil
+	return sig
+}
+
+// derivedSignature returns p's entry Signature with a nil Results derived
+// as ir derives it: one WordUnsigned word of the returned values' width (the
+// widest return), a 128-bit result's two halves, or none without a return.
+// Its Params are listed (viewSignature).
+func derivedSignature(p *ir.Program) abi.Signature {
+	sig := p.Signature
+	if sig.Results != nil {
+		return sig
+	}
+	width := func(id int) uint8 {
+		if id < 0 || id >= len(p.Instructions) {
+			return 0
+		}
+		return instructionBits(p.Instructions[id])
+	}
+	pair, bits := len(p.ResultParts) != 0, uint8(0)
+	if p.Control == nil {
+		bits = width(p.Result)
+	} else {
+		for _, step := range p.Control.Steps {
+			if !step.IsLabel && step.Term == ir.TermReturn {
+				pair = pair || len(step.ResultParts) != 0
+				bits = max(bits, width(step.Result))
+			}
+		}
+		if bits == 0 && !pair {
+			bits = width(p.Result)
+		}
+	}
+	switch {
+	case pair:
+		sig.Results = []abi.Word{{Bits: 64}, {Bits: 64}}
+	case bits != 0:
+		sig.Results = []abi.Word{{Bits: bits}}
+	default:
+		sig.Results = []abi.Word{}
+	}
+	return sig
 }

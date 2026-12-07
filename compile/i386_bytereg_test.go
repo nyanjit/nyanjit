@@ -131,7 +131,7 @@ func TestI386BytePreference(t *testing.T) {
 // address plus one, two byte stores of which the second's value lives on in
 // a register without a byte form, and loads the 64 bits at the address.
 func i386BigEndianStore16() (*ir.SealedProgram, error) {
-	return ir.Seal(&ir.Program{Arity: 2, Result: 5, Instructions: []ir.Instruction{
+	return ir.Seal(&ir.Program{Result: 5, Instructions: []ir.Instruction{
 		{Op: ir.OpParam, Bits: 64},
 		{Op: ir.OpParam, Bits: 16},
 		{Op: ir.OpConst, Bits: 64, Imm: 1},

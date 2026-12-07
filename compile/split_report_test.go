@@ -32,7 +32,7 @@ var splitWrites = map[string]struct {
 // clobber), at both tiers and in the SSA pipeline,
 // for Go and C entries on every target.
 func TestSplitReportClobbers(t *testing.T) {
-	p := &ir.Program{Arity: 1, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 64}, {Op: ir.OpConst, Bits: 64, Imm: 1}, {Op: ir.OpAdd, Bits: 64, A: 0, B: 1}}, Result: 2}
+	p := &ir.Program{Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 64}, {Op: ir.OpConst, Bits: 64, Imm: 1}, {Op: ir.OpAdd, Bits: 64, A: 0, B: 1}}, Result: 2}
 	for arch, want := range splitWrites {
 		effect, err := cachedCallEffect(abi.CallSpec{Architecture: arch, Kind: abi.FunctionCall, ABI: abi.Go})
 		if err != nil {

@@ -91,8 +91,8 @@ func PreflightCall(spec abi.CallSpec) (abi.CallEffect, error) {
 	case errors.Is(err, abi.ErrInvalidSpec):
 		return abi.CallEffect{}, fmt.Errorf("%w: %w", ErrInvalidFunction, err)
 	case errors.Is(err, abi.ErrBackendLimit):
-		if limit, detail := callArgumentLimit(spec); spec.ArgumentCount > limit {
-			return abi.CallEffect{}, &LimitError{Kind: LimitArguments, Needed: spec.ArgumentCount, Limit: limit, Arch: spec.Architecture, Detail: detail}
+		if limit, detail := callArgumentLimit(spec); len(spec.Signature.Params) > limit {
+			return abi.CallEffect{}, &LimitError{Kind: LimitArguments, Needed: len(spec.Signature.Params), Limit: limit, Arch: spec.Architecture, Detail: detail}
 		}
 		return abi.CallEffect{}, fmt.Errorf("%w: %w", ErrBackendLimit, err)
 	case errors.Is(err, abi.ErrUnsupportedABI):

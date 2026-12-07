@@ -164,7 +164,7 @@ func TestNarrowMemoryDataPressure(t *testing.T) {
 // loaded value must survive legalization and memory scheduling unchanged.
 func TestNarrowMemoryEndianAndOrdering(t *testing.T) {
 	for _, flavor := range []abi.Flavor{abi.C, abi.Go} {
-		p := &ir.Program{Arity: 2, Result: 6, Instructions: []ir.Instruction{
+		p := &ir.Program{Result: 6, Instructions: []ir.Instruction{
 			{Op: ir.OpParam, Bits: builder.NativeBits}, {Op: ir.OpParam, Bits: 64},
 			{Op: ir.OpConst, Bits: builder.NativeBits, Imm: 1}, {Op: ir.OpAdd, Bits: builder.NativeBits, A: 0, B: 2},
 			{Op: ir.OpLoad32, Bits: 32, A: 0, ByteOrder: ir.ByteOrderBigEndian},

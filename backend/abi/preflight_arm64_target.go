@@ -5,17 +5,16 @@ func preflightARM64Call(spec CallSpec) (CallEffect, error) {
 		Architecture:   "arm64",
 		Kind:           spec.Kind,
 		ABI:            spec.ABI,
-		ResultRegister: "X0",
 		FlagsClobbered: true,
 		MayReadMemory:  true,
 		MayWriteMemory: true,
 		Precision:      EffectConservative,
 	}
-	if spec.ArgumentCount > 0 {
-		effect.ArgumentRegisters = make([]string, 0, spec.ArgumentCount)
+	if len(spec.Signature.Params) > 0 {
+		effect.ArgumentRegisters = make([]string, 0, len(spec.Signature.Params))
 	}
 	effect.ClobberedRegisters = make([]string, 0, 28)
-	for i := 0; i < spec.ArgumentCount; i++ {
+	for i := 0; i < len(spec.Signature.Params); i++ {
 		effect.ArgumentRegisters = append(effect.ArgumentRegisters, registerNamesX[i])
 	}
 	if spec.Kind == SystemCall {

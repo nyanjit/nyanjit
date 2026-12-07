@@ -13,7 +13,7 @@ import (
 func TestARM64MulAddResultWidth(t *testing.T) {
 	WithSSAPipeline(t) // SSA pipeline until the baseline engine has arm64 MADD W fusion (TODO.md)
 	for _, width := range []uint8{32, 64} {
-		p := &ir.Program{Arity: 3, Result: 5, Instructions: []ir.Instruction{
+		p := &ir.Program{Result: 5, Instructions: []ir.Instruction{
 			{Op: ir.OpParam, Bits: width}, {Op: ir.OpParam, Bits: width}, {Op: ir.OpParam, Bits: width},
 			{Op: ir.OpMul, Bits: width, A: 0, B: 1}, {Op: ir.OpAdd, Bits: width, A: 3, B: 2}, {Op: ir.OpCastUnsigned, Bits: 64, A: 4},
 		}}
@@ -70,7 +70,7 @@ func TestARM64WordSignResultWidth(t *testing.T) {
 	WithSSAPipeline(t) // SSA pipeline until the baseline engine has arm64 W-form sign extensions (TODO.md)
 	for _, from := range []uint64{8, 16} {
 		for _, result := range []uint8{32, 64} {
-			p := &ir.Program{Arity: 1, Result: 2, Instructions: []ir.Instruction{
+			p := &ir.Program{Result: 2, Instructions: []ir.Instruction{
 				{Op: ir.OpParam, Bits: 32}, {Op: ir.OpSignExtend, Bits: result, A: 0, Imm: from}, {Op: ir.OpCastUnsigned, Bits: 64, A: 1},
 			}}
 			u, err := lowerUnit(p, TargetSpec{Architecture: "arm64"}, Func{ABI: abi.C, Stack: StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}})

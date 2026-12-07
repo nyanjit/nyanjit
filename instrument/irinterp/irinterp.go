@@ -56,8 +56,10 @@ type Call struct {
 	// Target is the call target address, or the system call number.
 	Target uint64
 	Args   []uint64 // the remaining arguments, each at its value width
-	// Floats is the call's float passing (its Imm); system calls have none.
-	Floats abi.FloatPassing
+	// Signature is the call's: its Signature, or for a call without one,
+	// WordUnsigned words of the argument widths and one of the call's width.
+	// System calls and tail calls have none.
+	Signature abi.Signature
 }
 
 // Options configures Run. A nil *Options is the zero value.
@@ -648,7 +650,16 @@ func (m *machine) scalar(i int, ins *ir.Instruction) error {
 				args[n-1] = vals[id].x
 			}
 		}
-		x, err := m.opts.Call(Call{Op: ins.Op, Index: i, Target: vals[ins.Args[0]].x, Args: args, Floats: abi.FloatPassing(ins.Imm)})
+		var sig abi.Signature
+		if ins.Signature != nil {
+			sig = ins.Signature.Clone()
+		} else if ins.Op != ir.OpSyscall {
+			sig.Results = []abi.Word{{Bits: w}}
+			for _, id := range ins.Args[1:] {
+				sig.Params = append(sig.Params, abi.Word{Bits: width(&m.ops[id])})
+			}
+		}
+		x, err := m.opts.Call(Call{Op: ins.Op, Index: i, Target: vals[ins.Args[0]].x, Args: args, Signature: sig})
 		if err != nil {
 			return err
 		}

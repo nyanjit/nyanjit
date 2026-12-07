@@ -28,7 +28,7 @@ func swapLoop() *genFunction {
 	g := &genFunction{constants: map[int]uint64{}, calls: map[int]*abi.CallEffect{}, returns: map[int]bool{}}
 	g.config = Config{Registers: named(gprs(3), names(3)), SlotLimit: 16}
 	g.values = make([]Value, 4) // x0 x1 entry, a2 b3 loop parameters
-	g.layout = abi.EntryLayout{Arguments: []abi.ValueLocation{registerLoc("r0"), registerLoc("r1")}, Result: registerLoc("r0")}
+	g.layout = abi.EntryLayout{Arguments: []abi.ValueLocation{registerLoc("r0"), registerLoc("r1")}, Results: []abi.ValueLocation{registerLoc("r0")}}
 	g.ops = [][]Operand{
 		{},                       // entry: jump
 		{{Value: 2}, {Value: 3}}, // loop: branch reading both
@@ -86,7 +86,7 @@ func TestBatchSwapsParameterSlots(t *testing.T) {
 	g := swapLoop()
 	g.config.Registers = named(gprs(1), names(1))
 	g.layout = abi.EntryLayout{Arguments: []abi.ValueLocation{registerLoc("r0"), {Words: []abi.WordLocation{{Storage: abi.Stack, StackOffset: 8}}}},
-		Result: registerLoc("r0")}
+		Results: []abi.ValueLocation{registerLoc("r0")}}
 	// b is read first, so a is in the register at the back edge and b in
 	// its slot: a <- b loads the slot that b <- a stores.
 	g.ops = [][]Operand{{}, {{Value: 3}}, {{Value: 2}}, {{Value: 2}}}
@@ -105,7 +105,7 @@ func TestBatchEdgesWithoutMovesAreEmpty(t *testing.T) {
 	g := &genFunction{constants: map[int]uint64{}, calls: map[int]*abi.CallEffect{}, returns: map[int]bool{}}
 	g.config = Config{Registers: named(gprs(4), names(4)), SlotLimit: 16}
 	g.values = make([]Value, 1)
-	g.layout = abi.EntryLayout{Arguments: []abi.ValueLocation{registerLoc("r0")}, Result: registerLoc("r0")}
+	g.layout = abi.EntryLayout{Arguments: []abi.ValueLocation{registerLoc("r0")}, Results: []abi.ValueLocation{registerLoc("r0")}}
 	g.ops = [][]Operand{{{Value: 0}}, {}, {}, {{Value: 0}}}
 	g.returns[3] = true
 	g.blocks = []Block{{Start: 0, End: 1, Params: []int{0}}, {Start: 1, End: 2}, {Start: 2, End: 3}, {Start: 3, End: 4}}
@@ -145,7 +145,7 @@ func passThroughLoop(registers int) *genFunction {
 	g := &genFunction{constants: map[int]uint64{}, calls: map[int]*abi.CallEffect{}, returns: map[int]bool{}}
 	g.config = Config{Registers: named(gprs(registers), names(registers)), SlotLimit: 16}
 	g.values = make([]Value, 3) // a0 b1 entry, t2
-	g.layout = abi.EntryLayout{Arguments: []abi.ValueLocation{registerLoc("r0"), registerLoc("r1")}, Result: registerLoc("r0")}
+	g.layout = abi.EntryLayout{Arguments: []abi.ValueLocation{registerLoc("r0"), registerLoc("r1")}, Results: []abi.ValueLocation{registerLoc("r0")}}
 	g.ops = [][]Operand{{}, {{Value: 0}}, {{Value: 2, Def: true}}, {{Value: 2}}, {{Value: 1}}}
 	g.returns[4] = true
 	g.blocks = []Block{{Start: 0, End: 1, Params: []int{0, 1}}, {Start: 1, End: 4}, {Start: 4, End: 5}}
@@ -189,7 +189,7 @@ func TestBatchKeepsLoopValuesInRegisters(t *testing.T) {
 func TestBatchReport(t *testing.T) {
 	g := swapLoop()
 	g.config.Registers = named(testRegisters(5, 3<<3), []string{"a", "b", "c", "v0", "v1"})
-	g.layout = abi.EntryLayout{Arguments: []abi.ValueLocation{registerLoc("a"), registerLoc("b")}, Result: registerLoc("a")}
+	g.layout = abi.EntryLayout{Arguments: []abi.ValueLocation{registerLoc("a"), registerLoc("b")}, Results: []abi.ValueLocation{registerLoc("a")}}
 	// A call clobbering c and v1 between the loop and the exit.
 	g.ops[2] = []Operand{{Value: 2}}
 	g.ops = append(g.ops[:2], []Operand{}, g.ops[2])

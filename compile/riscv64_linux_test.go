@@ -267,7 +267,7 @@ func TestRISCV64OutboundCCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	caller, err := execution.NewCode(bytes, execution.CodeOptions{ABI: abi.C, Arity: 1}, nil)
+	caller, err := execution.NewCode(bytes, execution.CodeOptions{ABI: abi.C, Signature: nativeSignature(1)}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -459,7 +459,7 @@ func TestLoopConstantHomesBudget(t *testing.T) {
 func loopToLoopProgram(t *testing.T) *ir.SealedProgram {
 	pb := ir.NewProgramBuilder()
 	e := pb.Entry()
-	n, x := pb.Param(e, ir.Scalar(64)), pb.Param(e, ir.Scalar(64))
+	n, x := pb.Param(e, abi.Word{Bits: 64}), pb.Param(e, abi.Word{Bits: 64})
 	a, b := pb.NewBlock(ir.Scalar(64), ir.Scalar(64)), pb.NewBlock(ir.Scalar(64), ir.Scalar(64))
 	bodyA, bodyB, exit := pb.NewBlock(), pb.NewBlock(), pb.NewBlock()
 	loop := func(header, body ir.Block, scale, offset float64) (counter, value int) {

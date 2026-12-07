@@ -7,14 +7,13 @@ import (
 	"unsafe"
 
 	n "github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/ir"
 )
 
 type scenarioEnv struct {
 	targets [2]uint64
 	widths  [2][]uint8
-	floats  [2]abi.FloatPassing
+	floats  [2]uint64
 	goCall  bool
 }
 type scenarioMeta struct {
@@ -85,7 +84,7 @@ func scenarioProgram(shape int, seed int64, size int, env scenarioEnv) (*ir.Seal
 			if i > 0 && w != 32 {
 				meta.MixedWidths++
 			}
-			if env.floats[which].Argument(i) {
+			if env.floats[which]&fArg(i) != 0 {
 				meta.FloatArgs++
 			}
 		}
@@ -97,7 +96,7 @@ func scenarioProgram(shape int, seed int64, size int, env scenarioEnv) (*ir.Seal
 		if env.goCall {
 			out = b.CallGo(b.ConstNative(uintptr(env.targets[which])), args...)
 		} else {
-			out = b.CallCWithFloats(target, env.floats[which], args...)
+			out = floatCall(b, target, env.floats[which], args...)
 		}
 		meta.Calls++
 		result := b.CastUnsigned(out, 32)

@@ -2,6 +2,7 @@ package ir
 
 import (
 	"errors"
+	"github.com/moriyoshi/nyanjit/backend/abi"
 	"testing"
 )
 
@@ -9,7 +10,7 @@ import (
 // CheckpointStart of record, then a Resume of it with value. edit adjusts it
 // before validation.
 func checkpointProgram(bits uint8, edit func(p *Program, step *ControlStep)) *Program {
-	p := &Program{Arity: 5, Instructions: []Instruction{
+	p := &Program{Instructions: []Instruction{
 		{Op: OpParam, Bits: bits}, {Op: OpParam, Bits: bits}, {Op: OpParam, Bits: bits}, {Op: OpParam, Bits: bits}, {Op: OpParam, Bits: bits},
 		{Op: OpCheckpoint, A: 0, B: 1, Bits: bits},
 		{Op: OpCheckpointStart, Args: []int{0, 3, 4, 1}},
@@ -119,8 +120,8 @@ func TestCheckpointOperands(t *testing.T) {
 func TestProgramBuilderResume(t *testing.T) {
 	pb := NewProgramBuilder()
 	entry := pb.Entry()
-	record := pb.Param(entry, Scalar(64))
-	value := pb.Param(entry, Scalar(64))
+	record := pb.Param(entry, abi.Word{Bits: 64})
+	value := pb.Param(entry, abi.Word{Bits: 64})
 	address := pb.Append(entry, Instruction{Op: OpConst, Imm: 0x1000})
 	key := pb.Append(entry, Instruction{Op: OpLoad64, A: address})
 	resumed := pb.NewBlock()
@@ -156,14 +157,14 @@ func TestProgramBuilderResume(t *testing.T) {
 	// The ProgramBuilder checks operands as it goes, and Seal validates the key.
 	pb = NewProgramBuilder()
 	entry = pb.Entry()
-	record = pb.Param(entry, Scalar(64))
+	record = pb.Param(entry, abi.Word{Bits: 64})
 	pb.Resume(entry, record, record, 7)
 	if _, err := pb.Seal(); !errors.Is(err, ErrInvalidProgram) {
 		t.Errorf("undefined key: %v", err)
 	}
 	pb = NewProgramBuilder()
 	entry = pb.Entry()
-	record = pb.Param(entry, Scalar(64))
+	record = pb.Param(entry, abi.Word{Bits: 64})
 	constant := pb.Append(entry, Instruction{Op: OpConst, Imm: 7})
 	pb.Resume(entry, record, record, constant)
 	if _, err := pb.Seal(); !errors.Is(err, ErrInvalidProgram) {

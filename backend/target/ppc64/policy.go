@@ -39,7 +39,7 @@ func NewPolicyForCPU(profile abi.PPC64Profile, stack abi.StackPractice, cpu abi.
 	if err != nil {
 		return Policy{}, err
 	}
-	if _, err := profile.ClassifyEntry(0); err != nil {
+	if _, err := profile.ClassifyEntry(abi.Signature{}); err != nil {
 		return Policy{}, err
 	}
 	if stack != abi.StackNoUse && stack != abi.StackPlatform {

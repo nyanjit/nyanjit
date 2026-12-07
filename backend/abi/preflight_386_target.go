@@ -6,16 +6,21 @@ package abi
 // and EBP, and the result in EAX; the kernel preserves the other registers.
 
 func preflightI386Call(spec CallSpec) (CallEffect, error) {
+	count := len(spec.Signature.Params)
+	results := len(spec.Signature.Results) != 0
 	if spec.Kind == SystemCall {
-		return CallEffect{
+		effect := CallEffect{
 			Architecture: "386", Kind: SystemCall, ABI: spec.ABI,
 			NumberRegister:     "EAX",
-			ArgumentRegisters:  append([]string(nil), []string{"EBX", "ECX", "EDX", "ESI", "EDI", "EBP"}[:spec.ArgumentCount]...),
-			ResultRegister:     "EAX",
+			ArgumentRegisters:  append([]string(nil), []string{"EBX", "ECX", "EDX", "ESI", "EDI", "EBP"}[:count]...),
 			ClobberedRegisters: []string{"EAX"},
 			FlagsClobbered:     true, MayReadMemory: true, MayWriteMemory: true,
 			Precision: EffectPlatformGuaranteed,
-		}, nil
+		}
+		if results {
+			effect.ResultLocations = []ValueLocation{registerValue("EAX")}
+		}
+		return effect, nil
 	}
 	if spec.Kind != FunctionCall {
 		return CallEffect{}, ErrUnsupported
@@ -24,12 +29,9 @@ func preflightI386Call(spec CallSpec) (CallEffect, error) {
 		return CallEffect{}, ErrUnsupportedABI
 	}
 	fp := []string{"XMM0", "XMM1", "XMM2", "XMM3", "XMM4", "XMM5", "XMM6", "XMM7"}
-	words := spec.ArgumentWords
-	if words == nil {
-		words = make([]int, spec.ArgumentCount)
-		for i := range words {
-			words[i] = 1
-		}
+	words := make([]int, count)
+	for i, w := range spec.Signature.Params {
+		words[i] = nativeWords("386", w)
 	}
 	arguments, end, err := stack386Arguments(words, 0, MaxGoCallArgumentsFor("386"))
 	if err != nil {
@@ -38,26 +40,24 @@ func preflightI386Call(spec CallSpec) (CallEffect, error) {
 	if spec.ABI == Go {
 		effect := CallEffect{
 			Architecture: "386", Kind: FunctionCall, ABI: Go,
-			ArgumentRegisters:    make([]string, spec.ArgumentCount),
+			ArgumentRegisters:    make([]string, count),
 			ArgumentLocations:    arguments,
-			ResultLocation:       stackValue(end, end+4),
 			ClobberedRegisters:   []string{"EAX", "EBX", "ECX", "EDX", "EBP", "ESI", "EDI"},
 			ClobberedFPRegisters: append([]string(nil), fp...),
 			FlagsClobbered:       true, MayReadMemory: true, MayWriteMemory: true,
 			RequiresCallStack: true, StackAlignment: 4, Precision: EffectConservative,
 		}
+		if results {
+			effect.ResultLocations = []ValueLocation{stackValue(end, end+4)}
+		}
 		return effect, nil
 	}
 	effect := CallEffect{
-		Architecture:      "386",
-		Kind:              FunctionCall,
-		ABI:               C,
-		ArgumentRegisters: make([]string, spec.ArgumentCount),
-		ArgumentLocations: arguments,
-		ResultLocation: ValueLocation{Words: []WordLocation{
-			{Storage: Register, Register: "EAX"},
-			{Storage: Register, Register: "EDX"},
-		}},
+		Architecture:         "386",
+		Kind:                 FunctionCall,
+		ABI:                  C,
+		ArgumentRegisters:    make([]string, count),
+		ArgumentLocations:    arguments,
 		ClobberedRegisters:   []string{"EAX", "ECX", "EDX"},
 		ClobberedFPRegisters: append([]string(nil), fp...),
 		FlagsClobbered:       true,
@@ -66,6 +66,12 @@ func preflightI386Call(spec CallSpec) (CallEffect, error) {
 		RequiresCallStack:    true,
 		StackAlignment:       16,
 		Precision:            EffectConservative,
+	}
+	if results {
+		effect.ResultLocations = []ValueLocation{{Words: []WordLocation{
+			{Storage: Register, Register: "EAX"},
+			{Storage: Register, Register: "EDX"},
+		}}}
 	}
 	return effect, nil
 }

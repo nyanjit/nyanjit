@@ -3,6 +3,7 @@
 package i386_test
 
 import (
+	"slices"
 	"sync"
 	"testing"
 	"unsafe"
@@ -49,7 +50,7 @@ func buildAtomic(t *testing.T, ins machine.Instruction) func(args ...uintptr) ui
 	if e.Err() != nil {
 		t.Fatalf("%+v: %v", ins, e.Err())
 	}
-	code, err := execution.NewCode(e.Bytes(), execution.CodeOptions{ABI: abi.C, Arity: 5, ArgumentWords: 5}, nil)
+	code, err := execution.NewCode(e.Bytes(), execution.CodeOptions{ABI: abi.C, Signature: abi.Signature{Params: slices.Repeat([]abi.Word{{Bits: 32}}, 5)}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,6 +5,7 @@ package arm64_test
 import (
 	"encoding/binary"
 	"math/rand/v2"
+	"slices"
 	"testing"
 	"unsafe"
 
@@ -36,7 +37,7 @@ func runVector(t *testing.T, ins machine.Instruction, buf *[48]byte) {
 	code = append(code, asm.Bytes()...)
 	code = binary.LittleEndian.AppendUint32(code, 0x3d800800|a) // str qA, [x0, #32]
 	code = binary.LittleEndian.AppendUint32(code, 0xd65f03c0)   // ret
-	program, err := execution.NewCode(code, execution.CodeOptions{ABI: abi.C, Arity: 1}, nil)
+	program, err := execution.NewCode(code, execution.CodeOptions{ABI: abi.C, Signature: abi.Signature{Params: slices.Repeat([]abi.Word{{Bits: 64}}, 1)}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

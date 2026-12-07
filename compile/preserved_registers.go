@@ -81,7 +81,7 @@ func preservedWrites(t machineTarget, written *registerWrites) []physReg {
 	if t.ABIFlavor() != abi.C {
 		return nil
 	}
-	effect, err := cachedCallEffect(abi.CallSpec{Architecture: t.Architecture(), Kind: abi.FunctionCall, ABI: abi.C})
+	effect, err := cachedCall(t.Architecture(), abi.FunctionCall, abi.C, 0, nil, 0)
 	if err != nil {
 		return nil
 	}

@@ -10,7 +10,7 @@ import (
 // TestFinalizersShared checks that Clone, Seal and SealedProgram share one
 // Finalizers list, which execution counts Codes by.
 func TestFinalizersShared(t *testing.T) {
-	p := &ir.Program{Arity: 1, Result: 0, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 64}},
+	p := &ir.Program{Result: 0, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 64}},
 		Finalizers: backend.Finalizers{backend.FinalizerFunc(func() {}), backend.FinalizerFunc(func() {})}}
 	same := func(name string, fs backend.Finalizers) {
 		t.Helper()

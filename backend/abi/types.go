@@ -90,13 +90,17 @@ type EmissionReport struct {
 	GoManaged          bool
 	Stack              StackPractice
 	StackPointer       StackPointerRole
-	ArgumentRegisters  []string
-	ResultRegister     string
-	ArgumentLocations  []ValueLocation
-	ResultLocation     ValueLocation
-	// ResultWords counts logical uint64 words; a scalar uint64 on 386 still
-	// occupies two physical 32-bit registers.
-	ResultWords          int
+	// Signature is the entry's: its parameter and result words.
+	Signature Signature
+	// ArgumentRegisters names each parameter word's register, "" for a
+	// word in memory or in more than one register.
+	ArgumentRegisters []string
+	// ResultRegisters names each result word's register in the same way.
+	ResultRegisters   []string
+	ArgumentLocations []ValueLocation
+	// ResultLocations places each result word. On 386 a scalar integer
+	// result occupies EAX:EDX (C) or the two-word result slot (Go).
+	ResultLocations      []ValueLocation
 	WorkspaceRegister    string
 	ClobberedRegisters   []string
 	ClobberedFPRegisters []string
@@ -120,8 +124,6 @@ type EmissionReport struct {
 	CallStackBytes       int
 	SpillStorage         SpillStorage
 	LoweringStats        LoweringStats
-	// Floats is the entry's float passing.
-	Floats FloatPassing
 }
 
 // CallKind distinguishes ordinary function calls from system calls.
@@ -133,20 +135,19 @@ const (
 )
 
 // CallSpec describes an outbound call for PreflightCall: its convention, kind
-// and argument shape.
+// and the words it passes and returns.
 type CallSpec struct {
 	// Architecture selects the Linux call convention independently of the
 	// host. Empty selects the host platform.
-	Architecture  string
-	Kind          CallKind
-	ABI           Flavor
-	ArgumentCount int
-	// ArgumentWords supplies each argument's native word count. On 386,
-	// nil means one native word per argument. Set two words explicitly for
-	// 64-bit arguments on 386; lowering always supplies actual widths.
-	ArgumentWords []int
-	// Floats places marked words in FP registers. System calls take none.
-	Floats FloatPassing
+	Architecture string
+	Kind         CallKind
+	ABI          Flavor
+	// Signature lists the call's argument and result words. A 64-bit word
+	// occupies two native words on 386. WordFloat words travel in FP
+	// registers; system calls take integer words only, and C calls no
+	// WordPointer. Results holds at most one word, or the two words of a
+	// 128-bit integer for a C call on a 64-bit target.
+	Signature Signature
 }
 
 // EffectPrecision says how far a CallEffect can be trusted: conservative
@@ -167,8 +168,8 @@ type CallEffect struct {
 	ArgumentRegisters    []string
 	ArgumentLocations    []ValueLocation
 	NumberRegister       string
-	ResultRegister       string
-	ResultLocation       ValueLocation
+	ResultRegisters      []string
+	ResultLocations      []ValueLocation
 	ClobberedRegisters   []string
 	ClobberedFPRegisters []string
 	// ClobberedSpecialRegisters describes callee effects. It does not request
@@ -180,8 +181,10 @@ type CallEffect struct {
 	RequiresCallStack         bool
 	StackAlignment            int
 	Precision                 EffectPrecision
-	// Floats must equal the call instruction's Imm.
-	Floats FloatPassing
+	// Signature lists the argument and result words the locations describe.
+	// A call instruction carrying the effect must have the same Signature;
+	// an effect without one fits only calls without WordFloat words.
+	Signature Signature
 	// ZeroExtendedNarrow says the callee was compiled with
 	// compile.Func.ZeroExtendedNarrow: narrow integer arguments are passed
 	// zero-extended, overriding a platform rule that sign-extends them

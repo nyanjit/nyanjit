@@ -5,6 +5,7 @@ package ppc64
 import (
 	"math/rand"
 	"runtime"
+	"slices"
 	"sync"
 	"testing"
 	"unsafe"
@@ -39,7 +40,7 @@ func atomicCode(t testing.TB, o op.Opcode, w uint8) *execution.Code {
 		}
 		pc += 4 * len(sequence)
 	}
-	code, err := execution.NewCode(b.Bytes(), execution.CodeOptions{ABI: abi.C, Arity: 3}, nil)
+	code, err := execution.NewCode(b.Bytes(), execution.CodeOptions{ABI: abi.C, Signature: abi.Signature{Params: slices.Repeat([]abi.Word{{Bits: 64}}, 3)}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

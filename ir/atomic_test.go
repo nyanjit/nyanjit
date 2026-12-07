@@ -42,7 +42,7 @@ func TestAtomicValidation(t *testing.T) {
 				arity++
 			}
 		}
-		_, err := ir.Seal(&ir.Program{Instructions: c.ins, Arity: arity, Result: len(c.ins) - 1})
+		_, err := ir.Seal(&ir.Program{Instructions: c.ins, Result: len(c.ins) - 1})
 		if c.ok && err != nil {
 			t.Errorf("%s: %v", c.name, err)
 		}

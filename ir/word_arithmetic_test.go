@@ -8,7 +8,7 @@ import (
 
 func TestWordArithmeticValidatesWidthsAndReferences(t *testing.T) {
 	for _, op := range []ir.Opcode{ir.OpMulHigh, ir.OpCarryAdd, ir.OpBorrowSub, ir.OpAddWithCarry, ir.OpSubWithBorrow} {
-		program := &ir.Program{Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 32}, {Op: ir.OpParam, Bits: 32}, {Op: ir.OpParam, Bits: 32}, {Op: op, Bits: 32, A: 0, B: 1, C: 2}}, Arity: 3, Result: 3}
+		program := &ir.Program{Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 32}, {Op: ir.OpParam, Bits: 32}, {Op: ir.OpParam, Bits: 32}, {Op: op, Bits: 32, A: 0, B: 1, C: 2}}, Result: 3}
 		if op != ir.OpAddWithCarry && op != ir.OpSubWithBorrow {
 			program.Instructions[3].C = 0
 		}

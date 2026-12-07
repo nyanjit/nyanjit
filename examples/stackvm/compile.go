@@ -137,13 +137,13 @@ type generator struct {
 	frame     int
 
 	// Buffers kept from one program to the next.
-	leader        []bool
-	blockOf       []int
-	words, locals []int
-	zeros         []regalloc.Operand
-	stack         []int
-	labels        []int
-	bound         []bool
+	leader  []bool
+	blockOf []int
+	locals  []int
+	zeros   []regalloc.Operand
+	stack   []int
+	labels  []int
+	bound   []bool
 }
 
 // stub is the block an edge's moves need, stubMoves[from:end]: then it jumps
@@ -233,19 +233,17 @@ func (g *generator) describe() error {
 	g.kinds, g.arith = slices.Grow(g.kinds, len(code)+blocks), slices.Grow(g.arith, len(code)+blocks)
 
 	// The entry block: parameters in their ABI places, zeroed locals.
-	g.words = resize(g.words, p.Params)
-	words := g.words
-	for i := range words {
-		words[i] = 1
+	// One native word per parameter and a native-word result.
+	word := abi.Word{Bits: 64}
+	if t.arch == "386" {
+		word.Bits = 32
 	}
-	layout, err := abi.ClassifyEntry(t.arch, abi.C, words, abi.MaxArgumentsFor(t.arch), func(i int) string {
-		r, _ := t.policy.ParamRegister(i)
-		return t.policy.RegisterName(r)
-	}, t.policy.RegisterName(t.policy.ResultRegister()))
+	params := slices.Repeat([]abi.Word{word}, p.Params)
+	layout, err := abi.ClassifyEntry(t.arch, abi.C, abi.Signature{Params: params, Results: []abi.Word{word}})
 	if err != nil {
 		return err
 	}
-	layout.Result.Words = layout.Result.Words[:1] // one-word results (EAX on 386)
+	layout.Results[0].Words = layout.Results[0].Words[:1] // one-word results (EAX on 386)
 	g.fn.SetLayout(layout)
 	g.locals = resize(g.locals, p.Locals)
 	locals, zeros := g.locals, g.zeros[:0]

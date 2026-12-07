@@ -4,6 +4,7 @@ package i386_test
 
 import (
 	"math/bits"
+	"slices"
 	"testing"
 
 	"github.com/moriyoshi/nyanjit/backend"
@@ -134,7 +135,7 @@ func maskFunction(t *testing.T, ins machine.Instruction) *execution.Code {
 	if e.Err() != nil {
 		t.Fatalf("%+v: %v", ins, e.Err())
 	}
-	code, err := execution.NewCode(e.Bytes(), execution.CodeOptions{ABI: abi.C, Arity: 2, ArgumentWords: 2}, nil)
+	code, err := execution.NewCode(e.Bytes(), execution.CodeOptions{ABI: abi.C, Signature: abi.Signature{Params: slices.Repeat([]abi.Word{{Bits: 32}}, 2)}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

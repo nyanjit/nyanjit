@@ -9,7 +9,7 @@ import (
 )
 
 func TestCachedCallAppendIsolation(t *testing.T) {
-	spec := abi.CallSpec{Architecture: "arm64", Kind: abi.FunctionCall, ArgumentCount: 2}
+	spec := callSpec("arm64", abi.FunctionCall, abi.C, 2, nil, 0)
 	first, err := cachedCallEffect(spec)
 	if err != nil {
 		t.Fatal(err)
@@ -29,7 +29,14 @@ func TestCachedCallAppendIsolation(t *testing.T) {
 		_ = append(loc.Words, abi.WordLocation{})
 	}
 	_ = append(first.ArgumentLocations, abi.ValueLocation{})
-	_ = append(first.ResultLocation.Words, abi.WordLocation{})
+	for _, loc := range first.ResultLocations {
+		if cap(loc.Words) != len(loc.Words) {
+			t.Fatal("unclipped result words")
+		}
+		_ = append(loc.Words, abi.WordLocation{})
+	}
+	_ = append(first.ResultLocations, abi.ValueLocation{})
+	_ = append(first.ResultRegisters, "changed")
 	detached := first.Clone()
 	if len(detached.ClobberedRegisters) > 0 {
 		detached.ClobberedRegisters[0] = "changed"

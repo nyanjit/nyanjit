@@ -66,48 +66,26 @@ func (profile PPC64Profile) argumentRegisters() []string {
 	return registers
 }
 
-// ClassifyEntry assigns scalar uint64 argument words to entry registers.
-// The portable Go profile covers all twelve ABIInternal integer registers;
-// execution boundaries may impose a smaller supported arity.
-func (profile PPC64Profile) ClassifyEntry(arity int) (EntryLayout, error) {
+// ClassifyEntry assigns the words of sig to entry locations, as the
+// package's ClassifyEntry does. The portable Go profile covers all twelve
+// ABIInternal integer registers; execution boundaries may impose a smaller
+// supported arity.
+func (profile PPC64Profile) ClassifyEntry(sig Signature) (EntryLayout, error) {
 	if !profile.valid() {
 		return EntryLayout{}, ErrInvalidSpec
 	}
-	registers := profile.argumentRegisters()
-	if arity < 0 || arity > len(registers) {
-		return EntryLayout{}, ErrBackendLimit
-	}
-	words := make([]int, arity)
-	for i := range words {
-		words[i] = 1
-	}
-	return ClassifyEntry(profile.architecture, profile.flavor, words, len(registers),
-		func(index int) string { return registers[index] }, "R3")
+	return profile.classifyEntry(sig, len(profile.argumentRegisters()))
 }
 
-// ClassifyResult maps logical low/high words to ABI registers. A C 128-bit
-// integer returns its low word in R3 and high word in R4. Go's present
-// nyanjit interface supports scalar results only.
-func (profile PPC64Profile) ClassifyResult(bits uint8) (ValueLocation, error) {
-	if !profile.valid() {
-		return ValueLocation{}, ErrInvalidSpec
-	}
-	switch bits {
-	case 8, 16, 32, 64:
-		return registerValue("R3"), nil
-	case 128:
-		if profile.flavor != C {
-			return ValueLocation{}, ErrBackendLimit
-		}
-		return ValueLocation{Words: []WordLocation{{Storage: Register, Register: "R3"}, {Storage: Register, Register: "R4"}}}, nil
-	default:
-		return ValueLocation{}, ErrInvalidSpec
-	}
+func (profile PPC64Profile) classifyEntry(sig Signature, maxArgs int) (EntryLayout, error) {
+	return classifyEntry(profile.architecture, profile.flavor, sig, maxArgs, profile.argumentRegisters())
 }
 
-// PreflightCall reports conservative callee effects without allocating a frame
-// or scheduling preservation. System calls describe the raw Linux sc boundary.
-func (profile PPC64Profile) PreflightCall(kind CallKind, arity int) (CallEffect, error) {
+// PreflightCall reports conservative callee effects for a call with
+// signature sig, as the package's PreflightCall does, without allocating a
+// frame or scheduling preservation. System calls describe the raw Linux sc
+// boundary.
+func (profile PPC64Profile) PreflightCall(kind CallKind, sig Signature) (effect CallEffect, err error) {
 	if !profile.valid() || kind != FunctionCall && kind != SystemCall {
 		return CallEffect{}, ErrInvalidSpec
 	}
@@ -119,17 +97,18 @@ func (profile PPC64Profile) PreflightCall(kind CallKind, arity int) (CallEffect,
 	if kind == SystemCall {
 		limit = 6
 	}
-	if arity < 0 || arity > limit {
+	arity := len(sig.Params)
+	if arity > limit {
 		return CallEffect{}, ErrBackendLimit
 	}
-	effect := CallEffect{Architecture: profile.architecture, Kind: kind, ABI: profile.flavor,
-		ArgumentRegisters: append([]string(nil), registers[:arity]...), ResultRegister: "R3",
-		ResultLocation: registerValue("R3"), FlagsClobbered: true,
-		MayReadMemory: true, MayWriteMemory: true, Precision: EffectConservative}
-	effect.ArgumentLocations = make([]ValueLocation, arity)
-	for i, register := range effect.ArgumentRegisters {
-		effect.ArgumentLocations[i] = registerValue(register)
+	if err := validCallSignature(profile.architecture, CallSpec{Kind: kind, ABI: profile.flavor, Signature: sig}); err != nil {
+		return CallEffect{}, err
 	}
+	effect = CallEffect{Architecture: profile.architecture, Kind: kind, ABI: profile.flavor,
+		ArgumentRegisters: append([]string(nil), registers[:arity]...), FlagsClobbered: true,
+		MayReadMemory: true, MayWriteMemory: true, Precision: EffectConservative}
+	// finishEffect runs on the returned effect.
+	defer finishEffect(&effect, profile.architecture, sig)
 	if kind == SystemCall {
 		effect.NumberRegister = "R0"
 		effect.ClobberedRegisters = []string{"R0", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10", "R11", "R12"}

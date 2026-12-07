@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/ir"
 )
 
@@ -291,7 +290,7 @@ func (pr *variablePromoter) loopHomePlan(b *loweringInput, fpBank []physReg, lab
 		for a, id := range i.InputsInto(operandBuffer[:0]) {
 			u := &info[id]
 			u.last = n
-			fp := a < fpInputs || a > 0 && (i.Op == ir.OpCallC || i.Op == ir.OpCallGo) && abi.FloatPassing(i.Imm).Argument(a-1)
+			fp := a < fpInputs || a > 0 && (i.Op == ir.OpCallC || i.Op == ir.OpCallGo) && callFloats(i).Argument(a-1)
 			if fp {
 				u.fp = true
 				if u.count >= 0 {
@@ -444,7 +443,7 @@ func readsFPConstant(b *loweringInput, i *ir.Instruction) bool {
 	}
 	if i.Op == ir.OpCallC || i.Op == ir.OpCallGo {
 		for a, id := range i.Args[1:] {
-			if abi.FloatPassing(i.Imm).Argument(a) {
+			if callFloats(i).Argument(a) {
 				if _, ok := loopConstKey(&code[id]); ok {
 					return true
 				}

@@ -156,8 +156,8 @@ func buildCrossBlockShape(seed int64) (*ir.SealedProgram, *crossBlockShape, erro
 	entry := s.pb.Entry()
 	em := &modelBlock{}
 	s.blocks[entry] = em
-	x := s.pb.Param(entry, word)
-	y := s.pb.Param(entry, word)
+	x := s.pb.Param(entry, abi.Word{Bits: word.LaneBits})
+	y := s.pb.Param(entry, abi.Word{Bits: word.LaneBits})
 	em.params = []int{x, y}
 	entryValues := s.compute(entry, em, []int{x, y}, 1+r.Intn(4))
 	fuel := s.append(entry, em, ir.OpConst, 0, 0, uint64(5+r.Intn(20)))

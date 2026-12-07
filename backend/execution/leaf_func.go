@@ -60,7 +60,7 @@ func (c *Code) LeafFunc(fptr any) (*FuncLease, error) {
 		return nil, ErrUnsupported
 	}
 	if c.options.ABI != abi.Go || c.options.Foreign || c.options.GoManaged ||
-		c.options.WorkspaceBytes != 0 || c.options.ResultWords > 1 || len(c.options.GoCallTargets) != 0 {
+		c.options.WorkspaceBytes != 0 || c.options.resultWords() > 1 || len(c.options.GoCallTargets) != 0 {
 		return nil, ErrInvalidCodeOptions
 	}
 	typ := target.Elem().Type()

@@ -201,8 +201,8 @@ func Test386CdeclMixedControlEntry(t *testing.T) {
 		if len(report.ArgumentLocations()) != 3 || report.ArgumentLocations()[2].Words[0].StackOffset != 16 {
 			t.Fatalf("control arguments: %+v", report.ArgumentLocations())
 		}
-		if flavor == abi.Go && report.ResultLocation().Words[0].StackOffset != 20 {
-			t.Fatalf("control result: %+v", report.ResultLocation())
+		if flavor == abi.Go && report.ResultLocations()[0].Words[0].StackOffset != 20 {
+			t.Fatalf("control result: %+v", report.ResultLocations())
 		}
 		code, err := nyanjit.Compile(p, managedSpec(), fn)
 		if err != nil {

@@ -55,7 +55,7 @@ func addressFoldProgram(t *testing.T) *ir.SealedProgram {
 // builds for every access: by 1 with an index or a constant, which fold,
 // and by 8, or read twice, or not just before the access, which do not.
 func scaledFoldProgram() *ir.Program {
-	return &ir.Program{Arity: 2, Result: 19, Instructions: []ir.Instruction{
+	return &ir.Program{Result: 19, Instructions: []ir.Instruction{
 		{Op: ir.OpParam, Bits: 64}, {Op: ir.OpParam, Bits: 64},
 		{Op: ir.OpAddScaled, Bits: 64, A: 0, B: 1, Imm: 1},
 		{Op: ir.OpLoad64, Bits: 64, A: 2},

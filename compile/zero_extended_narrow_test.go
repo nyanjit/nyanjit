@@ -14,7 +14,7 @@ import (
 func zeroExtendedCallee(wide bool) (*ir.SealedProgram, error) {
 	pb := ir.NewProgramBuilder()
 	e := pb.Entry()
-	a, b := pb.Param(e, ir.Scalar(32)), pb.Param(e, ir.Scalar(32))
+	a, b := pb.Param(e, abi.Word{Bits: 32}), pb.Param(e, abi.Word{Bits: 32})
 	add := func(ins ir.Instruction) int { return pb.Append(e, ins) }
 	if wide {
 		widen := func(v int) int { return add(ir.Instruction{Op: ir.OpCastUnsigned, Bits: 64, A: v}) }
@@ -31,14 +31,16 @@ func zeroExtendedCallee(wide bool) (*ir.SealedProgram, error) {
 // sets ZeroExtendedNarrow when promised, and returns the 64-bit result plus
 // the widened 32-bit one.
 func zeroExtendedCaller(arch string, wide, narrow uint64, promised bool) (*ir.SealedProgram, error) {
-	effect, err := abi.PreflightCall(abi.CallSpec{Architecture: arch, Kind: abi.FunctionCall, ABI: abi.C, ArgumentCount: 2})
+	effect, err := abi.PreflightCall(abi.CallSpec{Architecture: arch, Kind: abi.FunctionCall, ABI: abi.C, Signature: wordsSignature(2, 32)})
 	if err != nil {
 		return nil, err
 	}
+	// The calls differ in result width: the effect lists no Signature.
+	effect.Signature = abi.Signature{}
 	effect.ZeroExtendedNarrow = promised
 	pb := ir.NewProgramBuilder()
 	e := pb.Entry()
-	x, y := pb.Param(e, ir.Scalar(64)), pb.Param(e, ir.Scalar(64))
+	x, y := pb.Param(e, abi.Word{Bits: 64}), pb.Param(e, abi.Word{Bits: 64})
 	add := func(ins ir.Instruction) int { return pb.Append(e, ins) }
 	a := add(ir.Instruction{Op: ir.OpCastUnsigned, Bits: 32, A: x})
 	b := add(ir.Instruction{Op: ir.OpCastUnsigned, Bits: 32, A: y})

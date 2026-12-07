@@ -27,11 +27,10 @@ func newExecutableTemplate(emission emissionTemplate, report abi.Report, arity i
 		argBytes = 4*words + 8 // Arguments plus the two-word result slot.
 	}
 	return execution.NewTemplateWithResolver(emission.Bytes, report, emission.Relocations, execution.CodeOptions{
-		Harden: harden, GoCallTargets: targets, Arity: arity, WorkspaceBytes: emission.Report.WorkspaceBytes,
+		Harden: harden, GoCallTargets: targets, Signature: emission.Report.Signature, WorkspaceBytes: emission.Report.WorkspaceBytes,
 		ABI: flavor, Foreign: foreign, GoManaged: goManaged, External: external,
-		ResultWords: emission.Report.ResultWords, ArgumentWords: words,
-		ParamBits: paramBits, ParameterTypes: parameterTypes, StackBytes: emission.Report.StackBytes + emission.Report.CallStackBytes,
-		Floats: emission.Report.Floats, Finalizers: finalizers,
+		ParameterTypes: parameterTypes, StackBytes: emission.Report.StackBytes + emission.Report.CallStackBytes,
+		Finalizers: finalizers,
 	}, goregister.Frame{
 		Name: "nyanjit.generated", CodeBytes: info.CodeBytes,
 		FrameBytes: info.FrameBytes, ArgBytes: argBytes, SP: info.SP, PointerFree: goManaged, Splittable: goManaged && splitPrologues,

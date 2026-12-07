@@ -8,6 +8,7 @@ import (
 	"math/bits"
 	"math/rand"
 	"runtime"
+	"strconv"
 	"testing"
 	"testing/cryptotest"
 
@@ -39,7 +40,7 @@ func TestScenarioKnownCallCycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	effect, err := compile.PreflightCall(abi.CallSpec{Architecture: "arm64", Kind: abi.FunctionCall, ABI: abi.C, ArgumentCount: 8})
+	effect, err := compile.PreflightCall(abi.CallSpec{Architecture: "arm64", Kind: abi.FunctionCall, ABI: abi.C, Signature: knownCallSignature})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +148,7 @@ func scenarioKnownCallProgram(seed int64, variables, liveCount int, effect abi.C
 		args = append(args, live[order[i]])
 	}
 	args = append(args, b.ConstNative(8), b.ConstNative(1))
-	result := b.CallCWithEffect(b.Symbol("scenario.known"), effect, args...)
+	result := b.CallWithEffect(b.Symbol("scenario.known"), effect, args...)[0]
 	// Keep every snapshot needed in this block after the shuffle, rather than
 	// merely exporting its pre-call value to a successor's storage.
 	for _, value := range live {
@@ -182,3 +183,13 @@ func scenarioARMContractLeaf() []byte {
 	}
 	return code
 }
+
+// knownCallSignature is the known callee's eight native words and its
+// 64-bit result.
+var knownCallSignature = func() abi.Signature {
+	sig := abi.Signature{Params: make([]abi.Word, 8), Results: []abi.Word{{Bits: 64}}}
+	for i := range sig.Params {
+		sig.Params[i] = abi.Word{Bits: uint8(strconv.IntSize)}
+	}
+	return sig
+}()

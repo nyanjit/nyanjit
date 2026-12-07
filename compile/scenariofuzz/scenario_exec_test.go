@@ -97,7 +97,7 @@ func runScenarioTests(t *testing.T, goCall bool) {
 				env.widths[1] = scenarioWidths(8, false)
 			}
 			if shape == 7 && seed%5 == 0 && !goCall {
-				env.floats[1] = abi.FloatArgument(2) | abi.FloatArgument(4)
+				env.floats[1] = fArg(2) | fArg(4)
 			}
 			var leaves []*execution.Code
 			ids := map[uint64]uint64{}

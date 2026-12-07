@@ -40,7 +40,7 @@ func TestLoopAlignmentRealPrograms(t *testing.T) {
 func TestLoopAlignmentExecution(t *testing.T) {
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	n := pb.Param(entry, ir.Scalar(64))
+	n := pb.Param(entry, abi.Word{Bits: 64})
 	loop, done := pb.NewBlock(ir.Scalar(64)), pb.NewBlock(ir.Scalar(64))
 	pb.Branch(entry, &ir.PredicateExpr{Kind: ir.PredicateCompare, Condition: ir.BranchEqual, Value: n}, done, []int{n}, loop, []int{n})
 	v := pb.BlockParam(loop, 0)

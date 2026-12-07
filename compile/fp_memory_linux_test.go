@@ -31,7 +31,7 @@ func TestFPDataMemoryDifferential(t *testing.T) {
 							if widePointer {
 								ptrbits = 64
 							}
-							ptr := pb.Param(entry, ir.Scalar(ptrbits))
+							ptr := pb.Param(entry, abi.Word{Bits: ptrbits})
 							one := pb.Append(entry, ir.Instruction{Op: ir.OpConst, Bits: ptrbits, Imm: 16})
 							dst := pb.Append(entry, ir.Instruction{Op: ir.OpAdd, Bits: ptrbits, A: ptr, B: one})
 							load, store := ir.OpLoad32, ir.OpStore32
@@ -114,7 +114,7 @@ func TestFPDataMemoryLabelEdge(t *testing.T) {
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
 	ptrbits := uint8(unsafe.Sizeof(uintptr(0)) * 8)
-	ptr := pb.Param(entry, ir.Scalar(ptrbits))
+	ptr := pb.Param(entry, abi.Word{Bits: ptrbits})
 	x := pb.Append(entry, ir.Instruction{Op: ir.OpLoad32, Bits: 32, A: ptr, Aligned: true})
 	y := pb.Append(entry, ir.Instruction{Op: ir.OpFAdd, Bits: 32, A: x, B: x})
 	join := pb.NewBlock(ir.Scalar(32), ir.Scalar(32))
@@ -186,7 +186,7 @@ func TestFPDataMemoryExactBits(t *testing.T) {
 			pb := ir.NewProgramBuilder()
 			entry := pb.Entry()
 			ptrbits := uint8(unsafe.Sizeof(uintptr(0)) * 8)
-			ptr := pb.Param(entry, ir.Scalar(ptrbits))
+			ptr := pb.Param(entry, abi.Word{Bits: ptrbits})
 			off := pb.Append(entry, ir.Instruction{Op: ir.OpConst, Bits: ptrbits, Imm: 16})
 			dst := pb.Append(entry, ir.Instruction{Op: ir.OpAdd, Bits: ptrbits, A: ptr, B: off})
 			load, store := ir.OpLoad32, ir.OpStore32
@@ -266,8 +266,8 @@ func TestFPDataMemoryAddressModes(t *testing.T) {
 					pb := ir.NewProgramBuilder()
 					entry := pb.Entry()
 					ptrbits := uint8(unsafe.Sizeof(uintptr(0)) * 8)
-					base := pb.Param(entry, ir.Scalar(ptrbits))
-					idx := pb.Param(entry, ir.Scalar(ptrbits))
+					base := pb.Param(entry, abi.Word{Bits: ptrbits})
+					idx := pb.Param(entry, abi.Word{Bits: ptrbits})
 					address := base
 					if ac.scale != 0 {
 						address = pb.Append(entry, ir.Instruction{Op: ir.OpAddScaled, Bits: ptrbits, A: base, B: idx, Imm: ac.scale})
@@ -385,7 +385,7 @@ func TestFPDataMemoryAcrossCall(t *testing.T) {
 			pb := ir.NewProgramBuilder()
 			e := pb.Entry()
 			ptrbits := uint8(unsafe.Sizeof(uintptr(0)) * 8)
-			ptr := pb.Param(e, ir.Scalar(ptrbits))
+			ptr := pb.Param(e, abi.Word{Bits: ptrbits})
 			target := pb.Append(e, ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: uint64(addr)})
 			load := ir.OpLoad32
 			if width == 64 {

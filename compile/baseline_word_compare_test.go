@@ -40,7 +40,7 @@ type wordCompareShape struct {
 func wordCompareBuild(s wordCompareShape) (*ir.SealedProgram, error) {
 	pb := ir.NewProgramBuilder()
 	e := pb.Entry()
-	x, y := pb.Param(e, ir.Scalar(32)), pb.Param(e, ir.Scalar(32))
+	x, y := pb.Param(e, abi.Word{Bits: 32}), pb.Param(e, abi.Word{Bits: 32})
 	add := func(b ir.Block, ins ir.Instruction) int { return pb.Append(b, ins) }
 	k := func(b ir.Block, v uint64) int { return add(b, ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: v}) }
 	sx := add(e, ir.Instruction{Op: ir.OpSignExtend, Bits: 64, A: x, Imm: 32})

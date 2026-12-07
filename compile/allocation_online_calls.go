@@ -177,12 +177,12 @@ func planOnlineCalls(s *onlineSetup) bool {
 				c.outside |= 1 << uint(i)
 			}
 		}
-		result, ok := names[effect.ResultRegister]
+		result, ok := names[resultRegister(&effect)]
 		if !ok || !s.config.Registers.Contains(result) {
 			return false
 		}
 		c.result = result
-		words[at+n] = abi.WordLocation{Storage: abi.Register, Register: effect.ResultRegister}
+		words[at+n] = abi.WordLocation{Storage: abi.Register, Register: resultRegister(&effect)}
 		at += n + 2
 		start := len(writes)
 		link := c.kind == abi.FunctionCall && hasLink && linkIsGeneral
@@ -205,7 +205,7 @@ func planOnlineCalls(s *onlineSetup) bool {
 			// there is reloaded from the home's slot.
 			nc = copy(clobbers[:], c.fixed)
 			every := onlineRegistersByArchitecture[target.Architecture()]
-			for _, list := range [][]string{effect.ClobberedRegisters, effect.ClobberedFPRegisters, effect.ArgumentRegisters, {effect.NumberRegister, effect.ResultRegister}} {
+			for _, list := range [][]string{effect.ClobberedRegisters, effect.ClobberedFPRegisters, effect.ArgumentRegisters, {effect.NumberRegister, resultRegister(&effect)}} {
 				for _, name := range list {
 					if reg, ok := every[name]; ok && nc < len(clobbers) {
 						clobbers[nc] = reg
@@ -225,7 +225,7 @@ func planOnlineCalls(s *onlineSetup) bool {
 func onlineSameCall(prev, c *onlineCall, ins, previous *machineInstruction) bool {
 	a, b := &prev.effect, &c.effect
 	same := func(x, y []string) bool { return len(x) == len(y) && (len(x) == 0 || &x[0] == &y[0]) }
-	return ins.Op == previous.Op && len(ins.Args) == len(previous.Args) && a.ResultRegister == b.ResultRegister && a.NumberRegister == b.NumberRegister &&
+	return ins.Op == previous.Op && len(ins.Args) == len(previous.Args) && resultRegister(a) == resultRegister(b) && a.NumberRegister == b.NumberRegister &&
 		same(a.ClobberedRegisters, b.ClobberedRegisters) && same(a.ClobberedFPRegisters, b.ClobberedFPRegisters) && same(a.ArgumentRegisters, b.ArgumentRegisters)
 }
 
@@ -287,7 +287,7 @@ func onlineCallEffect(s *onlineSetup, ins *machineInstruction) (abi.CallEffect, 
 		flavor = abi.Go
 	}
 	t.onlineArgumentWords = selectedArgumentWordsInto(s.program, ins.Args[1:], t.onlineArgumentWords[:0])
-	effect, err := cachedCallEffect(abi.CallSpec{Architecture: target.Architecture(), Kind: kind, ABI: flavor, ArgumentCount: len(ins.Args) - 1, ArgumentWords: t.onlineArgumentWords})
+	effect, err := cachedCall(target.Architecture(), kind, flavor, len(ins.Args)-1, t.onlineArgumentWords, 0)
 	if err != nil {
 		return abi.CallEffect{}, false
 	}
@@ -296,7 +296,7 @@ func onlineCallEffect(s *onlineSetup, ins *machineInstruction) (abi.CallEffect, 
 	}
 	custom := *ins.Effect
 	if kind != abi.FunctionCall || custom.Kind != abi.FunctionCall || custom.ABI != flavor ||
-		custom.Architecture != effect.Architecture || custom.ResultRegister != effect.ResultRegister ||
+		custom.Architecture != effect.Architecture || resultRegister(&custom) != resultRegister(&effect) ||
 		custom.NumberRegister != "" || custom.RequiresCallStack != effect.RequiresCallStack ||
 		custom.StackAlignment != effect.StackAlignment || len(custom.ArgumentRegisters) != len(effect.ArgumentRegisters) {
 		return abi.CallEffect{}, false
@@ -312,7 +312,7 @@ func onlineCallEffect(s *onlineSetup, ins *machineInstruction) (abi.CallEffect, 
 		if _, ok := names[name]; !ok {
 			return abi.CallEffect{}, false
 		}
-		resultIncluded = resultIncluded || name == custom.ResultRegister
+		resultIncluded = resultIncluded || name == resultRegister(&custom)
 	}
 	return custom, resultIncluded
 }
@@ -356,7 +356,9 @@ func describeOnlineCall(s *onlineSetup, b onlineBuilder, k int, region int, segS
 		results = c.results
 	}
 	if c.moved = segSet.contains(c.result) || results == 2 && segSet.contains(2); !c.moved {
-		effect.ResultLocation = abi.ValueLocation{Words: words[n : n+results]}
+		// The call's cells hold its arguments and, after them, its result.
+		locations[n] = abi.ValueLocation{Words: words[n : n+results]}
+		effect.ResultLocations = locations[n : n+1 : n+1]
 	}
 	c.saved = c.saved[:0]
 	if plan := p.HomePlan; plan != nil {
@@ -466,7 +468,7 @@ func plan386Call(s *onlineSetup, c *onlineCall, ins *machineInstruction, fixed [
 		flavor = abi.Go
 	}
 	t.onlineArgumentWords = selectedArgumentWordsInto(s.program, ins.Args[1:], t.onlineArgumentWords[:0])
-	effect, err := cachedCallEffect(abi.CallSpec{Architecture: target.Architecture(), Kind: abi.FunctionCall, ABI: flavor, ArgumentCount: len(ins.Args) - 1, ArgumentWords: t.onlineArgumentWords})
+	effect, err := cachedCall(target.Architecture(), abi.FunctionCall, flavor, len(ins.Args)-1, t.onlineArgumentWords, 0)
 	if err != nil || online386Words(p, ins.Args[0]) != 1 {
 		return false
 	}
@@ -515,7 +517,7 @@ func plan386Call(s *onlineSetup, c *onlineCall, ins *machineInstruction, fixed [
 		var homes [256]backend.Register
 		nh := copy(homes[:], c.fixed[:1])
 		every := onlineRegistersByArchitecture[target.Architecture()]
-		for _, list := range [][]string{effect.ClobberedRegisters, effect.ClobberedFPRegisters, effect.ArgumentRegisters, {effect.NumberRegister, effect.ResultRegister}} {
+		for _, list := range [][]string{effect.ClobberedRegisters, effect.ClobberedFPRegisters, effect.ArgumentRegisters, {effect.NumberRegister, resultRegister(&effect)}} {
 			for _, name := range list {
 				if reg, ok := every[name]; ok && nh < len(homes) {
 					homes[nh] = reg

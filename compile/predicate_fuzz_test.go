@@ -304,7 +304,6 @@ func TestPredicateMutationFuzz(t *testing.T) {
 			for i := range p.Instructions {
 				if p.Instructions[i].Op == ir.OpParam {
 					p.Instructions[i].Op = ir.OpConst
-					p.Arity--
 					break
 				}
 			}

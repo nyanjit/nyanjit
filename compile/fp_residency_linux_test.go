@@ -222,7 +222,7 @@ func TestFPResidencySelectOnCompare(t *testing.T) {
 		}
 		in = append(in, ir.Instruction{Op: ir.OpCompare, Bits: w, A: left, B: right, Imm: uint64(ir.BranchBelow)},
 			ir.Instruction{Op: ir.OpSelect, Bits: w, A: 4, B: yes, C: no})
-		return &ir.Program{Arity: 2, Result: 5, Instructions: in}
+		return &ir.Program{Result: 5, Instructions: in}
 	}
 	for _, w := range []uint8{32, 64} {
 		for _, floatCompare := range []bool{false, true} {

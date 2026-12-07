@@ -176,6 +176,10 @@ type Instruction struct {
 	// result and clobbers its result register, if it names one; lowering rejects
 	// one that differs from the target's convention.
 	Effect *abi.CallEffect
+	// Signature describes an OpCallC or OpCallGo boundary. Nil passes every
+	// argument as WordUnsigned at its width and returns one WordUnsigned result
+	// of the call's Bits.
+	Signature *abi.Signature
 }
 
 // Clone copies an instruction's variable-length data.
@@ -185,6 +189,10 @@ func (ins Instruction) Clone() Instruction {
 	if ins.Effect != nil {
 		effect := ins.Effect.Clone()
 		ins.Effect = &effect
+	}
+	if ins.Signature != nil {
+		sig := ins.Signature.Clone()
+		ins.Signature = &sig
 	}
 	return ins
 }

@@ -43,7 +43,7 @@ func TestVectorMaskBitsWideResult(t *testing.T) {
 					{Op: ir.OpVLoad, Type: ir.Vec(16, 8), Bits: 8, A: 1},
 					{Op: ir.OpVCompare, Type: ir.Mask(16), Bits: 8, A: 2, B: right, Imm: uint64(condition)},
 					{Op: ir.OpVMaskBits, Bits: bits, A: 4},
-				}, Result: 5, Arity: 2}
+				}, Result: 5}
 				for _, arch := range []string{"amd64", "386", "arm64", "riscv64", "loong64", "ppc64le"} {
 					target, err := compile.NewTarget(compile.TargetSpec{Architecture: arch})
 					if err != nil {

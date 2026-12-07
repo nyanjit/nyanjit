@@ -157,19 +157,19 @@ func TestI386SyscallRules(t *testing.T) {
 // registers, EAX clobbered and no call stack.
 func TestI386SyscallEffect(t *testing.T) {
 	for n := 0; n <= 6; n++ {
-		effect, err := compile.PreflightCall(abi.CallSpec{Architecture: "386", Kind: abi.SystemCall, ABI: abi.C, ArgumentCount: n})
+		effect, err := compile.PreflightCall(abi.CallSpec{Architecture: "386", Kind: abi.SystemCall, ABI: abi.C, Signature: wordsSignature(n, 32)})
 		if err != nil {
 			t.Fatal(err)
 		}
 		want := []string{"EBX", "ECX", "EDX", "ESI", "EDI", "EBP"}[:n]
 		if effect.NumberRegister != "EAX" || strings.Join(effect.ArgumentRegisters, ",") != strings.Join(want, ",") ||
-			effect.ResultRegister != "EAX" || strings.Join(effect.ClobberedRegisters, ",") != "EAX" || len(effect.ClobberedFPRegisters) != 0 ||
+			effect.ResultRegisters[0] != "EAX" || strings.Join(effect.ClobberedRegisters, ",") != "EAX" || len(effect.ClobberedFPRegisters) != 0 ||
 			!effect.FlagsClobbered || effect.RequiresCallStack || effect.StackAlignment != 0 || effect.Precision != abi.EffectPlatformGuaranteed ||
-			len(effect.ArgumentLocations) != n || len(effect.ResultLocation.Words) != 1 || effect.ResultLocation.Words[0].Register != "EAX" {
+			len(effect.ArgumentLocations) != n || len(effect.ResultLocations[0].Words) != 1 || effect.ResultLocations[0].Words[0].Register != "EAX" {
 			t.Errorf("%d arguments: %+v", n, effect)
 		}
 	}
-	if _, err := compile.PreflightCall(abi.CallSpec{Architecture: "386", Kind: abi.SystemCall, ABI: abi.C, ArgumentCount: 7}); !errors.Is(err, compile.ErrBackendLimit) {
+	if _, err := compile.PreflightCall(abi.CallSpec{Architecture: "386", Kind: abi.SystemCall, ABI: abi.C, Signature: wordsSignature(7, 32)}); !errors.Is(err, compile.ErrBackendLimit) {
 		t.Errorf("seven arguments: %v", err)
 	}
 }

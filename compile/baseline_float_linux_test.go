@@ -18,9 +18,11 @@ import (
 	"github.com/moriyoshi/nyanjit/backend/execution"
 	"github.com/moriyoshi/nyanjit/backend/goregister"
 	"github.com/moriyoshi/nyanjit/compile"
+	"github.com/moriyoshi/nyanjit/ir"
 )
 
-// Float passing at the baseline tier: generated callees with Func.Floats
+// Float passing at the baseline tier: generated callees with float entry
+// Signatures
 // entered by generated C callers, Go and C callees, and libm.
 
 var bfTiers = []compile.Tier{compile.TierBaseline, compile.TierOptimized}
@@ -60,16 +62,55 @@ func bfCode(t *testing.T, tier compile.Tier, f compile.Func, build func(*n.Build
 	return code
 }
 
+// bfFloatCode is bfCode for an entry whose Signature floats marks
+// (withFloats). The Builder finishes the program, which Lower lowers.
+func bfFloatCode(t *testing.T, tier compile.Tier, f compile.Func, floats uint64, build func(*n.Builder)) *execution.Code {
+	t.Helper()
+	u, err := bfFloatUnit(tier, "", f, floats, build)
+	if err != nil {
+		t.Fatalf("tier %d: lower: %v", tier, err)
+	}
+	tmpl, err := u.Template()
+	if err != nil {
+		t.Fatalf("tier %d: template: %v", tier, err)
+	}
+	code, err := tmpl.Bind(nil)
+	if err != nil {
+		t.Fatalf("tier %d: bind: %v", tier, err)
+	}
+	t.Cleanup(func() { code.Close() })
+	return code
+}
+
+// bfFloatUnit lowers build for architecture (empty: the host) at tier, with
+// the entry Signature floats marks.
+func bfFloatUnit(tier compile.Tier, architecture string, f compile.Func, floats uint64, build func(*n.Builder)) (*compile.Unit, error) {
+	target, err := compile.NewTarget(compile.TargetSpec{Architecture: architecture, Tier: tier})
+	if err != nil {
+		return nil, err
+	}
+	b := n.NewBuilder()
+	build(b)
+	p, err := b.Finish()
+	if err != nil {
+		return nil, err
+	}
+	if p, err = withFloats(p, floats); err != nil {
+		return nil, err
+	}
+	return compile.Lower(target, p, f)
+}
+
 // bfCaller returns a ContextForeign C entry taking a C target and the
 // raw argument bits (widths bits) that calls the target with floats.
-func bfCaller(t *testing.T, tier compile.Tier, floats abi.FloatPassing, bits []uint8) *execution.Code {
+func bfCaller(t *testing.T, tier compile.Tier, floats uint64, bits []uint8) *execution.Code {
 	return bfCode(t, tier, compile.Func{ABI: abi.C, Context: compile.ContextForeign, Stack: bfStack()}, func(b *n.Builder) {
 		target := b.ParamNative()
 		args := make([]n.Value, len(bits))
 		for i, w := range bits {
 			args[i] = b.ParamBits(w)
 		}
-		b.Return(b.CallCWithFloats(target, floats, args...))
+		b.Return(floatCall(b, abi.C, target, floats, args...))
 	})
 }
 
@@ -129,7 +170,7 @@ func TestBaselineFloatEntriesAndCalls(t *testing.T) {
 	native := compile.Func{ABI: abi.C, Stack: bfStack()}
 	type entry struct {
 		name   string
-		floats abi.FloatPassing
+		floats uint64
 		bits   []uint8
 		build  func(*n.Builder)
 		inputs [][]uint64
@@ -137,9 +178,9 @@ func TestBaselineFloatEntriesAndCalls(t *testing.T) {
 		// exact results pass a value through unchanged
 		exact bool
 	}
-	result64 := abi.FloatArgument(0) | abi.FloatResult64
-	result32 := abi.FloatArgument(0) | abi.FloatResult32
-	mixed := abi.FloatArgument(1) | abi.FloatArgument(3)
+	result64 := fArg(0) | fResult64
+	result32 := fArg(0) | fResult32
+	mixed := fArg(1) | fArg(3)
 	var entries []entry
 	for _, x := range bf64Specials {
 		entries = append(entries, entry{"id64", result64, []uint8{64}, func(b *n.Builder) { b.Return(b.ParamBits(64)) }, [][]uint64{{x}}, func(in []uint64) uint64 { return in[0] }, true})
@@ -158,21 +199,21 @@ func TestBaselineFloatEntriesAndCalls(t *testing.T) {
 			a, _, c, _ := b.Param(), b.ParamBits(32), b.Param(), b.ParamBits(64)
 			b.Return(b.Add(b.Mul(a, b.Const(3)), c))
 		}, [][]uint64{{5, uint64(math.Float32bits(1)), 7, math.Float64bits(2)}}, func(in []uint64) uint64 { return in[0]*3 + in[2] }, false},
-		entry{"mixed-f64", mixed | abi.FloatResult64, []uint8{64, 32, 64, 64}, func(b *n.Builder) {
+		entry{"mixed-f64", mixed | fResult64, []uint8{64, 32, 64, 64}, func(b *n.Builder) {
 			a, x, c, y := b.Param(), b.ParamBits(32), b.Param(), b.ParamBits(64)
 			s := b.FAdd(y, b.FConvert(x, 64))
 			b.Return(b.FAdd(s, b.FFromSigned(b.Sub(a, c), 64)))
 		}, [][]uint64{{10, uint64(math.Float32bits(1.5)), 3, math.Float64bits(0.25)}}, func(in []uint64) uint64 {
 			return math.Float64bits(math.Float64frombits(in[3]) + float64(math.Float32frombits(uint32(in[1]))) + float64(int64(in[0]-in[2])))
 		}, false},
-		entry{"mixed-f32", mixed | abi.FloatResult32, []uint8{64, 32, 64, 64}, func(b *n.Builder) {
+		entry{"mixed-f32", mixed | fResult32, []uint8{64, 32, 64, 64}, func(b *n.Builder) {
 			b.Param()
 			x := b.ParamBits(32)
 			b.Param()
 			b.ParamBits(64)
 			b.Return(x)
 		}, [][]uint64{{1, 0x7fc00777, 2, 3}, {1, 0x80000000, 2, 3}}, func(in []uint64) uint64 { return in[1] }, true},
-		entry{"eight", 0xff | abi.FloatResult64, []uint8{64, 64, 64, 64, 64, 64, 64, 64}, func(b *n.Builder) {
+		entry{"eight", 0xff | fResult64, []uint8{64, 64, 64, 64, 64, 64, 64, 64}, func(b *n.Builder) {
 			s := b.ParamBits(64)
 			for range 7 {
 				s = b.FSub(s, b.ParamBits(64))
@@ -185,15 +226,15 @@ func TestBaselineFloatEntriesAndCalls(t *testing.T) {
 			continue // the caller takes the target too
 		}
 		for _, calleeTier := range bfTiers {
-			callee := bfCode(t, calleeTier, compile.Func{ABI: native.ABI, Stack: native.Stack, Floats: e.floats}, e.build)
+			callee := bfFloatCode(t, calleeTier, compile.Func{ABI: native.ABI, Stack: native.Stack}, e.floats, e.build)
 			for _, callerTier := range bfTiers {
 				caller := bfCaller(t, callerTier, e.floats, e.bits)
 				for _, in := range e.inputs {
 					want := e.want(in)
-					if e.floats.ResultBits() == 32 {
+					if fResultBits(e.floats) == 32 {
 						want &= 0xffffffff
 					}
-					if e.exact && runtime.GOARCH == "386" && bfSignaling(want, e.floats.ResultBits()) {
+					if e.exact && runtime.GOARCH == "386" && bfSignaling(want, fResultBits(e.floats)) {
 						continue // FLD quiets it
 					}
 					if got := bfCall(t, caller, bfEntry(t, callee), e.bits, in...); got != want {
@@ -218,21 +259,21 @@ func TestBaselineFloatGoCalls(t *testing.T) {
 	type call struct {
 		name   string
 		fn     any
-		floats abi.FloatPassing
+		floats uint64
 		bits   []uint8
 		inputs [][]uint64
 		want   func([]uint64) uint64
 	}
 	calls := []call{
-		{"scale", bfGoScale, abi.FloatArgument(0) | abi.FloatResult64, []uint8{64, 64}, [][]uint64{{bf64(3), 4}, {bf64(-0.25), 1 << 40}},
+		{"scale", bfGoScale, fArg(0) | fResult64, []uint8{64, 64}, [][]uint64{{bf64(3), 4}, {bf64(-0.25), 1 << 40}},
 			func(in []uint64) uint64 { return bf64(bfGoScale(math.Float64frombits(in[0]), int64(in[1]))) }},
-		{"narrow", bfGoNarrow, abi.FloatArgument(0) | abi.FloatArgument(1) | abi.FloatResult32, []uint8{32, 64}, [][]uint64{{uint64(math.Float32bits(1.5)), bf64(2.25)}},
+		{"narrow", bfGoNarrow, fArg(0) | fArg(1) | fResult32, []uint8{32, 64}, [][]uint64{{uint64(math.Float32bits(1.5)), bf64(2.25)}},
 			func(in []uint64) uint64 {
 				return uint64(math.Float32bits(bfGoNarrow(math.Float32frombits(uint32(in[0])), math.Float64frombits(in[1]))))
 			}},
-		{"id32", bfGoID32, abi.FloatArgument(0) | abi.FloatResult32, []uint8{32}, [][]uint64{{0x7fc00123}, {0x80000000}, {1}},
+		{"id32", bfGoID32, fArg(0) | fResult32, []uint8{32}, [][]uint64{{0x7fc00123}, {0x80000000}, {1}},
 			func(in []uint64) uint64 { return in[0] }},
-		{"mix", bfGoMix, abi.FloatArgument(1) | abi.FloatResult64, []uint8{64, 64, 64}, [][]uint64{{3, bf64(100), 5}},
+		{"mix", bfGoMix, fArg(1) | fResult64, []uint8{64, 64, 64}, [][]uint64{{3, bf64(100), 5}},
 			func(in []uint64) uint64 {
 				return bf64(bfGoMix(int64(in[0]), math.Float64frombits(in[1]), int64(in[2])))
 			}},
@@ -246,7 +287,7 @@ func TestBaselineFloatGoCalls(t *testing.T) {
 					for i, w := range c.bits {
 						args[i] = b.ParamBits(w)
 					}
-					b.Return(b.CallGoWithFloats(b.ConstNative(target), c.floats, args...))
+					b.Return(floatCall(b, abi.Go, b.ConstNative(target), c.floats, args...))
 				})
 				for _, in := range c.inputs {
 					words := make([]any, len(in))
@@ -316,12 +357,12 @@ func bfLibmContext(t *testing.T, f compile.Func, fma, ldexp uintptr) {
 	for _, tier := range bfTiers {
 		fmaCode := bfCode(t, tier, f, func(b *n.Builder) {
 			x, y, z := b.ParamBits(64), b.ParamBits(64), b.ParamBits(64)
-			b.Return(b.CallCWithFloats(b.ConstNative(fma), 7|abi.FloatResult64, x, y, z))
+			b.Return(floatCall(b, abi.C, b.ConstNative(fma), 7|fResult64, x, y, z))
 		})
 		ldexpCode := bfCode(t, tier, f, func(b *n.Builder) {
 			// A C int is a sign-extended word (ppc64le requires it); 386 passes one stack word.
 			x, e := b.ParamBits(64), b.ParamBits(uint8(strconv.IntSize))
-			b.Return(b.CallCWithFloats(b.ConstNative(ldexp), abi.FloatArgument(0)|abi.FloatResult64, x, e))
+			b.Return(floatCall(b, abi.C, b.ConstNative(ldexp), fArg(0)|fResult64, x, e))
 		})
 		for _, in := range [][3]float64{{2, 3, 4}, {1e308, 10, -math.Inf(1)}, {0.1, 0.1, -0.01}} {
 			lo, hi, err := fmaCode.CallPair(execution.Words(bf64(in[0]), bf64(in[1]), bf64(in[2]))...)
@@ -358,7 +399,7 @@ func TestBaselineFloatVariadic(t *testing.T) {
 	for _, tier := range bfTiers {
 		code := bfCode(t, tier, compile.Func{ABI: abi.C, Context: compile.ContextForeign, Stack: bfStack()}, func(b *n.Builder) {
 			buf, size, fmt, x, y := b.ParamNative(), b.Param(), b.ParamNative(), b.ParamBits(64), b.ParamBits(64)
-			b.Return(b.CallCWithFloats(b.ConstNative(snprintf), abi.FloatArgument(3)|abi.FloatArgument(4), buf, size, fmt, x, y))
+			b.Return(floatCall(b, abi.C, b.ConstNative(snprintf), fArg(3)|fArg(4), buf, size, fmt, x, y))
 		})
 		buf := make([]byte, 64)
 		got, err := code.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), uintptr(unsafe.Pointer(&format[0])), uintptr(bf64(2.5)), uintptr(bf64(-1e-300)))
@@ -379,14 +420,10 @@ func TestBaselineFloatListing(t *testing.T) {
 	if runtime.GOARCH == "386" {
 		t.Skip("an amd64 call target needs a 64-bit Builder")
 	}
-	target, err := compile.NewTarget(compile.TargetSpec{Architecture: "amd64", Tier: compile.TierBaseline})
-	if err != nil {
-		t.Fatal(err)
-	}
-	b := n.NewBuilderFor(target, compile.Func{ABI: abi.C, Context: compile.ContextExternal, Stack: bfStack(), Floats: abi.FloatArgument(1) | abi.FloatResult64})
-	fn, x := b.Param(), b.ParamBits(64)
-	b.Return(b.CallCWithFloats(fn, abi.FloatArgument(0)|abi.FloatArgument(1)|abi.FloatResult64, x, b.Float64(2)))
-	u, err := b.Lower()
+	u, err := bfFloatUnit(compile.TierBaseline, "amd64", compile.Func{ABI: abi.C, Context: compile.ContextExternal, Stack: bfStack()}, fArg(1)|fResult64, func(b *n.Builder) {
+		fn, x := b.Param(), b.ParamBits(64)
+		b.Return(floatCall(b, abi.C, fn, fArg(0)|fArg(1)|fResult64, x, b.Float64(2)))
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -398,13 +435,13 @@ func TestBaselineFloatListing(t *testing.T) {
 		t.Errorf("listing lacks AL=2 before the call:\n%s", listing)
 	}
 	r := u.Report()
-	if r.Floats() != abi.FloatArgument(1)|abi.FloatResult64 || r.ResultRegister() != "XMM0" || abi.SingleRegister(r.ArgumentLocations()[1]) != "XMM0" || abi.SingleRegister(r.ArgumentLocations()[0]) != "RDI" {
+	if !r.Signature().Equal(abi.Signature{Params: []abi.Word{{Bits: 64}, {Kind: abi.WordFloat, Bits: 64}}, Results: []abi.Word{{Kind: abi.WordFloat, Bits: 64}}}) || r.ResultRegisters()[0] != "XMM0" || abi.SingleRegister(r.ArgumentLocations()[1]) != "XMM0" || abi.SingleRegister(r.ArgumentLocations()[0]) != "RDI" {
 		t.Errorf("report: %+v", r.Snapshot())
 	}
 }
 
-// TestBaselineFloatValidation checks Func.Floats against the program and the
-// float call limits.
+// TestBaselineFloatValidation checks the entry Signature against the
+// program and the float call limits.
 func TestBaselineFloatValidation(t *testing.T) {
 	target, err := compile.NewTarget(compile.TargetSpec{Tier: compile.TierBaseline})
 	if err != nil {
@@ -418,18 +455,15 @@ func TestBaselineFloatValidation(t *testing.T) {
 	}
 	native := compile.Func{ABI: abi.C, Stack: bfStack()}
 	for name, c := range map[string]struct {
-		floats abi.FloatPassing
+		floats uint64
 		build  func(*n.Builder)
 	}{
-		"narrow parameter":  {abi.FloatArgument(0), func(b *n.Builder) { b.Return(b.ParamBits(16)) }},
-		"missing parameter": {abi.FloatArgument(1), func(b *n.Builder) { b.Return(b.Param()) }},
-		"result width":      {abi.FloatResult32, func(b *n.Builder) { b.Return(b.Param()) }},
-		"both results":      {abi.FloatResult32 | abi.FloatResult64, func(b *n.Builder) { b.Return(b.ParamBits(32)) }},
+		"narrow parameter":  {fArg(0), func(b *n.Builder) { b.Return(b.ParamBits(16)) }},
+		"missing parameter": {fArg(1), func(b *n.Builder) { b.Return(b.Param()) }},
+		"result width":      {fResult32, func(b *n.Builder) { b.Return(b.Param()) }},
 	} {
-		f := native
-		f.Floats = c.floats
-		if err := lower(f, c.build); !errors.Is(err, compile.ErrInvalidFunction) {
-			t.Errorf("%s: got %v, want ErrInvalidFunction", name, err)
+		if _, err := bfFloatUnit(compile.TierBaseline, "", native, c.floats, c.build); !errors.Is(err, ir.ErrInvalidProgram) {
+			t.Errorf("%s: got %v, want ErrInvalidProgram", name, err)
 		}
 	}
 	// A Go-managed float C call passes the adapter: one argument fewer.
@@ -442,7 +476,7 @@ func TestBaselineFloatValidation(t *testing.T) {
 				args[i] = b.Const(uint64(i))
 			}
 			args[0] = b.Float64(1)
-			b.Return(b.CallCWithFloats(b.ConstNative(1), abi.FloatArgument(0), args...))
+			b.Return(floatCall(b, abi.C, b.ConstNative(1), fArg(0), args...))
 		})
 		if (err == nil) != (k == limit) || err != nil && !errors.Is(err, compile.ErrBackendLimit) {
 			t.Errorf("managed float C call with %d arguments: %v", k, err)

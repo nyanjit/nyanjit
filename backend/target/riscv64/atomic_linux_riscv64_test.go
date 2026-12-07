@@ -5,6 +5,7 @@ package riscv64
 import (
 	"encoding/binary"
 	"runtime"
+	"slices"
 	"sync"
 	"testing"
 	"unsafe"
@@ -31,7 +32,7 @@ func atomicCode(t *testing.T, operation op.Opcode, w uint8) *execution.Code {
 	if a.Err() != nil {
 		t.Fatal(a.Err())
 	}
-	code, err := execution.NewCode(a.Bytes(), execution.CodeOptions{ABI: abi.C, Arity: 3}, nil)
+	code, err := execution.NewCode(a.Bytes(), execution.CodeOptions{ABI: abi.C, Signature: abi.Signature{Params: slices.Repeat([]abi.Word{{Bits: 64}}, 3)}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

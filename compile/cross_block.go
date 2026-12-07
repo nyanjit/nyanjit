@@ -365,7 +365,7 @@ func threadCrossBlockValues(p *ir.Program, owned bool, storage *threadedStorage)
 		return block.zeroAt[k]
 	}
 	out := &ir.Program{
-		ParameterTypes: p.ParameterTypes, Finalizers: p.Finalizers, Arity: p.Arity, Result: p.Result, StackAreas: p.StackAreas,
+		ParameterTypes: p.ParameterTypes, Finalizers: p.Finalizers, Signature: p.Signature, Result: p.Result, StackAreas: p.StackAreas,
 	}
 	// An owned program's instructions move up in place, from the last block
 	// back, so no instruction is overwritten before it is read; its exits,

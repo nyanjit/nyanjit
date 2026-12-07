@@ -16,10 +16,10 @@ func programSegments(p *ir.Program, yield func(*ir.Segment) error) error {
 	if p.Control == nil {
 		seg = ir.Segment{
 			Code: p.Instructions, Variables: p.Variables, ScopeExits: p.ScopeExits,
-			ParameterTypes: p.ParameterTypes, StackAreas: p.StackAreas, Finalizers: p.Finalizers,
+			ParameterTypes: p.ParameterTypes, Signature: p.Signature, StackAreas: p.StackAreas, Finalizers: p.Finalizers,
 			Step: ir.ControlStep{
 				Term: ir.TermReturn, End: len(p.Instructions), LeaveEnd: len(p.ScopeExits),
-				Result: p.Result, ResultParts: p.ResultParts, Arity: p.Arity,
+				Result: p.Result, ResultParts: p.ResultParts, Arity: programParams(p),
 			},
 		}
 		return yield(&seg)
@@ -38,6 +38,7 @@ func programSegments(p *ir.Program, yield func(*ir.Segment) error) error {
 		}
 		if first {
 			seg.Variables, seg.ParameterTypes, seg.StackAreas = p.Variables, p.ParameterTypes, p.StackAreas
+			seg.Signature = p.Signature
 			seg.Finalizers = p.Finalizers
 			first = false
 		}

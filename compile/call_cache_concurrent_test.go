@@ -11,7 +11,7 @@ import (
 )
 
 func reviewEffectProgram(t testing.TB, extra string) *ir.SealedProgram {
-	base, err := abi.PreflightCall(abi.CallSpec{Architecture: "arm64", Kind: abi.FunctionCall, ABI: abi.C, ArgumentCount: 1})
+	base, err := abi.PreflightCall(callSpec("arm64", abi.FunctionCall, abi.C, 1, nil, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -19,7 +19,7 @@ func reviewEffectProgram(t testing.TB, extra string) *ir.SealedProgram {
 	custom.ClobberedRegisters = []string{"X0", extra}
 	b := builder.NewBuilder()
 	x := must(b.Param())
-	r := must(b.CallCWithEffect(must(b.ConstNative(0x1234)), custom, x))
+	r := must(oneValue(b.CallWithEffect(must(b.ConstNative(0x1234)), custom, x)))
 	mustDo(b.Return(r))
 	p, err := b.Finish()
 	if err != nil {
@@ -34,7 +34,7 @@ func reviewEffectProgram(t testing.TB, extra string) *ir.SealedProgram {
 func TestReviewPreflightScopesAppendIntoCachedEffect(t *testing.T) {
 	spec := TargetSpec{Architecture: "arm64"}
 	f := Func{ABI: abi.C, Context: ContextForeign, Stack: StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
-	effect, err := cachedCallEffect(abi.CallSpec{Architecture: "arm64", Kind: abi.FunctionCall, ABI: abi.C, ArgumentCount: 1, ArgumentWords: []int{1}})
+	effect, err := cachedCallEffect(callSpec("arm64", abi.FunctionCall, abi.C, 1, []int{1}, 0))
 	if err != nil {
 		t.Fatal(err)
 	}

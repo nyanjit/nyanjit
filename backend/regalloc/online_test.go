@@ -16,7 +16,7 @@ func counterLoop() *genFunction {
 	g := &genFunction{constants: map[int]uint64{}, calls: map[int]*abi.CallEffect{}, returns: map[int]bool{}}
 	g.config = Config{Registers: named(gprs(3), names(3)), SlotLimit: 16}
 	g.values = make([]Value, 4) // x0 entry, h1 header, b2 body, n3 next
-	g.layout = abi.EntryLayout{Arguments: []abi.ValueLocation{registerLoc("r0")}, Result: registerLoc("r0")}
+	g.layout = abi.EntryLayout{Arguments: []abi.ValueLocation{registerLoc("r0")}, Results: []abi.ValueLocation{registerLoc("r0")}}
 	g.ops = [][]Operand{{}, {{Value: 1}}, {{Value: 2}, {Value: 3, Def: true}}, {{Value: 1}}}
 	g.returns[3] = true
 	g.blocks = []Block{{Start: 0, End: 1, Params: []int{0}}, {Start: 1, End: 2, Params: []int{1}}, {Start: 2, End: 3, Params: []int{2}}, {Start: 3, End: 4}}
@@ -61,7 +61,7 @@ func TestOnlineKeepsParametersInRegisters(t *testing.T) {
 func TestOnlineReport(t *testing.T) {
 	g := swapLoop()
 	g.config.Registers = named(testRegisters(5, 3<<3), []string{"a", "b", "c", "v0", "v1"})
-	g.layout = abi.EntryLayout{Arguments: []abi.ValueLocation{registerLoc("a"), registerLoc("b")}, Result: registerLoc("a")}
+	g.layout = abi.EntryLayout{Arguments: []abi.ValueLocation{registerLoc("a"), registerLoc("b")}, Results: []abi.ValueLocation{registerLoc("a")}}
 	g.ops[2] = []Operand{{Value: 2}}
 	g.ops = append(g.ops[:2], []Operand{}, g.ops[2])
 	g.calls = map[int]*abi.CallEffect{2: {ClobberedRegisters: []string{"c", "unknown"}, ClobberedFPRegisters: []string{"v1"}}}
@@ -110,7 +110,7 @@ func TestOnlinePrefer(t *testing.T) {
 			ops = append(ops, Operand{Value: z}) // z stays live in r2
 		}
 		b.AddReturn(ops...)
-		b.SetLayout(abi.EntryLayout{Arguments: []abi.ValueLocation{registerLoc("r0"), registerLoc("r1"), registerLoc("r2")}, Result: registerLoc("r3")})
+		b.SetLayout(abi.EntryLayout{Arguments: []abi.ValueLocation{registerLoc("r0"), registerLoc("r1"), registerLoc("r2")}, Results: []abi.ValueLocation{registerLoc("r3")}})
 	}
 	for _, c := range []struct {
 		prefer      backend.Register
@@ -164,7 +164,7 @@ func TestAllocatorsRejectBadPrefer(t *testing.T) {
 		b.AddBlock(x)
 		b.AddPosition(Operand{Value: x, Prefer: c.use}, Operand{Value: y, Def: true, Prefer: c.def})
 		b.AddReturn(Operand{Value: y})
-		b.SetLayout(abi.EntryLayout{Arguments: []abi.ValueLocation{registerLoc("r0")}, Result: registerLoc("r0")})
+		b.SetLayout(abi.EntryLayout{Arguments: []abi.ValueLocation{registerLoc("r0")}, Results: []abi.ValueLocation{registerLoc("r0")}})
 		for _, a := range testAllocators() {
 			err := a.a.Allocate(config, &b, &walkRecorder{into: new([]walkMove)})
 			if c.ok && err != nil || !c.ok && !errors.Is(err, backend.ErrInvalidFunction) {
@@ -214,7 +214,7 @@ func TestOnlineReadsUsesBeforeDefinitions(t *testing.T) {
 		}
 		b.AddEdge(entry, middle)
 		b.AddEdge(middle, exit)
-		b.SetLayout(abi.EntryLayout{Arguments: []abi.ValueLocation{registerLoc("r0")}, Result: registerLoc("r0")})
+		b.SetLayout(abi.EntryLayout{Arguments: []abi.ValueLocation{registerLoc("r0")}, Results: []abi.ValueLocation{registerLoc("r0")}})
 		direct, err := recordWalk(config, &b, &Online{})
 		wrapped, wrappedErr := recordWalk(config, opaque{&b}, &Online{})
 		if (err == nil) != defined || fmt.Sprint(err) != fmt.Sprint(wrappedErr) {
@@ -238,9 +238,9 @@ func TestOnlineKeepsValuesAcrossCalls(t *testing.T) {
 	g := &genFunction{constants: map[int]uint64{}, calls: map[int]*abi.CallEffect{}, returns: map[int]bool{}}
 	g.config = Config{Registers: named(gprs(4), names(4)), SlotLimit: 16}
 	g.values = make([]Value, 3) // x0 entry, y1 call result, z2 sum
-	g.layout = abi.EntryLayout{Arguments: []abi.ValueLocation{registerLoc("r0")}, Result: registerLoc("r0")}
+	g.layout = abi.EntryLayout{Arguments: []abi.ValueLocation{registerLoc("r0")}, Results: []abi.ValueLocation{registerLoc("r0")}}
 	g.ops = [][]Operand{{{Value: 0}, {Value: 1, Def: true}}, {{Value: 0}, {Value: 1}, {Value: 2, Def: true}}, {{Value: 2}}}
-	g.calls[0] = &abi.CallEffect{ArgumentLocations: []abi.ValueLocation{registerLoc("r0")}, ResultLocation: registerLoc("r0"),
+	g.calls[0] = &abi.CallEffect{ArgumentLocations: []abi.ValueLocation{registerLoc("r0")}, ResultLocations: []abi.ValueLocation{registerLoc("r0")},
 		ClobberedRegisters: []string{"r0", "r1"}}
 	g.returns[2] = true
 	g.blocks = []Block{{Start: 0, End: 3, Params: []int{0}}}

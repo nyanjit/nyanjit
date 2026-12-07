@@ -9,7 +9,7 @@ import (
 
 func TestVariableShiftValidation(t *testing.T) {
 	for _, operation := range []ir.Opcode{ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy} {
-		program := &ir.Program{Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 32}, {Op: ir.OpParam, Bits: 8}, {Op: operation, Bits: 32, A: 0, B: 1}}, Arity: 2, Result: 2}
+		program := &ir.Program{Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 32}, {Op: ir.OpParam, Bits: 8}, {Op: operation, Bits: 32, A: 0, B: 1}}, Result: 2}
 		if err := program.Validate(); err != nil {
 			t.Fatal(err)
 		}

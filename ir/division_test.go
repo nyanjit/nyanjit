@@ -30,7 +30,7 @@ func TestDivisionConversionAndCompareValidation(t *testing.T) {
 		{"fcompare 16 bits", []ir.Instruction{param(16), param(16), {Op: ir.OpFCompare, Bits: 16, A: 0, B: 1}}, false},
 	}
 	for _, c := range cases {
-		_, err := ir.Seal(&ir.Program{Instructions: c.ins, Arity: len(c.ins) - 1, Result: len(c.ins) - 1})
+		_, err := ir.Seal(&ir.Program{Instructions: c.ins, Result: len(c.ins) - 1})
 		if c.ok && err != nil {
 			t.Errorf("%s: %v", c.name, err)
 		}

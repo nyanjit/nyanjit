@@ -80,7 +80,11 @@ func compactProgram(p *ir.Program, indices []int) {
 				for j := range e.ArgumentLocations {
 					e.ArgumentLocations[j].Words = tightCopy(e.ArgumentLocations[j].Words)
 				}
-				e.ResultLocation.Words = tightCopy(e.ResultLocation.Words)
+				e.ResultRegisters = tightCopy(e.ResultRegisters)
+				e.ResultLocations = tightCopy(e.ResultLocations)
+				for j := range e.ResultLocations {
+					e.ResultLocations[j].Words = tightCopy(e.ResultLocations[j].Words)
+				}
 			}
 			if len(ins.Args) != cap(ins.Args) {
 				ins.Args = compactInts(ins.Args, false)

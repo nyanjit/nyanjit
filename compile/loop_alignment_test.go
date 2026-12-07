@@ -79,7 +79,7 @@ func TestBaselineLoopAlignmentLayoutPrototype(t *testing.T) {
 func TestLoopAlignmentEmittedTargets(t *testing.T) {
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	n := pb.Param(entry, ir.Scalar(64))
+	n := pb.Param(entry, abi.Word{Bits: 64})
 	loop, done := pb.NewBlock(ir.Scalar(64)), pb.NewBlock(ir.Scalar(64))
 	pb.Branch(entry, &ir.PredicateExpr{Kind: ir.PredicateCompare, Condition: ir.BranchEqual, Value: n}, done, []int{n}, loop, []int{n})
 	v := pb.BlockParam(loop, 0)
@@ -352,7 +352,7 @@ func TestLoopAlignmentHardenedBarriers(t *testing.T) {
 	WithSSAPipeline(t) // SSA pipeline: reads the SSA unit's physical code
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	n := pb.Param(entry, ir.Scalar(64))
+	n := pb.Param(entry, abi.Word{Bits: 64})
 	loop := pb.NewBlock(ir.Scalar(64))
 	done := pb.NewBlock(ir.Scalar(64))
 	pb.Branch(entry, &ir.PredicateExpr{Kind: ir.PredicateCompare, Condition: ir.BranchEqual, Value: n}, done, []int{n}, loop, []int{n})

@@ -26,25 +26,45 @@ var floatTiers = []struct {
 	tier compile.Tier
 }{{"optimized", compile.TierOptimized}, {"baseline", compile.TierBaseline}}
 
-func floatFunc(flavor abi.Flavor, context compile.Context, floats abi.FloatPassing) compile.Func {
-	return compile.Func{ABI: flavor, Context: context, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 1024},
-		AssumePointerFree: context == compile.ContextGoManaged, Floats: floats}
+// floatEntry is a Func and the float marks of its entry Signature.
+type floatEntry struct {
+	f      compile.Func
+	floats uint64
 }
 
-func floatCode(t *testing.T, tier compile.Tier, f compile.Func, build func(*nyanjit.Builder)) *execution.Code {
+func floatFunc(flavor abi.Flavor, context compile.Context, floats uint64) floatEntry {
+	return floatEntry{compile.Func{ABI: flavor, Context: context, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 1024},
+		AssumePointerFree: context == compile.ContextGoManaged}, floats}
+}
+
+// floatUnit builds a program with build, gives its entry the Signature that
+// e.floats marks and lowers it for target.
+func floatUnit(target compile.Target, e floatEntry, build func(*nyanjit.Builder)) (*compile.Unit, *ir.SealedProgram, error) {
+	b := nyanjit.NewBuilder()
+	build(b)
+	p, err := b.Finish()
+	if err != nil {
+		return nil, nil, err
+	}
+	if p, err = withFloats(p, e.floats); err != nil {
+		return nil, nil, err
+	}
+	u, err := compile.Lower(target, p, e.f)
+	return u, p, err
+}
+
+func floatCode(t *testing.T, tier compile.Tier, e floatEntry, build func(*nyanjit.Builder)) *execution.Code {
 	t.Helper()
 	target, err := compile.NewTarget(compile.TargetSpec{Tier: tier})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := nyanjit.NewBuilderFor(target, f)
-	build(b)
-	u, err := b.Lower()
+	u, p, err := floatUnit(target, e, build)
 	if err != nil {
-		t.Fatalf("context %d, ABI %d, floats %#x: %v", f.Context, f.ABI, uint64(f.Floats), err)
+		t.Fatalf("context %d, ABI %d, floats %#x: %v", e.f.Context, e.f.ABI, e.floats, err)
 	}
-	if got := u.Report().Floats(); got != f.Floats {
-		t.Fatalf("report float passing %#x, want %#x", uint64(got), uint64(f.Floats))
+	if got := u.Report().Signature(); !got.Equal(p.Signature()) {
+		t.Fatalf("report signature %+v, want %+v", got, p.Signature())
 	}
 	template, err := u.Template()
 	if err != nil {
@@ -94,7 +114,7 @@ func TestFloatEntryIdentity(t *testing.T) {
 	for _, tier := range floatTiers {
 		t.Run(tier.name, func(t *testing.T) {
 			for _, flavor := range []abi.Flavor{abi.C, abi.Go} {
-				code64 := floatCode(t, tier.tier, floatFunc(flavor, compile.ContextNative, abi.FloatArgument(0)|abi.FloatResult64), func(b *nyanjit.Builder) {
+				code64 := floatCode(t, tier.tier, floatFunc(flavor, compile.ContextNative, fArg(0)|fResult64), func(b *nyanjit.Builder) {
 					b.Return(b.Param())
 				})
 				for _, x := range float64Specials {
@@ -103,7 +123,7 @@ func TestFloatEntryIdentity(t *testing.T) {
 						t.Errorf("flavor %d: f64 identity(%#x) = %#x", flavor, x, got)
 					}
 				}
-				code32 := floatCode(t, tier.tier, floatFunc(flavor, compile.ContextNative, abi.FloatArgument(0)|abi.FloatResult32), func(b *nyanjit.Builder) {
+				code32 := floatCode(t, tier.tier, floatFunc(flavor, compile.ContextNative, fArg(0)|fResult32), func(b *nyanjit.Builder) {
 					b.Return(b.ParamBits(32))
 				})
 				for _, x := range float32Specials {
@@ -121,7 +141,7 @@ func TestFloatEntryIdentity(t *testing.T) {
 // independent register sequences (and ppc64le C positional integer
 // registers): f(a int, x float32, b int, y float64).
 func TestFloatEntryMixed(t *testing.T) {
-	floats := abi.FloatArgument(1) | abi.FloatArgument(3)
+	floats := fArg(1) | fArg(3)
 	for _, tier := range floatTiers {
 		t.Run(tier.name, func(t *testing.T) {
 			for _, flavor := range []abi.Flavor{abi.C, abi.Go} {
@@ -132,11 +152,11 @@ func TestFloatEntryMixed(t *testing.T) {
 					a, _, c, _ := params(b)
 					b.Return(b.Add(b.Mul(a, b.Const(1000)), c))
 				})
-				sum := floatCode(t, tier.tier, floatFunc(flavor, compile.ContextNative, floats|abi.FloatResult64), func(b *nyanjit.Builder) {
+				sum := floatCode(t, tier.tier, floatFunc(flavor, compile.ContextNative, floats|fResult64), func(b *nyanjit.Builder) {
 					a, x, c, y := params(b)
 					b.Return(b.FAdd(b.FAdd(b.FConvert(x, 64), y), b.FFromSigned(b.Sub(a, c), 64)))
 				})
-				single := floatCode(t, tier.tier, floatFunc(flavor, compile.ContextNative, floats|abi.FloatResult32), func(b *nyanjit.Builder) {
+				single := floatCode(t, tier.tier, floatFunc(flavor, compile.ContextNative, floats|fResult32), func(b *nyanjit.Builder) {
 					_, x, _, _ := params(b)
 					b.Return(x)
 				})
@@ -158,7 +178,7 @@ func TestFloatEntryMixed(t *testing.T) {
 func TestFloatEntryControlFlow(t *testing.T) {
 	for _, tier := range floatTiers {
 		t.Run(tier.name, func(t *testing.T) {
-			code := floatCode(t, tier.tier, floatFunc(abi.C, compile.ContextNative, abi.FloatArgument(1)|abi.FloatResult64), func(b *nyanjit.Builder) {
+			code := floatCode(t, tier.tier, floatFunc(abi.C, compile.ContextNative, fArg(1)|fResult64), func(b *nyanjit.Builder) {
 				bias, x := b.Param(), b.Param()
 				negative := b.NewLabel()
 				b.Branch(b.FComparePredicate(x, ir.FloatLess, b.Const(0)), negative)
@@ -179,7 +199,7 @@ func TestFloatEntryControlFlow(t *testing.T) {
 func TestFloatEntryFunc(t *testing.T) {
 	for _, tier := range floatTiers {
 		t.Run(tier.name, func(t *testing.T) {
-			square := floatCode(t, tier.tier, floatFunc(abi.Go, compile.ContextNative, abi.FloatArgument(0)|abi.FloatResult64), func(b *nyanjit.Builder) {
+			square := floatCode(t, tier.tier, floatFunc(abi.Go, compile.ContextNative, fArg(0)|fResult64), func(b *nyanjit.Builder) {
 				x := b.Param()
 				b.Return(b.FMul(x, x))
 			})
@@ -193,11 +213,11 @@ func TestFloatEntryFunc(t *testing.T) {
 			if runtime.GOARCH == "386" {
 				return // a Go ABI0 float32 result is not a float64 slot
 			}
-			scale := floatCode(t, tier.tier, floatFunc(abi.Go, compile.ContextNative, abi.FloatArgument(1)|abi.FloatResult32), func(b *nyanjit.Builder) {
+			scale := floatCode(t, tier.tier, floatFunc(abi.Go, compile.ContextNative, fArg(1)|fResult32), func(b *nyanjit.Builder) {
 				n, x := b.Param(), b.ParamBits(32)
 				b.Return(b.FMul(x, b.FFromSigned(n, 32)))
 			})
-			var g func(int64, float32) float32
+			var g func(uint64, float32) float32
 			if err := scale.Func(&g); err != nil {
 				t.Fatal(err)
 			}
@@ -216,20 +236,28 @@ func TestFloatEntryValidation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The entry Signature's words must fit the program (ir.Seal).
 			for name, c := range map[string]struct {
-				floats abi.FloatPassing
+				floats uint64
 				build  func(*nyanjit.Builder)
 			}{
-				"beyond arity": {abi.FloatArgument(1), func(b *nyanjit.Builder) { b.Return(b.Param()) }},
-				"16-bit param": {abi.FloatArgument(0), func(b *nyanjit.Builder) { b.Return(b.ParamBits(16)) }},
-				"result width": {abi.FloatResult32, func(b *nyanjit.Builder) { b.Return(b.Param()) }},
-				"both results": {abi.FloatResult32 | abi.FloatResult64, func(b *nyanjit.Builder) { b.Return(b.Param()) }},
+				"beyond arity": {fArg(1), func(b *nyanjit.Builder) { b.Return(b.Param()) }},
+				"16-bit param": {fArg(0), func(b *nyanjit.Builder) { b.Return(b.ParamBits(16)) }},
+				"result width": {fResult32, func(b *nyanjit.Builder) { b.Return(b.Param()) }},
 			} {
-				b := nyanjit.NewBuilderFor(target, floatFunc(abi.C, compile.ContextNative, c.floats))
-				c.build(b)
-				if _, err := b.Lower(); !errors.Is(err, compile.ErrInvalidFunction) {
-					t.Errorf("%s: %v, want ErrInvalidFunction", name, err)
+				if _, _, err := floatUnit(target, floatFunc(abi.C, compile.ContextNative, c.floats), c.build); !errors.Is(err, ir.ErrInvalidProgram) {
+					t.Errorf("%s: %v, want ErrInvalidProgram", name, err)
 				}
+			}
+			// Lowering rejects more than eight float parameters.
+			nine := floatFunc(abi.Go, compile.ContextNative, 0x1ff)
+			if _, _, err := floatUnit(target, nine, func(b *nyanjit.Builder) {
+				for range 8 {
+					b.Param()
+				}
+				b.Return(b.Param())
+			}); !errors.Is(err, compile.ErrBackendLimit) {
+				t.Errorf("nine float parameters: %v, want ErrBackendLimit", err)
 			}
 		})
 	}
@@ -266,16 +294,16 @@ func TestFloatCallLibm(t *testing.T) {
 			for _, context := range contexts {
 				code := floatCode(t, tier.tier, floatFunc(abi.C, context, 0), func(b *nyanjit.Builder) {
 					x, y, z, e := b.Param(), b.Param(), b.Param(), b.ParamBits(32)
-					r := b.CallCWithFloats(b.ConstNative(fma), abi.FloatArgument(0)|abi.FloatArgument(1)|abi.FloatArgument(2)|abi.FloatResult64, x, y, z)
-					b.Return(b.CallCWithFloats(b.ConstNative(ldexp), abi.FloatArgument(0)|abi.FloatResult64, r, e))
+					r := floatCall(b, abi.C, b.ConstNative(fma), fArg(0)|fArg(1)|fArg(2)|fResult64, x, y, z)
+					b.Return(floatCall(b, abi.C, b.ConstNative(ldexp), fArg(0)|fResult64, r, e))
 				})
 				// fma(3, 0.5, 0.25) = 1.75; ldexp(1.75, 3) = 14.
 				if got := math.Float64frombits(callBits(t, code, math.Float64bits(3), math.Float64bits(0.5), math.Float64bits(0.25), uint32(3))); got != 14 {
 					t.Errorf("context %d: ldexp(fma(3, .5, .25), 3) = %v", context, got)
 				}
-				single := floatCode(t, tier.tier, floatFunc(abi.C, context, abi.FloatArgument(0)|abi.FloatResult32), func(b *nyanjit.Builder) {
+				single := floatCode(t, tier.tier, floatFunc(abi.C, context, fArg(0)|fResult32), func(b *nyanjit.Builder) {
 					x := b.ParamBits(32)
-					b.Return(b.CallCWithFloats(b.ConstNative(fmaf), abi.FloatArgument(0)|abi.FloatArgument(1)|abi.FloatArgument(2)|abi.FloatResult32, x, x, b.ConstBits(32, uint64(math.Float32bits(-1)))))
+					b.Return(floatCall(b, abi.C, b.ConstNative(fmaf), fArg(0)|fArg(1)|fArg(2)|fResult32, x, x, b.ConstBits(32, uint64(math.Float32bits(-1)))))
 				})
 				if got := math.Float32frombits(uint32(callBits(t, single, math.Float32bits(3)))); got != 8 {
 					t.Errorf("context %d: fmaf(3, 3, -1) = %v", context, got)
@@ -309,7 +337,7 @@ func TestFloatCallVariadic(t *testing.T) {
 		t.Run(tier.name, func(t *testing.T) {
 			code := floatCode(t, tier.tier, floatFunc(abi.C, compile.ContextForeign, 0), func(b *nyanjit.Builder) {
 				buf, format := b.ParamNative(), b.ParamNative()
-				r := b.CallCWithFloats(b.ConstNative(snprintf), abi.FloatArgument(3)|abi.FloatArgument(5),
+				r := floatCall(b, abi.C, b.ConstNative(snprintf), fArg(3)|fArg(5),
 					buf, b.ConstNative(64), format, b.Const(math.Float64bits(1.5)), b.ConstBits(32, 7), b.Const(math.Float64bits(-0.25)))
 				b.Return(r)
 			})
@@ -342,9 +370,9 @@ func TestFloatCallGo(t *testing.T) {
 	for _, tier := range floatTiers {
 		t.Run(tier.name, func(t *testing.T) {
 			for _, flavor := range []abi.Flavor{abi.C, abi.Go} {
-				code := floatCode(t, tier.tier, floatFunc(flavor, compile.ContextGoManaged, abi.FloatArgument(0)|abi.FloatResult64), func(b *nyanjit.Builder) {
+				code := floatCode(t, tier.tier, floatFunc(flavor, compile.ContextGoManaged, fArg(0)|fResult64), func(b *nyanjit.Builder) {
 					x, n := b.Param(), b.Param()
-					r := b.CallGoWithFloats(b.ConstNative(address), abi.FloatArgument(0)|abi.FloatResult64, x, n)
+					r := floatCall(b, abi.Go, b.ConstNative(address), fArg(0)|fResult64, x, n)
 					b.Return(b.FAdd(r, x))
 				})
 				// 1.25*4 + 0.5 + 1.25 = 6.75
@@ -378,10 +406,10 @@ func TestFloatCallListing(t *testing.T) {
 				if (arch == "386") != (runtime.GOARCH == "386") {
 					continue // the Builder's call targets are host-native words
 				}
-				b := nyanjit.NewBuilderFor(target, floatFunc(abi.C, compile.ContextForeign, 0))
-				x, n := b.Param(), b.Param()
-				b.Return(b.CallCWithFloats(b.ConstNative(0x1000), abi.FloatArgument(0)|abi.FloatArgument(2)|abi.FloatResult64, x, n, x))
-				u, err := b.Lower()
+				u, _, err := floatUnit(target, floatFunc(abi.C, compile.ContextForeign, 0), func(b *nyanjit.Builder) {
+					x, n := b.Param(), b.Param()
+					b.Return(floatCall(b, abi.C, b.ConstNative(0x1000), fArg(0)|fArg(2)|fResult64, x, n, x))
+				})
 				if err != nil {
 					t.Fatalf("%s: %v", arch, err)
 				}
@@ -406,7 +434,7 @@ func TestFloatCallListing(t *testing.T) {
 // TestFloatEntryReport names the FP registers of a float entry in its
 // report on every target: f(a int, x float64) float64.
 func TestFloatEntryReport(t *testing.T) {
-	floats := abi.FloatArgument(1) | abi.FloatResult64
+	floats := fArg(1) | fResult64
 	for _, tier := range floatTiers {
 		t.Run(tier.name, func(t *testing.T) {
 			for _, arch := range []string{"amd64", "arm64", "386", "riscv64", "ppc64le", "loong64"} {
@@ -415,19 +443,15 @@ func TestFloatEntryReport(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					b := nyanjit.NewBuilderFor(target, floatFunc(flavor, compile.ContextNative, floats))
-					a, x := b.Param(), b.Param()
-					b.Return(b.FAdd(x, b.FFromSigned(a, 64)))
-					u, err := b.Lower()
+					u, p, err := floatUnit(target, floatFunc(flavor, compile.ContextNative, floats), func(b *nyanjit.Builder) {
+						a, x := b.Param(), b.Param()
+						b.Return(b.FAdd(x, b.FFromSigned(a, 64)))
+					})
 					if err != nil {
 						t.Fatalf("%s/%d: %v", arch, flavor, err)
 					}
 					report := u.Report()
-					words := []int{1, 1}
-					if arch == "386" {
-						words = []int{2, 2}
-					}
-					want, err := abi.PreflightCall(abi.CallSpec{Architecture: arch, Kind: abi.FunctionCall, ABI: flavor, ArgumentCount: 2, ArgumentWords: words, Floats: floats})
+					want, err := abi.PreflightCall(abi.CallSpec{Architecture: arch, Kind: abi.FunctionCall, ABI: flavor, Signature: p.Signature()})
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -437,13 +461,13 @@ func TestFloatEntryReport(t *testing.T) {
 						// a C result changes.
 						want.ArgumentLocations = locations
 						if flavor == abi.Go {
-							want.ResultLocation = abi.ValueLocation{Words: []abi.WordLocation{{Storage: abi.Stack, StackOffset: 20}, {Storage: abi.Stack, StackOffset: 24}}}
+							want.ResultLocations = []abi.ValueLocation{{Words: []abi.WordLocation{{Storage: abi.Stack, StackOffset: 20}, {Storage: abi.Stack, StackOffset: 24}}}}
 						}
 					}
-					if report.Floats() != floats || len(locations) != 2 || !reflect.DeepEqual(locations, want.ArgumentLocations) ||
-						!reflect.DeepEqual(report.ResultLocation(), want.ResultLocation) {
-						t.Errorf("%s/%d: report floats %#x arguments %+v result %+v, want %+v %+v", arch, flavor, uint64(report.Floats()),
-							locations, report.ResultLocation(), want.ArgumentLocations, want.ResultLocation)
+					if !report.Signature().Equal(p.Signature()) || len(locations) != 2 || !reflect.DeepEqual(locations, want.ArgumentLocations) ||
+						!reflect.DeepEqual(report.ResultLocations(), want.ResultLocations) {
+						t.Errorf("%s/%d: report signature %+v arguments %+v results %+v, want %+v %+v", arch, flavor, report.Signature(),
+							locations, report.ResultLocations(), want.ArgumentLocations, want.ResultLocations)
 					}
 				}
 			}

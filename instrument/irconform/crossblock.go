@@ -32,7 +32,6 @@ func controlProgram(paramBits [][]uint8, blocks ...block) func() (*ir.SealedProg
 					step.Arity++
 				}
 			}
-			p.Arity += step.Arity
 			c.Steps = append(c.Steps, ir.ControlStep{IsLabel: true, Label: b.label}, step)
 		}
 		return ir.Seal(p)

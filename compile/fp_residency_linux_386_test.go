@@ -21,7 +21,7 @@ func Test386FPLabelOverflowCycle(t *testing.T) {
 				r := newRawIR()
 				pb := r.pb
 				entry := pb.Entry()
-				count := pb.Param(entry, ir.Scalar(32))
+				count := pb.Param(entry, abi.Word{Bits: 32})
 				fp := ir.Scalar(w)
 				loop, done := pb.NewBlock(fp, fp, fp, fp, fp, fp, ir.Scalar(32)), pb.NewBlock(fp, fp, fp, fp, fp, fp)
 				initial := make([]int, 7)

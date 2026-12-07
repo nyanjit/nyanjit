@@ -98,7 +98,7 @@ func TestBaselineFlagBranchNarrowImage(t *testing.T) {
 		r := newRawIR()
 		pb := r.pb
 		entry := pb.Entry()
-		x, y := pb.Param(entry, ir.Scalar(32)), pb.Param(entry, ir.Scalar(32))
+		x, y := pb.Param(entry, abi.Word{Bits: 32}), pb.Param(entry, abi.Word{Bits: 32})
 		v, p := c.build(r, entry, x, y)
 		yes, no := pb.NewBlock(ir.Scalar(32)), pb.NewBlock(ir.Scalar(32))
 		pb.Branch(entry, p, yes, []int{v}, no, []int{v})

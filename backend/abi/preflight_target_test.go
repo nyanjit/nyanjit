@@ -22,15 +22,15 @@ func TestPreflightExplicitArchitecture(t *testing.T) {
 		{"ppc64le", "R3", "R3", abi.C, 8},
 		{"ppc64le", "R3", "R3", abi.Go, 12},
 	} {
-		spec := abi.CallSpec{Architecture: test.architecture, ABI: test.flavor, ArgumentCount: test.limit}
+		spec := abi.CallSpec{Architecture: test.architecture, ABI: test.flavor, Signature: callSignature(test.limit)}
 		effect, err := abi.PreflightCall(spec)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if effect.Architecture != test.architecture || effect.ArgumentRegisters[0] != test.argument || effect.ResultRegister != test.result {
+		if effect.Architecture != test.architecture || effect.ArgumentRegisters[0] != test.argument || effect.ResultRegisters[0] != test.result {
 			t.Fatalf("target ABI %s/%d: %+v", test.architecture, test.flavor, effect)
 		}
-		spec.ArgumentCount++
+		spec.Signature = callSignature(test.limit + 1)
 		if _, err := abi.PreflightCall(spec); !errors.Is(err, abi.ErrBackendLimit) {
 			t.Fatalf("target arity %s/%d: %v", test.architecture, test.flavor, err)
 		}

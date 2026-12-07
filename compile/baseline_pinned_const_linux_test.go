@@ -49,19 +49,19 @@ func TestBaselinePinnedConsts(t *testing.T) {
 		{"call", 12, 0, callee},
 	} {
 		build := pinnedConstBuild(c.consts, c.fpArgs, c.callee)
-		var floats abi.FloatPassing
+		var floats uint64
 		bits := []uint8{64}
 		for k := range c.fpArgs {
-			floats |= abi.FloatArgument(1 + k)
+			floats |= fArg(1 + k)
 			bits = append(bits, 64)
 		}
 		// The loops' frames exceed bfStack's 386 allowance.
-		f := compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}, Floats: floats}
+		f := compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
 		if c.callee != 0 {
 			f.Context = compile.ContextForeign
 		}
 		run := func(tier compile.Tier, in []uint64) uint64 {
-			code := bfCode(t, tier, f, build)
+			code := bfFloatCode(t, tier, f, floats, build)
 			if c.fpArgs == 0 {
 				got, err := code.Call(execution.Words(in[0])...)
 				if err != nil {

@@ -1,8 +1,6 @@
 package compile
 
 import (
-	"math/bits"
-
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/machine"
 	"github.com/moriyoshi/nyanjit/ir"
@@ -380,7 +378,7 @@ func (e *physicalEmitter) callC(effect abi.CallEffect) {
 	call := physicalInsn{Op: pCallC}
 	if effect.Architecture == "amd64" {
 		// AL bounds the XMM argument registers for a variadic callee.
-		call.Imm = uint64(bits.OnesCount64(uint64(effect.Floats & (abi.FloatResult32 - 1))))
+		call.Imm = uint64(effectFloats(&effect).arguments())
 	}
 	e.append(call)
 }

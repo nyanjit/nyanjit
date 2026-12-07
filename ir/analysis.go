@@ -141,7 +141,7 @@ func Analyze(p *Program) (a *Analysis, err error) {
 func (a *Analysis) HasLoop() bool { return a.base.metadata().Loop }
 
 // EntryParamBits returns each entry parameter's scalar width, with zero for
-// a vector parameter. It is nil when the parameters do not match Arity.
+// a vector parameter.
 func (a *Analysis) EntryParamBits() []uint8 { return a.base.EntryParamBits }
 
 // LabelFloating returns, for each parameter of label, whether it carries a

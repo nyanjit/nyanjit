@@ -24,7 +24,7 @@ func TestSelectOnCompareReadsFlags(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			program, err := ir.Seal(&ir.Program{Arity: 2, Result: 3, Instructions: []ir.Instruction{
+			program, err := ir.Seal(&ir.Program{Result: 3, Instructions: []ir.Instruction{
 				{Op: ir.OpParam, Bits: c.bits}, {Op: ir.OpParam, Bits: c.bits},
 				{Op: ir.OpCompare, Bits: c.bits, A: 0, B: 1, Imm: uint64(ir.BranchLess)},
 				{Op: ir.OpSelect, Bits: c.bits, A: 2, B: 0, C: 1},

@@ -14,7 +14,7 @@ type callPlanKey struct {
 	abi          abi.Flavor
 	count        int
 	wide         uint16
-	floats       abi.FloatPassing
+	floats       floatPassing
 }
 
 var callPlans = struct {
@@ -23,12 +23,21 @@ var callPlans = struct {
 }{values: make(map[callPlanKey]abi.CallEffect)}
 
 func cachedCallEffect(spec abi.CallSpec) (abi.CallEffect, error) {
-	key := callPlanKey{architecture: spec.Architecture, kind: spec.Kind, abi: spec.ABI, count: spec.ArgumentCount, floats: spec.Floats}
-	cacheable := key.count >= 0 && key.count <= 16 && (spec.ArgumentWords == nil || len(spec.ArgumentWords) == key.count)
-	for i, words := range spec.ArgumentWords {
-		if words == 2 && i < 16 {
-			key.wide |= 1 << i
-		} else if words != 1 {
+	// Lowering's specs (callSpec) list WordUnsigned and WordFloat words of
+	// 64 bits, or of their native words' width on 386, and one result word;
+	// the key covers exactly those.
+	sig := spec.Signature
+	key := callPlanKey{architecture: spec.Architecture, kind: spec.Kind, abi: spec.ABI, count: len(sig.Params), floats: signatureFloats(sig)}
+	cacheable := key.count <= 16 && len(sig.Results) == 1 && (sig.Results[0].Bits == 64 || sig.Results[0].Kind == abi.WordFloat) &&
+		(sig.Results[0].Kind == abi.WordUnsigned || sig.Results[0].Kind == abi.WordFloat)
+	for i, w := range sig.Params {
+		switch {
+		case w.Kind != abi.WordUnsigned && w.Kind != abi.WordFloat:
+			cacheable = false
+		case spec.Architecture == "386" && w.Bits == 64:
+			key.wide |= 1 << min(i, 15)
+		case spec.Architecture == "386" && w.Bits == 32:
+		case w.Bits != 64:
 			cacheable = false
 		}
 	}
@@ -52,8 +61,12 @@ func cachedCallEffect(spec abi.CallSpec) (abi.CallEffect, error) {
 			w := effect.ArgumentLocations[i].Words
 			effect.ArgumentLocations[i].Words = w[:len(w):len(w)]
 		}
-		w := effect.ResultLocation.Words
-		effect.ResultLocation.Words = w[:len(w):len(w)]
+		effect.ResultRegisters = clip(effect.ResultRegisters)
+		effect.ResultLocations = effect.ResultLocations[:len(effect.ResultLocations):len(effect.ResultLocations)]
+		for i := range effect.ResultLocations {
+			w := effect.ResultLocations[i].Words
+			effect.ResultLocations[i].Words = w[:len(w):len(w)]
+		}
 		callPlans.Lock()
 		if len(callPlans.values) < 512 {
 			callPlans.values[key] = effect
@@ -61,4 +74,35 @@ func cachedCallEffect(spec abi.CallSpec) (abi.CallEffect, error) {
 		callPlans.Unlock()
 	}
 	return effect, err
+}
+
+// cachedCall is cachedCallEffect(callSpec(...)) that builds the spec only
+// on a cache miss. Its key is the one cachedCallEffect derives from that
+// spec.
+func cachedCall(architecture string, kind abi.CallKind, flavor abi.Flavor, count int, words []int, floats floatPassing) (abi.CallEffect, error) {
+	if count < 62 {
+		floats &^= floatArgumentMask &^ (1<<count - 1)
+	}
+	key := callPlanKey{architecture: architecture, kind: kind, abi: flavor, count: count, floats: floats}
+	cacheable := count <= 16
+	if architecture == "386" && words != nil {
+		for i, w := range words[:min(count, len(words))] {
+			switch w {
+			case 1:
+			case 2:
+				key.wide |= 1 << min(i, 15)
+			default:
+				cacheable = false
+			}
+		}
+	}
+	if cacheable {
+		callPlans.RLock()
+		effect, ok := callPlans.values[key]
+		callPlans.RUnlock()
+		if ok {
+			return effect, nil
+		}
+	}
+	return cachedCallEffect(callSpec(architecture, kind, flavor, count, words, floats))
 }

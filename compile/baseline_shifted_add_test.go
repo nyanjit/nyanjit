@@ -53,7 +53,7 @@ func shiftedAddWant(x, y uint64) [7]uint64 {
 // shiftedAddRaw is a 32-bit OpAddScaled by 4 of the two parameters, the
 // form a front end emits for an index scaled into a 32-bit address.
 func shiftedAddRaw(t *testing.T) ir.Input {
-	p := &ir.Program{Arity: 2, Result: 2, Instructions: []ir.Instruction{
+	p := &ir.Program{Result: 2, Instructions: []ir.Instruction{
 		{Op: ir.OpParam, Bits: 32}, {Op: ir.OpParam, Bits: 32},
 		{Op: ir.OpAddScaled, Bits: 32, A: 0, B: 1, Imm: 4},
 	}}

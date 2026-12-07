@@ -65,7 +65,7 @@ func TestBaselinePPC64VectorMultiply(t *testing.T) {
 		{Op: ir.OpVStore, Type: t2, Bits: 64, A: 0, B: 2},
 		{Op: ir.OpConst},
 	}
-	p, err := ir.Seal(&ir.Program{Arity: 1, Instructions: ins, Result: len(ins) - 1})
+	p, err := ir.Seal(&ir.Program{Instructions: ins, Result: len(ins) - 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func vectorAddProgram() *ir.SealedProgram {
 	ins = append(ins, ir.Instruction{Op: ir.OpVStore, Type: t, Bits: 32, A: 0, B: v},
 		ir.Instruction{Op: ir.OpVExtract, Bits: 32, A: v, Imm: 1})
 	ins = append(ins, ir.Instruction{Op: ir.OpCastUnsigned, A: len(ins) - 1})
-	p, err := ir.Seal(&ir.Program{Arity: 1, Instructions: ins, Result: len(ins) - 1})
+	p, err := ir.Seal(&ir.Program{Instructions: ins, Result: len(ins) - 1})
 	if err != nil {
 		panic(err)
 	}
@@ -137,7 +137,7 @@ func TestBaselineEngineReuseAfterVectors(t *testing.T) {
 		ins = append(ins, ir.Instruction{Op: ir.OpFMul, Bits: 64, A: v, B: 0})
 		v = len(ins) - 1
 	}
-	scalar, err := ir.Seal(&ir.Program{Arity: 2, Instructions: ins, Result: v})
+	scalar, err := ir.Seal(&ir.Program{Instructions: ins, Result: v})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestBaselinePPC64VectorsAvoidSavedVMX(t *testing.T) {
 				v = len(ins) - 1
 			}
 			ins = append(ins, ir.Instruction{Op: ir.OpVStore, Type: t4, Bits: 32, A: 0, B: v}, ir.Instruction{Op: ir.OpConst})
-			p, err := ir.Seal(&ir.Program{Arity: 1, Instructions: ins, Result: len(ins) - 1})
+			p, err := ir.Seal(&ir.Program{Instructions: ins, Result: len(ins) - 1})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -326,7 +326,7 @@ func TestBaselineVectorTemporariesReported(t *testing.T) {
 		ir.Instruction{Op: ir.OpVCompare, Type: ir.Mask(16), Bits: 8, A: 1, B: 4, Imm: uint64(ir.BranchBelow)},
 		ir.Instruction{Op: ir.OpVMaskBits, Bits: 64, A: 5})
 	for name, ins := range map[string][]ir.Instruction{"shuffle": shuffle, "mask bits": mask} {
-		p, err := ir.Seal(&ir.Program{Arity: 1, Instructions: ins, Result: len(ins) - 1})
+		p, err := ir.Seal(&ir.Program{Instructions: ins, Result: len(ins) - 1})
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

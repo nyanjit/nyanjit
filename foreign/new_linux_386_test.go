@@ -7,11 +7,12 @@ import (
 	"testing"
 
 	"github.com/moriyoshi/nyanjit"
+	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/execution"
 )
 
 func TestCallRejects386UintptrSignature(t *testing.T) {
-	target, err := New(1, 0, 0, nil)
+	target, err := New(1, abi.Signature{Results: []abi.Word{{Bits: 32}}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

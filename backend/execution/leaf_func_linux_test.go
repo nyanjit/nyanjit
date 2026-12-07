@@ -60,7 +60,7 @@ func TestLeafFuncLeaseLifetime(t *testing.T) {
 func TestLeafFuncErrorsPreserveDestination(t *testing.T) {
 	original := func() uint64 { return 42 }
 	f := original
-	for _, opts := range []CodeOptions{{ABI: abi.C}, {ABI: abi.Go, Arity: 1, ParamBits: []uint8{64}}} {
+	for _, opts := range []CodeOptions{{ABI: abi.C}, {ABI: abi.Go, Signature: abi.Signature{Params: []abi.Word{{Bits: 64}}}}} {
 		c, err := NewCode(securityReturnBytes(), opts, nil)
 		if err != nil {
 			t.Fatal(err)

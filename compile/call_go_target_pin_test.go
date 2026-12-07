@@ -22,7 +22,7 @@ func callGoThroughNarrowCast(t *testing.T) *ir.SealedProgram {
 			{Op: ir.OpCastUnsigned, Bits: 32, A: 2},
 			{Op: ir.OpCallGo, Args: []int{3, 0}},
 		},
-		ScopeExits: []ir.ScopeExit{}, Arity: 1, Result: 4,
+		ScopeExits: []ir.ScopeExit{}, Result: 4,
 	})
 	if err != nil {
 		t.Fatal(err)

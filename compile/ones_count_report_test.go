@@ -41,7 +41,7 @@ func TestOnesCountFPClobbersAgreeAcrossTiers(t *testing.T) {
 	}
 	for _, p := range profiles {
 		for _, w := range []uint8{8, 16, 32, 64} {
-			program, err := ir.Seal(&ir.Program{Arity: 1, Result: 1, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: w}, {Op: ir.OpOnesCount, Bits: w, A: 0}}})
+			program, err := ir.Seal(&ir.Program{Result: 1, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: w}, {Op: ir.OpOnesCount, Bits: w, A: 0}}})
 			if err != nil {
 				t.Fatal(err)
 			}

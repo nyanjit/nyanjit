@@ -27,7 +27,7 @@ func TestEmissionReportLocations(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(report.ArgumentLocations()) != 1 || abi.SingleRegister(report.ArgumentLocations()[0]) != report.ArgumentRegisters()[0] ||
-		abi.SingleRegister(report.ResultLocation()) != report.ResultRegister() {
+		abi.SingleRegister(report.ResultLocations()[0]) != report.ResultRegisters()[0] {
 		t.Fatalf("legacy and ordered locations disagree: %+v", report.Snapshot())
 	}
 	if runtime.GOARCH == "amd64" {
@@ -41,7 +41,7 @@ func TestEmissionReportLocations(t *testing.T) {
 		if _, err := b.Param(); !errors.Is(err, ErrBackendLimit) {
 			t.Fatalf("seventh amd64 parameter = %v, want ErrBackendLimit", err)
 		}
-		if _, err := compile.PreflightCall(abi.CallSpec{Kind: abi.FunctionCall, ABI: abi.C, ArgumentCount: 7}); !errors.Is(err, ErrBackendLimit) {
+		if _, err := compile.PreflightCall(abi.CallSpec{Kind: abi.FunctionCall, ABI: abi.C, Signature: nativeCallSignature(7)}); !errors.Is(err, ErrBackendLimit) {
 			t.Fatalf("seventh amd64 call argument = %v, want ErrBackendLimit", err)
 		}
 	}

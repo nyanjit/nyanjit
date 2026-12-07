@@ -2,6 +2,7 @@ package compile_test
 
 import (
 	"errors"
+	"github.com/moriyoshi/nyanjit/backend/abi"
 	"strings"
 	"testing"
 
@@ -110,7 +111,7 @@ func TestSIMDRootErrorsNameOperation(t *testing.T) {
 
 func TestSIMDZeroInsertAndLabelBitsValidation(t *testing.T) {
 	typ := ir.Vec(4, 32)
-	p := &ir.Program{Arity: 1, Result: 5, Instructions: []ir.Instruction{
+	p := &ir.Program{Result: 5, Instructions: []ir.Instruction{
 		{Op: ir.OpParam, Bits: 64}, {Op: ir.OpConst, Bits: 32},
 		{Op: ir.OpVZero, Type: typ, Bits: 32},
 		{Op: ir.OpVInsertZero, Type: typ, Bits: 32, A: 2, B: 1},
@@ -131,7 +132,7 @@ func TestSIMDZeroInsertAndLabelBitsValidation(t *testing.T) {
 	r := newRawIR()
 	pb := r.pb
 	entry := pb.Entry()
-	a := pb.Param(entry, ir.Scalar(64))
+	a := pb.Param(entry, abi.Word{Bits: 64})
 	v := pb.Append(entry, ir.Instruction{Op: ir.OpVLoad, Type: typ, Bits: 32, A: a})
 	m := pb.Append(entry, ir.Instruction{Op: ir.OpVCompare, Type: ir.Mask(4), Bits: 32, A: v, B: v, Imm: uint64(ir.BranchEqual)})
 	label := pb.NewBlock(typ, ir.Mask(4))

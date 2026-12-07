@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/machine"
 	"github.com/moriyoshi/nyanjit/ir"
 )
@@ -51,7 +50,7 @@ func bridgeManagedCCalls(program *machineProgram, options compileOptions, kind e
 		if targetArchitecture(options) == "loong64" || targetArchitecture(options) == "riscv64" {
 			ins.Args = append([]int(nil), ins.Args...)
 			for n, id := range ins.Args[1:] {
-				if program.Values[id].Bits != 32 || abi.FloatPassing(ins.Imm).Argument(n) || ins.Effect != nil && ins.Effect.ZeroExtendedNarrow {
+				if program.Values[id].Bits != 32 || floatPassing(ins.Imm).Argument(n) || ins.Effect != nil && ins.Effect.ZeroExtendedNarrow {
 					continue
 				}
 				dst := len(program.Values)
@@ -64,7 +63,7 @@ func bridgeManagedCCalls(program *machineProgram, options compileOptions, kind e
 			program.Instructions = append(program.Instructions, ins)
 			continue
 		}
-		if floats := abi.FloatPassing(ins.Imm); floats != 0 {
+		if floats := floatPassing(ins.Imm); floats != 0 {
 			// The gateway passes integer words only: call an adapter that
 			// makes the float call, with the target as its first argument.
 			widths := make([]uint8, len(ins.Args)-1)

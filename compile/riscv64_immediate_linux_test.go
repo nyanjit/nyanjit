@@ -56,7 +56,7 @@ func TestRISCV64BinaryImmediateSelectionAndExecution(t *testing.T) {
 				t.Fatal(err)
 			}
 			policy := riscv64.NewPolicy(abi.C, abi.StackNoUse)
-			selected, err := compile.SelectProgram(program.Instructions, program.ScopeExits, program.Arity,
+			selected, err := compile.SelectProgram(program.Instructions, program.ScopeExits, paramCount(program),
 				program.Result, nil, abi.MaxArguments(), policy)
 			if err != nil {
 				t.Fatal(err)
@@ -135,7 +135,7 @@ func TestRISCV64ScaledDisplacementImmediate(t *testing.T) {
 				t.Fatal(err)
 			}
 			policy := riscv64.NewPolicy(abi.C, abi.StackNoUse)
-			selected, err := compile.SelectProgram(program.Instructions, program.ScopeExits, program.Arity,
+			selected, err := compile.SelectProgram(program.Instructions, program.ScopeExits, paramCount(program),
 				program.Result, nil, abi.MaxArguments(), policy)
 			if err != nil {
 				t.Fatal(err)
@@ -211,7 +211,7 @@ func TestRISCV64NarrowBinaryImmediate(t *testing.T) {
 				t.Fatal(err)
 			}
 			policy := riscv64.NewPolicy(abi.C, abi.StackNoUse)
-			selected, err := compile.SelectProgram(program.Instructions, program.ScopeExits, program.Arity,
+			selected, err := compile.SelectProgram(program.Instructions, program.ScopeExits, paramCount(program),
 				program.Result, nil, abi.MaxArguments(), policy)
 			if err != nil {
 				t.Fatal(err)

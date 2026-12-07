@@ -21,17 +21,17 @@ func TestValidationErrorLocatesRule(t *testing.T) {
 		rule    string
 	}{
 		{"operand", func(*testing.T) *ir.Program {
-			return &ir.Program{Arity: 1, Result: 1, Instructions: []ir.Instruction{param, {Op: ir.OpAdd, A: 0, B: 5}}}
+			return &ir.Program{Result: 1, Instructions: []ir.Instruction{param, {Op: ir.OpAdd, A: 0, B: 5}}}
 		}, 1, ir.OpAdd, "uses non-value 5"},
 		{"width", func(*testing.T) *ir.Program {
-			return &ir.Program{Arity: 1, Result: 2, Instructions: []ir.Instruction{param, {Op: ir.OpConst, Bits: 32}, {Op: ir.OpAdd, A: 0, B: 1}}}
+			return &ir.Program{Result: 2, Instructions: []ir.Instruction{param, {Op: ir.OpConst, Bits: 32}, {Op: ir.OpAdd, A: 0, B: 1}}}
 		}, 2, ir.OpAdd, "needs 64-bit operands"},
 		{"field", func(*testing.T) *ir.Program {
-			return &ir.Program{Arity: 1, Result: 1, Instructions: []ir.Instruction{param, {Op: ir.OpAdd, A: 0, B: 0, Symbol: "x"}}}
+			return &ir.Program{Result: 1, Instructions: []ir.Instruction{param, {Op: ir.OpAdd, A: 0, B: 0, Symbol: "x"}}}
 		}, 1, ir.OpAdd, "unused or invalid Symbol"},
 		{"vector", func(*testing.T) *ir.Program {
 			v := ir.Vec(4, 32)
-			return &ir.Program{Arity: 1, Result: 0, Instructions: []ir.Instruction{param, {Op: ir.OpVZero, Type: v, Bits: 64}}}
+			return &ir.Program{Result: 0, Instructions: []ir.Instruction{param, {Op: ir.OpVZero, Type: v, Bits: 64}}}
 		}, 1, ir.OpVZero, "Bits=64"},
 		{"predicate", func(t *testing.T) *ir.Program {
 			b := n.NewBuilder()
@@ -97,7 +97,7 @@ func TestValidationErrorLocatesRule(t *testing.T) {
 		}, 0, ir.OpLabelParam, "label parameter index 3"},
 		{"call effect", func(*testing.T) *ir.Program {
 			call := ir.Instruction{Op: ir.OpCallC, Args: []int{0}, Effect: &abi.CallEffect{Kind: abi.SystemCall}}
-			return &ir.Program{Arity: 1, Result: 1, Instructions: []ir.Instruction{param, call}}
+			return &ir.Program{Result: 1, Instructions: []ir.Instruction{param, call}}
 		}, 1, ir.OpCallC, "must describe a function call"},
 	}
 	target, err := compile.NewTarget(compile.TargetSpec{})

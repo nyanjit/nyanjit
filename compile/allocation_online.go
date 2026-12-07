@@ -308,7 +308,7 @@ func describeOnline(s *onlineSetup, b onlineBuilder) (returns bool) {
 		p.Values[p.Result].Class != backend.Float && p.Values[p.Result].Class != backend.Vector &&
 		len(s.entry.result.Words) == 1 && s.entry.result.Words[0].Storage == abi.Register && !substituted(p.Result, last)
 	if returns {
-		layout.Result = s.entry.result
+		layout.Results = []abi.ValueLocation{s.entry.result}
 	}
 	if s.block == nil {
 		b.SetLayout(layout) // a control program sets its function's

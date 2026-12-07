@@ -17,7 +17,7 @@ func TestBaselineCallEffectSavesCalleeSaved(t *testing.T) {
 	for _, c := range []struct{ arch, reg string }{
 		{"arm64", "X19"}, {"amd64", "RBX"}, {"riscv64", "X18"}, {"loong64", "R23"}, {"ppc64le", "R14"},
 	} {
-		base, err := abi.PreflightCall(abi.CallSpec{Architecture: c.arch, Kind: abi.FunctionCall, ABI: abi.C, ArgumentCount: 1})
+		base, err := abi.PreflightCall(callSpec(c.arch, abi.FunctionCall, abi.C, 1, nil, 0))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -25,7 +25,7 @@ func TestBaselineCallEffectSavesCalleeSaved(t *testing.T) {
 		effect.ClobberedRegisters = append(effect.ClobberedRegisters, c.reg)
 		b := builder.NewBuilder()
 		x := must(b.Param())
-		mustDo(b.Return(must(b.CallCWithEffect(must(b.ConstNative(0x1234)), effect, x))))
+		mustDo(b.Return(must(oneValue(b.CallWithEffect(must(b.ConstNative(0x1234)), effect, x)))))
 		p, err := b.Finish()
 		if err != nil {
 			t.Fatal(err)

@@ -145,7 +145,7 @@ func TestCrossAssemblyCallsUseTargetABI(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			effect, err := abi.PreflightCall(abi.CallSpec{Architecture: architecture, ABI: flavor, ArgumentCount: 1})
+			effect, err := abi.PreflightCall(abi.CallSpec{Architecture: architecture, ABI: flavor, Signature: wordsSignature(1, 64)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -256,8 +256,8 @@ func TestCrossAssemblyEmitterAndBindings(t *testing.T) {
 func TestCrossAssemblyEntryArityUsesTargetLimit(t *testing.T) {
 	// Construct the IR directly because Builder entry limits still follow its
 	// host. Seven parameters are valid for arm64 and exceed amd64's limit.
-	program := &ir.Program{Arity: 7, Result: 0}
-	for i := 0; i < program.Arity; i++ {
+	program := &ir.Program{Result: 0}
+	for i := 0; i < 7; i++ {
 		program.Instructions = append(program.Instructions, ir.Instruction{Op: ir.OpParam, Bits: 64})
 	}
 	if _, err := lowerListing(program, compile.TargetSpec{Architecture: "arm64"}, compile.Func{}); err != nil {

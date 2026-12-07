@@ -99,7 +99,7 @@ func TestI386FlagsAcrossCalls(t *testing.T) {
 							t.Fatal(err)
 						}
 						r := u.Report()
-						if fn, err = execution.NewCode(code, execution.CodeOptions{ABI: r.ABI(), Arity: 1, ArgumentWords: 1, StackBytes: r.StackBytes() + r.CallStackBytes()}, nil); err != nil {
+						if fn, err = execution.NewCode(code, execution.CodeOptions{ABI: r.ABI(), Signature: wordsSignature(1, 32), StackBytes: r.StackBytes() + r.CallStackBytes()}, nil); err != nil {
 							t.Fatal(err)
 						}
 					}

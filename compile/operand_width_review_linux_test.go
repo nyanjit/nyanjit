@@ -12,7 +12,7 @@ import (
 )
 
 func TestOperandWidthMismatchReviewCompile(t *testing.T) {
-	p := &ir.Program{Arity: 1, Result: 2, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 8}, {Op: ir.OpConst, Bits: 16, Imm: 0x7e4}, {Op: ir.OpXor, Bits: 8, A: 0, B: 1}}}
+	p := &ir.Program{Result: 2, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 8}, {Op: ir.OpConst, Bits: 16, Imm: 0x7e4}, {Op: ir.OpXor, Bits: 8, A: 0, B: 1}}}
 	if _, err := lowerTemplate(p, compile.TargetSpec{}, compile.Func{}); !errors.Is(err, compile.ErrInvalidFunction) {
 		t.Fatalf("compiled mismatched operands: %v", err)
 	}

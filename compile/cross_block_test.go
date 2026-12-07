@@ -14,7 +14,7 @@ import (
 func outerChain(values, blocks int) *ir.SealedProgram {
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	x := pb.Param(entry, ir.Scalar(64))
+	x := pb.Param(entry, abi.Word{Bits: 64})
 	outer := make([]int, values)
 	for i := range outer {
 		c := pb.Append(entry, ir.Instruction{Op: ir.OpConst, Imm: uint64(i)})

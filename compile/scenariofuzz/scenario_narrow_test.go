@@ -82,7 +82,7 @@ func scenarioProgram19(seed int64, size int, env scenarioEnv) (*ir.SealedProgram
 	if env.goCall {
 		called = b.CallGo(b.ConstNative(uintptr(env.targets[0])), args...)
 	} else {
-		called = b.CallCWithFloats(target, env.floats[0], args...)
+		called = floatCall(b, target, env.floats[0], args...)
 	}
 	meta.Calls = 1
 	sum = b.Xor(sum, b.CastUnsigned(called, 64))

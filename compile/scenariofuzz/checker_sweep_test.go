@@ -26,14 +26,14 @@ type checkerSweepConfig struct {
 
 // These are the six review-listing configurations. Native C keeps the
 // program's required context; Go entries cannot expose C floating arguments.
-func checkerSweepConfigs(base compile.Func) []checkerSweepConfig {
+func checkerSweepConfigs(base compile.Func, floats bool) []checkerSweepConfig {
 	platform := compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 1 << 14}
 	c := base
 	c.ABI, c.Stack, c.Harden, c.AssumePointerFree = abi.C, platform, false, false
 	out := []checkerSweepConfig{{"nat/C/Plat", c}}
 	c.Harden = true
 	out = append(out, checkerSweepConfig{"nat/C/Plat/Harden", c})
-	if base.Floats == 0 && base.Context != compile.ContextExternal {
+	if !floats && base.Context != compile.ContextExternal {
 		goManaged := base
 		goManaged.ABI, goManaged.Context, goManaged.Stack = abi.Go, compile.ContextGoManaged, platform
 		goManaged.Harden, goManaged.AssumePointerFree = false, true
@@ -41,7 +41,7 @@ func checkerSweepConfigs(base compile.Func) []checkerSweepConfig {
 	}
 	c.Context, c.Harden = compile.ContextExternal, false
 	out = append(out, checkerSweepConfig{"ext/C/Plat", c})
-	if base.Floats == 0 {
+	if !floats {
 		goExternal := c
 		goExternal.ABI = abi.Go
 		out = append(out, checkerSweepConfig{"ext/Go/Plat", goExternal})
@@ -156,7 +156,7 @@ func TestAllocationCheckerSweep(t *testing.T) {
 		}
 	}
 	checkConfigs := func(group, name, arch string, tier compile.Tier, spec compile.TargetSpec, p ir.Input, fn compile.Func) {
-		for _, cfg := range checkerSweepConfigs(fn) {
+		for _, cfg := range checkerSweepConfigs(fn, signatureMarks(p.Clone().Signature) != 0) {
 			check(group, name, arch, cfg.name, tier, spec, p, cfg.fn)
 		}
 	}
@@ -197,8 +197,15 @@ func TestAllocationCheckerSweep(t *testing.T) {
 					if e != nil {
 						t.Fatalf("conformance build %s: %v", sample.Name, e)
 					}
+					if len(sample.Signature.Params) != 0 || len(sample.Signature.Results) != 0 {
+						q := program.Clone()
+						q.Signature = sample.Signature.Clone()
+						if program, e = ir.SealOwned(q); e != nil {
+							t.Fatalf("conformance signature %s: %v", sample.Name, e)
+						}
+					}
 					f := fn
-					f.Floats, f.Context = sample.Floats, checkerSweepContext(program)
+					f.Context = checkerSweepContext(program)
 					checkConfigs("conformance", sample.Name, arch, tier, compile.TargetSpec{}, program, f)
 				}
 			}
@@ -212,7 +219,7 @@ func TestAllocationCheckerSweep(t *testing.T) {
 								env.widths[0] = widths
 							}
 							if shape == 7 && seed%5 == 0 {
-								env.floats[1] = abi.FloatArgument(2) | abi.FloatArgument(4)
+								env.floats[1] = fArg(2) | fArg(4)
 							}
 							program, _, e := scenarioProgram(shape, seed, 400, env)
 							if e != nil {

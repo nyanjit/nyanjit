@@ -617,7 +617,7 @@ or 8*Slot(R10) without a platform stack. LEA writes no flags.
 
 | Opcode | Example | Bytes | Constraints |
 | --- | --- | --- | --- |
-| `OpCallC` | `Imm=2` | 8 | Imm counts the XMM argument registers the call uses (`abi.FloatPassing`), at most 8: `MOV EAX, Imm` sets AL for a variadic System V callee, then `CALL R11`. Imm=0 is the 5-byte `XOR EAX, EAX` form. |
+| `OpCallC` | `Imm=2` | 8 | Imm counts the XMM argument registers the call uses (its signature's `abi.WordFloat` arguments), at most 8: `MOV EAX, Imm` sets AL for a variadic System V callee, then `CALL R11`. Imm=0 is the 5-byte `XOR EAX, EAX` form. |
 | `OpCallC` | `Imm=8` | 8 | All eight XMM argument registers. |
 | `OpCallC` | `Imm=9` | rejected | There are eight XMM argument registers. |
 | `OpX87Result` | `V=A:3 Bits=64 Slot=0` | unsupported | 386 only: `machine.Visit` returns `ErrUnsupportedOperation`. C FP results already arrive in XMM0. |

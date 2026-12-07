@@ -12,7 +12,7 @@ import (
 
 func TestNewCopiesEffect(t *testing.T) {
 	effect := &abi.CallEffect{ArgumentRegisters: []string{"R0"}, ClobberedRegisters: []string{"R1"}}
-	target, err := New(1, 1, 0, effect)
+	target, err := New(1, abi.Signature{Params: []abi.Word{{Bits: 64}}, Results: []abi.Word{{Bits: 64}}}, effect)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +24,7 @@ func TestNewCopiesEffect(t *testing.T) {
 }
 
 func TestCallRejectsWrongArity(t *testing.T) {
-	target, err := New(1, 1, 0, nil)
+	target, err := New(1, abi.Signature{Params: []abi.Word{{Bits: 64}}, Results: []abi.Word{{Bits: 64}}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

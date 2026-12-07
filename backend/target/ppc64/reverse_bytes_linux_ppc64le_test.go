@@ -5,6 +5,7 @@ package ppc64
 import (
 	"math/bits"
 	"math/rand"
+	"slices"
 	"testing"
 
 	"github.com/moriyoshi/nyanjit/backend/abi"
@@ -42,7 +43,7 @@ func TestReverseBytesExecutes(t *testing.T) {
 						}
 					}
 				}
-				code, err := execution.NewCode(b.Bytes(), execution.CodeOptions{ABI: abi.C, Arity: 1}, nil)
+				code, err := execution.NewCode(b.Bytes(), execution.CodeOptions{ABI: abi.C, Signature: abi.Signature{Params: slices.Repeat([]abi.Word{{Bits: 64}}, 1)}}, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -89,7 +90,7 @@ func TestReverseBytesPOWER10LanesExecute(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		code, err := execution.NewCode(b.Bytes(), execution.CodeOptions{ABI: abi.C, Arity: 1}, nil)
+		code, err := execution.NewCode(b.Bytes(), execution.CodeOptions{ABI: abi.C, Signature: abi.Signature{Params: slices.Repeat([]abi.Word{{Bits: 64}}, 1)}}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -73,7 +73,7 @@ var (
 func signedLoadBuild(shape string) (*ir.SealedProgram, error) {
 	pb := ir.NewProgramBuilder()
 	e := pb.Entry()
-	p, x, y := pb.Param(e, ir.Scalar(64)), pb.Param(e, ir.Scalar(64)), pb.Param(e, ir.Scalar(64))
+	p, x, y := pb.Param(e, abi.Word{Bits: 64}), pb.Param(e, abi.Word{Bits: 64}), pb.Param(e, abi.Word{Bits: 64})
 	add := func(b ir.Block, ins ir.Instruction) int { return pb.Append(b, ins) }
 	load := func(b ir.Block, o ir.Opcode, bits uint8, at int) int {
 		return add(b, ir.Instruction{Op: o, Bits: bits, A: at, Aligned: o != ir.OpLoad8})

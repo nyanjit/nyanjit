@@ -19,11 +19,11 @@ func TestLoong64Contracts(t *testing.T) {
 		if f == abi.Go {
 			n = 16
 		}
-		e, err := abi.PreflightCall(abi.CallSpec{Architecture: "loong64", ABI: f, ArgumentCount: n})
+		e, err := abi.PreflightCall(abi.CallSpec{Architecture: "loong64", ABI: f, Signature: callSignature(n)})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if e.ArgumentRegisters[0] != "R4" || e.ResultRegister != "R4" || len(e.ArgumentRegisters) != n || e.StackAlignment != 16 {
+		if e.ArgumentRegisters[0] != "R4" || e.ResultRegisters[0] != "R4" || len(e.ArgumentRegisters) != n || e.StackAlignment != 16 {
 			t.Fatalf("effect%+v", e)
 		}
 		if slices.Contains(e.ClobberedRegisters, "R22") || slices.Contains(e.ClobberedRegisters, "R2") {

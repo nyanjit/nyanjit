@@ -22,7 +22,7 @@ func TestFPLoadPressureClobbers(t *testing.T) {
 		if arch == "386" {
 			ptrbits = 32
 		}
-		ptr := pb.Param(entry, ir.Scalar(ptrbits))
+		ptr := pb.Param(entry, abi.Word{Bits: ptrbits})
 		var xs []int
 		for i := 0; i < 28; i++ {
 			c := pb.Append(entry, ir.Instruction{Op: ir.OpConst, Bits: ptrbits, Imm: uint64(8 * i)})

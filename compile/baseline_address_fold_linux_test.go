@@ -19,7 +19,7 @@ import (
 // base+constant and base+index addresses, which must not fold.
 func bigEndianFoldProgram() *ir.Program {
 	be := ir.ByteOrderBigEndian
-	return &ir.Program{Arity: 2, Result: 13, Instructions: []ir.Instruction{
+	return &ir.Program{Result: 13, Instructions: []ir.Instruction{
 		{Op: ir.OpParam, Bits: 64}, {Op: ir.OpParam, Bits: 64},
 		{Op: ir.OpConst, Bits: 64, Imm: 16}, {Op: ir.OpAdd, Bits: 64, A: 0, B: 2},
 		{Op: ir.OpLoad64, Bits: 64, A: 3, ByteOrder: be},

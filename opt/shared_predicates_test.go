@@ -212,7 +212,7 @@ func TestSharedPredicatesEdgesAndReturnParts(t *testing.T) {
 	// Both edges have parameters (critical edges), and a switch is copied
 	// without changing its cases or arguments. The final return has two words.
 	leaf := &ir.PredicateExpr{Value: 0, Condition: ir.BranchNotEqual}
-	p := &ir.Program{Result: -1, Arity: 1, Instructions: []ir.Instruction{
+	p := &ir.Program{Result: -1, Instructions: []ir.Instruction{
 		{Op: ir.OpParam}, {Op: ir.OpConst, Imm: 11}, {Op: ir.OpConst, Imm: 29},
 		{Op: ir.OpLabelParam}, {Op: ir.OpLabelParam}, {Op: ir.OpLabelParam},
 	}, Control: &ir.Control{
@@ -296,7 +296,7 @@ func TestSharedPredicatesEdgesAndReturnParts(t *testing.T) {
 	// A two-entry cycle remains irreducible. Use the zero input so the
 	// interpreter takes the exit; validation checks the entire graph.
 	pair := &ir.PredicateExpr{Kind: ir.PredicateAnd, Left: leaf, Right: &ir.PredicateExpr{Value: 0, Condition: ir.BranchBelow, Immediate: 17}}
-	p = &ir.Program{Result: -1, Arity: 1, Instructions: []ir.Instruction{{Op: ir.OpParam}, {Op: ir.OpConst, Imm: 11}}, Control: &ir.Control{
+	p = &ir.Program{Result: -1, Instructions: []ir.Instruction{{Op: ir.OpParam}, {Op: ir.OpConst, Imm: 11}}, Control: &ir.Control{
 		Labels: []bool{true, true, true, true}, LabelScopes: make([]int, 4), Params: make([]int, 4), ParamBits: make([][]uint8, 4), Steps: []ir.ControlStep{
 			{IsLabel: true, Label: 0}, {Start: 0, End: 2, Arity: 1, Term: ir.TermBranch, Result: 0, Values: []int{0}, Predicate: &ir.PredicateExpr{Kind: ir.PredicateOr, Left: pair, Right: pair}, To: 1, Other: 2},
 			{IsLabel: true, Label: 1}, {Start: 2, End: 2, Term: ir.TermBranch, Result: 0, Values: []int{0}, Predicate: leaf, To: 2, Other: 3},
@@ -327,7 +327,7 @@ func TestSharedPredicatesLabelsUseEndScope(t *testing.T) {
 	a := &ir.PredicateExpr{Value: 0, Condition: ir.BranchNotEqual}
 	b := &ir.PredicateExpr{Value: 0, Condition: ir.BranchBelow, Immediate: 17}
 	pair := &ir.PredicateExpr{Kind: ir.PredicateAnd, Left: a, Right: b}
-	p := &ir.Program{Result: -1, Arity: 1,
+	p := &ir.Program{Result: -1,
 		Instructions: []ir.Instruction{{Op: ir.OpParam}, {Op: ir.OpSet, Bits: 64, Type: ir.Scalar(64), Variable: 0, A: 0}, {Op: ir.OpScopeEnter, Imm: 1}, {Op: ir.OpScopeEnter, Imm: 2}, {Op: ir.OpScopeLeave, Imm: 2}, {Op: ir.OpConst, Imm: 11}, {Op: ir.OpConst, Imm: 29}, {Op: ir.OpScopeLeave, Imm: 1}},
 		Variables:    []ir.Variable{{Type: ir.Scalar(64), Declaration: 1, Initial: []int{0}}},
 		ScopeExits:   []ir.ScopeExit{{ID: 2, Parent: 1, Enter: 3, Position: 5}, {ID: 1, Enter: 2, Position: 8}},
@@ -364,7 +364,7 @@ func TestSharedPredicatesFoldedTypedParameters(t *testing.T) {
 	vector, mask := ir.Vec(2, 64), ir.Mask(2)
 	for _, aliases := range []bool{false, true} {
 		leaf := &ir.PredicateExpr{Value: 0, Condition: ir.BranchNotEqual}
-		p := &ir.Program{Arity: 1, Result: -1, Instructions: []ir.Instruction{
+		p := &ir.Program{Result: -1, Instructions: []ir.Instruction{
 			{Op: ir.OpParam}, {Op: ir.OpVZero, Type: vector, Bits: 64}, {Op: ir.OpVCompare, Type: mask, Bits: 64, A: 1, B: 1, Imm: uint64(ir.BranchEqual)}, {Op: ir.OpConst, Imm: 11},
 			{Op: ir.OpLabelParam, Type: vector, Bits: 64}, {Op: ir.OpLabelParam, Type: mask, Bits: 64, Imm: 1},
 			{Op: ir.OpLabelParam, Type: vector, Bits: 64}, {Op: ir.OpLabelParam, Type: mask, Bits: 64, Imm: 1},

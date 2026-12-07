@@ -18,8 +18,8 @@ var codegenTargets = []string{"amd64", "arm64", "386", "riscv64", "ppc64le", "lo
 func twoPartBackEdge(bound uint64) *ir.SealedProgram {
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	x := pb.Param(entry, ir.Scalar(64))
-	y := pb.Param(entry, ir.Scalar(64))
+	x := pb.Param(entry, abi.Word{Bits: 64})
+	y := pb.Param(entry, abi.Word{Bits: 64})
 	s64 := ir.Scalar(64)
 	head, exit := pb.NewBlock(s64, s64, s64, s64), pb.NewBlock(s64)
 	zero := pb.Append(entry, ir.Instruction{Op: ir.OpConst, Bits: 64})
@@ -96,7 +96,7 @@ func rotatedLoop(perm []int, float bool) *ir.SealedProgram {
 	if float {
 		add = ir.OpFAdd
 	}
-	x := pb.Param(entry, ir.Scalar(64))
+	x := pb.Param(entry, abi.Word{Bits: 64})
 	types := make([]ir.Type, k)
 	for i := range types {
 		types[i] = typ
@@ -173,7 +173,7 @@ func TestLabelHomesFollowValues(t *testing.T) {
 func labelChain(values, blocks int) *ir.SealedProgram {
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	x := pb.Param(entry, ir.Scalar(64))
+	x := pb.Param(entry, abi.Word{Bits: 64})
 	types := make([]ir.Type, values)
 	args := make([]int, values)
 	for i := range args {

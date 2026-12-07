@@ -246,8 +246,9 @@ time, because Go-ABI stacks are only 8-byte aligned on most targets.
 
 ## Float passing at call boundaries
 
-`abi.FloatPassing` (a call's `Imm`, `compile.Func.Floats`) moves marked
-binary32/binary64 values into each convention's FP registers. Integer and
+The `abi.WordFloat` words of an `abi.Signature` (a call's `Signature`, the
+entry's `ir.Program.Signature`) move binary32/binary64 values into each
+convention's FP registers. Integer and
 FP arguments take independent sequences except as noted.
 
 | Target | C arguments / result | Go ABIInternal arguments / result | Notes |

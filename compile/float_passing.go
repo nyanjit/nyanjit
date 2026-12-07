@@ -9,70 +9,30 @@ import (
 	"github.com/moriyoshi/nyanjit/backend"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/ir"
 )
 
-// Float passing (Func.Floats and the Imm of OpCallC/OpCallGo) is a boundary
-// property: the IR is untyped and its values are bit patterns. The
-// optimized tier lowers an entry's body with the integer convention and
-// converts at the boundary: a prologue moves the ABI's FP and integer
-// argument registers into the integer layout the body expects, and every
-// return moves the integer result into the FP result register (on 386, a C
-// result into x87 ST(0)). Calls place marked arguments in FP registers
-// directly (see the call lowering in allocateAndEmitMode).
+// Float passing (the WordFloat words of the entry Signature and of OpCallC
+// and OpCallGo Signatures) is a boundary property: the IR is untyped and its
+// values are bit patterns. The optimized tier lowers an entry's body with
+// the integer convention and converts at the boundary: a prologue moves the
+// ABI's FP and integer argument registers into the integer layout the body
+// expects, and every return moves the integer result into the FP result
+// register (on 386, a C result into x87 ST(0)). Calls place float arguments
+// in FP registers directly (see the call lowering in allocateAndEmitMode).
+// WordSigned and WordPointer words lower as integer words.
 
-// validateEntryFloats checks Func.Floats against program: marks only for
-// entry parameters of 32 or 64 bits, and with a float result, every
-// returned value of that width and no 128-bit result.
-func validateEntryFloats(program *ir.Program, paramBits []uint8, floats abi.FloatPassing) error {
-	if floats == 0 {
-		return nil
+// validateEntrySignature checks the entry Signature sig against what
+// lowering for options supports: at most eight float parameters and no
+// pointer result in a C entry. The IR validation has checked the words
+// against the program's widths. A WordPointer lowers as an integer word of
+// its width in this version, so a program built on a 64-bit host with
+// PointerParam still lowers for 386 as before, its pointer taking two words.
+func validateEntrySignature(sig abi.Signature, options compileOptions) error {
+	if n := floatWordCount(sig.Params); n > 8 {
+		return fmt.Errorf("%d float parameters exceed 8: %w", n, ErrBackendLimit)
 	}
-	if floats&abi.FloatResult32 != 0 && floats&abi.FloatResult64 != 0 {
-		return fmt.Errorf("Func.Floats marks both float result widths: %w", ErrInvalidFunction)
-	}
-	count := 0
-	for i := range 62 {
-		if !floats.Argument(i) {
-			continue
-		}
-		count++
-		if i >= len(paramBits) {
-			return fmt.Errorf("Func.Floats marks parameter %d of %d: %w", i, len(paramBits), ErrInvalidFunction)
-		}
-		if paramBits[i] != 32 && paramBits[i] != 64 {
-			return fmt.Errorf("float parameter %d has %d bits: %w", i, paramBits[i], ErrInvalidFunction)
-		}
-	}
-	if count > 8 {
-		return fmt.Errorf("%d float parameters exceed 8: %w", count, ErrBackendLimit)
-	}
-	bits := floats.ResultBits()
-	if bits == 0 {
-		return nil
-	}
-	width := func(id int) uint8 {
-		if id < 0 || id >= len(program.Instructions) {
-			return 0
-		}
-		if w := program.Instructions[id].Bits; w != 0 {
-			return w
-		}
-		return 64
-	}
-	if program.Control == nil {
-		if len(program.ResultParts) != 0 || width(program.Result) != bits {
-			return fmt.Errorf("a %d-bit float result needs a %d-bit return value: %w", bits, bits, ErrInvalidFunction)
-		}
-		return nil
-	}
-	for _, step := range program.Control.Steps {
-		if step.IsLabel || step.Term != ir.TermReturn {
-			continue
-		}
-		if len(step.ResultParts) != 0 || width(step.Result) != bits {
-			return fmt.Errorf("a %d-bit float result needs %d-bit return values: %w", bits, bits, ErrInvalidFunction)
-		}
+	if options.ABI == abi.C && len(sig.Results) != 0 && sig.Results[0].Kind == abi.WordPointer {
+		return fmt.Errorf("a C entry returns a WordPointer: %w", ErrInvalidFunction)
 	}
 	return nil
 }
@@ -109,13 +69,13 @@ func floatRegisterNamed(architecture, name string) (physReg, bool) {
 	return backend.VectorRegister(uint8(n)), true
 }
 
-// floatCallEffect is cachedCallEffect for a call with float passing floats,
-// mapping a malformed float passing to ErrBackendLimit as the argument
-// limits it breaks.
-func floatCallEffect(spec abi.CallSpec) (abi.CallEffect, error) {
-	effect, err := cachedCallEffect(spec)
-	if err != nil && spec.Floats != 0 && errors.Is(err, abi.ErrInvalidSpec) {
-		return effect, fmt.Errorf("float passing %#x for %d arguments: %w", uint64(spec.Floats), spec.ArgumentCount, ErrBackendLimit)
+// floatCall is cachedCall for a call with float passing floats, mapping a
+// malformed float passing to ErrBackendLimit as the argument limits it
+// breaks.
+func floatCall(architecture string, kind abi.CallKind, flavor abi.Flavor, count int, words []int, floats floatPassing) (abi.CallEffect, error) {
+	effect, err := cachedCall(architecture, kind, flavor, count, words, floats)
+	if err != nil && floats != 0 && errors.Is(err, abi.ErrInvalidSpec) {
+		return effect, fmt.Errorf("float passing %#x for %d arguments: %w", uint64(floats), count, ErrBackendLimit)
 	}
 	return effect, err
 }
@@ -123,20 +83,16 @@ func floatCallEffect(spec abi.CallSpec) (abi.CallEffect, error) {
 // entryFloatEffect returns the entry convention with float passing floats
 // as an outbound call describes it: an entry's float convention is the
 // call convention of its flavor.
-func entryFloatEffect(target machineTarget, floats abi.FloatPassing, argumentWords []int) (abi.CallEffect, error) {
-	spec := abi.CallSpec{Architecture: target.Architecture(), Kind: abi.FunctionCall, ABI: target.ABIFlavor(), ArgumentCount: len(argumentWords), Floats: floats}
-	if target.Architecture() == "386" {
-		spec.ArgumentWords = argumentWords
-	}
-	return floatCallEffect(spec)
+func entryFloatEffect(target machineTarget, floats floatPassing, argumentWords []int) (abi.CallEffect, error) {
+	return floatCall(target.Architecture(), abi.FunctionCall, target.ABIFlavor(), len(argumentWords), argumentWords, floats)
 }
 
 // floatEntryMoves returns the prologue that moves the entry's arguments
 // from their float-passing ABI registers into the integer layout the body
 // was lowered for, and the registers it writes. paramBits holds each
 // parameter's width. 386 arguments stay in stack words.
-func floatEntryMoves(target machineTarget, floats abi.FloatPassing, paramBits []uint8) ([]physicalInsn, error) {
-	if floats&(abi.FloatResult32-1) == 0 || target.Architecture() == "386" {
+func floatEntryMoves(target machineTarget, floats floatPassing, paramBits []uint8) ([]physicalInsn, error) {
+	if floats&floatArgumentMask == 0 || target.Architecture() == "386" {
 		return nil, nil
 	}
 	for i := range 62 {
@@ -185,7 +141,7 @@ func floatEntryMoves(target machineTarget, floats abi.FloatPassing, paramBits []
 // the target's result register (EAX:EDX on 386) to the FP result location
 // of floats. A 386 C result goes through slot to x87 ST(0); a 386 Go result
 // stays in the stack result slot.
-func floatResultMoves(target machineTarget, floats abi.FloatPassing, slot int) []physicalInsn {
+func floatResultMoves(target machineTarget, floats floatPassing, slot int) []physicalInsn {
 	bits := floats.ResultBits()
 	if bits == 0 {
 		return nil
@@ -201,11 +157,11 @@ func floatResultMoves(target machineTarget, floats abi.FloatPassing, slot int) [
 		}
 		return []physicalInsn{move, {Op: machine.OpX87Result, Bits: bits, A: xmm0, Slot: slot}}
 	}
-	effect, err := entryFloatEffect(target, floats&^(abi.FloatResult32-1), nil)
+	effect, err := entryFloatEffect(target, floats&^floatArgumentMask, nil)
 	if err != nil {
 		return nil
 	}
-	dst, ok := floatRegisterNamed(target.Architecture(), effect.ResultRegister)
+	dst, ok := floatRegisterNamed(target.Architecture(), resultRegister(&effect))
 	if !ok {
 		return nil
 	}
@@ -213,7 +169,7 @@ func floatResultMoves(target machineTarget, floats abi.FloatPassing, slot int) [
 }
 
 // x87ResultSlots is the frame storage a 386 C float result needs.
-func x87ResultSlots(target machineTarget, floats abi.FloatPassing) int {
+func x87ResultSlots(target machineTarget, floats floatPassing) int {
 	if target.Architecture() == "386" && target.ABIFlavor() == abi.C && floats.ResultBits() != 0 {
 		return 2
 	}
@@ -221,18 +177,19 @@ func x87ResultSlots(target machineTarget, floats abi.FloatPassing) int {
 }
 
 // applyFloatReport rewrites an entry report's argument and result
-// locations for its float passing.
-func applyFloatReport(report *abi.EmissionReport, floats abi.FloatPassing) error {
-	report.Floats = floats
+// locations for the float passing of its Signature sig, and records sig.
+func applyFloatReport(report *abi.EmissionReport, sig abi.Signature) error {
+	report.Signature = sig
+	floats := signatureFloats(sig)
 	if floats == 0 {
 		return nil
 	}
 	words := argumentLocationWords(report.ArgumentLocations)
-	spec := abi.CallSpec{Architecture: report.Architecture, Kind: abi.FunctionCall, ABI: report.ABI, ArgumentCount: len(words), Floats: floats}
+	var argumentWords []int
 	if report.Architecture == "386" {
-		spec.ArgumentWords = words
+		argumentWords = words
 	}
-	effect, err := floatCallEffect(spec)
+	effect, err := floatCall(report.Architecture, abi.FunctionCall, report.ABI, len(words), argumentWords, floats)
 	if err != nil {
 		return err
 	}
@@ -244,8 +201,9 @@ func applyFloatReport(report *abi.EmissionReport, floats abi.FloatPassing) error
 		}
 	}
 	if floats.ResultBits() != 0 && (report.Architecture != "386" || report.ABI == abi.C) {
-		report.ResultLocation = effect.ResultLocation
-		report.ResultRegister = abi.SingleRegister(effect.ResultLocation)
+		result := resultLocation(&effect)
+		report.ResultLocations = []abi.ValueLocation{result}
+		report.ResultRegisters = []string{abi.SingleRegister(result)}
 	}
 	return nil
 }

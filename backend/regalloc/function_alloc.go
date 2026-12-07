@@ -672,7 +672,7 @@ func (a *Batch) resolveEffect(effect *abi.CallEffect) (int, error) {
 		w.effectArgs.s = append(w.effectArgs.s, group)
 	}
 	r.argEnd = len(w.effectArgs.s)
-	result, incoming, err := a.resolveLocation(effect.ResultLocation)
+	result, incoming, err := a.resolveLocation(firstLocation(effect.ResultLocations))
 	if err != nil {
 		return 0, err
 	}
@@ -755,12 +755,12 @@ func (a *Batch) readCalls() error {
 		}
 		if f.fn.Returns(p) {
 			if !resultChecked {
-				group, incoming, err := a.resolveLocation(f.layout.Result)
+				group, incoming, err := a.resolveLocation(firstLocation(f.layout.Results))
 				if err != nil {
 					return err
 				}
 				if group.Words == 0 || incoming.IncomingWords != 0 {
-					return invalid("result location %v", f.layout.Result)
+					return invalid("result location %v", firstLocation(f.layout.Results))
 				}
 				result, resultChecked = group, true
 			}

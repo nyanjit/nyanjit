@@ -1062,7 +1062,7 @@ func (pr *variablePromoter) emit() *ir.Program {
 	}
 	newID := make([]int, n+1) // new position of each kept instruction; n maps to the end
 	out := &ir.Program{
-		ParameterTypes: p.ParameterTypes, Finalizers: p.Finalizers, Arity: p.Arity, StackAreas: p.StackAreas,
+		ParameterTypes: p.ParameterTypes, Finalizers: p.Finalizers, Signature: p.Signature, StackAreas: p.StackAreas,
 		Instructions: make([]ir.Instruction, 0, len(p.Instructions)),
 	}
 	starts := make([]int, len(pr.blocks)+1)

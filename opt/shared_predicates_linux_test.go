@@ -124,7 +124,7 @@ func TestSharedPredicatesParameterizedConstantsNative(t *testing.T) {
 	for _, kind := range []ir.PredicateKind{ir.PredicateAnd, ir.PredicateOr} {
 		pb := ir.NewProgramBuilder()
 		entry := pb.Entry()
-		x := pb.Param(entry, ir.Scalar(64))
+		x := pb.Param(entry, abi.Word{Bits: 64})
 		left, right := pb.NewBlock(ir.Scalar(64)), pb.NewBlock(ir.Scalar(64))
 		a := pb.Append(entry, ir.Instruction{Op: ir.OpConst, Imm: 11})
 		b := pb.Append(entry, ir.Instruction{Op: ir.OpConst, Imm: 29})

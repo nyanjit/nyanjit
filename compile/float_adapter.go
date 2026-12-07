@@ -26,7 +26,7 @@ const floatAdapterPrefix = "nyanjit.cFloatAdapter."
 // floatAdapterSymbol names the adapter for float passing floats and the
 // argument widths bits, 32 or 64. Only the widths of marked arguments and,
 // on 386, of every argument change the adapter.
-func floatAdapterSymbol(floats abi.FloatPassing, bits []uint8) string {
+func floatAdapterSymbol(floats floatPassing, bits []uint8) string {
 	var name strings.Builder
 	name.WriteString(floatAdapterPrefix)
 	name.WriteString(strconv.FormatUint(uint64(floats), 16))
@@ -40,7 +40,7 @@ func floatAdapterSymbol(floats abi.FloatPassing, bits []uint8) string {
 // floatAdapterBits returns the adapter argument widths for a call whose
 // arguments have widths (0 or 1–64 bits): 32 for a 32-bit marked argument,
 // and on 386 for any argument of at most 32 bits; otherwise 64.
-func floatAdapterBits(architecture string, floats abi.FloatPassing, widths []uint8) []uint8 {
+func floatAdapterBits(architecture string, floats floatPassing, widths []uint8) []uint8 {
 	bits := make([]uint8, len(widths))
 	for i, w := range widths {
 		bits[i] = 64
@@ -52,7 +52,7 @@ func floatAdapterBits(architecture string, floats abi.FloatPassing, widths []uin
 }
 
 // parseFloatAdapter reverses floatAdapterSymbol.
-func parseFloatAdapter(symbol string) (abi.FloatPassing, []uint8, bool) {
+func parseFloatAdapter(symbol string) (floatPassing, []uint8, bool) {
 	rest, ok := strings.CutPrefix(symbol, floatAdapterPrefix)
 	if !ok {
 		return 0, nil, false
@@ -70,7 +70,7 @@ func parseFloatAdapter(symbol string) (abi.FloatPassing, []uint8, bool) {
 		}
 		bits[i] = uint8(n)
 	}
-	return abi.FloatPassing(floats), bits, true
+	return floatPassing(floats), bits, true
 }
 
 var floatAdapters sync.Map // symbol -> *floatAdapter
@@ -101,9 +101,10 @@ func floatAdapterAddress(symbol string) (uintptr, error) {
 }
 
 // compileFloatAdapter lowers the adapter for this host: f(target, a0, …)
-// returns CallCWithFloats(target, floats, a0, …).
-func compileFloatAdapter(floats abi.FloatPassing, bits []uint8) (*execution.Code, error) {
-	program := &ir.Program{Arity: len(bits) + 1}
+// returns the result of a C call of target with a0, … and float passing
+// floats, as Builder.Call makes it.
+func compileFloatAdapter(floats floatPassing, bits []uint8) (*execution.Code, error) {
+	program := &ir.Program{}
 	args := make([]int, 0, len(bits)+1)
 	callee := ir.Instruction{Op: ir.OpParam}
 	if runtime.GOARCH == "386" {
@@ -124,7 +125,8 @@ func compileFloatAdapter(floats abi.FloatPassing, bits []uint8) (*execution.Code
 		width = 0
 	}
 	program.Result = len(program.Instructions)
-	program.Instructions = append(program.Instructions, ir.Instruction{Op: ir.OpCallC, Bits: width, Imm: uint64(floats), Args: args})
+	sig := floatsSignature(floats, bits)
+	program.Instructions = append(program.Instructions, ir.Instruction{Op: ir.OpCallC, Bits: width, Signature: &sig, Args: args})
 	sealed, err := ir.SealOwned(program)
 	if err != nil {
 		return nil, err

@@ -72,7 +72,7 @@ func variableSlotMemory(plan *machine.HomePlan, p *ir.Program, facts *programFac
 		if ins.Op != ir.OpCallC && ins.Op != ir.OpCallGo && ins.Op != ir.OpSyscall {
 			continue
 		}
-		kind, flavor, floats := abi.FunctionCall, abi.C, abi.FloatPassing(ins.Imm)
+		kind, flavor, floats := abi.FunctionCall, abi.C, callFloats(ins)
 		if ins.Op == ir.OpSyscall {
 			kind = abi.SystemCall
 			floats = 0
@@ -96,11 +96,11 @@ func variableSlotMemory(plan *machine.HomePlan, p *ir.Program, facts *programFac
 			}
 			words = append(words, width)
 		}
-		effect, err := floatCallEffect(abi.CallSpec{Architecture: t.Architecture(), Kind: kind, ABI: flavor, ArgumentCount: len(words), ArgumentWords: words, Floats: floats})
+		effect, err := floatCall(t.Architecture(), kind, flavor, len(words), words, floats)
 		for _, id := range plan.RegisterVariables[facts.ScopeAt(pos)] {
 			h, _ := plan.Lookup(facts.ScopeAt(pos), id)
 			name := t.RegisterName(physReg(h.Register))
-			if err != nil || slices.Contains(effect.ClobberedRegisters, name) || slices.Contains(effect.ClobberedFPRegisters, name) || slices.Contains(effect.ArgumentRegisters, name) || name == effect.NumberRegister || name == effect.ResultRegister || kind == abi.SystemCall && t.Architecture() == "386" && name == "EDX" {
+			if err != nil || slices.Contains(effect.ClobberedRegisters, name) || slices.Contains(effect.ClobberedFPRegisters, name) || slices.Contains(effect.ArgumentRegisters, name) || name == effect.NumberRegister || name == resultRegister(&effect) || kind == abi.SystemCall && t.Architecture() == "386" && name == "EDX" {
 				memory[id] = true
 			}
 		}

@@ -26,7 +26,7 @@ func TestSpillFootprintsUseNativeWords(t *testing.T) {
 
 // Build explicit target-width addresses so this also tests 386 on a 64-bit host.
 func vectorSpillFrameProgram(word uint8, live int, call bool) *ir.Program {
-	p := &ir.Program{Arity: 2, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: word}, {Op: ir.OpParam, Bits: word}}}
+	p := &ir.Program{Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: word}, {Op: ir.OpParam, Bits: word}}}
 	emit := func(i ir.Instruction) int { p.Instructions = append(p.Instructions, i); return len(p.Instructions) - 1 }
 	address := func(base, offset int) int {
 		c := emit(ir.Instruction{Op: ir.OpConst, Bits: word, Imm: uint64(offset)})

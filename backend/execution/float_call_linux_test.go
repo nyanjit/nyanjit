@@ -93,7 +93,7 @@ var (
 )
 
 // mixed is f(a int64, x float32, b int64, y float64).
-const mixed = abi.FloatPassing(1<<1 | 1<<3)
+const mixed = uint64(1<<1 | 1<<3)
 
 // mixedGP returns the integer register index of b, the third argument.
 func mixedGP(flavor abi.Flavor) int {
@@ -107,9 +107,9 @@ type floatEntry struct {
 	foreign, managed bool
 }
 
-func newFloatCode(t *testing.T, code []byte, flavor abi.Flavor, floats abi.FloatPassing, bits []uint8, entry floatEntry) *Code {
+func newFloatCode(t *testing.T, code []byte, flavor abi.Flavor, floats uint64, bits []uint8, entry floatEntry) *Code {
 	t.Helper()
-	options := CodeOptions{ABI: flavor, Arity: len(bits), ParamBits: bits, Floats: floats, Foreign: entry.foreign, GoManaged: entry.managed}
+	options := CodeOptions{ABI: flavor, Signature: signatureFor(bits, floats), Foreign: entry.foreign, GoManaged: entry.managed}
 	var register FrameRegistrar
 	if entry.managed {
 		register = func([]byte) (bool, error) { return true, nil }
@@ -137,7 +137,7 @@ func TestFloatPassingRoutes(t *testing.T) {
 			name := fmt.Sprintf("flavor%d/foreign=%v/managed=%v", flavor, entry.foreign, entry.managed)
 			t.Run(name, func(t *testing.T) {
 				a, b := uintptr(0x1111222233334444), uintptr(0x5555666677778888)
-				check := func(code []byte, floats abi.FloatPassing, x uint32, y uint64, want uint64, pair bool) {
+				check := func(code []byte, floats uint64, x uint32, y uint64, want uint64, pair bool) {
 					t.Helper()
 					c := newFloatCode(t, code, flavor, floats, bits, entry)
 					defer c.Close()
@@ -159,8 +159,8 @@ func TestFloatPassingRoutes(t *testing.T) {
 					check(k.gpResult(mixedGP(flavor)), mixed, x, y, uint64(b), true)
 					check(k.fpBits(0), mixed, x, y, fpRepresentation(x), false)
 					check(k.fpBits(1), mixed, x, y, y, false)
-					check(k.fpResult(0), mixed|abi.FloatResult32, x, y, uint64(x), false)
-					check(k.fpResult(1), mixed|abi.FloatResult64, x, y, y, true)
+					check(k.fpResult(0), mixed|floatResult32, x, y, uint64(x), false)
+					check(k.fpResult(1), mixed|floatResult64, x, y, y, true)
 				}
 			})
 		}
@@ -169,7 +169,7 @@ func TestFloatPassingRoutes(t *testing.T) {
 
 func TestFloatPassingFunc(t *testing.T) {
 	k := kernelsFor(abi.Go)
-	c := newFloatCode(t, k.fpResult(0), abi.Go, abi.FloatArgument(0)|abi.FloatResult64, []uint8{64}, floatEntry{})
+	c := newFloatCode(t, k.fpResult(0), abi.Go, 1<<0|floatResult64, []uint8{64}, floatEntry{})
 	var f func(float64) float64
 	if err := c.Func(&f); err != nil {
 		t.Fatal(err)
@@ -179,8 +179,8 @@ func TestFloatPassingFunc(t *testing.T) {
 			t.Fatalf("f(%v) = %v", x, got)
 		}
 	}
-	c = newFloatCode(t, k.fpResult(0), abi.Go, abi.FloatArgument(1)|abi.FloatResult32, []uint8{64, 32}, floatEntry{})
-	var g func(int64, float32) float32
+	c = newFloatCode(t, k.fpResult(0), abi.Go, 1<<1|floatResult32, []uint8{64, 32}, floatEntry{})
+	var g func(uint64, float32) float32
 	if err := c.Func(&g); err != nil {
 		t.Fatal(err)
 	}
@@ -189,16 +189,17 @@ func TestFloatPassingFunc(t *testing.T) {
 			t.Fatalf("g(%#x) = %#x", x, math.Float32bits(got))
 		}
 	}
-	var h func(int64, float32) float32
+	var h func(uint64, float32) float32
 	if err := c.Func(&h); err != nil {
 		t.Fatal(err)
 	}
 	for _, bad := range []any{
-		new(func(int64, float64) float32), // width differs from the compiled one
-		new(func(int64, uint32) float32),  // a marked parameter must be a float
+		new(func(uint64, float64) float32), // width differs from the compiled one
+		new(func(uint64, uint32) float32),  // a float parameter must be a float
 		new(func(float64, float32) float32),
-		new(func(int64, float32) uint32), // a marked result must be a float
-		new(func(int64, float32) float64),
+		new(func(uint64, float32) uint32), // a float result must be a float
+		new(func(uint64, float32) float64),
+		new(func(int64, float32) float32), // signedness differs from the compiled one
 	} {
 		if err := c.Func(bad); !errors.Is(err, ErrSignature) {
 			t.Fatalf("%T: %v", bad, err)
@@ -213,11 +214,12 @@ func TestFloatPassingFunc(t *testing.T) {
 func TestFloatPassingOptions(t *testing.T) {
 	code := kernelsFor(abi.C).fpResult(0)
 	for _, options := range []CodeOptions{
-		{ABI: abi.C, Arity: 1, Floats: abi.FloatArgument(1)},
-		{ABI: abi.C, Arity: 1, Floats: abi.FloatResult32 | abi.FloatResult64},
-		{ABI: abi.C, Arity: 1, ParamBits: []uint8{16}, Floats: abi.FloatArgument(0)},
-		{ABI: abi.C, Arity: 1, ResultWords: 2, Floats: abi.FloatResult64},
-		{ABI: abi.C, Arity: 8, Floats: 0x1ff},
+		{ABI: abi.C, Signature: abi.Signature{Params: []abi.Word{{Kind: abi.WordFloat, Bits: 16}}}},
+		{ABI: abi.C, Signature: abi.Signature{Params: []abi.Word{{Bits: 64}}, Results: []abi.Word{{Kind: abi.WordFloat, Bits: 64}, {Bits: 64}}}},
+		{ABI: abi.C, Signature: signatureFor([]uint8{64, 64, 64, 64, 64, 64, 64, 64, 64}, 0x1ff)},
+		{ABI: abi.C, Signature: abi.Signature{Results: []abi.Word{{Kind: abi.WordPointer, Bits: pointerBits}}}},
+		{ABI: abi.C, Signature: abi.Signature{Params: []abi.Word{{Kind: 7, Bits: 64}}}},
+		{ABI: abi.C, Signature: abi.Signature{Results: []abi.Word{{Bits: 64}, {Bits: 64}, {Bits: 64}}}},
 	} {
 		if _, err := NewCode(code, options, nil); !errors.Is(err, ErrInvalidCodeOptions) {
 			t.Fatalf("%+v: %v", options, err)

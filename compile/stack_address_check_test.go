@@ -75,7 +75,7 @@ func stackFixtureProgramAreas(t testing.TB, bits uint8, areas []ir.StackArea, bu
 	t.Helper()
 	f := &stackFixture{r: newRawIR(), bits: bits}
 	f.entry = f.r.pb.Entry()
-	f.x = f.r.pb.Param(f.entry, ir.Scalar(bits))
+	f.x = f.r.pb.Param(f.entry, abi.Word{Bits: bits})
 	build(f)
 	sealed, err := f.r.pb.Seal()
 	if err != nil {

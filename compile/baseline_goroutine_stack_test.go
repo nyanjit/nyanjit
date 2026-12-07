@@ -13,7 +13,7 @@ import (
 func liveLoads32(n int) *ir.SealedProgram {
 	r := newRawIR()
 	entry := r.pb.Entry()
-	base := r.pb.Param(entry, ir.Scalar(32))
+	base := r.pb.Param(entry, abi.Word{Bits: 32})
 	values := make([]int, n)
 	for i := range values {
 		values[i] = r.load(entry, 32, r.op(entry, ir.OpAdd, 32, base, r.constant(entry, 32, uint64(4*i))))

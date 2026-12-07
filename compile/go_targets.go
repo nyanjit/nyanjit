@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/execution"
 	"github.com/moriyoshi/nyanjit/backend/machine"
 	"github.com/moriyoshi/nyanjit/ir"
@@ -161,7 +160,7 @@ func callableGoTargets(b *loweringInput, registerBits uint8) ([]execution.GoCall
 			for _, arg := range ins.Args[1:] {
 				words += callArgumentWords(registerBits, instructionBits(source.Instructions[arg]))
 			}
-			sites = append(sites, goCallSite{target: ins.Args[0], signature: goCallSignature(len(ins.Args)-1, words, abi.FloatPassing(ins.Imm))})
+			sites = append(sites, goCallSite{target: ins.Args[0], signature: goCallSignature(len(ins.Args)-1, words, callFloats(&ins))})
 		}
 	}
 	if len(sites) == 0 {
@@ -180,7 +179,7 @@ type goCallSite struct {
 // generated callee's (backend/execution's callSignature, which this must
 // match): the argument count, the native argument words, one result word
 // and the float marks of the arguments (the first eight) and the result.
-func goCallSignature(arity, words int, floats abi.FloatPassing) uint64 {
+func goCallSignature(arity, words int, floats floatPassing) uint64 {
 	return uint64(arity)&0xff | uint64(words)&0xff<<8 | 1<<16 | uint64(floats)&0xff<<24 | uint64(floats)>>62<<32
 }
 

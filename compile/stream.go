@@ -264,6 +264,7 @@ type segmentRecorder struct {
 	exits        []ir.ScopeExit
 	steps        []ir.ControlStep
 	paramTypes   []reflect.Type
+	signature    abi.Signature
 	finalizers   backend.Finalizers
 	// ints holds the program's small owned lists (Args, Initial, Hidden,
 	// step operands). It is never pooled: the program keeps its chunks.
@@ -348,10 +349,13 @@ func (r *segmentRecorder) segment(seg *ir.Segment) error {
 	}
 	if r.segments == 0 {
 		r.paramTypes = append([]reflect.Type(nil), seg.ParameterTypes...)
+		r.signature = seg.Signature.Clone()
 		r.firstLabels = len(seg.Labels) != 0
 		r.scopes = append(r.scopes[:0], 0)
 	} else if len(seg.Labels) == 0 {
 		return segmentError(seg.Base, "segment %d binds no label", r.segments)
+	} else if seg.Signature.Params != nil || seg.Signature.Results != nil {
+		return segmentError(-1, "Signature on segment %d", r.segments)
 	}
 	scope := r.scopes[len(r.scopes)-1]
 	for _, l := range seg.Labels {
@@ -445,11 +449,12 @@ func (r *segmentRecorder) program() (*ir.Program, error) {
 	}
 	p := &ir.Program{
 		Instructions: recorded(&r.instructions), Variables: recorded(&r.variables), ScopeExits: recorded(&r.exits),
-		Arity: arity, Result: -1, StackAreas: recorded(&r.stackAreas),
+		Result: -1, StackAreas: recorded(&r.stackAreas),
 	}
 	if len(r.paramTypes) != 0 {
 		p.ParameterTypes = r.paramTypes
 	}
+	p.Signature = r.signature
 	p.Finalizers = r.finalizers
 	// Captures declared after their scope's entry segment extend its Args.
 	for v := range p.Variables {

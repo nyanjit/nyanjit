@@ -32,7 +32,7 @@ func testFloat32EdgeOverflowSlots(t *testing.T, wide, literal bool, count int) {
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
 	typ := ir.Scalar(32)
-	x := pb.Param(entry, typ)
+	x := pb.Param(entry, abi.Word{Bits: typ.LaneBits})
 	types := make([]ir.Type, count)
 	args := make([]int, count)
 	for i := range types {
@@ -122,8 +122,8 @@ func TestFloat32EdgeOverflowScratchSource(t *testing.T) {
 			for _, count := range []int{12, 16, 20} {
 				pb := ir.NewProgramBuilder()
 				entry := pb.Entry()
-				x := pb.Param(entry, ir.Scalar(32))
-				y := pb.Param(entry, ir.Scalar(64))
+				x := pb.Param(entry, abi.Word{Bits: 32})
+				y := pb.Param(entry, abi.Word{Bits: 64})
 				var floats, integers, types []ir.Type
 				var fa, ia []int
 				for i := range count {

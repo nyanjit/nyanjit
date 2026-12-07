@@ -48,7 +48,7 @@ func TestBaselineNativeVectorPressure(t *testing.T) {
 			}
 			ins = append(ins, ir.Instruction{Op: ir.OpVExtract, Bits: 32, A: v, Imm: 2})
 			ins = append(ins, ir.Instruction{Op: ir.OpCastUnsigned, A: len(ins) - 1})
-			p, err := ir.Seal(&ir.Program{Arity: 1, Instructions: ins, Result: len(ins) - 1})
+			p, err := ir.Seal(&ir.Program{Instructions: ins, Result: len(ins) - 1})
 			if err != nil {
 				t.Fatal(err)
 			}

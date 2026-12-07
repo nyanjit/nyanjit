@@ -2,14 +2,13 @@ package compile
 
 import (
 	"fmt"
-	"math/bits"
 
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/ir"
 )
 
-// Float passing at the baseline tier (Func.Floats and the Imm of OpCallC
-// and OpCallGo, an abi.FloatPassing).
+// Float passing at the baseline tier (the WordFloat words of the entry
+// Signature and of OpCallC and OpCallGo Signatures, as a floatPassing).
 //
 // abi.PreflightCall names the FP registers of both boundaries: an entry
 // takes the registers an outbound call of its convention passes. A binary64
@@ -26,7 +25,7 @@ import (
 // baselineFloatEntry is the entry's float passing: each parameter's entry
 // register and the result register, from abi.PreflightCall.
 type baselineFloatEntry struct {
-	floats abi.FloatPassing
+	floats floatPassing
 	params []int8
 	result int8
 	layout abi.CallEffect
@@ -44,41 +43,45 @@ const (
 )
 
 // callFloats returns call record r's float passing.
-func (e *baselineEngine) callFloats(r *bRec) abi.FloatPassing {
+func (e *baselineEngine) callFloats(r *bRec) floatPassing {
 	if r.op == ir.OpSyscall {
 		return 0
 	}
 	if r.fl&rfEffect != 0 {
-		return e.effects[r.imm].Floats
+		return effectFloats(&e.effects[r.imm])
 	}
-	return abi.FloatPassing(r.imm)
+	return floatPassing(r.imm)
 }
 
-// baselineCallEffect is cachedCallEffect, with more than eight float
-// arguments an argument limit.
-func baselineCallEffect(spec abi.CallSpec) (abi.CallEffect, error) {
-	if n := countFloatArguments(spec.Floats); n > 8 {
+// baselineCall is cachedCall, with more than eight float arguments an
+// argument limit.
+func baselineCall(architecture string, kind abi.CallKind, flavor abi.Flavor, count int, floats floatPassing) (abi.CallEffect, error) {
+	if count < 62 {
+		floats &^= floatArgumentMask &^ (1<<count - 1)
+	}
+	if n := floats.arguments(); n > 8 {
 		return abi.CallEffect{}, fmt.Errorf("%d float arguments, limit 8: %w", n, ErrBackendLimit)
 	}
-	return cachedCallEffect(spec)
+	return cachedCall(architecture, kind, flavor, count, nil, floats)
 }
 
-// checkFloats checks Func.Floats against the program and records the
+// checkFloats checks the entry's float passing against the program and records the
 // entry's float registers: marked parameters are 32- or 64-bit, and a
 // float result requires every returned value to have its width.
 func (e *baselineEngine) checkFloats() error {
+	e.options.setEntry(e.entrySignature())
+	if err := validateEntrySignature(e.options.signature, e.options); err != nil {
+		return err
+	}
 	f := &e.floatEntry
 	f.floats, f.params, f.result = e.options.Floats, f.params[:0], noReg
 	floats := f.floats
 	if floats == 0 {
 		return nil
 	}
-	if floats&abi.FloatResult32 != 0 && floats&abi.FloatResult64 != 0 {
-		return fmt.Errorf("Func.Floats marks both result widths: %w", ErrInvalidFunction)
-	}
 	n := len(e.params)
-	if n < 62 && floats&(abi.FloatResult32-1)>>n != 0 {
-		return fmt.Errorf("Func.Floats marks a parameter beyond the %d parameters: %w", n, ErrInvalidFunction)
+	if n < 62 && floats&floatArgumentMask>>n != 0 {
+		return fmt.Errorf("the entry Signature marks a parameter beyond the %d parameters: %w", n, ErrInvalidFunction)
 	}
 	for k, v := range e.params {
 		if w := e.recs[v].bits; floats.Argument(k) && w != 32 && w != 64 {
@@ -96,7 +99,7 @@ func (e *baselineEngine) checkFloats() error {
 			}
 		}
 	}
-	effect, err := baselineCallEffect(abi.CallSpec{Architecture: e.target.architecture, Kind: abi.FunctionCall, ABI: e.options.ABI, ArgumentCount: n, Floats: floats})
+	effect, err := baselineCall(e.target.architecture, abi.FunctionCall, e.options.ABI, n, floats)
 	if err != nil {
 		return err
 	}
@@ -112,7 +115,7 @@ func (e *baselineEngine) checkFloats() error {
 		f.params = append(f.params, r)
 	}
 	if floats.ResultBits() != 0 {
-		r, ok := e.arch.register(effect.ResultRegister)
+		r, ok := e.arch.register(resultRegister(&effect))
 		if !ok {
 			return ErrBackendLimit
 		}
@@ -135,8 +138,8 @@ func (e *baselineEngine) floatEntryLayout(entry abiEntryLayout) abiEntryLayout {
 		}
 	}
 	// A 386 Go result stays in the caller's stack slot.
-	if f.floats.ResultBits() != 0 && len(f.layout.ResultLocation.Words) != 0 && (e.target.architecture != "386" || e.options.ABI == abi.C) {
-		entry.result = f.layout.ResultLocation
+	if f.floats.ResultBits() != 0 && len(resultLocation(&f.layout).Words) != 0 && (e.target.architecture != "386" || e.options.ABI == abi.C) {
+		entry.result = resultLocation(&f.layout)
 	}
 	return entry
 }
@@ -264,7 +267,50 @@ func (e *baselineEngine) floatConstant(dst int8, v uint32, fl uint8) {
 	a.used |= regBit(t) | regBit(dst)
 }
 
-// countFloatArguments returns the number of float arguments of floats.
-func countFloatArguments(floats abi.FloatPassing) int {
-	return bits.OnesCount64(uint64(floats & (abi.FloatResult32 - 1)))
+// floatWordCount returns the number of WordFloat words of words.
+func floatWordCount(words []abi.Word) int {
+	n := 0
+	for _, w := range words {
+		if w.Kind == abi.WordFloat {
+			n++
+		}
+	}
+	return n
+}
+
+// entrySignature returns the entry's Signature with nil lists derived as
+// ir derives them: a WordUnsigned word per parameter at its width (a
+// WordPointer for one with a ParameterTypes entry), and WordUnsigned result
+// words of the returned values' width, or a 128-bit result's two halves.
+func (e *baselineEngine) entrySignature() abi.Signature {
+	sig := e.entry
+	if sig.Params == nil {
+		sig.Params = make([]abi.Word, len(e.params))
+		for k, v := range e.params {
+			sig.Params[k] = abi.Word{Bits: e.recs[v].bits}
+			if k < len(e.paramTypes) && e.paramTypes[k] != nil {
+				sig.Params[k].Kind = abi.WordPointer
+			}
+		}
+	}
+	if sig.Results == nil {
+		pair, width := false, uint8(0)
+		for b := range e.blocks {
+			if blk := &e.blocks[b]; blk.term == ir.TermReturn {
+				pair = pair || blk.parts
+				if !blk.parts {
+					width = max(width, e.valueBits(blk.result))
+				}
+			}
+		}
+		switch {
+		case pair:
+			sig.Results = []abi.Word{{Bits: 64}, {Bits: 64}}
+		case width != 0:
+			sig.Results = []abi.Word{{Bits: width}}
+		default:
+			sig.Results = []abi.Word{}
+		}
+	}
+	return sig
 }

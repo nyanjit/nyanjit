@@ -5,7 +5,6 @@ import (
 	"math/bits"
 
 	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/machine"
 	"github.com/moriyoshi/nyanjit/backend/op"
 	"github.com/moriyoshi/nyanjit/backend/regalloc"
@@ -345,7 +344,7 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 	lowCall := useBits[:len(ops)]
 	for id, ins := range ops {
 		if (ins.Op == ir.OpCallC || ins.Op == ir.OpCallGo || ins.Op == ir.OpSyscall) && selectedInstructionBits(ins) < target.RegisterBits() &&
-			(ins.Op == ir.OpSyscall || abi.FloatPassing(ins.Imm).ResultBits() == 0) {
+			(ins.Op == ir.OpSyscall || callFloats(&ins).ResultBits() == 0) {
 			lowCall[id] = id != result
 		}
 	}
@@ -1584,7 +1583,7 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 				program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedNarrow, Dst: callee, A: args[0], Imm: 32})
 				args[0] = callee
 			}
-			floats := abi.FloatPassing(ins.Imm)
+			floats := callFloats(&ins)
 			dst := id
 			width := selectedInstructionBits(ins)
 			if floats.ResultBits() == 0 && width < target.RegisterBits() && !lowCall[id] {
@@ -1597,7 +1596,7 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 				// The 386 call ABI describes a scalar return in a full word.
 				program.Values[id].Bits = 32
 			}
-			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: kind, Dst: dst, Args: args, Effect: ins.Effect, Imm: ins.Imm})
+			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: kind, Dst: dst, Args: args, Effect: ins.Effect, Imm: uint64(floats)})
 			if dst != id {
 				program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedNarrow, Dst: id, A: dst, Imm: uint64(width)})
 			}

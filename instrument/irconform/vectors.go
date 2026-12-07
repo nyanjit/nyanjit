@@ -37,8 +37,7 @@ func vectorProgram(t ir.Type, extra []uint8, body func(next, x, y int) ([]ir.Ins
 			ins = append(ins, ir.Instruction{Op: ir.OpConst, Bits: 64})
 			scalar = len(ins) - 1
 		}
-		arity := 1 + len(extra)
-		return ir.Seal(&ir.Program{Instructions: ins, Arity: arity, Result: scalar})
+		return ir.Seal(&ir.Program{Instructions: ins, Result: scalar})
 	}
 }
 

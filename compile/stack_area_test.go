@@ -25,7 +25,7 @@ var stackTiers = []compile.Tier{compile.TierOptimized, compile.TierBaseline}
 // loaded back: its argument, since the area is zeroed at entry.
 func stackProgram(t testing.TB, bits uint8, words, align int) *ir.SealedProgram {
 	t.Helper()
-	p := &ir.Program{Arity: 1, StackAreas: []ir.StackArea{{Bytes: words * int(bits/8), Align: align}}}
+	p := &ir.Program{StackAreas: []ir.StackArea{{Bytes: words * int(bits/8), Align: align}}}
 	add := func(ins ir.Instruction) int {
 		p.Instructions = append(p.Instructions, ins)
 		return len(p.Instructions) - 1
@@ -275,7 +275,7 @@ func TestStackAreaAlignedAddress(t *testing.T) {
 	if runtime.GOARCH == "386" {
 		t.Skip("386 frames align areas to 4 bytes")
 	}
-	p := &ir.Program{Arity: 1, StackAreas: []ir.StackArea{{Bytes: 1, Align: 1}, {Bytes: 32, Align: 16}, {Bytes: 8, Align: 8}}}
+	p := &ir.Program{StackAreas: []ir.StackArea{{Bytes: 1, Align: 1}, {Bytes: 32, Align: 16}, {Bytes: 8, Align: 8}}}
 	p.Instructions = []ir.Instruction{
 		{Op: ir.OpParam},
 		{Op: ir.OpStackAddress, Imm: 1},

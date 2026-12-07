@@ -33,21 +33,19 @@ type CodeOptions struct {
 	// Harden randomizes the aligned entry offset within the owned mapping.
 	// Compiler-generated templates propagate compile.Func.Harden here. Raw
 	// byte callers remain responsible for constant and index hardening.
-	Harden         bool
-	Arity          int
+	Harden bool
+	// Signature describes the entry's parameter and result words. Call and
+	// CallPair take one native word per parameter word (two for a 64-bit
+	// word on 32-bit hosts) and route WordFloat words through floating
+	// point registers; Func compares it with the Go function type. An empty
+	// Results is one 64-bit WordUnsigned result word. Results holds at most
+	// one word, or the two 64-bit WordUnsigned words of a 128-bit C result
+	// on 64-bit hosts.
+	Signature      abi.Signature
 	WorkspaceBytes int
 	ABI            abi.Flavor
 	Foreign        bool
 	GoManaged      bool
-	// ResultWords is the number of logical 64-bit words returned. Zero means
-	// one for callers constructing CodeOptions before this field existed.
-	ResultWords int
-	// ArgumentWords is the number of native ABI words the entry's parameters
-	// occupy. Zero means one word per parameter, which is exact on 64-bit hosts.
-	ArgumentWords int
-	// ParamBits lists each entry parameter's scalar width, with zero for a
-	// vector parameter. Func requires it to check a Go signature.
-	ParamBits []uint8
 	// ParameterTypes contains exact aggregate entry types; nil entries are raw
 	// scalar words. Func checks these types; raw Call/CallPair require callers
 	// to supply the matching aggregate types and memory layouts.
@@ -64,9 +62,6 @@ type CodeOptions struct {
 	// Template.Bind reject it with ErrExternalCallOnly; link it with
 	// Template.Bytes or Template.LinkAt instead.
 	External bool
-	// Floats is the entry's float passing. Call, CallPair and Func route the
-	// marked words through floating point registers.
-	Floats abi.FloatPassing
 	// Finalizers release host resources the code reaches through addresses
 	// compiled into it. Codes that NewCode, Bind, BindIn and BindAll create
 	// with the same list (the same backing array, which every lowering of
@@ -98,7 +93,7 @@ type Code struct {
 	shared      *sharedRun // pages mem shares with other Codes from one BindAll
 	entry       uintptr    // immutable after publication; state controls entry admission
 	options     CodeOptions
-	floats      *floatPlan // routes words for options.Floats; nil when integer-only
+	floats      *floatPlan // routes WordFloat words; nil when integer-only
 	state       atomic.Uint64
 	funcExposed bool
 	// owner counts options.Finalizers' Codes; nil once c's share ended.
@@ -261,17 +256,12 @@ func prepareCode(code []byte, options CodeOptions, register FrameRegistrar, relo
 	if options.StackBytes < 0 || options.StackBytes > limit {
 		return mapping{}, fmt.Errorf("call frame %d exceeds %d-byte stack limit: %w", options.StackBytes, limit, backend.ErrBackendLimit)
 	}
-	if options.Arity < 0 || options.Arity > abi.MaxArgumentsFor(runtime.GOARCH) || options.WorkspaceBytes < 0 ||
-		options.ArgumentWords < 0 || options.ArgumentWords > MaxArgumentWords ||
-		(options.ArgumentWords != 0 && (options.ArgumentWords < options.Arity || options.ArgumentWords > options.Arity*64/strconv.IntSize)) ||
-		(options.ParamBits != nil && len(options.ParamBits) != options.Arity) ||
-		(options.ParameterTypes != nil && len(options.ParameterTypes) != options.Arity) ||
+	if !validSignature(options) || options.WorkspaceBytes < 0 ||
+		(options.ParameterTypes != nil && len(options.ParameterTypes) != options.arity()) ||
 		(options.ABI != abi.C && options.ABI != abi.Go) ||
 		(options.Foreign && options.ABI != abi.C) ||
 		(options.Foreign && options.GoManaged) ||
-		(options.GoManaged != (register != nil)) || options.ResultWords < 0 || options.ResultWords > 2 ||
-		(options.ResultWords == 2 && (options.ABI != abi.C || options.Foreign || runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" && runtime.GOARCH != "riscv64" && runtime.GOARCH != "ppc64le" && runtime.GOARCH != "loong64")) ||
-		!validFloatPassing(options.Floats, options.Arity, options.ParamBits) || options.ResultWords == 2 && options.Floats.ResultBits() != 0 {
+		(options.GoManaged != (register != nil)) {
 		return mapping{}, ErrInvalidCodeOptions
 	}
 	floats, err := newFloatPlan(options)
@@ -297,7 +287,7 @@ func prepareCode(code []byte, options CodeOptions, register FrameRegistrar, relo
 			return nil
 		}
 	}
-	options.ParamBits = append([]uint8(nil), options.ParamBits...)
+	options.Signature = options.Signature.Clone()
 	options.ParameterTypes = append([]reflect.Type(nil), options.ParameterTypes...)
 	options.GoCallTargets = append([]GoCallTarget(nil), options.GoCallTargets...)
 	owner := ownerFor(options.Finalizers)
@@ -351,12 +341,7 @@ func (c *Code) EntryAddress() (uintptr, error) {
 }
 
 // argumentWords is the native word count Call expects.
-func (c *Code) argumentWords() int {
-	if c.options.ArgumentWords != 0 || c.options.Arity == 0 {
-		return c.options.ArgumentWords
-	}
-	return c.options.Arity
-}
+func (c *Code) argumentWords() int { return c.options.argumentWords() }
 
 // Call invokes any entry kind with raw native ABI argument words and returns
 // its first result word. Use c.Call(Words(values...)...) to marshal logical
@@ -407,7 +392,7 @@ func (c *Code) call(pair bool, args []uintptr) (uintptr, uintptr, error) {
 	if len(args) != c.argumentWords() {
 		return 0, 0, ErrArity
 	}
-	two := c.options.ResultWords == 2
+	two := c.options.resultWords() == 2
 	if two && (!pair || c.options.ABI != abi.C) {
 		return 0, 0, ErrResultWidth
 	}

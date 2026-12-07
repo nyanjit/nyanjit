@@ -4,6 +4,7 @@ package riscv64
 
 import (
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/moriyoshi/nyanjit/backend"
@@ -18,7 +19,7 @@ func executeWords(t *testing.T, a *ByteAssembler, args ...uintptr) uint64 {
 	if a.Err() != nil {
 		t.Fatal(a.Err())
 	}
-	code, err := execution.NewCode(a.Bytes(), execution.CodeOptions{ABI: abi.C, Arity: len(args)}, nil)
+	code, err := execution.NewCode(a.Bytes(), execution.CodeOptions{ABI: abi.C, Signature: abi.Signature{Params: slices.Repeat([]abi.Word{{Bits: 64}}, len(args))}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +70,7 @@ func TestDivisionExecutes(t *testing.T) {
 		}
 		a.Move(10, ins.A)
 		a.Ret()
-		code, err := execution.NewCode(a.Bytes(), execution.CodeOptions{ABI: abi.C, Arity: 2}, nil)
+		code, err := execution.NewCode(a.Bytes(), execution.CodeOptions{ABI: abi.C, Signature: abi.Signature{Params: slices.Repeat([]abi.Word{{Bits: 64}}, 2)}}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -54,8 +54,8 @@ func TestPublicClonesPreserveSliceShapes(t *testing.T) {
 			locations = []abi.ValueLocation{}
 			vectors = []abi.VectorOperation{}
 		}
-		report := abi.EmissionReport{CPU: abi.CPUProfile{Extensions: strings}, ArgumentRegisters: strings, ClobberedRegisters: strings, ClobberedFPRegisters: strings, ClobberedSpecialRegisters: strings, VectorOperations: vectors, ArgumentLocations: locations, ResultLocation: abi.ValueLocation{Words: words}}
-		effect := abi.CallEffect{ArgumentRegisters: strings, ClobberedRegisters: strings, ClobberedFPRegisters: strings, ClobberedSpecialRegisters: strings, ArgumentLocations: locations, ResultLocation: abi.ValueLocation{Words: words}}
+		report := abi.EmissionReport{CPU: abi.CPUProfile{Extensions: strings}, ArgumentRegisters: strings, ClobberedRegisters: strings, ClobberedFPRegisters: strings, ResultRegisters: strings, ClobberedSpecialRegisters: strings, VectorOperations: vectors, ArgumentLocations: locations, ResultLocations: []abi.ValueLocation{{Words: words}}}
+		effect := abi.CallEffect{ArgumentRegisters: strings, ClobberedRegisters: strings, ClobberedFPRegisters: strings, ClobberedSpecialRegisters: strings, ArgumentLocations: locations, ResultLocations: []abi.ValueLocation{{Words: words}}}
 		for _, nested := range []bool{false, true} {
 			if nested {
 				report.ArgumentLocations = []abi.ValueLocation{{Words: words}}

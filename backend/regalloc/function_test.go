@@ -250,7 +250,7 @@ func generate(seed uint64) *genFunction {
 		}
 		g.layout.Arguments = append(g.layout.Arguments, loc)
 	}
-	g.layout.Result = regLocation(c.Registers, g.single(general[0]))
+	g.layout.Results = []abi.ValueLocation{regLocation(c.Registers, g.single(general[0]))}
 	// Contents in layout order; values of dominating blocks are available.
 	defined := make([][]int, blocks)
 	position := 0
@@ -322,7 +322,7 @@ func generate(seed uint64) *genFunction {
 				}
 				if rng.IntN(2) == 0 {
 					result := general[rng.IntN(len(general))]
-					effect.ResultLocation = regLocation(c.Registers, g.single(result))
+					effect.ResultLocations = []abi.ValueLocation{regLocation(c.Registers, g.single(result))}
 					if !slices.Contains(effect.ClobberedRegisters, regNames[result]) {
 						effect.ClobberedRegisters = append(effect.ClobberedRegisters, regNames[result])
 					}
@@ -725,7 +725,7 @@ func (m *machineState) run(seed uint64) {
 				case effect != nil && arg < len(effect.ArgumentLocations) && effect.ArgumentLocations[arg].Words[0].Storage == abi.Register:
 					loc = SingleRegister(registerNamed(g.config.Registers, effect.ArgumentLocations[arg].Words[0].Register))
 				case g.returns[p]:
-					loc = SingleRegister(registerNamed(g.config.Registers, g.layout.Result.Words[0].Register))
+					loc = SingleRegister(registerNamed(g.config.Registers, g.layout.Results[0].Words[0].Register))
 				}
 				if effect != nil {
 					arg++
@@ -771,8 +771,8 @@ func (m *machineState) run(seed uint64) {
 				m.ref[op.Value] = value
 				loc := m.w.operands[p][i]
 				want := op.Fixed
-				if effect != nil && effect.ResultLocation.Words != nil {
-					want = SingleRegister(registerNamed(g.config.Registers, effect.ResultLocation.Words[0].Register))
+				if effect != nil && firstLocation(effect.ResultLocations).Words != nil {
+					want = SingleRegister(registerNamed(g.config.Registers, firstLocation(effect.ResultLocations).Words[0].Register))
 				}
 				if want.Words != 0 && loc != want {
 					m.fail("position %d defines %d in %v, want %v", p, op.Value, loc, want)
@@ -880,7 +880,7 @@ func reuseAfterAbandonedWalk(t *testing.T, a Allocator) {
 	for range 6 {
 		abandoned.AddValue(Value{})
 	}
-	abandoned.SetLayout(abi.EntryLayout{Arguments: []abi.ValueLocation{registerLoc("r0")}, Result: registerLoc("r0")})
+	abandoned.SetLayout(abi.EntryLayout{Arguments: []abi.ValueLocation{registerLoc("r0")}, Results: []abi.ValueLocation{registerLoc("r0")}})
 	abandoned.AddBlock(5)
 	abandoned.AddPosition(Operand{Value: 5, Memory: true}, Operand{Value: 0, Def: true})
 	abandoned.AddReturn(Operand{Value: 0})

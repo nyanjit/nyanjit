@@ -12,7 +12,7 @@ func TestCallEffectSnapshotOwnsSpecialResourcesAndLocations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	effect, err := profile.PreflightCall(abi.FunctionCall, 1)
+	effect, err := profile.PreflightCall(abi.FunctionCall, abi.Signature{Params: []abi.Word{{Bits: 64}}, Results: []abi.Word{{Bits: 64}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,14 +25,15 @@ func TestCallEffectSnapshotOwnsSpecialResourcesAndLocations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := b.CallCWithEffect(target, effect, argument)
+	results, err := b.CallWithEffect(target, effect, argument)
 	if err != nil {
 		t.Fatal(err)
 	}
 	effect.ArgumentLocations[0].Words[0].Register = "changed"
-	effect.ResultLocation.Words[0].Register = "changed"
+	effect.ResultLocations[0].Words[0].Register = "changed"
+	effect.Signature.Params[0].Bits = 8
 	effect.ClobberedSpecialRegisters[0] = "changed"
-	if err := b.Return(result); err != nil {
+	if err := b.Return(results[0]); err != nil {
 		t.Fatal(err)
 	}
 	program, err := testFinishRaw(b)
@@ -43,7 +44,7 @@ func TestCallEffectSnapshotOwnsSpecialResourcesAndLocations(t *testing.T) {
 		if ins.Op != ir.OpCallC {
 			continue
 		}
-		if ins.Effect.ArgumentLocations[0].Words[0].Register != "R3" || ins.Effect.ResultLocation.Words[0].Register != "R3" || ins.Effect.ClobberedSpecialRegisters[0] != "LR" {
+		if ins.Effect.ArgumentLocations[0].Words[0].Register != "R3" || ins.Effect.ResultLocations[0].Words[0].Register != "R3" || ins.Effect.Signature.Params[0].Bits != 64 || ins.Signature.Params[0].Bits != 64 || ins.Effect.ClobberedSpecialRegisters[0] != "LR" {
 			t.Fatalf("caller mutation changed the finished program: %+v", ins.Effect)
 		}
 		return

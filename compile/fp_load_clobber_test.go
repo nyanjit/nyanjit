@@ -19,7 +19,7 @@ func TestFPLoadClobberReport(t *testing.T) {
 			if arch == "386" {
 				ptrbits = 32
 			}
-			ptr := pb.Param(entry, ir.Scalar(ptrbits))
+			ptr := pb.Param(entry, abi.Word{Bits: ptrbits})
 			load := ir.OpLoad64
 			if width == 32 {
 				load = ir.OpLoad32

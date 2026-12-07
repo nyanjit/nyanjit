@@ -63,7 +63,7 @@ func ppcCProbe(t *testing.T) (uintptr, func()) {
 func TestPPC64CCallConventionsAndLiveSpills(t *testing.T) {
 	address, closeProbe := ppcCProbe(t)
 	defer closeProbe()
-	effect, err := abi.PreflightCall(abi.CallSpec{ABI: abi.C, ArgumentCount: 8})
+	effect, err := abi.PreflightCall(abi.CallSpec{ABI: abi.C, Signature: wordsSignature(8, 64)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestPPC64CCallConventionsAndLiveSpills(t *testing.T) {
 				b := nyanjit.NewBuilder()
 				live := b.Param()
 				args := []nyanjit.Value{b.Const(1), b.Const(2), b.Const(3), b.Const(4), b.Const(5), b.Const(6), b.Const(7), b.Const(8)}
-				result := b.CallCWithEffect(b.Const(uint64(address)), effect, args...)
+				result := b.CallWithEffect(b.Const(uint64(address)), effect, args...)[0]
 				b.Return(b.Add(live, result))
 				fn := compile.Func{ABI: flavor, Context: compile.ContextForeign, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 640}, AssumePointerFree: managed}
 				if managed {
@@ -137,7 +137,7 @@ func TestPPC64SyscallResultsAndLiveValues(t *testing.T) {
 			t.Fatal(err)
 		}
 		report := template.Report()
-		code, err := execution.NewCode(bytes, execution.CodeOptions{Arity: 1}, nil)
+		code, err := execution.NewCode(bytes, execution.CodeOptions{Signature: nativeSignature(1)}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -277,7 +277,7 @@ func TestPPC64PreservationTransfersAllFPAndVectorBits(t *testing.T) {
 	allocated(machine.Instruction{Op: machine.OpConst, A: 3, Imm: 42})
 	allocated(machine.Instruction{Op: machine.OpFrameLeave, Imm: 256})
 	allocated(machine.Instruction{Op: machine.OpReturn})
-	code, err := execution.NewCode(assembler.Bytes(), execution.CodeOptions{ABI: abi.Go, Arity: 1}, nil)
+	code, err := execution.NewCode(assembler.Bytes(), execution.CodeOptions{ABI: abi.Go, Signature: nativeSignature(1)}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

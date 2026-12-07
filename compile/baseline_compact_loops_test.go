@@ -35,7 +35,7 @@ func (c compactLoop) program() *ir.SealedProgram {
 	pb := r.pb
 	entry := pb.Entry()
 	w, word := ir.Scalar(c.bits), ir.Scalar(64)
-	x := pb.Param(entry, w)
+	x := pb.Param(entry, abi.Word{Bits: w.LaneBits})
 	outer := entry
 	outerN := -1
 	if c.nested {

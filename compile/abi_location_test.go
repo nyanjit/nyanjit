@@ -71,7 +71,7 @@ func TestPreflightCallLocations(t *testing.T) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" && runtime.GOARCH != "riscv64" {
 		t.Skip("native target required")
 	}
-	effect, err := PreflightCall(abi.CallSpec{Kind: abi.FunctionCall, ABI: abi.C, ArgumentCount: 2})
+	effect, err := PreflightCall(callSpec("", abi.FunctionCall, abi.C, 2, nil, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,8 +83,8 @@ func TestPreflightCallLocations(t *testing.T) {
 			t.Fatalf("argument %d = %q, want %q", i, got, effect.ArgumentRegisters[i])
 		}
 	}
-	if got := singleABIRegister(effect.ResultLocation); got != effect.ResultRegister {
-		t.Fatalf("result = %q, want %q", got, effect.ResultRegister)
+	if got := singleABIRegister(resultLocation(&effect)); got != resultRegister(&effect) {
+		t.Fatalf("result = %q, want %q", got, resultRegister(&effect))
 	}
 }
 
@@ -94,7 +94,7 @@ func TestPreflightCallKeepsABICause(t *testing.T) {
 		want, from error
 	}{
 		{abi.CallSpec{Kind: abi.CallKind(255)}, ErrInvalidFunction, abi.ErrInvalidSpec},
-		{abi.CallSpec{Kind: abi.FunctionCall, ABI: abi.C, ArgumentCount: -1}, ErrBackendLimit, abi.ErrBackendLimit},
+		{callSpec("loong64", abi.FunctionCall, abi.Go, 9, nil, 0x1ff), ErrBackendLimit, abi.ErrBackendLimit},
 	} {
 		_, err := PreflightCall(tc.spec)
 		if !errors.Is(err, tc.want) || !errors.Is(err, tc.from) {

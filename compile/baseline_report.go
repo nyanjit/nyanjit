@@ -15,15 +15,16 @@ func (r baselineReport) GoManaged() bool                    { return r.u.reportV
 func (r baselineReport) Stack() abi.StackPractice           { return r.u.reportView().Stack() }
 func (r baselineReport) StackPointer() abi.StackPointerRole { return r.u.reportView().StackPointer() }
 func (r baselineReport) ArgumentRegisters() []string        { return r.u.reportView().ArgumentRegisters() }
-func (r baselineReport) ResultRegister() string             { return r.u.reportView().ResultRegister() }
+func (r baselineReport) ResultRegisters() []string          { return r.u.reportView().ResultRegisters() }
+func (r baselineReport) Signature() abi.Signature           { return r.u.reportView().Signature() }
 func (r baselineReport) ArgumentLocations() []abi.ValueLocation {
 	return r.u.reportView().ArgumentLocations()
 }
-func (r baselineReport) ResultLocation() abi.ValueLocation { return r.u.reportView().ResultLocation() }
-func (r baselineReport) ResultWords() int                  { return r.u.reportView().ResultWords() }
-func (r baselineReport) Floats() abi.FloatPassing          { return r.u.reportView().Floats() }
-func (r baselineReport) WorkspaceRegister() string         { return r.u.reportView().WorkspaceRegister() }
-func (r baselineReport) ClobberedRegisters() []string      { return r.u.reportView().ClobberedRegisters() }
+func (r baselineReport) ResultLocations() []abi.ValueLocation {
+	return r.u.reportView().ResultLocations()
+}
+func (r baselineReport) WorkspaceRegister() string    { return r.u.reportView().WorkspaceRegister() }
+func (r baselineReport) ClobberedRegisters() []string { return r.u.reportView().ClobberedRegisters() }
 func (r baselineReport) ClobberedFPRegisters() []string {
 	return r.u.reportView().ClobberedFPRegisters()
 }

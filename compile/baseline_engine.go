@@ -229,6 +229,9 @@ type baselineEngine struct {
 	check *streamChecker
 	// stack holds the stack areas (baseline_stack.go).
 	stack baselineStack
+	// entry is the entry's Signature as the program lists it (nil lists
+	// are derived by checkFloats).
+	entry abi.Signature
 	// floatEntry is the entry's float passing, set by checkFloats.
 	floatEntry baselineFloatEntry
 	// checkpoints: the function has an OpCheckpoint; checkpointOps: it has
@@ -328,6 +331,7 @@ func (e *baselineEngine) reset() {
 	e.vconsts, e.vshuffles = e.vconsts[:0], e.vshuffles[:0]
 	e.vectorConsts = false
 	e.paramTypes, e.finalizers = nil, nil
+	e.entry = abi.Signature{}
 	clear(e.scopeIndex)
 	clear(e.predMemo)
 	e.usedSymbols = nil
@@ -512,10 +516,13 @@ func (e *baselineEngine) segment(seg *ir.Segment) error {
 	b := int32(len(e.blocks))
 	if b == 0 {
 		e.paramTypes = append([]reflect.Type(nil), seg.ParameterTypes...)
+		e.entry = seg.Signature.Clone()
 	} else if len(seg.Labels) == 0 {
 		return baselineInvalid(base, 0, "segment %d binds no label", b)
 	} else if len(seg.ParameterTypes) != 0 {
 		return baselineInvalid(-1, 0, "ParameterTypes on segment %d", b)
+	} else if seg.Signature.Params != nil || seg.Signature.Results != nil {
+		return baselineInvalid(-1, 0, "Signature on segment %d", b)
 	}
 	e.finalizers = appendFinalizers(e.finalizers, seg.Finalizers)
 	for _, l := range seg.Labels {
@@ -816,9 +823,10 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 			}
 			e.args = append(e.args, v)
 		}
+		r.imm = uint64(callFloats(ins))
 		if ins.Effect != nil {
-			// The effect carries the call's float passing (Imm).
-			if ins.Effect.Floats != abi.FloatPassing(ins.Imm) {
+			// The effect's Signature carries the call's float passing.
+			if effectFloats(ins.Effect) != callFloats(ins) {
 				return callEffectMismatch(newMachineTarget(e.options))
 			}
 			r.fl |= rfEffect

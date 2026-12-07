@@ -27,7 +27,7 @@ func codegenSum(t *testing.T, bits uint8, args bool) *ir.Program {
 	if args {
 		pb := ir.NewProgramBuilder()
 		entry, typ := pb.Entry(), ir.Scalar(bits)
-		base, count := pb.Param(entry, typ), pb.Param(entry, typ)
+		base, count := pb.Param(entry, abi.Word{Bits: typ.LaneBits}), pb.Param(entry, abi.Word{Bits: typ.LaneBits})
 		constant := func(block ir.Block, x uint64) int {
 			return pb.Append(block, ir.Instruction{Op: ir.OpConst, Bits: bits, Imm: x})
 		}

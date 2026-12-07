@@ -78,7 +78,6 @@ func round13MemoryProgram(op ir.Opcode, bits, width, addressBits uint8, param bo
 		{Op: ir.OpConst, Bits: width, Imm: 7},
 	}, Result: 1}
 	if param {
-		p.Arity = 2
 		p.Instructions[0] = ir.Instruction{Op: ir.OpParam, Bits: addressBits}
 		p.Instructions[1] = ir.Instruction{Op: ir.OpParam, Bits: width}
 	}

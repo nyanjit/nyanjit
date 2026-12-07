@@ -61,8 +61,8 @@ func registerScopes(input ir.Input, options compileOptions) ([]ScopeRegisterUsag
 		return nil, err
 	}
 	architecture := targetArchitecture(options)
-	if program.Arity > abi.MaxArgumentsFor(architecture) {
-		return nil, entryArityError(program.Arity, architecture)
+	if arity := programParams(program); arity > abi.MaxArgumentsFor(architecture) {
+		return nil, entryArityError(arity, architecture)
 	}
 	target := newMachineTarget(options)
 	if target == nil {
@@ -123,7 +123,7 @@ func registerScopes(input ir.Input, options compileOptions) ([]ScopeRegisterUsag
 				return nil, err
 			}
 		}
-		effect, err := cachedCallEffect(abi.CallSpec{Architecture: target.Architecture(), Kind: kind, ABI: flavor, ArgumentCount: count, ArgumentWords: words})
+		effect, err := cachedCall(target.Architecture(), kind, flavor, count, words, 0)
 		if err != nil {
 			return nil, err
 		}

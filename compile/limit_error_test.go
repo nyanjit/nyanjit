@@ -37,8 +37,8 @@ func TestLimitErrorSpillWords(t *testing.T) {
 }
 
 func TestLimitErrorArguments(t *testing.T) {
-	p := &ir.Program{Arity: 7}
-	for range p.Arity {
+	p := &ir.Program{}
+	for range 7 {
 		p.Instructions = append(p.Instructions, ir.Instruction{Op: ir.OpParam})
 	}
 	_, err := lowerUnit(p, compile.TargetSpec{Architecture: "amd64"}, compile.Func{ABI: abi.C})
@@ -51,20 +51,24 @@ func TestLimitErrorArguments(t *testing.T) {
 		needed int
 		limit  int
 	}{
-		{abi.CallSpec{Architecture: "amd64", Kind: abi.FunctionCall, ABI: abi.C, ArgumentCount: 7}, 7, 6},
-		{abi.CallSpec{Architecture: "amd64", Kind: abi.FunctionCall, ABI: abi.Go, ArgumentCount: 8}, 8, 7},
-		{abi.CallSpec{Architecture: "arm64", Kind: abi.SystemCall, ABI: abi.C, ArgumentCount: 7}, 7, 6},
+		{abi.CallSpec{Architecture: "amd64", Kind: abi.FunctionCall, ABI: abi.C, Signature: wordsSignature(7, 64)}, 7, 6},
+		{abi.CallSpec{Architecture: "amd64", Kind: abi.FunctionCall, ABI: abi.Go, Signature: wordsSignature(8, 64)}, 8, 7},
+		{abi.CallSpec{Architecture: "arm64", Kind: abi.SystemCall, ABI: abi.C, Signature: wordsSignature(7, 64)}, 7, 6},
 	} {
 		_, err := compile.PreflightCall(c.spec)
 		if limit := limitError(t, err, compile.LimitArguments); limit.Needed != c.needed || limit.Limit != c.limit || limit.Arch != c.spec.Architecture {
 			t.Fatalf("%+v: %+v", c.spec, limit)
 		}
 	}
-	// A negative count is not a count above the limit.
-	_, err = compile.PreflightCall(abi.CallSpec{Kind: abi.FunctionCall, ABI: abi.C, ArgumentCount: -1})
+	// Too many float words is not a count above the limit.
+	nine := wordsSignature(9, 64)
+	for i := range nine.Params {
+		nine.Params[i].Kind = abi.WordFloat
+	}
+	_, err = compile.PreflightCall(abi.CallSpec{Architecture: "loong64", Kind: abi.FunctionCall, ABI: abi.Go, Signature: nine})
 	var limit *compile.LimitError
 	if !errors.Is(err, compile.ErrBackendLimit) || errors.As(err, &limit) {
-		t.Fatalf("negative count: %v", err)
+		t.Fatalf("nine float words: %v", err)
 	}
 }
 

@@ -45,6 +45,10 @@ const (
 	SelectedLoadOffset
 	SelectedStoreOffset
 	SelectedSyscall
+	// SelectedCallC and SelectedCallGo call Args[0] with Args[1:]. Imm marks
+	// the words of the call's abi.Signature that travel in floating point
+	// registers: bit i a WordFloat argument i, and bit 62 or 63 a binary32
+	// or binary64 WordFloat result.
 	SelectedCallC
 	SelectedCallGo
 	SelectedFloatBinary
@@ -239,8 +243,11 @@ type SelectedProgram struct {
 	Scopes             []SelectedScope
 	PreferredRegisters map[int]backend.Register // advisory value homes before allocation
 	Result             int
-	ResultAsFloat      bool
-	DiscardResult      bool // control jumps without arguments have no value result
+	// Signature describes how the program delivers its result: a WordFloat
+	// Results[0] leaves Result in a floating point register. Its parameters
+	// are unused.
+	Signature     abi.Signature
+	DiscardResult bool // control jumps without arguments have no value result
 	// ResultParts contains both logical 64-bit result IDs for a wide return.
 	ResultParts     []int
 	Exports         []int

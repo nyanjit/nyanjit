@@ -201,7 +201,7 @@ func planVariableHomesWithCalls(p *ir.Program, t machineTarget, facts *programFa
 		}
 	}
 	var entryRegisters [256]bool
-	for n := 0; n < p.Arity && n < 6; n++ {
+	for n, arity := 0, programParams(p); n < arity && n < 6; n++ {
 		if r, ok := t.ParamRegister(n); ok {
 			entryRegisters[r] = true
 		}

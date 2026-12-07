@@ -15,7 +15,7 @@ func TestPreflightRegisterScopesEntryArity(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/%d", arch, flavor), func(t *testing.T) {
 				limit := abi.MaxArgumentsFor(arch)
 				for _, arity := range []int{limit, limit + 1} {
-					p := &ir.Program{Arity: arity, Result: 0}
+					p := &ir.Program{Result: 0}
 					for i := 0; i < arity; i++ {
 						p.Instructions = append(p.Instructions, ir.Instruction{Op: ir.OpParam, Bits: 32})
 					}

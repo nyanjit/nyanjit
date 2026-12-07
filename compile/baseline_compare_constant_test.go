@@ -26,7 +26,7 @@ func (c compareConstantCase) program() *ir.SealedProgram {
 	r := newRawIR()
 	pb := r.pb
 	entry := pb.Entry()
-	x := pb.Param(entry, ir.Scalar(c.bits))
+	x := pb.Param(entry, abi.Word{Bits: c.bits})
 	k := r.constant(entry, c.bits, c.k)
 	yes, no := pb.NewBlock(), pb.NewBlock()
 	pb.Branch(entry, &ir.PredicateExpr{Kind: ir.PredicateCompare, Condition: c.cond, Value: x, WithValue: true, Other: k}, yes, nil, no, nil)

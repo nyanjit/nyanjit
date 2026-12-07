@@ -130,7 +130,7 @@ func TestCheckPreservedLabelHomes(t *testing.T) {
 	const k = 24
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	x := pb.Param(entry, ir.Scalar(64))
+	x := pb.Param(entry, abi.Word{Bits: 64})
 	types := make([]ir.Type, k+1)
 	for i := range types {
 		types[i] = ir.Scalar(64)

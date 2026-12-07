@@ -135,7 +135,7 @@ func makeScenarioCorpusWorld(t *testing.T, records []scenarioCorpusRecord, world
 	}
 	for _, record := range records {
 		widths := scenarioCorpusWidths(record.Program)
-		code, addr, err := buildScenarioRecorderChecked(world.trace, uint64(record.Function+1), widths, record.Func.Floats)
+		code, addr, err := buildScenarioRecorderChecked(world.trace, uint64(record.Function+1), widths, signatureMarks(record.Program.Signature))
 		if err != nil {
 			world.unsupported[record.Function] = err.Error()
 			continue

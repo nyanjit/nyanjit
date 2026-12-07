@@ -20,7 +20,7 @@ func TestBackendInstructionBudgets(t *testing.T) {
 				if arch == "386" {
 					w = 32
 				}
-				p := &ir.Program{Arity: 2, Result: 2, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: w}, {Op: ir.OpParam, Bits: w}, {Op: op, Bits: w, A: 0, B: 1}}}
+				p := &ir.Program{Result: 2, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: w}, {Op: ir.OpParam, Bits: w}, {Op: op, Bits: w, A: 0, B: 1}}}
 				asm, err := lowerListing(p, compile.TargetSpec{Architecture: arch}, compile.Func{Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 1024}})
 				if err != nil {
 					t.Fatal(err)

@@ -116,7 +116,7 @@ func buildTailStepIR(t *testing.T, tag uint64) *ir.SealedProgram {
 	native := ir.Scalar(tailNativeBits)
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
-	n, acc, self, other := pb.Param(entry, native), pb.Param(entry, native), pb.Param(entry, native), pb.Param(entry, native)
+	n, acc, self, other := pb.Param(entry, abi.Word{Bits: native.LaneBits}), pb.Param(entry, abi.Word{Bits: native.LaneBits}), pb.Param(entry, abi.Word{Bits: native.LaneBits}), pb.Param(entry, abi.Word{Bits: native.LaneBits})
 	tail, done := pb.NewBlock(), pb.NewBlock()
 	pb.Branch(entry, &ir.PredicateExpr{Kind: ir.PredicateCompare, Condition: ir.BranchEqual, Value: n}, done, nil, tail, nil)
 	constant := func(b ir.Block, v uint64) int {

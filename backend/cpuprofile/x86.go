@@ -7,6 +7,7 @@ import (
 	"golang.org/x/sys/cpu"
 	"runtime"
 	"slices"
+	"strconv"
 )
 
 // The bootstrap is integer-only CPUID code. Mapping uses the existing pure-Go
@@ -19,7 +20,9 @@ func detectX86() abi.CPUProfile {
 		// cdecl: output pointer, leaf and subleaf are one stack word each.
 		code = []byte{0x53, 0x56, 0x8b, 0x44, 0x24, 0x10, 0x8b, 0x4c, 0x24, 0x14, 0x8b, 0x74, 0x24, 0x0c, 0x0f, 0xa2, 0x89, 0x06, 0x89, 0x5e, 0x04, 0x89, 0x4e, 0x08, 0x89, 0x56, 0x0c, 0x5e, 0x5b, 0xc3}
 	}
-	probe, err := execution.NewCode(code, execution.CodeOptions{ABI: abi.C, Arity: 3}, nil)
+	word := abi.Word{Bits: uint8(strconv.IntSize)}
+	sig := abi.Signature{Params: []abi.Word{{Kind: abi.WordPointer, Bits: word.Bits}, word, word}, Results: []abi.Word{word}}
+	probe, err := execution.NewCode(code, execution.CodeOptions{ABI: abi.C, Signature: sig}, nil)
 	if err != nil {
 		return baseline
 	}

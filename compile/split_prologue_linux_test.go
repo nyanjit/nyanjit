@@ -35,7 +35,7 @@ func TestSplitUnwindTable(t *testing.T) {
 	if runtime.GOARCH == "386" {
 		pointer, align = 32, 4
 	}
-	p := &ir.Program{Arity: 2, StackAreas: []ir.StackArea{{Bytes: 1024, Align: align}}}
+	p := &ir.Program{StackAreas: []ir.StackArea{{Bytes: 1024, Align: align}}}
 	add := func(ins ir.Instruction) int {
 		p.Instructions = append(p.Instructions, ins)
 		return len(p.Instructions) - 1

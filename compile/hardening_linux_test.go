@@ -519,7 +519,7 @@ func TestHardenNarrowCarryConstants(t *testing.T) {
 		for _, control := range []bool{false, true} {
 			pb := ir.NewProgramBuilder()
 			entry := pb.Entry()
-			x, y := pb.Param(entry, ir.Scalar(w)), pb.Param(entry, ir.Scalar(w))
+			x, y := pb.Param(entry, abi.Word{Bits: w}), pb.Param(entry, abi.Word{Bits: w})
 			carry := pb.Append(entry, ir.Instruction{Op: ir.OpCarryAdd, Bits: w, A: x, B: y})
 			if control {
 				done := pb.NewBlock(ir.Scalar(w))

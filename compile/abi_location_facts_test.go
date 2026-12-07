@@ -9,7 +9,7 @@ import (
 
 func TestEntryWordsFromFactsMatchesInstructionScan(t *testing.T) {
 	for _, widths := range [][]uint8{nil, {0}, {8, 16, 32, 64}} {
-		p := &ir.Program{Arity: len(widths)}
+		p := &ir.Program{}
 		for _, bits := range widths {
 			p.Instructions = append(p.Instructions, ir.Instruction{Op: ir.OpParam, Bits: bits})
 		}
@@ -28,7 +28,7 @@ func TestEntryWordsFromFactsMatchesInstructionScan(t *testing.T) {
 	}
 	// Zero in cached metadata marks a vector, so use the instruction scan.
 	ops := []instruction{{Op: opParam, Bits: 32}}
-	facts := newProgramFacts(&ir.Program{Arity: 1, Instructions: []ir.Instruction{{Op: ir.OpParam, Type: ir.Vec(4, 32)}}})
+	facts := newProgramFacts(&ir.Program{Instructions: []ir.Instruction{{Op: ir.OpParam, Type: ir.Vec(4, 32)}}})
 	if bits := facts.EntryParamBits(); !slices.Equal(bits, []uint8{0}) {
 		t.Fatalf("vector parameter metadata = %v", bits)
 	}

@@ -424,7 +424,7 @@ func (e *baselineEngine) callEffect(r *bRec) (abi.CallEffect, error) {
 		flavor = abi.Go
 	}
 	floats := e.callFloats(r)
-	effect, err := baselineCallEffect(abi.CallSpec{Architecture: e.target.architecture, Kind: kind, ABI: flavor, ArgumentCount: int(r.n) - 1, Floats: floats})
+	effect, err := baselineCall(e.target.architecture, kind, flavor, int(r.n)-1, floats)
 	if err != nil {
 		return effect, err
 	}
@@ -433,7 +433,7 @@ func (e *baselineEngine) callEffect(r *bRec) (abi.CallEffect, error) {
 	}
 	custom := &e.effects[r.imm]
 	mismatch := kind != abi.FunctionCall || custom.Kind != abi.FunctionCall || custom.ABI != flavor ||
-		custom.Architecture != effect.Architecture || custom.ResultRegister != effect.ResultRegister ||
+		custom.Architecture != effect.Architecture || resultRegister(custom) != resultRegister(&effect) ||
 		custom.NumberRegister != "" || custom.RequiresCallStack != effect.RequiresCallStack ||
 		custom.StackAlignment != effect.StackAlignment || len(custom.ArgumentRegisters) != len(effect.ArgumentRegisters)
 	if !mismatch {
@@ -445,12 +445,12 @@ func (e *baselineEngine) callEffect(r *bRec) (abi.CallEffect, error) {
 			if _, ok := e.arch.register(name); !ok {
 				mismatch = true
 			}
-			included = included || name == custom.ResultRegister
+			included = included || name == resultRegister(custom)
 		}
 		if floats.ResultBits() != 0 {
 			// The FP result register is an FP clobber.
 			for _, name := range custom.ClobberedFPRegisters {
-				included = included || name == custom.ResultRegister
+				included = included || name == resultRegister(custom)
 			}
 		}
 		mismatch = mismatch || !included
@@ -646,7 +646,7 @@ func (e *baselineEngine) call(i uint32, r *bRec) error {
 		e.put(bPhys{k: pkCall, sub: uint8(ir.OpCallGo)})
 	} else if r.op == ir.OpCallC && floats != 0 {
 		// imm counts the FP argument registers (amd64 AL).
-		e.put(bPhys{k: pkCall, sub: uint8(r.op), imm: uint64(countFloatArguments(floats))})
+		e.put(bPhys{k: pkCall, sub: uint8(r.op), imm: uint64(floats.arguments())})
 	} else {
 		e.put(bPhys{k: pkCall, sub: uint8(r.op)})
 	}
@@ -675,7 +675,7 @@ func (e *baselineEngine) call(i uint32, r *bRec) error {
 		}
 	}
 	if a.vs[i].next != noValue {
-		res, ok := e.arch.register(effect.ResultRegister)
+		res, ok := e.arch.register(resultRegister(&effect))
 		if !ok {
 			return ErrBackendLimit
 		}

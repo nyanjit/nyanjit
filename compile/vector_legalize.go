@@ -114,10 +114,10 @@ func legalizeVectorsFor(source *ir.Program, options compileOptions, byteMemory, 
 	// Vars (pieceType); otherwise labeled vector homes are scalarized. Entry
 	// and call ABI remain scalar.
 	native = native && (engine || source.Control == nil && len(source.Variables) == 0)
-	l := &vectorLegalizer{source: source, out: &ir.Program{Arity: source.Arity, Result: -1}, values: make([]legalizedValue, len(source.Instructions)), boundary: make([]int, len(source.Instructions)+1), arch: arch, bits: bits, native: native, engine: engine, byteMemory: byteMemory, info: info}
+	l := &vectorLegalizer{source: source, out: &ir.Program{Result: -1}, values: make([]legalizedValue, len(source.Instructions)), boundary: make([]int, len(source.Instructions)+1), arch: arch, bits: bits, native: native, engine: engine, byteMemory: byteMemory, info: info}
 	l.power10 = engine && arch == "ppc64le" && ppcLevel(options) == abi.PPC64Power10
 	l.initializeVariables()
-	l.out.ParameterTypes, l.out.Finalizers = source.ParameterTypes, source.Finalizers
+	l.out.ParameterTypes, l.out.Finalizers, l.out.Signature = source.ParameterTypes, source.Finalizers, source.Signature
 	if len(source.StackAreas) != 0 {
 		l.prepareStack()
 	}

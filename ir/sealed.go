@@ -4,6 +4,7 @@ import (
 	"reflect"
 
 	"github.com/moriyoshi/nyanjit/backend"
+	"github.com/moriyoshi/nyanjit/backend/abi"
 )
 
 // Input is accepted by compiler entry points. Program is a mutable adapter;
@@ -48,7 +49,16 @@ func (p *SealedProgram) program() *Program {
 func (p *SealedProgram) Len() int { return len(p.program().Instructions) }
 
 // Arity returns the number of logical entry parameters.
-func (p *SealedProgram) Arity() int { return p.program().Arity }
+func (p *SealedProgram) Arity() int {
+	if p == nil || p.source == nil {
+		return 0
+	}
+	return len(p.analysis.base.EntryParamBits)
+}
+
+// Signature returns the program's entry Signature, with nil lists derived
+// (see Program.Signature). The result is the caller's own copy.
+func (p *SealedProgram) Signature() abi.Signature { return entrySignature(p.program()) }
 
 // Result returns the result value, or -1 for a control program without a
 // global result.

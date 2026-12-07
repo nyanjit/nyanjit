@@ -14,23 +14,26 @@ import (
 	"github.com/moriyoshi/nyanjit/compile"
 )
 
-func TestNewRejectsFloatPassing(t *testing.T) {
-	nine := abi.FloatPassing(0)
-	for i := range 9 {
-		nine |= abi.FloatArgument(i)
+func TestNewRejectsInvalidSignatures(t *testing.T) {
+	float := abi.Word{Kind: abi.WordFloat, Bits: 64}
+	nine := abi.Signature{Params: make([]abi.Word, 9)}
+	for i := range nine.Params {
+		nine.Params[i] = float
 	}
 	effect := &abi.CallEffect{}
 	for name, c := range map[string]struct {
-		count  int
-		floats abi.FloatPassing
+		sig    abi.Signature
 		effect *abi.CallEffect
 	}{
-		"beyond arguments": {1, abi.FloatArgument(1), nil},
-		"both results":     {1, abi.FloatResult32 | abi.FloatResult64, nil},
-		"nine floats":      {8, nine, nil},
-		"effect differs":   {1, abi.FloatArgument(0), effect},
+		"narrow float":   {abi.Signature{Params: []abi.Word{{Kind: abi.WordFloat, Bits: 16}}}, nil},
+		"two results":    {abi.Signature{Results: []abi.Word{float, float}}, nil},
+		"nine floats":    {nine, nil},
+		"pointer":        {abi.Signature{Params: []abi.Word{{Kind: abi.WordPointer, Bits: 64}}}, nil},
+		"effect differs": {abi.Signature{Params: []abi.Word{float}}, effect},
+		"effect lists another": {abi.Signature{Params: []abi.Word{{Bits: 64}}},
+			&abi.CallEffect{Signature: abi.Signature{Params: []abi.Word{{Bits: 32}}}}},
 	} {
-		if _, err := New(1, c.count, c.floats, c.effect); !errors.Is(err, backend.ErrInvalidFunction) {
+		if _, err := New(1, c.sig, c.effect); !errors.Is(err, backend.ErrInvalidFunction) {
 			t.Errorf("%s: %v, want ErrInvalidFunction", name, err)
 		}
 	}
@@ -48,7 +51,7 @@ func TestCallFloatLibm(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	ldexp, err := New(address, 2, abi.FloatArgument(0)|abi.FloatResult64, nil)
+	ldexp, err := New(address, abi.Signature{Params: []abi.Word{{Kind: abi.WordFloat, Bits: 64}, {Bits: 64}}, Results: []abi.Word{{Kind: abi.WordFloat, Bits: 64}}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

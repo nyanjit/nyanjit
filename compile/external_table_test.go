@@ -145,12 +145,8 @@ func mapExternal(t *testing.T, tpl *execution.Template) *execution.Code {
 		t.Fatal(err)
 	}
 	r := tpl.Report()
-	words := 0
-	for _, location := range r.ArgumentLocations() {
-		words += len(location.Words)
-	}
 	mapped := execution.NewTemplate(raw, r, local, execution.CodeOptions{
-		ABI: r.ABI(), Arity: len(r.ArgumentLocations()), ArgumentWords: words, ResultWords: r.ResultWords(),
+		ABI: r.ABI(), Signature: r.Signature(),
 		WorkspaceBytes: r.WorkspaceBytes(), StackBytes: r.StackBytes() + r.CallStackBytes(),
 	}, goregister.Frame{})
 	code, err := mapped.Bind(nil)
@@ -454,7 +450,7 @@ func TestExternalPi4AsCallArgument(t *testing.T) {
 			{Op: ir.OpAdd, Bits: native, A: 2, B: 3},
 			{Op: ir.OpLoad64, Bits: 64, A: 4},
 		},
-		Arity: 1, Result: 5,
+		Result: 5,
 	})
 	if err != nil {
 		t.Fatal(err)

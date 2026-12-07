@@ -16,7 +16,7 @@ var storePointerSink any
 // through the slot alone.
 func TestStorePointer(t *testing.T) {
 	type payload struct{ magic uint64 }
-	p := &ir.Program{Arity: 2, Result: 0, Instructions: []ir.Instruction{
+	p := &ir.Program{Result: 0, Instructions: []ir.Instruction{
 		{Op: ir.OpParam}, {Op: ir.OpParam}, {Op: ir.OpStorePointer, A: 0, B: 1},
 	}}
 	// Heap objects: the uintptr arguments alone would let the compiler keep

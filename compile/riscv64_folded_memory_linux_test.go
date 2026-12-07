@@ -61,7 +61,7 @@ func TestRISCV64FoldedMemoryAddresses(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		selected, err := compile.SelectProgram(program.Instructions, program.ScopeExits, program.Arity,
+		selected, err := compile.SelectProgram(program.Instructions, program.ScopeExits, paramCount(program),
 			program.Result, nil, abi.MaxArguments(), policy)
 		if err != nil {
 			t.Fatal(err)
@@ -132,7 +132,7 @@ func TestRISCV64FoldedMemoryAddresses(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		selected, err := compile.SelectProgram(program.Instructions, program.ScopeExits, program.Arity,
+		selected, err := compile.SelectProgram(program.Instructions, program.ScopeExits, paramCount(program),
 			program.Result, nil, abi.MaxArguments(), policy)
 		if err != nil {
 			t.Fatal(err)
@@ -201,7 +201,7 @@ func TestRISCV64FoldedMemoryAddresses(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		selected, err := compile.SelectProgram(program.Instructions, program.ScopeExits, program.Arity,
+		selected, err := compile.SelectProgram(program.Instructions, program.ScopeExits, paramCount(program),
 			program.Result, nil, abi.MaxArguments(), policy)
 		if err != nil {
 			t.Fatal(err)

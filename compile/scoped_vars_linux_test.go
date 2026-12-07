@@ -365,7 +365,7 @@ func TestFPLabelEdgesAndCycles(t *testing.T) {
 			return pb.Append(block, ir.Instruction{Op: ir.OpConst, Bits: width, Imm: bits})
 		}
 		native := ir.Scalar(builder.NativeBits)
-		count := pb.Param(entry, native)
+		count := pb.Param(entry, abi.Word{Bits: native.LaneBits})
 		fp := ir.Scalar(width)
 		loop, body, done := pb.NewBlock(fp, fp, native), pb.NewBlock(fp, fp, native), pb.NewBlock(fp, fp)
 		pb.Jump(entry, loop, constant(entry, 1.25), constant(entry, 2.5), count)
@@ -431,7 +431,7 @@ func TestFPBlockParameterMergesIntegerValue(t *testing.T) {
 	pb := r.pb
 	entry := pb.Entry()
 	// A native-width selector takes one argument word on every host.
-	x := pb.Param(entry, ir.Scalar(builder.NativeBits))
+	x := pb.Param(entry, abi.Word{Bits: builder.NativeBits})
 	then, other, done := pb.NewBlock(), pb.NewBlock(), pb.NewBlock(ir.Scalar(64))
 	pb.Branch(entry, rawIsZero(x), then, nil, other, nil)
 	sum := r.op(then, ir.OpFAdd, 64, r.constant(then, 64, math.Float64bits(1)), r.constant(then, 64, math.Float64bits(2)))

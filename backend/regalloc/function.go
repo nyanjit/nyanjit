@@ -34,12 +34,12 @@ type Function interface {
 	// Call returns the effect of a call at position, or nil. The position's
 	// uses, in order, are the arguments, placed at ArgumentLocations (a
 	// stack-located argument stays an ordinary use that the client stores);
-	// its first definition is the result, placed at ResultLocation.
+	// its first definition is the result, placed at ResultLocations[0].
 	// ClobberedRegisters and ClobberedFPRegisters are overwritten; values
 	// live across the call prefer the other registers.
 	Call(position int) *abi.CallEffect
 	// Returns reports a returning position, whose first use is placed at
-	// Layout().Result.
+	// Layout().Results[0].
 	Returns(position int) bool
 	// Layout places block 0's parameters (Arguments[i] is parameter i, in
 	// registers or incoming stack words) and the returned value.
@@ -366,4 +366,13 @@ func (a *Batch) Finish() {
 
 func (a *Batch) expire() {
 	a.config, a.f, a.mover = Config{}, functionShape{}, nil
+}
+
+// firstLocation is the first of locations, the single result word this
+// package places, or no location.
+func firstLocation(locations []abi.ValueLocation) abi.ValueLocation {
+	if len(locations) == 0 {
+		return abi.ValueLocation{}
+	}
+	return locations[0]
 }

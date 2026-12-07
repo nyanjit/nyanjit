@@ -10,7 +10,7 @@ import (
 // Each Run gets zeroed areas at the alignment they declare: the read
 // before the write sees zero although the previous Run wrote x.
 func TestStackAreasZeroedAndAligned(t *testing.T) {
-	p := &ir.Program{Arity: 1, StackAreas: []ir.StackArea{{Bytes: 1, Align: 1}, {Bytes: 24, Align: 16}}}
+	p := &ir.Program{StackAreas: []ir.StackArea{{Bytes: 1, Align: 1}, {Bytes: 24, Align: 16}}}
 	p.Instructions = []ir.Instruction{
 		{Op: ir.OpParam},
 		{Op: ir.OpStackAddress, Imm: 1},

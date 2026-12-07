@@ -1,6 +1,7 @@
 package irconform
 
 import (
+	"github.com/moriyoshi/nyanjit/backend/abi"
 	"math"
 	"slices"
 
@@ -59,7 +60,7 @@ func rotatedLabels(perm []int, float bool) func() (*ir.SealedProgram, error) {
 		if float {
 			add = ir.OpFAdd
 		}
-		x := pb.Param(entry, ir.Scalar(64))
+		x := pb.Param(entry, abi.Word{Bits: 64})
 		types := make([]ir.Type, k+1)
 		for i := range types {
 			types[i] = ir.Scalar(64)
@@ -105,7 +106,7 @@ func labelChain(values, blocks int) func() (*ir.SealedProgram, error) {
 	return func() (*ir.SealedProgram, error) {
 		pb := ir.NewProgramBuilder()
 		entry := pb.Entry()
-		x := pb.Param(entry, ir.Scalar(64))
+		x := pb.Param(entry, abi.Word{Bits: 64})
 		types := make([]ir.Type, values)
 		args := make([]int, values)
 		for i := range args {
@@ -141,7 +142,7 @@ func twoPartBound(bound uint64) func() (*ir.SealedProgram, error) {
 	return func() (*ir.SealedProgram, error) {
 		pb := ir.NewProgramBuilder()
 		entry := pb.Entry()
-		x, y := pb.Param(entry, ir.Scalar(64)), pb.Param(entry, ir.Scalar(64))
+		x, y := pb.Param(entry, abi.Word{Bits: 64}), pb.Param(entry, abi.Word{Bits: 64})
 		s := ir.Scalar(64)
 		head, exit := pb.NewBlock(s, s, s, s), pb.NewBlock(s, s)
 		pb.Jump(entry, head, x, y, x, y)
@@ -189,8 +190,8 @@ func slotPermutation(bits uint8, values, step int) func() (*ir.SealedProgram, er
 	return func() (*ir.SealedProgram, error) {
 		pb := ir.NewProgramBuilder()
 		entry := pb.Entry()
-		n := pb.Param(entry, ir.Scalar(64))
-		x := pb.Param(entry, ir.Scalar(64))
+		n := pb.Param(entry, abi.Word{Bits: 64})
+		x := pb.Param(entry, abi.Word{Bits: 64})
 		if bits == 32 {
 			x = pb.Append(entry, ir.Instruction{Op: ir.OpCastUnsigned, Bits: 32, A: x})
 		}

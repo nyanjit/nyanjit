@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"math/rand/v2"
+	"slices"
 	"syscall"
 	"testing"
 	"unsafe"
@@ -20,7 +21,7 @@ import (
 
 func callPlan(t *testing.T, a *loong64.ByteAssembler, args ...uintptr) uintptr {
 	t.Helper()
-	c, e := execution.NewCode(a.Bytes(), execution.CodeOptions{ABI: abi.C, Arity: len(args)}, nil)
+	c, e := execution.NewCode(a.Bytes(), execution.CodeOptions{ABI: abi.C, Signature: abi.Signature{Params: slices.Repeat([]abi.Word{{Bits: 64}}, len(args))}}, nil)
 	if e != nil {
 		t.Fatal(e)
 	}

@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
+	"strconv"
 
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/execution"
@@ -117,7 +119,7 @@ func RunWith(c programCompiler, p *Program, args ...uintptr) (uintptr, error) {
 		return 0, err
 	}
 	code, err := execution.NewCode(f.Code, execution.CodeOptions{
-		ABI: abi.C, Foreign: true, Arity: p.Params, StackBytes: f.FrameBytes,
+		ABI: abi.C, Foreign: true, Signature: nativeSignature(p.Params), StackBytes: f.FrameBytes,
 	}, nil)
 	if err != nil {
 		return 0, err
@@ -196,4 +198,11 @@ func run(c programCompiler, arch string, listing bool) error {
 		}
 	}
 	return nil
+}
+
+// nativeSignature is n native-word integer parameters and a native-word
+// result.
+func nativeSignature(n int) abi.Signature {
+	word := abi.Word{Bits: uint8(strconv.IntSize)}
+	return abi.Signature{Params: slices.Repeat([]abi.Word{word}, n), Results: []abi.Word{word}}
 }

@@ -16,5 +16,5 @@ func testNewAdd() (*execution.Code, error) {
 	return nyanjit.Compile(&ir.Program{Instructions: []ir.Instruction{
 		{Op: ir.OpParam, Bits: 64}, {Op: ir.OpParam, Bits: 64},
 		{Op: ir.OpAdd, Bits: 64, A: 0, B: 1},
-	}, Arity: 2, Result: 2}, compile.TargetSpec{}, compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 240}})
+	}, Result: 2}, compile.TargetSpec{}, compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 240}})
 }

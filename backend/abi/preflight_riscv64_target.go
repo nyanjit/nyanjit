@@ -5,10 +5,10 @@ import "strconv"
 func preflightRISCV64Call(spec CallSpec) (CallEffect, error) {
 	effect := CallEffect{
 		Architecture: "riscv64", Kind: spec.Kind, ABI: spec.ABI,
-		ResultRegister: "X10", MayReadMemory: true, MayWriteMemory: true,
+		MayReadMemory: true, MayWriteMemory: true,
 		Precision: EffectConservative,
 	}
-	for i := 0; i < spec.ArgumentCount; i++ {
+	for i := 0; i < len(spec.Signature.Params); i++ {
 		reg := 10 + i
 		if spec.ABI == Go && i == 8 {
 			reg = 8

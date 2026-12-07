@@ -41,7 +41,7 @@ func TestGeneratedGoCallCustomNameRejected(t *testing.T) {
 		argBytes = words*4 + 8
 	}
 	info := emission.goUnwind
-	leaf, err := execution.NewCode(emission.Bytes, execution.CodeOptions{ABI: abi.Go, GoManaged: true, Arity: 1, ArgumentWords: words, ParamBits: []uint8{64}}, func(code []byte) (bool, error) {
+	leaf, err := execution.NewCode(emission.Bytes, execution.CodeOptions{ABI: abi.Go, GoManaged: true, Signature: emission.Report.Signature}, func(code []byte) (bool, error) {
 		return goregister.Register(code, []goregister.Frame{{Name: "ordinary.host.callback", CodeBytes: info.CodeBytes, FrameBytes: info.FrameBytes, ArgBytes: argBytes, SP: info.SP, PointerFree: true, Splittable: splitPrologues}})
 	})
 	if err != nil {

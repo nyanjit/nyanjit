@@ -4,6 +4,7 @@ import (
 	"reflect"
 
 	"github.com/moriyoshi/nyanjit/backend"
+	"github.com/moriyoshi/nyanjit/backend/abi"
 )
 
 // Segment is one terminated block of a function, in layout order, as a
@@ -40,6 +41,9 @@ type Segment struct {
 	// ParameterTypes is set on the first segment only, as for
 	// Program.ParameterTypes.
 	ParameterTypes []reflect.Type
+	// Signature is set on the first segment only, as for Program.Signature:
+	// the entry's parameter and result words, nil lists derived.
+	Signature abi.Signature
 	// StackAreas declared in this segment. Their indices continue the
 	// table of earlier segments.
 	StackAreas []StackArea

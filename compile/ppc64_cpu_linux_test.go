@@ -156,7 +156,7 @@ func TestPPC64NativeNarrowScaledArithmetic(t *testing.T) {
 							ir.Instruction{Op: ir.OpAdd, A: 2, B: 3, Bits: width})
 						result = 4
 					}
-					code, err := nyanjit.Compile(&ir.Program{Instructions: ops, Arity: 2, Result: result}, ppc64LevelSpec("", level), compile.Func{})
+					code, err := nyanjit.Compile(&ir.Program{Instructions: ops, Result: result}, ppc64LevelSpec("", level), compile.Func{})
 					if err != nil {
 						t.Fatal(err)
 					}

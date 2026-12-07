@@ -22,7 +22,7 @@ func loopLiteralProgram(t testing.TB, n, extra int, pre ...int) *ir.SealedProgra
 	pb := ir.NewProgramBuilder()
 	e := pb.Entry()
 	w := ir.Scalar(64)
-	c := pb.Param(e, w)
+	c := pb.Param(e, abi.Word{Bits: w.LaneBits})
 	k := func(b ir.Block, v uint64) int { return pb.Append(b, ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: v}) }
 	op := func(b ir.Block, o ir.Opcode, x, y int) int {
 		return pb.Append(b, ir.Instruction{Op: o, Bits: 64, A: x, B: y})

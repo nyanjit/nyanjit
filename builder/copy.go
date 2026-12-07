@@ -24,6 +24,7 @@ func (b *Builder) detachCopy() {
 	b.code, b.leaves, b.variables, b.resultParts = p.Instructions, p.ScopeExits, p.Variables, p.ResultParts
 	b.instructionSlices = slices.Clone(b.instructionSlices)
 	b.parameterTypes = maps.Clone(b.parameterTypes)
+	b.sig = b.sig.Clone()
 	b.detachCells()
 	b.checkedAddresses = maps.Clone(b.checkedAddresses)
 	b.codeBlocks = nil

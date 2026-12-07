@@ -22,6 +22,7 @@ const (
 	fieldData
 	fieldSymbol
 	fieldEffect
+	fieldSignature
 	fieldArgs
 	fieldOrder
 	fieldAligned
@@ -63,8 +64,6 @@ var instructionFieldRules = func() [opcodeEnd]instructionFields {
 			OpVExtendUnsigned, OpVExtendSigned, OpCompare, OpAtomicLoad, OpAtomicStore, OpAtomicAdd, OpAtomicAnd, OpAtomicOr, OpAtomicXor, OpAtomicSwap, OpAtomicCompareSwap, OpFence,
 			OpVFCompare:
 			flags |= fieldImm
-		case OpCallC, OpCallGo: // Imm is an abi.FloatPassing
-			flags |= fieldImm
 		case OpPrefetch:
 			flags |= fieldImm
 		}
@@ -81,7 +80,9 @@ var instructionFieldRules = func() [opcodeEnd]instructionFields {
 			flags |= fieldSymbol
 		}
 		switch op {
-		case OpCallC, OpCallGo, OpSyscall:
+		case OpCallC, OpCallGo:
+			flags |= fieldEffect | fieldSignature | fieldArgs
+		case OpSyscall:
 			flags |= fieldEffect | fieldArgs
 		case OpScopeEnter, OpScopeLeave:
 			flags |= fieldArgs | fieldScope
@@ -158,6 +159,9 @@ func validateInstructionFields(i *Instruction, fields instructionFields) error {
 	}
 	if i.Effect != nil && fields&fieldEffect == 0 {
 		return invalidInstructionField(i.Op, "Effect")
+	}
+	if i.Signature != nil && fields&fieldSignature == 0 {
+		return invalidInstructionField(i.Op, "Signature")
 	}
 	if len(i.Args) != 0 && fields&fieldArgs == 0 {
 		return invalidInstructionField(i.Op, "Args")

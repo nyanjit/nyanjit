@@ -41,7 +41,7 @@ func TestNaNPayloads(t *testing.T) {
 	// once integer arithmetic reads them.
 	p := &ir.Program{Instructions: []ir.Instruction{
 		{Op: ir.OpParam, Bits: 64}, {Op: ir.OpFDiv, Bits: 64, A: 0, B: 0}, {Op: ir.OpAdd, A: 1, B: 0},
-	}, Arity: 1, Result: 1}
+	}, Result: 1}
 	if r := run(t, p, []uint64{0}, nil); !r.NaN || r.Unspecified {
 		t.Fatalf("0/0: %v", r)
 	}
@@ -70,7 +70,7 @@ func TestNaNDerivedBitsStayUnknownThroughFloatOperations(t *testing.T) {
 			{Op: ir.OpParam, Bits: 32}, {Op: ir.OpFMul, Bits: 32, A: 0, B: 0},
 			{Op: ir.OpConst, Bits: 32, Imm: 1}, {Op: ir.OpConst, Bits: 32, Imm: 0x7f800000},
 			test.change, {Op: ir.OpFConvert, Bits: 64, A: 4},
-		}, Arity: 1, Result: 5}
+		}, Result: 5}
 		if r := run(t, p, []uint64{0xffffffff}, nil); !r.Unspecified || r.NaN {
 			t.Errorf("%s: %+v, want unspecified", test.name, r)
 		}
@@ -78,7 +78,7 @@ func TestNaNDerivedBitsStayUnknownThroughFloatOperations(t *testing.T) {
 	// A NaN from exact operands is still a NaN.
 	p := &ir.Program{Instructions: []ir.Instruction{
 		{Op: ir.OpParam, Bits: 32}, {Op: ir.OpFMul, Bits: 32, A: 0, B: 0}, {Op: ir.OpFConvert, Bits: 64, A: 1},
-	}, Arity: 1, Result: 2}
+	}, Result: 2}
 	if r := run(t, p, []uint64{0xffffffff}, nil); !r.NaN || r.Unspecified {
 		t.Errorf("exact NaN: %+v", r)
 	}
@@ -87,7 +87,7 @@ func TestNaNDerivedBitsStayUnknownThroughFloatOperations(t *testing.T) {
 func TestCallsNeedHook(t *testing.T) {
 	p := &ir.Program{Instructions: []ir.Instruction{
 		{Op: ir.OpParam, Bits: 64}, {Op: ir.OpCallC, Bits: 32, Args: []int{0, 0}},
-	}, Arity: 1, Result: 1}
+	}, Result: 1}
 	if _, err := irinterp.Run(p, []uint64{1}, nil); !errors.Is(err, irinterp.ErrUnsupported) {
 		t.Fatalf("got %v, want ErrUnsupported", err)
 	}
@@ -119,7 +119,7 @@ func TestStepLimit(t *testing.T) {
 func TestArgumentsTruncateToParameterWidth(t *testing.T) {
 	p := &ir.Program{Instructions: []ir.Instruction{
 		{Op: ir.OpParam, Bits: 16}, {Op: ir.OpCastUnsigned, Bits: 64, A: 0},
-	}, Arity: 1, Result: 1}
+	}, Result: 1}
 	if r := run(t, p, []uint64{0x12345}, nil); r.Lo != 0x2345 {
 		t.Fatalf("got %v", r)
 	}

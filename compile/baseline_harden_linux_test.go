@@ -426,10 +426,9 @@ func TestBaselineHardenClampsMistrainedBranch(t *testing.T) {
 			listing, _ := u.Listing()
 			t.Fatalf("width %d: no bounds branch to remove:\n%s", w, listing)
 		}
-		words := 3 * int(w/builder.NativeBits)
 		report := u.Report()
 		patched := execution.NewTemplate(code, report, nil, execution.CodeOptions{
-			ABI: abi.C, Foreign: true, Arity: 3, ArgumentWords: words, ResultWords: 1, ParamBits: []uint8{w, w, w},
+			ABI: abi.C, Foreign: true, Signature: wordsSignature(3, w),
 			StackBytes: report.StackBytes() + report.CallStackBytes(),
 		}, goregister.Frame{})
 		c, err := patched.Bind(nil)
