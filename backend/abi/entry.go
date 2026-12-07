@@ -11,12 +11,16 @@ type EntryLayout struct {
 // pointer parameters take the integer argument registers in order and
 // float parameters the FP ones (ppc64le C floats skip their positional
 // integer register); a result is in the result register of its class, the
-// two words of a 128-bit C result in the integer result pair. 386 passes
+// two words of a 128-bit C result in the integer result pair, and several
+// Go results in Go's argument registers, each class from its first (at most
+// MaxGoCallArgumentsFor integer words and eight float words). 386 passes C
 // parameters in stack words (two for a 64-bit word) and returns a C result
-// in EAX:EDX (a float in x87 ST(0)) and a Go result in the two-word slot
-// after the arguments. More parameters than MaxArgumentsFor allows, or more
-// than eight float parameters, return ErrBackendLimit; malformed words
-// ErrInvalidSpec.
+// in EAX:EDX (a float in x87 ST(0)); a Go entry's words are in Go's ABI0
+// frame, narrow ones packed at their natural offsets, one result in the
+// two-word slot after the arguments and several results (at most nine)
+// each at its own offset. More parameters than MaxArgumentsFor allows, more
+// than eight float parameters, or more results than fit return
+// ErrBackendLimit; malformed words ErrInvalidSpec.
 func ClassifyEntry(architecture string, flavor Flavor, sig Signature) (EntryLayout, error) {
 	if architecture == "ppc64le" {
 		profile, err := NewPPC64Profile(architecture, flavor)
@@ -58,9 +62,12 @@ func classifyEntry(architecture string, flavor Flavor, sig Signature, maxArgs in
 			}
 		}
 	}
-	if len(sig.Results) > 1 && (flavor != C || architecture == "386" || !integerPair(sig.Results)) ||
+	if len(sig.Results) > 1 && flavor != Go && (architecture == "386" || !integerPair(sig.Results)) ||
 		flavor == C && len(sig.Results) != 0 && sig.Results[0].Kind == WordPointer {
 		return EntryLayout{}, ErrInvalidSpec
+	}
+	if flavor == Go && !goResultsFit(architecture, sig.Results) {
+		return EntryLayout{}, ErrBackendLimit
 	}
 	if floatWords(sig.Params) > maxFloatArguments {
 		return EntryLayout{}, ErrBackendLimit
@@ -70,15 +77,16 @@ func classifyEntry(architecture string, flavor Flavor, sig Signature, maxArgs in
 		for i, w := range sig.Params {
 			words[i] = nativeWords(architecture, w)
 		}
-		arguments, end, err := stack386Arguments(words, 4, 8)
+		arguments, _, err := stack386Arguments(words, 4, 8)
 		if err != nil {
 			return EntryLayout{}, err
 		}
 		layout := EntryLayout{Arguments: arguments}
 		switch {
-		case len(sig.Results) == 0:
 		case flavor == Go:
-			layout.Results = []ValueLocation{stackValue(end, end+4)}
+			// ABI0 packs narrow words (go386Layout).
+			layout.Arguments, layout.Results, _ = go386Layout(sig, 4)
+		case len(sig.Results) == 0:
 		case sig.Results[0].Kind == WordFloat:
 			layout.Results = []ValueLocation{registerValue("ST0")}
 		default:
@@ -108,6 +116,45 @@ func classifyEntry(architecture string, flavor Flavor, sig Signature, maxArgs in
 	}
 	_, layout.Results = resultLocations(architecture, flavor, sig.Results)
 	return layout, nil
+}
+
+// maxGo386Words bounds the result words of a 386 Go ABI0 boundary.
+const maxGo386Words = 9
+
+// go386Layout places sig's words in a 386 Go ABI0 frame from offset (the
+// first argument's): each word at its natural alignment, at most 4, after
+// the previous one, so adjacent narrow words share a stack word; the
+// results follow from the next 4-byte boundary. A 64-bit word has two
+// stack words. One result keeps the 8-byte slot generated entries write
+// (both words); several are each at their own offset. end is the 4-byte
+// aligned end of the results.
+func go386Layout(sig Signature, offset int) (arguments, results []ValueLocation, end int) {
+	place := func(words []Word, at int) ([]ValueLocation, int) {
+		locations := make([]ValueLocation, len(words))
+		for i, w := range words {
+			size := max(1, int(w.Bits)/8)
+			align := min(size, 4)
+			at = (at + align - 1) &^ (align - 1)
+			locations[i] = stackValue(at)
+			if size == 8 {
+				locations[i] = stackValue(at, at+4)
+			}
+			at += size
+		}
+		return locations, at
+	}
+	arguments, end = place(sig.Params, offset)
+	end = (end + 3) &^ 3
+	switch len(sig.Results) {
+	case 0:
+	case 1:
+		results = []ValueLocation{stackValue(end, end+4)}
+		end += 8
+	default:
+		results, end = place(sig.Results, end)
+		end = (end + 3) &^ 3
+	}
+	return arguments, results, end
 }
 
 func stack386Arguments(argumentWords []int, offset, limit int) ([]ValueLocation, int, error) {

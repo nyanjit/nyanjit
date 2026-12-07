@@ -70,6 +70,9 @@ const (
 	i386XToPair                        // EDX:EAX <- b
 	i386Filler                         // nothing: the bytes of the long record before it
 	i386X87                            // OpX87Result of XMM a (w bits) through slot imm; c: its Imm (0 load ST(0), 1 store it)
+	i386ParamLoad                      // EAX <- the w-bit argument at entry offset imm, zero-extended (a packed Go word)
+	i386ResultWord                     // store a's 32 bits at entry offset imm (a Go result word)
+	i386CallLoad                       // a <- the 32 bits at call-area offset imm (a Go call's result word)
 )
 
 // i386SaveMark marks the engine's prologue and epilogue saves of callee-saved
@@ -238,33 +241,76 @@ func i386PoolPair(e *baselineEngine) int32 {
 	return s
 }
 
-// enterParams leaves each live parameter in its argument words.
+// enterParams leaves each live parameter in its argument words. A Go
+// entry's narrow parameters that share a stack word (ABI0 packs them) are
+// copied out of it to a slot of their own, zero-extended.
 func (i386BaselineArch) enterParams(e *baselineEngine) {
 	a := &e.alloc
-	word := 0
-	for _, v := range e.params {
-		w := word
-		word += i386Words(e, v)
+	offsets, widths := i386EntryOffsets(e)
+	for k, v := range e.params {
+		off := offsets[k]
 		if a.vstamp[v] != a.stamp || a.vs[v].next == noValue {
 			continue
 		}
 		s := &a.vs[v]
-		s.slot, s.fl = int32(i386Incoming+w), s.fl|vfStored
+		b := e.recs[v].bits
+		if go386SharedWord(off, b, offsets, widths) {
+			a.used |= regBit(x86EAX)
+			e.put(bPhys{k: pkOp, sub: i386ParamLoad, w: b, imm: uint64(4 + off)})
+			var slot int32
+			if a.xid[v] >= 0 {
+				slot = e.homeOf(v)
+			} else {
+				slot = e.poolSlot()
+				s.fl |= vfPool
+			}
+			e.put(bPhys{k: pkSpill, w: 32, a: x86EAX, imm: uint64(slot)})
+			s.slot, s.fl = slot, s.fl|vfStored
+			continue
+		}
+		s.slot, s.fl = int32(i386Incoming+off/4), s.fl|vfStored
 		if a.xid[v] >= 0 {
 			s.fl |= vfHome
 		}
-		if b := e.recs[v].bits; b < 32 && !e.entryExtended() {
+		if b < 32 && !e.entryExtended() {
 			// Callers need not extend narrow arguments.
 			a.used |= regBit(x86EAX)
-			e.put(bPhys{k: pkOp, sub: i386ParamNarrow, w: b, imm: uint64(4 + 4*w)})
+			e.put(bPhys{k: pkOp, sub: i386ParamNarrow, w: b, imm: uint64(4 + off)})
 		}
 	}
 }
 
-// returnValue moves the result to EDX:EAX; a narrow result has EDX = 0.
+// i386EntryOffsets returns the entry parameters' byte offsets from the
+// first argument, and their widths: a cdecl entry's stack words, or a Go
+// entry's ABI0 frame (go386Offsets).
+func i386EntryOffsets(e *baselineEngine) ([]int, []uint8) {
+	widths := make([]uint8, len(e.params))
+	for k, v := range e.params {
+		widths[k] = e.recs[v].bits
+	}
+	if e.options.ABI == abi.Go {
+		offsets, _, _ := go386Offsets(widths, nil, make([]int, 0, len(widths)), nil)
+		return offsets, widths
+	}
+	offsets := make([]int, len(widths))
+	word := 0
+	for k, v := range e.params {
+		offsets[k] = 4 * word
+		word += i386Words(e, v)
+	}
+	return offsets, widths
+}
+
+// returnValue moves the result to EDX:EAX; a narrow result has EDX = 0. A
+// Go entry's several results are stored to their ABI0 offsets instead
+// (i386StoreResults).
 func (i386BaselineArch) returnValue(e *baselineEngine, blk *bBlock) error {
-	if blk.parts {
-		return limitf("a 128-bit result (two 64-bit result words) on 386, which returns at most 64 bits")
+	if parts := e.returnParts(blk); parts != nil {
+		if e.options.ABI != abi.Go || len(e.floatEntry.resultLocations) != len(parts) {
+			return limitf("a 128-bit result (two 64-bit result words) on 386, which returns at most 64 bits")
+		}
+		i386StoreResults(e, parts)
+		return nil
 	}
 	a := &e.alloc
 	v := blk.result
@@ -311,7 +357,7 @@ func (i386BaselineArch) call(e *baselineEngine, i uint32, r *bRec) error {
 	if r.op == ir.OpCallC && e.options.ManagedCalls {
 		return i386BridgeCall(e, i, r)
 	}
-	effect, err := e.callEffect(r)
+	effect, err := e.callEffect(i, r)
 	if err != nil {
 		return err
 	}
@@ -325,18 +371,12 @@ func (i386BaselineArch) call(e *baselineEngine, i uint32, r *bRec) error {
 	}
 	a.callers |= clobber
 	args := e.args[r.x : r.x+uint32(r.n)]
+	multi := e.multiCall(i)
+	// A Go call's words take their ABI0 offsets (go386Offsets).
+	var goArgs, goResults []int
+	var argWidths []uint8
 	if r.op == ir.OpCallGo {
-		var widths [16]uint8
-		n := 0
-		for _, v := range args[1:] {
-			if n < len(widths) {
-				widths[n] = e.valueBits(v)
-				n++
-			}
-		}
-		if err := validate386GoSubwords(widths[:n]); err != nil {
-			return err
-		}
+		goArgs, goResults, argWidths, _ = i386GoCallOffsets(e, i, r)
 	}
 	liveAfter := func(v uint32) bool {
 		for j, x := range args {
@@ -365,7 +405,18 @@ func (i386BaselineArch) call(e *baselineEngine, i uint32, r *bRec) error {
 	}
 	off := uint64(0)
 	signed := e.signedArguments(i)
-	for k, v := range args[1:] {
+	for k := 0; k < len(args)-1; k++ {
+		v := args[k+1]
+		if goArgs != nil {
+			off = uint64(goArgs[k])
+			if go386SharedWord(goArgs[k], argWidths[k], goArgs, argWidths) {
+				// The narrow arguments of this stack word, as one word.
+				k = i386PackWord(e, args[1:], goArgs, argWidths, k, func(word int) {
+					e.put(bPhys{k: pkOp, sub: i386ArgStore, w: 32, a: x86EDX, imm: uint64(4 * word)})
+				})
+				continue
+			}
+		}
 		wide := e.valueBits(v) == 64
 		s := &a.vs[v]
 		w := uint8(32)
@@ -418,11 +469,18 @@ func (i386BaselineArch) call(e *baselineEngine, i uint32, r *bRec) error {
 	if r.op == ir.OpCallC && e.callFloats(r).ResultBits() != 0 {
 		return i386X87Result(e, i, r)
 	}
+	if multi != nil {
+		if r.op != ir.OpCallGo {
+			return limitf("a 128-bit C call result (two 64-bit result words) on 386, which returns at most 64 bits")
+		}
+		i386LoadResults(e, i, multi, goResults)
+		return nil
+	}
 	if a.vs[i].next == noValue {
 		return nil
 	}
 	if r.op == ir.OpCallGo {
-		e.put(bPhys{k: pkOp, sub: i386GoResult, imm: off})
+		e.put(bPhys{k: pkOp, sub: i386GoResult, imm: uint64(goResults[0])})
 	}
 	if e.recs[i].bits == 64 {
 		// Every XMM register is free after the call: no eviction
@@ -492,7 +550,12 @@ func i386CallArea(e *baselineEngine) int {
 			n += 4 * i386Words(e, v)
 		}
 		if r.op == ir.OpCallGo {
-			n += 8
+			_, _, _, end := i386GoCallOffsets(e, uint32(k), r)
+			// A narrow result is read as a whole word (i386CallLoad).
+			n = end
+			if e.multiCall(uint32(k)) != nil {
+				n += 4
+			}
 		} else if _, bridged := e.areaBridges[uint32(k)]; bridged {
 			n = 24 // the area bridge's region, layout and result
 		} else if e.options.ManagedCalls {
@@ -511,11 +574,117 @@ func i386CallArea(e *baselineEngine) int {
 
 // i386GoResultOffset returns the entry-SP offset of a Go entry's result.
 func i386GoResultOffset(e *baselineEngine) int {
-	off := 4
-	for _, v := range e.params {
-		off += 4 * i386Words(e, v)
+	widths := make([]uint8, len(e.params))
+	for k, v := range e.params {
+		widths[k] = e.recs[v].bits
 	}
-	return off
+	_, results, _ := go386Offsets(widths, []uint8{64}, nil, nil)
+	return 4 + results[0]
+}
+
+// i386GoCallOffsets returns the ABI0 offsets of Go call record r's
+// arguments and results in the call area (go386Offsets), its argument
+// widths and the area's end.
+func i386GoCallOffsets(e *baselineEngine, i uint32, r *bRec) (args, results []int, widths []uint8, end int) {
+	callArgs := e.args[r.x+1 : r.x+uint32(r.n)]
+	widths = make([]uint8, len(callArgs))
+	for k, v := range callArgs {
+		widths[k] = e.valueBits(v)
+	}
+	resultWidths := []uint8{r.bits}
+	if sig := e.multiCall(i); sig != nil {
+		resultWidths = make([]uint8, len(sig.Results))
+		for k, w := range sig.Results {
+			resultWidths[k] = w.Bits
+		}
+	}
+	args, results, end = go386Offsets(widths, resultWidths, nil, nil)
+	return args, results, widths, end
+}
+
+// i386PackWord assembles in EDX the narrow words of values at offsets offs
+// (widths widths) that share the stack word of words[k], from k on: each
+// zero-extended and shifted to its byte, the word's other bytes zero. It
+// calls store with the word's index and returns the index of the last word
+// it took.
+func i386PackWord(e *baselineEngine, values []uint32, offs []int, widths []uint8, k int, store func(word int)) int {
+	word := offs[k] / 4
+	e.alloc.used |= i386Temps
+	e.put(bPhys{k: pkConst, a: x86EDX})
+	for ; k < len(values) && offs[k]/4 == word && widths[k] < 32; k++ {
+		e.load(x86EAX, values[k])
+		e.put(bPhys{k: pkOp, sub: uint8(ir.OpCastUnsigned), w: widths[k], a: x86EAX, b: x86EAX, d: 32})
+		if shift := 8 * (offs[k] % 4); shift != 0 {
+			e.put(bPhys{k: pkOp, sub: uint8(ir.OpShiftLeft), w: 32, a: x86EAX, b: x86EAX, c: noReg, imm: uint64(shift)})
+		}
+		e.put(bPhys{k: pkOp, sub: uint8(ir.OpOr), w: 32, a: x86EDX, b: x86EDX, c: x86EAX})
+	}
+	store(word)
+	return k - 1
+}
+
+// i386StoreResults stores a Go entry's several results at their ABI0
+// offsets after the arguments: a 64-bit one as two words from EDX:EAX, a
+// 32-bit one from EAX, and the narrow ones that share a stack word as one
+// word (i386PackWord).
+func i386StoreResults(e *baselineEngine, parts []uint32) {
+	a := &e.alloc
+	params := make([]uint8, len(e.params))
+	for k, v := range e.params {
+		params[k] = e.recs[v].bits
+	}
+	widths := make([]uint8, len(parts))
+	for k, v := range parts {
+		widths[k] = e.valueBits(v)
+	}
+	_, offs, _ := go386Offsets(params, widths, nil, nil)
+	a.used |= i386Temps | regBit(x86X0)
+	for k := 0; k < len(parts); k++ {
+		v, off := parts[k], 4+offs[k]
+		switch {
+		case widths[k] == 64:
+			e.load(x86X0, v)
+			e.put(bPhys{k: pkOp, sub: i386XToPair, b: x86X0})
+			e.put(bPhys{k: pkOp, sub: i386ResultWord, a: x86EAX, imm: uint64(off)})
+			e.put(bPhys{k: pkOp, sub: i386ResultWord, a: x86EDX, imm: uint64(off + 4)})
+		case widths[k] == 32 || !go386SharedWord(offs[k], widths[k], offs, widths):
+			e.load(x86EAX, v)
+			if widths[k] < 32 {
+				e.put(bPhys{k: pkOp, sub: uint8(ir.OpCastUnsigned), w: widths[k], a: x86EAX, b: x86EAX, d: 32})
+			}
+			e.put(bPhys{k: pkOp, sub: i386ResultWord, a: x86EAX, imm: uint64(off)})
+		default:
+			k = i386PackWord(e, parts, offs, widths, k, func(word int) {
+				e.put(bPhys{k: pkOp, sub: i386ResultWord, a: x86EDX, imm: uint64(4 + 4*word)})
+			})
+		}
+	}
+}
+
+// i386LoadResults binds the live results of Go call record i, of several
+// result words (signature sig), from their ABI0 offsets offs in the call
+// area: a 64-bit one through EDX:EAX to an XMM register, the others as a
+// word to a general register, a narrow one zero-extended.
+func i386LoadResults(e *baselineEngine, i uint32, sig *abi.Signature, offs []int) {
+	a := &e.alloc
+	for k, w := range sig.Results {
+		v := i + uint32(k)
+		if a.vs[v].next == noValue {
+			continue
+		}
+		if w.Bits == 64 {
+			e.put(bPhys{k: pkOp, sub: i386GoResult, imm: uint64(offs[k])})
+			dst := e.def(v, bankFP, 0)
+			e.put(bPhys{k: pkOp, sub: i386PairToX, a: dst})
+		} else {
+			dst := e.def(v, bankGP, regBit(x86EAX)|regBit(x86EDX))
+			e.put(bPhys{k: pkOp, sub: i386CallLoad, a: dst, imm: uint64(offs[k])})
+			if w.Bits < 32 {
+				e.put(bPhys{k: pkOp, sub: uint8(ir.OpCastUnsigned), w: w.Bits, a: dst, b: dst, d: 32})
+			}
+		}
+		e.defined(v)
+	}
 }
 
 func (i386BaselineArch) longBranch(*bPhys, int, int) bool { return false }
@@ -648,6 +817,11 @@ func (i386BaselineArch) size(e *baselineEngine, p *bPhys) int {
 		p.w = uint8(i386CallArea(e) / 4)
 	case pkRet:
 		if e.options.ABI != abi.Go {
+			return 1
+		}
+		if e.resultWords != 0 {
+			// Several results are stored before (i386StoreResults).
+			p.sub = 1
 			return 1
 		}
 		p.imm = uint64(i386GoResultOffset(e))
@@ -1101,7 +1275,7 @@ func (x *i386Enc) one(e *baselineEngine, p *bPhys, pc int, labels []int32) error
 	case pkTailCall:
 		return baselineTailCall(a, p.imm, p.w)
 	case pkRet:
-		if x.flavor == abi.Go {
+		if x.flavor == abi.Go && p.sub == 0 {
 			a.StoreOffset(gESP, gEAX, p.imm)
 			a.StoreOffset(gESP, gEDX, p.imm+4)
 		}
@@ -1250,6 +1424,21 @@ func (x *i386Enc) op(e *baselineEngine, p *bPhys, pc int) error {
 	case i386GoResult:
 		a.LoadOffset(gEAX, gESP, p.imm)
 		a.LoadOffset(gEDX, gESP, p.imm+4)
+		return nil
+	case i386CallLoad:
+		a.LoadOffset(d, gESP, p.imm)
+		return nil
+	case i386ParamLoad:
+		a.IncomingWord(gEAX, int(p.imm))
+		x.narrow(gEAX, gEAX, w)
+		return nil
+	case i386ResultWord:
+		if x.stack == abi.StackPlatform {
+			// A disp32 store, whose size does not depend on the frame.
+			a.Spill(d, (x.frame+int(p.imm)-x.callArea)/4)
+		} else {
+			a.StoreOffset(gESP, d, p.imm)
+		}
 		return nil
 	case i386PairToX:
 		x.fromPair(d)

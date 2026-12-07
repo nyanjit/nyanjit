@@ -116,6 +116,7 @@ func Cases() []Case {
 	cases = append(cases, shuffleVarCases()...)
 	cases = append(cases, stackCases()...)
 	cases = append(cases, floatABICases()...)
+	cases = append(cases, multiResultCases()...)
 	// Prefetch (§10).
 	cases = append(cases, prefetchCases()...)
 	cases = append(cases, compareCases()...)      // w7 cmp

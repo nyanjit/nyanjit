@@ -11,6 +11,9 @@ import (
 // loweringInput is the validated, detached input to the machine
 // backend. Compilation never reconstructs a mutable Builder.
 type loweringInput struct {
+	// pointerLive: a WordPointer entry parameter is live across a call
+	// (pointer_words.go).
+	pointerLive      bool
 	code             []instruction
 	leaves           []scopeEvent
 	control          *ir.Control
@@ -83,6 +86,18 @@ func makeLoweringInput(program ir.Input, deferHomes, promote bool, options ...co
 		selectedOptions = options[0]
 	}
 	paramBits := facts.EntryParamBits()
+	for i := range input.view.Instructions {
+		if err := checkCallPointerWidths(selectedOptions, &input.view.Instructions[i]); err != nil {
+			return nil, err
+		}
+	}
+	pointerLive := false
+	if selectedOptions.ManagedCalls {
+		// The function as its front end wrote it (pointer_words.go).
+		if pointerLive, err = checkPointerWords(newIRStackSource(&input.view), derivedSignature(&input.view)); err != nil {
+			return nil, err
+		}
+	}
 	var threaded *threadedStorage
 	snapshot, facts, original, vectorOperations, promoted, err := preparedSource(snapshot, facts, promote, selectedOptions, &threaded)
 	if err != nil {
@@ -98,7 +113,7 @@ func makeLoweringInput(program ir.Input, deferHomes, promote bool, options ...co
 		source: snapshot, fallbackSource: original, origin: &input.view, homes: homes, facts: facts,
 		code: snapshot.Instructions, leaves: snapshot.ScopeExits, vectorOperations: vectorOperations,
 		arity: len(paramBits), result: snapshot.Result, resultParts: snapshot.ResultParts,
-		paramBits: paramBits, promoted: promoted, threaded: threaded,
+		paramBits: paramBits, promoted: promoted, threaded: threaded, pointerLive: pointerLive,
 	}
 	if snapshot.Control != nil {
 		input.control = snapshot.Control
@@ -123,6 +138,10 @@ func preparedSource(source *ir.Program, sourceFacts *programFacts, promote bool,
 		return nil, nil, nil, nil, false, err
 	}
 	snapshot, facts = source, sourceFacts
+	// Several result words go through spill slots (ssa_results.go).
+	if snapshot, facts, err = multiResultSource(snapshot, facts, options); err != nil {
+		return nil, nil, nil, nil, false, err
+	}
 	lowered, tables := desugarSwitches(snapshot, !options.Harden, switchRegisterBits(targetArchitecture(options)))
 	if lowered != snapshot {
 		if snapshot, facts, err = switchSource(lowered); err != nil {
@@ -283,9 +302,9 @@ func viewSignature(sealed *ir.SealedProgram) abi.Signature {
 }
 
 // derivedSignature returns p's entry Signature with a nil Results derived
-// as ir derives it: one WordUnsigned word of the returned values' width (the
-// widest return), a 128-bit result's two halves, or none without a return.
-// Its Params are listed (viewSignature).
+// as ir derives it: one WordUnsigned word per returned value of the widest
+// value at its position (a 128-bit result's two halves are two 64-bit
+// words), or none without a return. Its Params are listed (viewSignature).
 func derivedSignature(p *ir.Program) abi.Signature {
 	sig := p.Signature
 	if sig.Results != nil {
@@ -297,27 +316,41 @@ func derivedSignature(p *ir.Program) abi.Signature {
 		}
 		return instructionBits(p.Instructions[id])
 	}
-	pair, bits := len(p.ResultParts) != 0, uint8(0)
+	var words []abi.Word
+	add := func(result int, parts []int) {
+		if len(parts) == 0 {
+			parts = []int{result}
+		}
+		for len(words) < len(parts) {
+			words = append(words, abi.Word{})
+		}
+		for k, id := range parts {
+			words[k].Bits = max(words[k].Bits, width(id))
+		}
+	}
+	returns := false
 	if p.Control == nil {
-		bits = width(p.Result)
+		add(p.Result, p.ResultParts)
 	} else {
 		for _, step := range p.Control.Steps {
 			if !step.IsLabel && step.Term == ir.TermReturn {
-				pair = pair || len(step.ResultParts) != 0
-				bits = max(bits, width(step.Result))
+				returns = true
+				add(step.Result, step.ResultParts)
 			}
 		}
-		if bits == 0 && !pair {
-			bits = width(p.Result)
+		if !returns {
+			add(p.Result, nil)
 		}
 	}
-	switch {
-	case pair:
-		sig.Results = []abi.Word{{Bits: 64}, {Bits: 64}}
-	case bits != 0:
-		sig.Results = []abi.Word{{Bits: bits}}
-	default:
-		sig.Results = []abi.Word{}
+	for _, w := range words {
+		if w.Bits == 0 {
+			words = nil
+			break
+		}
 	}
+	if words == nil {
+		words = []abi.Word{}
+	}
+	sig.Results = words
 	return sig
 }

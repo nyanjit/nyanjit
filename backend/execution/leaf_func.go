@@ -28,7 +28,8 @@ type leasedFuncval struct {
 // Only unmanaged Go-ABI entries with no workspace are accepted. The code must
 // be a leaf: no Go callbacks, stack growth or blocking foreign calls. Raw byte
 // callers are responsible for that contract, as for their other CodeOptions.
-// Function signatures follow Func's integer and exact aggregate-pointer rules.
+// Function signatures follow Func's rules, several results and by-value
+// aggregates included.
 //
 // This is a trusted boundary: pointer arguments must be non-nil and refer to
 // live heap objects. There is no nil-check or lifetime wrapper on each call.
@@ -60,7 +61,7 @@ func (c *Code) LeafFunc(fptr any) (*FuncLease, error) {
 		return nil, ErrUnsupported
 	}
 	if c.options.ABI != abi.Go || c.options.Foreign || c.options.GoManaged ||
-		c.options.WorkspaceBytes != 0 || c.options.resultWords() > 1 || len(c.options.GoCallTargets) != 0 {
+		c.options.WorkspaceBytes != 0 || len(c.options.GoCallTargets) != 0 {
 		return nil, ErrInvalidCodeOptions
 	}
 	typ := target.Elem().Type()

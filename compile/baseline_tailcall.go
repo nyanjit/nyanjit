@@ -80,7 +80,7 @@ func (e *baselineEngine) tailCall(b int32) error {
 		return ErrStackRequired
 	}
 	r := bRec{op: ir.OpCallC, x: blk.argStart, n: uint16(blk.nArgs)}
-	effect, err := e.callEffect(&r)
+	effect, err := e.callEffect(noValue, &r)
 	if err != nil {
 		return err
 	}

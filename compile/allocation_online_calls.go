@@ -438,6 +438,7 @@ func emitOnlineCall(s *onlineSetup, a onlineWalk, c *onlineCall, homes *onlineHo
 	default:
 		emitter.callGo()
 	}
+	spillCallResults(emitter, s.target, p, c.position)
 	for _, reg := range c.writes {
 		written[reg] = true
 	}

@@ -73,12 +73,15 @@ type bBlock struct {
 	first, end         uint32
 	argStart, argOther uint32
 	nArgs, nOther      uint32
-	result, resultHi   uint32
+	// result is a return's (first) value; a return of several result words
+	// lists them all, result first, in args[resStart:][:nRes] (nRes 0 for
+	// one value).
+	result, resStart   uint32
 	to, other          int32 // labels while recording, blocks after analysis
 	pred               int32
 	scopeEnd           int32 // scope ID active at the end
 	term               ir.ControlTerm
-	parts              bool
+	nRes               uint8
 	reach              bool
 	depth              uint8
 	fixed              bool
@@ -256,6 +259,17 @@ type baselineEngine struct {
 	// bridge (stack_bridge.go), by record.
 	areaBridges map[uint32]areaBridgeMasks
 	wb          baselineWriteBarrier
+	// pointerLive: a WordPointer entry parameter is live across a call
+	// (pointer_words.go).
+	pointerLive bool
+
+	// resultWords is the number of values each return of several result
+	// words returns (every one returns as many).
+	resultWords int
+	// multiCalls are the calls with a Signature, by record in increasing
+	// order, with it; OpCallResult projections follow those of several
+	// result words (multiCall).
+	multiCalls []bMultiCall
 }
 
 // archID values: targets whose hot paths the engine calls directly.
@@ -332,6 +346,9 @@ func (e *baselineEngine) reset() {
 	e.vars, e.partVar, e.scopes, e.scopeStack = e.vars[:0], e.partVar[:0], e.scopes[:0], e.scopeStack[:0]
 	e.labelBlock, e.symbols, e.effects, e.params = e.labelBlock[:0], e.symbols[:0], e.effects[:0], e.params[:0]
 	e.signedCalls = e.signedCalls[:0]
+	clear(e.multiCalls)
+	e.multiCalls = e.multiCalls[:0]
+	e.resultWords = 0
 	e.vconsts, e.vshuffles = e.vconsts[:0], e.vshuffles[:0]
 	e.vectorConsts = false
 	e.paramTypes, e.finalizers = nil, nil
@@ -472,6 +489,9 @@ var baselineShapes = func() (s [256]opShape) {
 	// record, and its Args are its operands.
 	s[ir.OpCheckpoint] = opShape{operands: 2, value: true, ok: true, call: true}
 	s[ir.OpCheckpointStart] = opShape{ok: true, call: true}
+	// A call's further results: its call binds them (callResults); they
+	// read no register and stay even when unused.
+	s[ir.OpCallResult] = opShape{value: true, ok: true}
 	for _, o := range []ir.Opcode{ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpMul, ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic} {
 		s[o].simple = true
 	}
@@ -828,6 +848,12 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 			e.args = append(e.args, v)
 		}
 		r.imm = uint64(callFloats(ins))
+		if err := checkCallPointerWidths(e.options, ins); err != nil {
+			return err
+		}
+		if ins.Signature != nil {
+			e.multiCalls = append(e.multiCalls, bMultiCall{rec: uint32(id), sig: ins.Signature.Clone()})
+		}
 		if mask := signedCallArguments(e.target.architecture, ins); mask != 0 {
 			e.signedCalls = append(e.signedCalls, bSignedCall{rec: uint32(id), args: mask})
 		}
@@ -848,6 +874,10 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		// system call always may.
 		e.memRead = e.memRead || ins.Effect == nil || ins.Effect.MayReadMemory || ins.Op == ir.OpSyscall
 		e.memWrite = e.memWrite || ins.Effect == nil || ins.Effect.MayWriteMemory || ins.Op == ir.OpSyscall
+	case ir.OpCallResult:
+		if err := e.callResultRecord(id, ins, r, b); err != nil {
+			return err
+		}
 	case ir.OpAnd:
 		if !e.options.Harden {
 			e.maskedExtension(r, b)
@@ -985,16 +1015,24 @@ func (e *baselineEngine) terminator(b int32, step *ir.ControlStep) error {
 			return err
 		}
 		e.returns++
-		switch len(step.ResultParts) {
-		case 0:
-		case 2:
+		switch n := len(step.ResultParts); {
+		case n == 0:
+		case n >= 2 && n <= 32:
 			if step.ResultParts[0] != step.Result {
 				return baselineInvalid(-1, 0, "segment %d ResultParts[0] is not Result", b)
 			}
-			if blk.resultHi, err = value(step.ResultParts[1], "high result"); err != nil {
-				return err
+			blk.resStart, blk.nRes = uint32(len(e.args)), uint8(n)
+			for _, x := range step.ResultParts {
+				v, err := value(x, "result part")
+				if err != nil {
+					return err
+				}
+				e.args = append(e.args, v)
 			}
-			blk.parts = true
+			if e.resultWords != 0 && e.resultWords != n {
+				return baselineInvalid(-1, 0, "segment %d returns %d values, an earlier return %d", b, n, e.resultWords)
+			}
+			e.resultWords = n
 			e.partsReturns++
 		default:
 			return baselineInvalid(-1, 0, "segment %d returns %d result parts", b, len(step.ResultParts))

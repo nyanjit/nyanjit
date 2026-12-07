@@ -124,7 +124,10 @@ func TestPreflightSignatureValidation(t *testing.T) {
 		"C pointer":         {abi.CallSpec{Architecture: "arm64", Signature: abi.Signature{Params: []abi.Word{pointer}}}, abi.ErrInvalidSpec},
 		"C pointer result":  {abi.CallSpec{Architecture: "arm64", Signature: abi.Signature{Results: []abi.Word{pointer}}}, abi.ErrInvalidSpec},
 		"unknown kind":      {abi.CallSpec{Architecture: "arm64", Signature: abi.Signature{Params: []abi.Word{{Kind: 9, Bits: 64}}}}, abi.ErrInvalidSpec},
-		"Go pair":           {abi.CallSpec{Architecture: "amd64", ABI: abi.Go, Signature: abi.Signature{Results: unsignedWords(2, 64)}}, abi.ErrInvalidSpec},
+		"Go eight integers": {abi.CallSpec{Architecture: "amd64", ABI: abi.Go, Signature: abi.Signature{Results: unsignedWords(8, 64)}}, abi.ErrBackendLimit},
+		"Go nine floats":    {abi.CallSpec{Architecture: "arm64", ABI: abi.Go, Signature: abi.Signature{Results: nine.Params}}, abi.ErrBackendLimit},
+		"386 Go ten words":  {abi.CallSpec{Architecture: "386", ABI: abi.Go, Signature: abi.Signature{Results: unsignedWords(10, 32)}}, abi.ErrBackendLimit},
+		"Go system call":    {abi.CallSpec{Architecture: "amd64", Kind: abi.SystemCall, ABI: abi.Go, Signature: abi.Signature{Results: unsignedWords(2, 64)}}, abi.ErrInvalidSpec},
 		"386 pair":          {abi.CallSpec{Architecture: "386", Signature: abi.Signature{Results: unsignedWords(2, 64)}}, abi.ErrInvalidSpec},
 		"narrow pair":       {abi.CallSpec{Architecture: "amd64", Signature: abi.Signature{Results: unsignedWords(2, 32)}}, abi.ErrInvalidSpec},
 		"three results":     {abi.CallSpec{Architecture: "amd64", Signature: abi.Signature{Results: unsignedWords(3, 64)}}, abi.ErrInvalidSpec},
@@ -199,19 +202,25 @@ func Test386MixedWidthLayouts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		offset := 0
-		for i, n := range []int{1, 2, 1, 1, 2} {
-			if len(entry.Arguments[i].Words) != n || len(call.ArgumentLocations[i].Words) != n {
+		// cdecl gives each word its own stack words; Go ABI0 packs the
+		// 16- and 8-bit words into one.
+		offsets := [][]int{{0}, {4, 8}, {12}, {16}, {20, 24}}
+		result := 28
+		if flavor == abi.Go {
+			offsets = [][]int{{0}, {4, 8}, {12}, {14}, {16, 20}}
+			result = 24
+		}
+		for i, want := range offsets {
+			if len(entry.Arguments[i].Words) != len(want) || len(call.ArgumentLocations[i].Words) != len(want) {
 				t.Fatalf("argument %d: entry=%+v call=%+v", i, entry, call)
 			}
-			for w := 0; w < n; w++ {
+			for w, offset := range want {
 				if entry.Arguments[i].Words[w].StackOffset != 4+offset || call.ArgumentLocations[i].Words[w].StackOffset != offset {
 					t.Fatalf("ABI %d argument %d word %d: entry=%+v call=%+v", flavor, i, w, entry, call)
 				}
-				offset += 4
 			}
 		}
-		if flavor == abi.Go && (entry.Results[0].Words[0].StackOffset != 32 || call.ResultLocations[0].Words[0].StackOffset != 28) {
+		if flavor == abi.Go && (entry.Results[0].Words[0].StackOffset != 4+result || call.ResultLocations[0].Words[0].StackOffset != result) {
 			t.Fatalf("Go result: entry=%+v call=%+v", entry.Results, call.ResultLocations)
 		}
 	}
@@ -246,5 +255,83 @@ func Test386CallClobbersAllXMMRegisters(t *testing.T) {
 		if err != nil || !slices.Equal(effect.ClobberedFPRegisters, want) {
 			t.Fatalf("ABI%d clobbers=%v error=%v", flavor, effect.ClobberedFPRegisters, err)
 		}
+	}
+}
+
+// TestGoMultipleResults checks Go's register assignment of several results
+// on every target: integer and pointer words restart at the first integer
+// argument register, float words at the first FP one, each class in order
+// (the probe's (struct{A int64; B float64; C int32}, float32, int64)), and
+// 386's ABI0 offsets, packed after the arguments.
+func TestGoMultipleResults(t *testing.T) {
+	sig := abi.Signature{
+		Params: []abi.Word{{Bits: 8}, {Bits: 8}, {Bits: 64}},
+		Results: []abi.Word{{Kind: abi.WordSigned, Bits: 64}, {Kind: abi.WordFloat, Bits: 64}, {Kind: abi.WordSigned, Bits: 32},
+			{Kind: abi.WordFloat, Bits: 32}, {Kind: abi.WordPointer, Bits: 64}},
+	}
+	for _, test := range []struct {
+		architecture string
+		results      []string
+	}{
+		{"amd64", []string{"RAX", "XMM0", "RBX", "XMM1", "RCX"}},
+		{"arm64", []string{"X0", "V0", "X1", "V1", "X2"}},
+		{"riscv64", []string{"X10", "F10", "X11", "F11", "X12"}},
+		{"loong64", []string{"R4", "F0", "R5", "F1", "R6"}},
+		{"ppc64le", []string{"R3", "F1", "R4", "F2", "R5"}},
+	} {
+		effect, err := abi.PreflightCall(abi.CallSpec{Architecture: test.architecture, Kind: abi.FunctionCall, ABI: abi.Go, Signature: sig})
+		if err != nil || !slices.Equal(effect.ResultRegisters, test.results) {
+			t.Errorf("%s call: %v, %v", test.architecture, effect.ResultRegisters, err)
+		}
+		entry, err := abi.ClassifyEntry(test.architecture, abi.Go, sig)
+		if err != nil || len(entry.Results) != len(test.results) {
+			t.Fatalf("%s entry: %+v, %v", test.architecture, entry, err)
+		}
+		for i, name := range test.results {
+			if abi.SingleRegister(entry.Results[i]) != name {
+				t.Errorf("%s entry result %d = %+v, want %s", test.architecture, i, entry.Results[i], name)
+			}
+		}
+	}
+	// 386: H(a, b uint8, c int64) packs a and b; the results start at the
+	// next 4-byte boundary after c, each at its natural alignment.
+	sig386 := sig
+	sig386.Results = []abi.Word{{Bits: 8}, {Bits: 8}, {Bits: 64}, {Kind: abi.WordPointer, Bits: 32}, {Bits: 16}}
+	effect, err := abi.PreflightCall(abi.CallSpec{Architecture: "386", ABI: abi.Go, Signature: sig386})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantArgs := [][]int{{0}, {1}, {4, 8}}
+	wantResults := [][]int{{12}, {13}, {16, 20}, {24}, {28}}
+	for i, want := range wantArgs {
+		for w, offset := range want {
+			if got := effect.ArgumentLocations[i].Words[w].StackOffset; got != offset {
+				t.Errorf("386 argument %d word %d at %d, want %d", i, w, got, offset)
+			}
+		}
+	}
+	for i, want := range wantResults {
+		if len(effect.ResultLocations[i].Words) != len(want) {
+			t.Fatalf("386 result %d: %+v", i, effect.ResultLocations[i])
+		}
+		for w, offset := range want {
+			if got := effect.ResultLocations[i].Words[w]; got.Storage != abi.Stack || got.StackOffset != offset {
+				t.Errorf("386 result %d word %d at %+v, want %d", i, w, got, offset)
+			}
+		}
+	}
+	entry, err := abi.ClassifyEntry("386", abi.Go, sig386)
+	if err != nil || entry.Arguments[1].Words[0].StackOffset != 5 || entry.Results[1].Words[0].StackOffset != 17 {
+		t.Fatalf("386 entry: %+v, %v", entry, err)
+	}
+	// The limits: seven amd64 integer results, eight float results.
+	if _, err := abi.ClassifyEntry("amd64", abi.Go, abi.Signature{Results: unsignedWords(7, 64)}); err != nil {
+		t.Fatalf("seven amd64 results: %v", err)
+	}
+	if _, err := abi.ClassifyEntry("amd64", abi.Go, abi.Signature{Results: unsignedWords(8, 64)}); !errors.Is(err, abi.ErrBackendLimit) {
+		t.Fatalf("eight amd64 results: %v", err)
+	}
+	if _, err := abi.ClassifyEntry("arm64", abi.C, abi.Signature{Results: unsignedWords(3, 64)}); !errors.Is(err, abi.ErrInvalidSpec) {
+		t.Fatalf("three C results: %v", err)
 	}
 }

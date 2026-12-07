@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math/bits"
+	"reflect"
 	"unsafe"
 
 	"github.com/moriyoshi/nyanjit/backend"
@@ -258,7 +259,11 @@ func (e *Emitter) emitterOptions(t Target, f Func) (compileOptions, error) {
 	}
 	options := t.resolved().options(f)
 	options.setEntry(e.entrySignature())
-	return options, validateEntrySignature(options.signature, options)
+	var types []reflect.Type
+	if e.source != nil {
+		types = e.source.ParameterTypes
+	}
+	return options, validateEntrySignature(options.signature, options, func(k int) bool { return k < len(types) && types[k] != nil })
 }
 
 // entrySignature is the Signature of the function the fragments form: no
@@ -530,6 +535,21 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	}
 	if wideReturn {
 		report.ResultRegisters, report.ResultLocations = pairResults(target)
+	}
+	resultLoads, err := multiResultLoads(target, options)
+	if err != nil {
+		return emissionArtifact{}, abi.EmissionReport{}, err
+	}
+	if resultLoads != nil {
+		layout, err := abi.ClassifyEntry(target.Architecture(), abi.Go, options.signature)
+		if err != nil {
+			return emissionArtifact{}, abi.EmissionReport{}, fmt.Errorf("%w: %w", ErrBackendLimit, err)
+		}
+		report.ResultLocations = layout.Results
+		report.ResultRegisters = make([]string, len(layout.Results))
+		for k, location := range layout.Results {
+			report.ResultRegisters[k] = abi.SingleRegister(location)
+		}
 	}
 	// With the switch on, Online allocates the segments as one function
 	// when it can; the steps then keep its edges' moves.
@@ -2199,6 +2219,11 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			if !wideReturn {
 				for _, move := range entryResultMoves(target, options, x87Slot) {
 					stream.append(move)
+				}
+				// Result words 1 and up, from their slots (ssa_results.go).
+				for _, load := range resultLoads {
+					stream.append(load)
+					written[load.A] = true
 				}
 			}
 			for i := len(resources) - 1; i >= 0; i-- {

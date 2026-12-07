@@ -26,6 +26,7 @@ type Unit struct {
 // optimizedUnit is the part of a Unit that only TierOptimized produces.
 type optimizedUnit struct {
 	hostGateways                            bool // managed C calls lowered without this host's gateways
+	pointerLive                             bool // a WordPointer entry parameter is live across a call (pointer_words.go)
 	kind                                    emissionKind
 	physical                                physicalProgram
 	report                                  abi.EmissionReport // view shares its storage
@@ -106,9 +107,10 @@ func Lower(t Target, program ir.Input, f Func) (*Unit, error) {
 	// take the SSA pipeline, whose result and errors are the tier's. A
 	// goroutine-stack entry whose engine frame Bind refuses takes the SSA
 	// pipeline's unit if that one's frame fits. A program with a checkpoint
-	// operation never takes the SSA pipeline: the engine's result and
-	// errors are final.
-	if !optimizedSSA && !t.resolved().ssa || programInputCheckpoints(program) {
+	// operation, or one the SSA pipeline cannot lower (engineOnlyProgram),
+	// never takes the SSA pipeline: the engine's result and errors are
+	// final.
+	if !optimizedSSA && !t.resolved().ssa || programInputCheckpoints(program) || engineOnlyInput(program, t.resolved().architecture, f.ABI) {
 		u, checkpoints, err := lowerBaseline(t, program, f, false)
 		if checkpoints {
 			return u, err
@@ -154,7 +156,8 @@ func lowerSSA(t Target, program ir.Input, f Func) (*Unit, error) {
 		return nil, err
 	}
 	options.setEntry(derivedSignature(input.origin))
-	if err := validateEntrySignature(options.signature, options); err != nil {
+	types := input.origin.ParameterTypes
+	if err := validateEntrySignature(options.signature, options, func(k int) bool { return k < len(types) && types[k] != nil }); err != nil {
 		return fail(err)
 	}
 	if err := checkTailCalls(input.source, f, targetArchitecture(options)); err != nil {
@@ -166,6 +169,7 @@ func lowerSSA(t Target, program ir.Input, f Func) (*Unit, error) {
 			return fail(err)
 		}
 	}
+	pointerLive := input.pointerLive
 	u, err := lowerUnitInput(input, options, kind, boundary)
 	if allocationCheckEnabled && allocationCheckFailure(err) {
 		return fail(err)
@@ -184,6 +188,7 @@ func lowerSSA(t Target, program ir.Input, f Func) (*Unit, error) {
 	if err != nil {
 		return fail(err)
 	}
+	u.pointerLive = pointerLive
 	if kind == emitLayoutText && options.ManagedCalls {
 		for _, ins := range input.code {
 			u.hostGateways = u.hostGateways || ins.Op == opCallC
@@ -432,7 +437,7 @@ func (u *Unit) Template() (*execution.Template, error) {
 				u.templateErr = err
 				return
 			}
-			u.executable = newExecutableTemplate(emission, u.view, u.input.arity, u.input.paramBits, u.input.origin.ParameterTypes, u.input.origin.Finalizers, u.options.ABI, false, false, true, nil, nil, u.options.Harden)
+			u.executable = newExecutableTemplate(emission, u.view, u.input.arity, u.input.paramBits, u.input.origin.ParameterTypes, u.input.origin.Finalizers, u.options.ABI, false, false, true, nil, nil, false, u.options.Harden)
 			return
 		}
 		// Lower already checked the program against its call context.
@@ -479,7 +484,7 @@ func (u *Unit) Template() (*execution.Template, error) {
 				return
 			}
 		}
-		u.executable = newExecutableTemplate(emission, u.view, u.input.arity, u.input.paramBits, u.input.origin.ParameterTypes, u.input.origin.Finalizers, u.options.ABI, boundary == boundaryForeign, boundary == boundaryManaged, false, targets, signatures, u.options.Harden)
+		u.executable = newExecutableTemplate(emission, u.view, u.input.arity, u.input.paramBits, u.input.origin.ParameterTypes, u.input.origin.Finalizers, u.options.ABI, boundary == boundaryForeign, boundary == boundaryManaged, false, targets, signatures, u.pointerLive, u.options.Harden)
 	})
 	return u.executable, u.templateErr
 }

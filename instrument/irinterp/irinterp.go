@@ -39,7 +39,8 @@ import (
 var (
 	// ErrUnsupported means the program uses something the interpreter cannot
 	// execute: Go aggregate or vector entry parameters, a call or system call
-	// without Options.Call, or an unbound symbol.
+	// without Options.Call, a call of several result words without
+	// Options.CallResults, or an unbound symbol.
 	ErrUnsupported = errors.New("irinterp: unsupported program")
 	// ErrStepLimit means execution exceeded Options.MaxSteps.
 	ErrStepLimit = errors.New("irinterp: step limit exceeded")
@@ -68,6 +69,10 @@ type Options struct {
 	// instruction's width. Without it, a program that reaches a call fails
 	// with ErrUnsupported.
 	Call func(Call) (uint64, error)
+	// CallResults executes a call with several results (OpCallResult): one
+	// value per result word of the call's Signature, each zero-extended from
+	// its width. When nil, such calls return ErrUnsupported.
+	CallResults func(Call) ([]uint64, error)
 	// Symbols binds OpConst symbols, as compile.Func.Constants or
 	// execution.Template.Bind would. ir.MathPi4Symbol defaults to a table
 	// owned by this package.
@@ -84,7 +89,8 @@ type Options struct {
 // Result is a program's return value.
 type Result struct {
 	// Lo holds the result, zero-extended from its width. For a 128-bit
-	// result (ResultParts), Lo and Hi are its low and high 64-bit words.
+	// result (ResultParts of two 64-bit values, which a Go-ABI function's
+	// two 64-bit results also are), Lo and Hi are its low and high words.
 	Lo, Hi uint64
 	Bits   int // 8, 16, 32 or 64, or 128 for a two-part result
 	// NaN reports a floating-point NaN of width Bits whose payload the
@@ -93,6 +99,10 @@ type Result struct {
 	// Unspecified reports a result that depends on a NaN payload. Any
 	// value matches it.
 	Unspecified bool
+	// Values holds a return of several results, one per result word of the
+	// program's Signature (each at most 64 bits on every target),
+	// zero-extended from its width; Lo and Hi are then unused and Bits is 0.
+	Values []uint64
 }
 
 // Matches reports whether a native result agrees with r. lo and hi are the
@@ -161,6 +171,10 @@ type machine struct {
 	// run; stackAddress[i] is area i's aligned address.
 	stack        [][]byte
 	stackAddress []uint64
+	// results are the result words of the last call of several, which
+	// its OpCallResults read.
+	results     []uint64
+	resultTaint taint
 }
 
 // Run executes program with the given entry arguments, one per OpParam in
@@ -308,8 +322,7 @@ func (m *machine) run() error {
 		if err := m.execute(0, len(m.ops)); err != nil {
 			return err
 		}
-		m.finish(m.program.Result(), m.program.ResultParts())
-		return nil
+		return m.finish(m.program.Result(), m.program.ResultParts())
 	}
 	// Each label leads to the first segment after it.
 	segment := make([]int, len(control.Labels))
@@ -333,8 +346,7 @@ func (m *machine) run() error {
 		to, args := step.To, step.Args
 		switch step.Term {
 		case ir.TermReturn:
-			m.finish(step.Result, step.ResultParts)
-			return nil
+			return m.finish(step.Result, step.ResultParts)
 		case ir.TermTailCall:
 			return m.tailCall(step.Args)
 		case ir.TermBranch:
@@ -360,8 +372,22 @@ func (m *machine) run() error {
 	}
 }
 
-func (m *machine) finish(result int, parts []int) {
+func (m *machine) finish(result int, parts []int) error {
 	r := &m.result
+	if len(parts) > 2 || len(parts) == 2 && (width(&m.ops[parts[0]]) != 64 || width(&m.ops[parts[1]]) != 64) {
+		// Several results; a return of two 64-bit words is the 128-bit
+		// pair below.
+		r.Values = make([]uint64, len(parts))
+		for k, id := range parts {
+			v := m.vals[id]
+			r.Values[k] = v.x & widthMask(width(&m.ops[id]))
+			r.Unspecified = r.Unspecified || v.t != exact
+		}
+		if m.control {
+			r.Unspecified = true
+		}
+		return nil
+	}
 	if len(parts) == 2 {
 		lo, hi := m.vals[parts[0]], m.vals[parts[1]]
 		r.Lo, r.Hi, r.Bits = lo.x, hi.x, 128
@@ -375,6 +401,7 @@ func (m *machine) finish(result int, parts []int) {
 	if m.control {
 		r.Unspecified = true
 	}
+	return nil
 }
 
 // predicate evaluates a branch condition with short-circuit And and Or.
@@ -636,9 +663,19 @@ func (m *machine) scalar(i int, ins *ir.Instruction) error {
 			m.memory = true
 		}
 		storePointer(a().x, b().x)
+	case ir.OpCallResult:
+		if int(ins.Imm) >= len(m.results) {
+			return fmt.Errorf("call result %d at value %d: the call returned %d words: %w", ins.Imm, i, len(m.results), ErrUnsupported)
+		}
+		set(m.results[ins.Imm], m.resultTaint)
 	case ir.OpCallC, ir.OpCallGo, ir.OpSyscall:
-		if m.opts.Call == nil {
+		if m.opts.Call == nil && !(ins.Signature != nil && len(ins.Signature.Results) > 1) {
 			return fmt.Errorf("%s at value %d without Options.Call: %w", ins.Op, i, ErrUnsupported)
+		}
+		multi := ins.Signature != nil && len(ins.Signature.Results) > 1
+		if multi && m.opts.CallResults == nil {
+			// Options.Call returns one word.
+			return fmt.Errorf("%s at value %d returns %d result words without Options.CallResults: %w", ins.Op, i, len(ins.Signature.Results), ErrUnsupported)
 		}
 		args := make([]uint64, len(ins.Args)-1)
 		t := exact
@@ -659,7 +696,23 @@ func (m *machine) scalar(i int, ins *ir.Instruction) error {
 				sig.Params = append(sig.Params, abi.Word{Bits: width(&m.ops[id])})
 			}
 		}
-		x, err := m.opts.Call(Call{Op: ins.Op, Index: i, Target: vals[ins.Args[0]].x, Args: args, Signature: sig})
+		call := Call{Op: ins.Op, Index: i, Target: vals[ins.Args[0]].x, Args: args, Signature: sig}
+		if multi {
+			results, err := m.opts.CallResults(call)
+			if err != nil {
+				return err
+			}
+			if len(results) != len(sig.Results) {
+				return fmt.Errorf("%s at value %d: CallResults returned %d words for %d: %w", ins.Op, i, len(results), len(sig.Results), ErrUnsupported)
+			}
+			m.results, m.resultTaint = make([]uint64, len(results)), t
+			for k, x := range results {
+				m.results[k] = x & widthMask(sig.Results[k].Bits)
+			}
+			set(m.results[0], t)
+			break
+		}
+		x, err := m.opts.Call(call)
 		if err != nil {
 			return err
 		}

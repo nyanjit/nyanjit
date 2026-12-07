@@ -10,3 +10,9 @@ package compile
 // The go1.N constraints here, in backend/execution and in
 // backend/goregister change together.
 const splitPrologues = true
+
+// multipleGoResults reports whether Go-ABI boundaries may have several result
+// words: Go's register assignment of results (ABIInternal) is verified for
+// the releases that have split prologues, and the same gate keeps other
+// releases, and the nyanjit_no_split_prologue tag, at one result word.
+const multipleGoResults = true

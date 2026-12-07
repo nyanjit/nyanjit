@@ -62,7 +62,7 @@ var instructionFieldRules = func() [opcodeEnd]instructionFields {
 		case OpConst, OpLabelParam, OpGet, OpSet, OpScopeEnter, OpScopeLeave, OpAddScaled, OpShiftLeft, OpShiftRight, OpShiftRightArithmetic, OpRotateLeft, OpRotateRight, OpSignExtend, OpVExtract, OpVInsert, OpVInsertZero, OpVCompare, OpVCarrylessMul,
 			OpDiv, OpDivSigned, OpRem, OpRemSigned, OpFToSigned, OpFToUnsigned, OpFCompare,
 			OpVExtendUnsigned, OpVExtendSigned, OpCompare, OpAtomicLoad, OpAtomicStore, OpAtomicAdd, OpAtomicAnd, OpAtomicOr, OpAtomicXor, OpAtomicSwap, OpAtomicCompareSwap, OpFence,
-			OpVFCompare:
+			OpVFCompare, OpCallResult:
 			flags |= fieldImm
 		case OpPrefetch:
 			flags |= fieldImm

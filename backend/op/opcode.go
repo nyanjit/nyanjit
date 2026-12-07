@@ -38,10 +38,12 @@ const (
 	// to six more Args are its arguments. It returns the raw result.
 	OpSyscall
 	// OpCallC calls the native address Args[0] with the C ABI, passing
-	// Args[1:], and returns the integer result register.
+	// Args[1:], and returns the integer result register. With a Signature
+	// of a 128-bit result, it is the low word and an OpCallResult the high.
 	OpCallC
 	// OpCallGo calls the Go function code pointer Args[0] with scalar
-	// arguments Args[1:] and returns the integer result register.
+	// arguments Args[1:] and returns its first result word; OpCallResult
+	// projections give the others.
 	OpCallGo
 	// OpLabelParam reads parameter Imm of the label beginning its block.
 	OpLabelParam
@@ -322,6 +324,10 @@ const (
 	// old *A in the write-barrier buffer, as compiled Go code does. It defines
 	// no value.
 	OpStorePointer
+	// OpCallResult is result Imm (1 or more) of the call A, which it directly
+	// follows with the call's other results in index order. Bits is the
+	// result's width; a narrow integer result is its low bits, zero-extended.
+	OpCallResult
 
 	opcodeEnd // Keep last: the exclusive upper bound of valid opcodes.
 )
@@ -448,6 +454,7 @@ func (op Opcode) String() string {
 		OpReturnAddress:          "OpReturnAddress",
 		OpFrameAddress:           "OpFrameAddress",
 		OpStorePointer:           "OpStorePointer",
+		OpCallResult:             "OpCallResult",
 	}
 	if int(op) < len(names) && names[op] != "" {
 		return names[op]

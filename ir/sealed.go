@@ -77,8 +77,9 @@ func (p *SealedProgram) ScopeExits() []ScopeExit { return p.program().ScopeExits
 // straight-line program.
 func (p *SealedProgram) Control() *Control { return p.program().Control }
 
-// ResultParts returns the borrowed low and high result values of a 128-bit
-// result, or nil.
+// ResultParts returns the borrowed result values of a return of several
+// result words (a 128-bit result's low and high halves, or a Go-ABI
+// function's results), or nil.
 func (p *SealedProgram) ResultParts() []int { return p.program().ResultParts }
 
 // ParameterTypes returns the borrowed host Go aggregate entry types.

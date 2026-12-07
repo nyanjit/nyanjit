@@ -19,12 +19,28 @@ type emissionTemplate struct {
 	goUnwind    goUnwindInfo
 }
 
-func newExecutableTemplate(emission emissionTemplate, report abi.Report, arity int, paramBits []uint8, parameterTypes []reflect.Type, finalizers backend.Finalizers, flavor abi.Flavor, foreign, goManaged, external bool, targets []execution.GoCallTarget, signatures [][]uint64, harden bool) *execution.Template {
+func newExecutableTemplate(emission emissionTemplate, report abi.Report, arity int, paramBits []uint8, parameterTypes []reflect.Type, finalizers backend.Finalizers, flavor abi.Flavor, foreign, goManaged, external bool, targets []execution.GoCallTarget, signatures [][][]uint64, pointerLive, harden bool) *execution.Template {
 	info := emission.goUnwind
-	words := entryArgumentWords(emission.Report, arity)
 	argBytes := 0
 	if emission.Report.Architecture == "386" && flavor == abi.Go {
-		argBytes = 4*words + 8 // Arguments plus the two-word result slot.
+		// Go's ABI0 frame: the packed arguments and the results, one
+		// result in its two-word slot (go386Offsets).
+		sig := emission.Report.Signature
+		params := make([]uint8, len(sig.Params))
+		for k, w := range sig.Params {
+			params[k] = w.Bits
+		}
+		results := []uint8{64}
+		if len(sig.Results) > 1 {
+			results = make([]uint8, len(sig.Results))
+			for k, w := range sig.Results {
+				results[k] = w.Bits
+			}
+		}
+		_, _, argBytes = go386Offsets(params, results, nil, nil)
+		if entryArgumentWords(emission.Report, arity) < 0 {
+			argBytes = -1
+		}
 	}
 	return execution.NewTemplateWithResolver(emission.Bytes, report, emission.Relocations, execution.CodeOptions{
 		Harden: harden, GoCallTargets: targets, Signature: emission.Report.Signature, WorkspaceBytes: emission.Report.WorkspaceBytes,
@@ -34,7 +50,7 @@ func newExecutableTemplate(emission emissionTemplate, report abi.Report, arity i
 	}, goregister.Frame{
 		Name: "nyanjit.generated", CodeBytes: info.CodeBytes,
 		FrameBytes: info.FrameBytes, ArgBytes: argBytes, SP: info.SP, PointerFree: goManaged, Splittable: goManaged && splitPrologues,
-	}, goCallSignatureBindings(resolveMathBindings, signatures))
+	}, goCallSignatureBindings(resolveMathBindings, signatures, pointerLive))
 }
 
 // entryArgumentWords counts the native words of the entry parameters. Only

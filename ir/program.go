@@ -53,14 +53,18 @@ type Program struct {
 	// one word per returned value. A nil list is derived as WordUnsigned words
 	// of the IR widths; a listed word must have the IR value's width.
 	// Validation also requires a WordPointer for each parameter with a
-	// ParameterTypes entry (which a derived list gives it), at most one
-	// result word or a 128-bit result's two 64-bit WordUnsigned halves, and
-	// listed results that every return matches.
+	// ParameterTypes entry (which a derived list gives it), at most 32
+	// result words, and listed results that every return matches. Lowering
+	// accepts one result word, a 128-bit result's two 64-bit WordUnsigned
+	// halves, or, in a Go-ABI function, as many words as the target's Go
+	// register convention returns.
 	Signature abi.Signature
 	// Result must name a value. Control programs may use -1 (no global result).
 	Result int
-	// ResultParts contains the low and high 64-bit value IDs for a 128-bit
-	// result. When empty, Result is the sole result value.
+	// ResultParts lists the values of a return of several result words, 2
+	// to 32 starting with Result: a 128-bit result's low and high 64-bit
+	// halves, or a Go-ABI function's results. When empty, Result is the sole
+	// result value.
 	ResultParts []int
 	// StackAreas are the function's fixed-size stack areas, which
 	// OpStackAddress addresses by index.
@@ -174,18 +178,15 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 		}
 	}
 	if len(spec.ResultParts) != 0 {
-		if spec.Control != nil || len(spec.ResultParts) != 2 || spec.ResultParts[0] != spec.Result ||
-			spec.ResultParts[0] < 0 || spec.ResultParts[0] >= len(spec.Instructions) ||
-			spec.ResultParts[1] < 0 || spec.ResultParts[1] >= len(spec.Instructions) ||
-			spec.ResultParts[0] == spec.ResultParts[1] {
-			return invalidRule("ResultParts must be two distinct in-range values starting with Result, outside control flow")
+		if spec.Control != nil || len(spec.ResultParts) < 2 || len(spec.ResultParts) > maxResultWords || spec.ResultParts[0] != spec.Result {
+			return invalidRule("ResultParts must be 2 to %d values starting with Result, outside control flow", maxResultWords)
 		}
 		for _, id := range spec.ResultParts {
-			if !variableValue(spec.Instructions[id]) {
-				return invalidAt(spec.Instructions, id, "ResultParts operand must produce a value")
+			if id < 0 || id >= len(spec.Instructions) || !variableValue(spec.Instructions[id]) {
+				return invalidRule("ResultParts operand %d must be a value in range", id)
 			}
-			if spec.Instructions[id].ValueType() != Scalar(64) {
-				return invalidAt(spec.Instructions, id, "ResultParts operand must be a 64-bit scalar")
+			if t := spec.Instructions[id].ValueType(); t.Kind != ScalarKind || t.LaneBits > 64 {
+				return invalidAt(spec.Instructions, id, "ResultParts operand must be a scalar of at most 64 bits")
 			}
 		}
 	}
@@ -450,6 +451,10 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 			if !validInput(ins.A) {
 				return invalidAt(spec.Instructions, index, "needs a preceding input")
 			}
+		case OpCallResult:
+			if err := validateCallResult(spec.Instructions, index); err != nil {
+				return err
+			}
 		case OpSyscall, OpCallC, OpCallGo:
 			if len(ins.Args) == 0 {
 				return invalidAt(spec.Instructions, index, "call needs at least one argument")
@@ -633,6 +638,9 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 				// this segment or from a dominating block. The same dense operand
 				// rule serves ordinary reference validation, without a second
 				// opcode list.
+				if ins.Op == OpCallResult && ins.A < step.Start {
+					return invalidAt(spec.Instructions, index, "call result %d is not in its call's block", ins.Imm)
+				}
 				inputs := ruleInputsInto(instructionFieldRules[ins.Op], ins.A, ins.B, ins.C, ins.Args, inputBuffer[:0])
 				for _, id := range inputs {
 					if !available(id, index) {
@@ -689,13 +697,15 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 				}
 			}
 			if len(step.ResultParts) != 0 {
-				if step.Term != TermReturn || len(step.ResultParts) != 2 || step.ResultParts[0] != step.Result ||
-					step.ResultParts[0] == step.ResultParts[1] {
-					return invalidRule("step %d: ResultParts must be two distinct values starting with Result on a return", stepIndex)
+				if step.Term != TermReturn || len(step.ResultParts) < 2 || len(step.ResultParts) > maxResultWords || step.ResultParts[0] != step.Result {
+					return invalidRule("step %d: ResultParts must be 2 to %d values starting with Result on a return", stepIndex, maxResultWords)
 				}
 				for _, id := range step.ResultParts {
-					if !stepOperand(id) || !variableValue(spec.Instructions[id]) || spec.Instructions[id].ValueType() != Scalar(64) {
-						return invalidRule("step %d: ResultParts operand %d must be a 64-bit scalar defined before the segment's end", stepIndex, id)
+					if !stepOperand(id) || !variableValue(spec.Instructions[id]) {
+						return invalidRule("step %d: ResultParts operand %d must be a value defined before the segment's end", stepIndex, id)
+					}
+					if t := spec.Instructions[id].ValueType(); t.Kind != ScalarKind || t.LaneBits > 64 {
+						return invalidRule("step %d: ResultParts operand %d must be a scalar of at most 64 bits", stepIndex, id)
 					}
 				}
 			}
@@ -725,7 +735,7 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 		if len(control.ParamTypes) != 0 && len(control.ParamTypes) != len(control.Labels) {
 			return invalidRule("ParamTypes has %d entries for %d labels", len(control.ParamTypes), len(control.Labels))
 		}
-		wideReturn, scalarReturn, tailCall := false, false, false
+		returnCount, tailCall := 0, false
 		for stepIndex, step := range control.Steps {
 			if step.IsLabel {
 				continue
@@ -734,14 +744,11 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 				if spec.Instructions[step.Result].ValueType().Kind != ScalarKind {
 					return invalidAt(spec.Instructions, step.Result, "step %d: returned value must be a scalar", stepIndex)
 				}
-				if len(step.ResultParts) != 0 {
-					wideReturn = true
-				} else {
-					scalarReturn = true
+				count := max(1, len(step.ResultParts))
+				if returnCount != 0 && count != returnCount {
+					return invalidRule("step %d: returns %d values where an earlier return returns %d; every return returns as many", stepIndex, count, returnCount)
 				}
-				if wideReturn && scalarReturn {
-					return invalidRule("step %d: every return must be 128-bit (ResultParts) or none may be", stepIndex)
-				}
+				returnCount = count
 				continue
 			}
 			if step.Term == TermTailCall {
@@ -801,7 +808,7 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 				incoming[blockOf[label]]++
 			}
 		}
-		if tailCall && wideReturn {
+		if tailCall && returnCount > 1 {
 			return invalidRule("a program with a tail call returns a scalar, not ResultParts")
 		}
 		for label, count := range control.Params {
@@ -945,27 +952,26 @@ func validateCallEffect(op Opcode, effect *abi.CallEffect, results int) error {
 		return invalid("has a system call number register")
 	case results == 0:
 		return nil
-	case len(effect.ResultLocations) == 0 || len(effect.ResultLocations[0].Words) == 0:
-		return invalid("describes no result")
+	case len(effect.ResultLocations) < results:
+		return invalid("describes fewer results than the call returns")
 	}
-	result := abi.SingleRegister(effect.ResultLocations[0])
-	float := len(effect.Signature.Results) != 0 && effect.Signature.Results[0].Kind == abi.WordFloat
-	if result == "" || float && result == "ST0" {
-		// A 386 cdecl float result arrives in x87 ST0, which no clobber
-		// list names.
-		return nil
-	}
-	for _, name := range effect.ClobberedRegisters {
-		if name == result {
-			return nil
+	for k := range results {
+		if len(effect.ResultLocations[k].Words) == 0 {
+			return invalid("describes no result")
+		}
+		result := abi.SingleRegister(effect.ResultLocations[k])
+		float := k < len(effect.Signature.Results) && effect.Signature.Results[k].Kind == abi.WordFloat
+		if result == "" || float && result == "ST0" {
+			// A 386 cdecl float result arrives in x87 ST0, which no
+			// clobber list names; a stack result needs none.
+			continue
+		}
+		clobbered := slices.Contains(effect.ClobberedRegisters, result) || float && slices.Contains(effect.ClobberedFPRegisters, result)
+		if !clobbered {
+			return invalid("does not clobber its result register")
 		}
 	}
-	for _, name := range effect.ClobberedFPRegisters {
-		if float && name == result {
-			return nil
-		}
-	}
-	return invalid("does not clobber its result register")
+	return nil
 }
 
 // validateAtomic checks an atomic operation or OpFence: a defined MemoryOrder,

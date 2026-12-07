@@ -10,7 +10,10 @@
 // multi-way control, critical edges and an irreducible loop, and raw-IR
 // block parameters: edge arguments, loop-carried values and parallel
 // copies. Calls are covered by compile/varfuzz, which uses the
-// interpreter as an oracle. System calls run as external code, mapped in
+// interpreter as an oracle, except Go calls and returns of several result
+// words: the multi/ cases are Go-ABI functions (Go-managed when they call a
+// Go helper), whose results Code.CallResults reads and the interpreter
+// gives through Options.CallResults. System calls run as external code, mapped in
 // this process, with the interpreter making the same calls.
 //
 // The package is instrumentation: tests and tools may import it, production
@@ -93,6 +96,10 @@ func check(t testing.TB, target compile.Target, c Case, harden bool) {
 	}
 	if program, err = withSignature(program, c.Signature); err != nil {
 		t.Fatalf("%s: signature: %v", c.Name, err)
+	}
+	if multi, calls := multiResultProgram(program); multi {
+		checkMulti(t, target, c, program, calls, harden)
+		return
 	}
 	var result ir.Instruction
 	if control := program.Control(); control != nil {

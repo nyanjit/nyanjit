@@ -42,7 +42,7 @@ type baselineGoTargets struct {
 	targets []execution.GoCallTarget
 	// signatures are, for each target, the signatures of the calls that
 	// may reach it (go_targets.go).
-	signatures [][]uint64
+	signatures [][][]uint64
 	err        error
 }
 
@@ -104,18 +104,10 @@ func (e *baselineEngine) checkManaged() error {
 // CallGo, using the same provenance proof as the optimized tier.
 func (e *baselineEngine) managedTargets() {
 	var sites []goCallSite
-	registerBits := uint8(64)
-	if e.target.architecture == "386" {
-		registerBits = 32
-	}
 	for i := range e.recs {
 		r := &e.recs[i]
 		if r.op == ir.OpCallGo {
-			words := 0
-			for _, v := range e.args[r.x+1 : r.x+uint32(r.n)] {
-				words += callArgumentWords(registerBits, e.valueBits(v))
-			}
-			sites = append(sites, goCallSite{target: int(e.args[r.x]), signature: goCallSignature(int(r.n)-1, words, e.callFloats(r))})
+			sites = append(sites, goCallSite{target: int(e.args[r.x]), signature: goCallSignature(e.callSignature(uint32(i), r))})
 		}
 	}
 	if len(sites) == 0 {
@@ -294,7 +286,7 @@ func i386BridgeArea(r *bRec) int { return 8*int(r.n) + 8 }
 // words; each argument is zero-extended to a uint64 slot.
 func i386BridgeCall(e *baselineEngine, i uint32, r *bRec) error {
 	a := &e.alloc
-	if _, err := e.callEffect(r); err != nil {
+	if _, err := e.callEffect(i, r); err != nil {
 		return err
 	}
 	effect, err := e.bridgeEffect(r)
@@ -626,7 +618,7 @@ func (u *baselineUnit) managedTemplate(view abi.Report) (*execution.Template, er
 	}
 	emission := emissionTemplate{Bytes: code, Report: report, Relocations: relocs, goUnwind: unwind}
 	return newExecutableTemplate(emission, view, u.arity, u.paramBits, u.paramTypes, u.finalizers, u.options.ABI,
-		false, true, false, u.managed.targets, u.managed.signatures, u.options.Harden), nil
+		false, true, false, u.managed.targets, u.managed.signatures, u.pointerLive, u.options.Harden), nil
 }
 
 // goUnwind builds the unit's Go unwind table with the host target's GoFrame,

@@ -941,6 +941,7 @@ func (e *baselineEngine) pinVectors() {
 			regs &^= regBit(r)
 		}
 	}
+	regs &^= e.multiResultRegisters()
 	fp := e.m.allocatable & bankMask(bankFP)
 	room := bits.OnesCount64(fp) - pinFree - bits.OnesCount64(a.pinned&fp)
 	a.vpinned = 0
@@ -1237,7 +1238,10 @@ func (e *baselineEngine) vectorTail(b int32) uint16 {
 	for _, v := range e.args[blk.argOther : blk.argOther+blk.nOther] {
 		m |= e.vectorBit(v)
 	}
-	return m | e.vectorBit(blk.result) | e.vectorBit(blk.resultHi)
+	for _, v := range e.returnParts(blk) {
+		m |= e.vectorBit(v)
+	}
+	return m | e.vectorBit(blk.result)
 }
 
 // vectorOperandBits returns the vector constants record r reads.
@@ -1576,7 +1580,7 @@ func (e *baselineEngine) coldCalls() bool {
 // left out.
 func (e *baselineEngine) pinOrder(bank uint8, saved []int8, buf []int8) []int8 {
 	all := e.m.allocatable & bankMask(bank)
-	m := all &^ e.m.pinAvoid &^ regBit(e.m.results[0]) &^ regBit(e.m.results[1])
+	m := all &^ e.m.pinAvoid &^ regBit(e.m.results[0]) &^ regBit(e.m.results[1]) &^ e.multiResultRegisters()
 	for k := range e.params {
 		if k < len(e.m.params) {
 			m &^= regBit(e.m.params[k])
@@ -1818,8 +1822,9 @@ func (e *baselineEngine) resolveVars(b int32) {
 		}
 	case ir.TermReturn:
 		blk.result = fwd(blk.result)
-		if blk.parts {
-			blk.resultHi = fwd(blk.resultHi)
+		parts := e.returnParts(blk)
+		for k, v := range parts {
+			parts[k] = fwd(v)
 		}
 	}
 	if blk.term == ir.TermSwitch {
@@ -2101,8 +2106,8 @@ func (e *baselineEngine) nextUses(b int32) {
 		}
 	case ir.TermReturn:
 		e.touch(blk.result, T)
-		if blk.parts {
-			e.touch(blk.resultHi, T)
+		for _, v := range e.returnParts(blk)[min(blk.nRes, 1):] {
+			e.touch(v, T)
 		}
 	case ir.TermTailCall, ir.TermResume:
 		for _, v := range e.args[blk.argStart : blk.argStart+blk.nArgs] {

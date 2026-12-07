@@ -95,7 +95,7 @@ func checkPredicateRewrite(t *testing.T, seed uint64, vars, scope bool) {
 			t.Fatal(e)
 		}
 		got, e := irinterp.Run(rewritten, args, nil)
-		if e != nil || got != want {
+		if e != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("seed %d bits %06b: %v %v want %v", seed, bits, got, e, want)
 		}
 	}
@@ -241,7 +241,7 @@ func TestSharedPredicatesEdgesAndReturnParts(t *testing.T) {
 			t.Fatal(e)
 		}
 		got, e := irinterp.Run(after, []uint64{x}, nil)
-		if e != nil || want != got {
+		if e != nil || !reflect.DeepEqual(want, got) {
 			t.Fatalf("%v %v want %v", got, e, want)
 		}
 	}
@@ -288,7 +288,7 @@ func TestSharedPredicatesEdgesAndReturnParts(t *testing.T) {
 				t.Fatal(e)
 			}
 			got, e := irinterp.Run(output, []uint64{x}, nil)
-			if e != nil || got != want {
+			if e != nil || !reflect.DeepEqual(got, want) {
 				t.Fatalf("constant edge args: %v %v want %v", got, e, want)
 			}
 		}
@@ -317,7 +317,7 @@ func TestSharedPredicatesEdgesAndReturnParts(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := irinterp.Run(after, []uint64{0}, nil)
-	if err != nil || got != want {
+	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("irreducible control: %v %v want %v", got, err, want)
 	}
 
@@ -354,7 +354,7 @@ func TestSharedPredicatesLabelsUseEndScope(t *testing.T) {
 			t.Fatal(e)
 		}
 		got, e := irinterp.Run(after, []uint64{x}, nil)
-		if e != nil || got != want {
+		if e != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("x=%d: %v %v want %v", x, got, e, want)
 		}
 	}
@@ -396,7 +396,7 @@ func TestSharedPredicatesFoldedTypedParameters(t *testing.T) {
 			t.Fatal(e)
 		}
 		got, e := irinterp.Run(after, []uint64{0}, nil)
-		if e != nil || got != want {
+		if e != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("typed params: %v %v want %v", got, e, want)
 		}
 	}

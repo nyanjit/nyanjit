@@ -1809,6 +1809,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			} else {
 				emitter.callGo()
 			}
+			spillCallResults(emitter, target, &program, position)
 			for _, name := range effect.ClobberedRegisters {
 				reg, ok := physicalByName(name)
 				if ok && !(kind == abi.FunctionCall && hasLink && linkIsGeneral && reg == linkReg) {
@@ -3656,6 +3657,13 @@ func emitSelectedOperation(emitter machineEmitter, target machineTarget, values 
 		emitter.(*physicalEmitter).append(physicalInsn{Op: machine.OpFloatCompare, Bits: ins.Bits, A: dst, B: inputRegs[0], C: inputRegs[1], Imm: ins.Imm})
 	case mSlotAddress:
 		emitter.(*physicalEmitter).append(physicalInsn{Op: pSlotAddress, A: dst, Slot: int(ins.Imm)})
+	case mCallResult:
+		// The call stored it (spillCallResults); a narrow word, and a
+		// binary32 stored at its width, take the low bits.
+		emitter.reload(dst, int(ins.Imm))
+		if ins.Bits < 64 {
+			emitter.narrow(dst, dst, ins.Bits)
+		}
 	case mReverseBytes:
 		emitter.(*physicalEmitter).append(physicalInsn{Op: machine.OpReverseBytes, Bits: ins.Bits, A: dst, B: inputRegs[0]})
 	case mCompareSet:

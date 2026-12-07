@@ -64,6 +64,9 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 		supportsFloat = capability.SupportsFloat()
 	}
 	refs := resetBufferTracked(&buffers.refs, &buffers.history.refs, len(ops))
+	// callResults are the further result registers of the calls of several
+	// result words, by call (ssa_results.go).
+	var callResults map[int][]physReg
 	params := 0
 	for id, ins := range ops {
 		if nativeVectorInstruction(ins) {
@@ -297,8 +300,24 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 			if len(inputs) > limit {
 				return machine.SelectedProgram{}, callArgumentsError(ins.Op, len(inputs)-1, limit-1, target.Architecture())
 			}
+			if ins.Op != ir.OpSyscall && ins.Signature != nil && len(ins.Signature.Results) > 1 {
+				// Its further results' registers (ssa_results.go).
+				regs, err := callResultRegisters(target, &ins)
+				if err != nil {
+					return machine.SelectedProgram{}, err
+				}
+				if callResults == nil {
+					callResults = map[int][]physReg{}
+				}
+				callResults[id] = regs
+			}
 		case ir.OpSelect:
 			inputs = append(inputBuffer[:0], ins.A, ins.B, ins.C)
+		case ir.OpCallResult:
+			if ins.A < 0 || ins.A >= id || ops[ins.A].Op != ir.OpCallC && ops[ins.A].Op != ir.OpCallGo {
+				return machine.SelectedProgram{}, backend.ErrInvalidFunction
+			}
+			inputs = append(inputBuffer[:0], ins.A)
 		case ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap, ir.OpFence:
 			if err := checkAtomicSelection(ops, id, target); err != nil {
 				return machine.SelectedProgram{}, err
@@ -875,6 +894,12 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 			}
 			return -1
 		case ir.OpLabelParam:
+			return -1
+		case ir.OpCallResult:
+			// The call selects it (selectCallResults).
+			if !scheduled[ins.A] {
+				return ins.A
+			}
 			return -1
 		case ir.OpStackAddress:
 			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedSlotAddress, Dst: id, Imm: ins.Imm})
@@ -1614,6 +1639,15 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 				program.Values[id].Bits = 32
 			}
 			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: kind, Dst: dst, Args: args, Effect: ins.Effect, Imm: uint64(floats)})
+			for k, reg := range callResults[id] {
+				// The further results directly follow the call, which
+				// stores them for these to load (ssa_results.go).
+				if p := id + 1 + k; reachable[p] {
+					program.Instructions = append(program.Instructions, machine.SelectedInstruction{
+						Op: mCallResult, Dst: p, Imm: uint64(k), Disp: uint64(k + 1), Bits: selectedInstructionBits(ops[p]), Variable: int(reg)})
+					scheduled[p] = true
+				}
+			}
 			if dst != id {
 				program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedNarrow, Dst: id, A: dst, Imm: uint64(width)})
 			}

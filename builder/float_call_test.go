@@ -79,7 +79,8 @@ func TestCallRejects(t *testing.T) {
 		"more words":       {abi.Go, abi.Signature{Params: []abi.Word{float, float}}, []Value{y}, ErrInvalidFunction},
 		"16-bit float":     {abi.Go, abi.Signature{Params: []abi.Word{{Kind: abi.WordFloat, Bits: 16}}}, []Value{x}, ErrInvalidFunction},
 		"width":            {abi.Go, abi.Signature{Params: []abi.Word{{Bits: 32}}}, []Value{y}, ErrInvalidFunction},
-		"two results":      {abi.C, abi.Signature{Params: []abi.Word{{Bits: 64}}, Results: []abi.Word{{Bits: 64}, {Bits: 64}}}, []Value{y}, ErrInvalidFunction},
+		"two C results":    {abi.C, abi.Signature{Params: []abi.Word{{Bits: 64}}, Results: []abi.Word{{Bits: 32}, {Bits: 32}}}, []Value{y}, ErrInvalidFunction},
+		"33 results":       {abi.Go, abi.Signature{Params: []abi.Word{{Bits: 64}}, Results: make([]abi.Word, 33)}, []Value{y}, ErrInvalidFunction},
 		"C pointer":        {abi.C, abi.Signature{Params: []abi.Word{{Kind: abi.WordPointer, Bits: 64}}}, []Value{y}, ErrInvalidFunction},
 		"C pointer result": {abi.C, abi.Signature{Params: []abi.Word{{Bits: 64}}, Results: []abi.Word{{Kind: abi.WordPointer, Bits: 64}}}, []Value{y}, ErrInvalidFunction},
 		"flavor":           {abi.Flavor(9), abi.Signature{Params: []abi.Word{{Bits: 64}}}, []Value{y}, ErrInvalidFunction},
@@ -141,9 +142,12 @@ func TestResultsAndReturn(t *testing.T) {
 		t.Fatalf("Signature %+v, want %+v", got, want)
 	}
 	_ = p
+	many := make([]abi.Word, 33)
+	for i := range many {
+		many[i] = abi.Word{Bits: 64}
+	}
 	for name, words := range map[string][]abi.Word{
-		"three":        {{Bits: 64}, {Bits: 64}, {Bits: 64}},
-		"narrow pair":  {{Bits: 32}, {Bits: 32}},
+		"33 words":     many,
 		"invalid word": {{Kind: abi.WordFloat, Bits: 8}},
 	} {
 		if err := NewBuilder().Results(words...); !errors.Is(err, ErrInvalidFunction) {
@@ -164,8 +168,25 @@ func TestResultsAndReturn(t *testing.T) {
 		t.Fatalf("pair return: %v, %v", program, err)
 	}
 	b = NewBuilder()
+	if err := b.Return(); !errors.Is(err, ErrInvalidFunction) {
+		t.Fatalf("no values: %v", err)
+	}
+	// Several scalars return several result words; a declared count must
+	// match.
+	b = NewBuilder()
 	lo, _ = b.Param()
-	if err := b.Return(lo, lo, lo); !errors.Is(err, ErrInvalidFunction) {
+	if err := b.Return(lo, lo, lo); err != nil {
 		t.Fatalf("three values: %v", err)
+	}
+	if program, err = b.Finish(); err != nil || len(program.ResultParts()) != 3 {
+		t.Fatalf("three values: %v, %v", program, err)
+	}
+	b = NewBuilder()
+	lo, _ = b.Param()
+	if err := b.Results(abi.Word{Bits: 64}, abi.Word{Bits: 64}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Return(lo, lo, lo); !errors.Is(err, ErrInvalidFunction) {
+		t.Fatalf("three values for two words: %v", err)
 	}
 }

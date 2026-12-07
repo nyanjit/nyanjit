@@ -145,8 +145,11 @@ type CallSpec struct {
 	// Signature lists the call's argument and result words. A 64-bit word
 	// occupies two native words on 386. WordFloat words travel in FP
 	// registers; system calls take integer words only, and C calls no
-	// WordPointer. Results holds at most one word, or the two words of a
-	// 128-bit integer for a C call on a 64-bit target.
+	// WordPointer. Results holds at most one word, the two words of a
+	// 128-bit integer for a C call on a 64-bit target, or a Go function
+	// call's several results in Go's result registers (on 386 its ABI0
+	// stack words), at most MaxGoCallArgumentsFor integer words and eight
+	// float words (nine words on 386); more is ErrBackendLimit.
 	Signature Signature
 }
 

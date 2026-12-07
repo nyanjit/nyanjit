@@ -33,11 +33,13 @@ func preflightI386Call(spec CallSpec) (CallEffect, error) {
 	for i, w := range spec.Signature.Params {
 		words[i] = nativeWords("386", w)
 	}
-	arguments, end, err := stack386Arguments(words, 0, MaxGoCallArgumentsFor("386"))
+	arguments, _, err := stack386Arguments(words, 0, MaxGoCallArgumentsFor("386"))
 	if err != nil {
 		return CallEffect{}, err
 	}
 	if spec.ABI == Go {
+		// ABI0 packs narrow words (go386Layout).
+		arguments, resultLocations, _ := go386Layout(spec.Signature, 0)
 		effect := CallEffect{
 			Architecture: "386", Kind: FunctionCall, ABI: Go,
 			ArgumentRegisters:    make([]string, count),
@@ -48,7 +50,7 @@ func preflightI386Call(spec CallSpec) (CallEffect, error) {
 			RequiresCallStack: true, StackAlignment: 4, Precision: EffectConservative,
 		}
 		if results {
-			effect.ResultLocations = []ValueLocation{stackValue(end, end+4)}
+			effect.ResultLocations = resultLocations
 		}
 		return effect, nil
 	}

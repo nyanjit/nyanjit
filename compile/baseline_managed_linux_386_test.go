@@ -8,14 +8,14 @@ import "testing"
 // TierBaseline.
 func TestBaselineManaged386(t *testing.T) {
 	atBaseline(t, map[string]func(*testing.T){
-		"EntryCallsGo":           Test386ManagedEntryCallsGo,
-		"EntriesCallC":           Test386ManagedEntriesCallC,
-		"MaximumGoCallArity":     Test386MaximumGoCallArity,
-		"CToGoCallback":          Test386ManagedCToGoCallback,
-		"GoEntryBranchResult":    Test386ManagedGoEntryBranchResult,
-		"CdeclManagedOddWords":   Test386CdeclManagedOddWords,
-		"CdeclMixedEntry":        Test386CdeclMixedEntry,
-		"CdeclMixedOutgoing":     Test386CdeclMixedOutgoing,
-		"CdeclGoSubwordsRejects": Test386CdeclGoSubwordsRejected,
+		"EntryCallsGo":         Test386ManagedEntryCallsGo,
+		"EntriesCallC":         Test386ManagedEntriesCallC,
+		"MaximumGoCallArity":   Test386MaximumGoCallArity,
+		"CToGoCallback":        Test386ManagedCToGoCallback,
+		"GoEntryBranchResult":  Test386ManagedGoEntryBranchResult,
+		"CdeclManagedOddWords": Test386CdeclManagedOddWords,
+		"CdeclMixedEntry":      Test386CdeclMixedEntry,
+		"CdeclMixedOutgoing":   Test386CdeclMixedOutgoing,
+		"CdeclGoSubwords":      Test386CdeclGoSubwords,
 	})
 }

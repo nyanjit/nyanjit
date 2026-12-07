@@ -8,6 +8,7 @@ import (
 	"github.com/moriyoshi/nyanjit/backend"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/goregister"
+	"github.com/moriyoshi/nyanjit/backend/machine"
 )
 
 // Member is one function of a BindGroup.
@@ -74,11 +75,7 @@ func BindGroup(members []Member, bindings Symbols) ([]*Code, error) {
 	share := newSplitShare(len(members))
 	entries := make(map[uintptr]splitEntry, len(members))
 	for i, member := range members {
-		entry := base + uintptr(offsets[i])
-		symbols[member.Name] = uint64(entry)
-		if t := member.Template; t.options.ABI == abi.Go {
-			entries[entry] = splitEntry{share: share, signature: entrySignature(t.options), goABI: true}
-		}
+		symbols[member.Name] = uint64(base + uintptr(offsets[i]))
 	}
 	used := make(map[string]bool, len(symbols))
 	mappings := make([]mapping, 0, len(members))
@@ -90,12 +87,27 @@ func BindGroup(members []Member, bindings Symbols) ([]*Code, error) {
 		return nil, err
 	}
 	registered := func([]byte) (bool, error) { return false, ErrInvalidCodeOptions }
-	for _, member := range members {
+	// Every member is linked before any is prepared: its linked options
+	// give its entry signature, which the others' calls are checked with.
+	type memberLink struct {
+		code    []byte
+		options CodeOptions
+		local   []machine.Relocation
+	}
+	links := make([]memberLink, len(members))
+	for i, member := range members {
 		t := member.Template
 		code, options, _, local, err := t.link(t.symbolsFrom(symbols, used))
 		if err != nil {
 			return fail(err)
 		}
+		links[i] = memberLink{code, options, local}
+		if options.ABI == abi.Go {
+			entries[base+uintptr(offsets[i])] = splitEntry{share: share, signature: entrySignature(options), goABI: true}
+		}
+	}
+	for i := range members {
+		code, options, local := links[i].code, links[i].options, links[i].local
 		// The group places its members; each starts at its offset.
 		options.Harden = false
 		m, err := prepareCode(code, options, registered, local, true, entries)

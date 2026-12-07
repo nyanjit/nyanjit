@@ -7,7 +7,6 @@ import (
 	"errors"
 	"reflect"
 	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/moriyoshi/nyanjit"
@@ -44,7 +43,12 @@ func Test386CdeclMixedEntry(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := report.ArgumentLocations(); len(got) != 7 || len(got[0].Words) != 1 || len(got[1].Words) != 2 || got[6].Words[0].StackOffset != 36 {
+		// Go's ABI0 packs the 16- and 8-bit parameters into one word.
+		lastOffset := 36
+		if flavor == abi.Go {
+			lastOffset = 32
+		}
+		if got := report.ArgumentLocations(); len(got) != 7 || len(got[0].Words) != 1 || len(got[1].Words) != 2 || got[6].Words[0].StackOffset != lastOffset {
 			t.Fatalf("entry locations: %+v", got)
 		}
 		code, err := nyanjit.Compile(p, managedSpec(), fn)
@@ -289,12 +293,23 @@ func Test386CdeclGoWorkspace(t *testing.T) {
 func cdeclGoSubwords(a uint8, b uint16, c uint8, d uint32) uint32 {
 	return uint32(a) + uint32(b) + uint32(c) + d
 }
-func Test386CdeclGoSubwordsRejected(t *testing.T) {
+
+// Test386CdeclGoSubwords calls a Go function whose narrow parameters
+// Go's ABI0 packs into shared stack words.
+func Test386CdeclGoSubwords(t *testing.T) {
 	b := nyanjit.NewBuilder()
-	called := b.CallGo(b.ConstNative(reflect.ValueOf(cdeclGoSubwords).Pointer()), b.ConstBits(8, 1), b.ConstBits(16, 2), b.ConstBits(8, 3), b.ConstBits(32, 4))
-	b.Return(called)
-	_, err := testFinishRaw(b)
-	if !errors.Is(err, compile.ErrBackendLimit) || !strings.Contains(err.Error(), "packed Go ABI0 subword slots") {
-		t.Fatalf("narrow Go call error: %v", err)
+	sig := abi.Signature{Params: []abi.Word{{Bits: 8}, {Bits: 16}, {Bits: 8}, {Bits: 32}}, Results: []abi.Word{{Bits: 32}}}
+	called := b.Call(abi.Go, b.ConstNative(reflect.ValueOf(cdeclGoSubwords).Pointer()), sig, b.ConstBits(8, 1), b.ConstBits(16, 0x200), b.ConstBits(8, 3), b.ConstBits(32, 4))
+	b.Return(b.CastUnsigned(called[0], 64))
+	p := cdeclProgram(t, b)
+	fn := compile.Func{ABI: abi.Go, Context: compile.ContextGoManaged, AssumePointerFree: true, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 640}}
+	code, err := nyanjit.Compile(p, managedSpec(), fn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer code.Close()
+	lo, hi, err := code.CallPair()
+	if err != nil || execution.Wide(lo, hi) != 0x208 {
+		t.Fatalf("packed Go call = %#x, %v", execution.Wide(lo, hi), err)
 	}
 }

@@ -17,7 +17,7 @@ func (e *baselineEngine) analyze() error {
 		return baselineInvalid(-1, 0, "scope entered without a matching leave")
 	}
 	if e.partsReturns != 0 && e.partsReturns != e.returns {
-		return baselineInvalid(-1, 0, "some returns are 128-bit and others are not")
+		return baselineInvalid(-1, 0, "some returns return several values and others one")
 	}
 	a := &e.alloc
 	n := len(e.blocks)
@@ -415,8 +415,8 @@ func (e *baselineEngine) analyzeUses() error {
 			if err := use(blk.result, u, end); err != nil {
 				return err
 			}
-			if blk.parts {
-				if err := use(blk.resultHi, u, end); err != nil {
+			for _, v := range e.returnParts(blk)[min(blk.nRes, 1):] {
+				if err := use(v, u, end); err != nil {
 					return err
 				}
 			}

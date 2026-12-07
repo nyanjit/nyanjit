@@ -10,6 +10,9 @@ import (
 type abiEntryLayout struct {
 	arguments []abi.ValueLocation
 	result    abi.ValueLocation
+	// results lists every result word's location for an entry of several
+	// result words (result is the first), nil for one.
+	results []abi.ValueLocation
 }
 
 func rootEntryLayout(layout abi.EntryLayout, err error) (abiEntryLayout, error) {
@@ -85,12 +88,14 @@ func argumentLocationWords(locations []abi.ValueLocation) []int {
 	return words
 }
 
-// The 386 call lowering uses whole-word slots. Adjacent subword Go params
-// instead share a word in ABI0, so reject this shape before emitting a call.
+// The SSA pipeline's 386 call lowering uses whole-word slots. Adjacent
+// subword Go params instead share a word in ABI0, which only the baseline
+// engine packs (go386Offsets), so the SSA pipeline rejects this shape before
+// emitting a call.
 func validate386GoSubwords(bits []uint8) error {
 	for i := 1; i < len(bits); i++ {
 		if bits[i-1] != 0 && bits[i] != 0 && bits[i-1] < 32 && bits[i] < 32 {
-			return fmt.Errorf("386 CallGo arguments %d (%d bits) and %d (%d bits) require packed Go ABI0 subword slots; widen the arguments and callee parameters to 32 bits: %w", i-1, bits[i-1], i, bits[i], ErrBackendLimit)
+			return fmt.Errorf("386 CallGo arguments %d (%d bits) and %d (%d bits) require packed Go ABI0 subword slots, which the SSA pipeline does not lay out; the baseline engine does: %w", i-1, bits[i-1], i, bits[i], ErrBackendLimit)
 		}
 	}
 	return nil

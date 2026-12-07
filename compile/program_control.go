@@ -30,7 +30,7 @@ func (b *loweringInput) controlSegment(step ir.ControlStep, predicate *ir.Predic
 			ins.C -= step.Start
 		case ir.OpSet, ir.OpLeadingZeros, ir.OpTrailingZeros, ir.OpOnesCount, ir.OpReverseBytes, ir.OpFConvert, ir.OpFSqrt, ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned, opLoad64, opLoad8, opLoad16, opLoad32, opShiftRight, opShiftLeft, opShiftRightArithmetic, opRotateLeft, opRotateRight, opCastUnsigned, opSignExtend:
 			ins.A -= step.Start
-		case ir.OpPrefetch:
+		case ir.OpPrefetch, ir.OpCallResult:
 			ins.A -= step.Start
 		case ir.OpAtomicLoad:
 			ins.A -= step.Start

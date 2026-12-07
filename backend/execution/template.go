@@ -102,7 +102,7 @@ func (t *Template) resolveSymbols(symbols Symbols) (map[string]uint64, error) {
 	if err != nil {
 		return nil, err
 	}
-	resolved, _, err = takeCallSignatures(symbols, resolved, len(t.options.GoCallTargets))
+	resolved, _, _, err = takeCallSignatures(symbols, resolved, len(t.options.GoCallTargets))
 	return resolved, err
 }
 
@@ -169,13 +169,14 @@ func (t *Template) link(bindings Symbols) ([]byte, CodeOptions, FrameRegistrar, 
 			symbols = append(symbols, r)
 		}
 	}
-	var signatures [][]uint64
+	var signatures [][][]uint64
+	live := false
 	if t.resolve != nil {
 		resolved, err := t.resolve(symbols, bindings)
 		if err != nil {
 			return nil, CodeOptions{}, nil, nil, err
 		}
-		if bindings, signatures, err = takeCallSignatures(bindings, resolved, len(t.options.GoCallTargets)); err != nil {
+		if bindings, signatures, live, err = takeCallSignatures(bindings, resolved, len(t.options.GoCallTargets)); err != nil {
 			return nil, CodeOptions{}, nil, nil, err
 		}
 	}
@@ -193,7 +194,7 @@ func (t *Template) link(bindings Symbols) ([]byte, CodeOptions, FrameRegistrar, 
 	}
 	options := t.options
 	options.GoCallTargets = append([]GoCallTarget(nil), t.options.GoCallTargets...)
-	options.goCallSignatures = signatures
+	options.goCallSignatures, options.pointerLive = signatures, live
 	for i := range options.GoCallTargets {
 		target := &options.GoCallTargets[i]
 		if target.Symbol != "" {

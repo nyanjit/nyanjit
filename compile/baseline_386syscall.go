@@ -15,7 +15,7 @@ var i386SyscallRegs = [7]int8{x86EAX, x86EBX, x86ECX, x86EDX, x86ESI, x86EDI, x8
 // sign-extended to EDX:EAX; narrower results are zero-extended.
 func i386Syscall(e *baselineEngine, i uint32, r *bRec) error {
 	a := &e.alloc
-	if _, err := e.callEffect(r); err != nil {
+	if _, err := e.callEffect(i, r); err != nil {
 		return err
 	}
 	args := e.args[r.x : r.x+uint32(r.n)]

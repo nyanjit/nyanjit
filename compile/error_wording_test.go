@@ -38,6 +38,18 @@ func TestErrorWording(t *testing.T) {
 		b.Results(u, u)
 		b.Return(x, b.Add(x, b.Const(1)))
 	}
+	eightWords := func(b *n.Builder) {
+		u := abi.Word{Bits: 64}
+		x := b.ParamWord(u)
+		words := make([]abi.Word, 8)
+		values := make([]n.Value, 8)
+		for i := range words {
+			words[i], values[i] = u, x
+		}
+		b.Results(words...)
+		b.Return(values...)
+	}
+	cNative := compile.Func{ABI: abi.C, Stack: stack}
 	for _, c := range []struct {
 		name, arch string
 		f          compile.Func
@@ -45,9 +57,8 @@ func TestErrorWording(t *testing.T) {
 		want       error
 		text       string
 	}{
-		{"Go-ABI pair result", "amd64", goManaged, twoWords, compile.ErrBackendLimit, "128-bit result"},
-		{"Go-ABI pair result", "arm64", goManaged, twoWords, compile.ErrBackendLimit, "128-bit result"},
-		{"386 pair result", "386", goManaged, twoWords, compile.ErrBackendLimit, "128-bit result"},
+		{"Go-ABI eight integer results", "amd64", goManaged, eightWords, mrGateError, mrGateText},
+		{"386 C pair result", "386", cNative, twoWords, compile.ErrBackendLimit, "128-bit result"},
 		{"ContextForeign pair result", "arm64", foreign, twoWords, compile.ErrBackendLimit, "128-bit result (two result words) in a ContextForeign function"},
 		{"hardened riscv64 control flow", "riscv64", compile.Func{ABI: abi.C, Harden: true}, func(b *n.Builder) {
 			x := b.Param()

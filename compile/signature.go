@@ -46,7 +46,8 @@ func (p floatPassing) ResultBits() uint8 {
 // arguments counts the marked arguments.
 func (p floatPassing) arguments() int { return bits.OnesCount64(uint64(p & floatArgumentMask)) }
 
-// signatureFloats returns the float passing of sig's words.
+// signatureFloats returns the float passing of sig's words: its WordFloat
+// arguments and a WordFloat first result.
 func signatureFloats(sig abi.Signature) floatPassing {
 	var p floatPassing
 	for i, w := range sig.Params {
@@ -54,6 +55,8 @@ func signatureFloats(sig abi.Signature) floatPassing {
 			p |= floatArgument(i)
 		}
 	}
+	// With several result words this marks the first; the others carry
+	// their kinds in the Signature (baseline_results.go, ssa_results.go).
 	if len(sig.Results) != 0 && sig.Results[0].Kind == abi.WordFloat {
 		p |= floatResult64
 		if sig.Results[0].Bits == 32 {

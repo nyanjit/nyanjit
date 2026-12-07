@@ -3,12 +3,14 @@ package execution
 import (
 	"fmt"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 
 	"github.com/moriyoshi/nyanjit/backend"
+	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/goregister"
 )
 
@@ -81,73 +83,154 @@ func (s *splitShare) release() {
 // CallGo target: its share and its signature (callSignature).
 type splitEntry struct {
 	share     *splitShare
-	signature uint64
+	signature []uint64
 	// goABI reports a Go-ABI entry, the only kind a CallGo may target. The
 	// registry also lists C-ABI split entries, which the raw call helpers
 	// refuse (refuseSplitEntry).
 	goABI bool
 }
 
-// callSignature packs what a Go call and its callee must agree on: the
-// argument count, the native argument words (two per 64-bit argument on
-// 386), the result words and the float marks of the arguments and result.
-// Compile passes each call site's (goCallSignaturePrefix); Bind compares it
-// with the callee's.
-func callSignature(arity, words, results int, floats uint64) uint64 {
-	marks := floats & 0xff
-	return uint64(arity)&0xff | uint64(words)&0xff<<8 | uint64(results)&0xff<<16 | marks<<24 | floats>>62<<32
+// callSignature encodes what a Go call and its generated callee must agree
+// on, exactly as compile's goCallSignature does: a header word with the
+// parameter and result word counts (bits 0-7 and 8-15) and bit 16 set when
+// a WordPointer parameter of the callee is live across a call
+// (pointerLive), which a generated caller cannot root; then four bits per
+// word of sig, its parameters and then its results, sixteen to a uint64,
+// each the word's kind in its low two bits and its width above them (8, 16,
+// 32 and 64 bits as 0 to 3). Compile passes each call site's signature
+// (goCallSignaturePrefix); Bind compares it with the callee's, kinds and
+// widths included.
+func callSignature(sig abi.Signature, pointerLive bool) []uint64 {
+	header := uint64(len(sig.Params))&0xff | uint64(len(sig.Results))&0xff<<8
+	if pointerLive {
+		header |= 1 << 16
+	}
+	n := len(sig.Params) + len(sig.Results)
+	encoded := make([]uint64, 1+(n+15)/16)
+	encoded[0] = header
+	k := 0
+	for _, words := range [2][]abi.Word{sig.Params, sig.Results} {
+		for _, w := range words {
+			width := uint64(0)
+			switch w.Bits {
+			case 16:
+				width = 1
+			case 32:
+				width = 2
+			case 64:
+				width = 3
+			}
+			encoded[1+k/16] |= (uint64(w.Kind)&3 | width<<2) << (4 * (k % 16))
+			k++
+		}
+	}
+	return encoded
 }
 
-// entrySignature is the signature of an entry with options.
-func entrySignature(options CodeOptions) uint64 {
-	return callSignature(options.arity(), options.argumentWords(), options.resultWords(), floatMarks(options.Signature))
+// entrySignature is the signature of an entry with options: an empty
+// Results is one 64-bit WordUnsigned word, as a call without a Signature
+// expects.
+func entrySignature(options CodeOptions) []uint64 {
+	sig := options.Signature
+	if len(sig.Results) == 0 {
+		sig.Results = []abi.Word{{Bits: 64}}
+	}
+	return callSignature(sig, options.pointerLive)
 }
 
 // goCallSignaturePrefix begins the names of the bindings by which compile's
 // symbol resolver passes the signatures of a template's Go call sites to
-// Bind: goCallSignaturePrefix + "<k>.<n>" is the n-th signature with which
-// the template may call its k-th GoCallTarget. Bind removes them before
-// linking, and rejects such names among the caller's bindings.
+// Bind: goCallSignaturePrefix + "<k>.<n>.<w>" is word w of the n-th
+// signature with which the template may call its k-th GoCallTarget, and
+// goCallPointerLive marks an entry whose WordPointer parameter is live
+// across a call (callSignature). Bind removes them before linking, and
+// rejects such names among the caller's bindings.
 const goCallSignaturePrefix = "nyanjit.gocall."
 
+// goCallPointerLive is the reserved binding that marks an entry whose
+// WordPointer parameter is live across a call: a Go caller roots it, a
+// generated one cannot, so Bind refuses the entry as a CallGo target.
+const goCallPointerLive = goCallSignaturePrefix + "live"
+
 // takeCallSignatures removes the call-site signatures from resolved, which
-// the resolver returned for given, and returns them by GoCallTarget index.
-func takeCallSignatures(given, resolved map[string]uint64, targets int) (map[string]uint64, [][]uint64, error) {
-	var signatures [][]uint64
-	var out map[string]uint64
+// the resolver returned for given, and returns them by GoCallTarget index,
+// and whether resolved marks the entry's pointer parameter live across a
+// call (goCallPointerLive).
+func takeCallSignatures(given, resolved map[string]uint64, targets int) (map[string]uint64, [][][]uint64, bool, error) {
+	reserved := false
+	for name := range resolved {
+		if strings.HasPrefix(name, goCallSignaturePrefix) {
+			reserved = true
+			if _, forged := given[name]; forged {
+				return nil, nil, false, fmt.Errorf("binding %q uses a reserved name: %w", name, backend.ErrInvalidFunction)
+			}
+		}
+	}
+	if !reserved {
+		for name := range given {
+			if strings.HasPrefix(name, goCallSignaturePrefix) {
+				return nil, nil, false, fmt.Errorf("binding %q uses a reserved name: %w", name, backend.ErrInvalidFunction)
+			}
+		}
+		return resolved, nil, false, nil
+	}
+	type word struct{ k, n, w int }
+	var words []word
+	var values []uint64
+	out := make(map[string]uint64, len(resolved))
+	live := false
 	for name, value := range resolved {
 		rest, ok := strings.CutPrefix(name, goCallSignaturePrefix)
 		if !ok {
+			out[name] = value
 			continue
 		}
-		if _, forged := given[name]; forged {
-			return nil, nil, fmt.Errorf("binding %q uses a reserved name: %w", name, backend.ErrInvalidFunction)
+		if name == goCallPointerLive {
+			live = value != 0
+			continue
 		}
-		index, _, _ := strings.Cut(rest, ".")
-		k, err := strconv.Atoi(index)
-		if err != nil || k < 0 || k >= targets {
-			return nil, nil, fmt.Errorf("call signature %q: %w", name, backend.ErrInvalidFunction)
+		parts := strings.Split(rest, ".")
+		if len(parts) != 3 {
+			return nil, nil, false, fmt.Errorf("call signature %q: %w", name, backend.ErrInvalidFunction)
 		}
-		if signatures == nil {
-			signatures = make([][]uint64, targets)
-			out = make(map[string]uint64, len(resolved))
-			for n, v := range resolved {
-				if !strings.HasPrefix(n, goCallSignaturePrefix) {
-					out[n] = v
-				}
+		var at [3]int
+		for i, part := range parts {
+			v, err := strconv.Atoi(part)
+			if err != nil || v < 0 || v > 1<<16 {
+				return nil, nil, false, fmt.Errorf("call signature %q: %w", name, backend.ErrInvalidFunction)
+			}
+			at[i] = v
+		}
+		if at[0] >= targets {
+			return nil, nil, false, fmt.Errorf("call signature %q: %w", name, backend.ErrInvalidFunction)
+		}
+		words = append(words, word{at[0], at[1], at[2]})
+		values = append(values, value)
+	}
+	if len(words) == 0 {
+		return out, nil, live, nil
+	}
+	signatures := make([][][]uint64, targets)
+	for i, w := range words {
+		list := &signatures[w.k]
+		for len(*list) <= w.n {
+			*list = append(*list, nil)
+		}
+		sig := &(*list)[w.n]
+		for len(*sig) <= w.w {
+			*sig = append(*sig, 0)
+		}
+		(*sig)[w.w] = values[i]
+	}
+	// Every signature has its header and the words it counts.
+	for _, list := range signatures {
+		for _, sig := range list {
+			if len(sig) == 0 || len(sig) != 1+(int(sig[0]&0xff+sig[0]>>8&0xff)+15)/16 {
+				return nil, nil, false, fmt.Errorf("call signature words %v: %w", sig, backend.ErrInvalidFunction)
 			}
 		}
-		signatures[k] = append(signatures[k], value)
 	}
-	if signatures == nil {
-		for name := range given {
-			if strings.HasPrefix(name, goCallSignaturePrefix) {
-				return nil, nil, fmt.Errorf("binding %q uses a reserved name: %w", name, backend.ErrInvalidFunction)
-			}
-		}
-		return resolved, nil, nil
-	}
-	return out, signatures, nil
+	return out, signatures, live, nil
 }
 
 // splitEntries maps the entry PCs of bound split Codes, of either ABI, to their
@@ -197,7 +280,7 @@ func lookupSplitEntry(pc uintptr) (splitEntry, bool) {
 // members of a BindGroup) or bound earlier. generated reports the latter.
 // signatures are the call sites' signatures for the target, which a
 // generated target must match, each of them.
-func validateGoCallTarget(address uint64, members map[uintptr]splitEntry, signatures []uint64) (entry splitEntry, generated bool, err error) {
+func validateGoCallTarget(address uint64, members map[uintptr]splitEntry, signatures [][]uint64) (entry splitEntry, generated bool, err error) {
 	pc := uintptr(address)
 	if uint64(pc) == address && pc != 0 {
 		entry, ok := members[pc]
@@ -211,8 +294,11 @@ func validateGoCallTarget(address uint64, members map[uintptr]splitEntry, signat
 			if len(signatures) == 0 {
 				return splitEntry{}, false, fmt.Errorf("CallGo target %#x is generated, and the call's signature is unknown: %w", address, backend.ErrInvalidFunction)
 			}
+			if len(entry.signature) != 0 && entry.signature[0]&(1<<16) != 0 {
+				return splitEntry{}, false, fmt.Errorf("CallGo target %#x keeps a pointer parameter live across a call, which a generated caller cannot root: %w", address, backend.ErrInvalidFunction)
+			}
 			for _, signature := range signatures {
-				if signature != entry.signature {
+				if !slices.Equal(signature, entry.signature) {
 					return splitEntry{}, false, fmt.Errorf("CallGo target %#x: call signature %#x, entry signature %#x: %w", address, signature, entry.signature, backend.ErrInvalidFunction)
 				}
 			}

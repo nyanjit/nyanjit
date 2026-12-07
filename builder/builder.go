@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"reflect"
-	"runtime"
 	"strconv"
 
 	"github.com/moriyoshi/nyanjit/backend/abi"
@@ -513,8 +512,9 @@ func (b *Builder) ParamWord(w abi.Word) (Value, error) {
 // Return, and on a Builder from NewSegmentBuilder before the entry block
 // ends, since the entry segment carries the Signature; without it, each
 // returned value is a WordUnsigned word. Every Return then returns values of
-// the declared widths. This version accepts one word, or the two 64-bit
-// WordUnsigned words of a 128-bit result. A C entry (without
+// the declared widths, one per word. A C function returns one word, or the
+// two 64-bit WordUnsigned words of a 128-bit result; a Go-ABI function
+// returns up to the words Call describes for Go calls (on Go 1.27). A C entry (without
 // compile.Func.ZeroExtendedNarrow) returns a narrow WordSigned result
 // sign-extended to the register, as riscv64, loong64 and ppc64le C callers
 // expect, and a narrow WordUnsigned one zero-extended, except a 32-bit one
@@ -534,11 +534,20 @@ func (b *Builder) Results(words ...abi.Word) error {
 			return fmt.Errorf("Results: invalid word (kind %d, %d bits): %w", w.Kind, w.Bits, ErrInvalidFunction)
 		}
 	}
-	if len(words) > 2 || len(words) == 2 && (words[0] != abi.Word{Bits: 64} || words[1] != abi.Word{Bits: 64}) {
-		return fmt.Errorf("Results: %d result words are not supported yet; return one word or a 128-bit integer's two 64-bit WordUnsigned halves: %w", len(words), ErrInvalidFunction)
+	if len(words) > maxResultWords {
+		return fmt.Errorf("Results: %d result words, limit %d: %w", len(words), maxResultWords, ErrInvalidFunction)
 	}
 	b.sig.Results = append([]abi.Word{}, words...)
 	return nil
+}
+
+// maxResultWords bounds the result words of a return or a call, as ir does.
+const maxResultWords = 32
+
+// integerPairWords reports whether words are the two 64-bit WordUnsigned
+// halves of a 128-bit integer.
+func integerPairWords(words []abi.Word) bool {
+	return len(words) == 2 && words[0] == abi.Word{Bits: 64} && words[1] == abi.Word{Bits: 64}
 }
 
 // validWord reports whether w is a well-formed boundary word.
@@ -965,9 +974,8 @@ func (b *Builder) CallC(target Value, args ...Value) (Value, error) {
 // uint64 result. The target must be a code pointer to a compatible Go function;
 // closures, interface methods, and values containing Go pointers are outside
 // this scalar contract. PrepareGo can register and execute a pointer-free
-// frame on supported Go runtimes. On 386 this uses word-sized Go ABI slots:
-// adjacent 8-/16-bit arguments are unsupported because Go ABI0 packs them.
-// Use 32-bit arguments and callee parameters for that shape.
+// frame on supported Go runtimes. On 386 the arguments take Go's ABI0 stack
+// frame, adjacent 8- and 16-bit ones packed at their natural offsets.
 // Callable compilation requires a fixed Go function constant or symbol binding.
 // Dynamic targets and generated entries are rejected; raw emission is trusted.
 func (b *Builder) CallGo(target Value, args ...Value) (Value, error) {
@@ -975,9 +983,13 @@ func (b *Builder) CallGo(target Value, args ...Value) (Value, error) {
 }
 
 // Call emits a call to target through flavor's convention with signature
-// sig, which describes args and returns one Value per result word. Go
-// calls follow CallGo's target rules; C calls take at most one result word
-// or the two words of a 128-bit integer. sig lists one word per argument, of
+// sig, which describes args and returns one Value per result word: the
+// call's value and, for each further word, an OpCallResult directly after
+// it. Go calls follow CallGo's target rules and return up to the Go
+// register convention's words (at most 7 integer words on amd64, 9 on
+// arm64, riscv64 and 386, 12 on ppc64le and 16 on loong64, and 8 float
+// words); C calls take at most one result word or the two words of a
+// 128-bit integer. sig lists one word per argument, of
 // the argument's width: WordFloat words travel in floating point registers
 // (at most eight), and a C call takes no WordPointer. A WordFloat result is
 // the bit pattern of its width. Without result words the call returns no
@@ -985,7 +997,9 @@ func (b *Builder) CallGo(target Value, args ...Value) (Value, error) {
 // has the caller do (amd64 and 386 sign-extend 8- and 16-bit ones, ppc64le,
 // riscv64 and loong64 8-, 16- and 32-bit ones, arm64 none) and a WordUnsigned
 // one as CallC describes; a narrow result of either kind is its low bits,
-// zero-extended. A C call returns at most one word.
+// zero-extended. Several Go results need Go 1.27, like generated Go calls;
+// other releases and the nyanjit_no_split_prologue tag reject them when the
+// function is lowered.
 func (b *Builder) Call(flavor abi.Flavor, target Value, sig abi.Signature, args ...Value) ([]Value, error) {
 	operation := opCallC
 	switch flavor {
@@ -1030,17 +1044,30 @@ func (b *Builder) CallWithEffect(target Value, effect abi.CallEffect, args ...Va
 	return b.callResults(target, operation, &copyEffect, sig, args...)
 }
 
-// callResults emits the call and returns its result Values: one, or none
-// when sig lists no result word.
+// callResults emits the call and returns its result Values: none when sig
+// lists no result word, else the call's value and an OpCallResult for each
+// further result word, directly after it.
 func (b *Builder) callResults(target Value, operation op, effect *abi.CallEffect, sig *abi.Signature, args ...Value) ([]Value, error) {
 	value, err := b.call(target, operation, effect, sig, args...)
 	if err != nil {
 		return nil, err
 	}
-	if sig != nil && len(sig.Results) == 0 {
-		return []Value{}, nil
+	if sig == nil {
+		return []Value{value}, nil
 	}
-	return []Value{value}, nil
+	values := make([]Value, len(sig.Results))
+	for k, w := range sig.Results {
+		if k == 0 {
+			values[0] = value
+			continue
+		}
+		bits := w.Bits
+		if bits == 64 {
+			bits = 0
+		}
+		values[k] = b.append(instruction{Op: ir.OpCallResult, A: value.id, Imm: uint64(k), Bits: bits})
+	}
+	return values, nil
 }
 
 func (b *Builder) call(target Value, operation op, effect *abi.CallEffect, sig *abi.Signature, args ...Value) (Value, error) {
@@ -1074,14 +1101,6 @@ func (b *Builder) call(target Value, operation op, effect *abi.CallEffect, sig *
 		}
 		ids = append(ids, arg.id)
 	}
-	if operation == opCallGo && runtime.GOARCH == "386" {
-		for i := 1; i < len(args); i++ {
-			left, right := args[i-1].Type().LaneBits, args[i].Type().LaneBits
-			if left < 32 && right < 32 {
-				return Value{}, fmt.Errorf("386 CallGo arguments %d (%d bits) and %d (%d bits) require packed Go ABI0 subword slots; widen the arguments and callee parameters to 32 bits: %w", i-1, left, i, right, ErrBackendLimit)
-			}
-		}
-	}
 	bits := uint8(0) // 64
 	if sig != nil && len(sig.Results) != 0 && sig.Results[0].Bits != 64 {
 		bits = sig.Results[0].Bits
@@ -1091,7 +1110,8 @@ func (b *Builder) call(target Value, operation op, effect *abi.CallEffect, sig *
 
 // checkCallSignature validates sig against a call's arguments: one
 // well-formed word per argument of its width, at most eight WordFloat
-// arguments, no WordPointer for C, and at most one result word.
+// arguments, no WordPointer for C, and at most 32 result words, one or a
+// 128-bit integer's two 64-bit WordUnsigned halves for C.
 func checkCallSignature(flavor abi.Flavor, sig abi.Signature, args []Value) error {
 	if len(sig.Params) != len(args) {
 		return fmt.Errorf("call signature lists %d argument words for %d arguments: %w", len(sig.Params), len(args), ErrInvalidFunction)
@@ -1119,8 +1139,11 @@ func checkCallSignature(flavor abi.Flavor, sig abi.Signature, args []Value) erro
 			}
 		}
 	}
-	if len(sig.Results) > 1 {
-		return fmt.Errorf("call signature lists %d result words; this version returns at most one: %w", len(sig.Results), ErrInvalidFunction)
+	switch {
+	case len(sig.Results) > maxResultWords:
+		return fmt.Errorf("call signature lists %d result words, limit %d: %w", len(sig.Results), maxResultWords, ErrInvalidFunction)
+	case flavor == abi.C && len(sig.Results) > 1 && !integerPairWords(sig.Results):
+		return fmt.Errorf("C call signature lists %d result words; a C call returns one word or a 128-bit integer's two 64-bit WordUnsigned halves: %w", len(sig.Results), ErrInvalidFunction)
 	}
 	if floats > 8 {
 		return fmt.Errorf("call has %d float arguments, limit 8: %w", floats, ErrBackendLimit)
@@ -1233,10 +1256,11 @@ func (b *Builder) binary(operation op, x, y Value) (Value, error) {
 }
 
 // Return ends the block or function with values as its results: one scalar
-// or 128-bit value, or the low and high 64-bit halves of a 128-bit result.
-// Every return returns the words Results declared, if it was called; without
-// it, each returned value is a WordUnsigned word. Several results of a
-// Go-ABI function are not supported yet.
+// or 128-bit value, the low and high 64-bit halves of a 128-bit result, or,
+// in a Go-ABI function, several scalars of at most 64 bits each (up to 32
+// here; lowering applies the target's limits, see Call). Every return
+// returns the words Results declared, if it was called; without it, each
+// returned value is a WordUnsigned word, and every return returns as many.
 func (b *Builder) Return(values ...Value) error {
 	var value Value
 	switch {
@@ -1245,8 +1269,25 @@ func (b *Builder) Return(values ...Value) error {
 	case len(values) == 2 && values[0].Type() == ir.Scalar(64) && values[1].Type() == ir.Scalar(64) &&
 		values[0].composite == nil && values[1].composite == nil:
 		value = compositeValue(values[0], values[1])
+	case len(values) >= 2 && len(values) <= maxResultWords:
+		if b != nil && b.sig.Results != nil && len(b.sig.Results) != len(values) {
+			return fmt.Errorf("Return: %d values do not match the %d declared result words: %w", len(values), len(b.sig.Results), ErrInvalidFunction)
+		}
+		for i, v := range values {
+			if v.composite != nil || v.Type().Kind != ir.ScalarKind || v.Type().LaneBits > 64 {
+				return fmt.Errorf("Return: value %d of several is not a scalar of at most 64 bits: %w", i, ErrInvalidFunction)
+			}
+			if b != nil && b.sig.Results != nil && b.sig.Results[i].Bits != v.Type().LaneBits {
+				return fmt.Errorf("Return: value %d has %d bits; result word %d has %d: %w", i, v.Type().LaneBits, i, b.sig.Results[i].Bits, ErrInvalidFunction)
+			}
+		}
+		err := b.returnValues(values)
+		if err == nil {
+			b.returnSeen = true
+		}
+		return err
 	default:
-		return fmt.Errorf("Return: %d values; return one value or a 128-bit result's two 64-bit halves: %w", len(values), ErrInvalidFunction)
+		return fmt.Errorf("Return: %d values; return 1 to %d values: %w", len(values), maxResultWords, ErrInvalidFunction)
 	}
 	if b != nil && b.sig.Results != nil {
 		want := b.sig.Results
@@ -1260,6 +1301,38 @@ func (b *Builder) Return(values ...Value) error {
 		b.returnSeen = true
 	}
 	return err
+}
+
+// returnValues is Return of several scalar values.
+func (b *Builder) returnValues(values []Value) error {
+	if b != nil && b.returned {
+		return fmt.Errorf("Return: function already has a return: %w", ErrInvalidFunction)
+	}
+	if !b.canAppend() || len(b.scopes) != 1 {
+		return fmt.Errorf("Return: current block is closed or nested scope is still open: %w", ErrInvalidFunction)
+	}
+	parts := make([]int, len(values))
+	for i, value := range values {
+		value, err := b.materialize(value)
+		if err != nil {
+			return err
+		}
+		if !b.valid(value) {
+			return b.invalidValue(value)
+		}
+		parts[i] = value.id
+	}
+	if b.seg != nil {
+		return b.segmentReturn(parts[0], parts)
+	}
+	if b.control != nil {
+		b.endControl(controlEnd{term: builderReturn, result: parts[0], resultParts: parts, to: -1, other: -1})
+		return nil
+	}
+	b.returned = true
+	b.result = parts[0]
+	b.resultParts = parts
+	return nil
 }
 
 // returnValue is Return of one scalar or 128-bit value.

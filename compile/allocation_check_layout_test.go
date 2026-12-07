@@ -133,6 +133,10 @@ type originalBaselineEngine struct {
 	// The area bridge (stack_bridge.go).
 	areaBridges map[uint32]areaBridgeMasks
 	wb          baselineWriteBarrier
+	pointerLive bool
+
+	resultWords int
+	multiCalls  []bMultiCall
 }
 
 func TestAllocationCheckerDisabledProgramLayout(t *testing.T) {

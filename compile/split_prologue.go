@@ -244,7 +244,29 @@ func (e *baselineEngine) entryLayoutNow() (abiEntryLayout, error) {
 	if err != nil {
 		return abiEntryLayout{}, err
 	}
-	return e.floatEntryLayout(entry), nil
+	entry = e.floatEntryLayout(entry)
+	if e.target.architecture == "386" && e.options.ABI == abi.Go {
+		// ABI0 packs narrow parameters: their widths place them.
+		sig := abi.Signature{Params: make([]abi.Word, len(e.params)), Results: e.options.signature.Results}
+		for k, v := range e.params {
+			sig.Params[k] = abi.Word{Bits: e.recs[v].bits}
+		}
+		if len(sig.Results) <= 1 {
+			sig.Results = []abi.Word{{Bits: 64}}
+		}
+		layout, err := rootEntryLayout(abi.ClassifyEntry("386", abi.Go, sig))
+		if err != nil {
+			return abiEntryLayout{}, err
+		}
+		entry.arguments = layout.arguments
+		if len(e.floatEntry.resultLocations) == 0 {
+			entry.result = layout.result
+		}
+	}
+	if locations := e.floatEntry.resultLocations; len(locations) > 1 {
+		entry.result, entry.results = locations[0], locations
+	}
+	return entry, nil
 }
 
 // linkMorestack links the split prologue's morestack symbol in code to this

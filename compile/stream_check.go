@@ -47,8 +47,12 @@ type streamChecker struct {
 	// step gives only the Result and ResultParts kept here.
 	deferred error
 	result   int
-	parts    [2]int
-	nParts   int
+	parts    []int
+	// projCall is a call of several result words whose OpCallResult
+	// projNext must come next (projResults are its result words), or -1.
+	projCall    int
+	projNext    int
+	projResults []abi.Word
 
 	binding   []int32 // label: its block + 1, or 0 while unbound
 	bindScope []int32 // label: the innermost scope where it is bound
@@ -75,12 +79,13 @@ type streamChecker struct {
 	cur       int32 // the current segment's block
 	segParams int   // its OpParams
 
-	predicates                      int
-	state                           map[*ir.PredicateExpr]uint8
-	sizes                           map[*ir.PredicateExpr]int
-	wideReturn, scalarReturn, tails bool
-	areas, areaBytes                int
-	inputs                          [4]int
+	predicates       int
+	state            map[*ir.PredicateExpr]uint8
+	sizes            map[*ir.PredicateExpr]int
+	returnCount      int // the values every return returns
+	tails            bool
+	areas, areaBytes int
+	inputs           [4]int
 	// err is the first error next or end returned: one the engine passes
 	// on, which a TierOptimized Stream must not take for the engine's.
 	err error
@@ -184,6 +189,7 @@ var streamCheckers = sync.Pool{New: func() any { return &streamChecker{scopeOf: 
 
 func getStreamChecker() *streamChecker {
 	c := streamCheckers.Get().(*streamChecker)
+	c.projCall = -1
 	c.scopes = append(c.scopes[:0], checkScope{enter: -1, position: -1, firstTerm: -1})
 	c.stack = append(c.stack[:0], 0)
 	return c
@@ -206,9 +212,10 @@ func putStreamChecker(c *streamChecker) {
 	c.segments, c.firstLabels, c.entryLabel, c.params, c.paramTypes = 0, false, 0, 0, 0
 	c.sig = abi.Signature{}
 	c.e, c.n, c.err = nil, 0, nil
-	c.deferred, c.result, c.parts, c.nParts = nil, 0, [2]int{}, 0
+	c.deferred, c.result, c.parts = nil, 0, c.parts[:0]
+	c.projCall, c.projNext, c.projResults = -1, 0, nil
 	c.exitPos, c.exits, c.predicates = 0, 0, 0
-	c.wideReturn, c.scalarReturn, c.tails = false, false, false
+	c.returnCount, c.tails = 0, false
 	c.areas, c.areaBytes = 0, 0
 	streamCheckers.Put(c)
 }
@@ -245,7 +252,7 @@ const (
 	cfParam
 )
 
-const checkOpcodeEnd = ir.OpStorePointer + 1
+const checkOpcodeEnd = ir.OpCallResult + 1
 
 // checkSimple marks the integer operations of two same-width operands and
 // no other rule, which instruction checks inline.
@@ -282,7 +289,7 @@ var checkFieldRules = func() (rules [256]checkFields) {
 		case ir.OpConst, ir.OpLabelParam, ir.OpGet, ir.OpSet, ir.OpScopeEnter, ir.OpScopeLeave, ir.OpAddScaled, ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight, ir.OpSignExtend, ir.OpVExtract, ir.OpVInsert, ir.OpVInsertZero, ir.OpVCompare, ir.OpVCarrylessMul,
 			ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned, ir.OpFToSigned, ir.OpFToUnsigned, ir.OpFCompare,
 			ir.OpVExtendUnsigned, ir.OpVExtendSigned, ir.OpCompare, ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap, ir.OpFence,
-			ir.OpPrefetch, ir.OpVFCompare:
+			ir.OpPrefetch, ir.OpVFCompare, ir.OpCallResult:
 			flags |= cfImm
 		}
 		switch o {
@@ -507,6 +514,11 @@ func (c *streamChecker) end(seg *ir.Segment) error {
 
 func (c *streamChecker) segmentEnd(seg *ir.Segment) error {
 	b, step, segmentParameters := c.cur, &seg.Step, c.segParams
+	if c.projCall >= 0 {
+		k, call := c.projNext, c.projCall
+		c.projCall = -1
+		return checkInvalid(call, 0, "call result %d has no OpCallResult at %d, directly after the call and its earlier results", k, call+k)
+	}
 	c.params += segmentParameters
 	// A Var may arrive before the segment that declares it (ProgramSegments
 	// lists every Var on the first segment).
@@ -526,8 +538,8 @@ func (c *streamChecker) segmentEnd(seg *ir.Segment) error {
 	err := c.step(step, b, segmentParameters)
 	if b == 0 && !c.firstLabels && step.Term == ir.TermReturn {
 		// A second segment makes these errors its.
-		c.deferred, c.result, c.nParts = err, step.Result, len(step.ResultParts)
-		copy(c.parts[:], step.ResultParts)
+		c.deferred, c.result = err, step.Result
+		c.parts = append(c.parts[:0], step.ResultParts...)
 		return nil
 	}
 	return err
@@ -715,6 +727,11 @@ func (c *streamChecker) instruction(index int, ins *ir.Instruction, b int32) err
 	width := ins.Bits
 	if width == 0 {
 		width = 64
+	}
+	if c.projCall >= 0 || o == ir.OpCallResult {
+		if err := c.callResult(index, ins, width); err != nil {
+			return err
+		}
 	}
 	if c.e == nil {
 		c.vals = append(c.vals, checkValue{typ: ins.Type, width: width, op: o})
@@ -1183,11 +1200,22 @@ func (c *streamChecker) callSignature(index int, ins *ir.Instruction, width uint
 				return bad("Signature argument %d (kind %d, %d bits) does not describe a %d-bit argument", n, w.Kind, w.Bits, a)
 			}
 		}
+		for n, w := range sig.Results {
+			if !validIRWord(w) {
+				return bad("call Signature result %d (kind %d, %d bits) is not a valid word", n, w.Kind, w.Bits)
+			}
+		}
 		switch {
-		case len(sig.Results) > 1:
-			return bad("call Signature lists %d result words; a call returns at most one", len(sig.Results))
-		case len(sig.Results) == 1 && (!validIRWord(sig.Results[0]) || sig.Results[0].Bits != width):
+		case len(sig.Results) > 32:
+			return bad("call Signature lists %d result words; a call returns at most 32", len(sig.Results))
+		case ins.Op == ir.OpCallC && len(sig.Results) > 1 && !integerPairWords(sig.Results):
+			return bad("C call Signature lists %d result words; a C call returns one word or a 128-bit integer's two 64-bit WordUnsigned halves", len(sig.Results))
+		case len(sig.Results) != 0 && sig.Results[0].Bits != width:
 			return bad("call Signature result (kind %d, %d bits) differs from the call's %d bits", sig.Results[0].Kind, sig.Results[0].Bits, width)
+		}
+		if len(sig.Results) > 1 {
+			// Its further results' OpCallResults come next (callResult).
+			c.projCall, c.projNext, c.projResults = index, 1, sig.Results
 		}
 		if ins.Op == ir.OpCallC {
 			for _, words := range [2][]abi.Word{sig.Params, sig.Results} {
@@ -1213,7 +1241,7 @@ func (c *streamChecker) callSignature(index int, ins *ir.Instruction, width uint
 				equal = equal && n+1 < len(ins.Args) && w == abi.Word{Bits: c.val(ins.Args[n+1]).width}
 			}
 		}
-		if listed && !equal || !listed && callFloats(ins) != 0 {
+		if listed && !equal || !listed && (callFloats(ins) != 0 || ins.Signature != nil && len(ins.Signature.Results) > 1) {
 			return bad("call Effect's Signature differs from the call's")
 		}
 	}
@@ -1250,27 +1278,25 @@ func checkCallEffect(o ir.Opcode, effect *abi.CallEffect, results int) error {
 		return bad("has a system call number register")
 	case results == 0:
 		return nil
-	case len(effect.ResultLocations) == 0 || len(effect.ResultLocations[0].Words) == 0:
-		return bad("describes no result")
+	case len(effect.ResultLocations) < results:
+		return bad("describes fewer results than the call returns")
 	}
-	result := abi.SingleRegister(effect.ResultLocations[0])
-	float := len(effect.Signature.Results) != 0 && effect.Signature.Results[0].Kind == abi.WordFloat
-	if result == "" || float && result == "ST0" {
-		// A 386 cdecl float result arrives in x87 ST0, which no clobber
-		// list names.
-		return nil
-	}
-	for _, name := range effect.ClobberedRegisters {
-		if name == result {
-			return nil
+	for k := range results {
+		if len(effect.ResultLocations[k].Words) == 0 {
+			return bad("describes no result")
+		}
+		result := abi.SingleRegister(effect.ResultLocations[k])
+		float := k < len(effect.Signature.Results) && effect.Signature.Results[k].Kind == abi.WordFloat
+		if result == "" || float && result == "ST0" {
+			// A 386 cdecl float result arrives in x87 ST0, which no
+			// clobber list names; a stack result needs none.
+			continue
+		}
+		if !slices.Contains(effect.ClobberedRegisters, result) && !(float && slices.Contains(effect.ClobberedFPRegisters, result)) {
+			return bad("does not clobber its result register")
 		}
 	}
-	for _, name := range effect.ClobberedFPRegisters {
-		if float && name == result {
-			return nil
-		}
-	}
-	return bad("does not clobber its result register")
+	return nil
 }
 
 // vector is ir's validateVectorInstruction.
@@ -1443,15 +1469,15 @@ func (c *streamChecker) step(step *ir.ControlStep, b int32, parameters int) erro
 		}
 	}
 	if len(step.ResultParts) != 0 {
-		if step.Term != ir.TermReturn || len(step.ResultParts) != 2 || step.ResultParts[0] != step.Result || step.ResultParts[0] == step.ResultParts[1] {
-			return checkInvalid(-1, 0, "segment %d: ResultParts must be two distinct values starting with Result on a return", b)
+		if step.Term != ir.TermReturn || len(step.ResultParts) < 2 || len(step.ResultParts) > 32 || step.ResultParts[0] != step.Result {
+			return checkInvalid(-1, 0, "segment %d: ResultParts must be 2 to 32 values starting with Result on a return", b)
 		}
 		for _, id := range step.ResultParts {
 			if err := value(id, "ResultParts operand"); err != nil {
 				return err
 			}
-			if c.val(id).valueType() != ir.Scalar(64) {
-				return checkInvalid(-1, 0, "segment %d: ResultParts operand %d must be a 64-bit scalar", b, id)
+			if t := c.val(id).valueType(); t.Kind != ir.ScalarKind || t.LaneBits > 64 {
+				return checkInvalid(-1, 0, "segment %d: ResultParts operand %d must be a scalar of at most 64 bits", b, id)
 			}
 		}
 	}
@@ -1474,25 +1500,24 @@ func (c *streamChecker) step(step *ir.ControlStep, b int32, parameters int) erro
 		if c.val(step.Result).valueType().Kind != ir.ScalarKind {
 			return checkInvalid(step.Result, 0, "segment %d: returned value must be a scalar", b)
 		}
+		values := step.ResultParts
+		if len(values) == 0 {
+			values = []int{step.Result}
+		}
 		if results := c.sig.Results; results != nil {
-			pair := len(results) == 2
-			switch {
-			case len(step.ResultParts) != 0 && !pair:
-				return checkInvalid(-1, 0, "a 128-bit return does not match the %d result words of Signature", len(results))
-			case len(step.ResultParts) == 0 && len(results) != 1:
-				return checkInvalid(-1, 0, "a return of one value does not match the %d result words of Signature", len(results))
-			case len(step.ResultParts) == 0 && c.val(step.Result).width != results[0].Bits:
-				return checkInvalid(-1, 0, "a returned value's width differs from the %d-bit result word of Signature", results[0].Bits)
+			if len(values) != len(results) {
+				return checkInvalid(-1, 0, "a return of %d values does not match the %d result words of Signature", len(values), len(results))
+			}
+			for k, id := range values {
+				if c.val(id).width != results[k].Bits {
+					return checkInvalid(-1, 0, "returned value %d's width differs from the %d-bit result word %d of Signature", id, results[k].Bits, k)
+				}
 			}
 		}
-		if len(step.ResultParts) != 0 {
-			c.wideReturn = true
-		} else {
-			c.scalarReturn = true
+		if c.returnCount != 0 && len(values) != c.returnCount {
+			return checkInvalid(-1, 0, "segment %d: returns %d values where an earlier return returns %d; every return returns as many", b, len(values), c.returnCount)
 		}
-		if c.wideReturn && c.scalarReturn {
-			return checkInvalid(-1, 0, "segment %d: every return must be 128-bit (ResultParts) or none may be", b)
-		}
+		c.returnCount = len(values)
 	case ir.TermTailCall:
 		if t := c.val(step.Args[0]).valueType(); t.Kind != ir.ScalarKind || t.LaneBits != 32 && t.LaneBits != 64 {
 			return checkInvalid(-1, 0, "segment %d: tail call target %d must be a 32- or 64-bit scalar", b, step.Args[0])
@@ -1750,7 +1775,7 @@ func (c *streamChecker) finish() error {
 		}
 		incoming[block(l)]++
 	}
-	if c.tails && c.wideReturn {
+	if c.tails && c.returnCount > 1 {
 		return checkInvalid(-1, 0, "a program with a tail call returns a scalar, not ResultParts")
 	}
 	for l := 0; l < labels; l++ {
@@ -1775,14 +1800,16 @@ func (c *streamChecker) finishSingle() error {
 	if r < 0 || r >= n || !c.val(r).value() {
 		return checkInvalid(-1, 0, "Result %d must produce a value", r)
 	}
-	if c.nParts != 0 {
-		parts := c.parts
-		if c.nParts != 2 || parts[0] != r || parts[1] < 0 || parts[1] >= n || parts[0] == parts[1] {
-			return checkInvalid(-1, 0, "ResultParts must be two distinct in-range values starting with Result, outside control flow")
+	if parts := c.parts; len(parts) != 0 {
+		if len(parts) < 2 || len(parts) > 32 || parts[0] != r {
+			return checkInvalid(-1, 0, "ResultParts must be 2 to 32 values starting with Result, outside control flow")
 		}
 		for _, id := range parts {
-			if !c.val(id).value() || c.val(id).valueType() != ir.Scalar(64) {
-				return checkInvalid(id, 0, "ResultParts operand must be a 64-bit scalar value")
+			if id < 0 || id >= n || !c.val(id).value() {
+				return checkInvalid(-1, 0, "ResultParts operand %d must be a value in range", id)
+			}
+			if t := c.val(id).valueType(); t.Kind != ir.ScalarKind || t.LaneBits > 64 {
+				return checkInvalid(id, 0, "ResultParts operand must be a scalar of at most 64 bits")
 			}
 		}
 	}
@@ -2103,8 +2130,37 @@ func checkSegmentSignature(seg *ir.Segment) error {
 			return checkInvalid(-1, 0, "Signature result %d (kind %d, %d bits) is not a valid word", i, w.Kind, w.Bits)
 		}
 	}
-	if len(sig.Results) > 1 && (len(sig.Results) != 2 || sig.Results[0] != abi.Word{Bits: 64} || sig.Results[1] != abi.Word{Bits: 64}) {
-		return checkInvalid(-1, 0, "Signature lists %d result words; a function returns one word or a 128-bit result's two 64-bit WordUnsigned halves", len(sig.Results))
+	if len(sig.Results) > 32 {
+		return checkInvalid(-1, 0, "Signature lists %d result words; a function returns at most 32", len(sig.Results))
 	}
 	return nil
+}
+
+// callResult checks instruction index (ins, of width) where the OpCallResult
+// projCall's next result needs, or an OpCallResult: ir's validateCallResult
+// and the converse rule of validateCallSignature, that every further result
+// of a call has its projection directly after it.
+func (c *streamChecker) callResult(index int, ins *ir.Instruction, width uint8) error {
+	if c.projCall < 0 {
+		return checkInvalid(index, ins.Op, "call result %d does not directly follow its call %d and the call's earlier results", ins.Imm, ins.A)
+	}
+	call, k := c.projCall, c.projNext
+	if ins.Op != ir.OpCallResult || ins.A != call || ins.Imm != uint64(k) {
+		c.projCall = -1
+		return checkInvalid(call, 0, "call result %d has no OpCallResult at %d, directly after the call and its earlier results", k, call+k)
+	}
+	if w := c.projResults[k]; w.Bits != width || ins.Type != (ir.Type{}) && ins.Type != ir.Scalar(w.Bits) {
+		c.projCall = -1
+		return checkInvalid(index, ins.Op, "call result %d has %d bits; the call's Signature lists %d", k, width, w.Bits)
+	}
+	if c.projNext++; c.projNext == len(c.projResults) {
+		c.projCall, c.projResults = -1, nil
+	}
+	return nil
+}
+
+// integerPairWords reports whether words are the two 64-bit WordUnsigned
+// halves of a 128-bit integer.
+func integerPairWords(words []abi.Word) bool {
+	return len(words) == 2 && words[0] == abi.Word{Bits: 64} && words[1] == abi.Word{Bits: 64}
 }

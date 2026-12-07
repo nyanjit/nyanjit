@@ -84,8 +84,11 @@ func TestPPC64PairLocationsKeepLogicalLowFirst(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := goProfile.ClassifyEntry(abi.Signature{Results: unsignedWords(2, 64)}); !errors.Is(err, abi.ErrInvalidSpec) {
-			t.Fatalf("Go pair result = %v", err)
+		// A Go function returns two words in Go's first two integer
+		// registers, which are R3 and R4 on ppc64le too.
+		if layout, err := goProfile.ClassifyEntry(abi.Signature{Results: unsignedWords(2, 64)}); err != nil ||
+			abi.SingleRegister(layout.Results[0]) != "R3" || abi.SingleRegister(layout.Results[1]) != "R4" {
+			t.Fatalf("Go two results = %+v, %v", layout, err)
 		}
 	}
 }

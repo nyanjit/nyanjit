@@ -177,7 +177,7 @@ const (
 	// TermBranch continues at To with Args when Predicate holds, and at
 	// Other with OtherArgs otherwise.
 	TermBranch
-	// TermReturn returns Result, or the 128-bit pair ResultParts.
+	// TermReturn returns Result, or the several values ResultParts.
 	TermReturn
 	// Tail calls (§9).
 	//
@@ -228,7 +228,10 @@ type ControlStep struct {
 	LeaveEnd         int
 	// Result is ignored on TermJump steps and labels.
 	Result int
-	// ResultParts contains low and high 64-bit IDs for a 128-bit return.
+	// ResultParts lists the values of a return of several result words, 2
+	// to 32 starting with Result: a 128-bit result's low and high 64-bit
+	// halves, or a Go-ABI function's results. Every return of a function
+	// returns as many values.
 	ResultParts []int
 	Arity       int
 	Values      []int

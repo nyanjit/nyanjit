@@ -342,12 +342,13 @@ func (pb *ProgramBuilder) Switch(from Block, selector int, cases []Block, otherw
 	}
 }
 
-// Return ends block from by returning values, which match the declared
-// Results. One value is a scalar result; two values return a 128-bit result
-// as its low and high 64-bit halves. Other counts are not supported yet.
+// Return ends block from by returning values, 1 to 32 of them, which match
+// the declared Results. One value is a scalar result; two 64-bit values are
+// a 128-bit result's low and high halves, or in a Go-ABI function two
+// results, and a Go-ABI function may return more.
 func (pb *ProgramBuilder) Return(from Block, values ...int) {
-	if pb.err == nil && len(values) != 1 && len(values) != 2 {
-		pb.fail("Return takes one value or two halves, not %d", len(values))
+	if pb.err == nil && (len(values) == 0 || len(values) > maxResultWords) {
+		pb.fail("Return takes 1 to %d values, not %d", maxResultWords, len(values))
 		return
 	}
 	pb.terminate(from, TermReturn, [2]Block{}, [2][]int{}, nil, values)
@@ -571,7 +572,7 @@ func (pb *ProgramBuilder) Seal() (*SealedProgram, error) {
 			step.Args = remapAll(block.args[0])
 		case TermReturn:
 			step.Result = remap(block.result[0])
-			if len(block.result) == 2 {
+			if len(block.result) > 1 {
 				step.ResultParts = remapAll(block.result)
 			}
 		}

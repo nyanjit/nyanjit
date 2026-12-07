@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/execution"
 	"github.com/moriyoshi/nyanjit/backend/machine"
 	"github.com/moriyoshi/nyanjit/ir"
@@ -142,7 +143,7 @@ func (s *irGoTargetSource) targetVariable(id int, work []int) ([]int, bool) {
 	return append(work, v.Initial[0]), true
 }
 
-func callableGoTargets(b *loweringInput, registerBits uint8) ([]execution.GoCallTarget, [][]uint64, error) {
+func callableGoTargets(b *loweringInput, registerBits uint8) ([]execution.GoCallTarget, [][][]uint64, error) {
 	// Prove the bound, validated source before promotion/threading replace
 	// snapshots with label parameters. The finite-entry property survives
 	// those semantics-preserving rewrites; their incidental SSA shape does not.
@@ -154,13 +155,10 @@ func callableGoTargets(b *loweringInput, registerBits uint8) ([]execution.GoCall
 		return nil, nil, ErrInvalidFunction
 	}
 	var sites []goCallSite
-	for _, ins := range source.Instructions {
-		if ins.Op == ir.OpCallGo {
-			words := 0
-			for _, arg := range ins.Args[1:] {
-				words += callArgumentWords(registerBits, instructionBits(source.Instructions[arg]))
-			}
-			sites = append(sites, goCallSite{target: ins.Args[0], signature: goCallSignature(len(ins.Args)-1, words, callFloats(&ins))})
+	for i := range source.Instructions {
+		if ins := &source.Instructions[i]; ins.Op == ir.OpCallGo {
+			sig := effectiveCallSignature(ins, func(id int) uint8 { return instructionBits(source.Instructions[id]) })
+			sites = append(sites, goCallSite{target: ins.Args[0], signature: goCallSignature(sig)})
 		}
 	}
 	if len(sites) == 0 {
@@ -172,15 +170,51 @@ func callableGoTargets(b *loweringInput, registerBits uint8) ([]execution.GoCall
 // goCallSite is one OpCallGo: its target operand and its signature.
 type goCallSite struct {
 	target    int
-	signature uint64
+	signature []uint64
 }
 
-// goCallSignature packs a Go call's signature as Bind compares it with a
-// generated callee's (backend/execution's callSignature, which this must
-// match): the argument count, the native argument words, one result word
-// and the float marks of the arguments (the first eight) and the result.
-func goCallSignature(arity, words int, floats floatPassing) uint64 {
-	return uint64(arity)&0xff | uint64(words)&0xff<<8 | 1<<16 | uint64(floats)&0xff<<24 | uint64(floats)>>62<<32
+// effectiveCallSignature returns the Signature of OpCallC or OpCallGo ins:
+// its own, or for none WordUnsigned arguments of their widths (width gives a
+// value's) and one WordUnsigned result of the call's width.
+func effectiveCallSignature(ins *ir.Instruction, width func(int) uint8) abi.Signature {
+	if ins.Signature != nil {
+		return *ins.Signature
+	}
+	sig := abi.Signature{Params: make([]abi.Word, len(ins.Args)-1), Results: []abi.Word{{Bits: instructionBits(*ins)}}}
+	for k, id := range ins.Args[1:] {
+		sig.Params[k] = abi.Word{Bits: width(id)}
+	}
+	return sig
+}
+
+// goCallSignature encodes a Go call's Signature as Bind compares it with a
+// generated callee's, exactly as backend/execution's callSignature does,
+// which this must match: a header word with the parameter and result word
+// counts (bits 0-7 and 8-15; bit 16, a callee's pointer parameter live
+// across a call, is never set for a call), then four bits per word, the
+// parameters and then the results, sixteen to a uint64: the kind in the low
+// two bits and the width (8, 16, 32, 64 bits as 0-3) above them.
+func goCallSignature(sig abi.Signature) []uint64 {
+	n := len(sig.Params) + len(sig.Results)
+	encoded := make([]uint64, 1+(n+15)/16)
+	encoded[0] = uint64(len(sig.Params))&0xff | uint64(len(sig.Results))&0xff<<8
+	k := 0
+	for _, words := range [2][]abi.Word{sig.Params, sig.Results} {
+		for _, w := range words {
+			width := uint64(0)
+			switch w.Bits {
+			case 16:
+				width = 1
+			case 32:
+				width = 2
+			case 64:
+				width = 3
+			}
+			encoded[1+k/16] |= (uint64(w.Kind)&3 | width<<2) << (4 * (k % 16))
+			k++
+		}
+	}
+	return encoded
 }
 
 // callArgumentWords is the native words an argument of bits takes on a
@@ -196,10 +230,10 @@ func callArgumentWords(registerBits, bits uint8) int {
 // each, the signatures of the calls that may reach it, which Bind checks
 // against a generated target's (goCallSignatureBindings). When every site
 // has one signature, one proof serves them all.
-func proveGoCallTargets(source goTargetSource, sites []goCallSite) ([]execution.GoCallTarget, [][]uint64, error) {
+func proveGoCallTargets(source goTargetSource, sites []goCallSite) ([]execution.GoCallTarget, [][][]uint64, error) {
 	uniform := true
 	for _, site := range sites {
-		uniform = uniform && site.signature == sites[0].signature
+		uniform = uniform && slices.Equal(site.signature, sites[0].signature)
 	}
 	if uniform {
 		proof := goTargetProof{source: source}
@@ -208,14 +242,14 @@ func proveGoCallTargets(source goTargetSource, sites []goCallSite) ([]execution.
 				return nil, nil, err
 			}
 		}
-		signatures := make([][]uint64, len(proof.targets))
+		signatures := make([][][]uint64, len(proof.targets))
 		for k := range signatures {
-			signatures[k] = []uint64{sites[0].signature}
+			signatures[k] = [][]uint64{sites[0].signature}
 		}
 		return proof.targets, signatures, nil
 	}
 	var targets []execution.GoCallTarget
-	var signatures [][]uint64
+	var signatures [][][]uint64
 	index := make(map[execution.GoCallTarget]int)
 	for _, site := range sites {
 		proof := goTargetProof{source: source}
@@ -230,7 +264,7 @@ func proveGoCallTargets(source goTargetSource, sites []goCallSite) ([]execution.
 				targets = append(targets, target)
 				signatures = append(signatures, nil)
 			}
-			if !slices.Contains(signatures[k], site.signature) {
+			if !slices.ContainsFunc(signatures[k], func(s []uint64) bool { return slices.Equal(s, site.signature) }) {
 				signatures[k] = append(signatures[k], site.signature)
 			}
 		}
@@ -241,13 +275,16 @@ func proveGoCallTargets(source goTargetSource, sites []goCallSite) ([]execution.
 // goCallSignaturePrefix begins the bindings by which the symbol resolver
 // gives Bind the signatures of the calls to each GoCallTarget (see
 // backend/execution's takeCallSignatures, which this must match):
-// prefix + "<k>.<n>" is the n-th signature of the k-th target.
+// prefix + "<k>.<n>.<w>" is word w of the n-th signature of the k-th
+// target, and prefix + "live" marks an entry whose WordPointer parameter is
+// live across a call (goCallPointerLive there).
 const goCallSignaturePrefix = "nyanjit.gocall."
 
-// goCallSignatureBindings returns resolve with the signatures added to the
-// bindings it returns.
-func goCallSignatureBindings(resolve execution.SymbolResolver, signatures [][]uint64) execution.SymbolResolver {
-	if len(signatures) == 0 {
+// goCallSignatureBindings returns resolve with the signatures, and the mark
+// of a pointer parameter live across a call, added to the bindings it
+// returns.
+func goCallSignatureBindings(resolve execution.SymbolResolver, signatures [][][]uint64, pointerLive bool) execution.SymbolResolver {
+	if len(signatures) == 0 && !pointerLive {
 		return resolve
 	}
 	return func(relocations []machine.Relocation, bindings map[string]uint64) (map[string]uint64, error) {
@@ -261,8 +298,13 @@ func goCallSignatureBindings(resolve execution.SymbolResolver, signatures [][]ui
 		}
 		for k, list := range signatures {
 			for n, signature := range list {
-				out[goCallSignaturePrefix+strconv.Itoa(k)+"."+strconv.Itoa(n)] = signature
+				for w, word := range signature {
+					out[goCallSignaturePrefix+strconv.Itoa(k)+"."+strconv.Itoa(n)+"."+strconv.Itoa(w)] = word
+				}
 			}
+		}
+		if pointerLive {
+			out[goCallSignaturePrefix+"live"] = 1
 		}
 		return out, nil
 	}

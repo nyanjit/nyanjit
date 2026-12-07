@@ -374,6 +374,11 @@ func TestBaselineManagedCorpus(t *testing.T) {
 		}
 		for _, flavor := range []abi.Flavor{abi.C, abi.Go} {
 			f := compile.Func{ABI: flavor, Context: compile.ContextGoManaged, Stack: stack, AssumePointerFree: true}
+			if flavor == abi.Go && len(p.ResultParts()) != 0 {
+				// A Go function returns the words as two results, which
+				// CallPair does not copy (Func does; multi_result tests).
+				continue
+			}
 			if flavor == abi.Go {
 				native := native
 				native.ABI = abi.Go

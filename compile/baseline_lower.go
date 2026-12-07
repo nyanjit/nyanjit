@@ -174,6 +174,9 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 			return s.call(e, i, r)
 		}
 		return e.call(i, r)
+	case ir.OpCallResult:
+		// The call bound it (bindCallResults).
+		return nil
 	case ir.OpCheckpoint:
 		return e.lowerCheckpoint(i, r)
 	case ir.OpCheckpointStart:
@@ -416,7 +419,7 @@ func (e *baselineEngine) setVar(i uint32, r *bRec, k int) {
 
 // callEffect returns the effect of call record r, checking a custom effect
 // against the target's convention as Lower does.
-func (e *baselineEngine) callEffect(r *bRec) (abi.CallEffect, error) {
+func (e *baselineEngine) callEffect(i uint32, r *bRec) (abi.CallEffect, error) {
 	kind, flavor := abi.FunctionCall, abi.C
 	switch r.op {
 	case ir.OpSyscall:
@@ -425,7 +428,11 @@ func (e *baselineEngine) callEffect(r *bRec) (abi.CallEffect, error) {
 		flavor = abi.Go
 	}
 	floats := e.callFloats(r)
+	multi := e.multiCall(i)
 	effect, err := baselineCall(e.target.architecture, kind, flavor, int(r.n)-1, floats)
+	if multi != nil && err == nil {
+		effect, err = e.multiCallEffect(r, kind, flavor, floats, multi)
+	}
 	if err != nil {
 		return effect, err
 	}
@@ -435,6 +442,7 @@ func (e *baselineEngine) callEffect(r *bRec) (abi.CallEffect, error) {
 	custom := &e.effects[r.imm]
 	mismatch := kind != abi.FunctionCall || custom.Kind != abi.FunctionCall || custom.ABI != flavor ||
 		custom.Architecture != effect.Architecture || resultWordRegister(custom) != resultWordRegister(&effect) ||
+		multi != nil && !slices.Equal(custom.ResultRegisters, effect.ResultRegisters) ||
 		custom.NumberRegister != "" || custom.RequiresCallStack != effect.RequiresCallStack ||
 		custom.StackAlignment != effect.StackAlignment || len(custom.ArgumentRegisters) != len(effect.ArgumentRegisters)
 	if !mismatch {
@@ -447,7 +455,11 @@ func (e *baselineEngine) callEffect(r *bRec) (abi.CallEffect, error) {
 			}
 		}
 		// The FP result register is an FP clobber.
-		mismatch = mismatch || !resultClobbered(custom, floats.ResultBits() != 0)
+		if multi != nil {
+			mismatch = mismatch || !resultsClobbered(custom, multi.Results)
+		} else {
+			mismatch = mismatch || !resultClobbered(custom, floats.ResultBits() != 0)
+		}
 	}
 	if mismatch {
 		return effect, callEffectMismatch(newMachineTarget(e.options))
@@ -503,10 +515,11 @@ func (e *baselineEngine) call(i uint32, r *bRec) error {
 	if e.options.Stack != abi.StackPlatform {
 		return ErrStackRequired
 	}
-	effect, err := e.callEffect(r)
+	effect, err := e.callEffect(i, r)
 	if err != nil {
 		return err
 	}
+	multi := e.multiCall(i)
 	// A Go-managed C call goes through a Go gateway, which takes the
 	// target as its first argument; with float passing, after the adapter
 	// (baselineFloatBridge).
@@ -514,6 +527,9 @@ func (e *baselineEngine) call(i uint32, r *bRec) error {
 	bridge, first := e.options.ManagedCalls && r.op == ir.OpCallC, 1
 	adapter := -1
 	if bridge {
+		if multi != nil {
+			return limitf("a 128-bit C call result (two result words) in a Go-managed function, whose C calls go through a gateway that returns one word")
+		}
 		if effect, err = e.bridgeEffect(r); err != nil {
 			return err
 		}
@@ -689,6 +705,9 @@ func (e *baselineEngine) call(i uint32, r *bRec) error {
 			e.advance(v, a.argNu[int(r.x)+j])
 		}
 	}
+	if multi != nil {
+		return e.bindCallResults(i, r, &effect, multi)
+	}
 	if a.vs[i].next != noValue {
 		res, ok := e.arch.register(resultRegister(&effect))
 		if !ok {
@@ -832,18 +851,17 @@ func (e *baselineEngine) terminate(b int32) error {
 			if err := s.returnValue(e, blk); err != nil {
 				return err
 			}
+		} else if parts := e.returnParts(blk); parts != nil {
+			if err := e.returnResults(parts); err != nil {
+				return err
+			}
 		} else if f := &e.floatEntry; f.result >= 0 {
 			e.addFloatMove(int16(f.result), blk.result, e.floatMoveFlags(f.result, blk.result, false))
 			e.resolveMoves()
 		} else {
 			e.addMove(int16(e.m.results[0]), blk.result)
-			if blk.parts {
-				e.addMove(int16(e.m.results[1]), blk.resultHi)
-			}
 			e.resolveMoves()
-			if !blk.parts {
-				e.signExtendResult(e.m.results[0])
-			}
+			e.signExtendResult(e.m.results[0])
 		}
 		if a.next >= 0 {
 			e.put(bPhys{k: pkJump, imm: uint64(a.epilogue)})

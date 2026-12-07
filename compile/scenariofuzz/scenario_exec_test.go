@@ -195,7 +195,16 @@ func runScenarioTests(t *testing.T, goCall bool) {
 						t.Fatal(e)
 					}
 					u, e := compile.Lower(target, p, f)
-					if shape == 18 && (goCall || runtime.GOARCH == "386") && errors.Is(e, compile.ErrBackendLimit) {
+					if shape == 18 && (goCall || runtime.GOARCH == "386") && errors.Is(e, compile.ErrBackendLimit) ||
+						shape == 18 && goCall && errors.Is(e, compile.ErrUnsupported) && strings.Contains(e.Error(), "Go 1.27") {
+						c.Refused++
+						c.Refusals["wide-result-entry"]++
+						continue
+					}
+					if shape == 18 && goCall && e == nil {
+						// A Go function returns the two words as two
+						// results, which CallPair does not read
+						// (compile/multi_result_linux_test.go runs them).
 						c.Refused++
 						c.Refusals["wide-result-entry"]++
 						continue

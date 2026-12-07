@@ -75,22 +75,70 @@ func floatRegisters(architecture string, flavor Flavor, integer []string, params
 	return arguments
 }
 
+// goIntegerResults returns the integer registers of Go's register ABI
+// (ABIInternal) on architecture, in assignment order, as far as nyanjit
+// passes Go words in them (MaxGoCallArgumentsFor): arguments and results
+// both take them from the first. 386 has none.
+func goIntegerResults(architecture string) []string {
+	switch architecture {
+	case "amd64":
+		return []string{"RAX", "RBX", "RCX", "RDI", "RSI", "R8", "R9"}
+	case "arm64":
+		return registerNamesX[:9]
+	case "riscv64":
+		return []string{"X10", "X11", "X12", "X13", "X14", "X15", "X16", "X17", "X8"}
+	case "ppc64le":
+		return []string{"R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10", "R14", "R15", "R16", "R17"}
+	case "loong64":
+		return []string{"R4", "R5", "R6", "R7", "R8", "R9", "R10", "R11", "R12", "R13", "R14", "R15", "R16", "R17", "R18", "R19"}
+	}
+	return nil
+}
+
+// goResultsFit reports whether a Go boundary on architecture can return
+// results: integer and pointer words within the Go integer registers
+// nyanjit uses (goIntegerResults), at most eight float words, and on 386
+// at most nine words in the ABI0 result area. One word always fits.
+func goResultsFit(architecture string, results []Word) bool {
+	if len(results) <= 1 {
+		return true
+	}
+	if architecture == "386" {
+		return len(results) <= maxGo386Words
+	}
+	floats := floatWords(results)
+	return floats <= maxFloatArguments && len(results)-floats <= len(goIntegerResults(architecture))
+}
+
 // resultLocations places results in a register convention: a float word in
 // the FP result register, an integer or pointer word in the integer result
 // register, and the second word of a 128-bit integer in its high register.
+// Go results take the Go integer and FP sequences from their first
+// registers, each word the next register of its class.
 func resultLocations(architecture string, flavor Flavor, results []Word) ([]string, []ValueLocation) {
 	if len(results) == 0 {
 		return nil, nil
 	}
-	_, fp, _ := floatConvention(architecture, flavor)
+	fpArguments, fp, _ := floatConvention(architecture, flavor)
 	integer := integerResults(architecture)
+	goIntegers := goIntegerResults(architecture)
 	names := make([]string, len(results))
 	locations := make([]ValueLocation, len(results))
 	words := make([]WordLocation, len(results))
+	nextGP, nextFP := 0, 0
 	for i, w := range results {
 		name := integer[min(i, 1)]
 		if w.Kind == WordFloat {
 			name = fp
+		}
+		if flavor == Go && len(results) > 1 {
+			if w.Kind == WordFloat {
+				name = fpArguments[nextFP]
+				nextFP++
+			} else {
+				name = goIntegers[nextGP]
+				nextGP++
+			}
 		}
 		names[i] = name
 		words[i] = WordLocation{Storage: Register, Register: name}

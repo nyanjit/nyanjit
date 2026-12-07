@@ -90,12 +90,12 @@ func TestWideReturnWordOrderWithoutStack(t *testing.T) {
 		t.Fatal(err)
 	}
 	clone := program.Clone()
-	clone.ResultParts[1] = clone.ResultParts[0]
-	if program.ResultParts[0] == program.ResultParts[1] {
+	clone.ResultParts[1] = len(clone.Instructions)
+	if program.ResultParts[1] == len(program.Instructions) {
 		t.Fatal("Clone shared result parts with source")
 	}
 	if err := clone.Validate(); err == nil {
-		t.Fatal("Validate accepted duplicate result parts")
+		t.Fatal("Validate accepted a result part out of range")
 	}
 	code, err := compileCode(program, compile.TargetSpec{}, compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackNoUse}})
 	if err != nil {
@@ -160,7 +160,7 @@ func TestWideReturnAcrossLabels(t *testing.T) {
 	clone := program.Clone()
 	for i := range clone.Control.Steps {
 		if len(clone.Control.Steps[i].ResultParts) == 2 {
-			clone.Control.Steps[i].ResultParts[1] = clone.Control.Steps[i].ResultParts[0]
+			clone.Control.Steps[i].ResultParts[1] = len(clone.Instructions)
 			break
 		}
 	}

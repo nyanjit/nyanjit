@@ -9,6 +9,7 @@ import (
 	"github.com/moriyoshi/nyanjit/backend"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/moriyoshi/nyanjit/ir"
 )
 
 // Float passing (the WordFloat words of the entry Signature and of OpCallC
@@ -23,12 +24,15 @@ import (
 // extends narrow WordSigned ones at C boundaries).
 
 // validateEntrySignature checks the entry Signature sig against what
-// lowering for options supports: at most eight float parameters and no
-// pointer result in a C entry. The IR validation has checked the words
-// against the program's widths. A WordPointer lowers as an integer word of
-// its width in this version, so a program built on a 64-bit host with
-// PointerParam still lowers for 386 as before, its pointer taking two words.
-func validateEntrySignature(sig abi.Signature, options compileOptions) error {
+// lowering for options supports: at most eight float parameters, no
+// pointer result in a C entry, and WordPointer words of the target's
+// pointer width (checkPointerWidth). The IR validation has checked the
+// words against the program's widths. typed reports the parameters with a
+// ParameterTypes entry.
+func validateEntrySignature(sig abi.Signature, options compileOptions, typed func(int) bool) error {
+	if err := checkPointerWidths(options, sig, typed); err != nil {
+		return err
+	}
 	if n := floatWordCount(sig.Params); n > 8 {
 		return fmt.Errorf("%d float parameters exceed 8: %w", n, ErrBackendLimit)
 	}
@@ -201,10 +205,51 @@ func applyFloatReport(report *abi.EmissionReport, sig abi.Signature) error {
 			report.ArgumentLocations[i] = abi.RegisterValue(name)
 		}
 	}
-	if floats.ResultBits() != 0 && (report.Architecture != "386" || report.ABI == abi.C) {
+	if floats.ResultBits() != 0 && len(sig.Results) == 1 && (report.Architecture != "386" || report.ABI == abi.C) {
 		result := resultLocation(&effect)
 		report.ResultLocations = []abi.ValueLocation{result}
 		report.ResultRegisters = []string{abi.SingleRegister(result)}
+	}
+	return nil
+}
+
+// targetPointerBits is the pointer width of the target of options.
+func targetPointerBits(options compileOptions) uint8 {
+	if targetArchitecture(options) == "386" {
+		return 32
+	}
+	return 64
+}
+
+// checkPointerWidths rejects a WordPointer word of sig that is not the
+// target's pointer width, except a parameter typed reports (one with a
+// ParameterTypes entry, from PointerParam, ValueParam or SliceParam), which
+// a 64-bit host records at its width and a 32-bit target then lowers as a
+// 64-bit integer word: such a program, cross-lowered, runs only where it
+// was built.
+func checkPointerWidths(options compileOptions, sig abi.Signature, typed func(int) bool) error {
+	bits := targetPointerBits(options)
+	for k, w := range sig.Params {
+		if w.Kind == abi.WordPointer && w.Bits != bits && (typed == nil || !typed(k)) {
+			return fmt.Errorf("parameter %d is a %d-bit WordPointer; %s pointers have %d bits: %w", k, w.Bits, targetArchitecture(options), bits, ErrInvalidFunction)
+		}
+	}
+	for k, w := range sig.Results {
+		if w.Kind == abi.WordPointer && w.Bits != bits {
+			return fmt.Errorf("result word %d is a %d-bit WordPointer; %s pointers have %d bits: %w", k, w.Bits, targetArchitecture(options), bits, ErrInvalidFunction)
+		}
+	}
+	return nil
+}
+
+// checkCallPointerWidths applies checkPointerWidths to call ins's
+// Signature, whose every word must have the target's pointer width.
+func checkCallPointerWidths(options compileOptions, ins *ir.Instruction) error {
+	if ins.Signature == nil || ins.Op != ir.OpCallGo && ins.Op != ir.OpCallC {
+		return nil
+	}
+	if err := checkPointerWidths(options, *ins.Signature, nil); err != nil {
+		return fmt.Errorf("call: %w", err)
 	}
 	return nil
 }

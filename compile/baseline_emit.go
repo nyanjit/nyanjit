@@ -103,6 +103,10 @@ type baselineUnit struct {
 	template     *execution.Template
 	templateErr  error
 	managed      baselineGoTargets
+
+	// pointerLive: a WordPointer entry parameter is live across a call
+	// (pointer_words.go), which Bind's CallGo targets refuse.
+	pointerLive bool
 }
 
 // unit runs analysis, allocation and emission and returns the Unit.
@@ -141,6 +145,14 @@ func (e *baselineEngine) checkCallable() error {
 	}
 	if err := e.checkStorePointers(); err != nil {
 		return err
+	}
+	e.pointerLive = false
+	if e.f.Context == ContextGoManaged {
+		live, err := checkPointerWords(&baselineStackSource{e: e}, e.entrySignature())
+		if err != nil {
+			return err
+		}
+		e.pointerLive = live
 	}
 	o := &e.options
 	arch := e.target.architecture
@@ -442,10 +454,6 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		Bytes() []byte
 		Relocations() []machine.Relocation
 	})
-	o := &e.options
-	if e.partsReturns != 0 && o.ABI != abi.C {
-		return nil, limitf("a 128-bit result (two result words) in a %s-ABI function, which returns at most one word", flavorName(o.ABI))
-	}
 	entry, err := e.entryLayoutNow()
 	if err != nil {
 		return nil, err
@@ -459,11 +467,11 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		pool: slices.Clone(s.pool), poolBase: s.poolBase, tableBase: s.tableBase, vshuffles: slices.Clone(e.vshuffles), sequences: slices.Clone(e.seqs),
 		code: out.Bytes(), relocs: slices.Clone(out.Relocations()),
 		arity: len(e.params), paramTypes: e.paramTypes, finalizers: e.finalizers, boundary: e.f.Context.boundary(), native: e.target.native,
-		entry: entry, splitSlow: -1,
+		entry: entry, splitSlow: -1, pointerLive: e.pointerLive,
 		facts: baselineFacts{
 			blocks: len(e.blocks), frame: frame, slots: slots,
 			used: a.used, callers: a.callers, flags: a.flags, framedCall: a.hasCall,
-			twoResults: e.partsReturns != 0, hasCall: e.hasCall, hasGoCall: e.hasGoCall,
+			hasCall: e.hasCall, hasGoCall: e.hasGoCall,
 			hasSyscall: e.hasSyscall, hasFunctionCall: e.hasFunctionCall, fpArith: e.fpArith,
 			memRead: e.memRead, memWrite: e.memWrite, loads: e.loads, stores: e.stores,
 			storePointers: e.storePointers,
@@ -557,7 +565,6 @@ type baselineFacts struct {
 	// clobber; flags reports a flags write and framedCall a lowered call.
 	used, callers      uint64
 	flags, framedCall  bool
-	twoResults         bool
 	hasCall, hasGoCall bool
 	hasSyscall         bool
 	hasFunctionCall    bool
@@ -605,11 +612,8 @@ func (u *baselineUnit) frameReport() abi.EmissionReport {
 		ResultLocations: []abi.ValueLocation{u.entry.result}, StackBytes: f.frame,
 		Signature: u.options.signature,
 	}
-	if f.twoResults {
-		r.ResultLocations = []abi.ValueLocation{
-			abi.RegisterValue(u.arch.registerName(u.m.results[0])),
-			abi.RegisterValue(u.arch.registerName(u.m.results[1])),
-		}
+	if len(u.entry.results) > 1 {
+		r.ResultLocations = u.entry.results
 	}
 	if u.options.Stack != abi.StackPlatform && f.slots != 0 {
 		r.WorkspaceBytes = f.slots * 8
@@ -789,7 +793,7 @@ func (u *baselineUnit) templateFor(view abi.Report) (*execution.Template, error)
 			emission.Bytes, emission.Relocations = code, relocs
 		}
 		u.template = newExecutableTemplate(emission, view, u.arity, u.paramBits, u.paramTypes, u.finalizers, u.options.ABI,
-			u.boundary == boundaryForeign, false, u.boundary == boundaryExternal, nil, nil, u.options.Harden)
+			u.boundary == boundaryForeign, false, u.boundary == boundaryExternal, nil, nil, false, u.options.Harden)
 	})
 	return u.template, u.templateErr
 }
@@ -812,7 +816,9 @@ func lowerBaseline(t Target, program ir.Input, f Func, scalarize bool) (u *Unit,
 		return nil, false, err
 	}
 	source := &view
-	checkpoints = programHasCheckpoints(source)
+	// Programs the SSA pipeline cannot lower are the engine's alone,
+	// vectors scalarized.
+	checkpoints = programHasCheckpoints(source) || engineOnlyProgram(source, t.resolved().architecture, f.ABI)
 	scalarize = scalarize || checkpoints
 	u, err = lowerBaselineSource(t, program, source, f, scalarize)
 	return u, checkpoints, err

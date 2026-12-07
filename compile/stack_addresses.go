@@ -102,6 +102,11 @@ type stackValue struct {
 	// symbol marks an OpConst whose value a symbol supplies: imm is not
 	// the value.
 	symbol bool
+	// The Go pointer words of a call (pointer_words.go): ptrArgs marks the
+	// WordPointer arguments of a Go call (bit k for Args[k+1]), and
+	// ptrResult a Go call or OpCallResult whose result word is one.
+	ptrArgs   uint64
+	ptrResult bool
 }
 
 // stackMoveAlignment bounds the low address bits a goroutine stack move
@@ -228,6 +233,12 @@ func (c *stackAddressCheck) read(v int) {
 	c.reads = append(c.reads, stackUse{value: int32(v), block: c.block, role: stackRead})
 }
 
+// returned records value v that the current block's return returns as result
+// word k.
+func (c *stackAddressCheck) returned(v, k int) {
+	c.escapes = append(c.escapes, stackUse{value: int32(v), block: c.block, role: stackReturned, variable: int32(k)})
+}
+
 // escape records a value the terminator of the current block hands out.
 func (c *stackAddressCheck) escape(v int, role stackRole) {
 	c.escapes = append(c.escapes, stackUse{value: int32(v), block: c.block, role: role})
@@ -323,6 +334,16 @@ func checkStackAddresses(src stackAddressSource, managed bool) (*stackAddressChe
 // newStackAddressCheck reads the function src describes, or returns nil
 // when it takes no stack address.
 func newStackAddressCheck(src stackAddressSource) *stackAddressCheck {
+	c, sources := readStackFunction(src)
+	if !sources {
+		return nil
+	}
+	return c
+}
+
+// readStackFunction reads the function src describes, and reports whether
+// it takes a stack address.
+func readStackFunction(src stackAddressSource) (*stackAddressCheck, bool) {
 	n, nb := src.stackShape()
 	c := &stackAddressCheck{src: src, n: n}
 	c.values = make([]stackValue, n)
@@ -344,9 +365,6 @@ func newStackAddressCheck(src stackAddressSource) *stackAddressCheck {
 		}
 	}
 	c.inStart[n] = int32(len(c.inputs))
-	if !sources {
-		return nil
-	}
 	c.blockOf = make([]int32, n)
 	c.first, c.end = make([]int32, nb), make([]int32, nb)
 	for b := range nb {
@@ -358,7 +376,7 @@ func newStackAddressCheck(src stackAddressSource) *stackAddressCheck {
 		}
 	}
 	src.stackFacts(c)
-	return c
+	return c, sources
 }
 
 // stackBits normalizes a value width: 0 is 64.
@@ -823,6 +841,19 @@ func stackManagedError(format string, value int32, args ...any) error {
 // parameter is defined where its block starts, wherever its OpLabelParam
 // stands. Values are visited in order, so the error names the first one.
 func (c *stackAddressCheck) checkLiveness() error {
+	if x, call := c.liveAcrossCall(func(x int32) bool { return c.state[x] != stackClean }); x >= 0 {
+		return stackManagedError("is live across the call at value %d", x, call)
+	}
+	return nil
+}
+
+// liveAcrossCall returns the first value that tainted marks and that is
+// live across a call, with that call, or -1: it walks back from each use
+// of such a value to its definition, and a call between them on the use's
+// block, on any block the walk passes whole, or after the definition on its
+// own block is a crossing. A label parameter is defined where its block
+// starts, wherever its OpLabelParam stands.
+func (c *stackAddressCheck) liveAcrossCall(tainted func(int32) bool) (int32, int32) {
 	nb := len(c.first)
 	// The calls of each block, in order.
 	callStart := make([]int32, nb+1)
@@ -866,7 +897,7 @@ func (c *stackAddressCheck) checkLiveness() error {
 	// The uses of every tainted value: {value, block, position}.
 	var uses [][3]int32
 	add := func(x, b, at int32) {
-		if c.valid(x) && c.state[x] != stackClean {
+		if c.valid(x) && tainted(x) {
 			uses = append(uses, [3]int32{x, b, at})
 		}
 	}
@@ -901,12 +932,12 @@ func (c *stackAddressCheck) checkLiveness() error {
 		}
 		if b == home && at > def {
 			if call := callIn(b, def, at); call >= 0 {
-				return stackManagedError("is live across the call at value %d", x, call)
+				return x, call
 			}
 			continue
 		}
 		if call := callIn(b, c.first[b]-1, at); call >= 0 {
-			return stackManagedError("is live across the call at value %d", x, call)
+			return x, call
 		}
 		work = append(work[:0], preds[predStart[b]:predStart[b+1]]...)
 		for len(work) != 0 {
@@ -918,17 +949,17 @@ func (c *stackAddressCheck) checkLiveness() error {
 			visited[p] = x
 			if p == home {
 				if call := callIn(p, def, c.end[p]); call >= 0 {
-					return stackManagedError("is live across the call at value %d", x, call)
+					return x, call
 				}
 				continue
 			}
 			if callStart[p] != callStart[p+1] {
-				return stackManagedError("is live across the call at value %d", x, calls[callStart[p]])
+				return x, calls[callStart[p]]
 			}
 			work = append(work, preds[predStart[p]:predStart[p+1]]...)
 		}
 	}
-	return nil
+	return -1, -1
 }
 
 // stackAddressCandidate reports whether a function with stack areas needs
@@ -983,6 +1014,14 @@ func (s *irStackSource) stackShape() (int, int) {
 func (s *irStackSource) stackValue(id int, inputs []int32) (stackValue, []int32) {
 	ins := &s.p.Instructions[id]
 	v := stackValue{op: ins.Op, value: ins.Op.ProducesValue(), imm: ins.Imm, variable: int32(ins.Variable), bits: selectedInstructionBits(*ins), symbol: ins.Symbol != ""}
+	switch {
+	case ins.Op == ir.OpCallGo && ins.Signature != nil:
+		v.ptrArgs, v.ptrResult = pointerWords(*ins.Signature, 0)
+	case ins.Op == ir.OpCallResult && ins.A >= 0 && ins.A < id:
+		if call := &s.p.Instructions[ins.A]; call.Op == ir.OpCallGo && call.Signature != nil {
+			_, v.ptrResult = pointerWords(*call.Signature, int(ins.Imm))
+		}
+	}
 	if ins.Op == ir.OpScopeEnter || ins.Op == ir.OpScopeLeave {
 		return v, inputs
 	}
@@ -1002,10 +1041,7 @@ func (s *irStackSource) block(label int) int {
 func (s *irStackSource) stackBlock(b int, c *stackAddressCheck) (int, int) {
 	p := s.p
 	if p.Control == nil {
-		c.escape(p.Result, stackReturned)
-		if len(p.ResultParts) == 2 {
-			c.escape(p.ResultParts[1], stackReturned)
-		}
+		returnWords(c, p.Result, p.ResultParts)
 		return 0, len(p.Instructions)
 	}
 	step := &p.Control.Steps[s.segments[b]]
@@ -1054,10 +1090,7 @@ func (s *irStackSource) stackBlock(b int, c *stackAddressCheck) (int, int) {
 		}
 		c.read(step.Selector)
 	case ir.TermReturn:
-		c.escape(step.Result, stackReturned)
-		if len(step.ResultParts) == 2 {
-			c.escape(step.ResultParts[1], stackReturned)
-		}
+		returnWords(c, step.Result, step.ResultParts)
 	case ir.TermTailCall:
 		for _, x := range step.Args {
 			c.escape(x, stackTailCall)
@@ -1126,10 +1159,17 @@ func (s *baselineStackSource) stackValue(id int, inputs []int32) (stackValue, []
 	case ir.OpGet, ir.OpSet:
 		v.variable = int32(r.x)
 	case ir.OpCallC, ir.OpCallGo, ir.OpSyscall, ir.OpCheckpointStart:
+		if sig := e.listedSignature(uint32(id)); r.op == ir.OpCallGo && sig != nil {
+			v.ptrArgs, v.ptrResult = pointerWords(*sig, 0)
+		}
 		for _, x := range e.args[r.x : r.x+uint32(r.n)] {
 			inputs = append(inputs, int32(x))
 		}
 		return v, inputs
+	case ir.OpCallResult:
+		if sig := e.listedSignature(r.x); e.recs[r.x].op == ir.OpCallGo && sig != nil {
+			_, v.ptrResult = pointerWords(*sig, int(r.imm))
+		}
 	}
 	for k, x := range [3]uint32{r.a, r.b, r.c} {
 		if k < int(shape.operands) && x != noValue {
@@ -1199,9 +1239,12 @@ func (s *baselineStackSource) stackBlock(b int, c *stackAddressCheck) (int, int)
 		}
 		c.read(int(blk.result))
 	case ir.TermReturn:
-		c.escape(int(blk.result), stackReturned)
-		if blk.parts {
-			c.escape(int(blk.resultHi), stackReturned)
+		if parts := e.returnParts(blk); parts != nil {
+			for k, v := range parts {
+				c.returned(int(v), k)
+			}
+		} else {
+			c.returned(int(blk.result), 0)
 		}
 	case ir.TermTailCall:
 		for _, x := range e.args[blk.argStart : blk.argStart+blk.nArgs] {

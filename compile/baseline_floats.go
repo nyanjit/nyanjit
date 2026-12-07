@@ -29,6 +29,12 @@ type baselineFloatEntry struct {
 	params []int8
 	result int8
 	layout abi.CallEffect
+	// results are the registers of an entry of several result words
+	// (returnResults), resultFloat a mask of its WordFloat ones; the 386
+	// stack locations are in resultLocations.
+	results         []int8
+	resultFloat     uint32
+	resultLocations []abi.ValueLocation
 }
 
 // Move flags (bMove.fl).
@@ -70,11 +76,18 @@ func baselineCall(architecture string, kind abi.CallKind, flavor abi.Flavor, cou
 // float result requires every returned value to have its width.
 func (e *baselineEngine) checkFloats() error {
 	e.options.setEntry(e.entrySignature())
-	if err := validateEntrySignature(e.options.signature, e.options); err != nil {
+	typed := func(k int) bool { return k < len(e.paramTypes) && e.paramTypes[k] != nil }
+	if err := validateEntrySignature(e.options.signature, e.options, typed); err != nil {
 		return err
 	}
 	f := &e.floatEntry
 	f.floats, f.params, f.result = e.options.Floats, f.params[:0], noReg
+	f.results, f.resultFloat, f.resultLocations = f.results[:0], 0, nil
+	if e.resultWords != 0 {
+		if err := e.checkResults(); err != nil {
+			return err
+		}
+	}
 	floats := f.floats
 	if floats == 0 {
 		return nil
@@ -88,13 +101,13 @@ func (e *baselineEngine) checkFloats() error {
 			return fmt.Errorf("float parameter %d has %d bits: %w", k, w, ErrInvalidFunction)
 		}
 	}
-	if w := floats.ResultBits(); w != 0 {
+	if w := floats.ResultBits(); w != 0 && e.resultWords == 0 {
 		for b := range e.blocks {
 			blk := &e.blocks[b]
 			if blk.term != ir.TermReturn {
 				continue
 			}
-			if blk.parts || e.valueBits(blk.result) != w {
+			if blk.nRes != 0 || e.valueBits(blk.result) != w {
 				return fmt.Errorf("a float result of %d bits returns a value of %d bits: %w", w, e.valueBits(blk.result), ErrInvalidFunction)
 			}
 		}
@@ -294,18 +307,26 @@ func (e *baselineEngine) entrySignature() abi.Signature {
 		}
 	}
 	if sig.Results == nil {
-		pair, width := false, uint8(0)
+		width := uint8(0)
+		var words []abi.Word
 		for b := range e.blocks {
 			if blk := &e.blocks[b]; blk.term == ir.TermReturn {
-				pair = pair || blk.parts
-				if !blk.parts {
+				parts := e.returnParts(blk)
+				if parts == nil {
 					width = max(width, e.valueBits(blk.result))
+					continue
+				}
+				if len(words) < len(parts) {
+					words = append(words, make([]abi.Word, len(parts)-len(words))...)
+				}
+				for k, v := range parts {
+					words[k].Bits = max(words[k].Bits, e.valueBits(v))
 				}
 			}
 		}
 		switch {
-		case pair:
-			sig.Results = []abi.Word{{Bits: 64}, {Bits: 64}}
+		case words != nil:
+			sig.Results = words
 		case width != 0:
 			sig.Results = []abi.Word{{Bits: width}}
 		default:

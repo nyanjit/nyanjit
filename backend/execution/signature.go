@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"encoding/binary"
 	"reflect"
 	"runtime"
 	"strconv"
@@ -93,10 +94,21 @@ func validWord(w abi.Word) bool {
 // validSignature checks options.Signature: well-formed words within the
 // host's entry limits, at most eight float parameters, a pointer result
 // only for Go, and at most one result word except the two 64-bit words of
-// a 128-bit C result on a 64-bit host.
+// a 128-bit C result on a 64-bit host and a Go entry's several results
+// within Go's registers (on 386 its ABI0 result area).
 func validSignature(options CodeOptions) bool {
 	sig := options.Signature
-	if len(sig.Params) > abi.MaxArgumentsFor(runtime.GOARCH) || options.argumentWords() > MaxArgumentWords || len(sig.Results) > 2 {
+	if len(sig.Params) > abi.MaxArgumentsFor(runtime.GOARCH) || options.argumentWords() > MaxArgumentWords {
+		return false
+	}
+	if len(sig.Results) > 1 && options.ABI == abi.Go {
+		if options.Foreign {
+			return false
+		}
+		if _, err := abi.ClassifyEntry(runtime.GOARCH, abi.Go, abi.Signature{Results: sig.Results}); err != nil {
+			return false
+		}
+	} else if len(sig.Results) > 2 {
 		return false
 	}
 	floats := 0
@@ -113,7 +125,7 @@ func validSignature(options CodeOptions) bool {
 			return false
 		}
 	}
-	if len(sig.Results) == 2 {
+	if len(sig.Results) == 2 && options.ABI != abi.Go {
 		pair := sig.Results[0] == abi.Word{Bits: 64} && sig.Results[1] == abi.Word{Bits: 64}
 		switch {
 		case !pair || options.ABI != abi.C || options.Foreign:
@@ -213,4 +225,52 @@ func SignatureOf(t reflect.Type) (abi.Signature, error) {
 		sig.Results = append(sig.Results, words...)
 	}
 	return sig, nil
+}
+
+// packGo386 rewrites slots, one native word per 32-bit or narrower parameter
+// word of params and two per 64-bit one, into the 386 Go ABI0 frame those
+// words make (go386Offsets): narrow words packed at their offsets, each
+// zero-extended from its width. It returns the frame's argument words. The
+// layout only differs from one word per slot when narrow words are adjacent.
+func packGo386(params []abi.Word, slots *ArgumentWords) int {
+	offsets, _ := go386Offsets(params, nil)
+	words := 0
+	packed := false
+	for k, w := range params {
+		packed = packed || offsets[k] != 4*words
+		words += nativeWords(w)
+	}
+	end := 0
+	if len(params) != 0 {
+		end = offsets[len(params)-1] + max(1, int(params[len(params)-1].Bits)/8)
+	}
+	if !packed {
+		return words
+	}
+	var frame [MaxArgumentWords * 4]byte
+	slot := 0
+	for k, w := range params {
+		off := offsets[k]
+		switch {
+		case w.Bits == 64 && nativeWords(w) == 2:
+			binary.LittleEndian.PutUint32(frame[off:], uint32(slots[slot]))
+			binary.LittleEndian.PutUint32(frame[off+4:], uint32(slots[slot+1]))
+		case w.Bits == 32:
+			binary.LittleEndian.PutUint32(frame[off:], uint32(slots[slot]))
+		case w.Bits == 16:
+			binary.LittleEndian.PutUint16(frame[off:], uint16(slots[slot]))
+		default:
+			frame[off] = byte(slots[slot])
+		}
+		slot += nativeWords(w)
+	}
+	n := (end + 3) / 4
+	for i := range slot {
+		if i < n {
+			slots[i] = uintptr(binary.LittleEndian.Uint32(frame[4*i:]))
+		} else {
+			slots[i] = 0
+		}
+	}
+	return n
 }

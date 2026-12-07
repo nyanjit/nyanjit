@@ -125,8 +125,9 @@ func PreflightCall(spec CallSpec) (CallEffect, error) {
 // validCallSignature checks spec.Signature's words for a call on
 // architecture: well-formed words, at most eight float arguments, integer
 // words only for system calls, no WordPointer for C, and at most one
-// result word or, for a C function call on a 64-bit target, the two words
-// of a 128-bit integer.
+// result word, except the results a Go function call returns in Go's
+// registers or, on 386, ABI0 stack words (goResultsFit) and, for a C
+// function call on a 64-bit target, the two words of a 128-bit integer.
 func validCallSignature(architecture string, spec CallSpec) error {
 	sig := spec.Signature
 	for _, words := range [2][]Word{sig.Params, sig.Results} {
@@ -143,8 +144,15 @@ func validCallSignature(architecture string, spec CallSpec) error {
 	if floatWords(sig.Params) > maxFloatArguments {
 		return ErrBackendLimit
 	}
-	if len(sig.Results) > 1 && (spec.Kind != FunctionCall || spec.ABI != C || architecture == "386" || !integerPair(sig.Results)) {
-		return ErrInvalidSpec
+	if len(sig.Results) > 1 {
+		switch {
+		case spec.Kind != FunctionCall:
+			return ErrInvalidSpec
+		case spec.ABI == Go && !goResultsFit(architecture, sig.Results):
+			return ErrBackendLimit
+		case spec.ABI != Go && (architecture == "386" || !integerPair(sig.Results)):
+			return ErrInvalidSpec
+		}
 	}
 	return nil
 }

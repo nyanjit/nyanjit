@@ -860,8 +860,8 @@ func (b *Builder) Branch(predicate Predicate, target Label) {
 }
 
 // Return ends the block or function with values as its results: one scalar
-// or 128-bit value, or a 128-bit result's two 64-bit halves (see
-// builder.Builder.Return).
+// or 128-bit value, a 128-bit result's two 64-bit halves, or a Go-ABI
+// function's several results (see builder.Builder.Return).
 func (b *Builder) Return(values ...Value) {
 	if b.ready() {
 		b.okDo(b.inner.Return(values...))

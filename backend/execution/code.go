@@ -43,8 +43,9 @@ type CodeOptions struct {
 	// psABI may leave it extended otherwise). Func compares it with the Go
 	// function type. An empty
 	// Results is one 64-bit WordUnsigned result word. Results holds at most
-	// one word, or the two 64-bit WordUnsigned words of a 128-bit C result
-	// on 64-bit hosts.
+	// one word, the two 64-bit WordUnsigned words of a 128-bit C result on
+	// 64-bit hosts, or a Go entry's several results (which Call and
+	// CallPair refuse with ErrResultWidth; Func returns them).
 	Signature      abi.Signature
 	WorkspaceBytes int
 	ABI            abi.Flavor
@@ -77,8 +78,10 @@ type CodeOptions struct {
 	Finalizers backend.Finalizers
 	// goCallSignatures are, for each GoCallTarget, the signatures of the
 	// calls that may reach it, which Bind takes from compile's symbol
-	// resolver (callSignature).
-	goCallSignatures [][]uint64
+	// resolver (callSignature); pointerLive marks an entry whose WordPointer
+	// parameter is live across a call (goCallPointerLive).
+	goCallSignatures [][][]uint64
+	pointerLive      bool
 }
 
 // ErrExternalCallOnly means the code may only run outside this process, for
@@ -230,7 +233,7 @@ func prepareCode(code []byte, options CodeOptions, register FrameRegistrar, relo
 		if target.Symbol != "" {
 			return mapping{}, ErrInvalidCodeOptions
 		}
-		var signatures []uint64
+		var signatures [][]uint64
 		if k < len(options.goCallSignatures) {
 			signatures = options.goCallSignatures[k]
 		}
@@ -453,8 +456,10 @@ func (c *Code) callWords(pair bool, args []uintptr) (uintptr, uintptr, error) {
 	if len(args) != c.argumentWords() {
 		return 0, 0, ErrArity
 	}
+	// Call and CallPair copy one or two result words: a Go entry of
+	// several results is reached through Func or LeafFunc.
 	two := c.options.resultWords() == 2
-	if two && (!pair || c.options.ABI != abi.C) {
+	if c.options.resultWords() > 2 || two && (!pair || c.options.ABI != abi.C) {
 		return 0, 0, ErrResultWidth
 	}
 	if c.options.Foreign && c.floats != nil {
@@ -493,14 +498,19 @@ func (c *Code) callWords(pair bool, args []uintptr) (uintptr, uintptr, error) {
 	}
 	slots := callArgumentSlots.Get().(*ArgumentWords)
 	copy(slots[:], args)
+	words := len(args)
+	if strconv.IntSize == 32 && c.options.ABI == abi.Go {
+		// Go's ABI0 frame packs narrow words (go386Offsets).
+		words = packGo386(c.options.Signature.Params, slots)
+	}
 	var lo, hi uintptr
 	switch {
 	case c.options.GoManaged:
-		lo, hi = callManagedEntry(two, c.options.ABI, entry, slots, workspaceAddress, len(args))
+		lo, hi = callManagedEntry(two, c.options.ABI, entry, slots, workspaceAddress, words)
 	case two:
 		lo, hi = callPair(entry, slots, workspaceAddress)
 	default:
-		lo, hi = callWithABIArity(c.options.ABI, entry, slots, workspaceAddress, len(args))
+		lo, hi = callWithABIArity(c.options.ABI, entry, slots, workspaceAddress, words)
 	}
 	clear(slots[:])
 	callArgumentSlots.Put(slots)
