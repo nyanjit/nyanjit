@@ -13,7 +13,7 @@ import (
 )
 
 // pinnedCallBuild builds a pseudo-random function from seed in the shape of
-// jao's expression fuzzer output: a dozen or more Vars initialized to
+// nyancc's expression fuzzer output: a dozen or more Vars initialized to
 // constants, and a hash Var updated by a few statements of the form
 // h = h*K + call(expression of Var reads and constants), outside any loop,
 // then a loop over the Vars. The calls move live values out of the
@@ -21,7 +21,7 @@ import (
 // registers around cold calls; a register pinned to a Var must not return
 // to the scratch set when a call moves a value away, or a constant
 // materialized after the call lands in it and the Var reads back that
-// constant (jao: a never-written variable returned 20).
+// constant (nyancc: a never-written variable returned 20).
 func pinnedCallBuild(callee uintptr, seed uint64) func(*n.Builder) {
 	return func(b *n.Builder) {
 		rng := seed*0x9e3779b97f4a7c15 + 1

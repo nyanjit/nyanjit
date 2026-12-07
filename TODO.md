@@ -2482,7 +2482,7 @@ Phase 1 (resume records, the sequence layer, the control primitives) is in
 control primitives"). Open:
 - phase 2 (ReturnAddress and FrameAddress) is in (JOURNAL 2026-12-06
   "Frame values: return and frame addresses (checkpoints phase 2)").
-  Phases 3 and 4 need their own approval and wait for jao's numbers:
+  Phases 3 and 4 need their own approval and wait for nyancc's numbers:
   ThreadPointer and TP-offset relocations for executables; frame
   descriptions for `.eh_frame`;
 - a Go-ABI or ContextNative function with ReturnAddress never takes the SSA
@@ -2515,7 +2515,7 @@ write barrier (for Ekuma)"). Open:
 - a lost type descriptor through an interface's type word cannot be shown
   by the tests (reflect caches the types they build).
 
-## Go-ABI requests from jao: follow-ups (2026-12-06)
+## Go-ABI requests from nyancc: follow-ups (2026-12-06)
 
 The user's decisions (JOURNAL 2026-12-06 "Stack areas in Go-managed
 functions that call (R1 step 1)"): R1 including by-value records and
@@ -2541,7 +2541,7 @@ Open:
   stage 1, the byte-identical refactor, is in (JOURNAL 2026-12-07
   "Call-boundary Signatures (R3 stage 1: the byte-identical refactor)").
   Open: stage 2, C argument and C entry result extension by WordSigned in
-  both tiers (then jao's manual sign extension goes); stage 3, multiple
+  both tiers (then nyancc's manual sign extension goes); stage 3, multiple
   results (OpCallResult, Return/Results/Call of N words, per-word float
   lists, 386 ABI0 packing, the Bind signature encoding with kinds, Func and
   LeafFunc accepting by-value aggregates), the WordPointer width rule (a

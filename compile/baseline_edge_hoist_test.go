@@ -112,7 +112,7 @@ func edgeHoistLoopModel(extra int, x, y uint64) uint64 {
 // an FP register that is free in Q. join returns its parameter's bits. On
 // arm64 the compare's operand is copied to that FP register unbound, so the
 // taken edge's move of 10.0 must not run before the compare (2026-12-06,
-// found by jao's expression fuzzer).
+// found by nyancc's expression fuzzer).
 func edgeHoistFloatBuild() (*ir.SealedProgram, error) {
 	pb := ir.NewProgramBuilder()
 	e := pb.Entry()

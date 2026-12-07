@@ -15,7 +15,7 @@ import (
 )
 
 // floatEdgeBuild builds a pseudo-random function from seed in the shape of
-// jao's fuzzer finding `v *= (-(6.375f / u)) ? 10 : e`: a branch on a
+// nyancc's fuzzer finding `v *= (-(6.375f / u)) ? 10 : e`: a branch on a
 // floating-point compare of a value computed just before it, whose last use
 // is that compare, with Vars set on the two arms and read after the join.
 // When a taken edge's moves run before the branch (hoistableMoves) they must

@@ -38,7 +38,7 @@ func frameRecordListing(t *testing.T, f compile.Func, build func(*n.Builder)) st
 // 496 bytes opens with the AAPCS64 frame record (STP X29, X30 pre-indexed,
 // MOV X29, SP) and leaves with one LDP; that a larger one moves SP first and
 // then stores the same record at its bottom, never saving FP below SP in
-// Go's layout, where a native callee's frame would overwrite it (jao,
+// Go's layout, where a native callee's frame would overwrite it (nyancc,
 // 2026-12-06); and that a Go-ABI function keeps Go's layout at any size.
 func TestBaselineFrameRecordListing(t *testing.T) {
 	record := regexp.MustCompile(`(?m)^\s*0000  stp X29, X30, \[SP, #-(\d+)\]!\n\s*0004  mov X29, SP$`)
