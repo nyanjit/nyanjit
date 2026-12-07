@@ -11765,3 +11765,90 @@ sweep, the six-target listing differential against a fresh copy of main
 hashes, 28 new rows; nothing went from OK to an error), and QEMU root,
 compile and irconform on amd64, 386, riscv64, loong64 and ppc64le: all
 pass.
+
+## 2026-12-08 — Stack probes for frames over 4 KiB
+
+Foreign entries were capped at 4,096 bytes per frame at Bind (security audit
+F1's stand-in for probing, backend/execution/code.go), so nyancc's programs
+with 520 to 660 values live across calls (frames of 4,112 to 5,280 bytes)
+failed, and raising BytesAvailable only moved the failure from compile to
+Bind. The design round (sp-20261207/proposal.md) found a worse hole:
+ContextExternal code is never bound, so it had no cap, and a frame over the
+guard size came out as one unprobed SP adjustment (sub RSP, 4152); a deep
+enough frame in nyancc's executables could skip the guard page. nyancc
+rejected External frames over 4 KiB as a stopgap meanwhile.
+
+**Design** (the user, 2026-12-07; FORMS changes and eight decisions as
+recommended). Compilers' -fstack-clash-protection (GCC 14, Clang 19,
+probed per target) probe every 4 KiB, move SP step by step and switch the
+CFA to another register; GCC aarch64 assumes a 64 KiB guard, and Clang
+ignores the flag on riscv64 and loong64. nyanjit's form: for frames over
+4,096 bytes the frame entry stores downward from the entry SP, first within
+S1 of it and then every 4 KiB or less, touches the frame's bottom, all with
+SP unchanged, then moves SP once (a signal arriving mid-prologue finds SP
+above the guard, and SP-relative CFI rows stay valid). Rejected: moving SP
+first and probing upward (a signal frame could land past the guard), a
+probe loop (no free register at amd64 entry in both ABIs), and probing
+frames of 4 KiB or less (they stay byte-identical). Go-managed frames over
+4 KiB are probed too (harmless, simpler than a flag); the Foreign cap rises
+to 1 MiB, like split and checkpoint frames; ppc64 rejects frames above 1
+MiB; raw NewCode Foreign code declaring over 4 KiB must probe itself;
+CheckpointStart stacks need a PROT_NONE guard of at least 4 KiB.
+
+| Target | S1 | Probe |
+|---|---|---|
+| amd64 | 4096 | `mov qword [rsp-d], rsp` at d = 4096k and the frame, then `sub rsp, F` |
+| 386 | 4096 below the pushes | `mov dword [esp-d], esp` after the pushes, then `sub esp, F-16` |
+| arm64 (Go layout and frame record) | 4080 | the frame built in X17 with `str xzr, [x17]` after each step but the last, the LR/record store as the bottom probe, SP moved once |
+| riscv64, loong64 | 2032 | `sd x0, 0(x31)` / `st.d r0, 0(r20)` after each odd step, the RA store as the bottom probe |
+| ppc64le | 4096 | `mr r11, r1; stdu r11, -4096(r11)` per 4 KiB, the back-chain store as the bottom probe |
+
+The probes live in the shared frame-entry encoders (FrameEnter,
+FrameRecordEnter, 386 FrameEnterArea, the ppc64 OpFrameEnter expansion), so
+both tiers, the SSA pipeline, ContextExternal and Go-managed frames get
+them; the loong64 baseline leaf path now uses FrameEnter above 4 KiB. The
+probes clobber only registers these sequences already used (X17, X31, R20,
+r11), and reports list them. GoFrame SP-change offsets follow the longer
+entries. FORMS rows changed or added on six targets (the sizes the proposal
+computed; TestDocumentedForms and TestSizeAgreesWithEncoding pass).
+
+**Also in this round:** the SSA path's bare ErrStackRequired (emitter.go,
+emitter_control.go) and the six baseline frame() checks now say "call frame
+N exceeds the M bytes StackPolicy.BytesAvailable allows" (nyancc's request),
+still matching errors.Is.
+
+**Tests.** TestFrameEntryProbes decodes eight entry forms (golang.org/x/arch)
+for every frame from 16 bytes to 1 MiB in steps of 16 and simulates them:
+no store or SP more than 4,096 below the lowest touched address, the first
+store within S1, one SP move, the bottom touched, only documented registers
+clobbered, GoFrame's SP-change PC right, frames up to 4,096 (4,112 on 386)
+identical to the encodings at 8ee0cdc. nyancc's 520- and 660-value
+reproducers lower (External and Foreign, three pipelines, six targets) with
+the probes before the SP move, and run correctly as ContextForeign.
+TestStackProbeGuard runs entries on a CheckpointStart stack above a 4 KiB
+PROT_NONE guard with a shared-memory victim below it: SIGSEGV inside the
+guard (on ppc64le QEMU reports address 0, so only the signal and the victim
+are checked) with the victim intact. Go-managed frames over 4 KiB pass deep
+recursion with stack growth, Callers and a panic. The error detail at both
+tiers on six targets. Planted faults: an arm64 probe replaced by a NOP and
+an 8 KiB interval (the encoder check and the guard test catch both); amd64
+probes after the SP move and the bottom unprobed (only the encoder check:
+an earlier probe still faults in the guard, so the guard test cannot see
+ordering).
+
+**Listings** against main: 382 accepted rows changed, all frames over 4,096
+bytes (4,112 on 386), identical apart from the probe lines, the prologue
+lines they replace and the code-size shifts (45 loong64 leaf frames now use
+FrameEnter); 30 refused rows changed only their error text.
+
+**Notes.** Compiled frames stay below about 32 KiB (the 4,096 spill words),
+so only the encoder check covers frames up to 1 MiB. arm64's S1 of 4,080
+assumes the caller touched its stack near SP; an AArch64 caller may leave up
+to 1 KiB untouched, safe because arm64 thread guards are 64 KiB.
+Verification on main 8ee0cdc: vet on six targets (root and backend), host
+and backend suites by default, with nyanjit_no_split_prologue and with
+nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
+sweep, the six-target listing differential against a fresh copy of main
+(382 accepted rows changed, the frames over 4 KiB, and 30 refusal texts;
+nothing else), and QEMU root, compile and irconform on amd64, 386, riscv64,
+loong64 and ppc64le: all pass.

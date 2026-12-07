@@ -163,7 +163,8 @@ Each fix should land with a regression test that fails before it.
     stack / system stack, or grow the goroutine stack before entry.
   - Apply the same rule to `execution.Func` (`backend/execution/func.go:57`).
   - Review the 8 KiB / 64 KiB budgets in `examples/{aggregates,dctlogo,snake}`.
-  - Check thread-stack guard probing for frames over 4 KiB on the foreign path.
+  - Thread-stack guard probing for frames over 4 KiB: done (JOURNAL
+    2026-12-08 "Stack probes for frames over 4 KiB"); the foreign cap is 1 MiB.
   - PoC: `poc/exec-audit/stack`, `poc/compile-audit/stack`, `poc/enc2-audit` (`FRESHG=1`).
 - [x] **F2 (High) arm64 spill offsets overflow imm12; `STR` becomes `LDR`.**
   Fixed: shared compiler capacity subtracts LR/homes and entry saves; encoder errors at invalid offsets; TestSecuritySpillOffsetBoundaries / TestSecurityARM64SpillCapacity.
@@ -2582,3 +2583,14 @@ multiple results and by-value Go aggregates"). Open:
 - engineOnlyInput validates 386 Go programs twice in Lower;
 - the derivable *Registers string lists (R3 decision 7) are still to be
   removed.
+
+## Stack probes: follow-ups (2026-12-08)
+
+Frames over 4 KiB are probed (JOURNAL 2026-12-08 "Stack probes for frames
+over 4 KiB"). Open:
+- an end-to-end test of a probed ContextExternal frame in a C-linked
+  executable (Docker with GCC), as the design proposed;
+- 386's GoFrame records no SP change for the pushes during the probes
+  (pre-existing; the runtime enters frames only at call-return PCs);
+- the ppc64 Go layout with frames over 32,764 bytes uses r12 for the LR
+  offset (pre-existing).
