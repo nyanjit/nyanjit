@@ -2537,7 +2537,19 @@ Open:
   the check, measured first; a slow path beyond the 1 MiB branch reach
   fails to encode instead of relaxing; profiling signals inside the slow
   path untested;
-- R3 and R4: designs with exact signatures for approval;
+- R3 (call-boundary Signatures, r3-20261207/proposal.md rev 2, approved):
+  stage 1, the byte-identical refactor, is in (JOURNAL 2026-12-07
+  "Call-boundary Signatures (R3 stage 1: the byte-identical refactor)").
+  Open: stage 2, C argument and C entry result extension by WordSigned in
+  both tiers (then jao's manual sign extension goes); stage 3, multiple
+  results (OpCallResult, Return/Results/Call of N words, per-word float
+  lists, 386 ABI0 packing, the Bind signature encoding with kinds, Func and
+  LeafFunc accepting by-value aggregates), the WordPointer width rule (a
+  non-pointer-width WordPointer lowers as an integer today) and the 386
+  result-location shape; the pointer-liveness check for WordPointer
+  results; removing the derivable *Registers string lists;
+- R4 (Go assembler text, r4-20261207/proposal.md, approved with the hybrid
+  WORD form): after R3;
 - OpStorePointer's stack-address ban follows Vars and label parameters but
   not memory: a stack address stored and loaded back in a non-managed or
   leaf function is not caught;

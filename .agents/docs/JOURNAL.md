@@ -11369,3 +11369,76 @@ sweep, the six-target listing differential against main (every changed row
 Go-managed: 6,479 to 6,723 per target; none newly failing; no non-managed
 row changed), and QEMU root, compile and irconform on amd64, 386, riscv64,
 loong64 and ppc64le: all pass.
+
+## 2026-12-07 — Call-boundary Signatures (R3 stage 1: the byte-identical refactor)
+
+jao's R3 asked for multiple results from Go-ABI boundaries (a value plus an
+unwind status, or a Go caller receiving `(T, error)`). The user first chose
+general multi-results, then (reviewing the float-specific first design)
+asked for one generic description of arguments and results, and to revisit
+the argument side too. R3 rev 2 (r3-20261207/proposal.md) replaces every
+float-specific and count-based description with one `abi.Signature` per
+call boundary.
+
+**Decisions** (the user, 2026-12-07): `abi.WordKind` (WordUnsigned,
+WordSigned, WordFloat, WordPointer), `abi.Word{Kind, Bits}`,
+`abi.Signature{Params, Results []Word}` for both arguments and results;
+two integer kinds, since C ABIs extend narrow arguments by type (rejected:
+one WordInteger, which leaves sign extension to front ends); the entry
+Signature in `ir.Program` (rejected: compile.Func), nil lists derived from
+the IR widths so integer-only programs need nothing, listed words validated
+against them; Func strict about signedness; WordPointer allowed in C entry
+parameters; MaxArguments caps kept; OpCallResult also on C calls for the
+128-bit pair; derivable *Registers lists removed later; multi-result Go
+boundaries gated to Go 1.27. C by-value aggregates are not modelled (their
+classification depends on field layout, not words). Rejected: the first
+design's per-result float bits, Func.PointerResults and
+CodeOptions.ResultBits beside FloatPassing (three descriptions of one
+thing). Two further identifiers approved during the work:
+`ir.Segment.Signature` (Streams learn the entry from the first segment) and
+`irinterp.Call.Signature`.
+
+**Stage 1** (this round) introduces the model with no change in generated
+code: Signature, Word and WordKind with Equal and Clone; ir.Program.Signature
+replacing Arity, Instruction.Signature on calls, SealedProgram.Signature,
+ProgramBuilder.Param(entry, abi.Word) and Results; Builder ParamWord,
+Results, Call, CallWithEffect and a variadic Return (one value, or the
+128-bit pair, until stage 3); execution.CodeOptions.Signature, WordsOf and
+SignatureOf; foreign.New, CallSpec, CallEffect, EmissionReport, Report,
+EntryLayout and ClassifyEntry on Signatures; deleted: FloatPassing and its
+family, Classify386CEntry/GoEntry, PPC64Profile.ClassifyResult, Arity, the
+CodeOptions argument and result fields, Func.Floats,
+SelectedProgram.ResultAsFloat, CallCWithFloats, CallGoWithFloats,
+CallCWithEffect, CallGoWithEffect. WordSigned is carried everywhere but
+lowered as unsigned until stage 2. Inside compile the old float bit layout
+survives as an unexported per-call value.
+
+**Where the design did not fit:** a WordPointer of other than the target's
+pointer width lowers as an integer word (rejecting it would stop programs
+built with PointerParam on a 64-bit host from being cross-lowered to 386);
+stage 3 decides. A nil Results is derived from the widest return, and
+compile's internal re-sealed views re-derive it, so a derived width is
+never treated as listed (an SSA promotion regression the work found).
+Bugs found and fixed: the Builder's compact instruction storage dropped
+Instruction.Signature; the call spec allocated per call (a warm-allocation
+test caught it).
+
+**Tests.** Signature Equal and Clone; a replay of 4,476 base-tree
+classifications (every target, flavor and kind, mixed 386 words and float
+masks) against the new ClassifyEntry and PreflightCall, all equal; IR
+validation of listed words against widths; WordsOf and SignatureOf for
+scalars, pointers, strings, slices, interfaces and structs; Func rejecting
+a signedness mismatch; Builder Call, CallWithEffect, Results, Return; a
+float entry streamed at both tiers byte-identical to Lower on six targets
+(48 failures without the segment Signature), a Signature on a later segment
+rejected.
+
+**Byte identity:** listings and a report digest (argument and result
+locations, clobbers, effects, sizes) identical to main on six targets in the
+round's own harness run (257,004 rows); my gate's differential against main:
+41,222 rows per target, unchanged.
+Verification: vet on six targets (root and backend), host and backend
+suites by default, with nyanjit_no_split_prologue and with
+nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
+sweep, the six-target listing differential, and QEMU root, compile and
+irconform on amd64, 386, riscv64, loong64 and ppc64le: all pass.
