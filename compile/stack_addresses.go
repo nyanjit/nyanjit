@@ -49,7 +49,9 @@ import (
 //   - stack (definitely this frame's stack) when it is the frame's stack
 //     position plus an offset the stack's movement does not change, modulo
 //     2^w: an OpStackAddress, a sum of a stack and a clean value, a stack
-//     minus a clean value, a truncation of a stack value, a Select or label
+//     minus a clean value, a truncation of a stack value, a stack value
+//     rounded down to an alignment a move keeps (an OpAnd with a constant
+//     that clears only bits below stackMoveGuarantee), a Select or label
 //     parameter all of whose inputs are stack;
 //   - maybe when it may depend on the stack's position in any other way: a
 //     mix of stack and clean through a Select or a label parameter, or any
@@ -112,9 +114,18 @@ type stackValue struct {
 // multiple of n (stackpoolalloc carves fixedStack<<order elements from a
 // page-aligned _StackCacheSize span), or a page-aligned sysAlloc (efence,
 // stackFromSystem). So lo and hi, and delta, are multiples of at least 2048
-// in Go 1.27. The rule uses 16, the largest alignment a stack area takes,
-// which keeps a wide margin should the runtime's minimum ever shrink.
+// in Go 1.27. The clean rule uses 16, which keeps a wide margin should the
+// runtime's minimum ever shrink.
 const stackMoveAlignment = 16
+
+// stackMoveGuarantee is the alignment every goroutine stack move keeps,
+// fixedStack's 2048 (see stackMoveAlignment): a move adds a multiple d of
+// it to every frame address, so for a mask m that keeps every bit from
+// log2(stackMoveGuarantee) up, (a+d)&m = (a&m)+d, and an address rounded
+// down by m is still the stack position plus an offset. It also bounds a
+// stack area's alignment (checkStackAreas), since an area aligned at run
+// time must keep its offset in the frame when the stack moves.
+const stackMoveGuarantee = 2048
 
 // stackRole is what an operand does with a value.
 type stackRole uint8
@@ -636,6 +647,14 @@ func (c *stackAddressCheck) transfer(id int, state []stackProvenance) stackProve
 				return stackClean
 			}
 		}
+		// A mask that clears only bits below stackMoveGuarantee, such as
+		// address & ^63 rounding down to an alignment above 16, keeps
+		// the position: the result is still stack.
+		for k := range 2 {
+			if mask := ops[1-k]; c.valid(mask) && in(k) == stackFrame && c.stackRoundMask(mask, v.bits) {
+				return stackFrame
+			}
+		}
 	}
 	if !v.value {
 		return stackClean
@@ -665,6 +684,21 @@ func (c *stackAddressCheck) transfer(id int, state []stackProvenance) stackProve
 func (c *stackAddressCheck) stackMask(id int32) bool {
 	v := &c.values[id]
 	return v.op == ir.OpConst && !v.symbol && v.imm&^(stackMoveAlignment-1) == 0
+}
+
+// stackRoundMask reports whether value id is a constant mask that keeps
+// every bit of a bits-wide value from log2(stackMoveGuarantee) up, so that
+// masking a stack address with it commutes with every stack move.
+func (c *stackAddressCheck) stackRoundMask(id int32, bits uint8) bool {
+	v := &c.values[id]
+	if v.op != ir.OpConst || v.symbol || bits == 0 || bits > 64 {
+		return false
+	}
+	high := ^uint64(stackMoveGuarantee - 1)
+	if bits < 64 {
+		high &= 1<<bits - 1
+	}
+	return v.imm&high == high
 }
 
 func stackTaint(s stackProvenance) stackProvenance {
@@ -779,7 +813,7 @@ func (c *stackAddressCheck) checkUses() error {
 }
 
 func stackManagedError(format string, value int32, args ...any) error {
-	return fmt.Errorf("stack address at value %d "+format+" in a Go-managed function: %w", append(append([]any{value}, args...), ErrUnsupported)...)
+	return unsupportedf("stack address at value %d "+format+" in a Go-managed function", append([]any{value}, args...)...)
 }
 
 // checkLiveness reports a stack or maybe value that is live across a call.

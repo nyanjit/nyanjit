@@ -253,7 +253,7 @@ func (x arm64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]in
 		}
 	case ir.OpFMA:
 		if !(targetarm64.Policy{}).SupportsFloatFMA() {
-			return ErrBackendLimit
+			return limitf("baseline arm64: FMA, which the target policy does not support")
 		}
 	case ir.OpSelect:
 		if c, ok := e.fusedCompare(r.a); ok {
@@ -975,7 +975,7 @@ func arm64EncodeOp(a arm64Encoder, p *bPhys) error {
 	case ir.OpFence:
 		return a.Barrier(machine.BarrierMemory)
 	default:
-		return fmt.Errorf("baseline arm64: %v: %w", o, ErrUnsupported)
+		return unsupportedf("baseline arm64: %v", o)
 	}
 	return nil
 }

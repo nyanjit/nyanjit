@@ -218,7 +218,7 @@ func lowerUnitInputOnce(input *loweringInput, options compileOptions, kind emiss
 	scratch := getCompileScratch(options)
 	input.scratch = scratch
 	defer func() { input.scratch = nil; input.homes = nil; putCompileScratch(scratch) }()
-	input.bridges = planStackBridges(input.source, options)
+	input.bridges = planStackBridges(input.source, input.origin.StackAreas, options)
 	if input.homes == nil && (len(input.source.Variables) != 0 || len(input.source.StackAreas) != 0) {
 		input.homes = planVariableHomesWithCalls(input.source, newMachineTarget(options), input.facts, &scratch.homes, options.Harden, options.ManagedCalls, options.plainHomes || options.withholdPreserved, options.Stack)
 	}
@@ -276,7 +276,7 @@ func (u *Unit) Listing() (string, error) {
 		return "", ErrInvalidFunction
 	}
 	if u.hostGateways {
-		return "", fmt.Errorf("managed C calls for %s need the target host's gateways; use ListingSymbolic: %w", targetArchitecture(u.options), ErrUnsupported)
+		return "", unsupportedf("managed C calls for %s need the target host's gateways; use ListingSymbolic", targetArchitecture(u.options))
 	}
 	u.listingOnce.Do(u.renderListing)
 	return u.listing, u.listingErr
@@ -343,7 +343,7 @@ func (u *Unit) ListingSymbolic() (string, error) {
 func (u *Unit) RegisterScopes() ([]ScopeRegisterUsage, error) {
 	if u != nil && u.baseline != nil {
 		if u.baseline.program == nil {
-			return nil, fmt.Errorf("RegisterScopes of a TierBaseline unit: %w", ErrUnsupported)
+			return nil, unsupportedf("RegisterScopes of a TierBaseline unit")
 		}
 		program := u.baseline.program
 		if len(u.baseline.constants) != 0 {
@@ -501,12 +501,12 @@ func validateCallableInput(b *loweringInput, options compileOptions, boundary ca
 		}
 	case boundaryForeign:
 		if len(b.resultParts) != 0 {
-			return ErrBackendLimit
+			return limitf("a 128-bit result (two result words) in a ContextForeign function, which returns at most one word")
 		}
 		if b.control != nil {
 			for _, step := range b.control.Steps {
 				if len(step.ResultParts) != 0 {
-					return ErrBackendLimit
+					return limitf("a 128-bit result (two result words) in a ContextForeign function, which returns at most one word")
 				}
 			}
 		}

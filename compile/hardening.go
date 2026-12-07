@@ -218,7 +218,7 @@ func hardeningBarrier(target machineTarget) (physicalInsn, error) {
 		Barrier(machine.Barrier) machine.BarrierContract
 	})
 	if !ok || barriers.Barrier(machine.BarrierSpeculation) == machine.BarrierUnavailable {
-		return physicalInsn{}, fmt.Errorf("hardening control flow on %s: %w", target.Architecture(), ErrUnsupported)
+		return physicalInsn{}, unsupportedf("hardening control flow on %s", target.Architecture())
 	}
 	return physicalInsn{Op: machine.OpBarrier, Barrier: machine.BarrierSpeculation}, nil
 }

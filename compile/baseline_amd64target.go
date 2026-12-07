@@ -1376,7 +1376,7 @@ func amd64EncodeOp(e *baselineEngine, a amd64Encoder, p *bPhys) error {
 	case ir.OpFence:
 		return a.Barrier(machine.BarrierMemory)
 	default:
-		return fmt.Errorf("baseline amd64: %v: %w", o, ErrUnsupported)
+		return unsupportedf("baseline amd64: %v", o)
 	}
 	return nil
 }

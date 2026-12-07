@@ -108,7 +108,7 @@ func (w *baselineWriteBarrier) reset() {
 // storePointerUnsupported is the error for a function that may not have an
 // OpStorePointer.
 func storePointerUnsupported(format string, args ...any) error {
-	return fmt.Errorf("OpStorePointer "+format+": %w", append(args, ErrUnsupported)...)
+	return unsupportedf("OpStorePointer "+format, args...)
 }
 
 // checkStorePointers applies the OpStorePointer rules to the function: a

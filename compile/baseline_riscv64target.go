@@ -166,7 +166,7 @@ func (x riscv64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]
 		}
 	case ir.OpFMA, ir.OpFProductError:
 		if !rvState(e).fd {
-			return ErrBackendLimit
+			return limitf("baseline riscv64: %v without the F and D extensions", r.op)
 		}
 	}
 	e.put(p)
@@ -838,7 +838,7 @@ func rvEncodeOp(st *riscv64EmitState, a *targetriscv64.ByteAssembler, p *bPhys, 
 	case ir.OpFence:
 		return a.Barrier(machine.BarrierMemory)
 	default:
-		return fmt.Errorf("baseline riscv64: %v: %w", o, ErrUnsupported)
+		return unsupportedf("baseline riscv64: %v", o)
 	}
 	return nil
 }

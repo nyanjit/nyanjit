@@ -2,6 +2,8 @@ package execution
 
 import (
 	"crypto/rand"
+	"fmt"
+	"runtime"
 
 	"github.com/moriyoshi/nyanjit/backend"
 	"github.com/moriyoshi/nyanjit/backend/abi"
@@ -43,7 +45,7 @@ func BindGroup(members []Member, bindings Symbols) ([]*Code, error) {
 			return nil, ErrExternalCallOnly
 		}
 		if !t.split() || len(t.code) == 0 {
-			return nil, ErrInvalidCodeOptions
+			return nil, groupMemberError(i, member.Name, t)
 		}
 		harden = harden || t.options.Harden
 		size := (len(t.code) + groupAlignment - 1) &^ (groupAlignment - 1)
@@ -147,4 +149,24 @@ func BindGroup(members []Member, bindings Symbols) ([]*Code, error) {
 		m.publish(codes[i], share)
 	}
 	return codes, nil
+}
+
+// groupMemberError says why member i, named name, cannot join a BindGroup,
+// wrapping ErrInvalidCodeOptions: its template has no code, is not
+// ContextGoManaged, or has no split prologue, which this build gives
+// Go-managed functions only on Go 1.27 without the nyanjit_no_split_prologue
+// tag.
+func groupMemberError(i int, name string, t *Template) error {
+	var reason string
+	switch {
+	case len(t.code) == 0:
+		reason = "has no code"
+	case !t.options.GoManaged:
+		reason = "is not a ContextGoManaged template"
+	case !splitPrologues:
+		reason = fmt.Sprintf("has no split prologue: this build gives Go-managed functions none (they need Go 1.27 and no nyanjit_no_split_prologue build tag; this is %s)", runtime.Version())
+	default:
+		reason = "has no split prologue"
+	}
+	return fmt.Errorf("BindGroup member %d (%q) %s: %w", i, name, reason, ErrInvalidCodeOptions)
 }

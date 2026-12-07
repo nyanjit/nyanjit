@@ -8,8 +8,10 @@ import (
 
 // baselineStack lays out a function's stack areas in the baseline engine.
 // Engine slots are 8 bytes on every target, so area i takes the engine
-// slots from base[i], at the bottom of the frame or workspace; a 16-byte
-// aligned area takes one slot more and rounds its address up at run time.
+// slots from base[i], at the bottom of the frame or workspace; an area
+// aligned above the slots' own alignment (stackSlotBytes: 4 on 386, 8
+// elsewhere) takes the slots its alignment's slack needs and rounds its
+// address up at run time.
 // The prologue zeroes every area slot once the frame is final.
 type baselineStack struct {
 	areas []ir.StackArea
@@ -17,7 +19,8 @@ type baselineStack struct {
 	// so a segment the engine records again does not declare them twice.
 	block int
 	base  []int32
-	align []bool
+	// align is each area's run-time alignment, 0 for none.
+	align []int
 	slots int32
 	// first is the number of slots reserved below the areas: one on arm64
 	// for an AAPCS64 frame record's LR (frameRecord).
@@ -48,14 +51,15 @@ func (s *baselineStack) reserve(n int32) {
 	s.first, s.slots = n, n
 }
 
-// declare adds the areas of the segment that starts block block.
-func (s *baselineStack) declare(block int, areas []ir.StackArea) {
+// declare adds the areas of the segment that starts block block; slots
+// addresses are frameAlign-aligned.
+func (s *baselineStack) declare(block int, areas []ir.StackArea, frameAlign int) {
 	if s.block == block+1 {
 		return
 	}
 	s.block = block + 1
 	for _, area := range areas {
-		words, align := stackAreaSlots(area, 8)
+		words, align := stackAreaSlots(area, 8, frameAlign)
 		s.areas = append(s.areas, area)
 		s.base = append(s.base, s.slots)
 		s.align = append(s.align, align)
@@ -103,18 +107,40 @@ func (s *baselineStack) zero(e *baselineEngine, add func(bPhys)) {
 }
 
 // lowerStackAddress lowers OpStackAddress record i: the address of its
-// area's first slot, rounded up to 16 bytes through the transit register
-// for a 16-byte area (slots are 8-byte aligned, so adding the address's
-// bit 3 does it).
+// area's first slot, rounded up at run time through the transit register
+// for an area aligned above the slots: to 16 bytes on 8-byte aligned slots
+// by adding the address's bit 3, otherwise by adding the slack and masking.
 func (e *baselineEngine) lowerStackAddress(i uint32, r *bRec) {
 	a := &e.alloc
 	dst := e.def(i, bankGP, 0)
 	e.put(bPhys{k: pkSlotAddress, a: dst, w: r.bits, imm: uint64(e.stack.base[r.imm])})
-	if e.stack.align[r.imm] {
+	frameAlign := stackSlotBytes(e.target.architecture)
+	switch align := e.stack.align[r.imm]; {
+	case align == 16 && frameAlign == 8:
 		t := e.m.transit
 		e.put(bPhys{k: pkConst, a: t, imm: 8})
 		e.put(bPhys{k: pkOp, sub: uint8(ir.OpAnd), w: 64, a: t, b: t, c: dst})
 		e.put(bPhys{k: pkOp, sub: uint8(ir.OpAdd), w: 64, a: dst, b: dst, c: t})
+		a.flags = true
+		a.used |= regBit(t)
+	case align != 0:
+		mask := ^uint64(align - 1)
+		if r.bits < 64 {
+			mask &= 1<<r.bits - 1
+		}
+		if e.target.architecture == "386" {
+			// The transit register is an XMM register; x86 adds and
+			// masks a 32-bit immediate in place.
+			e.put(bPhys{k: pkOpImm, sub: uint8(ir.OpAdd), w: r.bits, a: dst, b: dst, c: noReg, imm: uint64(align - frameAlign)})
+			e.put(bPhys{k: pkOpImm, sub: uint8(ir.OpAnd), w: r.bits, a: dst, b: dst, c: noReg, imm: mask})
+			a.flags = true
+			break
+		}
+		t := e.m.transit
+		e.put(bPhys{k: pkConst, a: t, imm: uint64(align - frameAlign)})
+		e.put(bPhys{k: pkOp, sub: uint8(ir.OpAdd), w: r.bits, a: dst, b: dst, c: t})
+		e.put(bPhys{k: pkConst, a: t, imm: mask})
+		e.put(bPhys{k: pkOp, sub: uint8(ir.OpAnd), w: r.bits, a: dst, b: dst, c: t})
 		a.flags = true
 		a.used |= regBit(t)
 	}

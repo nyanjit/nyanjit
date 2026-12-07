@@ -187,11 +187,6 @@ func TestSignedCArguments(t *testing.T) {
 		for p, pattern := range signedPatterns {
 			for k := range 3 {
 				for _, promised := range []bool{false, true} {
-					if promised && arch == "386" && tier == compile.TierBaseline {
-						// The baseline engine refuses every 386 CallEffect
-						// (its result register check), as before.
-						continue
-					}
 					raw := signedStub(t, fmt.Sprintf("raw%d", k))
 					call := func(b *n.Builder, target n.Value, sig abi.Signature, args ...n.Value) []n.Value {
 						return b.Call(abi.C, target, sig, args...)

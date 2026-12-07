@@ -240,8 +240,9 @@ func TestStackAreaManagedCalls(t *testing.T) {
 	}
 }
 
-// 386 frames align areas to 4 bytes at most; 64-bit targets to 16. An
-// address narrower than a pointer is a backend limit.
+// Areas align to at most 2048 bytes, the alignment a goroutine stack move
+// keeps, on every target. An address narrower than a pointer is a backend
+// limit.
 func TestStackAreaAlignmentAndWidthLimits(t *testing.T) {
 	for _, tier := range stackTiers {
 		for _, c := range []struct {
@@ -249,8 +250,10 @@ func TestStackAreaAlignmentAndWidthLimits(t *testing.T) {
 			align int
 			ok    bool
 		}{
-			{"386", 4, true}, {"386", 8, false}, {"386", 16, false},
+			{"386", 4, true}, {"386", 8, true}, {"386", 16, true}, {"386", 256, true}, {"386", 2048, true}, {"386", 4096, false},
 			{"amd64", 16, true}, {"arm64", 16, true}, {"riscv64", 16, true}, {"ppc64le", 16, true}, {"loong64", 16, true},
+			{"amd64", 64, true}, {"arm64", 2048, true}, {"riscv64", 32, true}, {"ppc64le", 256, true}, {"loong64", 128, true},
+			{"amd64", 4096, false}, {"arm64", 4096, false}, {"riscv64", 1 << 16, false}, {"ppc64le", 4096, false}, {"loong64", 4096, false},
 		} {
 			for _, stack := range []abi.StackPractice{abi.StackPlatform, abi.StackNoUse} {
 				f := compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: stack}}
@@ -415,4 +418,62 @@ func TestStackAreaManagedFrameLimit(t *testing.T) {
 			}
 		}
 	}
+}
+
+// An area aligned above the slots' alignment gets an address rounded up at
+// run time, inside its own slots: on every target, at both tiers, on a
+// platform stack and in a workspace, the address is aligned, and stores to
+// the area's last word and to the areas around it do not overlap.
+func TestStackAreaOverAlignedAddress(t *testing.T) {
+	bits := uint8(builder.NativeBits)
+	for _, align := range []int{8, 16, 32, 64, 256, 2048} {
+		areas := []ir.StackArea{{Bytes: 3, Align: 1}, {Bytes: 40, Align: align}, {Bytes: 8, Align: 4}}
+		p := stackFixtureProgramAreas(t, bits, areas, func(fx *stackFixture) {
+			a := fx.sa(fx.entry, 1)
+			last := fx.op(fx.entry, ir.OpAdd, a, fx.constant(fx.entry, uint64(40-int(bits/8))))
+			fx.store(fx.entry, fx.sa(fx.entry, 0), fx.constant(fx.entry, 1))
+			fx.store(fx.entry, fx.sa(fx.entry, 2), fx.constant(fx.entry, 2))
+			fx.store(fx.entry, a, fx.x)
+			fx.store(fx.entry, last, fx.x)
+			sum := fx.op(fx.entry, ir.OpAdd, fx.load(fx.entry, a), fx.load(fx.entry, last))
+			sum = fx.op(fx.entry, ir.OpAdd, sum, fx.load(fx.entry, fx.sa(fx.entry, 0)))
+			sum = fx.op(fx.entry, ir.OpAdd, sum, fx.load(fx.entry, fx.sa(fx.entry, 2)))
+			low := fx.op(fx.entry, ir.OpAnd, a, fx.constant(fx.entry, uint64(align-1)))
+			fx.r.pb.Return(fx.entry, fx.op(fx.entry, ir.OpAdd, sum, fx.op(fx.entry, ir.OpMul, low, fx.constant(fx.entry, 1<<16))))
+		})
+		for _, tier := range stackTiers {
+			for _, f := range []compile.Func{{ABI: abi.C, Context: compile.ContextForeign, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 8192}}, {ABI: abi.C}} {
+				template, err := lowerTemplate(p, compile.TargetSpec{Tier: tier}, f)
+				if err != nil {
+					t.Fatalf("align %d, %v/%v: %v", align, tier, f.Stack.Practice, err)
+				}
+				code, err := template.Bind(nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := uintptr(2*0x40 + 1 + 2)
+				for depth := range 4 {
+					// Different depths place the frame differently.
+					atDepth(depth, func() {
+						if got, err := code.Call(0x40); err != nil || got != want {
+							t.Errorf("align %d, %v/%v: got %#x, %v, want %#x (an unaligned address shows above bit 16)", align, tier, f.Stack.Practice, got, err, want)
+						}
+					})
+				}
+				code.Close()
+			}
+		}
+	}
+}
+
+// atDepth runs f below depth frames of its own.
+func atDepth(depth int, f func()) {
+	var pad [3]uint64
+	pad[depth%3] = uint64(depth)
+	if depth == 0 {
+		f()
+		return
+	}
+	atDepth(depth-1, f)
+	runtime.KeepAlive(&pad)
 }

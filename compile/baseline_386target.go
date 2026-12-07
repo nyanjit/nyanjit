@@ -166,7 +166,7 @@ func (x i386BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]int
 			p.d = e.loadSign()
 		}
 	case ir.OpFMA:
-		return ErrBackendLimit
+		return limitf("baseline 386: FMA, which SSE2 has no instruction for")
 	case ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy:
 		p.imm = scratch()
 	case ir.OpMul:
@@ -264,7 +264,7 @@ func (i386BaselineArch) enterParams(e *baselineEngine) {
 // returnValue moves the result to EDX:EAX; a narrow result has EDX = 0.
 func (i386BaselineArch) returnValue(e *baselineEngine, blk *bBlock) error {
 	if blk.parts {
-		return ErrBackendLimit
+		return limitf("a 128-bit result (two 64-bit result words) on 386, which returns at most 64 bits")
 	}
 	a := &e.alloc
 	v := blk.result
@@ -315,7 +315,7 @@ func (i386BaselineArch) call(e *baselineEngine, i uint32, r *bRec) error {
 	if err != nil {
 		return err
 	}
-	clobber := uint64(0)
+	clobber := e.customClobbers(r)
 	for _, list := range [2][]string{effect.ClobberedRegisters, effect.ClobberedFPRegisters} {
 		for _, name := range list {
 			if reg, ok := e.arch.register(name); ok {
@@ -1666,7 +1666,7 @@ func (x *i386Enc) op(e *baselineEngine, p *bPhys, pc int) error {
 	case ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap, ir.OpFence:
 		return x.atomic(p)
 	default:
-		return fmt.Errorf("baseline 386: %v: %w", o, ErrUnsupported)
+		return unsupportedf("baseline 386: %v", o)
 	}
 	return nil
 }

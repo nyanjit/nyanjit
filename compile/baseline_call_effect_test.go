@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -44,6 +45,85 @@ func TestBaselineCallEffectSavesCalleeSaved(t *testing.T) {
 		}
 		if c.arch == "arm64" && (!strings.Contains(listing, "str X19,") || !strings.Contains(listing, "ldr X19,")) {
 			t.Errorf("arm64: X19 not saved and restored:\n%s", listing)
+		}
+	}
+}
+
+// TestCallEffectResultCheck checks a custom effect's result check on every
+// target, at both tiers and through the SSA pipeline: an effect as
+// PreflightCall describes the call is accepted, one that does not list a
+// register its result arrives in among its clobbers is refused. 386 C
+// integer results have no result register, only a location in EAX:EDX, and
+// a float result arrives in x87 ST0; both used to be refused whatever the
+// effect said.
+func TestCallEffectResultCheck(t *testing.T) {
+	without := func(list []string, name string) []string {
+		return slices.DeleteFunc(slices.Clone(list), func(n string) bool { return n == name })
+	}
+	type mutation struct {
+		name   string
+		mutate func(*abi.CallEffect)
+	}
+	for _, arch := range []string{"arm64", "amd64", "386", "riscv64", "loong64", "ppc64le"} {
+		for _, float := range []bool{false, true} {
+			sig := abi.Signature{Params: []abi.Word{{Bits: 32}}, Results: []abi.Word{{Bits: 32}}}
+			if float {
+				sig.Results[0] = abi.Word{Kind: abi.WordFloat, Bits: 64}
+			}
+			effect, err := abi.PreflightCall(abi.CallSpec{Architecture: arch, Kind: abi.FunctionCall, ABI: abi.C, Signature: sig})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wrong := []mutation{{"no clobbers", func(e *abi.CallEffect) { e.ClobberedRegisters, e.ClobberedFPRegisters = nil, nil }}}
+			switch {
+			case arch == "386" && !float:
+				wrong = append(wrong,
+					mutation{"EAX not clobbered", func(e *abi.CallEffect) { e.ClobberedRegisters = without(e.ClobberedRegisters, "EAX") }},
+					mutation{"EDX not clobbered", func(e *abi.CallEffect) { e.ClobberedRegisters = without(e.ClobberedRegisters, "EDX") }},
+					mutation{"result in ECX", func(e *abi.CallEffect) {
+						e.ResultLocations = []abi.ValueLocation{{Words: []abi.WordLocation{{Storage: abi.Register, Register: "ECX"}}}}
+					}})
+			case arch == "386":
+				wrong = wrong[:0]
+			case float:
+				reg := effect.ResultRegisters[0]
+				wrong = append(wrong, mutation{reg + " not clobbered", func(e *abi.CallEffect) { e.ClobberedFPRegisters = without(e.ClobberedFPRegisters, reg) }})
+			default:
+				reg := effect.ResultRegisters[0]
+				wrong = append(wrong, mutation{reg + " not clobbered", func(e *abi.CallEffect) { e.ClobberedRegisters = without(e.ClobberedRegisters, reg) }})
+			}
+			lower := func(effect abi.CallEffect, tier Tier) error {
+				b := builder.NewBuilder()
+				x := must(b.Param())
+				r := must(oneValue(b.CallWithEffect(must(b.ConstNative(0x1234)), effect, must(b.CastUnsigned(x, 32)))))
+				mustDo(b.Return(r))
+				p, err := b.Finish()
+				if err != nil {
+					return err
+				}
+				f := Func{ABI: abi.C, Context: ContextForeign, Stack: StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
+				_, err = lowerUnit(p, TargetSpec{Architecture: arch, Tier: tier}, f)
+				return err
+			}
+			for _, tier := range []struct {
+				name string
+				tier Tier
+				ssa  bool
+			}{{"baseline", TierBaseline, false}, {"optimized", TierOptimized, false}, {"ssa", TierOptimized, true}} {
+				old := optimizedSSA
+				optimizedSSA = tier.ssa
+				if err := lower(effect, tier.tier); err != nil {
+					t.Errorf("%s %s float %v: preflight effect refused: %v", arch, tier.name, float, err)
+				}
+				for _, m := range wrong {
+					e := effect.Clone()
+					m.mutate(&e)
+					if err := lower(e, tier.tier); !errors.Is(err, ErrInvalidFunction) {
+						t.Errorf("%s %s float %v: effect with %s: err = %v, want ErrInvalidFunction", arch, tier.name, float, m.name, err)
+					}
+				}
+				optimizedSSA = old
+			}
 		}
 	}
 }

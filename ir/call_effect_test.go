@@ -40,6 +40,18 @@ func TestValidateCallEffect(t *testing.T) {
 			t.Fatalf("386 %v preflight effect rejected: %v", callABI, err)
 		}
 	}
+	// A 386 cdecl float result arrives in x87 ST0, which no clobber list
+	// names.
+	x87Signature := abi.Signature{Params: []abi.Word{{Bits: 64}}, Results: []abi.Word{{Kind: abi.WordFloat, Bits: 64}}}
+	x87, err := abi.PreflightCall(abi.CallSpec{Architecture: "386", Kind: abi.FunctionCall, ABI: abi.C, Signature: x87Signature})
+	if err != nil {
+		t.Fatal(err)
+	}
+	x87Program := program(ir.OpCallC, &x87)
+	x87Program.Instructions[2].Signature = &x87Signature
+	if err := x87Program.Validate(); err != nil {
+		t.Fatalf("386 x87 result effect rejected: %v", err)
+	}
 	if err := program(ir.OpCallC, nil).Validate(); err != nil {
 		t.Fatalf("call without effect rejected: %v", err)
 	}

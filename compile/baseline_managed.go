@@ -202,7 +202,7 @@ func (e *baselineEngine) areaBridgeCall(effect abi.CallEffect, callee int8, word
 // areas are the slots from e.stack.first, and the record follows them.
 func (e *baselineEngine) areaLayout() uint64 {
 	region := 8 * int(e.stack.recordSlot()-e.stack.first)
-	return areaLayout(region, region, e.options.Harden)
+	return areaLayout(region, region, stackRegionAlign(e.stack.areas), e.options.Harden)
 }
 
 // loadAreaBridge loads the area bridge into the call target register, as
@@ -251,7 +251,7 @@ func (u *baselineUnit) linkBridges() ([]byte, []machine.Relocation, error) {
 		}
 		if address, ok := areaBridgeLink(u.architecture, r.Symbol); ok {
 			if address == 0 {
-				return nil, nil, ErrBackendLimit
+				return nil, nil, limitf("no area bridge for %s on this host", u.architecture)
 			}
 			bindings[r.Symbol] = address
 			bridges = append(bridges, r)
@@ -272,7 +272,7 @@ func (u *baselineUnit) linkBridges() ([]byte, []machine.Relocation, error) {
 			address = cdeclCallBridgeAddress(n)
 		}
 		if address == 0 {
-			return nil, nil, ErrBackendLimit
+			return nil, nil, limitf("a Go-managed C call with %d arguments, beyond the %s call gateways", n, u.architecture)
 		}
 		bindings[r.Symbol] = uint64(address)
 		bridges = append(bridges, r)
@@ -310,7 +310,7 @@ func i386BridgeCall(e *baselineEngine, i uint32, r *bRec) error {
 		}
 		shift = 1
 	}
-	clobber := uint64(0)
+	clobber := e.customClobbers(r)
 	for _, list := range [2][]string{effect.ClobberedRegisters, effect.ClobberedFPRegisters} {
 		for _, name := range list {
 			if reg, ok := e.arch.register(name); ok {

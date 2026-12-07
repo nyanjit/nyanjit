@@ -8,7 +8,7 @@ const maxStackAreaBytes = 1 << 16
 // addresses. It is zeroed when the function is entered.
 type StackArea struct {
 	Bytes int // 1 … 1<<16
-	Align int // 1, 2, 4, 8 or 16
+	Align int // a power of two, 1 … 1<<16; targets accept up to 2048
 }
 
 func validateStackAreas(areas []StackArea) error {
@@ -17,10 +17,8 @@ func validateStackAreas(areas []StackArea) error {
 		if area.Bytes < 1 || area.Bytes > maxStackAreaBytes {
 			return invalidRule("stack area %d: size %d is not 1 to %d bytes", i, area.Bytes, maxStackAreaBytes)
 		}
-		switch area.Align {
-		case 1, 2, 4, 8, 16:
-		default:
-			return invalidRule("stack area %d: alignment %d is not 1, 2, 4, 8 or 16", i, area.Align)
+		if area.Align < 1 || area.Align > maxStackAreaBytes || area.Align&(area.Align-1) != 0 {
+			return invalidRule("stack area %d: alignment %d is not a power of two from 1 to %d", i, area.Align, maxStackAreaBytes)
 		}
 		total += area.Bytes
 		if total > maxStackAreaBytes {

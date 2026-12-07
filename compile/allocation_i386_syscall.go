@@ -19,7 +19,7 @@ var i386SyscallRegisters = [7]physReg{0, 3, 1, 2, 6, 7, 5}
 // restores the call's saved homes and consumes the inputs.
 func allocate386Syscall(ins machineInstruction, program machineProgram, alloc *regalloc.Residency, emitter *physicalEmitter, written *registerWrites, inputs []int, registers []physReg, durable func(int) error, load func(physReg, int, int)) error {
 	if len(inputs) == 0 || len(inputs) > len(i386SyscallRegisters) {
-		return ErrBackendLimit
+		return &LimitError{Kind: LimitArguments, Needed: len(inputs), Limit: len(i386SyscallRegisters), Arch: "386", Detail: "system call number and arguments"}
 	}
 	for _, id := range inputs {
 		if err := durable(id); err != nil {

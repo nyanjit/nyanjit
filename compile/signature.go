@@ -108,6 +108,58 @@ func resultRegister(effect *abi.CallEffect) string {
 	return effect.ResultRegisters[0]
 }
 
+// resultWordRegister names the register of an effect's first result word:
+// its first result register or, for a result that has a location but no
+// result register (a 386 C integer result in EAX:EDX, whose ResultRegisters
+// entry is ""), the register of the location's first word; "" for no
+// result or one in memory (386 Go).
+func resultWordRegister(effect *abi.CallEffect) string {
+	if name := resultRegister(effect); name != "" {
+		return name
+	}
+	if words := resultLocation(effect).Words; len(words) != 0 && words[0].Storage == abi.Register {
+		return words[0].Register
+	}
+	return ""
+}
+
+// resultClobbered reports whether a custom effect lists among its clobbers
+// (and, for a float result, its FP clobbers) the registers its first result
+// arrives in: its first result register or, without one (""), every
+// register word of its result location (386 EAX:EDX). A result in memory
+// (386 Go) or in x87 ST0 (a 386 cdecl float result), outside the register
+// files, needs none; no result at all is no match.
+func resultClobbered(effect *abi.CallEffect, floatResult bool) bool {
+	listed := func(name string) bool {
+		for _, n := range effect.ClobberedRegisters {
+			if n == name {
+				return true
+			}
+		}
+		if floatResult {
+			for _, n := range effect.ClobberedFPRegisters {
+				if n == name {
+					return true
+				}
+			}
+		}
+		return name == "ST0" && floatResult
+	}
+	if name := resultRegister(effect); name != "" {
+		return listed(name)
+	}
+	words := resultLocation(effect).Words
+	if len(words) == 0 {
+		return false
+	}
+	for _, w := range words {
+		if w.Storage == abi.Register && !listed(w.Register) {
+			return false
+		}
+	}
+	return true
+}
+
 // resultLocation returns an effect's first result location, or none.
 func resultLocation(effect *abi.CallEffect) abi.ValueLocation {
 	if len(effect.ResultLocations) == 0 {

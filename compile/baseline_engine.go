@@ -270,7 +270,7 @@ var baselinePools sync.Map // *resolvedTarget -> *sync.Pool
 func newBaselineEngine(t *resolvedTarget, f Func) (*baselineEngine, error) {
 	arch := baselineArchFor(t.architecture)
 	if arch == nil {
-		return nil, fmt.Errorf("baseline tier for %s: %w", t.architecture, ErrUnsupported)
+		return nil, unsupportedf("baseline tier for %s", t.architecture)
 	}
 	if f.ABI != abi.C && f.ABI != abi.Go {
 		return nil, ErrUnsupportedABI
@@ -396,7 +396,7 @@ func baselineInvalid(index int, op ir.Opcode, format string, args ...any) error 
 }
 
 func baselineUnsupported(format string, args ...any) error {
-	return fmt.Errorf("baseline tier: "+format+": %w", append(args, ErrUnsupported)...)
+	return unsupportedf("baseline tier: "+format, args...)
 }
 
 // opShape describes an opcode for the baseline: its A, B, C operands, the
@@ -488,7 +488,7 @@ var baselineValue = func() (v [256]bool) {
 
 // segment converts one segment to records.
 func (e *baselineEngine) segment(seg *ir.Segment) error {
-	e.stack.declare(len(e.blocks), seg.StackAreas)
+	e.stack.declare(len(e.blocks), seg.StackAreas, stackSlotBytes(e.target.architecture))
 	// The Stream's checker reads each source instruction as the engine
 	// records it, or the source code before it is scalarized.
 	check, source := e.check, seg

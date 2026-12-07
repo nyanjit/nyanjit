@@ -947,7 +947,7 @@ func loong64EncodeOp(a *targetloong64.ByteAssembler, p *bPhys) error {
 	case ir.OpFence:
 		return a.Barrier(machine.BarrierMemory)
 	default:
-		return fmt.Errorf("baseline loong64: %v: %w", o, ErrUnsupported)
+		return unsupportedf("baseline loong64: %v", o)
 	}
 	return nil
 }

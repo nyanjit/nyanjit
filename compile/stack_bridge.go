@@ -2,6 +2,7 @@ package compile
 
 import (
 	"fmt"
+	"math/bits"
 
 	"github.com/moriyoshi/nyanjit/backend/machine"
 	"github.com/moriyoshi/nyanjit/ir"
@@ -21,8 +22,10 @@ import (
 // adjusts the region pointer whenever it moves the stack, in the bridge's
 // prologue or during a callback. The bridge (c_area_bridge_linux.go)
 //
-//  1. takes a buffer that agrees with the region modulo 16, so that an
-//     area rounded up to 16 bytes at run time rounds the same way;
+//  1. takes a buffer that agrees with the region modulo the areas' largest
+//     alignment, and at least 16 (stackRegionAlign), so that an area
+//     rounded up at run time, by lowering or by the front end, rounds the
+//     same way;
 //  2. copies the region into it;
 //  3. translates each masked argument into the buffer: a stack one
 //     always, a maybe one when it lies within the region (a Select may
@@ -56,11 +59,15 @@ const (
 )
 
 // The layout word: the region's bytes, the record's offset from the region,
-// and whether the function is hardened, which takes a fresh buffer.
+// the base-2 logarithm of the region's alignment when it is above 16 (0
+// means 16), and whether the function is hardened, which takes a fresh
+// buffer.
 const (
 	areaLayoutBits        = 24
 	areaLayoutMask        = 1<<areaLayoutBits - 1
 	areaLayoutRecordShift = areaLayoutBits
+	areaLayoutAlignShift  = 2 * areaLayoutBits
+	areaLayoutAlignMask   = 0xff
 	areaLayoutHardened    = 1 << 62
 )
 
@@ -78,8 +85,11 @@ func areaHeader(count int, m areaBridgeMasks, wide uint16) uint64 {
 	return uint64(count) | uint64(m.stack)<<areaHeaderStackShift | uint64(m.maybe)<<areaHeaderMaybeShift | uint64(wide)<<areaHeaderWideShift
 }
 
-func areaLayout(regionBytes, recordOffset int, hardened bool) uint64 {
+func areaLayout(regionBytes, recordOffset, align int, hardened bool) uint64 {
 	layout := uint64(regionBytes) | uint64(recordOffset)<<areaLayoutRecordShift
+	if align > 16 {
+		layout |= uint64(bits.TrailingZeros(uint(align))) << areaLayoutAlignShift
+	}
 	if hardened {
 		layout |= areaLayoutHardened
 	}
@@ -116,6 +126,8 @@ type stackBridgePlan struct {
 	recordSlot   int
 	regionBytes  int
 	recordOffset int
+	// regionAlign is the source areas' stackRegionAlign.
+	regionAlign int
 }
 
 // stackBridgeProvenance returns the provenance of a legalized program in a
@@ -175,9 +187,10 @@ func reserveStackBridge(p *ir.Program, options compileOptions) {
 	p.StackAreas = append(p.StackAreas[:len(p.StackAreas):len(p.StackAreas)], ir.StackArea{Bytes: 8 * areaRecordWords(count), Align: slot})
 }
 
-// planStackBridges returns the area bridge plan of p, a legalized program,
-// or nil when no C call of p goes through the bridge.
-func planStackBridges(p *ir.Program, options compileOptions) *stackBridgePlan {
+// planStackBridges returns the area bridge plan of p, a legalized program
+// whose source declared areas, or nil when no C call of p goes through the
+// bridge.
+func planStackBridges(p *ir.Program, areas []ir.StackArea, options compileOptions) *stackBridgePlan {
 	slot := stackSlotBytes(targetArchitecture(options))
 	if len(p.StackAreas) < 2 || p.StackAreas[len(p.StackAreas)-1].Bytes == slot {
 		// No record: every legalized area is one slot.
@@ -188,7 +201,7 @@ func planStackBridges(p *ir.Program, options compileOptions) *stackBridgePlan {
 		return nil
 	}
 	region := len(p.StackAreas) - 1
-	return &stackBridgePlan{check: c, recordSlot: region, regionBytes: region * slot, recordOffset: region * slot}
+	return &stackBridgePlan{check: c, recordSlot: region, regionBytes: region * slot, recordOffset: region * slot, regionAlign: stackRegionAlign(areas)}
 }
 
 // stackBridgeView is a plan seen from a selected program whose value IDs
@@ -309,7 +322,7 @@ func lowerAreaBridge(program *machineProgram, ins *machineInstruction, plan *sta
 		symbol = ""
 	}
 	bridge := value(machine.SelectedValue{Words: 1, Constant: true, Imm: linked, Symbol: symbol})
-	layout := constant(areaLayout(plan.regionBytes, plan.recordOffset, options.Harden))
+	layout := constant(areaLayout(plan.regionBytes, plan.recordOffset, plan.regionAlign, options.Harden))
 	ins.Op = mCallGo
 	ins.Args = []int{bridge, raw, layout}
 	ins.Imm = 0

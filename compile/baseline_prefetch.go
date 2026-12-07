@@ -1,8 +1,6 @@
 package compile
 
 import (
-	"fmt"
-
 	"github.com/moriyoshi/nyanjit/backend"
 	"github.com/moriyoshi/nyanjit/backend/machine"
 )
@@ -14,7 +12,7 @@ func baselinePrefetch(a any, address backend.Register, kind uint64) error {
 		Prefetch(machine.Instruction) error
 	})
 	if !ok {
-		return fmt.Errorf("baseline tier: prefetch: %w", ErrUnsupported)
+		return unsupportedf("baseline tier: prefetch")
 	}
 	return encoder.Prefetch(machine.Instruction{Op: machine.OpPrefetch, A: address, Imm: kind})
 }

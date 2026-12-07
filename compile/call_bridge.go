@@ -152,7 +152,7 @@ func bridgeManagedCCalls(program *machineProgram, options compileOptions, kind e
 				address = cdeclCallBridgeAddress(count)
 			}
 			if address == 0 {
-				return ErrBackendLimit
+				return limitf("a Go-managed C call with %d arguments, beyond the %s call gateways", count, architecture)
 			}
 		}
 		id := len(program.Values)

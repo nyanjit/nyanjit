@@ -35,6 +35,20 @@ type cpuUnsupportedError struct{}
 func (cpuUnsupportedError) Error() string        { return "nyanjit: requested CPU is unsupported" }
 func (cpuUnsupportedError) Is(target error) bool { return target == ErrBackendLimit }
 
+// unsupportedError is compile's refusal of something it does not lower. It
+// matches ErrUnsupported and its cause through errors.Is, but its text
+// names the refusal and ends "nyanjit: unsupported": ErrUnsupported's own
+// text speaks of native execution on the host, which would mislead here.
+type unsupportedError struct{ err error }
+
+func (e unsupportedError) Error() string   { return e.err.Error() + ": nyanjit: unsupported" }
+func (e unsupportedError) Unwrap() []error { return []error{e.err, ErrUnsupported} }
+
+// unsupportedf returns an unsupportedError formatted as fmt.Errorf formats.
+func unsupportedf(format string, args ...any) error {
+	return unsupportedError{fmt.Errorf(format, args...)}
+}
+
 type opcode = ir.Opcode
 type instruction = ir.Instruction
 type scopeEvent = ir.ScopeExit
@@ -98,7 +112,7 @@ func PreflightCall(spec abi.CallSpec) (abi.CallEffect, error) {
 	case errors.Is(err, abi.ErrUnsupportedABI):
 		return abi.CallEffect{}, fmt.Errorf("%w: %w", ErrUnsupportedABI, err)
 	case errors.Is(err, abi.ErrUnsupported):
-		return abi.CallEffect{}, fmt.Errorf("%w: %w", ErrUnsupported, err)
+		return abi.CallEffect{}, unsupportedError{err}
 	default:
 		return effect, err
 	}

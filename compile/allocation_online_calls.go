@@ -296,7 +296,7 @@ func onlineCallEffect(s *onlineSetup, ins *machineInstruction) (abi.CallEffect, 
 	}
 	custom := *ins.Effect
 	if kind != abi.FunctionCall || custom.Kind != abi.FunctionCall || custom.ABI != flavor ||
-		custom.Architecture != effect.Architecture || resultRegister(&custom) != resultRegister(&effect) ||
+		custom.Architecture != effect.Architecture || resultWordRegister(&custom) != resultWordRegister(&effect) ||
 		custom.NumberRegister != "" || custom.RequiresCallStack != effect.RequiresCallStack ||
 		custom.StackAlignment != effect.StackAlignment || len(custom.ArgumentRegisters) != len(effect.ArgumentRegisters) {
 		return abi.CallEffect{}, false
@@ -307,14 +307,12 @@ func onlineCallEffect(s *onlineSetup, ins *machineInstruction) (abi.CallEffect, 
 		}
 	}
 	names := physicalRegistersByArchitecture[target.Architecture()]
-	resultIncluded := false
 	for _, name := range custom.ClobberedRegisters {
 		if _, ok := names[name]; !ok {
 			return abi.CallEffect{}, false
 		}
-		resultIncluded = resultIncluded || name == resultRegister(&custom)
 	}
-	return custom, resultIncluded
+	return custom, resultClobbered(&custom, false)
 }
 
 // describeOnlineCall adds call k's position to b, with the inputs homes
@@ -460,8 +458,8 @@ func emitOnlineCall(s *onlineSetup, a onlineWalk, c *onlineCall, homes *onlineHo
 // register.
 func plan386Call(s *onlineSetup, c *onlineCall, ins *machineInstruction, fixed []physReg, names []string, result []abi.WordLocation) bool {
 	p, t, target := &s.program, s.temps, s.target
-	if s.emitter.(*physicalEmitter).stack != abi.StackPlatform {
-		return false
+	if s.emitter.(*physicalEmitter).stack != abi.StackPlatform || ins.Effect != nil {
+		return false // the direct walk checks a custom effect and its clobbers
 	}
 	flavor := abi.C
 	if ins.Op == mCallGo {

@@ -37,7 +37,7 @@ func (b *Builder) Concat(parts ...Value) (Value, error) {
 		width += int(part.Type().LaneBits)
 	}
 	if width != 8 && width != 16 && width != 32 && width != 64 && width != 128 {
-		return Value{}, ErrBackendLimit
+		return Value{}, fmt.Errorf("Concat: parts of %d bits in all, not 8, 16, 32, 64 or 128: %w", width, ErrBackendLimit)
 	}
 	if len(parts) == 1 {
 		return parts[0], nil
@@ -128,7 +128,7 @@ func (b *Builder) ExtractBits(value Value, offset, bits uint8) (Value, error) {
 		return b.CastUnsigned(shifted, bits)
 	}
 	if !b.validComposite(value) || len(value.composite.parts) != 2 || value.composite.parts[0].Type().LaneBits != 64 || value.composite.parts[1].Type().LaneBits != 64 {
-		return Value{}, ErrBackendLimit
+		return Value{}, fmt.Errorf("ExtractBits: a composite value other than two 64-bit parts: %w", ErrBackendLimit)
 	}
 	lo, hi := value.composite.parts[0], value.composite.parts[1]
 	var result Value

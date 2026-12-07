@@ -8,6 +8,7 @@ import (
 
 	"github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/moriyoshi/nyanjit/backend/execution"
 	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 	"github.com/moriyoshi/nyanjit/ir"
@@ -225,6 +226,23 @@ var stackAddressCases = []stackAddressCase{
 		f.callGo(f.entry, f.x)
 		f.r.pb.Return(f.entry, f.op(f.entry, ir.OpAdd, m, f.load(f.entry, f.sa(f.entry, 0))))
 	}},
+	{"address rounded to 64 live across a call", compile.ErrUnsupported, func(f *stackFixture) {
+		r := f.op(f.entry, ir.OpAnd, f.op(f.entry, ir.OpAdd, f.sa(f.entry, 0), f.constant(f.entry, 63)), f.constant(f.entry, ^uint64(63)&(uint64(1)<<f.bits-1)))
+		f.callGo(f.entry, f.x)
+		f.r.pb.Return(f.entry, f.load(f.entry, r))
+	}},
+	{"address rounded to 32 returned", compile.ErrUnsupported, func(f *stackFixture) {
+		f.callGo(f.entry, f.x)
+		f.r.pb.Return(f.entry, f.op(f.entry, ir.OpAnd, f.constant(f.entry, ^uint64(31)&(uint64(1)<<f.bits-1)), f.op(f.entry, ir.OpAdd, f.sa(f.entry, 0), f.constant(f.entry, 31))))
+	}},
+	{"low bits of an address rounded to 4096 across a call", compile.ErrUnsupported, func(f *stackFixture) {
+		// A move may change bit 11 of the address, so rounding to 4096
+		// does not keep the position.
+		r := f.op(f.entry, ir.OpAnd, f.sa(f.entry, 0), f.constant(f.entry, ^uint64(4095)&(uint64(1)<<f.bits-1)))
+		low := f.op(f.entry, ir.OpAnd, r, f.constant(f.entry, 15))
+		f.callGo(f.entry, f.x)
+		f.r.pb.Return(f.entry, low)
+	}},
 	{"stored by StorePointer", compile.ErrInvalidFunction, func(f *stackFixture) {
 		f.r.pb.Append(f.entry, ir.Instruction{Op: ir.OpStorePointer, A: f.sa(f.entry, 0), B: f.r.constant(f.entry, 64, 0)})
 		f.callGo(f.entry, f.x)
@@ -277,6 +295,22 @@ var stackAddressCases = []stackAddressCase{
 		f.call(f.entry, ir.OpCallC, f.sa(f.entry, 1), r, f.op(f.entry, ir.OpAdd, f.sa(f.entry, 0), f.constant(f.entry, 64)))
 		f.r.pb.Return(f.entry, f.load(f.entry, f.sa(f.entry, 1)))
 	}},
+	{"rounded address recomputed after the call, its low bits returned", nil, func(f *stackFixture) {
+		round := func() int {
+			return f.op(f.entry, ir.OpAnd, f.op(f.entry, ir.OpAdd, f.sa(f.entry, 0), f.constant(f.entry, 31)), f.constant(f.entry, ^uint64(31)&(uint64(1)<<f.bits-1)))
+		}
+		f.store(f.entry, round(), f.x)
+		f.callGo(f.entry, f.x)
+		r := round()
+		f.store(f.entry, r, f.x)
+		f.r.pb.Return(f.entry, f.op(f.entry, ir.OpAnd, r, f.constant(f.entry, 15)))
+	}},
+	{"low bits of a rounded address across a call", nil, func(f *stackFixture) {
+		r := f.op(f.entry, ir.OpAnd, f.constant(f.entry, ^uint64(1023)&(uint64(1)<<f.bits-1)), f.sa(f.entry, 1))
+		low := f.op(f.entry, ir.OpAnd, r, f.constant(f.entry, 15))
+		f.callGo(f.entry, f.x)
+		f.r.pb.Return(f.entry, f.op(f.entry, ir.OpAdd, low, f.x))
+	}},
 	{"product used before the call", nil, func(f *stackFixture) {
 		m := f.op(f.entry, ir.OpMul, f.sa(f.entry, 0), f.constant(f.entry, 2))
 		c := f.r.pb.Append(f.entry, ir.Instruction{Op: ir.OpCompare, Bits: f.bits, A: m, B: f.x, Imm: uint64(ir.BranchEqual)})
@@ -305,6 +339,9 @@ func checkStackAddressError(t *testing.T, name string, err, want error) {
 		t.Errorf("%s: %v", name, err)
 	case want != nil && (!errors.Is(err, want) || !strings.Contains(fmt.Sprint(err), "stack address")):
 		t.Errorf("%s: %v, want %v", name, err, want)
+	case want == compile.ErrUnsupported && (strings.Contains(err.Error(), execution.ErrUnsupported.Error()) || !strings.HasSuffix(err.Error(), ": nyanjit: unsupported")):
+		// ErrUnsupported's own text speaks of native execution.
+		t.Errorf("%s: %q reads as a host refusal", name, err)
 	}
 }
 

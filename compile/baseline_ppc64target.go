@@ -1565,7 +1565,7 @@ func ppc64EncodeOp(e *baselineEngine, o *ppcOut, p *bPhys) error {
 	case ir.OpFence:
 		o.expand(e, machine.Instruction{Op: machine.OpBarrier, Barrier: machine.BarrierMemory})
 	default:
-		return fmt.Errorf("baseline ppc64le: %v: %w", opc, ErrUnsupported)
+		return unsupportedf("baseline ppc64le: %v", opc)
 	}
 	return nil
 }

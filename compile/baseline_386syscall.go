@@ -20,7 +20,7 @@ func i386Syscall(e *baselineEngine, i uint32, r *bRec) error {
 	}
 	args := e.args[r.x : r.x+uint32(r.n)]
 	if len(args) == 0 || len(args) > len(i386SyscallRegs) {
-		return ErrBackendLimit
+		return &LimitError{Kind: LimitArguments, Needed: len(args), Limit: len(i386SyscallRegs), Arch: "386", Detail: "system call number and arguments"}
 	}
 	dsts := i386SyscallRegs[:len(args)]
 	ebp := int32(-1)

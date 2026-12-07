@@ -2,6 +2,7 @@ package compile
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/moriyoshi/nyanjit/backend"
@@ -308,11 +309,11 @@ func lowerFunctionMode(ops []instruction, leaves []scopeEvent, arity, result int
 	}
 	if len(resultParts) != 0 {
 		if options.ABI != abi.C || target.RegisterBits() != 64 || len(resultParts) != 2 || resultParts[0] != result {
-			return loweringResult{}, ErrBackendLimit
+			return loweringResult{}, limitf("a 128-bit result (%d result words) in a %s-ABI function on %s: only C-ABI functions on 64-bit targets return one", len(resultParts), flavorName(options.ABI), target.Architecture())
 		}
 		pair, supported := target.Integer128Result()
 		if !supported {
-			return loweringResult{}, ErrBackendLimit
+			return loweringResult{}, limitf("a 128-bit result on %s, which has no register pair for it", target.Architecture())
 		}
 		entry.result.Words = []abi.WordLocation{
 			{Storage: abi.Register, Register: target.RegisterName(pair[0])},
@@ -1348,8 +1349,32 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			if ins.Op == mCallGo {
 				callABI = abi.Go
 			}
-			if _, err := floatCall(target.Architecture(), abi.FunctionCall, callABI, len(inputs)-1, argumentWords(inputs[1:]), floatPassing(ins.Imm)); err != nil {
+			effect, err := floatCall(target.Architecture(), abi.FunctionCall, callABI, len(inputs)-1, argumentWords(inputs[1:]), floatPassing(ins.Imm))
+			if err != nil {
 				return physicalProgram{}, 0, registerWrites{}, err
+			}
+			// A C call overwrites EAX, ECX and EDX, and the registers a
+			// custom effect adds; a Go call every register.
+			var clobbered386 uint64
+			if ins.Effect != nil {
+				custom := ins.Effect
+				if custom.Kind != abi.FunctionCall || custom.ABI != callABI || custom.Architecture != effect.Architecture ||
+					resultWordRegister(custom) != resultWordRegister(&effect) || custom.NumberRegister != "" ||
+					custom.RequiresCallStack != effect.RequiresCallStack || custom.StackAlignment != effect.StackAlignment ||
+					!slices.Equal(custom.ArgumentRegisters, effect.ArgumentRegisters) || effectFloats(custom) != floatPassing(ins.Imm) ||
+					!resultClobbered(custom, floatPassing(ins.Imm).ResultBits() != 0) {
+					return physicalProgram{}, 0, registerWrites{}, callEffectMismatch(target)
+				}
+				for _, name := range custom.ClobberedRegisters {
+					r, ok := physicalByName(name)
+					if !ok {
+						return physicalProgram{}, 0, registerWrites{}, callEffectMismatch(target)
+					}
+					clobbered386 |= 1 << (r & 63)
+				}
+			}
+			clobbers386 := func(r physReg) bool {
+				return ins.Op != mCallC || backend.IsVectorRegister(r) || r <= 2 || clobbered386>>(r&63)&1 != 0
 			}
 			argumentOffset := uint64(0)
 			for _, id := range inputs[1:] {
@@ -1376,8 +1401,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			seenClobbers := make(map[int]bool)
 			for _, r := range registers {
 				id := alloc.Owner(r)
-				if id < 0 || seenClobbers[id] ||
-					(ins.Op == mCallC && !backend.IsVectorRegister(r) && r != 0 && r != 1 && r != 2) {
+				if id < 0 || seenClobbers[id] || !clobbers386(r) {
 					continue
 				}
 				seenClobbers[id] = true
@@ -1408,12 +1432,16 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			} else {
 				emitter.callC(abi.CallEffect{})
 				written[0], written[1], written[2] = true, true, true
+				for _, r := range registers {
+					if !backend.IsVectorRegister(r) && clobbered386>>(r&63)&1 != 0 {
+						written[r] = true
+					}
+				}
 			}
 			seenClobbers = make(map[int]bool)
 			for _, r := range registers {
 				id := alloc.Owner(r)
-				if id < 0 || seenClobbers[id] ||
-					(ins.Op == mCallC && !backend.IsVectorRegister(r) && r != 0 && r != 1 && r != 2) {
+				if id < 0 || seenClobbers[id] || !clobbers386(r) {
 					continue
 				}
 				seenClobbers[id] = true
@@ -1493,7 +1521,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			if ins.Effect != nil {
 				custom := *ins.Effect
 				if kind != abi.FunctionCall || custom.Kind != abi.FunctionCall || custom.ABI != flavor ||
-					custom.Architecture != effect.Architecture || resultRegister(&custom) != resultRegister(&effect) ||
+					custom.Architecture != effect.Architecture || resultWordRegister(&custom) != resultWordRegister(&effect) ||
 					custom.NumberRegister != "" || custom.RequiresCallStack != effect.RequiresCallStack ||
 					custom.StackAlignment != effect.StackAlignment || len(custom.ArgumentRegisters) != len(effect.ArgumentRegisters) ||
 					effectFloats(&custom) != floats {
@@ -1504,19 +1532,12 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 						return physicalProgram{}, 0, registerWrites{}, callEffectMismatch(target)
 					}
 				}
-				resultIncluded := false
 				for _, name := range custom.ClobberedRegisters {
 					if _, ok := physicalByName(name); !ok {
 						return physicalProgram{}, 0, registerWrites{}, callEffectMismatch(target)
 					}
-					if name == resultRegister(&custom) {
-						resultIncluded = true
-					}
 				}
-				for _, name := range custom.ClobberedFPRegisters {
-					resultIncluded = resultIncluded || floats.ResultBits() != 0 && name == resultRegister(&custom)
-				}
-				if !resultIncluded {
+				if !resultClobbered(&custom, floats.ResultBits() != 0) {
 					return physicalProgram{}, 0, registerWrites{}, callEffectMismatch(target)
 				}
 				effect = custom

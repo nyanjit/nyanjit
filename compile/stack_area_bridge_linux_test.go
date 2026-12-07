@@ -3,6 +3,7 @@
 package compile_test
 
 import (
+	"errors"
 	"fmt"
 	"runtime"
 	"runtime/debug"
@@ -47,6 +48,9 @@ var bridgeCallees struct {
 	align uintptr
 	// copy15 and copy9(p, dst) copy 15 or 9 words from p to dst.
 	copy15, copy9 uintptr
+	// alignCheck(p, mask): adds 1 to p[0] and returns its old value plus
+	// (p & mask) << 16.
+	alignCheck uintptr
 }
 
 // bridgeInner is the Go-managed function bridgeNestCallback runs.
@@ -175,6 +179,12 @@ func setupBridgeCallees(t *testing.T) {
 				x, y := b.ParamNative(), b.ParamNative()
 				fifteen := b.ConstNative(15)
 				b.Return(wide(b, b.Or(b.And(y, fifteen), b.ShiftLeft(b.And(x, fifteen), 8))))
+			}},
+			{&c.alignCheck, func(b *n.Builder) {
+				p, mask := b.ParamNative(), b.ParamNative()
+				v := b.Load64(p)
+				b.Store64(p, b.Add(v, b.Const(1)))
+				b.Return(b.Add(v, b.ShiftLeft(wide(b, b.And(p, mask)), 16)))
 			}},
 			{&c.copy15, bridgeCopy(15)},
 			{&c.copy9, bridgeCopy(9)},
@@ -465,6 +475,88 @@ func TestStackAreaBridgeAlignment(t *testing.T) {
 				bridgeAtDepth(depth, func() { bridgeCall(t, k, code, 0, uint64(depth)) })
 			}
 			code.Close()
+		}
+	})
+}
+
+// An area aligned above 16 keeps its alignment in the copy: the region's
+// buffer agrees with it modulo the areas' largest alignment. The C callee
+// sees a 32-, 64- or 256-byte aligned address at every frame depth and
+// after a callback that moves the stack, and its write lands in the area,
+// whose address the function computes again after the call.
+func TestStackAreaBridgeOverAligned(t *testing.T) {
+	defer debug.SetGCPercent(debug.SetGCPercent(1))
+	bits := uint8(builder.NativeBits)
+	bridgeRun(t, func(t *testing.T, name string, f compile.Func) {
+		if runtime.GOARCH == "ppc64le" && name == "C" && !compile.SplitPrologues {
+			t.Skip("ppc64le managed C frame exceeds the managed-frame limit")
+		}
+		if compile.SplitPrologues {
+			f.Stack.BytesAvailable = 4096
+		}
+		c := &bridgeCallees
+		for _, align := range []int{32, 64, 256} {
+			areas := []ir.StackArea{{Bytes: 8, Align: 8}, {Bytes: 32, Align: align}, {Bytes: 16, Align: 16}}
+			// f(x) = x (the callee's view, with any misalignment above
+			// bit 16) + (x + 1) + 5 + 7 + the moving callee's result.
+			p := stackFixtureProgramAreas(t, bits, areas, func(fx *stackFixture) {
+				fx.store(fx.entry, fx.sa(fx.entry, 0), fx.constant(fx.entry, 5))
+				fx.store(fx.entry, fx.sa(fx.entry, 1), fx.x)
+				fx.store(fx.entry, fx.sa(fx.entry, 2), fx.constant(fx.entry, 7))
+				check := fx.r.pb.Append(fx.entry, ir.Instruction{Op: ir.OpConst, Bits: bits, Imm: uint64(c.alignCheck)})
+				r := fx.r.pb.Append(fx.entry, ir.Instruction{Op: ir.OpCallC, Args: []int{check, fx.sa(fx.entry, 1), fx.constant(fx.entry, uint64(align-1))}})
+				r = fx.r.pb.Append(fx.entry, ir.Instruction{Op: ir.OpCastUnsigned, Bits: bits, A: r})
+				// moveWrite(p, x) sets p[0] = 3x+1 and adds 1 to p[1].
+				move := fx.r.pb.Append(fx.entry, ir.Instruction{Op: ir.OpConst, Bits: bits, Imm: uint64(c.moveWrite)})
+				upper := fx.op(fx.entry, ir.OpAdd, fx.sa(fx.entry, 1), fx.constant(fx.entry, 16))
+				fx.r.pb.Append(fx.entry, ir.Instruction{Op: ir.OpCallC, Args: []int{move, upper, fx.x}})
+				sum := fx.op(fx.entry, ir.OpAdd, r, fx.load(fx.entry, fx.sa(fx.entry, 1)))
+				sum = fx.op(fx.entry, ir.OpAdd, sum, fx.load(fx.entry, fx.sa(fx.entry, 0)))
+				sum = fx.op(fx.entry, ir.OpAdd, sum, fx.load(fx.entry, fx.sa(fx.entry, 2)))
+				words := fx.op(fx.entry, ir.OpAdd, fx.sa(fx.entry, 1), fx.constant(fx.entry, 16))
+				sum = fx.op(fx.entry, ir.OpAdd, sum, fx.load(fx.entry, words))
+				sum = fx.op(fx.entry, ir.OpAdd, sum, fx.load(fx.entry, fx.op(fx.entry, ir.OpAdd, words, fx.constant(fx.entry, 8))))
+				fx.r.pb.Return(fx.entry, sum)
+			})
+			for k, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
+				target, err := compile.NewTarget(compile.TargetSpec{Tier: tier})
+				if err != nil {
+					t.Fatal(err)
+				}
+				u, err := compile.Lower(target, p, f)
+				if err != nil {
+					t.Fatalf("align %d, tier %d: %v", align, k, err)
+				}
+				tmpl, err := u.Template()
+				if errors.Is(err, compile.ErrBackendLimit) && !compile.SplitPrologues {
+					// Without split prologues the frame cap is 640
+					// bytes (240 on 386).
+					t.Logf("align %d, tier %d: %v", align, k, err)
+					continue
+				}
+				if err != nil {
+					t.Fatalf("align %d, tier %d: %v", align, k, err)
+				}
+				code, err := tmpl.Bind(nil)
+				if err != nil {
+					t.Fatalf("align %d, tier %d: %v", align, k, err)
+				}
+				for depth := range 6 {
+					bridgeAtDepth(depth, func() {
+						x := uint64(depth + 1)
+						want := x + (x + 1) + 5 + 7 + (3*x + 1) + 1
+						lo, hi, err := code.CallPair(execution.Words(uintptr(x))...)
+						got := execution.Wide(lo, hi)
+						if bits == 32 {
+							got = uint64(uint32(got))
+						}
+						if err != nil || got != want {
+							t.Errorf("align %d, tier %d, depth %d: got %#x, %v, want %#x (misalignment shows above bit 16)", align, k, depth, got, err, want)
+						}
+					})
+				}
+				code.Close()
+			}
 		}
 	})
 }

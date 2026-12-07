@@ -36,7 +36,7 @@ func assembleProgram(program physicalProgram, assembler machineAssembler) (emiss
 			}
 			if err != nil {
 				if errors.Is(err, machine.ErrUnsupportedOperation) {
-					return emissionArtifact{}, ErrUnsupported
+					return emissionArtifact{}, unsupportedError{err}
 				}
 				return emissionArtifact{}, err
 			}

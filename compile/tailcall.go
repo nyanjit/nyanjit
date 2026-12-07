@@ -1,8 +1,6 @@
 package compile
 
 import (
-	"fmt"
-
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/machine"
 	"github.com/moriyoshi/nyanjit/ir"
@@ -80,10 +78,10 @@ func hasTailCall(p *ir.Program) bool {
 // than the entry's own, which the callee reuses.
 func checkTailCall(f Func, arch string, args []uint8, incoming int) error {
 	if f.ABI != abi.C {
-		return fmt.Errorf("tail call: entry ABI %d is not the C ABI: %w", f.ABI, ErrUnsupported)
+		return unsupportedf("tail call: entry ABI %d is not the C ABI", f.ABI)
 	}
 	if f.Context != ContextForeign && f.Context != ContextExternal {
-		return fmt.Errorf("tail call in call context %d: only ContextForeign and ContextExternal functions make tail calls: %w", f.Context, ErrUnsupported)
+		return unsupportedf("tail call in call context %d: only ContextForeign and ContextExternal functions make tail calls", f.Context)
 	}
 	if limit := abi.MaxArgumentsFor(arch); len(args) > limit {
 		return &LimitError{Kind: LimitArguments, Needed: len(args), Limit: limit, Arch: arch, Detail: "tail call arguments"}

@@ -11,10 +11,11 @@ import (
 // owns its buffer, so a callback that runs another bridged call takes
 // another one.
 
-// areaPoolLimit is the largest region a pooled buffer holds; a larger one
+// areaPoolLimit bounds the region a pooled buffer holds; a larger one
 // takes a fresh buffer, which is dropped after the call. Pooled buffers
 // come in classes from areaPoolMinimum bytes, doubling, plus 15 bytes of
-// slack that the alignment to the region uses.
+// slack for the alignment to the region; a region aligned above 16 needs
+// more slack, align - 1 bytes, which it takes from the class's bytes.
 const (
 	areaPoolMinimum = 128
 	areaPoolClasses = 6
@@ -52,28 +53,33 @@ type areaCall struct {
 	// pooled: buffer returns to areaPools[class].
 	pooled bool
 	class  int
-	// data is the region's copy, congruent to raw modulo 16.
+	// data is the region's copy, congruent to raw modulo the region's
+	// alignment.
 	data []byte
 	used int
 	size uintptr
 }
 
-// areaClass returns the pool class of a size-byte region, or -1.
-func areaClass(size uintptr) int {
-	if size > areaPoolLimit {
+// areaClass returns the pool class of a size-byte region aligned to align
+// bytes, or -1: the smallest class whose buffers hold size bytes and the
+// align - 1 bytes of slack.
+func areaClass(size, align uintptr) int {
+	need := size + align - areaAlignment
+	if size > areaPoolLimit || need > areaPoolLimit {
 		return -1
 	}
 	class := 0
-	for size > areaPoolMinimum<<class {
+	for need > areaPoolMinimum<<class {
 		class++
 	}
 	return class
 }
 
-// take sets c.data to a buffer of size bytes congruent to raw modulo 16: a
-// pooled one unless the function is hardened or the region too large.
-func (c *areaCall) take(size, raw uintptr, hardened bool) {
-	c.size, c.pooled, c.class = size, false, areaClass(size)
+// take sets c.data to a buffer of size bytes congruent to raw modulo align,
+// a power of two of at least 16: a pooled one unless the function is
+// hardened or the region too large.
+func (c *areaCall) take(size, raw, align uintptr, hardened bool) {
+	c.size, c.pooled, c.class = size, false, areaClass(size, align)
 	if !hardened && c.class >= 0 {
 		if b, _ := areaPools[c.class].Get().(*areaBuffer); b != nil {
 			c.buffer, c.pooled = b, true
@@ -84,13 +90,13 @@ func (c *areaCall) take(size, raw uintptr, hardened bool) {
 			hook(areaPooled, c.buffer.bytes)
 		}
 	} else {
-		c.buffer = &areaBuffer{bytes: make([]byte, size+areaAlignment-1)}
+		c.buffer = &areaBuffer{bytes: make([]byte, size+align-1)}
 		if hook := areaBridgeHook; hook != nil {
 			hook(areaFresh, c.buffer.bytes)
 		}
 	}
 	base := uintptr(unsafe.Pointer(unsafe.SliceData(c.buffer.bytes)))
-	off := int((raw - base) & (areaAlignment - 1))
+	off := int((raw - base) & (align - 1))
 	c.data = c.buffer.bytes[off : off+int(size)]
 	c.used = off + int(size)
 }
@@ -119,7 +125,11 @@ func (c *areaCall) enter(region unsafe.Pointer, layout uint64, words []uintptr) 
 	// arguments: a move since, in the bridge's prologue, shifts region
 	// but not the words.
 	raw := uintptr(record[areaRecordRaw])
-	c.take(size, raw, layout&areaLayoutHardened != 0)
+	align := uintptr(areaAlignment)
+	if shift := layout >> areaLayoutAlignShift & areaLayoutAlignMask; shift != 0 {
+		align = 1 << shift
+	}
+	c.take(size, raw, align, layout&areaLayoutHardened != 0)
 	copy(c.data, unsafe.Slice((*byte)(region), size))
 	base := uintptr(unsafe.Pointer(unsafe.SliceData(c.data)))
 	header := record[areaRecordHeader]

@@ -308,7 +308,7 @@ func threadCrossBlockValues(p *ir.Program, owned bool, storage *threadedStorage)
 			return 1, nil
 		}
 		if _, ok := maskVector[t.Lanes]; !ok {
-			return 0, fmt.Errorf("no vector type for a %d-lane mask in unreachable code: %w", t.Lanes, ErrUnsupported)
+			return 0, unsupportedf("no vector type for a %d-lane mask in unreachable code", t.Lanes)
 		}
 		return 2, nil
 	}

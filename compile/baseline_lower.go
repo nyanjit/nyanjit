@@ -434,38 +434,51 @@ func (e *baselineEngine) callEffect(r *bRec) (abi.CallEffect, error) {
 	}
 	custom := &e.effects[r.imm]
 	mismatch := kind != abi.FunctionCall || custom.Kind != abi.FunctionCall || custom.ABI != flavor ||
-		custom.Architecture != effect.Architecture || resultRegister(custom) != resultRegister(&effect) ||
+		custom.Architecture != effect.Architecture || resultWordRegister(custom) != resultWordRegister(&effect) ||
 		custom.NumberRegister != "" || custom.RequiresCallStack != effect.RequiresCallStack ||
 		custom.StackAlignment != effect.StackAlignment || len(custom.ArgumentRegisters) != len(effect.ArgumentRegisters)
 	if !mismatch {
 		for i, name := range custom.ArgumentRegisters {
 			mismatch = mismatch || name != effect.ArgumentRegisters[i]
 		}
-		included := false
 		for _, name := range custom.ClobberedRegisters {
 			if _, ok := e.arch.register(name); !ok {
 				mismatch = true
 			}
-			included = included || name == resultRegister(custom)
 		}
-		if floats.ResultBits() != 0 {
-			// The FP result register is an FP clobber.
-			for _, name := range custom.ClobberedFPRegisters {
-				included = included || name == resultRegister(custom)
-			}
-		}
-		mismatch = mismatch || !included
+		// The FP result register is an FP clobber.
+		mismatch = mismatch || !resultClobbered(custom, floats.ResultBits() != 0)
 	}
 	if mismatch {
 		return effect, callEffectMismatch(newMachineTarget(e.options))
 	}
-	// Allocation keeps the conservative clobbers; the report uses both.
+	// Allocation keeps the conservative clobbers and adds the custom
+	// effect's (customClobbers); the report uses both.
 	for _, name := range custom.ClobberedRegisters {
 		if reg, ok := e.arch.register(name); ok {
 			e.alloc.callers |= regBit(reg)
 		}
 	}
 	return effect, nil
+}
+
+// customClobbers returns the registers call record r's custom effect
+// clobbers, none without one: a callee may overwrite a callee-saved
+// register its effect lists, so no value may live there across the call.
+func (e *baselineEngine) customClobbers(r *bRec) uint64 {
+	if r.fl&rfEffect == 0 || r.op == ir.OpSyscall {
+		return 0
+	}
+	custom := &e.effects[r.imm]
+	clobber := uint64(0)
+	for _, list := range [2][]string{custom.ClobberedRegisters, custom.ClobberedFPRegisters} {
+		for _, name := range list {
+			if reg, ok := e.arch.register(name); ok {
+				clobber |= regBit(reg)
+			}
+		}
+	}
+	return clobber
 }
 
 // pinnedAround stores (pkSpill) or reloads (pkReload) each register in regs
@@ -512,7 +525,7 @@ func (e *baselineEngine) call(i uint32, r *bRec) error {
 			first, floats = 1, 0
 		}
 	}
-	clobber := uint64(0)
+	clobber := e.customClobbers(r)
 	for _, list := range [2][]string{effect.ClobberedRegisters, effect.ClobberedFPRegisters} {
 		for _, name := range list {
 			if reg, ok := e.arch.register(name); ok {

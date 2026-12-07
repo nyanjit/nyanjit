@@ -476,10 +476,8 @@ func (c *streamChecker) begin(seg *ir.Segment) error {
 		if a.Bytes < 1 || a.Bytes > 1<<16 {
 			return checkInvalid(-1, 0, "stack area %d: size %d is not 1 to %d bytes", c.areas, a.Bytes, 1<<16)
 		}
-		switch a.Align {
-		case 1, 2, 4, 8, 16:
-		default:
-			return checkInvalid(-1, 0, "stack area %d: alignment %d is not 1, 2, 4, 8 or 16", c.areas, a.Align)
+		if a.Align < 1 || a.Align > 1<<16 || a.Align&(a.Align-1) != 0 {
+			return checkInvalid(-1, 0, "stack area %d: alignment %d is not a power of two from 1 to %d", c.areas, a.Align, 1<<16)
 		}
 		c.areas++
 		if c.areaBytes += a.Bytes; c.areaBytes > 1<<16 {
@@ -1256,7 +1254,10 @@ func checkCallEffect(o ir.Opcode, effect *abi.CallEffect, results int) error {
 		return bad("describes no result")
 	}
 	result := abi.SingleRegister(effect.ResultLocations[0])
-	if result == "" {
+	float := len(effect.Signature.Results) != 0 && effect.Signature.Results[0].Kind == abi.WordFloat
+	if result == "" || float && result == "ST0" {
+		// A 386 cdecl float result arrives in x87 ST0, which no clobber
+		// list names.
 		return nil
 	}
 	for _, name := range effect.ClobberedRegisters {
@@ -1264,7 +1265,6 @@ func checkCallEffect(o ir.Opcode, effect *abi.CallEffect, results int) error {
 			return nil
 		}
 	}
-	float := len(effect.Signature.Results) != 0 && effect.Signature.Results[0].Kind == abi.WordFloat
 	for _, name := range effect.ClobberedFPRegisters {
 		if float && name == result {
 			return nil

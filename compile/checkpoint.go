@@ -47,7 +47,7 @@ func isCheckpoint(o ir.Opcode) bool { return o == ir.OpCheckpoint || o == ir.OpC
 
 // checkpointUnsupported is the SSA pipeline's refusal of a checkpoint.
 func checkpointUnsupported(what string) error {
-	return fmt.Errorf("%s is lowered only by the baseline engine: %w", what, ErrUnsupported)
+	return unsupportedf("%s is lowered only by the baseline engine", what)
 }
 
 // checkpointCode returns checkpointUnsupported for the first checkpoint or
@@ -86,9 +86,9 @@ func (e *baselineEngine) checkCheckpoints() error {
 	if o.ABI != abi.C || e.f.Context != ContextForeign && e.f.Context != ContextExternal || o.ManagedCalls ||
 		o.Stack != abi.StackPlatform || o.StackPointer != abi.StackPointerReserved {
 		if !e.checkpointOps {
-			return fmt.Errorf("FrameAddress needs a C-ABI function of ContextForeign or ContextExternal with a platform stack, since goroutine stacks move: %w", ErrUnsupported)
+			return unsupportedf("FrameAddress needs a C-ABI function of ContextForeign or ContextExternal with a platform stack, since goroutine stacks move")
 		}
-		return fmt.Errorf("checkpoints need a C-ABI function of ContextForeign or ContextExternal with a platform stack: %w", ErrUnsupported)
+		return unsupportedf("checkpoints need a C-ABI function of ContextForeign or ContextExternal with a platform stack")
 	}
 	return nil
 }

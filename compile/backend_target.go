@@ -31,7 +31,7 @@ func emissionCPU(options compileOptions, kind emissionKind) (abi.ResolvedCPU, er
 	switch architecture {
 	case "amd64", "386", "arm64", "riscv64", "ppc64le", "loong64":
 	default:
-		return abi.ResolvedCPU{}, fmt.Errorf("unknown emission architecture %q: %w", architecture, ErrUnsupported)
+		return abi.ResolvedCPU{}, unsupportedf("unknown emission architecture %q", architecture)
 	}
 	if kind.native() && (runtime.GOOS != "linux" || architecture != runtime.GOARCH) {
 		return abi.ResolvedCPU{}, fmt.Errorf("native emission requires the host Linux architecture: %w", ErrUnsupported)

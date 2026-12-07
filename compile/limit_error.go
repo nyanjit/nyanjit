@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -57,8 +58,9 @@ func (k LimitKind) String() string {
 // errors.As to read the numbers, for example to split a function or move
 // values out of registers before compiling it again.
 //
-// Backend limits without a number, such as an operation the target cannot
-// lower, return ErrBackendLimit itself.
+// Backend limits without a LimitKind, such as an operation the target
+// cannot lower or a result of more words than the boundary returns, wrap
+// ErrBackendLimit in an error whose text names the limit.
 type LimitError struct {
 	// Kind says which limit was exceeded and the unit of Needed and Limit.
 	Kind LimitKind
@@ -117,6 +119,23 @@ func (e *LimitError) Error() string {
 
 // Unwrap returns ErrBackendLimit.
 func (e *LimitError) Unwrap() error { return ErrBackendLimit }
+
+// limitf returns ErrBackendLimit for a backend limit without a LimitKind,
+// formatted to name the limit and the values that broke it.
+func limitf(format string, args ...any) error {
+	return fmt.Errorf(format+": %w", append(args, ErrBackendLimit)...)
+}
+
+// flavorName names an ABI flavor in messages.
+func flavorName(f abi.Flavor) string {
+	switch f {
+	case abi.C:
+		return "C"
+	case abi.Go:
+		return "Go"
+	}
+	return "ABI " + strconv.Itoa(int(f))
+}
 
 func entryArityError(arity int, architecture string) error {
 	return &LimitError{Kind: LimitArguments, Needed: arity, Limit: abi.MaxArgumentsFor(architecture), Arch: architecture, Detail: "entry parameters"}

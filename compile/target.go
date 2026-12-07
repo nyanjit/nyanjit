@@ -245,7 +245,7 @@ func resolveTarget(spec TargetSpec) (*resolvedTarget, error) {
 	options := compileOptions{Architecture: spec.Architecture, CPU: spec.CPU, Features: t.features}
 	t.architecture = targetArchitecture(options)
 	if spec.Tier == TierBaseline && baselineArchFor(t.architecture) == nil {
-		return nil, fmt.Errorf("no baseline tier for %s: %w", t.architecture, ErrUnsupported)
+		return nil, unsupportedf("no baseline tier for %s", t.architecture)
 	}
 	if err := validateVectorFeatures(options); err != nil {
 		return nil, err

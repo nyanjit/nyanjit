@@ -949,7 +949,10 @@ func validateCallEffect(op Opcode, effect *abi.CallEffect, results int) error {
 		return invalid("describes no result")
 	}
 	result := abi.SingleRegister(effect.ResultLocations[0])
-	if result == "" {
+	float := len(effect.Signature.Results) != 0 && effect.Signature.Results[0].Kind == abi.WordFloat
+	if result == "" || float && result == "ST0" {
+		// A 386 cdecl float result arrives in x87 ST0, which no clobber
+		// list names.
 		return nil
 	}
 	for _, name := range effect.ClobberedRegisters {
@@ -957,7 +960,6 @@ func validateCallEffect(op Opcode, effect *abi.CallEffect, results int) error {
 			return nil
 		}
 	}
-	float := len(effect.Signature.Results) != 0 && effect.Signature.Results[0].Kind == abi.WordFloat
 	for _, name := range effect.ClobberedFPRegisters {
 		if float && name == result {
 			return nil

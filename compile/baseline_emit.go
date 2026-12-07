@@ -155,7 +155,7 @@ func (e *baselineEngine) checkCallable() error {
 		}
 	case boundaryForeign:
 		if e.partsReturns != 0 {
-			return ErrBackendLimit
+			return limitf("a 128-bit result (two result words) in a ContextForeign function, which returns at most one word")
 		}
 		if o.ABI != abi.C {
 			return ErrUnsupportedABI
@@ -444,7 +444,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	})
 	o := &e.options
 	if e.partsReturns != 0 && o.ABI != abi.C {
-		return nil, ErrBackendLimit
+		return nil, limitf("a 128-bit result (two result words) in a %s-ABI function, which returns at most one word", flavorName(o.ABI))
 	}
 	entry, err := e.entryLayoutNow()
 	if err != nil {
@@ -894,7 +894,7 @@ func lowerBaselineSource(t Target, program ir.Input, source *ir.Program, f Func,
 
 // errBaselineVectors is lowerBaseline's refusal of a program with vector
 // operations at TierOptimized, which lowers them natively.
-var errBaselineVectors = fmt.Errorf("vector program: %w", ErrUnsupported)
+var errBaselineVectors = unsupportedf("vector program")
 
 func programHasVectors(p *ir.Program) bool {
 	for i := range p.Instructions {

@@ -1,8 +1,6 @@
 package compile
 
 import (
-	"fmt"
-
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/machine"
 	"github.com/moriyoshi/nyanjit/ir"
@@ -171,7 +169,7 @@ func baselineTailCall(a any, frame uint64, words uint8) error {
 		TailCall(machine.Instruction) error
 	})
 	if !ok {
-		return fmt.Errorf("baseline tier: tail call: %w", ErrUnsupported)
+		return unsupportedf("baseline tier: tail call")
 	}
 	return encoder.TailCall(machine.Instruction{Op: machine.OpTailCall, Imm: frame, Disp: uint64(words)})
 }
