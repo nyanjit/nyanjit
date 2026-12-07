@@ -11259,3 +11259,113 @@ suites, alloc-check and poison builds, the 2,000-seed Var sweep, the
 six-target listing differential against main (41,222 rows each,
 unchanged), and QEMU root, compile and irconform on amd64, 386, riscv64,
 loong64 and ppc64le: all pass.
+
+## 2026-12-07 — Split prologues and generated-to-generated Go calls (R2; V1 reversed)
+
+jao's R2: a generated Go-ABI function calling another generated one, with
+Go's stack-growth check, so deep recursion grows the goroutine stack instead
+of hitting the 640-byte managed cap. The user approved reversing audit
+finding V1 (generated entries rejected as CallGo targets after nested
+frames on a fresh goroutine wrote below its 2 KiB stack) once the write
+barrier landed.
+
+**Design** (r2-20261207/proposal.md; verified in go1.27.4 sources and by
+probes on all six targets). Every ContextGoManaged function, Go or C ABI,
+begins with Go's split prologue: a compare of SP (minus the frame beyond
+128 bytes) with g.stackguard0, and an out-of-line slow path that spills the
+register arguments in Go's packed layout (ParamBits and Floats; 386 spills
+nothing), calls runtime.morestack_noctxt with the target's link convention
+and restarts at the entry. V1 cannot recur: every generated CallGo target
+checks its frame, so every frame is checked or within the 800 bytes Go
+guarantees below a checked one; Bind still rejects non-split, interior-PC,
+C-ABI and unbound targets.
+
+| Target | g; scratch | check sizes (small/medium/large) | morestack link |
+|---|---|---|---|
+| amd64 | R14; R11 | 10/18/26 | CALL |
+| 386 | GS:0, -4(ECX); ECX, EAX | 19/26/32 | CALL |
+| arm64 | X28; X16, X17 | 12/16/28 | X3 = X30, BLR |
+| riscv64 | X27; X6, X7 | 12/16/28 | JALR X5 |
+| loong64 | R22; R12, R13 | 12/16/32 | R31 = R1, JIRL |
+| ppc64le | R30; R11, R12, CR0 | 16/20/36 | R5 = LR, BCTRL |
+
+**Approved API** (the user, 2026-12-07): machine.OpStackCheck and
+OpMoreStack with FORMS rows on six targets; goregister.Frame.Offset and
+Splittable; goregister.Register(code []byte, frames []Frame) (a slice: a
+variadic form was discussed and rejected, since the frames are one ordered
+layout); execution.Member and BindGroup; ManagedFrameLimit deleted.
+Decisions taken as the proposal recommended: all six targets, split by
+default for ContextGoManaged, managed C-ABI entries split too, no leaf
+exemption, FuncFlagAsm kept, BindGroup now, gated to Go 1.27.
+
+**Further decisions** (the user, 2026-12-07, after the build and the
+security review): managed C entries report their C callee-saved registers
+as clobbered (morestack runs Go code before the entry saves them);
+deviations accepted: the slow path out of line on riscv64 and ppc64le too
+(the stack check's semantics cannot express Go's inline layout; the fast
+path runs Go's instructions), OpStackCheck's branch target in Disp, and a
+slow path beyond the 1 MiB branch reach failing to encode; the build tag
+nyanjit_no_split_prologue forcing the pre-R2 behaviour; the reserved
+binding prefix `nyanjit.gocall.` for call-site signatures.
+
+**Implementation.** New managed trampolines with spill space (amd64,
+riscv64, loong64; arm64's widened; ppc64le's already large enough; the
+unmanaged ones byte-identical); multi-function modules in goregister (ftab,
+findfunctab buckets, per-function _func and pcsp, a group counts as one
+registration); BindGroup in one mapping; split frames bounded by
+StackPolicy, 4,096 spill words and 1 MiB; the write-barrier caps stay only
+for ContextNative. Reports list what the prologue and morestack can
+clobber, so a managed C entry now reports its C callee-saved registers
+(morestack runs Go code before the entry saves them; only nyanjit's
+trampolines enter these entries).
+
+**Bugs found while building:** CompactBranches deleted the slow path (no
+known branch reached it; a hanging test); a repeated SP delta ends the
+runtime's pcvalue table ("invalid pc-encoded table"); hardened riscv64 and
+loong64 put a speculation barrier at the slow-path label, which they cannot
+encode; the ppc64le C-entry tests R1 skipped had stack-allocated "heap"
+slices that moved with the stack.
+
+**Security re-review** (r2sec-20261207/report.md with its addendum). No path
+reaches a generated frame without a check (verified on 6,205 arm64 and 970
+amd64 templates). Fixed: H1 (High) Finalizers retention was one level
+deep, a closed intermediate function freed a callee an outer caller still
+reached: now a per-Code reference count, transitive, groups sharing one; M1
+(Medium) no call-signature check, on 386 a short call let the callee's
+result store land in the caller's areas: compile passes call-site
+signatures as reserved `nyanjit.gocall.` bindings and Bind compares arity,
+words and float marks; L1/L1b raw execution.Call on a split entry let the
+arguments pick the return address: now panics, both ABIs; L2 a Splittable
+claim on raw bytes was trusted: goregister decodes the stack check, its
+coverage and its branch targets on all six targets; L3 the registry pinned
+Finalizers; I2 other Go releases lost ContextGoManaged entirely: they now
+keep the pre-R2 behaviour (also forced by the nyanjit_no_split_prologue
+tag); I7 386 SSA signatures undercounted 64-bit arguments. Open: I8, the
+registry keeps one small entry per bound split Code (managed mappings are
+never unmapped).
+
+**Tests.** 20,000-deep self-recursion with 1 KiB frames on fresh goroutines
+(the V1 scenario) in all three pipelines; mutual recursion in a group and
+across Binds; GC with GOGC 1 and stack shrinking; panics and
+runtime.Callers through generated frames; the spill layout at every depth;
+the area bridge and OpStorePointer in split functions; frames up to 8 KB;
+Bind and BindGroup rejections; Finalizers retention in every close order;
+signatures; raw-call refusal; forged Splittable bytes. Planted faults: a
+wrong slow-path pcsp, the check skipped, the small form for a medium frame,
+one word per narrow parameter, no link move, stackguard1, a stale g, a
+trampoline without spill space, no or one-level retention, no signature
+check, C-ABI entries unregistered, the x86 large form or branch targets
+unchecked, Bits-0 undercount: all caught.
+
+**Byte identity.** Non-managed rows identical on six targets (206,328);
+managed rows changed only by the prologue, the slow path and literal-pool
+offsets that follow it (33 large TierOptimized workloads now keep the
+baseline frame instead of the SSA fallback, each equal to its TierBaseline
+row); with nyanjit_no_split_prologue every row equals main.
+Verification on the final tree: vet on six targets (root and backend),
+host and backend suites by default, with nyanjit_no_split_prologue and with
+nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
+sweep, the six-target listing differential against main (every changed row
+Go-managed: 6,479 to 6,723 per target; none newly failing; no non-managed
+row changed), and QEMU root, compile and irconform on amd64, 386, riscv64,
+loong64 and ppc64le: all pass.
