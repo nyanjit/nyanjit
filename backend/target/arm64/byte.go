@@ -609,6 +609,12 @@ func (e *ByteAssembler) RestoreCFloat(reg backend.Register, slot int) {
 	e.words = append(e.words, 0xFD400000|uint32(slot)<<10|31<<5|uint32(reg))
 }
 
+// FrameEnter opens a frame in Go's layout (LR at 0(SP), FP at -8(SP)).
+// Up to 240 bytes: STR X30, [SP, #-frame]!. Above: the frame is built in
+// X17 by SUB steps of 4080 bytes, LR and FP are stored through X17, and SP
+// moves once, last. Above 4096 bytes, STR XZR, [X17] after each step but
+// the last probes the stack, so a frame larger than a guard page touches
+// the guard before anything below it.
 func (e *ByteAssembler) FrameEnter(frame int) {
 	if !e.require(validFrame(frame)) {
 		return
@@ -620,15 +626,11 @@ func (e *ByteAssembler) FrameEnter(frame int) {
 	} else {
 		// Keep SP unchanged until both links have been stored. X17 is not
 		// allocated to values and is caller-saved by the platform ABI.
+		// Above 4096 bytes, STR XZR, [X17] after each step but the last
+		// probes the stack in descending order; LR's store probes the
+		// bottom, and SP moves once, after every probe.
 		e.words = append(e.words, 0x910003F1) // ADD X17, SP, #0
-		for amount := frame; amount > 0; {
-			step := amount
-			if step > 4080 {
-				step = 4080
-			}
-			e.words = append(e.words, 0xD1000000|uint32(step)<<10|17<<5|17)
-			amount -= step
-		}
+		e.words = appendProbedSteps(e.words, 17, 17, frame)
 		e.words = append(e.words,
 			0xF900023E, // STR X30, [X17]
 			0xF81F823D, // STUR X29, [X17, #-8]

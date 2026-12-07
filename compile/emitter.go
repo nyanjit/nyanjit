@@ -418,7 +418,7 @@ func (e *physicalEmitter) bodyMode(result physReg, slots int, copyResult bool) (
 	if e.stack == abi.StackPlatform {
 		frame = e.frameBytes(slots, e.hasCall || e.literalFrame && e.hasLiteral)
 		if frame+e.callStackBytes() > e.budget {
-			return physicalProgram{}, ErrStackRequired
+			return physicalProgram{}, stackBudgetError(frame+e.callStackBytes(), e.budget)
 		}
 	}
 	if copyResult && result != e.resultReg {
@@ -467,7 +467,7 @@ func (e *physicalEmitter) finishRegisters(result physReg, slots int, destination
 	if e.stack == abi.StackPlatform {
 		frame = e.frameBytes(endSlots, e.hasCall || e.literalFrame && e.hasLiteral)
 		if frame+e.callStackBytes() > e.budget {
-			return physicalProgram{}, ErrStackRequired
+			return physicalProgram{}, stackBudgetError(frame+e.callStackBytes(), e.budget)
 		}
 	}
 	if result != destination {

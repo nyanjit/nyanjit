@@ -35,7 +35,7 @@ func GoFrame(code []machine.LocatedInstruction, codeBytes, frameBytes int) (gore
 			if int(ins.Imm) != frameBytes || delta != 0 {
 				return goregister.Frame{}, goregister.ErrInvalidFrame
 			}
-			if err := setSP(pc+4+frameAdjustSize(frameBytes), frameBytes); err != nil {
+			if err := setSP(pc+4+7*frameProbes(frameBytes)+frameAdjustSize(frameBytes), frameBytes); err != nil {
 				return goregister.Frame{}, err
 			}
 		case machine.OpFrameLeave:

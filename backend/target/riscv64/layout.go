@@ -18,11 +18,15 @@ func FrameBytes(slots int, hasCall bool) int {
 }
 
 func adjustCount(frame int) int { return (frame + 2031) / 2032 }
+
+// FrameEnterSize returns the encoded size of FrameEnter(frame): one word
+// per 2032 bytes plus one, and above 4096 bytes one stack probe per two
+// steps of X31; 0 if frame is outside 0 to 1 MiB.
 func FrameEnterSize(frame int) int {
 	if frame < 0 || frame > 1<<20 {
 		return 0
 	}
-	return adjustCount(frame)*4 + 4
+	return adjustCount(frame)*4 + 4 + frameProbes(frame)*4
 }
 func FrameLeaveSize(frame int) int {
 	if frame < 0 || frame > 1<<20 {

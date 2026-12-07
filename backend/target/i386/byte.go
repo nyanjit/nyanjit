@@ -325,6 +325,12 @@ func (e *ByteAssembler) IncomingWord(dst backend.Register, entrySPOffset int) {
 func (e *ByteAssembler) FrameEnter(frame int) { e.FrameEnterArea(frame, 0) }
 
 // FrameEnterArea reserves the specified outgoing call area below spill slots.
+// It pushes EBX, ESI, EDI and EBP, then subtracts frame-16 from ESP. When
+// frame-16 is above 4096 bytes, it first probes the stack with ESP
+// unchanged: MOV [ESP-d], ESP at d = 4096, 8192, ... below frame-16, and at
+// the frame's bottom, d = frame-16. A frame larger than a guard page then
+// touches the guard before anything below it, and ESP moves once, after
+// every probe.
 func (e *ByteAssembler) FrameEnterArea(frame, callArea int) {
 	if !e.require(frame >= 16 && callArea >= 0) { // the four pushes are part of frame
 		return
@@ -332,8 +338,30 @@ func (e *ByteAssembler) FrameEnterArea(frame, callArea int) {
 	e.frame = frame
 	e.callArea = callArea
 	e.code = append(e.code, 0x53, 0x56, 0x57, 0x55) // preserve EBX, ESI, EDI, EBP
+	for probe := range frameProbes(frame) {
+		e.code = append32(append(e.code, 0x89, 0xA4, 0x24), uint32(-frameProbeDepth(frame, probe))) // MOV [ESP+disp32], ESP
+	}
 	e.code = appendImmediate(e.code, groupSub, 4, uint32(frame-16))
 }
+
+// probeInterval is the largest distance between stack probes: one 4 KiB
+// page, the smallest guard a thread stack has.
+const probeInterval = 4096
+
+// frameProbes is the number of probes FrameEnterArea stores for frame
+// after its pushes, which touch the 16 bytes below the entry ESP: none up
+// to 4096 bytes below them, then one per 4096 bytes, the last at the
+// bottom.
+func frameProbes(frame int) int {
+	if frame-16 <= probeInterval {
+		return 0
+	}
+	return (frame - 16 + probeInterval - 1) / probeInterval
+}
+
+// frameProbeDepth is the depth below the pushes of FrameEnterArea's
+// probe-th probe.
+func frameProbeDepth(frame, probe int) int { return min((probe+1)*probeInterval, frame-16) }
 func (e *ByteAssembler) FrameLeave(frame int) {
 	if !e.require(frame >= 16) {
 		return

@@ -366,7 +366,15 @@ func (e *TextAssembler) FrameEnterArea(frame, callArea int) {
 	if !e.require(frame >= 16 && callArea >= 0) {
 		return
 	}
-	e.record("push EBX; push ESI; push EDI; push EBP; sub ESP, %d", frame-16)
+	if probes := frameProbes(frame); probes != 0 {
+		e.record("push EBX; push ESI; push EDI; push EBP")
+		for probe := range probes {
+			e.record("mov dword ptr [ESP - %d], ESP", frameProbeDepth(frame, probe))
+		}
+		e.record("sub ESP, %d", frame-16)
+	} else {
+		e.record("push EBX; push ESI; push EDI; push EBP; sub ESP, %d", frame-16)
+	}
 	e.ByteAssembler.FrameEnterArea(frame, callArea)
 }
 func (e *TextAssembler) FrameLeave(frame int) {

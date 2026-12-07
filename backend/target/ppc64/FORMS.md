@@ -306,9 +306,11 @@ Spill slot `Slot` is at 128 + 8*Slot from r1 (`Emitter.SpillOffset`).
 | Opcode | Example | Bytes | Constraints |
 | --- | --- | --- | --- |
 | `OpFrameEnter` | `Imm=144` | 16 | Imm is the frame size: nonzero and a multiple of 16. Expands to `mflr r11; std r11,16(r1); stdu r1,-Imm(r1); std r2,24(r1)`. CallArea is ignored. Requires StackPlatform. |
-| `OpFrameEnter` | `Imm=32768 CallArea=64` | 16 | The largest `stdu` frame. |
-| `OpFrameEnter` | `Imm=32784` | 24 | Larger frames load -Imm into r11 and use `stdux`. |
-| `OpFrameEnter` | `Imm=0x100000000` | 36 | -Imm takes the five-instruction constant form. |
+| `OpFrameEnter` | `Imm=4096` | 16 | The largest frame without stack probes. |
+| `OpFrameEnter` | `Imm=4112` | 24 | Above 4096 bytes, `mr r11,r1` and one `stdu r11,-4096(r11)` per 4096 bytes below Imm, before `mflr r11`, probe the stack with SP unchanged; the `stdu`/`stdux r1` back-chain store probes the bottom. |
+| `OpFrameEnter` | `Imm=32768 CallArea=64` | 48 | The largest `stdu` frame: 7 probes. |
+| `OpFrameEnter` | `Imm=32784` | 60 | Larger frames load -Imm into r11 and use `stdux`. |
+| `OpFrameEnter` | `Imm=0x100000000` | rejected | Above the 1 MiB frame bound. |
 | `OpFrameEnter` | `Imm=24` | rejected | Not 16-byte aligned. |
 | `OpFrameEnter` | — | rejected | Imm must be nonzero. |
 | `OpFrameLeave` | `Imm=144` | 16 | `ld r11,Imm+16(r1); ld r2,24(r1); mtlr r11; addi r1,r1,Imm`. Same Imm rules as `OpFrameEnter`. |

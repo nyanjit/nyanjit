@@ -496,14 +496,43 @@ func (e *ByteAssembler) Reload(dst backend.Register, slot int) {
 	e.code = appendDisp32(e.code, uint32(slot*8))
 }
 
+// FrameEnter opens a frame of frame bytes, from 0 to 1 MiB: SUB RSP, imm32.
+// Above 4096 bytes, it first probes the stack with RSP unchanged: MOV
+// [RSP-d], RSP at d = 4096, 8192, ... below the frame size, and at the
+// frame's bottom, d = frame. A frame larger than a guard page then touches
+// the guard before anything below it, in descending order, and RSP moves
+// once, after every probe.
 func (e *ByteAssembler) FrameEnter(frame int) {
 	if !e.require((frame >= 0 && uint64(frame) <= 1<<20)) {
 		return
 	}
 
+	for probe := range frameProbes(frame) {
+		e.code = append(e.code, 0x48, 0x89, 0xA4, 0x24) // MOV [RSP+disp32], RSP
+		e.code = appendDisp32(e.code, uint32(-frameProbeDepth(frame, probe)))
+	}
 	e.code = append(e.code, 0x48, 0x81, 0xEC)
 	e.code = appendDisp32(e.code, uint32(frame))
 }
+
+// probeInterval is the largest distance between stack probes: one 4 KiB
+// page, the smallest guard a thread stack has.
+const probeInterval = 4096
+
+// frameProbes is the number of probes FrameEnter stores for frame: none up
+// to 4096 bytes, then one per 4096 bytes, the last at the bottom.
+func frameProbes(frame int) int {
+	if frame <= probeInterval {
+		return 0
+	}
+	return (frame + probeInterval - 1) / probeInterval
+}
+
+// frameProbeDepth is the depth below RSP of FrameEnter's probe-th probe.
+func frameProbeDepth(frame, probe int) int { return min((probe+1)*probeInterval, frame) }
+
+// frameEnterSize is the encoded size of FrameEnter(frame).
+func frameEnterSize(frame int) int { return 7 + 8*frameProbes(frame) }
 func (e *ByteAssembler) FrameLeave(frame int) {
 	if !e.require((frame >= 0 && uint64(frame) <= 1<<20)) {
 		return

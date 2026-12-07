@@ -240,7 +240,9 @@ rejected; `OpLoad8` and `OpStore8` ignore the byte order.
 | `OpFrameEnter` | `Imm=0` | 12 | Imm is the frame size, 0..1 MiB, and must be 16-byte aligned (see `FrameBytes`). Up to 240: STR X30, [SP, #-Imm]!, then STUR X29, [SP, #-8] and SUB X29, SP, #8. |
 | `OpFrameEnter` | `Imm=240` | 12 | The largest single pre-indexed form. |
 | `OpFrameEnter` | `Imm=256` | 24 | Above 240: the frame is built in X17, using one SUB per 4080 bytes, before SP moves. Size is `AdjustSize(Imm)+20`. Clobbers X17. |
-| `OpFrameEnter` | `Imm=1048576` | 1052 | The 1 MiB maximum (258 SUB steps). |
+| `OpFrameEnter` | `Imm=4096` | 28 | The largest frame without stack probes. |
+| `OpFrameEnter` | `Imm=4112` | 32 | Above 4096: one `STR XZR, [X17]` after each SUB step but the last probes the stack, and the LR store probes the bottom; SP still moves once. Size `2·AdjustSize(Imm)+16`. |
+| `OpFrameEnter` | `Imm=1048576` | 2080 | The 1 MiB maximum (258 SUB steps, 257 probes). |
 | `OpFrameEnter` | `Imm=1048577` | rejected | Above the 1 MiB frame bound. |
 | `OpFrameEnter` | `Imm=40` | rejected | Not 16-byte aligned. |
 | `OpFrameEnter` | `Imm=64 CallArea=16` | rejected | `CallAreaBytes` must be 0: arm64 has no separate outgoing-area form. |
@@ -265,7 +267,11 @@ bottom. Up to 496 bytes: `STP X29, X30, [SP, #-N]!; MOV X29, SP` (8 bytes),
 bytes SP moves first, one `SUB SP, SP, #step` per 4080 bytes, then
 `STP X29, X30, [SP]; MOV X29, SP` (`AdjustSize(N)+8` bytes, so the record is
 never below SP); leaving is `LDP X29, X30, [SP]` then one `ADD SP, SP, #step`
-per 4080 bytes (`AdjustSize(N)+4`). `FrameRecordEnterSize` and
+per 4080 bytes (`AdjustSize(N)+4`). Above 4096 bytes the frame is built in
+X17 with stack probes, and SP moves once: `SUB X17, SP, #4080`, one
+`SUB X17, X17, #step` per further 4080 bytes, `STR XZR, [X17]` after each
+step but the last, then `ADD SP, X17, #0; STP X29, X30, [SP]; MOV X29, SP`
+(`2·AdjustSize(N)+8` bytes; X17 is clobbered). `FrameRecordEnterSize` and
 `FrameRecordLeaveSize` return these sizes. FP is then at 0(SP) and LR at
 8(SP), spill slot 0's address, which the caller leaves unused (compile's SSA
 pipeline encodes these forms in place of `OpFrameEnter`, `OpFrameLeave` and a

@@ -43,6 +43,9 @@ func FrameEnterSize(frame int) int {
 	if frame <= 240 {
 		return 12 // pre-indexed LR store, saved FP, updated FP
 	}
+	if frame > probeInterval {
+		return 2*AdjustSize(frame) + 16 // and a probe after each step but the last
+	}
 	return AdjustSize(frame) + 20 // X17, LR, FP, SP, and FP updates
 }
 

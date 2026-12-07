@@ -1160,3 +1160,56 @@ func TestSplitCallSignatureCountsDefaultWidth(t *testing.T) {
 		})
 	}
 }
+
+// TestSplitStackProbedFrames runs Go-managed frames above 4096 bytes,
+// whose prologues probe the stack below SP before SP moves (the probes are
+// unconditional; the split check has already made room), in every
+// pipeline: the runtime's unwinder walks them (their Go frame tables take
+// the probes' bytes into account), the stack grows under them, and a panic
+// unwinds through them.
+func TestSplitStackProbedFrames(t *testing.T) {
+	needSplit(t)
+	callers := uint64(reflect.ValueOf(splitCallersLeaf).Pointer())
+	panics := uint64(reflect.ValueOf(splitPanicLeaf).Pointer())
+	for _, p := range splitPipelines {
+		t.Run(p.name, func(t *testing.T) {
+			template := splitTemplate(t, p.tier, p.ssa, managedGo(1<<16), recursive(512, "self", true))
+			if frame := template.Report().StackBytes(); frame <= 4096 {
+				t.Fatalf("frame %d, want one above 4096", frame)
+			}
+			codes, err := execution.BindGroup([]execution.Member{{Name: "self", Template: template}}, execution.Symbols{"leaf": callers})
+			if err != nil {
+				t.Fatal(err)
+			}
+			fn := recursionFunc(t, codes[0])
+			var got uint64
+			onFreshGoroutine(func() { got = fn(2000) })
+			if want := uint64(2000 * 2001 / 2); got != want {
+				t.Fatalf("f(2000) = %d, want %d", got, want)
+			}
+			generated := 0
+			for _, name := range splitCallers {
+				if name == "nyanjit.generated" {
+					generated++
+				}
+			}
+			if generated < 20 {
+				t.Fatalf("callers %q: %d generated frames", splitCallers, generated)
+			}
+			codes, err = execution.BindGroup([]execution.Member{{Name: "self", Template: template}}, execution.Symbols{"leaf": panics})
+			if err != nil {
+				t.Fatal(err)
+			}
+			fn = recursionFunc(t, codes[0])
+			onFreshGoroutine(func() {
+				defer func() {
+					if r, ok := recover().(splitPanic); !ok || r.depth != 0 {
+						t.Errorf("recovered %v", r)
+					}
+				}()
+				fn(300)
+				t.Error("no panic")
+			})
+		})
+	}
+}

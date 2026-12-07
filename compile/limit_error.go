@@ -126,6 +126,13 @@ func limitf(format string, args ...any) error {
 	return fmt.Errorf(format+": %w", append(args, ErrBackendLimit)...)
 }
 
+// stackBudgetError reports a frame and its outgoing call space of needed
+// bytes above the available StackPolicy.BytesAvailable, as
+// ErrStackRequired.
+func stackBudgetError(needed, available int) error {
+	return fmt.Errorf("call frame %d exceeds the %d bytes StackPolicy.BytesAvailable allows: %w", needed, available, ErrStackRequired)
+}
+
 // flavorName names an ABI flavor in messages.
 func flavorName(f abi.Flavor) string {
 	switch f {

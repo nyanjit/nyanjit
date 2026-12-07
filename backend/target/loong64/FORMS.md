@@ -244,8 +244,9 @@ All integer memory forms take GP operands. Byte loads zero-extend.
 | `OpRestoreLink` | `Slot=0` | 0 | |
 | `OpFrameEnter` | `Imm=0` | 4 | `st.d r1, -n(r3)`, then `addi.d r3, r3, -n`: r1 is stored before SP moves, and SP moves once |
 | `OpFrameEnter` | `Imm=32` | 8 | |
-| `OpFrameEnter` | `Imm=4096` | 16 | One word per 2032 bytes plus one: over 2048 bytes, r20 steps to the frame, then `st.d r1, -2048(r20)` and `addi.d r3, r20, -2048`; leading NOPs pad |
-| `OpFrameEnter` | `Imm=0x100000` | 2072 | 1 MiB maximum |
+| `OpFrameEnter` | `Imm=4096` | 16 | One word per 2032 bytes plus one: over 2048 bytes, r20 steps to the frame, then `st.d r1, -2048(r20)` and `addi.d r3, r20, -2048`; leading NOPs pad. The largest frame without stack probes |
+| `OpFrameEnter` | `Imm=4112` | 20 | Above 4096 bytes, `st.d r0, 0(r20)` after each odd step of r20 probes the stack every 4064 bytes, and the RA store probes the bottom; SP still moves once |
+| `OpFrameEnter` | `Imm=0x100000` | 3104 | 1 MiB maximum |
 | `OpFrameEnter` | `Imm=0x100001` | rejected | |
 | `OpFrameEnter` | `Imm=32 CallArea=16` | rejected | Outgoing call areas are not supported; fold them into Imm |
 | `OpFrameLeave` | `Imm=32` | 8 | `ld.d r1, 0(r3)`, then SP steps |

@@ -366,6 +366,9 @@ func (e *TextAssembler) FrameEnter(frame int) {
 	if !e.valid(func(enc *ByteAssembler) { enc.FrameEnter(frame) }) {
 		return
 	}
+	for probe := range frameProbes(frame) {
+		e.line(8, "mov qword ptr [RSP - %d], RSP", frameProbeDepth(frame, probe))
+	}
 	e.line(7, "sub RSP, %d", frame)
 }
 func (e *TextAssembler) FrameLeave(frame int) {

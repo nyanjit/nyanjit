@@ -418,7 +418,7 @@ func (arm64BaselineArch) frame(e *baselineEngine, slots int, hasCall bool) (int,
 	}
 	frame := targetarm64.FrameBytes(slots+e.m.goHomes, hasCall)
 	if frame > e.options.StackBytesAvailable {
-		return 0, ErrStackRequired
+		return 0, stackBudgetError(frame, e.options.StackBytesAvailable)
 	}
 	return frame, nil
 }

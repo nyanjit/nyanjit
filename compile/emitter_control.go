@@ -1158,7 +1158,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		return emissionArtifact{}, abi.EmissionReport{}, fmt.Errorf("control flow requires a %d-byte platform stack frame: %w", frame+report.CallStackBytes, ErrStackRequired)
 	}
 	if frame+report.CallStackBytes > options.StackBytesAvailable {
-		return emissionArtifact{}, abi.EmissionReport{}, ErrStackRequired
+		return emissionArtifact{}, abi.EmissionReport{}, stackBudgetError(frame+report.CallStackBytes, options.StackBytesAvailable)
 	}
 	var entryParams []uint8
 	for _, step := range e.steps {

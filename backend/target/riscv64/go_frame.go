@@ -37,7 +37,7 @@ func GoFrame(code []machine.LocatedInstruction, codeBytes, frameBytes int) (gore
 			// RA is stored before SP moves, once, at the end of the
 			// prologue.
 			if frameBytes > 0 {
-				if err := setSP(pc+4*(1+(frameBytes+2031)/2032), frameBytes); err != nil {
+				if err := setSP(pc+FrameEnterSize(frameBytes), frameBytes); err != nil {
 					return goregister.Frame{}, err
 				}
 			}

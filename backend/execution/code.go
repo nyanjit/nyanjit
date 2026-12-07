@@ -133,7 +133,9 @@ type FrameRegistrar func(mem []byte) (linked bool, err error)
 // options; ErrInvalidCodeOptions for inconsistent options or a register
 // function that does not match GoManaged; backend.ErrBackendLimit (as
 // compile.ErrBackendLimit) when StackBytes exceeds the call boundary's stack
-// limit (640 bytes on 64-bit hosts, 240 on 386, 4096 for foreign entries);
+// limit (640 bytes on 64-bit hosts, 240 on 386, 1 MiB for foreign entries:
+// code with a foreign frame above 4096 bytes must probe the thread stack's
+// guard page itself, as compiled frames do);
 // backend.ErrInvalidFunction for a GoCallTarget that is not an ordinary Go
 // function; ErrUnsupported where native or foreign execution is unsupported;
 // ErrClosed when options.Finalizers have already run; and otherwise the error
@@ -257,9 +259,9 @@ func prepareCode(code []byte, options CodeOptions, register FrameRegistrar, relo
 		limit = 1 << 20
 	}
 	if options.Foreign {
-		// Larger foreign frames need guard-page probes. Until emitted, allow
-		// at most one minimum-sized stack page on the thread stack.
-		limit = 4096
+		// Compiled frames above 4096 bytes probe the thread stack's guard
+		// page as they open (FrameEnter); raw code must probe its own.
+		limit = 1 << 20
 	}
 	if options.StackBytes < 0 || options.StackBytes > limit {
 		return mapping{}, fmt.Errorf("call frame %d exceeds %d-byte stack limit: %w", options.StackBytes, limit, backend.ErrBackendLimit)

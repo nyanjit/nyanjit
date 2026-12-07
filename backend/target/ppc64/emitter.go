@@ -159,6 +159,11 @@ type expansion struct {
 }
 
 func (p *expansion) emit(ins Instruction) { p.instructions = append(p.instructions, ins) }
+
+// probeInterval is the largest distance between stack probes: one 4 KiB
+// page, the smallest guard a thread stack has.
+const probeInterval = 4096
+
 func (p *expansion) move(dst, source backend.Register) {
 	if dst != source {
 		p.emit(Instruction{Op: Or, A: dst, B: source, C: source})
@@ -829,10 +834,22 @@ func (p *expansion) operation(ins machine.Instruction, pc int) error {
 			return machine.ErrUnsupportedOperation
 		}
 		amount := int64(ins.Imm)
-		if amount < 0 {
+		if amount < 0 || amount > 1<<20 {
 			return machine.ErrUnsupportedOperation
 		}
 		if ins.Op == machine.OpFrameEnter {
+			// Above 4096 bytes, probe the stack with SP unchanged: r11
+			// steps down from SP by 4096 bytes, storing at each step, so
+			// a frame larger than a guard page touches the guard before
+			// anything below it. The store at the frame's bottom (the
+			// back chain, or LR without one) is the last probe, and SP
+			// moves once.
+			if amount > probeInterval {
+				p.move(11, 1)
+				for depth := int64(probeInterval); depth < amount; depth += probeInterval {
+					p.emit(Instruction{Op: Stdu, A: 11, B: 11, Imm: -probeInterval})
+				}
+			}
 			p.emit(Instruction{Op: Mflr, A: 11})
 			lrOffset := int64(16)
 			if !p.emitter.frameLayout().BackChain {

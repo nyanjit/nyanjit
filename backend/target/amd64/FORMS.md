@@ -270,7 +270,9 @@ without constructing names.
 | `OpReload` | `A=0 Slot=0x10000000` | rejected | Slot out of range. |
 | `OpLoadIncoming` | `A=0 Imm=0` | unsupported | Not implemented. Incoming stack words are read with `OpLoadOffset`. |
 | `OpFrameEnter` | `Imm=16` | 7 | `SUB RSP, imm32`. Imm is the frame size, from 0 to 1 MiB. Always uses imm32. |
-| `OpFrameEnter` | `Imm=0x100000` | 7 | The maximum frame adjustment. |
+| `OpFrameEnter` | `Imm=4096` | 7 | The largest frame without stack probes. |
+| `OpFrameEnter` | `Imm=4097` | 23 | Above 4096 bytes, `mov qword ptr [RSP - d], RSP` (8 bytes) probes the stack at d = 4096, 8192, ... below Imm and at d = Imm, the frame's bottom, with RSP unchanged, then `SUB RSP, imm32` moves RSP once. |
+| `OpFrameEnter` | `Imm=0x100000` | 2055 | The maximum frame adjustment: 256 probes. |
 | `OpFrameEnter` | `Imm=0x100001` | rejected | Above 1 MiB. |
 | `OpFrameEnter` | `Imm=16 CallArea=16` | rejected | A separate call area is not supported. Fold it into Imm. |
 | `OpFrameLeave` | `Imm=16` | 7 | `ADD RSP, imm32`. |

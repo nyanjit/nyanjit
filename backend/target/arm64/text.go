@@ -466,14 +466,7 @@ func (e *TextAssembler) FrameEnter(frame int) {
 		return
 	}
 	e.line("mov X17, SP")
-	for amount := frame; amount > 0; {
-		step := amount
-		if step > 4080 {
-			step = 4080
-		}
-		e.line("sub X17, X17, #%d", step)
-		amount -= step
-	}
+	e.probedSteps("X17", frame)
 	e.line("str X30, [X17]")
 	e.line("stur X29, [X17, #-8]")
 	e.line("mov SP, X17")

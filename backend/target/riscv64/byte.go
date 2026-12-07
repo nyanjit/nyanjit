@@ -487,6 +487,10 @@ func (e *ByteAssembler) FrameEnter(frame int) {
 	// is stored below SP before SP moves, and SP moves once, last. A frame
 	// beyond one ADDI is addressed through X31, which is not an argument
 	// register. Leading NOPs keep the size of one ADDI per 2032 bytes.
+	// Above 4096 bytes, SD ZERO, 0(X31) after each odd step probes the
+	// stack every 4064 bytes in descending order, and RA's store probes the
+	// bottom, so a frame larger than a guard page touches the guard before
+	// anything below it.
 	for range adjustCount(frame) + 1 - frameEnterWords(frame) {
 		e.words = append(e.words, 0x00000013)
 	}
@@ -496,13 +500,29 @@ func (e *ByteAssembler) FrameEnter(frame int) {
 	case frame <= 2048:
 		e.words = append(e.words, sWord(int64(-frame), 1, 2, 3), iWord(int64(-frame), 2, 0, 2, 0x13))
 	default:
-		for base, rest := uint32(2), frame-2048; rest > 0; base = 31 {
-			step := min(rest, 2032)
-			e.words = append(e.words, iWord(int64(-step), base, 0, 31, 0x13))
-			rest -= step
+		for base, rest, step := uint32(2), frame-2048, 1; rest > 0; base, step = 31, step+1 {
+			amount := min(rest, 2032)
+			e.words = append(e.words, iWord(int64(-amount), base, 0, 31, 0x13))
+			rest -= amount
+			if frame > probeInterval && step%2 == 1 {
+				e.words = append(e.words, sWord(0, 0, 31, 3))
+			}
 		}
 		e.words = append(e.words, sWord(-2048, 1, 31, 3), iWord(-2048, 31, 0, 2, 0x13))
 	}
+}
+
+// probeInterval is the largest distance between stack probes: one 4 KiB
+// page, the smallest guard a thread stack has.
+const probeInterval = 4096
+
+// frameProbes is the number of stack probes FrameEnter stores for frame
+// besides RA's store: one after each odd step of X31 above 4096 bytes.
+func frameProbes(frame int) int {
+	if frame <= probeInterval {
+		return 0
+	}
+	return (adjustCount(frame-2048) + 1) / 2
 }
 
 // frameEnterWords is the number of words FrameEnter needs without padding:

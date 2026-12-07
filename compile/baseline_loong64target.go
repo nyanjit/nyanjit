@@ -278,6 +278,12 @@ func (loong64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 	case pkJumpIfLong:
 		return 8
 	case pkFrameEnter, pkFrameLeave:
+		if p.k == pkFrameEnter && p.imm > 4096 {
+			// FrameEnter probes the stack above 4096 bytes, and its RA
+			// store at 0(SP) is the bottom's probe; without calls it
+			// only fills the reserved link word.
+			return targetloong64.PhysicalSize(machine.Instruction{Op: machine.OpFrameEnter, Imm: p.imm}, abi.StackPlatform, 0)
+		}
 		if !e.alloc.hasCall && !e.options.ManagedCalls {
 			// R1 stays live without calls: the record is marked to only
 			// move SP, and the link word stays reserved. A Go-managed
@@ -453,7 +459,7 @@ func (loong64BaselineArch) frame(e *baselineEngine, slots int, hasCall bool) (in
 	}
 	frame := targetloong64.FrameBytes(slots+e.m.goHomes, hasCall)
 	if frame > e.options.StackBytesAvailable {
-		return 0, ErrStackRequired
+		return 0, stackBudgetError(frame, e.options.StackBytesAvailable)
 	}
 	return frame, nil
 }

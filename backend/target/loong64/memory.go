@@ -272,6 +272,10 @@ func (e *ByteAssembler) FrameEnter(n int) {
 	// is stored below SP before SP moves, and SP moves once, last. A frame
 	// beyond one ADDI.D is addressed through R20, which is not an argument
 	// register. Leading NOPs keep the size of one ADDI.D per 2032 bytes.
+	// Above 4096 bytes, ST.D R0, 0(R20) after each odd step probes the
+	// stack every 4064 bytes in descending order, and RA's store probes the
+	// bottom, so a frame larger than a guard page touches the guard before
+	// anything below it.
 	words := 1
 	switch {
 	case n > 2048:
@@ -289,14 +293,37 @@ func (e *ByteAssembler) FrameEnter(n int) {
 		e.memory(false, 64, 1, 3, uint64(-n))
 		e.ri(0x02c00000, "addi.d", 3, 3, int64(-n))
 	default:
-		for base, rest := backend.Register(3), n-2048; rest > 0; base = 20 {
-			step := min(rest, 2032)
-			e.ri(0x02c00000, "addi.d", 20, base, int64(-step))
-			rest -= step
-		}
+		e.frameSteps(n)
 		below := int64(-2048)
 		e.memory(false, 64, 1, 20, uint64(below))
 		e.ri(0x02c00000, "addi.d", 3, 20, below)
+	}
+}
+
+// probeInterval is the largest distance between stack probes: one 4 KiB
+// page, the smallest guard a thread stack has.
+const probeInterval = 4096
+
+// frameEnterSize is the encoded size of FrameEnter(n): one word per 2032
+// bytes plus one, and above 4096 bytes one probe per two steps of R20.
+func frameEnterSize(n int) int {
+	size := 4 * ((n+2031)/2032 + 1)
+	if n > probeInterval {
+		size += 4 * (((n-2048+2031)/2032 + 1) / 2)
+	}
+	return size
+}
+
+// frameSteps builds R20 = SP - (n-2048) in steps of 2032 bytes, with the
+// stack probe ST.D R0, 0(R20) after each odd step when n is above 4096.
+func (e *ByteAssembler) frameSteps(n int) {
+	for base, rest, step := backend.Register(3), n-2048, 1; rest > 0; base, step = 20, step+1 {
+		amount := min(rest, 2032)
+		e.ri(0x02c00000, "addi.d", 20, base, int64(-amount))
+		rest -= amount
+		if n > probeInterval && step%2 == 1 {
+			e.memory(false, 64, 0, 20, 0)
+		}
 	}
 }
 func (e *ByteAssembler) FrameLeave(n int) {

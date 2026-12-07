@@ -701,7 +701,7 @@ func (i386BaselineArch) frame(e *baselineEngine, slots int, hasCall bool) (int, 
 	}
 	frame := target386.FrameBytesForCallArea(2*slots, hasCall, i386CallArea(e))
 	if frame > e.options.StackBytesAvailable {
-		return 0, ErrStackRequired
+		return 0, stackBudgetError(frame, e.options.StackBytesAvailable)
 	}
 	return frame, nil
 }

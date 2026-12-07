@@ -519,7 +519,10 @@ func (x amd64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 			return n
 		}
 		return 7
-	case pkFrameEnter, pkFrameLeave:
+	case pkFrameEnter:
+		// Frames over 4096 bytes add stack probes.
+		return targetamd64.PhysicalSize(machine.Instruction{Op: machine.OpFrameEnter, Imm: p.imm}, abi.StackPlatform, 0)
+	case pkFrameLeave:
 		return 7
 	case pkSetCond:
 		// SETcc d8 and MOVZX d32, d8; RSP-R15 need REX in both.
@@ -769,7 +772,7 @@ func (amd64BaselineArch) frame(e *baselineEngine, slots int, hasCall bool) (int,
 		call = 8
 	}
 	if frame+call > e.options.StackBytesAvailable {
-		return 0, ErrStackRequired
+		return 0, stackBudgetError(frame+call, e.options.StackBytesAvailable)
 	}
 	return frame, nil
 }

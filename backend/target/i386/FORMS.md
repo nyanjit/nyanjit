@@ -331,6 +331,9 @@ size does not depend on the frame.
 | `OpFrameEnter` | `Imm=32` | 7 | 4 pushes plus `sub ESP, Imm-16`, an imm8 when Imm-16 is at most 127. Imm must be at least 16 (see `FrameBytesForCallArea`). |
 | `OpFrameEnter` | `Imm=48 CallArea=16` | 7 | CallArea sets the slot base for the spills and reloads that follow. |
 | `OpFrameEnter` | `Imm=144` | 10 | `sub ESP, imm32` from Imm=144. |
+| `OpFrameEnter` | `Imm=4112` | 10 | The largest frame without stack probes: 4096 bytes below the pushes. |
+| `OpFrameEnter` | `Imm=4128` | 24 | When Imm-16 is above 4096, `mov dword ptr [ESP - d], ESP` (7 bytes) after the pushes probes the stack at d = 4096, 8192, ... below Imm-16 and at d = Imm-16, the frame's bottom, with ESP unchanged; then `sub ESP, Imm-16`. |
+| `OpFrameEnter` | `Imm=0x100000` | 1802 | The maximum frame: 256 probes. |
 | `OpFrameEnter` | `Imm=2097152` | rejected | Imm and CallArea must be at most 1 MiB. |
 | `OpFrameEnter` | `Imm=8` | rejected | Below the 16 bytes of saved registers. |
 | `OpFrameLeave` | `Imm=32` | 7 | `add ESP, Imm-16` plus 4 pops, sized as `OpFrameEnter`. Imm must match `OpFrameEnter`. |

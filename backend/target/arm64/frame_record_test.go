@@ -76,12 +76,18 @@ func TestFrameRecordLarge(t *testing.T) {
 			t.Errorf("enter %d: %d bytes, size %d", frame, len(e.Bytes()), FrameRecordEnterSize(frame))
 		}
 		text := x.Text()
-		for _, want := range []string{"sub SP, SP, #", "stp X29, X30, [SP]\n", "mov X29, SP"} {
+		// Above 4096 bytes, the frame is built in X17 with stack probes,
+		// and SP moves once.
+		move := "sub SP, SP, #"
+		if frame > 4096 {
+			move = "mov SP, X17"
+		}
+		for _, want := range []string{move, "stp X29, X30, [SP]\n", "mov X29, SP"} {
 			if !strings.Contains(text, want) {
 				t.Errorf("enter %d: text lacks %q:\n%s", frame, want, text)
 			}
 		}
-		if strings.Contains(text, "#-") || strings.Index(text, "stp") < strings.LastIndex(text, "sub SP") {
+		if strings.Contains(text, "#-") || strings.Index(text, "stp") < strings.LastIndex(text, "sub SP") || strings.Index(text, "stp") < strings.LastIndex(text, "mov SP") {
 			t.Errorf("enter %d: stores the record before SP has moved past it:\n%s", frame, text)
 		}
 		e, x = NewByteAssembler(abi.StackPlatform, 0), NewTextAssembler(abi.StackPlatform, 0)

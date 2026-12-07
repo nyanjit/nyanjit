@@ -328,7 +328,9 @@ func PhysicalSizeWithCPU(ins machine.Instruction, stack abi.StackPractice, profi
 			return 8 // RSP base needs a SIB byte.
 		}
 		return 7
-	case machine.OpFrameEnter, machine.OpFrameLeave:
+	case machine.OpFrameEnter:
+		return frameEnterSize(int(ins.Imm))
+	case machine.OpFrameLeave:
 		return 7
 	case machine.OpReturn:
 		return 1

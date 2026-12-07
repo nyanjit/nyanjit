@@ -212,7 +212,9 @@ view or native vector register class.
 | `OpFrameEnter` | `Imm=32` | 8 | `sd ra, -Imm(sp)` + `addi sp, sp, -Imm`: RA is stored before SP moves |
 | `OpFrameEnter` | `Imm=0` | 4 | only stores RA |
 | `OpFrameEnter` | `Imm=2048` | 12 | one word per 2032 bytes plus one; a frame over 2048 bytes is addressed through X31, which stores RA and then moves SP once; leading NOPs pad |
-| `OpFrameEnter` | `Imm=1048576` | 2072 | 1 MiB maximum |
+| `OpFrameEnter` | `Imm=4096` | 16 | the largest frame without stack probes |
+| `OpFrameEnter` | `Imm=4112` | 20 | above 4096 bytes, `sd zero, 0(x31)` after each odd step of X31 probes the stack every 4064 bytes, and the RA store probes the bottom; SP still moves once |
+| `OpFrameEnter` | `Imm=1048576` | 3104 | 1 MiB maximum |
 | `OpFrameEnter` | `Imm=1048577` | rejected | over 1 MiB |
 | `OpFrameEnter` | `Imm=32 CallArea=16` | rejected | no call-area form; CallArea must be 0 |
 | `OpFrameLeave` | `Imm=32` | 8 | `ld ra, 0(sp)` + `addi sp, sp, Imm` |

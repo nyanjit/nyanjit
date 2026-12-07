@@ -400,7 +400,7 @@ func (riscv64BaselineArch) frame(e *baselineEngine, slots int, hasCall bool) (in
 	}
 	frame := targetriscv64.FrameBytes(slots+e.m.goHomes, hasCall)
 	if frame > e.options.StackBytesAvailable {
-		return 0, ErrStackRequired
+		return 0, stackBudgetError(frame, e.options.StackBytesAvailable)
 	}
 	return frame, nil
 }
