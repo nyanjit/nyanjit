@@ -418,6 +418,8 @@ A checkpoint is a `setjmp`/`longjmp`-style resume point. `OpCheckpoint` or `OpCh
 
 Vars set after an `OpCheckpoint` have unspecified values after it returns a second time. The entry of an `OpCheckpointStart` is a C function of one native-width argument that never returns. Breaking the contract is undefined behavior, as for an invalid address.
 
+**Unwinding.** `Unit.FrameTable` ([frame tables](frame-tables.md)) describes a checkpointing function like any other; its rows are `Undefined` from the instruction of a `TermResume` that moves the stack pointer to the resumed stack (or that zeroes a frame pointer or link register the frame did not save) through the jump, and an `OpCheckpoint`'s second return runs with the frame state of its first.
+
 ### 4.10 Frame values
 
 The frame values read where the running function was called from. Neither takes an operand.
@@ -430,6 +432,8 @@ The frame values read where the running function was called from. Neither takes 
 The Builders spell these `ReturnAddress()` and `FrameAddress()`; a program appends `ir.Instruction{Op: ir.OpReturnAddress, Bits: 64}` (32 on 386). Validation requires 32 or 64 bits, and lowering the target's native width, as for checkpoints (§4.9). Both are pure and touch no memory: lowering drops an unused one and may compute one again, and every evaluation in one call of the function gives the same value.
 
 **Per target.** The frame address is the stack pointer at the function's entry on arm64, riscv64, loong64 and ppc64le, and the entry stack pointer plus one word on amd64 and 386, whose call pushed the return address, which is the word just below the frame address there. On the link-register targets, a function that calls saves the link register in its prologue and `OpReturnAddress` reads the saved copy, so the value is right after any call: at `[SP+8]` in the AAPCS64 frame record and at `[SP]` in Go's layout on arm64, at the bottom of the frame on riscv64 and loong64, and in the ELFv2 LR save word of the caller's frame, 16 bytes above the frame address, on ppc64le. A function without a frame reads the link register itself.
+
+The frame address is the CFA that `Unit.FrameTable` describes ([frame tables](frame-tables.md)).
 
 **Where they are supported.** The baseline engine lowers both on every target, at both tiers; as with checkpoints, a program with one never takes the SSA pipeline, and `compile.Emitter` and the IR interpreter refuse them.
 

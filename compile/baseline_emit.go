@@ -475,6 +475,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 			hasSyscall: e.hasSyscall, hasFunctionCall: e.hasFunctionCall, fpArith: e.fpArith,
 			memRead: e.memRead, memWrite: e.memWrite, loads: e.loads, stores: e.stores,
 			storePointers: e.storePointers,
+			saved:         saved, saveBase: uint64(saveBase),
 		},
 	}
 	if len(u.paramTypes) == 0 {
@@ -572,6 +573,9 @@ type baselineFacts struct {
 	memRead, memWrite  bool
 	loads, stores      bool
 	storePointers      bool
+	// saved are the callee-saved registers the prologue stores, to the
+	// slots from saveBase (FrameTable).
+	saved, saveBase uint64
 }
 
 func baselineEncodeError(err error) error {
