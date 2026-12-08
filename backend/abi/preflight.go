@@ -57,11 +57,16 @@ var (
 // PreflightCall describes a call or syscall's conservative machine effects
 // before the operation is lowered. It does not inspect the callee body. The
 // effect's Signature is a copy of spec.Signature, and its argument and
-// result locations follow it word by word.
+// result locations follow it word by word, a NativeWidth word at the
+// architecture's pointer width.
 func PreflightCall(spec CallSpec) (CallEffect, error) {
 	architecture := spec.Architecture
 	if architecture == "" {
 		architecture = runtime.GOARCH
+	}
+	listed := spec.Signature
+	if nativeWord(spec.Signature.Params) || nativeWord(spec.Signature.Results) {
+		spec.Signature = resolveSignature(architecture, spec.Signature)
 	}
 	if spec.Kind != FunctionCall && spec.Kind != SystemCall {
 		return CallEffect{}, ErrInvalidSpec
@@ -110,7 +115,7 @@ func PreflightCall(spec CallSpec) (CallEffect, error) {
 		var profile PPC64Profile
 		profile, err = NewPPC64Profile(architecture, spec.ABI)
 		if err == nil {
-			return profile.PreflightCall(spec.Kind, spec.Signature)
+			return profile.PreflightCall(spec.Kind, listed)
 		}
 	default:
 		return CallEffect{}, ErrUnsupported
@@ -119,6 +124,7 @@ func PreflightCall(spec CallSpec) (CallEffect, error) {
 		return CallEffect{}, err
 	}
 	finishEffect(&effect, architecture, spec.Signature)
+	effect.Signature = listed.Clone()
 	return effect, nil
 }
 

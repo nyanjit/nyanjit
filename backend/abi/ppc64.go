@@ -78,6 +78,9 @@ func (profile PPC64Profile) ClassifyEntry(sig Signature) (EntryLayout, error) {
 }
 
 func (profile PPC64Profile) classifyEntry(sig Signature, maxArgs int) (EntryLayout, error) {
+	if nativeWord(sig.Params) || nativeWord(sig.Results) {
+		sig = resolveSignature(profile.architecture, sig)
+	}
 	return classifyEntry(profile.architecture, profile.flavor, sig, maxArgs, profile.argumentRegisters())
 }
 
@@ -91,6 +94,10 @@ func (profile PPC64Profile) PreflightCall(kind CallKind, sig Signature) (effect 
 	}
 	if kind == SystemCall && profile.flavor != C {
 		return CallEffect{}, ErrUnsupportedABI
+	}
+	listed := sig
+	if nativeWord(sig.Params) || nativeWord(sig.Results) {
+		sig = resolveSignature(profile.architecture, sig)
 	}
 	registers := profile.argumentRegisters()
 	limit := len(registers)
@@ -107,8 +114,12 @@ func (profile PPC64Profile) PreflightCall(kind CallKind, sig Signature) (effect 
 	effect = CallEffect{Architecture: profile.architecture, Kind: kind, ABI: profile.flavor,
 		ArgumentRegisters: append([]string(nil), registers[:arity]...), FlagsClobbered: true,
 		MayReadMemory: true, MayWriteMemory: true, Precision: EffectConservative}
-	// finishEffect runs on the returned effect.
-	defer finishEffect(&effect, profile.architecture, sig)
+	// finishEffect runs on the returned effect, whose Signature is the
+	// one listed.
+	defer func() {
+		finishEffect(&effect, profile.architecture, sig)
+		effect.Signature = listed.Clone()
+	}()
 	if kind == SystemCall {
 		effect.NumberRegister = "R0"
 		effect.ClobberedRegisters = []string{"R0", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10", "R11", "R12"}

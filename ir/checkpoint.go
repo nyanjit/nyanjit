@@ -1,9 +1,9 @@
 package ir
 
 // Checkpoints: OpCheckpoint and OpCheckpointStart fill a resume record, and
-// TermResume resumes one. Every operand is a scalar of the native width,
-// which the IR, being target-independent, checks as one width of 32 or 64
-// bits shared by all of them; lowering checks it against the target. The key
+// TermResume resumes one. Every operand is a scalar of the target's pointer
+// width: native, or one fixed width of 32 or 64 bits shared by all of them,
+// which lowering checks against the target. The key
 // is a secret the program supplies at run time, so it is never a
 // compile-time constant: neither a number nor a symbol address.
 
@@ -26,8 +26,8 @@ func validateCheckpoint(ins *Instruction, index int, ops []Instruction) error {
 			width = instructionWidth(&ops[ins.Args[0]])
 		}
 	}
-	if width != 32 && width != 64 {
-		return invalidAt(ops, index, "%v needs the native width, 32 or 64 bits, not %d", ins.Op, width)
+	if !addressWidth(width) {
+		return invalidAt(ops, index, "%v needs the pointer width, native, 32 or 64 bits, not %d", ins.Op, width)
 	}
 	for _, id := range ids {
 		if id < 0 || id >= index || !variableValue(ops[id]) {
@@ -44,12 +44,12 @@ func validateCheckpoint(ins *Instruction, index int, ops []Instruction) error {
 }
 
 // validateResume checks a TermResume step's operands: the record, the value
-// and the key, scalars of one native width (32 or 64 bits), and a key that is
+// and the key, scalars of one pointer width (native, 32 or 64 bits), and a key that is
 // not a compile-time constant. controlStepFieldRule checked their count.
 func validateResume(spec *Program, stepIndex int, step ControlStep) error {
 	width := spec.Instructions[step.Args[0]].ValueType().LaneBits
-	if width != 32 && width != 64 {
-		return invalidRule("step %d: resume record %d must be a 32- or 64-bit scalar", stepIndex, step.Args[0])
+	if !addressWidth(width) {
+		return invalidRule("step %d: resume record %d must be a 32-bit, 64-bit or native scalar", stepIndex, step.Args[0])
 	}
 	for _, id := range step.Args {
 		if t := spec.Instructions[id].ValueType(); t.Kind != ScalarKind || t.LaneBits != width {

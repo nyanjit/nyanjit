@@ -19,10 +19,11 @@ const (
 	WordPointer
 )
 
-// Word is one scalar argument or result: its kind and its width in bits,
-// 8, 16, 32 or 64 (32 or 64 for WordFloat, the target's pointer width for
-// WordPointer). A 128-bit integer is two 64-bit WordUnsigned words, low
-// word first.
+// Word is one scalar argument or result: its kind and its width in bits.
+// Bits is 8, 16, 32 or 64, or NativeWidth for WordUnsigned, WordSigned and
+// WordPointer; a WordPointer is NativeWidth or the target's pointer width,
+// and a WordFloat 32 or 64 bits. A 128-bit integer is two 64-bit
+// WordUnsigned words, low word first.
 type Word struct {
 	Kind WordKind
 	Bits uint8
@@ -59,15 +60,16 @@ func (s Signature) Clone() Signature {
 
 // validWord reports whether w is a well-formed word for architecture: an
 // integer of 8 to 64 bits, a binary32 or binary64 float, or a pointer of the
-// architecture's pointer width.
+// architecture's pointer width. A NativeWidth integer or pointer word has
+// that width.
 func validWord(architecture string, w Word) bool {
 	switch w.Kind {
 	case WordUnsigned, WordSigned:
-		return w.Bits == 8 || w.Bits == 16 || w.Bits == 32 || w.Bits == 64
+		return w.Bits == 8 || w.Bits == 16 || w.Bits == 32 || w.Bits == 64 || w.Bits == NativeWidth
 	case WordFloat:
 		return w.Bits == 32 || w.Bits == 64
 	case WordPointer:
-		return w.Bits == pointerBits(architecture)
+		return w.Bits == pointerBits(architecture) || w.Bits == NativeWidth
 	}
 	return false
 }
@@ -83,10 +85,43 @@ func pointerBits(architecture string) uint8 {
 // nativeWords is the number of native stack or register words w occupies on
 // architecture: two for a 64-bit value on 386, otherwise one.
 func nativeWords(architecture string, w Word) int {
+	// A NativeWidth word is one word on every architecture.
 	if architecture == "386" && w.Bits == 64 {
 		return 2
 	}
 	return 1
+}
+
+// resolveWord returns w with a NativeWidth integer or pointer width
+// replaced by architecture's pointer width. A NativeWidth float stays
+// invalid.
+func resolveWord(architecture string, w Word) Word {
+	if w.Bits == NativeWidth && w.Kind != WordFloat {
+		w.Bits = pointerBits(architecture)
+	}
+	return w
+}
+
+// resolveSignature returns a copy of sig with its NativeWidth words
+// resolved for architecture.
+func resolveSignature(architecture string, sig Signature) Signature {
+	sig = sig.Clone()
+	for _, words := range [2][]Word{sig.Params, sig.Results} {
+		for i := range words {
+			words[i] = resolveWord(architecture, words[i])
+		}
+	}
+	return sig
+}
+
+// nativeWord reports whether words has a NativeWidth word.
+func nativeWord(words []Word) bool {
+	for i := range words {
+		if words[i].Bits == NativeWidth {
+			return true
+		}
+	}
+	return false
 }
 
 // floatWords counts the WordFloat words of words.

@@ -84,6 +84,11 @@ type Options struct {
 	// MaxSteps bounds the number of executed instructions and control
 	// edges; zero means DefaultMaxSteps.
 	MaxSteps int
+	// PointerBits is the width, 32 or 64, at which native values are
+	// evaluated; zero means this process's pointer width. At another width
+	// than the process's, stack areas, memory operations, atomics and pointer
+	// stores return ErrUnsupported.
+	PointerBits uint8
 }
 
 // Result is a program's return value.
@@ -150,14 +155,17 @@ type value struct {
 }
 
 type machine struct {
-	program  *ir.SealedProgram
-	ops      []ir.Instruction
-	vals     []value
-	vars     [][2]value
-	opts     Options
-	steps    int
-	incoming []value
-	params   []uint64
+	program *ir.SealedProgram
+	// pointerBits is Options.PointerBits, or the host's: a branch compares
+	// operands of at most 32 bits at 32 bits when it is 32, as 386 does.
+	pointerBits uint8
+	ops         []ir.Instruction
+	vals        []value
+	vars        [][2]value
+	opts        Options
+	steps       int
+	incoming    []value
+	params      []uint64
 	// memory is set once a NaN-derived value reaches memory: loads after
 	// that are unspecified.
 	memory bool
@@ -194,7 +202,21 @@ func Run(program ir.Input, args []uint64, opts *Options) (Result, error) {
 	if err := checkpoints(sealed); err != nil {
 		return Result{}, err
 	}
-	m := &machine{program: sealed, ops: sealed.Instructions()}
+	pointerBits := uint8(8 * unsafe.Sizeof(uintptr(0)))
+	if opts != nil && opts.PointerBits != 0 {
+		pointerBits = opts.PointerBits
+	}
+	resolved, err := sealed.Resolve(pointerBits)
+	if err != nil {
+		return Result{}, err
+	}
+	if pointerBits != uint8(8*unsafe.Sizeof(uintptr(0))) {
+		if err := hostMemory(resolved, pointerBits); err != nil {
+			return Result{}, err
+		}
+	}
+	sealed = resolved
+	m := &machine{program: sealed, ops: sealed.Instructions(), pointerBits: pointerBits}
 	if opts != nil {
 		m.opts = *opts
 	}
@@ -233,7 +255,7 @@ func Run(program ir.Input, args []uint64, opts *Options) (Result, error) {
 		m.countUses()
 	}
 	m.allocateStack()
-	err := m.run()
+	err = m.run()
 	runtime.KeepAlive(m.stack)
 	if err != nil {
 		return Result{}, err
@@ -426,7 +448,11 @@ func (m *machine) predicate(node *ir.PredicateExpr) bool {
 	if left.t != exact {
 		m.control = true
 	}
-	return compare(node.Condition, left.x, right, 64)
+	bits := uint8(64)
+	if m.pointerBits == 32 && width(&m.ops[node.Value]) <= 32 {
+		bits = 32
+	}
+	return compare(node.Condition, left.x, right, bits)
 }
 
 // compare applies condition to a and b at the given width. Signed conditions
@@ -1178,6 +1204,21 @@ func storePointer(address, x uint64) {
 // checkpoints rejects resume records and frame values, which the
 // interpreter does not model: a Resume would need the checkpoint's frame,
 // not only its values, and the frame values a native frame.
+// hostMemory rejects, for a pointer width other than the host's, the
+// operations that would use a truncated host address: stack areas, memory
+// operations, atomics and pointer stores.
+func hostMemory(p *ir.SealedProgram, pointerBits uint8) error {
+	for i, ins := range p.Instructions() {
+		switch ins.Op {
+		case ir.OpStackAddress, ir.OpLoad8, ir.OpLoad16, ir.OpLoad32, ir.OpLoad64, ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpStore64,
+			ir.OpVLoad, ir.OpVStore, ir.OpPrefetch, ir.OpStorePointer,
+			ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap:
+			return fmt.Errorf("%s at value %d with %d-bit pointers on a host with %d-bit ones: %w", ins.Op, i, pointerBits, 8*unsafe.Sizeof(uintptr(0)), ErrUnsupported)
+		}
+	}
+	return nil
+}
+
 func checkpoints(p *ir.SealedProgram) error {
 	for i, ins := range p.Instructions() {
 		if ins.Op == ir.OpCheckpoint || ins.Op == ir.OpCheckpointStart || ins.Op == ir.OpReturnAddress || ins.Op == ir.OpFrameAddress {

@@ -113,7 +113,7 @@ func (s *Stream) Segment(seg *ir.Segment) error {
 		err = s.recorder.segment(seg)
 	}
 	if err == nil && s.baseline != nil {
-		err = s.baseline.segment(seg)
+		err = s.engineSegment(seg)
 		if err != nil && s.recorder != nil && (s.check == nil || s.check.err == nil) {
 			// At TierOptimized the recording lowers instead, and its seal
 			// checks it.
@@ -130,6 +130,41 @@ func (s *Stream) Segment(seg *ir.Segment) error {
 		}
 		s.releaseCheck()
 	}
+	return err
+}
+
+// engineSegment hands seg to the engine, with its native widths resolved.
+// Until the function's first native value, the engine finds it, where it
+// checks each width, and resolves the rest of the segment (native.go). A
+// native Var or entry word, which the engine reads first, and every later
+// segment, are resolved here. The checker checks such a source segment
+// first, by itself: from then on it keeps its own value types, which the
+// engine's records no longer give.
+func (s *Stream) engineSegment(seg *ir.Segment) error {
+	e := s.baseline
+	if (e.resolver == nil || !e.resolver.native) && e.vectors == nil && !nativeHeader(seg) {
+		return e.segment(seg)
+	}
+	if !e.nativeResolver().needs(seg) {
+		return e.segment(seg)
+	}
+	if s.check != nil {
+		s.check.own()
+		if err := s.check.code(seg, 0); err != nil {
+			return err
+		}
+		if err := s.check.end(seg); err != nil {
+			return err
+		}
+	}
+	resolved, err := e.resolver.resolve(seg)
+	if err != nil {
+		return err
+	}
+	check := s.baseline.check
+	s.baseline.check = nil
+	err = s.baseline.segment(resolved)
+	s.baseline.check = check
 	return err
 }
 

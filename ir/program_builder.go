@@ -159,7 +159,7 @@ func (pb *ProgramBuilder) NewBlock(params ...Type) Block {
 	for i, t := range params {
 		ins := Instruction{Op: OpLabelParam, Imm: uint64(i), Bits: t.LaneBits}
 		switch {
-		case !t.Valid() || t.Kind == ScalarKind && t.LaneBits > 64:
+		case !t.Valid() || t.Kind == ScalarKind && t.LaneBits > 64 && t != Native():
 			pb.fail("block parameter %d has invalid type %+v", i, t)
 			return -1
 		case t.Kind == MaskKind:
@@ -271,11 +271,13 @@ func (pb *ProgramBuilder) Var(entry Block, t Type, initial ...int) int {
 		pb.fail("Var: invalid type %v", t)
 		return -1
 	}
-	part := t
+	part, parts := t, 1
 	if t == Scalar(128) {
-		part = Scalar(64)
+		part, parts = Scalar(64), 2
+	} else if t.Kind != ScalarKind {
+		parts = int(t.Bits() / part.Bits())
 	}
-	if parts := int(t.Bits() / part.Bits()); len(initial) != parts {
+	if len(initial) != parts {
 		pb.fail("Var: %v takes %d initial values, not %d", t, parts, len(initial))
 		return -1
 	}

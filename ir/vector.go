@@ -77,7 +77,7 @@ func validateVectorInstruction(i Instruction, index int, ops []Instruction) erro
 	}
 	input := func(id int) Type { return ops[id].ValueType() }
 	address := func(id int) bool {
-		return input(id).Kind == ScalarKind && (input(id).LaneBits == 32 || input(id).LaneBits == 64)
+		return input(id).Kind == ScalarKind && addressWidth(input(id).LaneBits)
 	}
 	switch i.Op {
 	case OpLabelParam:
@@ -182,7 +182,7 @@ func validateVectorInstruction(i Instruction, index int, ops []Instruction) erro
 			return bad()
 		}
 	case OpShiftLeftBy, OpShiftRightBy, OpShiftRightArithmeticBy, OpRotateLeftBy, OpRotateRightBy:
-		if t.Kind != VectorKind || input(i.A) != t || input(i.B) != t && (input(i.B).Kind != ScalarKind || input(i.B).LaneBits > 64) {
+		if t.Kind != VectorKind || input(i.A) != t || input(i.B) != t && !integerScalar(input(i.B)) {
 			return bad()
 		}
 	default:

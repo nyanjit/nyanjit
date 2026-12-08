@@ -79,10 +79,13 @@ type streamChecker struct {
 	cur       int32 // the current segment's block
 	segParams int   // its OpParams
 
-	predicates       int
-	state            map[*ir.PredicateExpr]uint8
-	sizes            map[*ir.PredicateExpr]int
-	returnCount      int // the values every return returns
+	predicates  int
+	state       map[*ir.PredicateExpr]uint8
+	sizes       map[*ir.PredicateExpr]int
+	returnCount int // the values every return returns
+	// returnNative marks the result words that are native in the first
+	// return, which every return matches.
+	returnNative     []bool
 	tails            bool
 	areas, areaBytes int
 	inputs           [4]int
@@ -215,7 +218,7 @@ func putStreamChecker(c *streamChecker) {
 	c.deferred, c.result, c.parts = nil, 0, c.parts[:0]
 	c.projCall, c.projNext, c.projResults = -1, 0, nil
 	c.exitPos, c.exits, c.predicates = 0, 0, 0
-	c.returnCount, c.tails = 0, false
+	c.returnCount, c.tails, c.returnNative = 0, false, c.returnNative[:0]
 	c.areas, c.areaBytes = 0, 0
 	streamCheckers.Put(c)
 }
@@ -952,8 +955,8 @@ func (c *streamChecker) scalar(index int, ins *ir.Instruction, width uint8) erro
 	if ins.Type != (ir.Type{}) && ins.Type != (ir.Type{Kind: ir.ScalarKind, Lanes: 1, LaneBits: width}) {
 		return bad("Type disagrees with the scalar width")
 	}
-	if ins.Bits != 0 && ins.Bits != 8 && ins.Bits != 16 && ins.Bits != 32 && ins.Bits != 64 {
-		return bad("scalar width %d is not 8, 16, 32 or 64", ins.Bits)
+	if ins.Bits != 0 && ins.Bits != 8 && ins.Bits != 16 && ins.Bits != 32 && ins.Bits != 64 && (ins.Bits != ir.NativeWidth || !checkNative[o]) {
+		return bad("scalar width %d is not 8, 16, 32 or 64, or NativeWidth on an integer operation", ins.Bits)
 	}
 	in := func(id int) bool { return id >= 0 && id < index }
 	w := func(id int) uint8 { return c.val(id).width }
@@ -988,8 +991,8 @@ func (c *streamChecker) scalar(index int, ins *ir.Instruction, width uint8) erro
 		if !in(ins.A) {
 			return bad("memory operation needs a preceding address")
 		}
-		if a := w(ins.A); a != 32 && a != 64 {
-			return bad("memory operation needs a 32- or 64-bit address")
+		if !checkAddressWidth(w(ins.A)) {
+			return bad("memory operation needs a 32-bit, 64-bit or native address")
 		}
 	}
 	if o == ir.OpStore64 && (!in(ins.B) || w(ins.B) != 64) {
@@ -1014,8 +1017,8 @@ func (c *streamChecker) scalar(index int, ins *ir.Instruction, width uint8) erro
 		if ins.Bits != 0 || !in(ins.A) || ins.Imm > 0xff || !ir.PrefetchKind(ins.Imm).Valid() {
 			return bad("Prefetch needs Bits 0, a preceding address and a PrefetchKind")
 		}
-		if a := w(ins.A); a != 32 && a != 64 {
-			return bad("Prefetch needs a 32- or 64-bit address")
+		if !checkAddressWidth(w(ins.A)) {
+			return bad("Prefetch needs a 32-bit, 64-bit or native address")
 		}
 	}
 	switch o {
@@ -1033,8 +1036,8 @@ func (c *streamChecker) scalar(index int, ins *ir.Instruction, width uint8) erro
 			return bad("float condition %d is not defined", ins.Imm)
 		}
 	case ir.OpStackAddress:
-		if width != 32 && width != 64 || ins.Imm >= uint64(c.areas) {
-			return bad("StackAddress needs Bits 32 or 64 and a declared stack area")
+		if !checkAddressWidth(width) || ins.Imm >= uint64(c.areas) {
+			return bad("StackAddress needs Bits 32, 64 or NativeWidth and a declared stack area")
 		}
 	}
 	if ins.Contract && c.val(ins.A).op != ir.OpFMul && c.val(ins.B).op != ir.OpFMul {
@@ -1056,18 +1059,26 @@ func (c *streamChecker) scalar(index int, ins *ir.Instruction, width uint8) erro
 			return bad("branch condition %d is not defined", ins.Imm)
 		}
 	case ir.OpReverseBytes:
-		if width != 16 && width != 32 && width != 64 || !in(ins.A) || w(ins.A) != width {
-			return bad("ReverseBytes needs a 16-, 32- or 64-bit input of its width")
+		if width != 16 && width != 32 && width != 64 && width != ir.NativeWidth || !in(ins.A) || w(ins.A) != width {
+			return bad("ReverseBytes needs a 16-bit, 32-bit, 64-bit or native input of its width")
 		}
 	case ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight:
-		if ins.Imm >= uint64(width) {
-			return bad("shift or rotate count %d is not below the width %d", ins.Imm, width)
+		limit := width
+		if width == ir.NativeWidth {
+			limit = 32
+		}
+		if ins.Imm >= uint64(limit) {
+			return bad("shift or rotate count %d is not below the width %d", ins.Imm, limit)
 		}
 	case ir.OpSignExtend:
-		if ins.Imm != 8 && ins.Imm != 16 && ins.Imm != 32 {
-			return bad("SignExtend source width %d is not 8, 16 or 32", ins.Imm)
-		}
-		if ins.Imm > uint64(width) || ins.Imm > uint64(w(ins.A)) {
+		switch {
+		case ins.Imm == uint64(ir.NativeWidth):
+			if width != 64 || !in(ins.A) || w(ins.A) != ir.NativeWidth {
+				return bad("SignExtend from NativeWidth needs a native input and a 64-bit result")
+			}
+		case ins.Imm != 8 && ins.Imm != 16 && ins.Imm != 32:
+			return bad("SignExtend source width %d is not 8, 16, 32 or NativeWidth", ins.Imm)
+		case ins.Imm > uint64(width) || ins.Imm > uint64(w(ins.A)):
 			return bad("SignExtend source width %d exceeds the result or input width", ins.Imm)
 		}
 	case ir.OpAddWithCarry, ir.OpSubWithBorrow, ir.OpCarryAdd, ir.OpBorrowSub:
@@ -1087,7 +1098,7 @@ func (c *streamChecker) scalar(index int, ins *ir.Instruction, width uint8) erro
 			return bad("division needs two %d-bit inputs", width)
 		}
 	}
-	if _, by := op.ShiftByOperation(o); by && (!in(ins.A) || !in(ins.B) || w(ins.A) != width || w(ins.B) > 64) {
+	if _, by := op.ShiftByOperation(o); by && (!in(ins.A) || !in(ins.B) || w(ins.A) != width || w(ins.B) > 64 && w(ins.B) != ir.NativeWidth) {
 		return bad("variable shift needs a %d-bit input and a scalar unsigned count", width)
 	}
 	switch o {
@@ -1109,8 +1120,8 @@ func (c *streamChecker) scalar(index int, ins *ir.Instruction, width uint8) erro
 		return c.checkpoint(index, ins, width)
 	case ir.OpReturnAddress, ir.OpFrameAddress:
 		// ir's validateFrameValue.
-		if width != 32 && width != 64 {
-			return bad("%v needs the native width, 32 or 64 bits, not %d", o, width)
+		if !checkAddressWidth(width) {
+			return bad("%v needs the pointer width, native, 32 or 64 bits, not %d", o, width)
 		}
 	case ir.OpStorePointer:
 		return c.storePointer(index, ins, width)
@@ -1166,8 +1177,8 @@ func (c *streamChecker) atomic(index int, ins *ir.Instruction, width uint8) erro
 	if ins.A < 0 || ins.A >= index {
 		return bad("atomic operation needs a preceding address")
 	}
-	if a := c.val(ins.A).width; a != 32 && a != 64 {
-		return bad("atomic operation needs a 32- or 64-bit address")
+	if !checkAddressWidth(c.val(ins.A).width) {
+		return bad("atomic operation needs a 32-bit, 64-bit or native address")
 	}
 	if ins.Op == ir.OpAtomicStore && ins.Type != (ir.Type{}) {
 		return bad("AtomicStore defines no value")
@@ -1252,12 +1263,45 @@ func (c *streamChecker) callSignature(index int, ins *ir.Instruction, width uint
 func validIRWord(w abi.Word) bool {
 	switch w.Kind {
 	case abi.WordUnsigned, abi.WordSigned:
-		return w.Bits == 8 || w.Bits == 16 || w.Bits == 32 || w.Bits == 64
-	case abi.WordFloat, abi.WordPointer:
+		return w.Bits == 8 || w.Bits == 16 || w.Bits == 32 || w.Bits == 64 || w.Bits == ir.NativeWidth
+	case abi.WordFloat:
 		return w.Bits == 32 || w.Bits == 64
+	case abi.WordPointer:
+		return checkAddressWidth(w.Bits)
 	}
 	return false
 }
+
+// checkAddressWidth is ir's addressWidth: native, 32 or 64 bits.
+func checkAddressWidth(bits uint8) bool { return bits == 32 || bits == 64 || bits == ir.NativeWidth }
+
+// checkIntegerScalar is ir's integerScalar: a scalar of at most 64 bits,
+// or native.
+func checkIntegerScalar(t ir.Type) bool {
+	return t.Kind == ir.ScalarKind && (t.LaneBits <= 64 || t.LaneBits == ir.NativeWidth)
+}
+
+// checkNative is ir's nativeOperations: the opcodes whose Bits may be
+// NativeWidth.
+var checkNative = func() (t [256]bool) {
+	for _, o := range []ir.Opcode{
+		ir.OpParam, ir.OpConst, ir.OpLabelParam, ir.OpGet, ir.OpSet,
+		ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpSelect, ir.OpAddScaled,
+		ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight,
+		ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy,
+		ir.OpCastUnsigned, ir.OpSignExtend, ir.OpCompare,
+		ir.OpMulHigh, ir.OpMulHighSigned, ir.OpCarryAdd, ir.OpBorrowSub, ir.OpAddWithCarry, ir.OpSubWithBorrow,
+		ir.OpLeadingZeros, ir.OpTrailingZeros, ir.OpOnesCount, ir.OpReverseBytes,
+		ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned,
+		ir.OpMinSigned, ir.OpMinUnsigned, ir.OpMaxSigned, ir.OpMaxUnsigned,
+		ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap,
+		ir.OpStackAddress, ir.OpReturnAddress, ir.OpFrameAddress, ir.OpCheckpoint,
+		ir.OpSyscall, ir.OpCallC, ir.OpCallGo, ir.OpCallResult,
+	} {
+		t[o] = true
+	}
+	return
+}()
 
 // checkCallEffect is ir's validateCallEffect.
 func checkCallEffect(o ir.Opcode, effect *abi.CallEffect, results int) error {
@@ -1321,7 +1365,7 @@ func (c *streamChecker) vector(index int, ins *ir.Instruction) error {
 	input := func(id int) ir.Type { return c.val(id).valueType() }
 	address := func(id int) bool {
 		a := input(id)
-		return a.Kind == ir.ScalarKind && (a.LaneBits == 32 || a.LaneBits == 64)
+		return a.Kind == ir.ScalarKind && checkAddressWidth(a.LaneBits)
 	}
 	ok := true
 	switch ins.Op {
@@ -1385,7 +1429,7 @@ func (c *streamChecker) vector(index int, ins *ir.Instruction) error {
 		ok = t.Kind == ir.VectorKind && t.LaneBits <= 32 && t.Lanes%2 == 0 && a == ir.Vec(t.Lanes/2, 2*t.LaneBits) && input(ins.B) == a
 	case ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy:
 		b := input(ins.B)
-		ok = t.Kind == ir.VectorKind && input(ins.A) == t && (b == t || b.Kind == ir.ScalarKind && b.LaneBits <= 64)
+		ok = t.Kind == ir.VectorKind && input(ins.A) == t && (b == t || checkIntegerScalar(b))
 	default:
 		ok = false
 	}
@@ -1459,8 +1503,8 @@ func (c *streamChecker) step(step *ir.ControlStep, b int32, parameters int) erro
 		if err := value(step.Selector, "Selector"); err != nil {
 			return err
 		}
-		if t := c.val(step.Selector).valueType(); t.Kind != ir.ScalarKind || t.LaneBits > 64 {
-			return checkInvalid(step.Selector, 0, "segment %d: switch selector must be a scalar of at most 64 bits", b)
+		if t := c.val(step.Selector).valueType(); !checkIntegerScalar(t) {
+			return checkInvalid(step.Selector, 0, "segment %d: switch selector must be a scalar of at most 64 bits or native", b)
 		}
 	}
 	if step.Term != ir.TermJump && step.Term != ir.TermTailCall && step.Term != ir.TermSwitch && step.Term != ir.TermResume {
@@ -1476,8 +1520,8 @@ func (c *streamChecker) step(step *ir.ControlStep, b int32, parameters int) erro
 			if err := value(id, "ResultParts operand"); err != nil {
 				return err
 			}
-			if t := c.val(id).valueType(); t.Kind != ir.ScalarKind || t.LaneBits > 64 {
-				return checkInvalid(-1, 0, "segment %d: ResultParts operand %d must be a scalar of at most 64 bits", b, id)
+			if t := c.val(id).valueType(); !checkIntegerScalar(t) {
+				return checkInvalid(-1, 0, "segment %d: ResultParts operand %d must be a scalar of at most 64 bits or native", b, id)
 			}
 		}
 	}
@@ -1517,14 +1561,24 @@ func (c *streamChecker) step(step *ir.ControlStep, b int32, parameters int) erro
 		if c.returnCount != 0 && len(values) != c.returnCount {
 			return checkInvalid(-1, 0, "segment %d: returns %d values where an earlier return returns %d; every return returns as many", b, len(values), c.returnCount)
 		}
+		// A result word is native in every return or in none.
+		first := c.returnCount == 0
+		for k, id := range values {
+			native := c.val(id).width == ir.NativeWidth
+			if first {
+				c.returnNative = append(c.returnNative, native)
+			} else if c.returnNative[k] != native {
+				return checkInvalid(-1, 0, "segment %d: result %d is native in one return and of a fixed width in another", b, k)
+			}
+		}
 		c.returnCount = len(values)
 	case ir.TermTailCall:
-		if t := c.val(step.Args[0]).valueType(); t.Kind != ir.ScalarKind || t.LaneBits != 32 && t.LaneBits != 64 {
-			return checkInvalid(-1, 0, "segment %d: tail call target %d must be a 32- or 64-bit scalar", b, step.Args[0])
+		if t := c.val(step.Args[0]).valueType(); t.Kind != ir.ScalarKind || !checkAddressWidth(t.LaneBits) {
+			return checkInvalid(-1, 0, "segment %d: tail call target %d must be a 32-bit, 64-bit or native scalar", b, step.Args[0])
 		}
 		for _, id := range step.Args[1:] {
-			if t := c.val(id).valueType(); t.Kind != ir.ScalarKind || t.LaneBits > 64 {
-				return checkInvalid(-1, 0, "segment %d: tail call argument %d must be a scalar of at most 64 bits", b, id)
+			if t := c.val(id).valueType(); !checkIntegerScalar(t) {
+				return checkInvalid(-1, 0, "segment %d: tail call argument %d must be a scalar of at most 64 bits or native", b, id)
 			}
 		}
 		c.tails = true
@@ -1661,7 +1715,7 @@ func (c *streamChecker) predicate(step *ir.ControlStep, b int32) error {
 			}
 		}
 		left := c.val(node.Value).valueType()
-		if left.Kind != ir.ScalarKind || left.LaneBits > 64 || node.WithValue && c.val(node.Other).valueType() != left || node.HasAnchor && c.val(node.Anchor).valueType().Kind != ir.ScalarKind {
+		if !checkIntegerScalar(left) || node.WithValue && c.val(node.Other).valueType() != left || node.HasAnchor && c.val(node.Anchor).valueType().Kind != ir.ScalarKind {
 			return bad("incompatible operand types")
 		}
 		unsigned := node.Condition == ir.BranchEqual || node.Condition == ir.BranchNotEqual || node.Condition >= ir.BranchBelow
@@ -1808,8 +1862,8 @@ func (c *streamChecker) finishSingle() error {
 			if id < 0 || id >= n || !c.val(id).value() {
 				return checkInvalid(-1, 0, "ResultParts operand %d must be a value in range", id)
 			}
-			if t := c.val(id).valueType(); t.Kind != ir.ScalarKind || t.LaneBits > 64 {
-				return checkInvalid(id, 0, "ResultParts operand must be a scalar of at most 64 bits")
+			if t := c.val(id).valueType(); !checkIntegerScalar(t) {
+				return checkInvalid(id, 0, "ResultParts operand must be a scalar of at most 64 bits or native")
 			}
 		}
 	}
@@ -1854,8 +1908,8 @@ func (c *streamChecker) labelTypes(labels int) ([][]ir.Type, error) {
 			if t.Kind == ir.MaskKind {
 				bits = 64
 			}
-			if bits != 8 && bits != 16 && bits != 32 && bits != 64 {
-				return nil, checkInvalid(-1, 0, "label %d: parameter width %d is not 8, 16, 32 or 64", l, bits)
+			if bits != 8 && bits != 16 && bits != 32 && bits != 64 && bits != ir.NativeWidth {
+				return nil, checkInvalid(-1, 0, "label %d: parameter width %d is not 8, 16, 32, 64 or NativeWidth", l, bits)
 			}
 			if !t.Valid() {
 				return nil, checkInvalid(-1, 0, "label %d parameter %d: ParamBits disagrees with ParamTypes", l, i)
@@ -2034,8 +2088,8 @@ func (c *streamChecker) checkpoint(index int, ins *ir.Instruction, width uint8) 
 			width = c.val(id).width
 		}
 	}
-	if width != 32 && width != 64 {
-		return checkInvalid(index, o, "%v needs the native width, 32 or 64 bits, not %d", o, width)
+	if !checkAddressWidth(width) {
+		return checkInvalid(index, o, "%v needs the pointer width, native, 32 or 64 bits, not %d", o, width)
 	}
 	for _, id := range ids {
 		if id < 0 || id >= index || !c.val(id).value() {
@@ -2062,13 +2116,13 @@ func (c *streamChecker) storePointer(index int, ins *ir.Instruction, width uint8
 	if id := ins.A; id < 0 || id >= index || !c.val(id).value() {
 		return checkInvalid(index, o, "StorePointer needs a preceding address")
 	}
-	if t := c.val(ins.A).valueType(); t.Kind != ir.ScalarKind || t.LaneBits != 32 && t.LaneBits != 64 {
+	if t := c.val(ins.A).valueType(); t.Kind != ir.ScalarKind || !checkAddressWidth(t.LaneBits) {
 		return checkInvalid(index, o, "StorePointer needs a 32- or 64-bit scalar address")
 	}
 	if id := ins.B; id < 0 || id >= index || !c.val(id).value() {
 		return checkInvalid(index, o, "StorePointer needs a preceding value")
 	}
-	if t := c.val(ins.B).valueType(); t.Kind != ir.ScalarKind || t.LaneBits != 64 {
+	if t := c.val(ins.B).valueType(); t.Kind != ir.ScalarKind || t.LaneBits != 64 && t.LaneBits != ir.NativeWidth {
 		return checkInvalid(index, o, "StorePointer needs a 64-bit scalar value")
 	}
 	return nil
@@ -2079,7 +2133,7 @@ func (c *streamChecker) storePointer(index int, ins *ir.Instruction, width uint8
 // the key is not an OpConst.
 func (c *streamChecker) resume(step *ir.ControlStep, b int32) error {
 	width := c.val(step.Args[0]).valueType().LaneBits
-	if width != 32 && width != 64 {
+	if !checkAddressWidth(width) {
 		return checkInvalid(-1, 0, "segment %d: resume record %d must be a 32- or 64-bit scalar", b, step.Args[0])
 	}
 	for _, id := range step.Args {

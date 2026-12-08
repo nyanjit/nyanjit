@@ -27,12 +27,15 @@ type goTargetValue struct {
 }
 
 type goTargetProof struct {
-	source    goTargetSource
-	values    map[int]bool
-	variables map[int]bool
-	seen      map[execution.GoCallTarget]bool
-	targets   []execution.GoCallTarget
-	work      []int
+	source goTargetSource
+	// pointerBits is the target's pointer width: a cast to it or wider
+	// keeps a target address.
+	pointerBits uint8
+	values      map[int]bool
+	variables   map[int]bool
+	seen        map[execution.GoCallTarget]bool
+	targets     []execution.GoCallTarget
+	work        []int
 }
 
 // add visits each nonconstant value and Var once across all call sites.
@@ -66,7 +69,7 @@ func (p *goTargetProof) add(root int) error {
 		p.values[id] = true
 		switch v.op {
 		case ir.OpCastUnsigned:
-			if v.bits >= uint8(strconv.IntSize) {
+			if v.bits >= p.pointerBits {
 				p.work = append(p.work, v.a)
 				continue
 			}
@@ -143,7 +146,7 @@ func (s *irGoTargetSource) targetVariable(id int, work []int) ([]int, bool) {
 	return append(work, v.Initial[0]), true
 }
 
-func callableGoTargets(b *loweringInput, registerBits uint8) ([]execution.GoCallTarget, [][][]uint64, error) {
+func callableGoTargets(b *loweringInput, pointerBits uint8) ([]execution.GoCallTarget, [][][]uint64, error) {
 	// Prove the bound, validated source before promotion/threading replace
 	// snapshots with label parameters. The finite-entry property survives
 	// those semantics-preserving rewrites; their incidental SSA shape does not.
@@ -164,7 +167,7 @@ func callableGoTargets(b *loweringInput, registerBits uint8) ([]execution.GoCall
 	if len(sites) == 0 {
 		return nil, nil, nil
 	}
-	return proveGoCallTargets(&irGoTargetSource{program: source}, sites)
+	return proveGoCallTargets(&irGoTargetSource{program: source}, sites, pointerBits)
 }
 
 // goCallSite is one OpCallGo: its target operand and its signature.
@@ -226,17 +229,18 @@ func callArgumentWords(registerBits, bits uint8) int {
 	return 1
 }
 
-// proveGoCallTargets proves the targets of sites and returns them with, for
+// proveGoCallTargets proves the targets of sites, on a target with
+// pointerBits, and returns them with, for
 // each, the signatures of the calls that may reach it, which Bind checks
 // against a generated target's (goCallSignatureBindings). When every site
 // has one signature, one proof serves them all.
-func proveGoCallTargets(source goTargetSource, sites []goCallSite) ([]execution.GoCallTarget, [][][]uint64, error) {
+func proveGoCallTargets(source goTargetSource, sites []goCallSite, pointerBits uint8) ([]execution.GoCallTarget, [][][]uint64, error) {
 	uniform := true
 	for _, site := range sites {
 		uniform = uniform && slices.Equal(site.signature, sites[0].signature)
 	}
 	if uniform {
-		proof := goTargetProof{source: source}
+		proof := goTargetProof{source: source, pointerBits: pointerBits}
 		for _, site := range sites {
 			if err := proof.add(site.target); err != nil {
 				return nil, nil, err
@@ -252,7 +256,7 @@ func proveGoCallTargets(source goTargetSource, sites []goCallSite) ([]execution.
 	var signatures [][][]uint64
 	index := make(map[execution.GoCallTarget]int)
 	for _, site := range sites {
-		proof := goTargetProof{source: source}
+		proof := goTargetProof{source: source, pointerBits: pointerBits}
 		if err := proof.add(site.target); err != nil {
 			return nil, nil, err
 		}

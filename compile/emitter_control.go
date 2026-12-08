@@ -36,12 +36,15 @@ type emissionStep struct {
 	kind         emissionStepKind
 	label, other ir.Label
 	fragment     *ir.Program
-	segment      *builderSegment
-	predicate    *ir.PredicateExpr
-	args         []int
-	otherArgs    []int
-	condition    ir.BranchCondition
-	comparison   int64
+	// sealed is an AppendProgram fragment as appended; lower resolves
+	// its native widths into fragment for the target (native.go).
+	sealed     *ir.SealedProgram
+	segment    *builderSegment
+	predicate  *ir.PredicateExpr
+	args       []int
+	otherArgs  []int
+	condition  ir.BranchCondition
+	comparison int64
 	// tail marks a stepExit that ends a TermTailCall segment (§9).
 	tail bool
 	// stepTable: the case labels, and the segment value that selects one;
@@ -163,14 +166,25 @@ func (e *Emitter) AppendProgram(program ir.Input) error {
 	if e == nil || program == nil {
 		return ErrInvalidFunction
 	}
-	fragment, _, sourceErr := validatedSource(program)
-	if sourceErr != nil || fragment.Control != nil || programParams(fragment) != 0 {
+	sealed, ok := program.(*ir.SealedProgram)
+	if !ok {
+		var err error
+		if sealed, err = ir.SealOwned(program.Clone()); err != nil {
+			return ErrInvalidFunction
+		}
+	}
+	if sealed.Analysis() == nil {
+		return ErrInvalidFunction
+	}
+	fragment := new(ir.Program)
+	sealedView(sealed, fragment)
+	if fragment.Control != nil || programParams(fragment) != 0 {
 		return ErrInvalidFunction
 	}
 	if err := programCheckpoints(fragment); err != nil {
 		return err
 	}
-	e.steps = append(e.steps, emissionStep{kind: stepBuilder, fragment: fragment})
+	e.steps = append(e.steps, emissionStep{kind: stepBuilder, fragment: fragment, sealed: sealed})
 	e.hasValue = true
 	return nil
 }
@@ -258,6 +272,9 @@ func (e *Emitter) emitterOptions(t Target, f Func) (compileOptions, error) {
 		return compileOptions{}, ErrInvalidFunction
 	}
 	options := t.resolved().options(f)
+	if err := e.resolveFragments(targetPointerBits(options)); err != nil {
+		return compileOptions{}, err
+	}
 	options.setEntry(e.entrySignature())
 	var types []reflect.Type
 	if e.source != nil {
@@ -280,6 +297,28 @@ func (e *Emitter) entrySignature() abi.Signature {
 		}
 	}
 	return sig
+}
+
+// resolveFragments resolves the native widths of the appended fragments
+// for a target with pointerBits.
+func (e *Emitter) resolveFragments(pointerBits uint8) error {
+	for i := range e.steps {
+		step := &e.steps[i]
+		if step.sealed == nil {
+			continue
+		}
+		resolved, err := step.sealed.Resolve(pointerBits)
+		if err != nil {
+			return invalidSource(err)
+		}
+		if resolved == step.sealed {
+			continue
+		}
+		fragment := new(ir.Program)
+		sealedView(resolved, fragment)
+		step.fragment = fragment
+	}
+	return nil
 }
 
 // unsavedPreservedError reports callee-preserved registers that a lowering

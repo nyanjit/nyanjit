@@ -69,6 +69,12 @@ type Program struct {
 	// StackAreas are the function's fixed-size stack areas, which
 	// OpStackAddress addresses by index.
 	StackAreas []StackArea
+	// HostPointerBits is 0 for a program valid for every target, or the pointer
+	// width, 32 or 64, of the Go process whose type layouts or addresses the
+	// program embeds (Data views, StackData, ValueCell and SliceCell set it).
+	// Lowering or interpreting it at another pointer width is an invalid
+	// function. A program with a ParameterTypes entry must set it.
+	HostPointerBits uint8
 }
 
 // Validate checks the current Program contents, including labeled control.
@@ -76,13 +82,18 @@ type Program struct {
 // and names the offending instruction where there is one. Predicates
 // whose expanded size exceeds MaxPredicateNodes, per predicate or in total,
 // return an error wrapping ErrPredicateLimit instead.
-func (p *Program) Validate() error { return p.validate(nil) }
+func (p *Program) Validate() error { return p.validate(nil, nil) }
 
 // validate is Validate. When regions is not nil, it receives the scope
 // regions validation computed (variableRegions), or nil when there were none.
-func (p *Program) validate(regions *[]int) error {
+// When native is not nil, it reports whether the program has a native value
+// (Resolve).
+func (p *Program) validate(regions *[]int, native *bool) error {
 	if p == nil {
 		return invalidRule("nil program")
+	}
+	if p.HostPointerBits != 0 && p.HostPointerBits != 32 && p.HostPointerBits != 64 {
+		return invalidRule("HostPointerBits %d is not 0, 32 or 64", p.HostPointerBits)
 	}
 	for _, typ := range p.ParameterTypes {
 		if typ != nil && typ.Kind() != reflect.Struct && typ.Kind() != reflect.Array && typ.Kind() != reflect.Slice && typ.Kind() != reflect.Pointer {
@@ -99,8 +110,8 @@ func (p *Program) validate(regions *[]int) error {
 				return invalidRule("label %d: undeclared, or Params disagrees with ParamBits/ParamTypes", i)
 			}
 			for _, bits := range c.ParamBits[i] {
-				if bits != 8 && bits != 16 && bits != 32 && bits != 64 {
-					return invalidRule("label %d: parameter width %d is not 8, 16, 32 or 64", i, bits)
+				if bits != 8 && bits != 16 && bits != 32 && bits != 64 && bits != NativeWidth {
+					return invalidRule("label %d: parameter width %d is not 8, 16, 32, 64 or NativeWidth", i, bits)
 				}
 			}
 			if len(c.ParamTypes) != 0 {
@@ -133,7 +144,7 @@ func (p *Program) validate(regions *[]int) error {
 			}
 		}
 	}
-	return validateProgram(p, regions)
+	return validateProgram(p, regions, native)
 }
 
 // Clone makes an independent snapshot of the Program and its nested slices.
@@ -149,8 +160,9 @@ func (p *Program) Clone() *Program {
 		Instructions:   make([]Instruction, len(p.Instructions)),
 		ScopeExits:     make([]ScopeExit, len(p.ScopeExits)),
 		Control:        cloneControl(p.Control), Signature: p.Signature.Clone(), Result: p.Result,
-		ResultParts: append([]int(nil), p.ResultParts...),
-		StackAreas:  append([]StackArea(nil), p.StackAreas...),
+		ResultParts:     append([]int(nil), p.ResultParts...),
+		StackAreas:      append([]StackArea(nil), p.StackAreas...),
+		HostPointerBits: p.HostPointerBits,
 	}
 	for i, ins := range p.Instructions {
 		copyProgram.Instructions[i] = ins.Clone()
@@ -166,7 +178,7 @@ func (p *Program) Clone() *Program {
 	return copyProgram
 }
 
-func validateProgram(spec *Program, regionsOut *[]int) error {
+func validateProgram(spec *Program, regionsOut *[]int, nativeOut *bool) error {
 	var inputBuffer [4]int
 	if len(spec.Instructions) == 0 ||
 		spec.Control == nil && (spec.Result < 0 || spec.Result >= len(spec.Instructions)) {
@@ -185,8 +197,8 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 			if id < 0 || id >= len(spec.Instructions) || !variableValue(spec.Instructions[id]) {
 				return invalidRule("ResultParts operand %d must be a value in range", id)
 			}
-			if t := spec.Instructions[id].ValueType(); t.Kind != ScalarKind || t.LaneBits > 64 {
-				return invalidAt(spec.Instructions, id, "ResultParts operand must be a scalar of at most 64 bits")
+			if t := spec.Instructions[id].ValueType(); !integerScalar(t) {
+				return invalidAt(spec.Instructions, id, "ResultParts operand must be a scalar of at most 64 bits or native")
 			}
 		}
 	}
@@ -213,6 +225,7 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 		}
 	}
 	parameters := 0
+	native := false
 	for index := range spec.Instructions {
 		ins := &spec.Instructions[index]
 		if ins.Op >= opcodeEnd {
@@ -271,7 +284,10 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 			return invalidAt(spec.Instructions, index, "Type disagrees with the scalar width")
 		}
 		if ins.Bits != 0 && ins.Bits != 8 && ins.Bits != 16 && ins.Bits != 32 && ins.Bits != 64 {
-			return invalidAt(spec.Instructions, index, "scalar width %d is not 8, 16, 32 or 64", ins.Bits)
+			if ins.Bits != NativeWidth || !nativeOperations[ins.Op] {
+				return invalidAt(spec.Instructions, index, "scalar width %d is not 8, 16, 32 or 64, or NativeWidth on an integer operation", ins.Bits)
+			}
+			native = true
 		}
 		if ins.Op == OpFSqrt && (ins.Bits != 32 && ins.Bits != 64 || ins.A < 0 || ins.A >= index ||
 			instructionWidth(&spec.Instructions[ins.A]) != ins.Bits) {
@@ -304,9 +320,8 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 			if ins.A < 0 || ins.A >= index {
 				return invalidAt(spec.Instructions, index, "memory operation needs a preceding address")
 			}
-			addressBits := instructionWidth(&spec.Instructions[ins.A])
-			if addressBits != 32 && addressBits != 64 {
-				return invalidAt(spec.Instructions, index, "memory operation needs a 32- or 64-bit address")
+			if !addressWidth(instructionWidth(&spec.Instructions[ins.A])) {
+				return invalidAt(spec.Instructions, index, "memory operation needs a 32-bit, 64-bit or native address")
 			}
 		}
 		if ins.Op == OpStore64 && (ins.B < 0 || ins.B >= index || instructionWidth(&spec.Instructions[ins.B]) != 64) {
@@ -337,8 +352,8 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 			if ins.Bits != 0 || ins.A < 0 || ins.A >= index || ins.Imm > 0xff || !PrefetchKind(ins.Imm).Valid() {
 				return invalidAt(spec.Instructions, index, "Prefetch needs Bits 0, a preceding address and a PrefetchKind")
 			}
-			if addressBits := instructionWidth(&spec.Instructions[ins.A]); addressBits != 32 && addressBits != 64 {
-				return invalidAt(spec.Instructions, index, "Prefetch needs a 32- or 64-bit address")
+			if !addressWidth(instructionWidth(&spec.Instructions[ins.A])) {
+				return invalidAt(spec.Instructions, index, "Prefetch needs a 32-bit, 64-bit or native address")
 			}
 		}
 		if ins.Op == OpCheckpoint || ins.Op == OpCheckpointStart {
@@ -370,8 +385,8 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 		if ins.Op == OpFCompare && ins.Imm > uint64(FloatUnorderedEqual) {
 			return invalidAt(spec.Instructions, index, "float condition %d is not defined", ins.Imm)
 		}
-		if ins.Op == OpStackAddress && (instructionWidth(ins) != 32 && instructionWidth(ins) != 64 || ins.Imm >= uint64(len(spec.StackAreas))) {
-			return invalidAt(spec.Instructions, index, "StackAddress needs Bits 32 or 64 and a declared stack area")
+		if ins.Op == OpStackAddress && (!addressWidth(instructionWidth(ins)) || ins.Imm >= uint64(len(spec.StackAreas))) {
+			return invalidAt(spec.Instructions, index, "StackAddress needs Bits 32, 64 or NativeWidth and a declared stack area")
 		}
 		if ins.Contract && spec.Instructions[ins.A].Op != OpFMul && spec.Instructions[ins.B].Op != OpFMul {
 			return invalidAt(spec.Instructions, index, "FAdd permits contraction without an FMul input")
@@ -386,25 +401,40 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 		if width == 0 {
 			width = 64
 		}
-		if ins.Op == OpCompare && (ins.A < 0 || ins.B < 0 || ins.A >= index || ins.B >= index || width > 64 ||
+		if ins.Op == OpCompare && (ins.A < 0 || ins.B < 0 || ins.A >= index || ins.B >= index || width > 64 && width != NativeWidth ||
 			instructionWidth(&spec.Instructions[ins.A]) != width || instructionWidth(&spec.Instructions[ins.B]) != width) {
 			return invalidAt(spec.Instructions, index, "comparison needs two %d-bit inputs", width)
 		}
 		if ins.Op == OpCompare && ins.Imm > uint64(BranchAbove) {
 			return invalidAt(spec.Instructions, index, "branch condition %d is not defined", ins.Imm)
 		}
-		if ins.Op == OpReverseBytes && (width != 16 && width != 32 && width != 64 || ins.A < 0 || ins.A >= index || instructionWidth(&spec.Instructions[ins.A]) != width) {
-			return invalidAt(spec.Instructions, index, "ReverseBytes needs a 16-, 32- or 64-bit input of its width")
+		if ins.Op == OpReverseBytes && (width != 16 && width != 32 && width != 64 && width != NativeWidth || ins.A < 0 || ins.A >= index || instructionWidth(&spec.Instructions[ins.A]) != width) {
+			return invalidAt(spec.Instructions, index, "ReverseBytes needs a 16-bit, 32-bit, 64-bit or native input of its width")
 		}
-		if (ins.Op == OpShiftLeft || ins.Op == OpShiftRight || ins.Op == OpShiftRightArithmetic ||
-			ins.Op == OpRotateLeft || ins.Op == OpRotateRight) && ins.Imm >= uint64(width) {
-			return invalidAt(spec.Instructions, index, "shift or rotate count %d is not below the width %d", ins.Imm, width)
+		if ins.Op == OpShiftLeft || ins.Op == OpShiftRight || ins.Op == OpShiftRightArithmetic ||
+			ins.Op == OpRotateLeft || ins.Op == OpRotateRight {
+			// A native count is below 32, so it is valid at both widths.
+			limit := width
+			if width == NativeWidth {
+				limit = 32
+			}
+			if ins.Imm >= uint64(limit) {
+				return invalidAt(spec.Instructions, index, "shift or rotate count %d is not below the width %d", ins.Imm, limit)
+			}
 		}
-		if ins.Op == OpSignExtend && ins.Imm != 8 && ins.Imm != 16 && ins.Imm != 32 {
-			return invalidAt(spec.Instructions, index, "SignExtend source width %d is not 8, 16 or 32", ins.Imm)
-		}
-		if ins.Op == OpSignExtend && (ins.Imm > uint64(width) || ins.Imm > uint64(instructionWidth(&spec.Instructions[ins.A]))) {
-			return invalidAt(spec.Instructions, index, "SignExtend source width %d exceeds the result or input width", ins.Imm)
+		if ins.Op == OpSignExtend {
+			switch {
+			case ins.Imm == uint64(NativeWidth):
+				// From a native value to 64 bits: Imm 32 on 386, a no-op
+				// cast elsewhere (Resolve).
+				if width != 64 || instructionWidth(&spec.Instructions[ins.A]) != NativeWidth {
+					return invalidAt(spec.Instructions, index, "SignExtend from NativeWidth needs a native input and a 64-bit result")
+				}
+			case ins.Imm != 8 && ins.Imm != 16 && ins.Imm != 32:
+				return invalidAt(spec.Instructions, index, "SignExtend source width %d is not 8, 16, 32 or NativeWidth", ins.Imm)
+			case ins.Imm > uint64(width) || ins.Imm > uint64(instructionWidth(&spec.Instructions[ins.A])):
+				return invalidAt(spec.Instructions, index, "SignExtend source width %d exceeds the result or input width", ins.Imm)
+			}
 		}
 		if ins.Op == OpAddWithCarry || ins.Op == OpSubWithBorrow || ins.Op == OpCarryAdd || ins.Op == OpBorrowSub {
 			if ins.A < 0 || ins.B < 0 || ins.A >= index || ins.B >= index || instructionWidth(&spec.Instructions[ins.A]) != width || instructionWidth(&spec.Instructions[ins.B]) != width ||
@@ -413,7 +443,7 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 			}
 		}
 		if ins.Op == OpLeadingZeros || ins.Op == OpTrailingZeros || ins.Op == OpOnesCount {
-			if ins.A < 0 || ins.A >= index || instructionWidth(&spec.Instructions[ins.A]) != width || width > 64 {
+			if ins.A < 0 || ins.A >= index || instructionWidth(&spec.Instructions[ins.A]) != width || width > 64 && width != NativeWidth {
 				return invalidAt(spec.Instructions, index, "bit count needs a matching scalar width")
 			}
 		}
@@ -427,7 +457,7 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 		}
 		if _, by := op.ShiftByOperation(ins.Op); by {
 			if ins.A < 0 || ins.B < 0 || ins.A >= index || ins.B >= index ||
-				instructionWidth(&spec.Instructions[ins.A]) != width || instructionWidth(&spec.Instructions[ins.B]) > 64 {
+				instructionWidth(&spec.Instructions[ins.A]) != width || !integerScalar(spec.Instructions[ins.B].ValueType()) {
 				return invalidAt(spec.Instructions, index, "variable shift needs a %d-bit input and a scalar unsigned count", width)
 			}
 		}
@@ -530,6 +560,9 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 		if !ok || exit.Enter < parent.Enter || exit.Position > parent.Position {
 			return invalidRule("scope %d: not nested in parent scope %d", exit.ID, exit.Parent)
 		}
+	}
+	if nativeOut != nil {
+		*nativeOut = native
 	}
 	if len(spec.ParameterTypes) != 0 && len(spec.ParameterTypes) != parameters {
 		return invalidRule("ParameterTypes has %d entries for %d parameters", len(spec.ParameterTypes), parameters)
@@ -687,8 +720,8 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 				if !stepOperand(step.Selector) || !variableValue(spec.Instructions[step.Selector]) {
 					return invalidRule("step %d: Selector %d must be a value defined before the segment's end", stepIndex, step.Selector)
 				}
-				if t := spec.Instructions[step.Selector].ValueType(); t.Kind != ScalarKind || t.LaneBits > 64 {
-					return invalidAt(spec.Instructions, step.Selector, "step %d: switch selector must be a scalar of at most 64 bits", stepIndex)
+				if t := spec.Instructions[step.Selector].ValueType(); !integerScalar(t) {
+					return invalidAt(spec.Instructions, step.Selector, "step %d: switch selector must be a scalar of at most 64 bits or native", stepIndex)
 				}
 			}
 			if step.Term != TermJump && step.Term != TermTailCall && step.Term != TermSwitch && step.Term != TermResume {
@@ -704,8 +737,8 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 					if !stepOperand(id) || !variableValue(spec.Instructions[id]) {
 						return invalidRule("step %d: ResultParts operand %d must be a value defined before the segment's end", stepIndex, id)
 					}
-					if t := spec.Instructions[id].ValueType(); t.Kind != ScalarKind || t.LaneBits > 64 {
-						return invalidRule("step %d: ResultParts operand %d must be a scalar of at most 64 bits", stepIndex, id)
+					if t := spec.Instructions[id].ValueType(); !integerScalar(t) {
+						return invalidRule("step %d: ResultParts operand %d must be a scalar of at most 64 bits or native", stepIndex, id)
 					}
 				}
 			}
@@ -736,6 +769,8 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 			return invalidRule("ParamTypes has %d entries for %d labels", len(control.ParamTypes), len(control.Labels))
 		}
 		returnCount, tailCall := 0, false
+		// The first return's values, Result or ResultParts.
+		firstResult, firstParts := -1, []int(nil)
 		for stepIndex, step := range control.Steps {
 			if step.IsLabel {
 				continue
@@ -749,6 +784,19 @@ func validateProgram(spec *Program, regionsOut *[]int) error {
 					return invalidRule("step %d: returns %d values where an earlier return returns %d; every return returns as many", stepIndex, count, returnCount)
 				}
 				returnCount = count
+				// A result word is native in every return or in none.
+				if firstResult < 0 {
+					firstResult, firstParts = step.Result, step.ResultParts
+				}
+				for i := range count {
+					id, first := step.Result, firstResult
+					if len(step.ResultParts) != 0 {
+						id, first = step.ResultParts[i], firstParts[i]
+					}
+					if (instructionWidth(&spec.Instructions[id]) == NativeWidth) != (instructionWidth(&spec.Instructions[first]) == NativeWidth) {
+						return invalidRule("step %d: result %d is native in one return and of a fixed width in another", stepIndex, i)
+					}
+				}
 				continue
 			}
 			if step.Term == TermTailCall {
@@ -909,11 +957,12 @@ func validatePredicate(root *PredicateExpr, validValue func(int) bool, values []
 				}
 			}
 			left := ops[node.Value].ValueType()
-			if left.Kind != ScalarKind || left.LaneBits > 64 || node.WithValue && ops[node.Other].ValueType() != left || node.HasAnchor && ops[node.Anchor].ValueType().Kind != ScalarKind {
+			if !integerScalar(left) || node.WithValue && ops[node.Other].ValueType() != left || node.HasAnchor && ops[node.Anchor].ValueType().Kind != ScalarKind {
 				return invalid("incompatible operand types")
 			}
 			// Equality and unsigned conditions agree on every target only
-			// for immediates in the zero-extended operand's range.
+			// for immediates in the zero-extended operand's range. A native
+			// operand's immediate is checked when it is resolved.
 			unsigned := node.Condition == BranchEqual || node.Condition == BranchNotEqual || node.Condition >= BranchBelow
 			if !node.WithValue && unsigned && left.LaneBits < 64 && uint64(node.Immediate) >= uint64(1)<<left.LaneBits {
 				return invalid(fmt.Sprintf("immediate %d is outside the %d-bit operand's range", node.Immediate, left.LaneBits))
@@ -991,8 +1040,8 @@ func validateAtomic(ins *Instruction, index int, ops []Instruction) error {
 	if ins.A < 0 || ins.A >= index {
 		return invalidAt(ops, index, "atomic operation needs a preceding address")
 	}
-	if addressBits := instructionWidth(&ops[ins.A]); addressBits != 32 && addressBits != 64 {
-		return invalidAt(ops, index, "atomic operation needs a 32- or 64-bit address")
+	if !addressWidth(instructionWidth(&ops[ins.A])) {
+		return invalidAt(ops, index, "atomic operation needs a 32-bit, 64-bit or native address")
 	}
 	width := instructionWidth(ins)
 	if ins.Op == OpAtomicStore && ins.Type != (Type{}) {

@@ -113,7 +113,7 @@ func (e *baselineEngine) managedTargets() {
 	if len(sites) == 0 {
 		return
 	}
-	targets, signatures, err := proveGoCallTargets(&baselineGoTargetSource{engine: e}, sites)
+	targets, signatures, err := proveGoCallTargets(&baselineGoTargetSource{engine: e}, sites, architecturePointerBits(e.target.architecture))
 	if err != nil {
 		e.managed.err = err
 		return

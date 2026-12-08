@@ -149,7 +149,8 @@ type CallSpec struct {
 	// 128-bit integer for a C call on a 64-bit target, or a Go function
 	// call's several results in Go's result registers (on 386 its ABI0
 	// stack words), at most MaxGoCallArgumentsFor integer words and eight
-	// float words (nine words on 386); more is ErrBackendLimit.
+	// float words (nine words on 386); more is ErrBackendLimit. A
+	// NativeWidth word has the architecture's pointer width.
 	Signature Signature
 }
 

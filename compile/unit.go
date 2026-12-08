@@ -97,6 +97,12 @@ func Lower(t Target, program ir.Input, f Func) (*Unit, error) {
 	if program == nil {
 		return nil, ErrInvalidFunction
 	}
+	// Both tiers lower fixed widths (native.go).
+	resolved, err := resolveInput(program, architecturePointerBits(t.resolved().architecture), f.Constants)
+	if err != nil {
+		return nil, err
+	}
+	program = resolved
 	if t.resolved().spec.Tier == TierBaseline {
 		u, _, err := lowerBaseline(t, program, f, true)
 		return u, err
@@ -350,7 +356,10 @@ func (u *Unit) RegisterScopes() ([]ScopeRegisterUsage, error) {
 		if u.baseline.program == nil {
 			return nil, unsupportedf("RegisterScopes of a TierBaseline unit")
 		}
-		program := u.baseline.program
+		program, err := resolveInput(u.baseline.program, architecturePointerBits(u.baseline.architecture), u.baseline.constants)
+		if err != nil {
+			return nil, err
+		}
 		if len(u.baseline.constants) != 0 {
 			bound, err := bindSymbols(program, u.baseline.constants)
 			if err != nil {
@@ -464,11 +473,7 @@ func (u *Unit) Template() (*execution.Template, error) {
 				return
 			}
 		}
-		registerBits := uint8(64)
-		if targetArchitecture(u.options) == "386" {
-			registerBits = 32
-		}
-		targets, signatures, err := callableGoTargets(u.input, registerBits)
+		targets, signatures, err := callableGoTargets(u.input, targetPointerBits(u.options))
 		if err != nil {
 			u.templateErr = err
 			return

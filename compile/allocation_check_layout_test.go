@@ -115,6 +115,8 @@ type originalBaselineEngine struct {
 	vectors      *baselineVectors
 	wholeProgram bool
 	check        *streamChecker
+	// resolver resolves a Stream's native widths (native.go).
+	resolver *segmentResolver
 	// stack holds the stack areas (baseline_stack.go).
 	stack baselineStack
 	// entry is the entry's Signature as the program lists it.

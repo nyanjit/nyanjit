@@ -3,6 +3,7 @@ package compile
 import (
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,8 +26,8 @@ func checkpointLoop(t *testing.T, arch string, checkpoint bool) *ir.SealedProgra
 		}
 		return v
 	}
-	// The Builder takes the process's native width; a 386 lowering counts
-	// 64-bit operands by their low 32 bits.
+	// The Builder takes the process's native width, which a checkpoint's
+	// operands need on the target (checkpointArchitectures).
 	bits := uint8(builder.NativeBits)
 	b := builder.NewBuilder()
 	record := must(b.ParamBits(bits))
@@ -77,6 +78,17 @@ func checkpointLoop(t *testing.T, arch string, checkpoint bool) *ir.SealedProgra
 	return p
 }
 
+// checkpointArchitectures are the targets a checkpointLoop built by this
+// process lowers for: a checkpoint's operands have the target's pointer
+// width, so a process cannot build one for a target of another pointer
+// width until the Builder emits native widths.
+func checkpointArchitectures() []string {
+	if builder.NativeBits == 32 {
+		return []string{"386"}
+	}
+	return []string{"amd64", "arm64", "riscv64", "loong64", "ppc64le"}
+}
+
 // lowerEngine lowers p with the baseline engine at TierBaseline and returns
 // the engine, before it is recycled, with the unit.
 func lowerEngine(t *testing.T, arch string, p ir.Input) (*baselineEngine, *Unit) {
@@ -107,7 +119,7 @@ func lowerEngine(t *testing.T, arch string, p ir.Input) (*baselineEngine, *Unit)
 // TestCheckpointPinsNothing checks that a function with a Checkpoint pins no
 // Var, loop pin or constant, where the same loop without one pins some.
 func TestCheckpointPinsNothing(t *testing.T) {
-	for _, arch := range []string{"amd64", "386", "arm64", "riscv64", "loong64", "ppc64le"} {
+	for _, arch := range checkpointArchitectures() {
 		e, _ := lowerEngine(t, arch, checkpointLoop(t, arch, false))
 		if e.alloc.pinned == 0 {
 			t.Errorf("%s: the loop without a Checkpoint pins nothing", arch)
@@ -152,6 +164,9 @@ var checkpointSequenceStart = map[string]string{
 // and that its epilogue restores them, though the body writes none.
 func TestCheckpointSavesEveryCalleeSaved(t *testing.T) {
 	for arch, names := range checkpointCalleeSaved {
+		if !slices.Contains(checkpointArchitectures(), arch) {
+			continue
+		}
 		_, u := lowerEngine(t, arch, checkpointLoop(t, arch, true))
 		listing, err := u.Listing()
 		if err != nil {
@@ -211,7 +226,7 @@ func TestCheckpointContexts(t *testing.T) {
 		"ContextExternal": {ABI: abi.C, Context: ContextExternal, Stack: platform},
 		"Harden":          {ABI: abi.C, Context: ContextForeign, Stack: platform, Harden: true},
 	}
-	for _, arch := range []string{"amd64", "386", "arm64", "riscv64", "loong64", "ppc64le"} {
+	for _, arch := range checkpointArchitectures() {
 		p := checkpointLoop(t, arch, true)
 		for _, tier := range []Tier{TierBaseline, TierOptimized} {
 			target, err := NewTarget(TargetSpec{Architecture: arch, Tier: tier})
@@ -238,6 +253,9 @@ func TestCheckpointContexts(t *testing.T) {
 // TestCheckpointTailCallRestores checks that a ppc64le function with an
 // OpCheckpoint restores CR2-CR4, V20-V31 and VRSAVE before a tail call too.
 func TestCheckpointTailCallRestores(t *testing.T) {
+	if builder.NativeBits != 64 {
+		t.Skip("the Builder builds checkpoints at the host's pointer width")
+	}
 	b := builder.NewBuilder()
 	record, err := b.ParamBits(builder.NativeBits)
 	if err != nil {

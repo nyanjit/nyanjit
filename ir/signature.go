@@ -3,14 +3,17 @@ package ir
 import "github.com/moriyoshi/nyanjit/backend/abi"
 
 // validWord reports whether w is a well-formed boundary word: an integer of
-// 8 to 64 bits, a binary32 or binary64 float, or a 32- or 64-bit pointer.
-// Lowering checks a pointer's width against the target's.
+// 8 to 64 bits or native, a binary32 or binary64 float, or a native, 32-bit
+// or 64-bit pointer. Lowering checks a fixed pointer width against the
+// target's.
 func validWord(w abi.Word) bool {
 	switch w.Kind {
 	case abi.WordUnsigned, abi.WordSigned:
-		return w.Bits == 8 || w.Bits == 16 || w.Bits == 32 || w.Bits == 64
-	case abi.WordFloat, abi.WordPointer:
+		return w.Bits == 8 || w.Bits == 16 || w.Bits == 32 || w.Bits == 64 || w.Bits == NativeWidth
+	case abi.WordFloat:
 		return w.Bits == 32 || w.Bits == 64
+	case abi.WordPointer:
+		return addressWidth(w.Bits)
 	}
 	return false
 }

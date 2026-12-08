@@ -93,6 +93,19 @@ func (e *baselineEngine) checkCheckpoints() error {
 	return nil
 }
 
+// checkpointWidth checks that the operands of checkpoint operation o at
+// value id (-1 for a TermResume), of bits, have the target's pointer
+// width, as frameValue checks frame values: ErrBackendLimit otherwise.
+func (e *baselineEngine) checkpointWidth(id int, o ir.Opcode, bits uint8) error {
+	if want := architecturePointerBits(e.target.architecture); bits != want {
+		if id < 0 {
+			return fmt.Errorf("TermResume record has %d bits on %s, whose pointers have %d: %w", bits, e.target.architecture, want, ErrBackendLimit)
+		}
+		return fmt.Errorf("%v at value %d has %d-bit operands on %s, whose pointers have %d: %w", o, id, bits, e.target.architecture, want, ErrBackendLimit)
+	}
+	return nil
+}
+
 // bSequence is the code of one pkSequence record: its instructions, whose
 // jumps take positions relative to the record, and each one's offset in it.
 type bSequence struct {

@@ -27,7 +27,7 @@ func TestGoTargetProvenanceSharedDAGIsLinear(t *testing.T) {
 		p.Instructions = append(p.Instructions, ir.Instruction{Op: ir.OpSelect, Bits: uint8(strconv.IntSize), A: 0, B: id, C: id})
 	}
 	source := &countedGoTargetSource{goTargetSource: &irGoTargetSource{program: p}}
-	proof := goTargetProof{source: source}
+	proof := goTargetProof{source: source, pointerBits: uint8(strconv.IntSize)}
 	for range calls {
 		if err := proof.add(len(p.Instructions) - 1); err != nil {
 			t.Fatal(err)
@@ -48,7 +48,7 @@ func TestGoTargetProvenanceRejectsDynamicLeaves(t *testing.T) {
 			{Op: op, Bits: uint8(strconv.IntSize - 1), A: 0},
 			{Op: ir.OpSelect, Bits: uint8(strconv.IntSize), A: 0, B: 0, C: 1},
 		}}
-		proof := goTargetProof{source: &irGoTargetSource{program: p}}
+		proof := goTargetProof{source: &irGoTargetSource{program: p}, pointerBits: uint8(strconv.IntSize)}
 		if err := proof.add(2); !errors.Is(err, ErrInvalidFunction) {
 			t.Errorf("op%d accepted: %v", op, err)
 		}
@@ -67,7 +67,7 @@ func TestGoTargetProvenanceRejectsInitializerCycles(t *testing.T) {
 		vars: []bVar{{decl: 0, parts: 1, initial: [2]uint32{0}}},
 	}
 	for _, source := range []goTargetSource{&irGoTargetSource{program: p}, &baselineGoTargetSource{engine: e}} {
-		proof := goTargetProof{source: source}
+		proof := goTargetProof{source: source, pointerBits: uint8(strconv.IntSize)}
 		if err := proof.add(0); !errors.Is(err, ErrInvalidFunction) {
 			t.Fatalf("%T accepted initializer cycle: %v", source, err)
 		}

@@ -8,6 +8,9 @@ type Kind = abi.ValueKind
 // Type is the shared logical shape used by IR, ABI metadata and reports.
 type Type = abi.ValueType
 
+// NativeWidth is abi.NativeWidth: in Instruction.Bits, a native-width scalar.
+const NativeWidth = abi.NativeWidth
+
 // Value kinds. A scalar has one lane of 8 to 128 bits, a vector has at least
 // two lanes of 8 to 64 bits and at most 512 bits in all, and a mask has 2 to
 // 64 one-bit lanes with a private physical representation.
@@ -18,7 +21,12 @@ const (
 	MaskKind    = abi.MaskKind
 )
 
+// Native describes an integer scalar of the target's pointer width, which
+// lowering resolves to Scalar(32) on 386 and Scalar(64) elsewhere.
+func Native() Type { return Type{Kind: ScalarKind, Lanes: 1, LaneBits: NativeWidth} }
+
 // Scalar describes an integer or floating bit pattern of the given width.
+// Scalar(NativeWidth) is Native().
 func Scalar(bits uint8) Type {
 	t := Type{Kind: ScalarKind, Lanes: 1, LaneBits: bits}
 	if !t.Valid() {

@@ -32,6 +32,7 @@ A `Program` is a mutable, target-independent function:
 | `StackAreas` | Fixed-size stack areas that `OpStackAddress` addresses by index (§4.5). Optional. |
 | `Finalizers` | Optional `backend.Finalizers` that release host resources the code reaches through compiled-in addresses, such as memory pinned by `nyanjit.ValueCell`. Every Code built from the program shares one count: the list runs once, last registered first, when the last of those Codes is closed, and binding afterwards returns `execution.ErrClosed`. `Clone` shares the list rather than copying it. Each `Segment` carries the Finalizers registered in it, and the function's list appends them in order. Not part of any wire format. |
 | `ParameterTypes` | Optional host Go aggregate types for the entry parameters (`reflect.Type` of a struct, array, slice or pointer; nil entries are raw scalars). When present it has exactly one entry per `OpParam`. It describes how an executable `Func` wrapper passes arguments, and is not part of any wire format. |
+| `HostPointerBits` | 0 for a program valid for every target, or the pointer width, 32 or 64, of the Go process whose type layouts or addresses the program embeds. Resolving, lowering or interpreting it at another pointer width is an invalid function (§3.1). `(*SealedProgram).HostPointerBits()` returns it. |
 
 A straight-line program (`Control == nil`) is one block. It returns the scalar value `Result` (or the values `ResultParts`).
 
@@ -41,12 +42,12 @@ An `abi.Signature` lists the words of a call boundary, its `Params` and `Results
 
 | Kind | Meaning |
 |---|---|
-| `abi.WordUnsigned` | An integer of 8, 16, 32 or 64 bits that C conventions zero-extend. The zero value. |
-| `abi.WordSigned` | An integer of 8, 16, 32 or 64 bits that C conventions sign-extend. |
+| `abi.WordUnsigned` | An integer of 8, 16, 32 or 64 bits, or `abi.NativeWidth` (§3.1), that C conventions zero-extend. The zero value. |
+| `abi.WordSigned` | An integer of 8, 16, 32 or 64 bits, or `abi.NativeWidth`, that C conventions sign-extend. |
 | `abi.WordFloat` | An IEEE binary32 or binary64 bit pattern (32 or 64 bits) that travels in a floating point register. |
-| `abi.WordPointer` | A Go pointer, nil or to a live Go object, of the target's pointer width (32 or 64 bits). It travels in an integer register (on 386 an ABI0 stack word). C calls and C entry results reject it; a `ContextGoManaged` function keeps it under the pointer rules of §4.6. Lowering returns `ErrInvalidFunction` for a `WordPointer` word of another width, at an entry or a call, except an entry parameter with a `ParameterTypes` entry (`PointerParam`, `ValueParam`, `SliceParam`), which a 64-bit host records at 64 bits and a 32-bit target lowers as a 64-bit integer word (such a cross-lowered program runs only where it was built). |
+| `abi.WordPointer` | A Go pointer, nil or to a live Go object, of the target's pointer width: `abi.NativeWidth`, or 32 or 64 bits. It travels in an integer register (on 386 an ABI0 stack word). C calls and C entry results reject it; a `ContextGoManaged` function keeps it under the pointer rules of §4.6. Lowering returns `ErrInvalidFunction` for a `WordPointer` word of another width, at an entry or a call, except an entry parameter with a `ParameterTypes` entry (`PointerParam`, `ValueParam`, `SliceParam`), which a 64-bit host records at 64 bits and a 32-bit target lowers as a 64-bit integer word (such a cross-lowered program runs only where it was built). |
 
-A 128-bit integer is two 64-bit `WordUnsigned` words, low first. The IR stays untyped: a word's kind changes only the boundary, never what the body sees. Every entry parameter arrives zero-extended in its register whatever its kind (§3).
+A 128-bit integer is two 64-bit `WordUnsigned` words, low first. A `NativeWidth` word describes a native value (§3.1); the `abi` functions that take an architecture (`PreflightCall`, `ClassifyEntry`) read it as that architecture's pointer width, and an effect's `Signature` keeps the words as listed. The IR stays untyped: a word's kind changes only the boundary, never what the body sees. Every entry parameter arrives zero-extended in its register whatever its kind (§3).
 
 `Program.Signature` describes the entry. A nil `Params` is derived as one `WordUnsigned` word per `OpParam` at its width, or a `WordPointer` word for a parameter with a `ParameterTypes` entry; a nil `Results` as one `WordUnsigned` word per returned value, of the widest value at its position over the returns (a 128-bit result is its two halves), or no word for a program without a return. A listed `Params` has one word per `OpParam` of the parameter's width, and a `WordPointer` for each parameter with a `ParameterTypes` entry. A listed `Results` has at most 32 words, which every return (`Result`/`ResultParts`, or each `TermReturn` step) matches in count and width; every return returns as many values. `(*SealedProgram).Signature()` returns the signature with nil lists derived, and a lowering's `abi.Report.Signature()` and `execution.CodeOptions.Signature` carry it to execution. `ProgramBuilder.Param(entry, word)` and `ProgramBuilder.Results` list the words as they are declared.
 
@@ -107,14 +108,14 @@ The builder checks operand IDs and edge argument counts as it goes; `Seal` retur
 
 | Kind | Valid shapes |
 |---|---|
-| `ScalarKind` | `Lanes == 1`, `LaneBits` of 8, 16, 32, 64 or 128 |
+| `ScalarKind` | `Lanes == 1`, `LaneBits` of 8, 16, 32, 64 or 128, or `NativeWidth` (§3.1) |
 | `VectorKind` | `Lanes >= 2`, `LaneBits` of 8, 16, 32 or 64, and at most 512 bits in total |
 | `MaskKind` | `2 <= Lanes <= 64`, `LaneBits == 1`: one boolean per lane, with a private physical representation |
 
-`ir.Scalar(bits)`, `ir.Vec(lanes, bits)` and `ir.Mask(lanes)` construct them, and return the zero `Type` for an invalid shape.
+`ir.Scalar(bits)`, `ir.Vec(lanes, bits)` and `ir.Mask(lanes)` construct them, and return the zero `Type` for an invalid shape. `ir.Native()` is `Scalar(NativeWidth)`.
 
 **Instruction types.**
-- **Scalars:** an instruction's type is `Type` if set; otherwise it is `Scalar(Bits)`, where `Bits == 0` means 64. A scalar instruction has `Bits` of 0, 8, 16, 32 or 64, and an explicit scalar `Type` must equal `Scalar(width)`. No instruction produces a 128-bit scalar.
+- **Scalars:** an instruction's type is `Type` if set; otherwise it is `Scalar(Bits)`, where `Bits == 0` means 64. A scalar instruction has `Bits` of 0, 8, 16, 32 or 64, or `NativeWidth` on the integer operations of §3.1, and an explicit scalar `Type` must equal `Scalar(width)`. No instruction produces a 128-bit scalar.
 - **Vectors and masks:** these need an explicit `Type`.
   - For a vector, `Bits` is the lane width.
   - `OpVCompare` and `OpVFCompare` are the exceptions: their `Type` is the mask, and their `Bits` is the lane width of their input vectors.
@@ -127,6 +128,26 @@ The builder checks operand IDs and edge argument counts as it goes; `Seal` retur
 **Integers and floats.** Scalars are untyped bit patterns. Integer operations treat them as unsigned or two's complement as each opcode says. Floating-point operations treat 32- and 64-bit scalars as IEEE 754 binary32 and binary64 bit patterns. There is no separate float type, and the register bank is chosen by lowering.
 
 **Narrow values in registers.** Values narrower than the target register are kept zero-extended. Comparisons in branch predicates read that register image (§5.3).
+
+### 3.1 Native values
+
+A native value is an integer scalar of the target's pointer width: 32 bits on 386, 64 bits on the other targets. It lets one program, built on any host, lower correctly for every target. Its width is the marker `ir.NativeWidth` (`abi.NativeWidth`, 255): `Bits == NativeWidth`, type `ir.Native()`. The marker is not a number of bits, and `Native().Bits()` is 0. `Bits == 0` keeps meaning 64 bits.
+
+**Where it is accepted.** Native is accepted wherever an integer operation accepts both 32 and 64 bits, and it is the same width only as another native value: `OpAdd` of a native and a 64-bit value is invalid on every host and target. That covers:
+- entry parameters, constants, label parameters, scalar Vars, `OpGet`/`OpSet`, results (`Result`, `ResultParts`, `TermReturn`), entry and call words (`Signature`), call arguments and results, `OpCallResult` and `OpSyscall` results;
+- `OpAdd`, `OpSub`, `OpMul`, `OpAddScaled`, `OpAnd`, `OpOr`, `OpXor`, the shifts and rotates (immediate and by a value; a native count is accepted too), `OpCompare` and branch predicates, `OpSelect`, the `TermSwitch` selector, minimum and maximum, division and remainder, `OpMulHigh`/`OpMulHighSigned`, the carry operations, the bit counts and `OpReverseBytes`;
+- atomics of `Bits == NativeWidth` (pointer-sized atomics);
+- addresses: memory operations, atomics, `OpPrefetch`, `OpVLoad`/`OpVStore`, the address of `OpStorePointer` and tail-call targets; and the values that are addresses: `OpStackAddress`, `OpReturnAddress`, `OpFrameAddress`, checkpoint operands (§4.9). The value `OpStorePointer` stores may be native or 64 bits.
+
+Floating-point operations and conversions, vector lanes, the access widths of `OpLoad8/16/32/64` and `OpStore8/16/32/64` (a stored value too) and the lane widths of `OpVCompare`/`OpVFCompare` reject native: a front end casts first. Every fixed 32- and 64-bit form the IR accepts stays valid, for example a 64-bit `OpStackAddress`; lowering checks those against the target as before. A result word is native in every return or in none.
+
+**Casts.** `OpCastUnsigned` truncates or zero-extends to or from native as the width resolves: `CastUnsigned(x, NativeWidth)` gives 32 bits on 386 and 64 elsewhere, `CastUnsigned(native, 64)` zero-extends on 386 and is a no-op elsewhere. `OpSignExtend` to a native result takes `Imm` 8, 16 or 32. `OpSignExtend` with `Imm == NativeWidth` sign-extends a native input to a 64-bit result: `Imm` 32 on 386, a no-op elsewhere.
+
+**Immediates.** A native constant's `Imm` is a 64-bit pattern, and validation accepts any value. At 32 bits it must be the zero or the sign extension of its low 32 bits, which become the constant; so `-8` and `0xffffffff` are portable, and a 64-bit host address is rejected on 386 rather than truncated. The same rule applies to the `Immediate` of a predicate comparison with a native operand (it becomes the low 32 bits, zero-extended for an equality or unsigned condition and sign-extended for a signed one) and to a value `compile.Func.Constants` binds to a native symbol constant. An immediate shift or rotate count of a native value is below 32, so it is valid at both widths. A native value fills its register at its width on every target, so signed comparisons of native operands agree everywhere (§5.3).
+
+**Resolution.** `(*SealedProgram).Resolve(pointerBits)` returns the program with every native width replaced by `pointerBits`, 32 or 64: `Bits`, a `Native()` `Type` (it becomes `Scalar(pointerBits)`), Vars, label `ParamBits` and `ParamTypes`, the entry, call and `Effect` signature words, the `OpSignExtend` from `NativeWidth` and the immediates above. It returns a `*ValidationError` for an immediate that does not fit, or when `HostPointerBits` is set and differs from `pointerBits`. A program without native values is returned itself; other results are cached per width, so repeated lowerings copy once. `compile.Lower` resolves for its target before either tier sees the program, a `compile.Stream` resolves each segment it lowers (its checker and recording read the segments as written, so the native rules hold for them), and a `compile.Emitter` resolves its fragments for the target it emits for. `irinterp.Options.PointerBits` resolves for the interpreter.
+
+**Host-tied programs.** `Program.HostPointerBits` records that a program embeds the Go layouts or addresses of a process with that pointer width. Resolving it for another width fails, so `compile.Lower`, `compile.Emitter` and `irinterp.Run` reject it with `ErrInvalidFunction` (`ir.ErrInvalidProgram` for the interpreter). A `compile.Stream` cannot see it: segments do not carry it.
 
 ## 4. Opcodes
 
@@ -399,7 +420,7 @@ A checkpoint is a `setjmp`/`longjmp`-style resume point. `OpCheckpoint` or `OpCh
 
 `TermResume` takes `Args` = record address, value, key. The Builders spell these `Checkpoint(record, key)`, `CheckpointStart(record, stackTop, entry, key)` and `Resume(record, value, key)`, and `ProgramBuilder.Resume(block, record, value, key)`.
 
-**Operands.** Every operand is a scalar of the native width, and all operands of one operation, and an `OpCheckpoint`'s result, share that width. The IR is target-independent, so validation requires one width of 32 or 64 bits; the Builders require their process's native width, the width of `ParamNative` and `ConstNative` values. As for call addresses (§4.6), a 64-bit operand built by a 64-bit emitting process for 386 counts by its low 32 bits.
+**Operands.** Every operand is a scalar of the target's pointer width, and all operands of one operation, and an `OpCheckpoint`'s result, share that width. Validation requires one width: native (§3.1), which lowering resolves, or a fixed 32 or 64 bits, which lowering checks against the target: a fixed width other than the target's pointer width returns an error wrapping `ErrBackendLimit`, as for frame values (§4.10). The Builders require their process's native width, the width of `ParamNative` and `ConstNative` values, so a 64-bit process cannot build checkpoints for 386 with them.
 
 **Returns twice.** `OpCheckpoint` returns 0 when it executes. Each `TermResume` of its record makes it return again, with the Resume's value delivered verbatim: a value of 0 returns 0, unlike C's `longjmp`, which turns 0 into 1. The program tells the two returns apart itself, for example by never resuming with 0.
 
@@ -429,7 +450,7 @@ The frame values read where the running function was called from. Neither takes 
 | `OpReturnAddress` | none | scalar `w`, the native width | The address the function returns to. |
 | `OpFrameAddress` | none | scalar `w`, the native width | The canonical frame address (DWARF's CFA): the stack pointer at the function's call site just before the call instruction. |
 
-The Builders spell these `ReturnAddress()` and `FrameAddress()`; a program appends `ir.Instruction{Op: ir.OpReturnAddress, Bits: 64}` (32 on 386). Validation requires 32 or 64 bits, and lowering the target's native width, as for checkpoints (§4.9). Both are pure and touch no memory: lowering drops an unused one and may compute one again, and every evaluation in one call of the function gives the same value.
+The Builders spell these `ReturnAddress()` and `FrameAddress()`; a program appends `ir.Instruction{Op: ir.OpReturnAddress, Bits: ir.NativeWidth}` (§3.1), or a fixed 64 bits (32 on 386). Validation requires native, 32 or 64 bits, and lowering a fixed width equal to the target's pointer width, as for checkpoints (§4.9). Both are pure and touch no memory: lowering drops an unused one and may compute one again, and every evaluation in one call of the function gives the same value.
 
 **Per target.** The frame address is the stack pointer at the function's entry on arm64, riscv64, loong64 and ppc64le, and the entry stack pointer plus one word on amd64 and 386, whose call pushed the return address, which is the word just below the frame address there. On the link-register targets, a function that calls saves the link register in its prologue and `OpReturnAddress` reads the saved copy, so the value is right after any call: at `[SP+8]` in the AAPCS64 frame record and at `[SP]` in Go's layout on arm64, at the bottom of the frame on riscv64 and loong64, and in the ELFv2 LR save word of the caller's frame, 16 bytes above the frame address, on ppc64le. A function without a frame reads the link register itself.
 
@@ -638,8 +659,9 @@ For defined inputs, these transformations are unobservable except for floating-p
 - call effects;
 - stack areas: each area's size and alignment, their total, and each `OpStackAddress` index and width.
 - atomic memory orders, and the address and operand widths of atomics;
-- checkpoints: operand counts, one native width of 32 or 64 bits, and a key that is not an `OpConst` (§4.9).
-- frame values: no operands and a width of 32 or 64 bits (§4.10).
+- checkpoints: operand counts, one pointer width (native, 32 or 64 bits), and a key that is not an `OpConst` (§4.9).
+- frame values: no operands and a native, 32-bit or 64-bit width (§4.10).
+- native values (§3.1): where they are accepted, native only with native, shift counts below 32, and `HostPointerBits` of 0, 32 or 64.
 
 **Errors.**
 - An invalid program returns an `*ir.ValidationError{Index, Op, Rule}`, which wraps `ErrInvalidProgram`:
@@ -654,7 +676,8 @@ For defined inputs, these transformations are unobservable except for floating-p
 - FMA availability;
 - call and syscall argument limits;
 - immediate ranges;
-- stack area alignment and address width, and the Go-managed rules on returns and calls (§4.5).
+- stack area alignment and address width, and the Go-managed rules on returns and calls (§4.5);
+- native widths (§3.1): resolution checks native immediates against 32 bits and `HostPointerBits` against the target; fixed checkpoint and frame-value widths must be the target's pointer width (`ErrBackendLimit`).
 
 ## 10. Backend limits
 

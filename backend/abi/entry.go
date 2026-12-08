@@ -20,7 +20,8 @@ type EntryLayout struct {
 // two-word slot after the arguments and several results (at most nine)
 // each at its own offset. More parameters than MaxArgumentsFor allows, more
 // than eight float parameters, or more results than fit return
-// ErrBackendLimit; malformed words ErrInvalidSpec.
+// ErrBackendLimit; malformed words ErrInvalidSpec. A NativeWidth word has
+// the architecture's pointer width.
 func ClassifyEntry(architecture string, flavor Flavor, sig Signature) (EntryLayout, error) {
 	if architecture == "ppc64le" {
 		profile, err := NewPPC64Profile(architecture, flavor)
@@ -28,6 +29,9 @@ func ClassifyEntry(architecture string, flavor Flavor, sig Signature) (EntryLayo
 			return EntryLayout{}, err
 		}
 		return profile.classifyEntry(sig, MaxArgumentsFor(architecture))
+	}
+	if nativeWord(sig.Params) || nativeWord(sig.Results) {
+		sig = resolveSignature(architecture, sig)
 	}
 	return classifyEntry(architecture, flavor, sig, MaxArgumentsFor(architecture), entryRegisters(architecture, flavor))
 }

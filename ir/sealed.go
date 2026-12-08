@@ -24,6 +24,12 @@ type Input interface{ Clone() *Program }
 type SealedProgram struct {
 	source   *Program
 	analysis Analysis
+	// resolved holds Resolve's results for a program with a native value,
+	// [0] at 32 bits and [1] at 64; it is nil for a program without one.
+	resolved *[2]resolvedProgram
+	// fixed reports a program that Resolve returns itself at either
+	// width: no native value and no HostPointerBits.
+	fixed bool
 }
 
 // Clone returns an independent mutable copy, including nested slices and
@@ -118,8 +124,13 @@ func SealOwned(p *Program) (*SealedProgram, error) {
 	// Validation's scope regions are the analysis' Regions: the same
 	// computation on the same program.
 	var regions []int
-	if err := p.validate(&regions); err != nil {
+	native := false
+	if err := p.validate(&regions, &native); err != nil {
 		return nil, err
 	}
-	return &SealedProgram{source: p, analysis: Analysis{program: p, base: newFacts(p, regions)}}, nil
+	sealed := &SealedProgram{source: p, analysis: Analysis{program: p, base: newFacts(p, regions)}, fixed: !native && p.HostPointerBits == 0}
+	if native {
+		sealed.resolved = new([2]resolvedProgram)
+	}
+	return sealed, nil
 }

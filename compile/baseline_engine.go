@@ -233,6 +233,9 @@ type baselineEngine struct {
 	// check, a TierBaseline Stream's checker, sees each source
 	// instruction as segment records it.
 	check *streamChecker
+	// resolver resolves a Stream's native widths (native.go), from the
+	// first native value on; nil until then.
+	resolver *segmentResolver
 	// stack holds the stack areas (baseline_stack.go).
 	stack baselineStack
 	// entry is the entry's Signature as the program lists it (nil lists
@@ -362,6 +365,7 @@ func (e *baselineEngine) reset() {
 	e.memRead, e.memWrite, e.fpArith = false, false, false
 	e.loads, e.stores, e.branches, e.hasFunctionCall = false, false, false, false
 	e.vectors, e.wholeProgram, e.check, e.nativeVectors = nil, false, nil, false
+	e.resolver = nil
 	e.stack.reset()
 	e.checkpoints, e.checkpointOps, e.seqReady = false, false, false
 	e.storePointers = false
@@ -402,7 +406,7 @@ func (e *baselineEngine) recycle() {
 		e.alloc.predStack = nil
 	}
 	e.target = nil
-	e.vectors, e.check = nil, nil
+	e.vectors, e.check, e.resolver = nil, nil, nil
 	if pool, ok := baselinePools.Load(t); ok {
 		pool.(*sync.Pool).Put(e)
 	}
@@ -582,8 +586,34 @@ func (e *baselineEngine) segment(seg *ir.Segment) error {
 			err = check.next(base+i, &code[i])
 		}
 		if err != nil {
+			if err == errBaselineNative {
+				// The first native value of a Stream: the rest of the
+				// segment is recorded resolved, and the checker reads
+				// the source from here with its own value types.
+				if check != nil {
+					check.own()
+					if err := check.code(src, i); err != nil {
+						return err
+					}
+					check = nil
+				}
+				if seg, err = e.nativeResolver().resolveFrom(src); err != nil {
+					return err
+				}
+				step, code = &seg.Step, seg.Code
+				i--
+				continue
+			}
 			if err != errBaselineVector {
 				return err
+			}
+			if seg == src && e.vectors == nil && nativeFrom(src, i) {
+				// The scalarizer takes the resolved segment.
+				resolved, rerr := e.nativeResolver().resolveFrom(src)
+				if rerr != nil {
+					return rerr
+				}
+				seg, step, code = resolved, &resolved.Step, resolved.Code
 			}
 			if check != nil && !e.wholeProgram {
 				check.own()
@@ -684,7 +714,7 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		bits = 64
 	}
 	if bits != 8 && bits != 16 && bits != 32 && bits != 64 {
-		return baselineInvalid(id, ins.Op, "width %d is not 8, 16, 32 or 64", ins.Bits)
+		return e.widthError(id, ins)
 	}
 	// The record is written in place: copying a stack temporary into the
 	// slice stalls store forwarding.
@@ -817,6 +847,9 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		e.scopes[top].position = int32(id + 1)
 		e.scopeStack = e.scopeStack[:len(e.scopeStack)-1]
 	case ir.OpCheckpoint:
+		if err := e.checkpointWidth(id, ins.Op, bits); err != nil {
+			return err
+		}
 		// A call that clobbers every register (checkpoint.go).
 		e.checkpoints, e.checkpointOps = true, true
 		e.hasCall, e.blocks[len(e.blocks)-1].calls = true, true
@@ -832,6 +865,9 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 				return err
 			}
 			e.args = append(e.args, v)
+		}
+		if err := e.checkpointWidth(id, ins.Op, e.recs[e.args[r.x]].bits); err != nil {
+			return err
 		}
 		e.checkpointOps = true
 		e.memWrite = true
@@ -986,6 +1022,9 @@ func (e *baselineEngine) terminator(b int32, step *ir.ControlStep) error {
 				return err
 			}
 			e.args = append(e.args, v)
+		}
+		if err := e.checkpointWidth(-1, 0, e.recs[e.args[blk.argStart]].bits); err != nil {
+			return err
 		}
 		e.checkpointOps = true
 		e.memRead, e.memWrite = true, true
