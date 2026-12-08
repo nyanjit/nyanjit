@@ -2609,3 +2609,32 @@ through generated code (Unit.FrameTable)"). Open:
 - rebuild R2's goUnwind tables on the frame-table walker (decision 9);
 - libgcc's treatment of the ppc64le CR fields matters only for raise and
   forced unwind, which no test covers.
+
+## Native IR type: remaining stages (2026-12-08)
+
+Stages 1-2 are in (JOURNAL 2026-12-08 "Width-neutral native IR type, stages
+1-2"). Open, in order:
+- in-engine resolution replacing Resolve's copy for native programs (the
+  copy costs +16% to +49% compile time; decision 8's fallback), before
+  stage 3;
+- stage 3: the Builders emit native (ConstNative(uint64), builder.NativeBits
+  deleted, about 25 methods), HostPointerBits set for Data views and Cells,
+  a target-bound Builder refusing Data views and Cells for a target of
+  another pointer width (approved 2026-12-08), the rule that a program with
+  ParameterTypes entries sets HostPointerBits, test migration, and restoring
+  the cross-width checkpoint tests narrowed in stages 1-2
+  (checkpointArchitectures, the frame-oracle checkpoint skip,
+  TestCheckpointTailCallRestores);
+- stage 4: 386 code quality from native programs built on 64-bit hosts
+  (nyancc: signed compares from Builder.Compare's 64-bit extension are
+  register pairs on 386), cross-build tests;
+- stage 5: the remaining docs.
+
+## nyancc: spill-storage cap (2026-12-08)
+
+compile/compiler.go maxSpillSlots caps spill storage, stack areas and
+Var/parameter reservations included, at 4,096 words per function on every
+target: 16 KiB on 386, 32 KiB on the 64-bit targets. nyancc hits it on 386
+with two 16 KiB local arrays. Frames up to 1 MiB are probed now, so raise
+the cap (a design round: what the word count protects per target, offsets
+and encodings) or document it as intended. Needs the user's decision.

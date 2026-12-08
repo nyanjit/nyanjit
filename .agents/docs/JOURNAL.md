@@ -11927,3 +11927,90 @@ ppc64le: all pass. Found on the way, pre-existing: with
 `-tags nyanjit_no_goregister` the compile tests no longer build (from the
 split-prologue and multi-result rounds), which the landing gate does not
 run.
+
+## 2026-12-08 — Width-neutral native IR type, stages 1-2 (ir.Native, SealedProgram.Resolve)
+
+nyancc (N1) builds 386 code on a 64-bit host: today the Builder bakes the
+host's pointer width into ParamBits, ConstNative and addresses, so a 386
+TargetSpec got 64-bit pointer code (register pairs, SSE moves). The user
+rejected a second constructor for target-width Builders ("adding a new
+constructor for this doesn't look sound") and accepted an API change: a
+width-neutral IR type resolved at lowering (nw-20261208/proposal.md).
+
+**Approved API** (the user, 2026-12-08, with all ten recommendations):
+abi.NativeWidth and ir.NativeWidth (255), ir.Native() Type,
+(*ir.SealedProgram).Resolve(pointerBits uint8) (*ir.SealedProgram, error),
+ir.Program.HostPointerBits and (*ir.SealedProgram).HostPointerBits(),
+irinterp.Options.PointerBits; for stage 3, ConstNative(value uint64) and
+builder.NativeBits deleted. Decisions: a marker width rather than a new Kind;
+a native constant that does not fit 32 bits is rejected for 32-bit targets,
+never truncated; addresses also accept 32-bit values; fixed-width raw forms
+stay; Data-view fields are native; no native load/store opcodes; resolution by
+copy, gated at 1% compile time, with in-engine resolution as the fallback;
+WordsOf returns NativeWidth; Resolve exported. Later the same day the user
+chose a Builder-side check for host-tied Streams (a target-bound Builder
+refuses Data views and Cells for a target whose pointer width differs from the
+host's, in stage 3) over a new ir.Segment.HostPointerBits field.
+
+**Stage 1 (ir, abi, irinterp).** Native is accepted wherever a 32-or-64-bit
+address or an at-most-64-bit integer was; native mixes only with native; an
+immediate shift of a native value must be below 32; SignExtend from
+NativeWidth needs a native input and a 64-bit result; a result word is native
+in every return or none. Resolve rewrites Bits, types, Vars, label
+parameters and entry, call and Effect signature words, checks 32-bit
+constants and predicate immediates (zero- or sign-extended by condition), and
+returns the program itself when it has no native value. abi resolves native
+words to the architecture's pointer width; the interpreter resolves first and
+refuses memory at a non-host width.
+
+**Stage 2 (compile).** Lower resolves before tier dispatch; Emitter fragments
+and RegisterScopes recordings are resolved; a Stream resolves lazily: the
+baseline engine finds a native width where it already rejects odd widths,
+then resolves that segment from that instruction on and hands the checker
+the source, as for scalarized vectors. Two existing bugs fixed, each with a
+test that fails without the fix: compile/checkpoint.go had no target
+pointer-width check (ir/checkpoint.go said lowering had one: 386 silently
+cut a 64-bit record to its low word; now ErrBackendLimit), and
+compile/go_targets.go compared a cast against strconv.IntSize, the host's
+width, instead of the target's.
+
+**Compile time (decision 8).** Native programs fail the 1% gate with the
+copy: +16% (collatz) to +49% (chain100) in Seal+Lower against their 64-bit
+originals, mostly write barriers and GC from copying 152-byte instructions
+with pointers (a shallow copy halved an earlier deep copy). Only tests build
+native programs today, so in-engine resolution replaces the copy before
+stage 3 makes the Builders emit native. Programs without native values: the
+first version cost +3.2% to +4.5% in baseline mode (+8.8% tiny) on a quiet
+core 5, from a per-segment pre-scan in Stream (4.7% of baseline chain1000),
+error-sentinel checks on the fast path and a larger Stream and
+SealedProgram. Fixed by the lazy detection above, a lazily allocated
+Resolve cache and inlinable abi checks: instruction counts +0.4% to +0.9%
+per compile. Final timing (core 5, alternating, medians of 3x7): 19 of 21 mode/kernel
+rows within 1% of main; baseline loop +1.2% and +1.4% in a 8x7 rerun,
+baseline tiny +2.3% then +0.9% in the rerun (about 40 ns).
+
+**Tests.** Golden Resolve to exactly the 32- and 64-bit programs; validation
+tables; native programs lowering byte-identically to their fixed-width
+twins on six targets at both tiers and the SSA pipeline, via Lower, raw
+input and Stream with and without CheckSegments, including a native value
+late in a segment; nyancc's 386 reproducer (native Param; Load32: plain
+movs, no SSE) and FrameAddress; execution against irinterp; 19 planted
+faults, all caught (Resolve leaving native or writing its source, a 64-bit
+constant truncated on 386 in Resolve and in Stream, native mixed with 64 in
+ir and in the stream checker, the host-tied check removed, native resolved
+to 64 on 386, unresolved predicate immediates, the engine missing a native
+width, the checker skipping a lazily found native segment, both bug fixes
+reverted, abi reading native as 64 on 386, the interpreter ignoring
+PointerBits). Until stage 3, the checkpoint width fix stops a host Builder
+from building checkpoints for a target of the other width, so three tests
+are narrowed to matching widths (TestCheckpointTailCallRestores skips on
+32-bit hosts; found under QEMU 386).
+
+**Byte identity:** generated code unchanged on six targets (247,500 rows).
+Verification: vet on six targets (root and backend), host and backend
+suites by default, with nyanjit_no_split_prologue and with
+nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
+sweep, the six-target listing differential against main (unchanged), and
+QEMU root, compile and irconform on amd64, 386, riscv64, loong64 and
+ppc64le: all pass. nyanjit_no_goregister's test build fails as on main, no
+worse.
