@@ -12014,3 +12014,82 @@ sweep, the six-target listing differential against main (unchanged), and
 QEMU root, compile and irconform on amd64, 386, riscv64, loong64 and
 ppc64le: all pass. nyanjit_no_goregister's test build fails as on main, no
 worse.
+
+## 2026-12-09 — Native widths resolved in the baseline engine, not by copy
+
+Stages 1-2 of the native IR type (previous entry) resolved a native program
+by copying it (SealedProgram.Resolve) before lowering, which cost native
+programs +19% to +55% in Lower, +14% to +76% in Stream and +14% to +85% in
+a checked Stream against their 64-bit twins (decision 8's 1% gate), and
+left baseline loop +1.2% to +1.4% for programs without native values. The
+approved fallback, in-engine resolution, replaces the copy on the engine's
+paths. No exported identifier changed.
+
+**Design** (ier-20261209/design.md). The baseline engine reads the source
+in five places, and resolves there against the target's pointer width
+(e.ptrBits): instruction() takes a native width in its existing branch for
+widths other than 8/16/32/64, so fixed-width programs never enter it, and
+there checks (the same ValidationError as Resolve) and truncates a native
+constant on 386; OpSignExtend from NativeWidth becomes Imm 32 on 386 and a
+CastUnsigned record on 64-bit targets; variable() gives a native Var the
+pointer width; the entry Signature and the call and Effect clones the
+engine already made get their native words resolved; predicateNode checks
+native comparison immediates on 386 and extends them by condition. A native
+record is marked in its lane field (unused by scalar records: laneNative,
+255), so the Stream checker still sees NativeWidth and keeps its
+native-only-with-native rule. stack.address and frameValue read the
+record's width (dropping a 152-byte instruction copy). Removed: the lazy
+Stream restart (errBaselineNative, resolveFrom, engineSegment). ir
+allocates the Resolve cache on first use instead of at Seal (20 ns per
+native Seal). The checker build audits that no record, Var, entry, call
+Signature or effect keeps a native width.
+
+Still copied, on paths the jitbench kernels do not reach: the SSA pipeline
+(TierOptimized's fallback; at TierOptimized, 1,117 to 1,134 irconform cases
+per target reach it, 20 of them without vectors: the integer and float
+Min/Max operations the engine does not lower; 3 of 18 workloads: vectors and
+both sha256), the baseline tier's whole-program vector legalizer, a
+Stream's scalarizer from its first vector on (only for segments with native
+values of their own), RegisterScopes recordings and Emitter fragments.
+
+**Bugs on the way** (found by profiling, not tests): native marks first kept
+in a []bool grown per record cost +10% on chain (write barriers on the
+slice header); a capacity-long array still left 1% on checked Streams; the
+checker's arithmetic fast path excluded native widths (+8% on checked
+chain100).
+
+**Compile time.** Native programs vs their 64-bit twins (core 5,
+alternating, medians of 15): Seal+Lower -1.7% to +0.5% at both tiers;
+Stream -2.7% to +0.8% except one baseline chain1000 row at +3.3% that
+flips sign between runs and paths. Programs without native values vs main
+before the native type (8ed0509): within 1% in every mode and kernel except
+baseline collatz, +1.0% to +2.1% in four runs, which main at 8d41858 shows
+too; instructions +0.4%, cycles 1.5% lower on core 6 than 8ed0509 (code
+layout). In the agent's 8x7 rerun baseline tiny was +0.3% and loop +0.5% against
+8ed0509; a second 8x7 run (core 5, the three trees alternating) gave
+collatz +1.3%, loop +1.8%, tiny +1.4% against 8ed0509 and -0.2%, +0.8%,
++0.2% against 8d41858, with per-compile instructions against 8ed0509 of
+-0.4%, +0.6% and +1.6% (tiny's count moves about 1% between runs). So
+the round costs nothing against main and the stage 1-2 residue against
+8ed0509 is at the 1% noise floor, not clearly recovered.
+
+**Tests.** A twin differential: every listing-corpus program that still
+validates once its 64-bit integers are native (2,460 of 3,445) against
+Resolve of it, six targets, both tiers, every configuration: 176,952 rows,
+168,144 identical, 8,808 erroring on both sides, 0 different. New twin
+cases (pointer calls, vector loads at native addresses, a vector loop,
+narrow Go parameters, call effects, two-result Go calls, engine reuse).
+Planted faults: 44, all caught; four only by the checker-build audit (a 386
+sign extension from 64, an unresolved sign-extension width, an untruncated
+native constant on 386, an unresolved effect clone), three of which emit the
+same code, so no listing test sees them. Deviation: at TierBaseline the
+first of several native errors is reported in record order, which can differ
+from Resolve's (constants, then predicates); TierOptimized's is Resolve's.
+
+**Byte identity:** generated code unchanged on six targets (247,500 rows).
+Verification: vet on six targets (root and backend), host and backend
+suites by default, with nyanjit_no_split_prologue and with
+nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
+sweep, the six-target listing differential against main (unchanged), and
+QEMU root, compile and irconform on amd64, 386, riscv64, loong64 and
+ppc64le: all pass.

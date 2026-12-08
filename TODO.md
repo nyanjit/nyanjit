@@ -2614,9 +2614,11 @@ through generated code (Unit.FrameTable)"). Open:
 
 Stages 1-2 are in (JOURNAL 2026-12-08 "Width-neutral native IR type, stages
 1-2"). Open, in order:
-- in-engine resolution replacing Resolve's copy for native programs (the
-  copy costs +16% to +49% compile time; decision 8's fallback), before
-  stage 3;
+- in-engine resolution: done for the baseline engine (JOURNAL 2026-12-09
+  "Native widths resolved in the baseline engine, not by copy"); still
+  copied on the SSA pipeline, the whole-program vector legalizer, a
+  Stream's scalarizer, RegisterScopes and Emitter fragments; convert them
+  if native vector or Min/Max programs become common;
 - stage 3: the Builders emit native (ConstNative(uint64), builder.NativeBits
   deleted, about 25 methods), HostPointerBits set for Data views and Cells,
   a target-bound Builder refusing Data views and Cells for a target of
