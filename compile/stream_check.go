@@ -110,10 +110,14 @@ var checkValues = func() (t [256]bool) {
 	return
 }()
 
-// val returns value id's type.
+// val returns value id's type. The engine records a native value at the
+// pointer width and marks it native (native.go).
 func (c *streamChecker) val(id int) checkValue {
 	if c.e != nil {
 		r := &c.e.recs[id]
+		if r.lane == laneNative {
+			return checkValue{width: ir.NativeWidth, op: r.op}
+		}
 		return checkValue{width: r.bits, op: r.op}
 	}
 	return c.vals[id]
@@ -128,8 +132,7 @@ func (c *streamChecker) own() {
 	}
 	c.vals = slices.Grow(c.vals[:0], c.n)
 	for i := range c.e.recs[:c.n] {
-		r := &c.e.recs[i]
-		c.vals = append(c.vals, checkValue{width: r.bits, op: r.op})
+		c.vals = append(c.vals, c.val(i))
 	}
 	c.e = nil
 }
@@ -740,9 +743,10 @@ func (c *streamChecker) instruction(index int, ins *ir.Instruction, b int32) err
 		c.vals = append(c.vals, checkValue{typ: ins.Type, width: width, op: o})
 	}
 	c.n++
-	if checkSimple[o] && ins.Type == (ir.Type{}) && (ins.Bits == 0 || ins.Bits == 8 || ins.Bits == 16 || ins.Bits == 32 || ins.Bits == 64) && len(c.pending) == 0 {
-		// Plain integer arithmetic: two preceding scalar values of its
-		// width, the rules scalar applies to it.
+	if checkSimple[o] && ins.Type == (ir.Type{}) && (ins.Bits == 0 || ins.Bits == 8 || ins.Bits == 16 || ins.Bits == 32 || ins.Bits == 64 || ins.Bits == ir.NativeWidth) && len(c.pending) == 0 {
+		// Plain integer arithmetic, which accepts native widths: two
+		// preceding scalar values of its width, the rules scalar applies
+		// to it.
 		a, bv := ins.A, ins.B
 		blk := &c.blocks[b]
 		if uint(a) < uint(index) && uint(bv) < uint(index) {

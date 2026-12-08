@@ -97,12 +97,11 @@ func Lower(t Target, program ir.Input, f Func) (*Unit, error) {
 	if program == nil {
 		return nil, ErrInvalidFunction
 	}
-	// Both tiers lower fixed widths (native.go).
-	resolved, err := resolveInput(program, architecturePointerBits(t.resolved().architecture), f.Constants)
-	if err != nil {
+	// The baseline engine reads native widths as the target's pointer
+	// width; lowerSSA resolves a copy (native.go).
+	if err := checkHostPointerBits(program, architecturePointerBits(t.resolved().architecture)); err != nil {
 		return nil, err
 	}
-	program = resolved
 	if t.resolved().spec.Tier == TierBaseline {
 		u, _, err := lowerBaseline(t, program, f, true)
 		return u, err
@@ -138,10 +137,17 @@ func Lower(t Target, program ir.Input, f Func) (*Unit, error) {
 	return lowerSSA(t, program, f)
 }
 
-// lowerSSA lowers a TierOptimized program through the SSA pipeline.
+// lowerSSA lowers a TierOptimized program through the SSA pipeline, which
+// reads fixed widths: it resolves a copy of a native program (native.go).
 func lowerSSA(t Target, program ir.Input, f Func) (*Unit, error) {
+	pointerBits := architecturePointerBits(t.resolved().architecture)
+	resolved, err := resolveInput(program, pointerBits, f.Constants)
+	if err != nil {
+		return nil, err
+	}
+	program = resolved
 	if len(f.Constants) != 0 {
-		bound, err := bindSymbols(program, f.Constants)
+		bound, err := bindSymbols(program, f.Constants, pointerBits)
 		if err != nil {
 			return nil, err
 		}
@@ -361,7 +367,7 @@ func (u *Unit) RegisterScopes() ([]ScopeRegisterUsage, error) {
 			return nil, err
 		}
 		if len(u.baseline.constants) != 0 {
-			bound, err := bindSymbols(program, u.baseline.constants)
+			bound, err := bindSymbols(program, u.baseline.constants, architecturePointerBits(u.baseline.architecture))
 			if err != nil {
 				return nil, err
 			}

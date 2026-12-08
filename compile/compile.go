@@ -14,8 +14,11 @@ import (
 
 // bindSymbols substitutes Func.Constants before selection so target
 // instructions can fold the bound values. Template binding links after
-// selection instead.
-func bindSymbols(program ir.Input, bindings map[string]uint64) (*ir.SealedProgram, error) {
+// selection instead. A native constant bound to a value that does not fit
+// a target with pointerBits 32 is invalid (checkNativeBinding); a bound
+// native constant keeps the whole value, which lowering then reads at the
+// pointer width.
+func bindSymbols(program ir.Input, bindings map[string]uint64, pointerBits uint8) (*ir.SealedProgram, error) {
 	if program == nil {
 		return nil, ErrInvalidFunction
 	}
@@ -42,6 +45,11 @@ func bindSymbols(program ir.Input, bindings map[string]uint64) (*ir.SealedProgra
 				continue
 			}
 			return nil, ErrUnboundSymbol
+		}
+		if pointerBits == 32 {
+			if err := checkNativeBinding(i, &bound.Instructions[i], bindings); err != nil {
+				return nil, err
+			}
 		}
 		bound.Instructions[i].Imm = value
 		if bound.Instructions[i].Op == ir.OpConst {

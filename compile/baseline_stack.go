@@ -72,7 +72,7 @@ func (s *baselineStack) address(e *baselineEngine, id int, ins *ir.Instruction) 
 	if ins.Imm >= uint64(len(s.areas)) {
 		return baselineInvalid(id, ins.Op, "stack area %d is not declared", ins.Imm)
 	}
-	if bits := int(instructionBits(*ins)); bits != 8*stackSlotBytes(e.target.architecture) {
+	if bits := int(e.recs[id].bits); bits != 8*stackSlotBytes(e.target.architecture) {
 		return fmt.Errorf("stack address at value %d has %d bits on %s: %w", id, bits, e.target.architecture, ErrBackendLimit)
 	}
 	return nil

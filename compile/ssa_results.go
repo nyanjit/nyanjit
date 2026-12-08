@@ -128,7 +128,8 @@ func check386PackedEntry(p *ir.Program) error {
 	var bits []uint8
 	for i := range p.Instructions {
 		if ins := &p.Instructions[i]; ins.Op == ir.OpParam {
-			bits = append(bits, instructionBits(*ins))
+			// engineOnlyProgram reads a native width as 386's.
+			bits = append(bits, native386Bits(instructionBits(*ins)))
 		}
 	}
 	offsets, _, _ := go386Offsets(bits, nil, nil, nil)
@@ -309,7 +310,8 @@ func spillCallResults(emitter machineEmitter, target machineTarget, program *mac
 // pipeline cannot lower on architecture for an entry of flavor, which the
 // baseline engine lowers at both tiers: on 386, a call or a Go-ABI return
 // of several result words, or Go words packed in ABI0 (narrow Go-ABI
-// parameters or Go call arguments that share a stack word).
+// parameters or Go call arguments that share a stack word). p may have
+// native widths, which are 32 bits there.
 func engineOnlyProgram(p *ir.Program, architecture string, flavor abi.Flavor) bool {
 	if architecture != "386" {
 		return false
@@ -335,7 +337,7 @@ func engineOnlyProgram(p *ir.Program, architecture string, flavor abi.Flavor) bo
 		if ins.Op == ir.OpCallGo {
 			bits := make([]uint8, len(ins.Args)-1)
 			for k, id := range ins.Args[1:] {
-				bits[k] = instructionBits(p.Instructions[id])
+				bits[k] = native386Bits(instructionBits(p.Instructions[id]))
 			}
 			if validate386GoSubwords(bits) != nil {
 				return true
@@ -343,6 +345,14 @@ func engineOnlyProgram(p *ir.Program, architecture string, flavor abi.Flavor) bo
 		}
 	}
 	return false
+}
+
+// native386Bits is bits on 386: a native width is 32 bits.
+func native386Bits(bits uint8) uint8 {
+	if bits == ir.NativeWidth {
+		return 32
+	}
+	return bits
 }
 
 // engineOnlyInput is engineOnlyProgram for a program not yet validated:

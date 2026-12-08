@@ -2,6 +2,7 @@ package ir
 
 import (
 	"reflect"
+	"sync/atomic"
 
 	"github.com/moriyoshi/nyanjit/backend"
 	"github.com/moriyoshi/nyanjit/backend/abi"
@@ -25,11 +26,13 @@ type SealedProgram struct {
 	source   *Program
 	analysis Analysis
 	// resolved holds Resolve's results for a program with a native value,
-	// [0] at 32 bits and [1] at 64; it is nil for a program without one.
-	resolved *[2]resolvedProgram
-	// fixed reports a program that Resolve returns itself at either
-	// width: no native value and no HostPointerBits.
-	fixed bool
+	// [0] at 32 bits and [1] at 64, made by the first Resolve: compilers
+	// read native widths without resolving (docs/ir.md §3.1).
+	resolved atomic.Pointer[[2]resolvedProgram]
+	// native reports a program with a native value; fixed, a program that
+	// Resolve returns itself at either width: no native value and no
+	// HostPointerBits.
+	native, fixed bool
 }
 
 // Clone returns an independent mutable copy, including nested slices and
@@ -128,9 +131,5 @@ func SealOwned(p *Program) (*SealedProgram, error) {
 	if err := p.validate(&regions, &native); err != nil {
 		return nil, err
 	}
-	sealed := &SealedProgram{source: p, analysis: Analysis{program: p, base: newFacts(p, regions)}, fixed: !native && p.HostPointerBits == 0}
-	if native {
-		sealed.resolved = new([2]resolvedProgram)
-	}
-	return sealed, nil
+	return &SealedProgram{source: p, analysis: Analysis{program: p, base: newFacts(p, regions)}, native: native, fixed: !native && p.HostPointerBits == 0}, nil
 }

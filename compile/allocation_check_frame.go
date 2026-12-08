@@ -125,6 +125,9 @@ func checkAllocationUnit(u *Unit) error {
 }
 
 func checkBaselineAllocationFrame(e *baselineEngine, code []bPhys, slots int) error {
+	if err := checkBaselineResolved(e); err != nil {
+		return err
+	}
 	target := newMachineTarget(e.options)
 	// A pair is checked as its two single stores or loads.
 	var single []bPhys
@@ -525,6 +528,44 @@ func checkAllocationFrame(target machineTarget, ops []allocationFrameOp, slots i
 				queue = append(queue, next)
 				queued[next] = true
 			}
+		}
+	}
+	return nil
+}
+
+// checkBaselineResolved checks that the engine read every native width as
+// the target's pointer width (native.go): no record, entry word, call
+// Signature or effect keeps NativeWidth; and what resolution also writes:
+// a constant record fits its width, and a sign extension extends from 8,
+// 16 or 32 bits.
+func checkBaselineResolved(e *baselineEngine) error {
+	for i := range e.recs {
+		r := &e.recs[i]
+		if r.bits == ir.NativeWidth || r.op == ir.OpSignExtend && r.imm == uint64(ir.NativeWidth) {
+			return fmt.Errorf("%w: %s: record %d keeps a native width", errAllocationCheck, e.target.architecture, i)
+		}
+		if r.op == ir.OpConst && r.fl&rfSymbol == 0 && r.bits < 64 && r.imm>>r.bits != 0 {
+			return fmt.Errorf("%w: %s: constant record %d (%#x) exceeds %d bits", errAllocationCheck, e.target.architecture, i, r.imm, r.bits)
+		}
+		if r.op == ir.OpSignExtend && r.imm != 8 && r.imm != 16 && r.imm != 32 {
+			return fmt.Errorf("%w: %s: record %d sign-extends from %d bits", errAllocationCheck, e.target.architecture, i, r.imm)
+		}
+	}
+	for _, v := range e.vars {
+		if v.bits == ir.NativeWidth {
+			return fmt.Errorf("%w: %s: a Var keeps a native width", errAllocationCheck, e.target.architecture)
+		}
+	}
+	signatures := []*abi.Signature{&e.entry}
+	for i := range e.multiCalls {
+		signatures = append(signatures, &e.multiCalls[i].sig)
+	}
+	for i := range e.effects {
+		signatures = append(signatures, &e.effects[i].Signature)
+	}
+	for _, sig := range signatures {
+		if signatureNative(sig) {
+			return fmt.Errorf("%w: %s: a Signature keeps a native word", errAllocationCheck, e.target.architecture)
 		}
 	}
 	return nil

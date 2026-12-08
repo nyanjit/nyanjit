@@ -39,7 +39,8 @@ type nativeCase struct {
 	name    string
 	program func(t *testing.T, w uint8) *ir.Program
 	f       compile.Func
-	// stream reports whether a Stream lowers it as Lower does.
+	// stream reports whether a Stream lowers it as Lower does; otherwise
+	// it is checked against the Stream of the fixed program.
 	stream bool
 }
 
@@ -77,10 +78,25 @@ func nativeArithmetic(_ *testing.T, w uint8) *ir.Program {
 	}, Result: 22}
 }
 
+// nativeArithmeticEngine is nativeArithmetic without the minimum and
+// maximum, which the vector legalizer expands before the baseline engine:
+// the engine lowers all of it.
+func nativeArithmeticEngine(t *testing.T, w uint8) *ir.Program {
+	p := nativeArithmetic(t, w)
+	p.Instructions[13].Op, p.Instructions[14].Op = ir.OpOr, ir.OpAnd
+	return p
+}
+
 // nativeLoop sums n, n-1, ..., 1 in a Var of width w, through a header
 // label parameter and a branch whose comparisons have immediates written
 // for w: i == 0 || i >u -1 || !(i >s -1), which holds for i >= 0 only at 0.
-func nativeLoop(t *testing.T, w uint8) *ir.Program {
+func nativeLoop(t *testing.T, w uint8) *ir.Program { return nativeLoopWith(t, w, false) }
+
+// nativeVectorLoop is nativeLoop after a vector operation, which a Stream's
+// scalarizer then takes with the loop's segments.
+func nativeVectorLoop(t *testing.T, w uint8) *ir.Program { return nativeLoopWith(t, w, true) }
+
+func nativeLoopWith(t *testing.T, w uint8, vector bool) *ir.Program {
 	t.Helper()
 	imm := func(x int64, unsigned bool) int64 {
 		switch {
@@ -95,6 +111,12 @@ func nativeLoop(t *testing.T, w uint8) *ir.Program {
 	pb := ir.NewProgramBuilder()
 	e := pb.Entry()
 	n := pb.Param(e, abi.Word{Bits: w})
+	lane := -1
+	if vector {
+		five := pb.Append(e, ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: 5})
+		splat := pb.Append(e, ir.Instruction{Op: ir.OpVSplat, Type: ir.Vec(2, 64), Bits: 64, A: five})
+		lane = pb.Append(e, ir.Instruction{Op: ir.OpVExtract, Type: ir.Scalar(64), Bits: 64, A: splat, Imm: 1})
+	}
 	zero := pb.Append(e, ir.Instruction{Op: ir.OpConst, Bits: w})
 	v := pb.Var(e, typ, zero)
 	head := pb.NewBlock(typ)
@@ -115,7 +137,11 @@ func nativeLoop(t *testing.T, w uint8) *ir.Program {
 	pb.Append(body, ir.Instruction{Op: ir.OpSet, Type: typ, Bits: w, Variable: v, A: s2})
 	one := pb.Append(body, ir.Instruction{Op: ir.OpConst, Bits: w, Imm: 1})
 	pb.Jump(body, head, pb.Append(body, ir.Instruction{Op: ir.OpSub, Bits: w, A: i, B: one}))
-	pb.Return(done, pb.Append(done, ir.Instruction{Op: ir.OpGet, Type: typ, Bits: w, Variable: v}))
+	result := pb.Append(done, ir.Instruction{Op: ir.OpGet, Type: typ, Bits: w, Variable: v})
+	if vector {
+		result = pb.Append(done, ir.Instruction{Op: ir.OpAdd, Bits: w, A: result, B: pb.Append(done, ir.Instruction{Op: ir.OpCastUnsigned, Bits: w, A: lane})})
+	}
+	pb.Return(done, result)
 	sealed, err := pb.Seal()
 	if err != nil {
 		t.Fatalf("width %d: %v", w, err)
@@ -174,13 +200,60 @@ func nativeTailCall(t *testing.T, w uint8) *ir.Program {
 	return sealed.Clone()
 }
 
+// nativePointerCall passes a native WordPointer word to a Go call, which
+// the baseline engine checks against the target's pointer width.
+func nativePointerCall(_ *testing.T, w uint8) *ir.Program {
+	sig := abi.Signature{Params: []abi.Word{{Kind: abi.WordPointer, Bits: w}}, Results: []abi.Word{{Bits: w}}}
+	return &ir.Program{Instructions: []ir.Instruction{
+		{Op: ir.OpParam, Bits: w},
+		{Op: ir.OpConst, Bits: w, Imm: 0x1000},
+		{Op: ir.OpCallGo, Bits: w, Args: []int{1, 0}, Signature: &sig},
+	}, Result: 2}
+}
+
+// nativeVector loads vectors through native addresses: the parameter, and
+// an address computed after the first vector operation, which a Stream's
+// scalarizer reads.
+func nativeVector(_ *testing.T, w uint8) *ir.Program {
+	return &ir.Program{Instructions: []ir.Instruction{
+		{Op: ir.OpParam, Bits: w},
+		{Op: ir.OpVLoad, Type: ir.Vec(2, 64), Bits: 64, A: 0},
+		{Op: ir.OpVExtract, Type: ir.Scalar(64), Bits: 64, A: 1},
+		{Op: ir.OpConst, Bits: w, Imm: 16},
+		{Op: ir.OpAdd, Bits: w, A: 0, B: 3},
+		{Op: ir.OpVLoad, Type: ir.Vec(2, 64), Bits: 64, A: 4},
+		{Op: ir.OpVExtract, Type: ir.Scalar(64), Bits: 64, A: 5, Imm: 1},
+		{Op: ir.OpXor, Bits: 64, A: 2, B: 6},
+		{Op: ir.OpCastUnsigned, Bits: w, A: 7},
+	}, Result: 8}
+}
+
+// nativeGoParams has narrow Go-ABI parameters around a native one, which
+// share no stack word in 386's ABI0 frame, so the SSA pipeline lowers it.
+func nativeGoParams(_ *testing.T, w uint8) *ir.Program {
+	return &ir.Program{Instructions: []ir.Instruction{
+		{Op: ir.OpParam, Bits: 8},
+		{Op: ir.OpParam, Bits: w},
+		{Op: ir.OpParam, Bits: 8},
+		{Op: ir.OpCastUnsigned, Bits: w, A: 0},
+		{Op: ir.OpCastUnsigned, Bits: w, A: 2},
+		{Op: ir.OpAdd, Bits: w, A: 3, B: 1},
+		{Op: ir.OpAdd, Bits: w, A: 5, B: 4},
+	}, Result: 6}
+}
+
 var nativeCases = []nativeCase{
 	{"arithmetic", nativeArithmetic, compile.Func{ABI: abi.C, Stack: nativePlatform}, true},
+	{"arithmetic (engine)", nativeArithmeticEngine, compile.Func{ABI: abi.C, Stack: nativePlatform}, true},
 	{"loop", nativeLoop, compile.Func{ABI: abi.C, Stack: nativePlatform}, true},
 	{"memory", nativeMemory, compile.Func{ABI: abi.C, Stack: nativePlatform}, true},
 	{"call", nativeCall, compile.Func{ABI: abi.C, Context: compile.ContextExternal, Stack: nativePlatform}, true},
 	{"frame", nativeFrame, tailForeign, true},
 	{"tail call", nativeTailCall, tailForeign, true},
+	{"pointer call", nativePointerCall, compile.Func{ABI: abi.Go, Context: compile.ContextGoManaged, Stack: nativePlatform, AssumePointerFree: true}, true},
+	{"vector", nativeVector, compile.Func{ABI: abi.C, Stack: nativePlatform}, false},
+	{"vector loop", nativeVectorLoop, compile.Func{ABI: abi.C, Stack: nativePlatform}, false},
+	{"go params", nativeGoParams, compile.Func{ABI: abi.Go, Context: compile.ContextExternal, Stack: nativePlatform}, true},
 }
 
 func nativeSeal(t *testing.T, p *ir.Program) *ir.SealedProgram {
@@ -230,8 +303,9 @@ func forNativeTiers(t *testing.T, check func(t *testing.T, arch string, tier com
 }
 
 // TestNativeLowersAsFixed checks that a native program lowers, through
-// Lower and through a Stream, exactly as the same program written with the
-// target's pointer width: 32 bits on 386, 64 elsewhere.
+// Lower and through a Stream (with and without CheckSegments), exactly as
+// the same program written with the target's pointer width: 32 bits on 386,
+// 64 elsewhere.
 func TestNativeLowersAsFixed(t *testing.T) {
 	forNativeTiers(t, func(t *testing.T, arch string, tier compile.Tier, target compile.Target) {
 		for _, c := range nativeCases {
@@ -244,12 +318,19 @@ func TestNativeLowersAsFixed(t *testing.T) {
 			if got := nativeListing(t, target, native.Clone(), c.f); got != want {
 				t.Errorf("%s: raw native listing differs", c.name)
 			}
-			if !c.stream {
-				continue
-			}
 			for _, check := range []bool{false, true} {
 				f := c.f
 				f.CheckSegments = check
+				if !c.stream {
+					// The Stream lowers the fixed program otherwise.
+					u, err := streamUnit(target, fixed, f)
+					if err != nil {
+						t.Fatalf("%s: fixed Stream: %v", c.name, err)
+					}
+					if want, err = u.Listing(); err != nil {
+						t.Fatal(err)
+					}
+				}
 				u, err := streamUnit(target, native, f)
 				if err != nil {
 					t.Errorf("%s: Stream (CheckSegments %v): %v", c.name, check, err)
@@ -336,16 +417,33 @@ func TestNativeErrors(t *testing.T) {
 	f := compile.Func{ABI: abi.C, Stack: nativePlatform}
 	constant := &ir.Program{Instructions: []ir.Instruction{{Op: ir.OpConst, Bits: nativeWidth, Imm: 1 << 32}}}
 	symbol := &ir.Program{Instructions: []ir.Instruction{{Op: ir.OpConst, Bits: nativeWidth, Symbol: "big"}}}
-	immediate := nativeLoop(t, nativeWidth)
-	for _, step := range immediate.Control.Steps {
-		if step.Predicate != nil {
-			step.Predicate.Left.Immediate = 1 << 40
+	immediate, vectorImmediate := nativeLoop(t, nativeWidth), nativeVectorLoop(t, nativeWidth)
+	for _, p := range []*ir.Program{immediate, vectorImmediate} {
+		for _, step := range p.Control.Steps {
+			if step.Predicate != nil {
+				step.Predicate.Left.Immediate = 1 << 40
+			}
 		}
 	}
-	host := nativeArithmetic(t, nativeWidth)
+	// The engine lowers it on every target (nativeArithmetic takes the
+	// vector legalizer's resolved copy on 386 for its bit operations).
+	host := nativeLoop(t, nativeWidth)
 	host.HostPointerBits = 64
+	// A constant that the scalarizer's resolver checks: after a vector.
+	vector := &ir.Program{Instructions: []ir.Instruction{
+		{Op: ir.OpConst, Bits: 64, Imm: 5},
+		{Op: ir.OpVSplat, Type: ir.Vec(2, 64), Bits: 64, A: 0},
+		{Op: ir.OpVExtract, Type: ir.Scalar(64), Bits: 64, A: 1, Imm: 1},
+		{Op: ir.OpCastUnsigned, Bits: nativeWidth, A: 2},
+		{Op: ir.OpConst, Bits: nativeWidth, Imm: 1 << 32},
+		{Op: ir.OpAdd, Bits: nativeWidth, A: 3, B: 4},
+	}, Result: 5}
+	// Native and 64 bits mixed, in a 64-bit and in a native addition.
 	mixed := &ir.Program{Instructions: []ir.Instruction{
 		{Op: ir.OpParam, Bits: nativeWidth}, {Op: ir.OpParam, Bits: 64}, {Op: ir.OpAdd, Bits: 64, A: 0, B: 1},
+	}, Result: 2}
+	mixedNative := &ir.Program{Instructions: []ir.Instruction{
+		{Op: ir.OpParam, Bits: nativeWidth}, {Op: ir.OpParam, Bits: 64}, {Op: ir.OpAdd, Bits: nativeWidth, A: 0, B: 1},
 	}, Result: 2}
 	bound := f
 	bound.Constants = map[string]uint64{"big": 1 << 32}
@@ -353,7 +451,8 @@ func TestNativeErrors(t *testing.T) {
 		for name, test := range map[string]struct {
 			p *ir.Program
 			f compile.Func
-		}{"constant": {constant, f}, "symbol": {symbol, bound}, "immediate": {immediate, f}, "host": {host, f}} {
+		}{"constant": {constant, f}, "symbol": {symbol, bound}, "immediate": {immediate, f}, "host": {host, f},
+			"vector constant": {vector, f}, "vector immediate": {vectorImmediate, f}} {
 			_, err := compile.Lower(target, test.p, test.f)
 			_, streamErr := streamUnit(target, nativeSeal(t, test.p), test.f)
 			if arch != "386" {
@@ -366,12 +465,17 @@ func TestNativeErrors(t *testing.T) {
 			if !errors.Is(err, compile.ErrInvalidFunction) || name != "symbol" && !errors.As(err, &invalid) {
 				t.Errorf("%s: Lower returned %v", name, err)
 			}
+			if name == "symbol" && (err == nil || !strings.Contains(err.Error(), `"big"`)) {
+				t.Errorf("symbol: Lower does not name the bound symbol: %v", err)
+			}
 			if name != "host" && !errors.Is(streamErr, compile.ErrInvalidFunction) {
 				t.Errorf("%s: Stream returned %v", name, streamErr)
 			}
 		}
-		if _, err := compile.Lower(target, mixed, f); !errors.Is(err, compile.ErrInvalidFunction) {
-			t.Errorf("native + 64: Lower returned %v", err)
+		for _, p := range []*ir.Program{mixed, mixedNative} {
+			if _, err := compile.Lower(target, p, f); !errors.Is(err, compile.ErrInvalidFunction) {
+				t.Errorf("native + 64: Lower returned %v", err)
+			}
 		}
 		checked := f
 		checked.CheckSegments = true
@@ -379,16 +483,18 @@ func TestNativeErrors(t *testing.T) {
 			if !g.CheckSegments && tier == compile.TierBaseline {
 				continue // the baseline tier trusts a front end that does not check
 			}
-			s, err := compile.NewStream(target, g)
-			if err != nil {
-				t.Fatal(err)
-			}
-			err = compile.ProgramSegments(mixed, s.Segment)
-			if err == nil {
-				_, err = s.Unit()
-			}
-			if !errors.Is(err, compile.ErrInvalidFunction) {
-				t.Errorf("native + 64: Stream (CheckSegments %v) returned %v", g.CheckSegments, err)
+			for k, p := range []*ir.Program{mixed, mixedNative} {
+				s, err := compile.NewStream(target, g)
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = compile.ProgramSegments(p, s.Segment)
+				if err == nil {
+					_, err = s.Unit()
+				}
+				if !errors.Is(err, compile.ErrInvalidFunction) {
+					t.Errorf("native + 64 (%d): Stream (CheckSegments %v) returned %v", k, g.CheckSegments, err)
+				}
 			}
 		}
 	})
@@ -484,6 +590,160 @@ func TestNativeStreamLate(t *testing.T) {
 				if listings[0] != listings[1] {
 					t.Errorf("vector %v CheckSegments %v: Stream listing\n%s\nwant\n%s", vector, check, listings[0], listings[1])
 				}
+			}
+		}
+	})
+}
+
+// TestNativeEngineReuse checks that an engine reused after a native
+// function marks no value of the next one native: a checked Stream of
+// 64-bit values after an all-native one lowers as it did first.
+func TestNativeEngineReuse(t *testing.T) {
+	chain := func(first, rest uint8) *ir.SealedProgram {
+		code := []ir.Instruction{{Op: ir.OpParam, Bits: first}, {Op: ir.OpParam, Bits: rest}}
+		for i := 0; i < 40; i++ {
+			n := len(code)
+			code = append(code, ir.Instruction{Op: ir.OpConst, Bits: rest, Imm: uint64(i)}, ir.Instruction{Op: ir.OpAdd, Bits: rest, A: n - 1, B: n})
+		}
+		return nativeSeal(t, &ir.Program{Instructions: code, Result: len(code) - 1})
+	}
+	native, fixed := chain(nativeWidth, nativeWidth), chain(nativeWidth, 64)
+	f := compile.Func{ABI: abi.C, Stack: nativePlatform, CheckSegments: true}
+	for _, arch := range nativeArchitectures {
+		for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
+			target, err := compile.NewTarget(compile.TargetSpec{Architecture: arch, Tier: tier})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := ""
+			for round := 0; round < 4; round++ {
+				if _, err := streamUnit(target, native, f); err != nil {
+					t.Fatalf("%s/%d: native Stream: %v", arch, tier, err)
+				}
+				u, err := streamUnit(target, fixed, f)
+				if err != nil {
+					t.Fatalf("%s/%d round %d: Stream after a native one: %v", arch, tier, round, err)
+				}
+				got, err := u.Listing()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if round == 0 {
+					want = got
+				} else if got != want {
+					t.Errorf("%s/%d round %d: listing changed", arch, tier, round)
+				}
+			}
+		}
+	}
+}
+
+// TestNativeCalls checks native words in a C call's Effect and in a Go
+// call of two results, against the
+// program of the target's width, and, in the checker build, that the
+// engine's copies of the call's Signature and Effect keep no native word.
+func TestNativeCalls(t *testing.T) {
+	effectCall := func(arch string, w uint8) *ir.Program {
+		sig := abi.Signature{Params: []abi.Word{{Bits: w}, {Kind: abi.WordSigned, Bits: w}}, Results: []abi.Word{{Bits: w}}}
+		effect, err := abi.PreflightCall(abi.CallSpec{Architecture: arch, Kind: abi.FunctionCall, ABI: abi.C, Signature: sig})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &ir.Program{Instructions: []ir.Instruction{
+			{Op: ir.OpParam, Bits: w},
+			{Op: ir.OpParam, Bits: w},
+			{Op: ir.OpConst, Bits: w, Imm: 0x1000},
+			{Op: ir.OpCallC, Bits: w, Args: []int{2, 0, 1}, Signature: &sig, Effect: &effect},
+		}, Result: 3}
+	}
+	pairCall := func(w uint8) *ir.Program {
+		sig := abi.Signature{Params: []abi.Word{{Bits: w}}, Results: []abi.Word{{Bits: w}, {Bits: w}}}
+		return &ir.Program{Instructions: []ir.Instruction{
+			{Op: ir.OpParam, Bits: w},
+			{Op: ir.OpConst, Bits: w, Imm: 0x1000},
+			{Op: ir.OpCallGo, Bits: w, Args: []int{1, 0}, Signature: &sig},
+			{Op: ir.OpCallResult, Bits: w, A: 2, Imm: 1},
+			{Op: ir.OpXor, Bits: w, A: 2, B: 3},
+		}, Result: 4}
+	}
+	external := compile.Func{ABI: abi.C, Context: compile.ContextExternal, Stack: nativePlatform}
+	managed := compile.Func{ABI: abi.Go, Context: compile.ContextGoManaged, Stack: nativePlatform, AssumePointerFree: true}
+	forNativeTiers(t, func(t *testing.T, arch string, tier compile.Tier, target compile.Target) {
+		bits := nativeTargetBits(arch)
+		programs := map[string]func(uint8) *ir.Program{"effect": func(w uint8) *ir.Program { return effectCall(arch, w) }, "two results": pairCall}
+		for name, program := range programs {
+			f := external
+			if name == "two results" {
+				f = managed
+			}
+			native := nativeSeal(t, program(nativeWidth))
+			if _, err := compile.Lower(target, nativeSeal(t, program(bits)), f); errors.Is(err, compile.ErrUnsupported) {
+				// Several Go result words need Go 1.27 and split prologues.
+				if _, nerr := compile.Lower(target, native, f); !errors.Is(nerr, compile.ErrUnsupported) {
+					t.Errorf("%s: native Lower returned %v, the fixed program %v", name, nerr, err)
+				}
+				continue
+			}
+			want := nativeListing(t, target, nativeSeal(t, program(bits)), f)
+			if got := nativeListing(t, target, native, f); got != want {
+				t.Errorf("%s: native listing\n%s\nwant\n%s", name, got, want)
+			}
+			for _, check := range []bool{false, true} {
+				g := f
+				g.CheckSegments = check
+				u, err := streamUnit(target, native, g)
+				if err != nil {
+					t.Fatalf("%s: Stream: %v", name, err)
+				}
+				if got, err := u.Listing(); err != nil || got != want {
+					t.Errorf("%s: Stream (CheckSegments %v) listing (%v)\n%s\nwant\n%s", name, check, err, got, want)
+				}
+			}
+		}
+	})
+}
+
+// TestNativeConstants checks native constants that cast to 64 bits and
+// fold, which on 386 read the constant's 32 bits.
+func TestNativeConstants(t *testing.T) {
+	program := func(w uint8) *ir.Program {
+		return &ir.Program{Instructions: []ir.Instruction{
+			{Op: ir.OpParam, Bits: w},
+			{Op: ir.OpConst, Bits: w, Imm: nativeImmediate(w, -8)},
+			{Op: ir.OpCastUnsigned, Bits: 64, A: 1},
+			{Op: ir.OpAnd, Bits: w, A: 0, B: 1},
+			{Op: ir.OpCastUnsigned, Bits: 64, A: 3},
+			{Op: ir.OpAdd, Bits: 64, A: 2, B: 4},
+			{Op: ir.OpConst, Bits: w, Imm: nativeImmediate(w, -1)},
+			{Op: ir.OpCompare, Bits: w, A: 0, B: 6, Imm: uint64(ir.BranchBelow)},
+			{Op: ir.OpCastUnsigned, Bits: 64, A: 7},
+			{Op: ir.OpXor, Bits: 64, A: 5, B: 8},
+			{Op: ir.OpConst, Bits: w, Imm: nativeImmediate(w, -16)},
+			{Op: ir.OpSignExtend, Bits: 64, A: 10, Imm: uint64(w)},
+			{Op: ir.OpAdd, Bits: 64, A: 9, B: 11},
+		}, Result: 12}
+	}
+	f := compile.Func{ABI: abi.C, Stack: nativePlatform}
+	forNativeTiers(t, func(t *testing.T, arch string, tier compile.Tier, target compile.Target) {
+		bits := nativeTargetBits(arch)
+		fixed := program(bits)
+		if bits == 64 {
+			fixed.Instructions[11] = ir.Instruction{Op: ir.OpCastUnsigned, Bits: 64, A: 10}
+		}
+		want := nativeListing(t, target, nativeSeal(t, fixed), f)
+		native := nativeSeal(t, program(nativeWidth))
+		if got := nativeListing(t, target, native, f); got != want {
+			t.Errorf("native listing\n%s\nwant\n%s", got, want)
+		}
+		for _, check := range []bool{false, true} {
+			g := f
+			g.CheckSegments = check
+			u, err := streamUnit(target, native, g)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := u.Listing(); err != nil || got != want {
+				t.Errorf("Stream (CheckSegments %v) listing (%v)\n%s\nwant\n%s", check, err, got, want)
 			}
 		}
 	})

@@ -222,7 +222,8 @@ func targetPointerBits(options compileOptions) uint8 {
 }
 
 // checkPointerWidths rejects a WordPointer word of sig that is not the
-// target's pointer width, except a parameter typed reports (one with a
+// target's pointer width or native (which the baseline engine reads as
+// that width; the SSA pipeline sees resolved words only), except a parameter typed reports (one with a
 // ParameterTypes entry, from PointerParam, ValueParam or SliceParam), which
 // a 64-bit host records at its width and a 32-bit target then lowers as a
 // 64-bit integer word: such a program, cross-lowered, runs only where it
@@ -230,12 +231,12 @@ func targetPointerBits(options compileOptions) uint8 {
 func checkPointerWidths(options compileOptions, sig abi.Signature, typed func(int) bool) error {
 	bits := targetPointerBits(options)
 	for k, w := range sig.Params {
-		if w.Kind == abi.WordPointer && w.Bits != bits && (typed == nil || !typed(k)) {
+		if w.Kind == abi.WordPointer && w.Bits != bits && w.Bits != ir.NativeWidth && (typed == nil || !typed(k)) {
 			return fmt.Errorf("parameter %d is a %d-bit WordPointer; %s pointers have %d bits: %w", k, w.Bits, targetArchitecture(options), bits, ErrInvalidFunction)
 		}
 	}
 	for k, w := range sig.Results {
-		if w.Kind == abi.WordPointer && w.Bits != bits {
+		if w.Kind == abi.WordPointer && w.Bits != bits && w.Bits != ir.NativeWidth {
 			return fmt.Errorf("result word %d is a %d-bit WordPointer; %s pointers have %d bits: %w", k, w.Bits, targetArchitecture(options), bits, ErrInvalidFunction)
 		}
 	}

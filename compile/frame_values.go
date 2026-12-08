@@ -44,7 +44,8 @@ func isFrameValue(o ir.Opcode) bool { return o == ir.OpReturnAddress || o == ir.
 // frameValue records OpReturnAddress or OpFrameAddress id (ins), which is
 // a value of the native width.
 func (e *baselineEngine) frameValue(id int, ins *ir.Instruction) error {
-	bits := int(instructionBits(*ins))
+	// The record's width: native is the pointer width (native.go).
+	bits := int(e.recs[id].bits)
 	if bits != 32 && bits != 64 {
 		return baselineInvalid(id, ins.Op, "%v needs the native width, 32 or 64 bits, not %d", ins.Op, bits)
 	}

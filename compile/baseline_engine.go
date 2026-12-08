@@ -64,7 +64,7 @@ type bRec struct {
 	fl      uint8
 	ord     uint8
 	fpu     uint8 // bit k: operand k is read in the floating-point bank
-	lane    uint8 // vector records (baseline_simd.go): the lane width
+	lane    uint8 // vector records (baseline_simd.go): the lane width; laneNative marks a native scalar (native.go)
 }
 
 // bBlock is one segment: its records, terminator and analysis and allocation
@@ -218,6 +218,9 @@ type baselineEngine struct {
 	literals        bool // the architecture loads FP constants from a literal pool
 	vectorConsts    bool // a vector record builds a constant: a VConst or a splat of a constant (pinVectors)
 	archID          uint8
+	// ptrBits is the target's pointer width, which a native width reads
+	// as (native.go).
+	ptrBits uint8
 
 	alloc   baselineAllocState
 	emit    baselineEmitState
@@ -233,8 +236,8 @@ type baselineEngine struct {
 	// check, a TierBaseline Stream's checker, sees each source
 	// instruction as segment records it.
 	check *streamChecker
-	// resolver resolves a Stream's native widths (native.go), from the
-	// first native value on; nil until then.
+	// resolver resolves the native widths of the segments the scalarizer
+	// takes (native.go); nil until then.
 	resolver *segmentResolver
 	// stack holds the stack areas (baseline_stack.go).
 	stack baselineStack
@@ -305,6 +308,7 @@ func newBaselineEngine(t *resolvedTarget, f Func) (*baselineEngine, error) {
 	}
 	e.reset()
 	e.target, e.f, e.arch = t, f, arch
+	e.ptrBits = architecturePointerBits(t.architecture)
 	e.archID, e.folder = archOther, nil
 	switch arch.(type) {
 	case arm64BaselineArch:
@@ -523,7 +527,11 @@ func (e *baselineEngine) segment(seg *ir.Segment) error {
 			}
 			check = nil
 		}
-		scalar, err := e.vectors.segment(e, seg, 0)
+		resolved, err := e.scalarSource(seg, 0)
+		if err != nil {
+			return err
+		}
+		scalar, err := e.vectors.segment(e, resolved, 0)
 		if err != nil {
 			return err
 		}
@@ -545,6 +553,7 @@ func (e *baselineEngine) segment(seg *ir.Segment) error {
 	if b == 0 {
 		e.paramTypes = append([]reflect.Type(nil), seg.ParameterTypes...)
 		e.entry = seg.Signature.Clone()
+		resolveSignatureWords(&e.entry, e.ptrBits)
 	} else if len(seg.Labels) == 0 {
 		return baselineInvalid(base, 0, "segment %d binds no label", b)
 	} else if len(seg.ParameterTypes) != 0 {
@@ -586,30 +595,13 @@ func (e *baselineEngine) segment(seg *ir.Segment) error {
 			err = check.next(base+i, &code[i])
 		}
 		if err != nil {
-			if err == errBaselineNative {
-				// The first native value of a Stream: the rest of the
-				// segment is recorded resolved, and the checker reads
-				// the source from here with its own value types.
-				if check != nil {
-					check.own()
-					if err := check.code(src, i); err != nil {
-						return err
-					}
-					check = nil
-				}
-				if seg, err = e.nativeResolver().resolveFrom(src); err != nil {
-					return err
-				}
-				step, code = &seg.Step, seg.Code
-				i--
-				continue
-			}
 			if err != errBaselineVector {
 				return err
 			}
-			if seg == src && e.vectors == nil && nativeFrom(src, i) {
-				// The scalarizer takes the resolved segment.
-				resolved, rerr := e.nativeResolver().resolveFrom(src)
+			if seg == src && e.vectors == nil {
+				// The scalarizer takes the segment resolved
+				// (native.go); its code before i is the same.
+				resolved, rerr := e.scalarSource(src, i)
 				if rerr != nil {
 					return rerr
 				}
@@ -656,6 +648,8 @@ func (e *baselineEngine) segment(seg *ir.Segment) error {
 func (e *baselineEngine) variable(v *ir.Variable) error {
 	parts, bits := uint8(1), min(v.Type.LaneBits, 64)
 	switch {
+	case v.Type == ir.Native():
+		bits = e.ptrBits
 	case e.nativeVectors && v.Type.Kind == ir.VectorKind && v.Type.Bits() == 128:
 		// One 128-bit part, which pinVars never pins.
 		bits = 128
@@ -709,12 +703,17 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 	if !shape.ok || ins.Op == bOpCopy {
 		return baselineInvalid(id, ins.Op, "unknown opcode %d", ins.Op)
 	}
-	bits := ins.Bits
+	bits, lane := ins.Bits, uint8(0)
 	if bits == 0 {
 		bits = 64
 	}
 	if bits != 8 && bits != 16 && bits != 32 && bits != 64 {
-		return e.widthError(id, ins)
+		// A native width is the target's pointer width, and the record's
+		// lane, which scalar records do not use, marks it (native.go).
+		if ins.Bits != ir.NativeWidth || e.ptrBits == 32 && ins.Op == ir.OpConst && !nativeFits32(ins.Imm) {
+			return e.widthError(id, ins)
+		}
+		bits, lane = e.ptrBits, laneNative
 	}
 	// The record is written in place: copying a stack temporary into the
 	// slice stalls store forwarding.
@@ -726,7 +725,7 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 	e.recs, e.vblock = e.recs[:n+1], e.vblock[:n+1]
 	r := &e.recs[n]
 	r.imm, r.a, r.b, r.c, r.x, r.n = ins.Imm, noValue, noValue, noValue, 0, 0
-	r.op, r.bits, r.fl, r.ord, r.fpu, r.lane = ins.Op, bits, 0, uint8(ins.ByteOrder), shape.fpUse, 0
+	r.op, r.bits, r.fl, r.ord, r.fpu, r.lane = ins.Op, bits, 0, uint8(ins.ByteOrder), shape.fpUse, lane
 	e.vblock[n] = uint32(b)
 	if ins.Aligned {
 		r.fl |= rfAligned
@@ -780,8 +779,17 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		}
 		e.params = append(e.params, uint32(id))
 	case ir.OpConst:
+		if ins.Bits == ir.NativeWidth && bits == 32 {
+			// It fits: checked with its width above.
+			r.imm = uint64(uint32(r.imm))
+		}
 		if ins.Symbol != "" {
 			if value, ok := e.f.Constants[ins.Symbol]; ok {
+				if ins.Bits == ir.NativeWidth && bits == 32 {
+					if err := checkNativeBinding(id, ins, e.f.Constants); err != nil {
+						return err
+					}
+				}
 				r.imm = value
 				if bits < 64 {
 					r.imm &= 1<<bits - 1
@@ -888,7 +896,9 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 			return err
 		}
 		if ins.Signature != nil {
-			e.multiCalls = append(e.multiCalls, bMultiCall{rec: uint32(id), sig: ins.Signature.Clone()})
+			sig := ins.Signature.Clone()
+			resolveSignatureWords(&sig, e.ptrBits)
+			e.multiCalls = append(e.multiCalls, bMultiCall{rec: uint32(id), sig: sig})
 		}
 		if mask := signedCallArguments(e.target.architecture, ins); mask != 0 {
 			e.signedCalls = append(e.signedCalls, bSignedCall{rec: uint32(id), args: mask})
@@ -900,7 +910,9 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 			}
 			r.fl |= rfEffect
 			r.imm = uint64(len(e.effects))
-			e.effects = append(e.effects, ins.Effect.Clone())
+			effect := ins.Effect.Clone()
+			resolveSignatureWords(&effect.Signature, e.ptrBits)
+			e.effects = append(e.effects, effect)
 		}
 		e.hasCall, e.blocks[len(e.blocks)-1].calls = true, true
 		e.hasFunctionCall = e.hasFunctionCall || ins.Op != ir.OpSyscall
@@ -923,6 +935,18 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 			e.blocks[b].casts = true
 		}
 	case ir.OpSignExtend:
+		if ins.Imm == uint64(ir.NativeWidth) {
+			// From the pointer width (native.go): 32 bits on 386, a
+			// no-op cast on a 64-bit target.
+			if e.ptrBits == 64 {
+				r.op, r.imm = ir.OpCastUnsigned, 0
+				if e.castWidens(r) {
+					e.blocks[b].casts = true
+				}
+				break
+			}
+			r.imm = uint64(e.ptrBits)
+		}
 		// A 64-bit extension of a 32-bit one in the same block extends
 		// from that one's width instead: it reads that one's operand.
 		if s := &e.recs[r.a]; bits == 64 && r.imm == 32 && s.op == ir.OpSignExtend && s.bits == 32 && e.vblock[r.a] == uint32(b) {
@@ -1197,6 +1221,11 @@ func (e *baselineEngine) predicateNode(n *ir.PredicateExpr, end int, left, right
 		p.value = uint32(n.Value)
 		if n.WithValue {
 			p.other = uint32(n.Other)
+		} else if e.nativeRecord(n.Value) && e.ptrBits == 32 {
+			var err error
+			if p.imm, err = nativeImmediate(n); err != nil {
+				return 0, err
+			}
 		}
 		if n.HasAnchor && n.Anchor >= 0 && n.Anchor < end {
 			p.anchor, p.hasAnchor = uint32(n.Anchor), true

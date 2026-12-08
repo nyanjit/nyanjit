@@ -82,10 +82,15 @@ func (p *SealedProgram) resolveChecked(pointerBits uint8) (*SealedProgram, error
 	if host := p.source.HostPointerBits; host != 0 && host != pointerBits {
 		return nil, invalidRule("the program embeds the layouts or addresses of a process with %d-bit pointers, not %d-bit ones", host, pointerBits)
 	}
-	if p.resolved == nil {
+	if !p.native {
 		return p, nil
 	}
-	slot := &p.resolved[pointerBits/64]
+	cache := p.resolved.Load()
+	if cache == nil {
+		p.resolved.CompareAndSwap(nil, new([2]resolvedProgram))
+		cache = p.resolved.Load()
+	}
+	slot := &cache[pointerBits/64]
 	slot.once.Do(func() { slot.program, slot.err = p.resolve(pointerBits) })
 	return slot.program, slot.err
 }

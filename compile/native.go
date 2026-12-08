@@ -2,18 +2,27 @@ package compile
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/ir"
 )
 
-// Native widths (docs/ir.md §3) are resolved before either tier sees a
-// program: Lower resolves the sealed program (ir.SealedProgram.Resolve),
-// a Stream each segment it hands the engine, and an Emitter its fragments
-// when it emits them. The engine, the SSA pipeline and every check after
-// them see fixed widths only. A Stream's checker and its recording read the
-// source segments, so they apply the native rules (native only with native)
-// that resolution erases.
+// Native widths (docs/ir.md §3) are resolved as the baseline engine
+// decodes the source, without a copy: a native width is the target's
+// pointer width (ptrBits) where the engine reads a width, in instruction
+// (Bits), variable (Var types), segment (the entry Signature), the call
+// case (Signature and Effect words) and predicateNode (comparison
+// immediates); everything after decoding reads the engine's records and
+// copies. A native record's lane is laneNative, which 386's predicate
+// immediates read, and a Stream's checker as NativeWidth, so it keeps the
+// rules that resolution erases (native only with native).
+//
+// The paths that read widths throughout lower a resolved copy
+// (ir.SealedProgram.Resolve, or segmentResolver for a Stream's segments):
+// the SSA pipeline (lowerSSA), the vector legalizer (lowerBaselineSource's
+// vector paths and a Stream's scalarizer), RegisterScopes and the
+// Emitter's fragments.
 
 // architecturePointerBits is the pointer width of architecture: 32 bits on
 // 386, 64 elsewhere.
@@ -22,6 +31,39 @@ func architecturePointerBits(architecture string) uint8 {
 		return 32
 	}
 	return 64
+}
+
+// checkHostPointerBits returns Resolve's error for program when its
+// HostPointerBits is set and is not pointerBits, the target's pointer
+// width.
+func checkHostPointerBits(program ir.Input, pointerBits uint8) error {
+	host := uint8(0)
+	switch p := program.(type) {
+	case *ir.SealedProgram:
+		host = p.HostPointerBits()
+	case *ir.Program:
+		if p != nil {
+			host = p.HostPointerBits
+		}
+	}
+	if host == 0 || host == pointerBits {
+		return nil
+	}
+	_, err := resolveInput(program, pointerBits, nil)
+	return err
+}
+
+// resolvedSource returns the view of program, whose Func.Constants are
+// bound, with its native widths resolved to pointerBits: the source of the
+// vector legalizer, which reads widths.
+func resolvedSource(program ir.Input, pointerBits uint8) (*ir.Program, error) {
+	sealed, err := resolveInput(program, pointerBits, nil)
+	if err != nil {
+		return nil, err
+	}
+	view := new(ir.Program)
+	sealedView(sealed, view)
+	return view, nil
 }
 
 // resolveInput seals program unless it is sealed and resolves its native
@@ -135,9 +177,77 @@ func nativeWords(words []abi.Word) bool {
 	return false
 }
 
-// segmentResolver resolves the native widths of a Stream's segments for
-// its engine. natives marks the native values so far, from the first
-// segment with one on, for the comparisons of later segments.
+// widthError is instruction's error for instruction id (ins), whose width
+// is not 8, 16, 32 or 64 bits and not native, or a native constant that
+// does not fit a 32-bit target: Resolve's error. A native width is the
+// target's pointer width, which instruction records and marks native; a
+// native constant for a 32-bit target must be the zero or sign extension of
+// its low 32 bits, which instruction then records.
+func (e *baselineEngine) widthError(id int, ins *ir.Instruction) error {
+	if ins.Bits == ir.NativeWidth {
+		return invalidSource(&ir.ValidationError{Index: id, Op: ins.Op, Rule: fmt.Sprintf("native constant %#x needs more than 32 bits", ins.Imm)})
+	}
+	return baselineInvalid(id, ins.Op, "width %d is not 8, 16, 32 or 64", ins.Bits)
+}
+
+// laneNative, as a scalar record's lane, marks a native value: vector
+// records' lanes are 8 to 64 bits, and scalar records have none.
+const laneNative = ir.NativeWidth
+
+// nativeRecord reports whether record id is a native value.
+func (e *baselineEngine) nativeRecord(id int) bool { return e.recs[id].lane == laneNative }
+
+// nativeImmediate returns the immediate of predicate comparison n for a
+// 32-bit target, as Resolve rewrites it: n's operand is native, and the
+// immediate must be the zero or sign extension of its low 32 bits, which
+// become the immediate, zero-extended for an equality or unsigned
+// condition and sign-extended for a signed one.
+func nativeImmediate(n *ir.PredicateExpr) (int64, error) {
+	x := uint64(n.Immediate)
+	if !nativeFits32(x) {
+		return 0, invalidSource(&ir.ValidationError{Index: -1, Rule: fmt.Sprintf("native comparison immediate %#x needs more than 32 bits", x)})
+	}
+	if n.Condition == ir.BranchEqual || n.Condition == ir.BranchNotEqual || n.Condition >= ir.BranchBelow {
+		return int64(uint32(x)), nil
+	}
+	return int64(int32(x)), nil
+}
+
+// resolveSignatureWords replaces the native words of sig, which the
+// caller owns, with words of bits.
+func resolveSignatureWords(sig *abi.Signature, bits uint8) {
+	for _, words := range [2][]abi.Word{sig.Params, sig.Results} {
+		for i := range words {
+			if words[i].Bits == ir.NativeWidth {
+				words[i].Bits = bits
+			}
+		}
+	}
+}
+
+// scalarSource returns seg, a segment the scalarizer takes from
+// instruction from on, with its native widths resolved
+// (segmentResolver): the vector legalizer reads widths, those of its
+// addresses for one. It reads the types of the values the engine recorded
+// before it started from their records, which are resolved, and passes
+// scalar operations through to the engine, which resolves them; so a
+// segment needs resolving from the first one with a native value of its
+// own. Before that, it is seg itself.
+func (e *baselineEngine) scalarSource(seg *ir.Segment, from int) (*ir.Segment, error) {
+	if e.resolver == nil && !nativeHeader(seg) && !nativeFrom(seg, from) {
+		return seg, nil
+	}
+	r := e.nativeResolver()
+	if !r.needs(seg) {
+		return seg, nil
+	}
+	return r.resolve(seg)
+}
+
+// segmentResolver resolves the native widths of the segments a Stream's
+// scalarizer takes. natives marks the native values of the segments it
+// resolved, by source value, for the comparisons of later segments; the
+// engine resolves the comparisons of the values it recorded itself.
 type segmentResolver struct {
 	bits      uint8
 	constants map[string]uint64
@@ -154,19 +264,9 @@ type segmentResolver struct {
 // nativeResolver returns the engine's segment resolver, made on first use.
 func (e *baselineEngine) nativeResolver() *segmentResolver {
 	if e.resolver == nil {
-		e.resolver = &segmentResolver{bits: architecturePointerBits(e.target.architecture), constants: e.f.Constants}
+		e.resolver = &segmentResolver{bits: e.ptrBits, constants: e.f.Constants}
 	}
 	return e.resolver
-}
-
-// widthError is instruction's error for a width other than 8, 16, 32 or
-// 64 bits: a native width in a Stream's segment, which segment resolves
-// and records again from that instruction, or an invalid one.
-func (e *baselineEngine) widthError(id int, ins *ir.Instruction) error {
-	if ins.Bits == ir.NativeWidth && e.vectors == nil {
-		return errBaselineNative
-	}
-	return baselineInvalid(id, ins.Op, "width %d is not 8, 16, 32 or 64", ins.Bits)
 }
 
 // nativeHeader reports whether seg declares a native Var or entry word,
@@ -194,14 +294,6 @@ func nativeFrom(seg *ir.Segment, i int) bool {
 	return false
 }
 
-// resolveFrom records seg, the segment the engine is recording, as needs
-// does, and resolves it; its code before the first native value is the
-// same in the result.
-func (r *segmentResolver) resolveFrom(seg *ir.Segment) (*ir.Segment, error) {
-	r.needs(seg)
-	return r.resolve(seg)
-}
-
 // needs reports whether seg, the next segment, needs resolving: it has a
 // native value, Var, signature word or SignExtend, or, at 32 bits, a
 // comparison of a native value with an immediate. It records the
@@ -220,9 +312,13 @@ func (r *segmentResolver) needs(seg *ir.Segment) bool {
 	if !own && !r.native {
 		return false
 	}
-	if !r.native {
-		r.native = true
-		r.natives = make([]bool, seg.Base, seg.Base+len(seg.Code))
+	r.native = true
+	// The natives before seg, those of the segments so far.
+	if n := len(r.natives); n > seg.Base {
+		r.natives = r.natives[:seg.Base]
+	} else {
+		r.natives = slices.Grow(r.natives, seg.Base+len(seg.Code)-n)[:seg.Base]
+		clear(r.natives[n:])
 	}
 	for i := range seg.Code {
 		r.natives = append(r.natives, seg.Code[i].Bits == ir.NativeWidth)

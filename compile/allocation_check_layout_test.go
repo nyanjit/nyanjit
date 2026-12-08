@@ -106,6 +106,7 @@ type originalBaselineEngine struct {
 	literals        bool // the architecture loads FP constants from a literal pool
 	vectorConsts    bool
 	archID          uint8
+	ptrBits         uint8
 
 	alloc   baselineAllocState
 	emit    baselineEmitState
@@ -115,7 +116,7 @@ type originalBaselineEngine struct {
 	vectors      *baselineVectors
 	wholeProgram bool
 	check        *streamChecker
-	// resolver resolves a Stream's native widths (native.go).
+	// Native widths (native.go).
 	resolver *segmentResolver
 	// stack holds the stack areas (baseline_stack.go).
 	stack baselineStack

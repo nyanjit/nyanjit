@@ -34,10 +34,6 @@ type baselineVectors struct {
 // or value.
 var errBaselineVector = errors.New("baseline tier: vector or mask")
 
-// errBaselineNative is instruction's report of a native width, which a
-// Stream's segment resolves (native.go).
-var errBaselineNative = errors.New("baseline tier: native width")
-
 // scalarSegment records seg scalarized after the engine met a vector or
 // mask Var, the one at declared, in it. It first undoes the segment's labels
 // and its Vars before that one.

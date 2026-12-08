@@ -808,7 +808,7 @@ func (u *baselineUnit) templateFor(view abi.Report) (*execution.Template, error)
 // tier, and it scalarizes vectors as TierBaseline does.
 func lowerBaseline(t Target, program ir.Input, f Func, scalarize bool) (u *Unit, checkpoints bool, err error) {
 	if len(f.Constants) != 0 {
-		bound, err := bindSymbols(program, f.Constants)
+		bound, err := bindSymbols(program, f.Constants, architecturePointerBits(t.resolved().architecture))
 		if err != nil {
 			return nil, false, err
 		}
@@ -842,8 +842,12 @@ func lowerBaselineSource(t Target, program ir.Input, source *ir.Program, f Func,
 	var vectorOperations []abi.VectorOperation
 	if native {
 		// The engine lowers the native pieces itself; the legalizer
-		// scalarizes the rest lane by lane.
-		scalar, ops, err := legalizeVectorsFor(source, t.resolved().options(f), false, true)
+		// scalarizes the rest lane by lane, at fixed widths (native.go).
+		resolved, err := resolvedSource(program, architecturePointerBits(t.resolved().architecture))
+		if err != nil {
+			return nil, err
+		}
+		scalar, ops, err := legalizeVectorsFor(resolved, t.resolved().options(f), false, true)
 		if err != nil {
 			return nil, err
 		}
@@ -878,7 +882,11 @@ func lowerBaselineSource(t Target, program ir.Input, source *ir.Program, f Func,
 		// scalarizes them segment by segment instead.
 		options := t.resolved().options(f)
 		options.Features = []string{}
-		scalar, ops, lerr := legalizeVectors(source, options)
+		resolved, rerr := resolvedSource(program, architecturePointerBits(t.resolved().architecture))
+		if rerr != nil {
+			return nil, rerr
+		}
+		scalar, ops, lerr := legalizeVectors(resolved, options)
 		if lerr != nil {
 			return nil, lerr
 		}
