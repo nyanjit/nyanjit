@@ -2594,3 +2594,18 @@ over 4 KiB"). Open:
   (pre-existing; the runtime enters frames only at call-return PCs);
 - the ppc64 Go layout with frames over 32,764 bytes uses r12 for the LR
   offset (pre-existing).
+
+## Frame tables: follow-ups (2026-12-08)
+
+Unit.FrameTable is in (JOURNAL 2026-12-08 "Frame tables for unwinding
+through generated code (Unit.FrameTable)"). Open:
+- `-tags nyanjit_no_goregister`: the compile tests no longer build
+  (split_stack_linux_test.go and the multi-result tests assume the split
+  gate); fix, and add the tag to the landing gate;
+- ppc64le BCL windows in frameless functions are Undefined rows; describing
+  them needs a register-in-register rule (DW_CFA_register), a separate API;
+- workspace (StackNoUse) units keeping callee-saved registers in the
+  workspace are refused (all of them on 386);
+- rebuild R2's goUnwind tables on the frame-table walker (decision 9);
+- libgcc's treatment of the ppc64le CR fields matters only for raise and
+  forced unwind, which no test covers.

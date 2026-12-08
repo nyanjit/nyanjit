@@ -11852,3 +11852,78 @@ sweep, the six-target listing differential against a fresh copy of main
 (382 accepted rows changed, the frames over 4 KiB, and 30 refusal texts;
 nothing else), and QEMU root, compile and irconform on amd64, 386, riscv64,
 loong64 and ppc64le: all pass.
+
+## 2026-12-08 — Frame tables for unwinding through generated code (Unit.FrameTable)
+
+nyancc asked for per-function frame (CFI) information so its objects and
+executables carry .eh_frame and backtrace() and libgcc unwinding walk
+through nyancc frames (they stopped at the first). This was phase 4 of its
+2026-12-06 unwind request. The design round (cfi-20261207/proposal.md)
+also found the SSA-pipeline arm64 frame miscompile fixed in f7a4238.
+
+**Approved API** (the user, 2026-12-07; doc-comment amendment 2026-12-08):
+in compile, `FrameTable{CodeBytes int; ReturnColumn uint16; Rows
+[]FrameRow}`, `FrameRow{Offset int; Undefined bool; CFARegister uint16;
+CFAOffset int; Saved []FrameSave}`, `FrameSave{Register uint16; Offset
+int}`, `func (u *Unit) FrameTable() (FrameTable, error)`: each row is the
+full frame state (DWARF register numbers, CFA-relative saves, the return
+address among the saves once saved) from its offset on, accurate at every
+instruction boundary; one FDE per unit, built by the front end. Rejected:
+raw DW_CFA opcode bytes (front ends must interpret them to check them), an
+.eh_frame byte helper (nyancc builds its own sections), describing Go-managed
+units (the Go runtime unwinds them from the table Bind registers:
+ErrUnsupported). Also decided: 386 now, golang.org/x/arch as a test
+dependency, VRSAVE omitted and CR2-CR4 described at nyanjit's CR word (as
+GCC and Clang do), libgcc-s1 and libc6-dev added to the riscv64 and 386
+QEMU sysroots (Debian 13 packages; recorded beside each sysroot), and the
+goUnwind rebuild on the rows left for later.
+
+**Implementation.** Nothing is cached or changes code: each call walks the
+unit's final physical code (baseline records, or the SSA pipeline's code
+after its literal pool is placed) through a per-target model of SP moves,
+frame entry and exit, tail calls, returns, prologue saves and checkpoint
+sequences. Covered: baseline units at both tiers, SSA units, Streams, on all
+six targets. Refused with ErrUnsupported: Go-managed units, and workspace
+(StackNoUse) units that keep callee-saved registers in the workspace (on
+386 every workspace unit: shift-by-register and 64-bit division borrow EBX,
+ESI and EDI mid-body, which the oracle found; this widened the approved doc
+comment, approved). Rows at the tricky spots: probes leave SP unchanged, so
+the CFA changes only at the single SP move; the arm64 frame record gets one
+row after the write-back STP for small frames, one per SUB step, or a row
+after `mov sp, x17` for frames built in X17; 386 gets a row per push and a
++4 dip for OpLocalAddress's CALL/POP; saves stay listed through their
+reload; after every return or tail jump the next row restores the body's
+state for the stubs that follow; Resume is Undefined from its SP move
+through the jump; ppc64le's BCL sequences in frameless functions put LR in
+another register briefly, which a FrameSave cannot express, so those rows
+are Undefined (a register-in-register rule would be a separate API).
+
+**Tests.** L1: a per-instruction oracle decoding with golang.org/x/arch on
+six targets, a fixed point along every edge including jump tables, checking
+each boundary's CFA, every listed save, every unlisted tracked register,
+entry-state restoration at returns and tail jumps, and Undefined exactly
+where the state cannot be described: 2.35M to 7.36M boundaries per target
+and tier over edge programs, irconform, workloads and scenario shapes, zero
+failures. Nine planted faults (a row one instruction late, a wrong CFA
+after the SP move, a save off by 8, a missing return-address save, no body
+row after an inline epilogue, the arm64 X17 move taken early, ppc64le LR at
+CFA+0, a missing 386 dip, a missing Undefined at Resume) each caught on
+every applicable target at both tiers. L2: test-written CIE/FDE bytes
+assembled beside the code and linked with real glibc and libgcc (static on
+amd64, loong64, ppc64le and arm64; dynamic against the sysroots on 386 and
+riscv64), _Unwind_Backtrace and backtrace() from a C callback through five
+frame shapes at both tiers, natively on arm64 and under QEMU on the others:
+all pass, and 140 fault executables are caught. glibc's backtrace() walks
+the back chain on ppc64le and the EBP chain on 386, so _Unwind_Backtrace is
+the real test there.
+
+**Byte identity:** generated code unchanged on six targets (247,500 rows).
+Verification: vet on six targets (root and backend), host and backend
+suites by default, with nyanjit_no_split_prologue and with
+nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
+sweep, the six-target listing differential against main (unchanged), and
+QEMU root, compile and irconform on amd64, 386, riscv64, loong64 and
+ppc64le: all pass. Found on the way, pre-existing: with
+`-tags nyanjit_no_goregister` the compile tests no longer build (from the
+split-prologue and multi-result rounds), which the landing gate does not
+run.
