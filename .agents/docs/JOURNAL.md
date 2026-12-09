@@ -12379,3 +12379,77 @@ nyanjit_no_split_prologue and with nyanjit_go_write_barrier, alloc-check
 and poison builds, the 2,000-seed Var sweep, the six-target listing
 differential against main (unchanged), and QEMU root, compile and irconform on
 amd64, 386, riscv64, loong64 and ppc64le: all pass.
+
+## 2026-12-10 — Native IR type, stage 4: 386 code from native programs
+
+Stage 3 (JOURNAL 2026-12-09) made 386 code built on a 64-bit host real
+32-bit code but left three costs, plus nyancc's finding that a same-width
+cast became a register copy. No exported identifier changed.
+
+**Signed compares at native width.** Builder.Compare and CompareImmediate
+extended an 8-, 16- or 32-bit operand of a signed condition to 64 bits, so
+on 386 every such compare was a register pair (nyancc). They now extend to
+native, which fills its register on every target (docs/ir.md §5.3, wording
+updated), and the engine treats SignExtend(x32, 32) as an identity, so on
+386 a 32-bit compare is one cmp, with no SSE pair and no adc/sbb. Generated
+code on the 64-bit targets is unchanged by this item.
+
+**Same-width casts emit nothing.** The reproducer only showed the copy when
+both values stayed live (a store to the value's own address, a later block,
+a Var, a call argument, a hardened function). The engine marks a cast or
+sign extension whose operand already has its width and forwards every
+reader to the operand (instruction operands, call and checkpoint arguments,
+edge arguments, results, switch selectors, predicate values and anchors,
+scope exports, Var initial values); the SSA pipeline does the same on a
+resealed clone (compile/identity_casts.go). The user chose (2026-12-10) to
+forward fixed-width identity casts too, so a native program still lowers
+byte for byte like its resolved 64-bit form (TestNativeLowersAsFixed);
+native-only forwarding would have broken that. A planted fault showed why
+forwarding must be consistent: missing one reader (terminator values)
+silently dropped a hardened bounds-check clamp (TestStackAreaHardenClamp).
+
+**386 compare reloads.** A spilled compare operand of 32 bits or less now
+reloads into EAX/ECX with one mov instead of movsd plus movd. The first
+version miscompiled every 386 compare of a spilled 32-bit operand against an
+immediate outside +-4095: loading that constant into XMM1 goes through EAX,
+which now held the operand. Only the QEMU 386 suite caught it; the constant
+now goes to ECX and TestNative386Compares checks the listing on any host
+(shown to fail without the fix).
+
+**Cross-build tests.** TestCrossBuild (compile/scenariofuzz and
+compile/varfuzz) builds its package for GOARCH=386, runs it natively on
+amd64 or under qemu-i386, and compares per-program JSON hashes and
+symbolic-listing hashes on six targets with the parent's. Host-dependent
+programs are excluded by content (HostPointerBits, syscalls, Go calls,
+hardened rows); it skips without a 386 sysroot, under -short and under the
+build tags that change listings.
+
+**Left for later** (the user, 2026-12-10): small 386 functions push and pop
+all four callee-saved registers whenever they have a frame; saving only the
+used ones needs new i386 frame API.
+
+**Listings** (against main 9ff2661): 386 7,599 rows changed (3,782 shorter
+from the reloads with 43,646 fewer movsd; 1,668 from the compares, about 25%
+fewer instructions, every adc/sbb pair gone; 1,629 from the casts, 66 of
+them two SSE moves longer); amd64 1,383, arm64 1,413, riscv64 1,300, loong64
+1,296, ppc64le 1,413, all from the casts: about 60% shorter (moves -1,452
+to -3,561 per target), 250 to 435 rows per target 1 to 6 instructions longer
+(scenario shapes 18 and 19, where the source now stays live where the copy
+was; the code the same program gets when written with 64-bit values), and
+30 to 48 rows with identical code reporting fewer clobbers. Every changed
+row still compiles; none gained or lost an error. Compile time
+(core 5, alternating main and work, medians of 3x7): -2.9% to +3.1% in
+wall time, both signs per mode; per-compile instructions for the kernels
+that moved: -0.2% to +0.4% (unbound chain1000 +0.4%, optimized chain1000
+-0.1%). jitbench kernels' generated code is unchanged (their compares are
+64-bit), so run time was not measured.
+
+**Verification:** a compare differential over widths 8/16/32/64/native,
+every condition, branches, predicate values and immediates on 22 boundary
+operands at both tiers and the SSA pipeline against irinterp and Go, on all
+six targets; planted faults all caught; vet on six targets (root and
+backend), host and backend suites by default, with nyanjit_no_split_prologue
+and with nyanjit_go_write_barrier, alloc-check and poison builds, the
+2,000-seed Var sweep (192 seeds under QEMU 386), the six-target listing
+differential against main (classified above), and QEMU root, compile and
+irconform on amd64, 386, riscv64, loong64 and ppc64le: all pass.

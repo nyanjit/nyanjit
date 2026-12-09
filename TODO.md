@@ -2622,12 +2622,13 @@ Stages 1-2 are in (JOURNAL 2026-12-08 "Width-neutral native IR type, stages
 - stage 3: done (JOURNAL 2026-12-09 "Native IR type, stage 3: the Builders
   emit native values"); compile.SelectProgram does not resolve native
   widths, so its callers must Resolve first (document or resolve there);
-- stage 4: 386 code quality from native programs built on 64-bit hosts:
-  Builder.Compare sign-extends narrow signed operands to 64 bits (register
-  pairs on 386, nyancc), small functions push and pop all four
-  callee-saved registers, a checkpoint result is reloaded through
-  movsd/movd; cross-build tests in the gate (stage 3's harness:
-  s3-20261209/xb);
+- stage 4: done (JOURNAL 2026-12-10 "Native IR type, stage 4: 386 code
+  from native programs"), except: 386 functions with a frame push and pop
+  all four callee-saved registers; saving only the used ones needs new
+  i386 frame API (FrameEnter/FrameLeave/FrameBytes with a saved set, FORMS
+  rows, frame tables, checkpoints, Go-managed frames, async-safe ranges,
+  and an OpFrameEnter field for the SSA pipeline): a design round when 386
+  speed matters (the user, 2026-12-10);
 - stage 5: the remaining docs.
 
 ## nyancc: spill-storage cap (2026-12-08)
@@ -2666,3 +2667,23 @@ write barriers, preemption, checkpoints and unwinding"):
 - 386 keeps vectors native only in straight-line programs; vector loops
   scalarize there;
 - Report.VectorOperations lists an OpLabelParam entry under VectorsOff.
+
+## purego dependency (2026-12-10)
+
+backend/execution still depends on github.com/ebitengine/purego on Linux:
+- every Go-to-C transition uses purego.SyscallN: CallForeign
+  (foreign_words_linux.go, the ContextGoManaged C gateway and foreign
+  calls), float-argument calls (float_foreign_linux.go) and the riscv64 and
+  loong64 aligned-stack entry (foreign_aligned_linux.go);
+- C-to-Go callbacks: RegisterForeignCallback is purego.NewCallback
+  (foreign_linux.go);
+- implicitly, purego's fake-cgo runtime hooks: in a CGO_ENABLED=0 binary
+  runtime.cgocall and callbacks from C threads work only because importing
+  purego installs them;
+- incidental: go_target.go's list of forbidden Go call targets names the
+  purego package, and tests use purego.Dlopen/Dlsym.
+The fast-call design round (fc-20261210) replaces SyscallN on the hot paths
+with a runtime.cgocall thunk, as ../pythago/py/ccall.go does, which still
+needs the fake-cgo hooks. Removing purego entirely means also replacing
+NewCallback and providing our own fake-cgo hooks: assess separately (more
+runtime coupling, version-gated like goregister).
