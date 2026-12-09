@@ -2619,17 +2619,15 @@ Stages 1-2 are in (JOURNAL 2026-12-08 "Width-neutral native IR type, stages
   copied on the SSA pipeline, the whole-program vector legalizer, a
   Stream's scalarizer, RegisterScopes and Emitter fragments; convert them
   if native vector or Min/Max programs become common;
-- stage 3: the Builders emit native (ConstNative(uint64), builder.NativeBits
-  deleted, about 25 methods), HostPointerBits set for Data views and Cells,
-  a target-bound Builder refusing Data views and Cells for a target of
-  another pointer width (approved 2026-12-08), the rule that a program with
-  ParameterTypes entries sets HostPointerBits, test migration, and restoring
-  the cross-width checkpoint tests narrowed in stages 1-2
-  (checkpointArchitectures, the frame-oracle checkpoint skip,
-  TestCheckpointTailCallRestores);
-- stage 4: 386 code quality from native programs built on 64-bit hosts
-  (nyancc: signed compares from Builder.Compare's 64-bit extension are
-  register pairs on 386), cross-build tests;
+- stage 3: done (JOURNAL 2026-12-09 "Native IR type, stage 3: the Builders
+  emit native values"); compile.SelectProgram does not resolve native
+  widths, so its callers must Resolve first (document or resolve there);
+- stage 4: 386 code quality from native programs built on 64-bit hosts:
+  Builder.Compare sign-extends narrow signed operands to 64 bits (register
+  pairs on 386, nyancc), small functions push and pop all four
+  callee-saved registers, a checkpoint result is reloaded through
+  movsd/movd; cross-build tests in the gate (stage 3's harness:
+  s3-20261209/xb);
 - stage 5: the remaining docs.
 
 ## nyancc: spill-storage cap (2026-12-08)

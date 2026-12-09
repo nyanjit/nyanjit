@@ -12093,3 +12093,86 @@ nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
 sweep, the six-target listing differential against main (unchanged), and
 QEMU root, compile and irconform on amd64, 386, riscv64, loong64 and
 ppc64le: all pass.
+
+## 2026-12-09 — Native IR type, stage 3: the Builders emit native values
+
+Stage 3 of the approved design (nw-20261208/proposal.md; stages 1-2 and
+in-engine resolution in the two previous entries): the Builders build
+native values, so a program built on any host lowers for every target, and
+386 code built on a 64-bit host is 32-bit code.
+
+**API, as approved:** ConstNative(value uint64) in both packages (was
+uintptr), builder.NativeBits deleted; doc changes, including
+execution.WordsOf and SignatureOf returning NativeWidth for int, uint,
+uintptr and pointer-shaped words (NewCode, NewTemplate and Code.Func read
+native words as the host's width). No other exported change.
+
+**What changed.** Native producers: ParamNative, ConstNative, CastNative,
+Symbol (Bits NativeWidth, was 0), ReturnAddress, FrameAddress, Checkpoint's
+result, StackData addresses, and Data views' Addr, Base, Index, Len and
+int/uint/uintptr fields. ParamBits, ConstBits, LiteralBits, CastUnsigned,
+ParamWord, AtomicLoad and SignExtend accept ir.NativeWidth; address
+operands accept native, 64 or 32 bits; call and tail-call targets native or
+64; checkpoint operands must be native. Data views, StackData and cells set
+HostPointerBits, validation requires it with a ParameterTypes entry, and the
+pointer-width check's ParameterTypes exception is deleted. The user's choice
+for host-tied Streams (2026-12-08): a Builder bound to a target of another
+pointer width refuses ValueParam, PointerParam, SliceParam, StackData,
+ValueCell and SliceCell with ErrInvalidFunction, Lower's error for the same
+mismatch. The cross-width checkpoint tests narrowed in stages 1-2 are back
+(all six targets from any host; TestFrameTableOracle now fails on any
+checkpoint program that does not lower). About 60 test files, irconform
+(host-independent now), workload, the examples and varfuzz were migrated,
+each native-versus-64 choice made per site; jitbench uses ParamBits(64) and
+is unchanged.
+
+**Bugs on the way.** Several compile paths that rebuild a program dropped
+HostPointerBits (the Stream recorder, the vector legalizer, Var promotion,
+cross-block threading, sealedView), so a Data-view program with vectors
+failed in the SSA pipeline; found by the agent's tests, fixed, and covered
+by TestBoundOptimizedDataViewRecording (the Var promotion and cross-block
+drops are not observable today). Under QEMU, eight 386 tests and one amd64
+test mixed widths in host-specific code; migrated. And a compile-time bug
+class no test caught: the new hostBound field grew builder.Builder from 760
+to 768 bytes; with the 8-byte header Go gives pointer-carrying objects over
+512 bytes, NewSegmentBuilder moved from the 768- to the 896-byte size class,
+128 more bytes per streamed function, tiny +2.9% to +3.8% in all three
+modes while instructions moved only +0.3% to +0.6%. Found by diffing
+allocations per compile (same count, +128 bytes) and an allocation profile;
+fixed by moving the field into padding, with TestBuilderSizeClass guarding
+the class (fails with an 8-byte field added). Main was already 8 bytes
+below the line. Tiny after the fix (core 5, 8x7, alternating main, stage 3
+as delivered and the fix): baseline +0.3% (was +1.7%), optimized +0.2%
+(+2.0%), unbound +0.7% (+2.1%); the other kernels were within -1.0% to
++0.9% before the fix, which only removes an allocation's bytes.
+
+**Listings.** amd64, arm64, riscv64, loong64, ppc64le: 0 of 41,250 rows
+changed (84 new rows from native AddScaled cases). 386, built on arm64:
+23,915 rows changed: 23,838 still compile, with SSE references down 22.6%,
+adc/sbb down 43% and instructions down 3.4% over the changed rows (192
+scenario rows grow: a native parameter zero-extended into XMM); 12 now
+compile (raw stack-address programs that are native now); 65 errors change
+message (StackData programs are host-tied now; scenario/7 register words);
+none goes from compiling to failing. Small 386 functions now push and pop
+the four callee-saved registers (stage 4).
+
+**Cross-build.** Programs built on arm64 and under QEMU 386 marshal to equal
+JSON except host-dependent ones (host-tied StackData, syscall numbers, a Go
+function address, workload sizes), and give equal ListingSymbolic on six
+targets except those and hardened rows, whose random keys are seeded per
+host. nyancc's reproducers on 386 at both tiers and the SSA pipeline:
+ParamNative; Load32 is one 32-bit load with no SSE, int f(int *p) a 32-bit
+add, and FrameAddress, ReturnAddress and checkpoints lower on all six
+targets from either host. Planted faults: all six required (ParamNative
+emitting 64, ConstNative truncating, a Data view not setting
+HostPointerBits, the bound-Builder refusal removed, WordsOf returning 64,
+the ParameterTypes rule removed) and eight more caught; the Var promotion
+and cross-block HostPointerBits drops are not, being unobservable.
+
+**Byte identity:** generated code unchanged on the five 64-bit targets
+(41,250 rows each). Verification: vet on six targets (root and backend),
+host and backend suites by default, with nyanjit_no_split_prologue and with
+nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
+sweep, the six-target listing differential against main (386 classified
+above), QEMU root, compile and irconform on amd64, 386, riscv64, loong64 and
+ppc64le: all pass; the root suites again after the Builder size fix.
