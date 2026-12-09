@@ -16,7 +16,7 @@ func limitProg(nv int) func(b *n.Builder) {
 		b.Enter()
 		vs := []n.Var{}
 		for i := 0; i < nv; i++ {
-			vs = append(vs, b.Var(b.Add(x, b.ConstNative(uintptr(i)))))
+			vs = append(vs, b.Var(b.Add(x, b.ConstNative(uint64(i)))))
 		}
 		loop, done := b.NewLabel(), b.NewLabel()
 		b.Jump(loop)

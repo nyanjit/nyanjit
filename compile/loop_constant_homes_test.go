@@ -64,7 +64,7 @@ var homeLoopShapes = []struct {
 func homeLoopProgram(t *testing.T, shape homeLoopShape, bits uint8, callee uint64) *ir.Program {
 	b := builder.NewBuilder()
 	n := must(b.Param())
-	target := must(b.ConstBits(builder.NativeBits, callee))
+	target := must(b.ConstNative(callee))
 	constant := func(v float64) builder.Value {
 		if bits == 32 {
 			return must(b.Float32(float32(v)))

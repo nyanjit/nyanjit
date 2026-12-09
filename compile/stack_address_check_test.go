@@ -9,7 +9,6 @@ import (
 	"github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 	"github.com/moriyoshi/nyanjit/ir"
 )
@@ -434,8 +433,8 @@ func TestStackAddressRuleWithoutManagedCalls(t *testing.T) {
 // block, a call later lowers, and a fresh Index after it reads the area;
 // a stack address exported from a scope is rejected.
 func TestStackAddressRuleBuilder(t *testing.T) {
-	if builder.NativeBits != 64 {
-		t.Skip("cross-target fixture uses 64-bit builder addresses")
+	if hostBits != 64 {
+		t.Skip("StackData binds the program to this host's pointer width; the fixture lowers for 64-bit targets")
 	}
 	indexed := finished(t, func(b *nyanjit.Builder) {
 		x := b.Param()

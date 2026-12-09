@@ -82,7 +82,7 @@ func TestLowerSharesProgramFinalizers(t *testing.T) {
 		k := b.Symbol("k")
 		v := b.Splat(ir.Vec(4, 32), b.CastUnsigned(x, 32))
 		lane := b.ExtractLane(b.Add(v, v), 1)
-		b.Return(b.CastNative(b.Add(b.CastUnsigned(lane, 64), k)))
+		b.Return(b.Add(b.CastNative(lane), k))
 	})
 	runs := 0
 	program := sealed.Clone()

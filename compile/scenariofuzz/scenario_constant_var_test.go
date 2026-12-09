@@ -76,9 +76,9 @@ func scenarioCall2021(b *n.Builder, ctx n.Value, env scenarioEnv, which int, val
 	}
 	var result n.Value
 	if env.goCall {
-		result = b.CallGo(b.ConstNative(uintptr(env.targets[which])), args...)
+		result = b.CallGo(b.ConstNative(uint64(env.targets[which])), args...)
 	} else {
-		target := b.Xor(ctx, b.ConstNative(uintptr(env.targets[0]^env.targets[which]^0x5555)))
+		target := b.Xor(ctx, b.ConstNative(uint64(env.targets[0]^env.targets[which]^0x5555)))
 		result = floatCall(b, target, env.floats[which], args...)
 	}
 	return b.CastUnsigned(result, 32)

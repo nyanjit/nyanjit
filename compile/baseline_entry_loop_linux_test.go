@@ -23,10 +23,10 @@ func TestBaselineEntryBlockLoop(t *testing.T) {
 		top := b.NewLabel()
 		if prefix {
 			// The label then starts a second block instead.
-			b.Store64(b.ConstNative(base+24), b.Const(7))
+			b.Store64(b.ConstNative(uint64(base+24)), b.Const(7))
 		}
 		b.Bind(top)
-		addr := b.ConstNative(base)
+		addr := b.ConstNative(uint64(base))
 		x := b.Load64(addr)
 		b.Store64(addr, b.Sub(x, b.Const(1)))
 		// Twenty values live at once need saved registers and a frame, so
@@ -44,7 +44,7 @@ func TestBaselineEntryBlockLoop(t *testing.T) {
 			b.Set(v, b.Add(b.Get(v), b.Const(1)))
 			acc = b.Get(v)
 		}
-		b.Store64(b.ConstNative(base+8), acc)
+		b.Store64(b.ConstNative(uint64(base+8)), acc)
 		b.Branch(b.CompareImmediate(x, ir.BranchNotEqual, 1), top)
 		b.Return(x)
 	}

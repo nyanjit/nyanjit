@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"strconv"
 	"testing"
+	"unsafe"
 
 	"github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
@@ -214,14 +215,19 @@ func TestGeneratedMathExpressionsPreserveLiveValues(t *testing.T) {
 	}
 }
 
+// mathBoundInput is the binary64 TestGeneratedMathWithUserBindings reads
+// through a bound address.
+var mathBoundInput = math.Float64bits(math.Pi)
+
 func TestGeneratedMathWithUserBindings(t *testing.T) {
 	b := nyanjit.NewBuilder()
-	b.Return(b.FCos(b.Symbol("input")))
+	// A Symbol is native: the binding is the input's address.
+	b.Return(b.FCos(b.Load64(b.Symbol("input"))))
 	program, err := testFinishRaw(b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bindings := map[string]uint64{"input": math.Float64bits(math.Pi)}
+	bindings := map[string]uint64{"input": uint64(uintptr(unsafe.Pointer(&mathBoundInput)))}
 	if _, err := lowerListing(program, compile.TargetSpec{}, compile.Func{ABI: abi.C, Constants: bindings}); err != nil {
 		t.Fatal(err)
 	}

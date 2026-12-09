@@ -265,6 +265,23 @@ func TestNativeHostPointerBits(t *testing.T) {
 	if err := p.Validate(); !errors.Is(err, ir.ErrInvalidProgram) {
 		t.Errorf("HostPointerBits 16 validated: %v", err)
 	}
+	// A typed parameter embeds a host Go layout, so it needs
+	// HostPointerBits; a nil entry (an untyped parameter) does not.
+	typed := entryProgram(64)
+	typed.ParameterTypes = []reflect.Type{reflect.TypeFor[*[4]byte](), nil}
+	typed.Signature.Params = []abi.Word{{Kind: abi.WordPointer, Bits: 64}, {Bits: 32}}
+	if err := typed.Validate(); !errors.Is(err, ir.ErrInvalidProgram) {
+		t.Errorf("ParameterTypes without HostPointerBits validated: %v", err)
+	}
+	typed.HostPointerBits = 64
+	if err := typed.Validate(); err != nil {
+		t.Errorf("ParameterTypes with HostPointerBits: %v", err)
+	}
+	untyped := entryProgram(64)
+	untyped.ParameterTypes = []reflect.Type{nil, nil}
+	if err := untyped.Validate(); err != nil {
+		t.Errorf("nil ParameterTypes entries without HostPointerBits: %v", err)
+	}
 }
 
 // TestNativeValidation lists where native values are accepted and where

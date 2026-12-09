@@ -24,10 +24,11 @@ type valueExpression struct {
 	validEpoch, seenWalk uint64
 }
 
-// LiteralBits creates a deferred integer constant. It adds no instruction
-// until the value is used by an operation, predicate, or control edge.
+// LiteralBits creates a deferred integer constant of 8 to 64 bits or
+// ir.NativeWidth (as ConstNative). It adds no instruction until the value is
+// used by an operation, predicate, or control edge.
 func (b *Builder) LiteralBits(bits uint8, value uint64) (Value, error) {
-	if !b.canAppend() || !validScalarBits(bits) {
+	if !b.canAppend() || !integerBits(bits) {
 		return Value{}, ErrInvalidFunction
 	}
 	return Value{builder: b, id: -1, expression: b.newExpression(valueExpression{op: opConst, bits: bits, imm: value & integerMask(bits)})}, nil
@@ -99,7 +100,7 @@ func (v Value) FMA(multiplier, addend Value) Value {
 // this expression may be selected as a scaled arithmetic or address operation.
 func (v Value) MulConst(value uint64) Value {
 	bits := v.Type().LaneBits
-	if v.builder == nil || !validScalarBits(bits) {
+	if v.builder == nil || !integerBits(bits) {
 		return Value{}
 	}
 	literal := Value{builder: v.builder, id: -1, expression: v.builder.newExpression(valueExpression{
@@ -151,15 +152,16 @@ func (v Value) RotateRightBy(count Value) Value { return v.expressionShiftBy(opR
 
 // CastUnsigned composes a truncation or zero extension.
 func (v Value) CastUnsigned(bits uint8) Value {
-	if v.builder == nil || v.Type().Kind != ir.ScalarKind || !validScalarBits(bits) && bits != 128 {
+	if v.builder == nil || v.Type().Kind != ir.ScalarKind || !integerBits(bits) && bits != 128 {
 		return Value{}
 	}
 	return Value{builder: v.builder, id: -1, expression: v.builder.newExpression(valueExpression{op: opCastUnsigned, bits: bits, left: v})}
 }
 
-// SignExtend composes sign extension of the low width bits to 64 bits.
+// SignExtend composes sign extension of the low width bits to 64 bits: 8, 16
+// or 32 bits, or ir.NativeWidth of a native value (Builder.SignExtend).
 func (v Value) SignExtend(width uint8) Value {
-	if v.builder == nil || v.Type().Kind != ir.ScalarKind || !validScalarBits(v.Type().LaneBits) || width != 8 && width != 16 && width != 32 {
+	if v.builder == nil || !signExtendWidth(v.Type(), width) {
 		return Value{}
 	}
 	return Value{builder: v.builder, id: -1, expression: v.builder.newExpression(valueExpression{op: opSignExtend, bits: 64, imm: uint64(width), left: v})}
@@ -167,7 +169,7 @@ func (v Value) SignExtend(width uint8) Value {
 
 // Select chooses between two equal-width expressions using a nonzero condition.
 func (v Value) Select(ifTrue, ifFalse Value) Value {
-	if v.builder == nil || v.Type().Kind != ir.ScalarKind || ifTrue.Type().Kind != ir.ScalarKind || ifFalse.Type().Kind != ir.ScalarKind || !validScalarBits(v.Type().LaneBits) || v.builder != ifTrue.builder || v.builder != ifFalse.builder ||
+	if v.builder == nil || v.Type().Kind != ir.ScalarKind || ifTrue.Type().Kind != ir.ScalarKind || ifFalse.Type().Kind != ir.ScalarKind || !integerBits(v.Type().LaneBits) || v.builder != ifTrue.builder || v.builder != ifFalse.builder ||
 		!ifTrue.Type().Valid() || ifTrue.Type().LaneBits != ifFalse.Type().LaneBits {
 		return Value{}
 	}
@@ -264,7 +266,7 @@ func (b *Builder) materializeInput(value Value, index int) (Value, bool) {
 	if node == nil || node.op == opConst {
 		return Value{}, false
 	}
-	if node.op == opAdd && (node.bits == 64 || node.bits == NativeBits) {
+	if node.op == opAdd && (node.bits == 64 || node.bits == native) {
 		for _, pair := range [][2]Value{{node.left, node.right}, {node.right, node.left}} {
 			if v, _, ok := b.scaledExpression(pair[1]); ok {
 				switch index {
@@ -330,7 +332,7 @@ func (b *Builder) materializeOne(value Value) (Value, error) {
 		return b.materialize(value.expression.materialized)
 	}
 	node := value.expression
-	if node.op == opAdd && (node.bits == 64 || node.bits == NativeBits) {
+	if node.op == opAdd && (node.bits == 64 || node.bits == native) {
 		for _, pair := range [][2]Value{{node.left, node.right}, {node.right, node.left}} {
 			index, scale, ok := b.scaledExpression(pair[1])
 			if !ok {
@@ -538,7 +540,7 @@ func (b *Builder) validExpression(value Value) bool {
 			node.seenWalk = walk
 			seen = append(seen, node)
 			if node.op == opConst {
-				if !validScalarBits(node.bits) {
+				if !integerBits(node.bits) {
 					return false
 				}
 				continue

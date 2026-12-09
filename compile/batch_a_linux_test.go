@@ -27,7 +27,7 @@ func TestBatchALoop(t *testing.T) {
 	f4, i4, u16, u8 := ir.Vec(4, 32), ir.Vec(4, 32), ir.Vec(8, 16), ir.Vec(16, 8)
 	b := n.NewBuilder()
 	base, count := b.ParamNative(), b.ParamNative()
-	at := func(k int) n.Value { return b.Add(base, b.ConstNative(uintptr(16*k))) }
+	at := func(k int) n.Value { return b.Add(base, b.ConstNative(uint64(16*k))) }
 	acc := b.Var(b.VLoad(f4, at(0)))
 	best := b.Var(b.VLoad(i4, at(1)))
 	bytes := b.Var(b.VLoad(u8, at(2)))

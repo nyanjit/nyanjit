@@ -54,7 +54,7 @@ func TestGeneratedGoCallCustomNameRejected(t *testing.T) {
 	}
 	b = builder.NewBuilder()
 	x, _ = b.Param()
-	fn, _ := b.ConstNative(entry)
+	fn, _ := b.ConstNative(uint64(entry))
 	result, err := b.CallGo(fn, x)
 	if err != nil {
 		t.Fatal(err)

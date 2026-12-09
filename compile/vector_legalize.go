@@ -117,7 +117,7 @@ func legalizeVectorsFor(source *ir.Program, options compileOptions, byteMemory, 
 	l := &vectorLegalizer{source: source, out: &ir.Program{Result: -1}, values: make([]legalizedValue, len(source.Instructions)), boundary: make([]int, len(source.Instructions)+1), arch: arch, bits: bits, native: native, engine: engine, byteMemory: byteMemory, info: info}
 	l.power10 = engine && arch == "ppc64le" && ppcLevel(options) == abi.PPC64Power10
 	l.initializeVariables()
-	l.out.ParameterTypes, l.out.Finalizers, l.out.Signature = source.ParameterTypes, source.Finalizers, source.Signature
+	l.out.ParameterTypes, l.out.Finalizers, l.out.Signature, l.out.HostPointerBits = source.ParameterTypes, source.Finalizers, source.Signature, source.HostPointerBits
 	if len(source.StackAreas) != 0 {
 		l.prepareStack()
 	}

@@ -49,7 +49,7 @@ func TestNestedCCall386(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, err := caller.ConstNative(address)
+	target, err := caller.ConstNative(uint64(address))
 	if err != nil {
 		t.Fatal(err)
 	}

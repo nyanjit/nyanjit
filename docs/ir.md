@@ -147,7 +147,7 @@ Floating-point operations and conversions, vector lanes, the access widths of `O
 
 **Resolution.** `(*SealedProgram).Resolve(pointerBits)` returns the program with every native width replaced by `pointerBits`, 32 or 64: `Bits`, a `Native()` `Type` (it becomes `Scalar(pointerBits)`), Vars, label `ParamBits` and `ParamTypes`, the entry, call and `Effect` signature words, the `OpSignExtend` from `NativeWidth` and the immediates above. It returns a `*ValidationError` for an immediate that does not fit, or when `HostPointerBits` is set and differs from `pointerBits`. A program without native values is returned itself; other results are cached per width, so repeated resolutions copy once. `compile` does not copy a native program for the baseline engine, which lowers `compile.Lower` at `TierBaseline`, `TierOptimized` programs it accepts and `compile.Stream` segments: the engine reads a native width as the target's pointer width as it reads the program, with the same checks and errors as `Resolve` (a constant, bound value or comparison immediate that does not fit 32 bits is `ErrInvalidFunction`), and a Stream's checker and recording read the segments as written, so the native rules hold for them. A native program costs what the same program of the target's width costs there. The paths that read widths throughout lower a resolved copy: the SSA pipeline (the `TierOptimized` fallback, taken by programs with vector operations on most targets and by operations the engine does not lower), the vector legalizer of the baseline tier (whole programs with vector operations or the integer and float minimum and maximum, which it expands, and a Stream's segments from its first vector on), `Unit.RegisterScopes` and `compile.Emitter` fragments. `irinterp.Options.PointerBits` resolves for the interpreter.
 
-**Host-tied programs.** `Program.HostPointerBits` records that a program embeds the Go layouts or addresses of a process with that pointer width. Resolving it for another width fails, so `compile.Lower`, `compile.Emitter` and `irinterp.Run` reject it with `ErrInvalidFunction` (`ir.ErrInvalidProgram` for the interpreter). A `compile.Stream` cannot see it: segments do not carry it.
+**Host-tied programs.** `Program.HostPointerBits` records that a program embeds the Go layouts or addresses of a process with that pointer width. The Builders set it when they create a `Data` view (`ValueParam`, `PointerParam`, `SliceParam`), a `StackData` area or a `ValueCell` or `SliceCell`, and validation requires it when `ParameterTypes` has an entry. Resolving it for another width fails, so `compile.Lower`, `compile.Emitter` and `irinterp.Run` reject it with `ErrInvalidFunction` (`ir.ErrInvalidProgram` for the interpreter). A `compile.Stream` cannot see it: segments do not carry it. Instead a Builder bound to a target (`nyanjit.NewBuilderFor`) whose pointer width differs from the process's refuses those views with `ErrInvalidFunction`.
 
 ## 4. Opcodes
 
@@ -319,13 +319,13 @@ These representation differences are invisible at the IR level.
 | `OpCallResult` | `A` = the call; `Imm` = result index, 1 or more; `Bits` | Result word `Imm` of the `OpCallC` or `OpCallGo` `A`, whose `Signature` lists it. Every further result of a call has one, directly after the call in index order (the call is result 0), in its block; it is kept even when unused. A narrow integer result is its low bits, zero-extended; a `WordFloat` one its bit pattern. |
 | `OpSyscall` | `Args[0]` = system call number; up to 6 more `Args` | Makes a raw Linux system call and returns its result, with errors as negative values. A result of 8, 16 or 32 bits is zero-extended (see Results and stacks). |
 
-Call addresses must be valid for the target. On 386, calls use the low 32 bits
-of a 64-bit address, including a `ParamNative` or `ConstNative` value built by a
-64-bit emitting process. Native values keep their declared process width;
-ordinary 64-bit call arguments still take two stack words.
+Call addresses must be valid for the target. A call address is native (§3.1) or
+a fixed 64 bits; on 386 a call uses the low 32 bits of a 64-bit address. Native
+arguments take one register or stack word on every target; 64-bit arguments
+take two stack words on 386.
 
 **Arguments.**
-- Call arguments are scalars of at most 64 bits.
+- Call arguments are scalars of at most 64 bits, or native.
 - For C calls, 8- and 16-bit `WordUnsigned` values are zero-extended. 32-bit values are extended as the psABI says: loong64 and riscv64 sign-extend them, including unsigned ones. Narrow `WordSigned` values are sign-extended where the psABI has the caller do it (§1.1).
 - On 386, a 64-bit argument takes two stack words.
 - Go calls and Go-ABI entries on 386 pack adjacent arguments narrower than 32 bits into one stack word, as ABI0 does, in the baseline engine; the SSA pipeline, which places one argument per stack word, returns `ErrBackendLimit` for them (and for several result words on 386), so `TierOptimized` takes them through the engine.
@@ -420,7 +420,7 @@ A checkpoint is a `setjmp`/`longjmp`-style resume point. `OpCheckpoint` or `OpCh
 
 `TermResume` takes `Args` = record address, value, key. The Builders spell these `Checkpoint(record, key)`, `CheckpointStart(record, stackTop, entry, key)` and `Resume(record, value, key)`, and `ProgramBuilder.Resume(block, record, value, key)`.
 
-**Operands.** Every operand is a scalar of the target's pointer width, and all operands of one operation, and an `OpCheckpoint`'s result, share that width. Validation requires one width: native (§3.1), which lowering resolves, or a fixed 32 or 64 bits, which lowering checks against the target: a fixed width other than the target's pointer width returns an error wrapping `ErrBackendLimit`, as for frame values (§4.10). The Builders require their process's native width, the width of `ParamNative` and `ConstNative` values, so a 64-bit process cannot build checkpoints for 386 with them.
+**Operands.** Every operand is a scalar of the target's pointer width, and all operands of one operation, and an `OpCheckpoint`'s result, share that width. Validation requires one width: native (§3.1), which lowering resolves, or a fixed 32 or 64 bits, which lowering checks against the target: a fixed width other than the target's pointer width returns an error wrapping `ErrBackendLimit`, as for frame values (§4.10). The Builders require native operands, the width of `ParamNative` and `ConstNative` values, so a program they build lowers for every target.
 
 **Returns twice.** `OpCheckpoint` returns 0 when it executes. Each `TermResume` of its record makes it return again, with the Resume's value delivered verbatim: a value of 0 returns 0, unlike C's `longjmp`, which turns 0 into 1. The program tells the two returns apart itself, for example by never resuming with 0.
 

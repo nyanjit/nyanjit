@@ -137,7 +137,7 @@ func TestSIMDRegisterPressureAndCompleteVectorSpills(t *testing.T) {
 	shape := ir.Vec(16, 8)
 	values := make([]nyanjit.Value, 24)
 	for i := range values {
-		values[i] = b.VLoad(shape, b.Add(p, b.ConstNative(uintptr(i*16))))
+		values[i] = b.VLoad(shape, b.Add(p, b.ConstNative(uint64(i*16))))
 	}
 	result := values[0]
 	for _, v := range values[1:] {
@@ -200,7 +200,7 @@ func TestSIMDPressureSubtractAndLaneReload(t *testing.T) {
 		p, out := b.ParamNative(), b.ParamNative()
 		values := make([]nyanjit.Value, 24)
 		for i := range values {
-			values[i] = b.VLoad(shape, b.Add(p, b.ConstNative(uintptr(i*16))))
+			values[i] = b.VLoad(shape, b.Add(p, b.ConstNative(uint64(i*16))))
 		}
 		result := values[0]
 		for _, v := range values[1:] {

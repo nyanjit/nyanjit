@@ -25,27 +25,27 @@ func reverseBytesCases() []Case {
 	})})
 	for _, offset := range []uint64{0, 1, 8, 13} {
 		cases = append(cases, Case{Name: name("memory", ir.OpLoad64, 64, ir.ByteOrderBigEndian, offset), Buffer: memorySize, Inputs: [][]uint64{{}},
-			Build: straight(append(params(nativeBits),
-				ir.Instruction{Op: ir.OpConst, Bits: nativeBits, Imm: offset},
-				ir.Instruction{Op: ir.OpAdd, Bits: nativeBits, A: 0, B: 1},
+			Build: straight(append(params(ir.NativeWidth),
+				ir.Instruction{Op: ir.OpConst, Bits: ir.NativeWidth, Imm: offset},
+				ir.Instruction{Op: ir.OpAdd, Bits: ir.NativeWidth, A: 0, B: 1},
 				ir.Instruction{Op: ir.OpLoad64, Bits: 64, A: 2, ByteOrder: ir.ByteOrderBigEndian})...)})
 		cases = append(cases, Case{Name: name("memory", ir.OpStore64, 64, ir.ByteOrderBigEndian, offset), Buffer: memorySize,
 			Inputs: [][]uint64{{0x0123456789abcdef}, {^uint64(0)}, {0}},
-			Build: straight(append(params(nativeBits, 64),
-				ir.Instruction{Op: ir.OpConst, Bits: nativeBits, Imm: offset},
-				ir.Instruction{Op: ir.OpAdd, Bits: nativeBits, A: 0, B: 2},
+			Build: straight(append(params(ir.NativeWidth, 64),
+				ir.Instruction{Op: ir.OpConst, Bits: ir.NativeWidth, Imm: offset},
+				ir.Instruction{Op: ir.OpAdd, Bits: ir.NativeWidth, A: 0, B: 2},
 				ir.Instruction{Op: ir.OpStore64, A: 3, B: 1, ByteOrder: ir.ByteOrderBigEndian},
 				ir.Instruction{Op: ir.OpLoad64, Bits: 64, A: 0})...)})
 	}
 	// Indexed addresses: buffer + index*8.
 	index := [][]uint64{{0}, {1}, {3}}
 	cases = append(cases, Case{Name: "memory/OpLoad64-64-BigEndian-indexed", Buffer: memorySize, Inputs: index,
-		Build: straight(append(params(nativeBits, nativeBits),
-			ir.Instruction{Op: ir.OpAddScaled, Bits: nativeBits, A: 0, B: 1, Imm: 8},
+		Build: straight(append(params(ir.NativeWidth, ir.NativeWidth),
+			ir.Instruction{Op: ir.OpAddScaled, Bits: ir.NativeWidth, A: 0, B: 1, Imm: 8},
 			ir.Instruction{Op: ir.OpLoad64, Bits: 64, A: 2, ByteOrder: ir.ByteOrderBigEndian})...)})
 	cases = append(cases, Case{Name: "memory/OpStore64-64-BigEndian-indexed", Buffer: memorySize, Inputs: index,
-		Build: straight(append(params(nativeBits, nativeBits),
-			ir.Instruction{Op: ir.OpAddScaled, Bits: nativeBits, A: 0, B: 1, Imm: 8},
+		Build: straight(append(params(ir.NativeWidth, ir.NativeWidth),
+			ir.Instruction{Op: ir.OpAddScaled, Bits: ir.NativeWidth, A: 0, B: 1, Imm: 8},
 			ir.Instruction{Op: ir.OpConst, Imm: 0x8899aabbccddeeff},
 			ir.Instruction{Op: ir.OpStore64, A: 2, B: 3, ByteOrder: ir.ByteOrderBigEndian},
 			ir.Instruction{Op: ir.OpLoad64, Bits: 64, A: 0})...)})

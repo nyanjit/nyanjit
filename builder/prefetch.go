@@ -23,8 +23,8 @@ func (b *Builder) Prefetch(address Value, kind ir.PrefetchKind) error {
 	if err != nil {
 		return err
 	}
-	if b == nil || b.returned || !b.valid(address) || address.Type().LaneBits != 64 && address.Type().LaneBits != NativeBits {
-		return fmt.Errorf("Prefetch: address value %d has width %d (want native width): %w", address.id, address.Type().LaneBits, ErrInvalidFunction)
+	if b == nil || b.returned || !b.valid(address) || !addressType(address.Type()) {
+		return fmt.Errorf("Prefetch: address value %d has type %v (want native, 64 or 32 bits): %w", address.id, address.Type(), ErrInvalidFunction)
 	}
 	b.append(instruction{Op: ir.OpPrefetch, A: address.id, Imm: uint64(kind)})
 	return nil

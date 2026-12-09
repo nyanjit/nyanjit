@@ -138,7 +138,7 @@ func checkFuncTypeFor(arch string, t reflect.Type, options CodeOptions) error {
 			return ErrSignature
 		}
 		for k, w := range words {
-			if w != params[word+k] {
+			if hostWord(w) != hostWord(params[word+k]) {
 				return ErrSignature
 			}
 			// A ParameterTypes entry belongs to a PointerParam: one word, a
@@ -163,9 +163,12 @@ func checkFuncTypeFor(arch string, t reflect.Type, options CodeOptions) error {
 		if err != nil || hasBool(out) {
 			return ErrSignature
 		}
-		results = append(results, words...)
+		for _, w := range words {
+			results = append(results, hostWord(w))
+		}
 	}
-	want := options.Signature.Results
+	want := hostSignature(abi.Signature{Results: options.Signature.Results}).Results
+	params = hostSignature(abi.Signature{Params: params}).Params
 	if len(want) == 0 {
 		want = []abi.Word{{Bits: 64}}
 	}

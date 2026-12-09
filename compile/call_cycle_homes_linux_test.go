@@ -49,7 +49,7 @@ func callCycleLeaf(t *testing.T, arity int) *execution.Code {
 func callCycleProgram(seed int64, nv int, wide bool) (*ir.SealedProgram, error) {
 	r := rand.New(rand.NewSource(seed))
 	b := n.NewBuilder()
-	ctx := b.ParamBits(uint8(unsafe.Sizeof(uintptr(0)) * 8))
+	ctx := b.ParamNative()
 	x, y, z0, w0, count := b.ParamBits(32), b.ParamBits(32), b.ParamBits(32), b.ParamBits(32), b.ParamBits(32)
 	vs := []n.Var{b.Var(x), b.Var(y), b.Var(z0), b.Var(w0), b.Var(count)}
 	for i := 5; i < nv; i++ {
@@ -67,7 +67,7 @@ func callCycleProgram(seed int64, nv int, wide bool) (*ir.SealedProgram, error) 
 	if wide {
 		args = append(args, b.Select(b.Xor(c, b.ConstBits(32, 3)), b.ConstBits(32, 7), b.ConstBits(32, 11)), b.Select(b.Xor(c, b.ConstBits(32, 5)), b.ConstBits(32, 13), b.ConstBits(32, 17)))
 	}
-	got := b.CastUnsigned(b.CallC(b.Xor(ctx, b.ConstBits(uint8(unsafe.Sizeof(uintptr(0))*8), 0x5555)), args...), 32)
+	got := b.CastUnsigned(b.CallC(b.Xor(ctx, b.ConstNative(0x5555)), args...), 32)
 	// A fresh block reads the homes after the call instead of forwarding
 	// a value read before the shuffle.
 	after := b.NewLabel()

@@ -24,7 +24,7 @@ func frameTableProgram(live int) func(*n.Builder) {
 		b.Branch(b.IsZero(x), early)
 		vs := make([]n.Value, live)
 		for k := range vs {
-			vs[k] = b.LoadBits(b.Add(p, b.ConstNative(uintptr(8*k))), 64)
+			vs[k] = b.LoadBits(b.Add(p, b.ConstNative(uint64(8*k))), 64)
 		}
 		s := b.CallC(callee, x)
 		for k, v := range vs {

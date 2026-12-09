@@ -12,7 +12,6 @@ import (
 	n "github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 )
 
@@ -102,7 +101,7 @@ func signedCaller(t *testing.T, name string) *execution.Code {
 		t.Fatalf("no %s stub for %s", name, runtime.GOARCH)
 	}
 	c, err := execution.NewCode(code, execution.CodeOptions{ABI: abi.C, Foreign: true,
-		Signature: abi.Signature{Params: []abi.Word{{Bits: builder.NativeBits}, {Bits: 64}}, Results: []abi.Word{{Bits: 64}}}}, nil)
+		Signature: abi.Signature{Params: []abi.Word{{Bits: hostBits}, {Bits: 64}}, Results: []abi.Word{{Bits: 64}}}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +158,7 @@ var signedPatterns = [][3]abi.Word{
 // words: its result is the native word (a 386 CallEffect describes no pair
 // result).
 func rawSignature(pattern [3]abi.Word) abi.Signature {
-	return abi.Signature{Params: pattern[:], Results: []abi.Word{{Bits: builder.NativeBits}}}
+	return abi.Signature{Params: pattern[:], Results: []abi.Word{{Bits: hostBits}}}
 }
 
 // rawCall builds f(x, y, z) that calls the raw reporter of argument k with
@@ -169,8 +168,8 @@ func rawCall(raw uintptr, pattern [3]abi.Word, call func(b *n.Builder, target n.
 	return func(b *n.Builder) {
 		x, y, z := b.Param(), b.Param(), b.Param()
 		args := []n.Value{b.CastUnsigned(x, pattern[0].Bits), b.CastUnsigned(y, pattern[1].Bits), b.CastUnsigned(z, pattern[2].Bits)}
-		r := call(b, b.ConstNative(raw), rawSignature(pattern), args...)[0]
-		if builder.NativeBits == 32 {
+		r := call(b, b.ConstNative(uint64(raw)), rawSignature(pattern), args...)[0]
+		if hostBits == 32 {
 			r = b.CastUnsigned(r, 64)
 		}
 		b.Return(r)
@@ -234,14 +233,14 @@ func TestSignedCCallees(t *testing.T) {
 			take, give := signedStub(t, "take_"+name), signedStub(t, "give_"+name)
 			takes := signedCompile(t, tier, signedForeign, func(b *n.Builder) {
 				x := b.Param()
-				b.Return(b.Call(abi.C, b.ConstNative(take), abi.Signature{Params: []abi.Word{signed(w)}, Results: []abi.Word{i64}}, b.CastUnsigned(x, w))[0])
+				b.Return(b.Call(abi.C, b.ConstNative(uint64(take)), abi.Signature{Params: []abi.Word{signed(w)}, Results: []abi.Word{i64}}, b.CastUnsigned(x, w))[0])
 			})
 			// The result zero-extended, and sign-extended by the body.
 			gives := [2]*execution.Code{}
 			for k := range gives {
 				gives[k] = signedCompile(t, tier, signedForeign, func(b *n.Builder) {
 					x := b.Param()
-					r := b.Call(abi.C, b.ConstNative(give), abi.Signature{Params: []abi.Word{i64}, Results: []abi.Word{signed(w)}}, x)[0]
+					r := b.Call(abi.C, b.ConstNative(uint64(give)), abi.Signature{Params: []abi.Word{i64}, Results: []abi.Word{signed(w)}}, x)[0]
 					if k == 0 {
 						b.Return(b.CastUnsigned(r, 64))
 					} else {
@@ -266,7 +265,7 @@ func TestSignedCCallees(t *testing.T) {
 		mixes := signedCompile(t, tier, signedForeign, func(b *n.Builder) {
 			x, y := b.Param(), b.Param()
 			args := []n.Value{b.CastUnsigned(y, 8), b.CastUnsigned(x, 8), b.CastUnsigned(y, 32), b.CastUnsigned(b.ShiftRight(x, 8), 16), b.CastUnsigned(b.ShiftRight(x, 24), 32)}
-			b.Return(b.Call(abi.C, b.ConstNative(mix), abi.Signature{Params: words, Results: []abi.Word{i64}}, args...)[0])
+			b.Return(b.Call(abi.C, b.ConstNative(uint64(mix)), abi.Signature{Params: words, Results: []abi.Word{i64}}, args...)[0])
 		})
 		for i, x := range signedValues {
 			y := signedValues[(i+7)%len(signedValues)]
@@ -336,7 +335,7 @@ func TestSignedCEntries(t *testing.T) {
 			}
 			for _, x := range signedValues {
 				dirty := x | 0xa5a5_5a5a_a5a5_5a5a<<w
-				if w == 32 && builder.NativeBits == 32 {
+				if w == 32 && hostBits == 32 {
 					dirty = x
 				}
 				if got := callWide(t, params, uintptr(dirty)); got != sext(x, w) {

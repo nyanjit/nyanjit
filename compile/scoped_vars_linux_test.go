@@ -11,7 +11,6 @@ import (
 	n "github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 	"github.com/moriyoshi/nyanjit/ir"
 )
@@ -188,13 +187,13 @@ func TestScopedVarPressureCalls(t *testing.T) {
 		b := n.NewBuilder()
 		outer := make([]n.Var, 10)
 		for i := range outer {
-			outer[i] = b.Var(b.ConstNative(uintptr(i + 1)))
+			outer[i] = b.Var(b.ConstNative(uint64(i + 1)))
 		}
 		fp := b.Var(b.Float64(2))
 		b.Enter()
 		inner := make([]n.Var, 10)
 		for i := range inner {
-			inner[i] = b.Var(b.ConstNative(uintptr(100 + i)))
+			inner[i] = b.Var(b.ConstNative(uint64(100 + i)))
 		}
 		k := b.Var(b.ConstNative(3))
 		loop, done := b.NewLabel(), b.NewLabel()
@@ -203,9 +202,9 @@ func TestScopedVarPressureCalls(t *testing.T) {
 		b.Branch(b.IsZero(b.Get(k)), done)
 		var called n.Value
 		if callGo {
-			called = b.CallGo(b.ConstNative(address), b.Get(k))
+			called = b.CallGo(b.ConstNative(uint64(address)), b.Get(k))
 		} else {
-			called = b.CallC(b.ConstNative(address), b.Get(k))
+			called = b.CallC(b.ConstNative(uint64(address)), b.Get(k))
 		}
 		b.Set(outer[0], b.Add(b.Get(outer[0]), b.CastNative(called)))
 		for _, v := range inner {
@@ -272,7 +271,7 @@ func TestScopedVarWorkspacePressure(t *testing.T) {
 	b := n.NewBuilder()
 	outer := make([]n.Var, 16)
 	for i := range outer {
-		outer[i] = b.Var(b.ConstNative(uintptr(i + 1)))
+		outer[i] = b.Var(b.ConstNative(uint64(i + 1)))
 	}
 	// Paired Select now streams through scheduler-managed workspace on 386.
 	floatConstant := b.Float64
@@ -280,7 +279,7 @@ func TestScopedVarWorkspacePressure(t *testing.T) {
 	b.Enter()
 	inner := make([]n.Var, 16)
 	for i := range inner {
-		inner[i] = b.Var(b.ConstNative(uintptr(100 + i)))
+		inner[i] = b.Var(b.ConstNative(uint64(100 + i)))
 	}
 	k := b.Var(b.ConstNative(3))
 	loop, exit := b.NewLabel(), b.NewLabel()
@@ -318,7 +317,7 @@ func TestScopedVarWorkspacePressure(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if report.StackBytes() != 0 || report.WorkspaceBytes() < 32*builder.NativeBits/8 || report.SpillStorage() != abi.SpillWorkspace {
+	if report.StackBytes() != 0 || report.WorkspaceBytes() < 32*int(hostBits)/8 || report.SpillStorage() != abi.SpillWorkspace {
 		t.Fatalf("workspace report:%+v", report.Snapshot())
 	}
 	if got := varExecute(t, p, abi.StackNoUse); got != want {
@@ -364,7 +363,7 @@ func TestFPLabelEdgesAndCycles(t *testing.T) {
 			}
 			return pb.Append(block, ir.Instruction{Op: ir.OpConst, Bits: width, Imm: bits})
 		}
-		native := ir.Scalar(builder.NativeBits)
+		native := ir.Scalar(hostBits)
 		count := pb.Param(entry, abi.Word{Bits: native.LaneBits})
 		fp := ir.Scalar(width)
 		loop, body, done := pb.NewBlock(fp, fp, native), pb.NewBlock(fp, fp, native), pb.NewBlock(fp, fp)
@@ -372,8 +371,8 @@ func TestFPLabelEdgesAndCycles(t *testing.T) {
 		s := []int{pb.BlockParam(loop, 0), pb.BlockParam(loop, 1), pb.BlockParam(loop, 2)}
 		pb.Branch(loop, &ir.PredicateExpr{Kind: ir.PredicateCompare, Condition: ir.BranchEqual, Value: s[2]}, done, s[:2], body, s)
 		s = []int{pb.BlockParam(body, 0), pb.BlockParam(body, 1), pb.BlockParam(body, 2)}
-		one := pb.Append(body, ir.Instruction{Op: ir.OpConst, Bits: builder.NativeBits, Imm: 1})
-		pb.Jump(body, loop, s[1], s[0], pb.Append(body, ir.Instruction{Op: ir.OpSub, Bits: builder.NativeBits, A: s[2], B: one}))
+		one := pb.Append(body, ir.Instruction{Op: ir.OpConst, Bits: hostBits, Imm: 1})
+		pb.Jump(body, loop, s[1], s[0], pb.Append(body, ir.Instruction{Op: ir.OpSub, Bits: hostBits, A: s[2], B: one}))
 		pb.Return(done, pb.Append(done, ir.Instruction{Op: ir.OpFSub, Bits: width, A: pb.BlockParam(done, 0), B: pb.BlockParam(done, 1)}))
 		sealed, err := pb.Seal()
 		if err != nil {
@@ -431,7 +430,7 @@ func TestFPBlockParameterMergesIntegerValue(t *testing.T) {
 	pb := r.pb
 	entry := pb.Entry()
 	// A native-width selector takes one argument word on every host.
-	x := pb.Param(entry, abi.Word{Bits: builder.NativeBits})
+	x := pb.Param(entry, abi.Word{Bits: hostBits})
 	then, other, done := pb.NewBlock(), pb.NewBlock(), pb.NewBlock(ir.Scalar(64))
 	pb.Branch(entry, rawIsZero(x), then, nil, other, nil)
 	sum := r.op(then, ir.OpFAdd, 64, r.constant(then, 64, math.Float64bits(1)), r.constant(then, 64, math.Float64bits(2)))

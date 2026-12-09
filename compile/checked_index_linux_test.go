@@ -10,7 +10,6 @@ import (
 	n "github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 	"github.com/moriyoshi/nyanjit/ir"
 )
@@ -25,7 +24,7 @@ func checkedIndexCode(t *testing.T, b *n.Builder, pressure bool) *execution.Code
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pressure && template.Report().StackBytes() < 96*int(builder.NativeBits/8) {
+	if pressure && template.Report().StackBytes() < 96*int(hostBits/8) {
 		t.Fatalf("pressure fixture lacks spill homes: %+v", template.Report().Snapshot())
 	}
 	c, err := template.Bind(nil)
@@ -132,7 +131,7 @@ func TestCheckedIndexDirtyUpper32Bits(t *testing.T) {
 			want = 0x1000 + i*8
 		}
 		var arg any = input
-		if builder.NativeBits == 32 {
+		if hostBits == 32 {
 			arg = uint32(input)
 		}
 		checkedIndexResult(t, c, want, arg)
@@ -147,7 +146,7 @@ func TestCheckedIndexNarrowSpillReload(t *testing.T) {
 			base := b.ParamNative()
 			values := make([]n.Var, 96)
 			for i := range values {
-				values[i] = b.Var(b.LoadBits(b.Add(base, b.ConstNative(uintptr(i*8))), width))
+				values[i] = b.Var(b.LoadBits(b.Add(base, b.ConstNative(uint64(i*8))), width))
 			}
 			bad := b.NewLabel()
 			index := b.CastUnsigned(b.Get(values[0]), 64)
@@ -199,7 +198,7 @@ func TestCheckedDataIndexMemoryBoundaries(t *testing.T) {
 				want = uint64(data[index])
 			}
 			var arg any = input
-			if builder.NativeBits == 32 {
+			if hostBits == 32 {
 				arg = uint32(input)
 			}
 			checkedIndexResult(t, c, want, data, arg)

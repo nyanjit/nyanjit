@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"reflect"
-	"strconv"
 
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/ir"
@@ -13,12 +12,32 @@ import (
 
 var backendMaxArgs = abi.MaxArguments()
 
-// NativeBits is the width of a pointer in the Go process that emits the code.
-// Native-width programs are meant to run on that same architecture.
-const NativeBits = strconv.IntSize
+// native is ir.NativeWidth: the Bits of a value of the target's pointer
+// width, which lowering resolves to 32 bits on 386 and 64 bits elsewhere.
+const native = ir.NativeWidth
 
 func validScalarBits[T ~uint8 | ~uint16](bits T) bool {
 	return bits == 8 || bits == 16 || bits == 32 || bits == 64
+}
+
+// integerBits reports whether bits is the width of an integer scalar of at
+// most 64 bits or a native one.
+func integerBits(bits uint8) bool { return validScalarBits(bits) || bits == native }
+
+// addressBits reports whether bits is the width of an address: native, 32
+// or 64 bits, as the IR accepts them. A 64-bit address keeps its low word
+// on 386, and a 32-bit one is zero-extended on the 64-bit targets.
+func addressBits(bits uint8) bool { return bits == 32 || bits == 64 || bits == native }
+
+// addressType reports whether t is the type of an address (addressBits).
+func addressType(t ir.Type) bool {
+	return t.Kind == ir.ScalarKind && t.Lanes == 1 && addressBits(t.LaneBits)
+}
+
+// integerType reports whether t is an integer scalar of at most 64 bits or a
+// native one.
+func integerType(t ir.Type) bool {
+	return t.Kind == ir.ScalarKind && t.Lanes == 1 && integerBits(t.LaneBits)
 }
 
 func integerMask[T ~uint8 | ~uint16](bits T) uint64 {
@@ -106,9 +125,12 @@ type Builder struct {
 	leaves          []scopeEvent
 	arity           int
 	// paramEnd is one past the last OpParam.
-	paramEnd    int
-	returned    bool
-	finished    bool
+	paramEnd int
+	returned bool
+	finished bool
+	// hostBound records a Data view, StackData area or cell, which embed
+	// this process's layouts or addresses: Finish sets HostPointerBits.
+	hostBound   bool
 	result      int
 	resultParts []int
 	control     *builderControl
@@ -486,16 +508,17 @@ func (b *Builder) Param() (Value, error) {
 	return b.ParamBits(64)
 }
 
-// ParamNative adds a pointer-width unsigned integer parameter, a
-// WordUnsigned word.
-func (b *Builder) ParamNative() (Value, error) { return b.ParamBits(NativeBits) }
+// ParamNative adds an integer parameter of the target's pointer width, a
+// WordUnsigned word of ir.NativeWidth.
+func (b *Builder) ParamNative() (Value, error) { return b.ParamBits(native) }
 
 // ParamWord adds an entry parameter described by w, at w.Bits: a
-// WordUnsigned or WordSigned integer of 8 to 64 bits, a WordFloat binary32 or
-// binary64 bit pattern, or a WordPointer of 32 or 64 bits (the target's
-// pointer width when lowered). The value is the w.Bits-wide scalar the
-// caller passes; like every entry parameter, a narrow integer arrives
-// zero-extended whatever its kind.
+// WordUnsigned or WordSigned integer of 8 to 64 bits or ir.NativeWidth, a
+// WordFloat binary32 or binary64 bit pattern, or a WordPointer of
+// ir.NativeWidth (the target's pointer width), or of 32 or 64 bits (which
+// must be the target's pointer width when lowered). The value is the
+// w.Bits-wide scalar the caller passes; like every entry parameter, a narrow
+// integer arrives zero-extended whatever its kind.
 func (b *Builder) ParamWord(w abi.Word) (Value, error) {
 	if !validWord(w) {
 		return Value{}, fmt.Errorf("ParamWord: invalid word (kind %d, %d bits): %w", w.Kind, w.Bits, ErrInvalidFunction)
@@ -554,16 +577,19 @@ func integerPairWords(words []abi.Word) bool {
 func validWord(w abi.Word) bool {
 	switch w.Kind {
 	case abi.WordUnsigned, abi.WordSigned:
-		return validScalarBits(w.Bits) && w.Bits <= 64
-	case abi.WordFloat, abi.WordPointer:
+		return integerBits(w.Bits)
+	case abi.WordFloat:
 		return w.Bits == 32 || w.Bits == 64
+	case abi.WordPointer:
+		return addressBits(w.Bits)
 	}
 	return false
 }
 
-// ParamBits adds an integer parameter, a WordUnsigned word. A 128-bit
-// parameter consumes two uint64 argument slots, low word first; narrower
-// values use one slot.
+// ParamBits adds an integer parameter, a WordUnsigned word, of 8 to 128 bits
+// or ir.NativeWidth (the target's pointer width). A 128-bit parameter
+// consumes two uint64 argument slots, low word first; narrower values use
+// one slot.
 func (b *Builder) ParamBits(bits uint8) (Value, error) {
 	if bits == 128 {
 		if !b.canAppend() || b.control != nil && b.control.hasTerm {
@@ -582,7 +608,7 @@ func (b *Builder) ParamBits(bits uint8) (Value, error) {
 		}
 		return compositeValue(low, high), nil
 	}
-	if !validScalarBits(bits) || !b.canAppend() || (b.control != nil && b.control.hasTerm) {
+	if !integerBits(bits) || !b.canAppend() || (b.control != nil && b.control.hasTerm) {
 		return Value{}, fmt.Errorf("ParamBits %d: width is unsupported or entry parameter list is closed: %w", bits, ErrInvalidFunction)
 	}
 	if b.arity == backendMaxArgs {
@@ -598,20 +624,24 @@ func (b *Builder) Const(value uint64) (Value, error) {
 	return b.ConstBits(64, value)
 }
 
-// ConstNative creates a pointer-width unsigned integer constant.
-func (b *Builder) ConstNative(value uintptr) (Value, error) {
-	return b.ConstBits(NativeBits, uint64(value))
+// ConstNative creates an integer constant of the target's pointer width.
+// On 386, value must be the zero or sign extension of its low 32 bits;
+// lowering rejects another value with an error wrapping ErrInvalidFunction.
+func (b *Builder) ConstNative(value uint64) (Value, error) {
+	return b.ConstBits(native, value)
 }
 
 // ConstBits creates a width-limited integer constant. For 128 bits, value is
-// the low word and the remaining bits are zero. Use ConstBytes for a full-width literal.
+// the low word and the remaining bits are zero. Use ConstBytes for a
+// full-width literal. A native constant (ir.NativeWidth) keeps all 64 bits
+// of value, as ConstNative describes.
 func (b *Builder) ConstBits(bits uint8, value uint64) (Value, error) {
 	if bits == 128 {
 		var data [16]byte
 		binary.LittleEndian.PutUint64(data[:8], value)
 		return b.ConstBytes(128, data[:])
 	}
-	if !validScalarBits(bits) || !b.canAppend() {
+	if !integerBits(bits) || !b.canAppend() {
 		return Value{}, ErrInvalidFunction
 	}
 	return b.appendScalar(opConst, bits, 0, 0, value&integerMask(bits), 0), nil
@@ -641,13 +671,15 @@ func (b *Builder) ConstBytes(bits uint8, data []byte) (Value, error) {
 	return compositeValue(low, high), nil
 }
 
-// Symbol creates a scalar constant whose value is supplied when compiling a
-// bound Builder. It is suitable for native data and callback addresses.
+// Symbol creates a constant of the target's pointer width whose value is
+// supplied when compiling a bound Builder. It is suitable for native data and
+// callback addresses. On 386 the bound value must be the zero or sign
+// extension of its low 32 bits.
 func (b *Builder) Symbol(name string) (Value, error) {
 	if !b.canAppend() || name == "" {
 		return Value{}, ErrInvalidFunction
 	}
-	return b.append(instruction{Op: opConst, Symbol: name}), nil
+	return b.append(instruction{Op: opConst, Symbol: name, Bits: native}), nil
 }
 
 // Add adds two uint64 values, using modulo-2^64 arithmetic.
@@ -717,6 +749,14 @@ func (b *Builder) shiftImmediate(operation op, value Value, count uint8) (Value,
 	if !b.valid(value) {
 		return Value{}, ErrInvalidFunction
 	}
+	if value.Type().LaneBits == native {
+		// The width is the target's: a count below 32 means the same at
+		// both widths, as the IR requires.
+		if count >= 32 {
+			return Value{}, fmt.Errorf("shift or rotate of native value %d by %d: a native count must be below 32: %w", value.id, count, ErrInvalidFunction)
+		}
+		return b.append(instruction{Op: operation, A: value.id, Imm: uint64(count), Bits: native}), nil
+	}
 	if operation == opRotateLeft || operation == opRotateRight {
 		count %= value.Type().LaneBits
 	} else if count >= value.Type().LaneBits {
@@ -729,13 +769,14 @@ func (b *Builder) shiftImmediate(operation op, value Value, count uint8) (Value,
 	return b.append(instruction{Op: operation, A: value.id, Imm: uint64(count), Bits: value.Type().LaneBits}), nil
 }
 
-// CastUnsigned truncates or zero-extends an integer to the requested width.
+// CastUnsigned truncates or zero-extends an integer to the requested width:
+// 8 to 128 bits, or ir.NativeWidth for the target's pointer width.
 func (b *Builder) CastUnsigned(value Value, bits uint8) (Value, error) {
 	if err := requireScalars("CastUnsigned", value); err != nil {
 		return Value{}, err
 	}
 	if value.expression != nil {
-		if !b.validExpression(value) || !validScalarBits(bits) && bits != 128 {
+		if !b.validExpression(value) || !integerBits(bits) && bits != 128 {
 			return Value{}, ErrInvalidFunction
 		}
 		return value.CastUnsigned(bits), nil
@@ -746,7 +787,7 @@ func (b *Builder) CastUnsigned(value Value, bits uint8) (Value, error) {
 		return Value{}, err
 	}
 	if value.composite != nil {
-		if !b.validComposite(value) || bits != 8 && bits != 16 && bits != 32 && bits != 64 && bits != 128 {
+		if !b.validComposite(value) || !integerBits(bits) && bits != 128 {
 			return Value{}, ErrInvalidFunction
 		}
 		if bits == 128 {
@@ -766,15 +807,15 @@ func (b *Builder) CastUnsigned(value Value, bits uint8) (Value, error) {
 		}
 		return b.Concat(lo, hi)
 	}
-	if !validScalarBits(bits) || !b.valid(value) {
+	if !integerBits(bits) || !b.valid(value) {
 		return Value{}, ErrInvalidFunction
 	}
 	return b.append(instruction{Op: opCastUnsigned, A: value.id, Bits: bits}), nil
 }
 
-// CastNative converts a value to the pointer width of the emitting process.
+// CastNative truncates or zero-extends value to the target's pointer width.
 func (b *Builder) CastNative(value Value) (Value, error) {
-	return b.CastUnsigned(value, NativeBits)
+	return b.CastUnsigned(value, native)
 }
 
 // Mul multiplies x by y modulo their common integer width.
@@ -795,14 +836,14 @@ func (b *Builder) addScaled(base, index Value, scale uint64) (Value, error) {
 		return Value{}, err
 	}
 	if b == nil || b.returned || !b.valid(base) || !b.valid(index) ||
-		base.Type().LaneBits != index.Type().LaneBits || base.Type().LaneBits != 64 && base.Type().LaneBits != NativeBits {
+		base.Type() != index.Type() || base.Type() != ir.Scalar(64) && base.Type() != ir.Native() {
 		return Value{}, ErrInvalidFunction
 	}
 	return b.append(instruction{Op: opAddScaled, A: base.id, B: index.id, Imm: scale, Bits: base.Type().LaneBits}), nil
 }
 
-// Load64 reads a uint64 from a native address. The caller must supply a
-// valid address with the target's required alignment and keep any Go-owned
+// Load64 reads a uint64 from an address (native, 64 or 32 bits wide). The
+// caller must supply a valid address with the target's required alignment and keep any Go-owned
 // memory alive throughout the access. Loads remain ordered with stores in
 // the builder's instruction sequence.
 func (b *Builder) Load64(address Value) (Value, error) {
@@ -818,13 +859,14 @@ func (b *Builder) load64Order(address Value, order ir.ByteOrder) (Value, error) 
 	if err != nil {
 		return Value{}, err
 	}
-	if b == nil || b.returned || !b.valid(address) || address.Type().LaneBits != 64 && address.Type().LaneBits != NativeBits {
+	if b == nil || b.returned || !b.valid(address) || !addressType(address.Type()) {
 		return Value{}, ErrInvalidFunction
 	}
 	return b.append(instruction{Op: opLoad64, A: address.id, ByteOrder: order}), nil
 }
 
-// Store64 writes a uint64 to a valid, writable native address with the
+// Store64 writes a uint64 to a valid, writable address (native, 64 or 32
+// bits wide) with the
 // target's required alignment. Keep any Go-owned memory alive throughout
 // the access. This emits no write barrier and must not store Go pointers.
 func (b *Builder) Store64(address, value Value) error {
@@ -845,15 +887,16 @@ func (b *Builder) store64Order(address, value Value, order ir.ByteOrder) error {
 		return err
 	}
 	if b == nil || b.returned || !b.valid(address) || !b.valid(value) ||
-		address.Type().LaneBits != 64 && address.Type().LaneBits != NativeBits || value.Type().LaneBits != 64 {
+		!addressType(address.Type()) || value.Type() != ir.Scalar(64) {
 		return ErrInvalidFunction
 	}
 	b.append(instruction{Op: opStore64, A: address.id, B: value.id, ByteOrder: order})
 	return nil
 }
 
-// StorePointer stores a Go pointer or nil, a 64-bit value, at a valid,
-// writable, 8-byte aligned native address with Go's write barrier, as
+// StorePointer stores a Go pointer or nil, a native or 64-bit value, at a
+// valid, writable, 8-byte aligned address (native, 64 or 32 bits wide) with
+// Go's write barrier, as
 // compiled Go code stores a pointer into the heap (OpStorePointer). Lowering
 // supports it only where docs/ir.md §4.11 says; elsewhere Lower returns an
 // error wrapping ErrUnsupported.
@@ -871,14 +914,15 @@ func (b *Builder) StorePointer(address, value Value) error {
 		return err
 	}
 	if b == nil || b.returned || !b.valid(address) || !b.valid(value) ||
-		address.Type().LaneBits != 64 && address.Type().LaneBits != NativeBits || value.Type().LaneBits != 64 {
+		!addressType(address.Type()) || value.Type() != ir.Scalar(64) && value.Type() != ir.Native() {
 		return ErrInvalidFunction
 	}
 	b.append(instruction{Op: ir.OpStorePointer, A: address.id, B: value.id})
 	return nil
 }
 
-// Load8 reads one byte from a native address and zero-extends it to uint64.
+// Load8 reads one byte from an address (native, 64 or 32 bits wide) and
+// zero-extends it to uint64.
 func (b *Builder) Load8(address Value) (Value, error) {
 	if err := requireScalars("Load8", address); err != nil {
 		return Value{}, err
@@ -888,14 +932,15 @@ func (b *Builder) Load8(address Value) (Value, error) {
 	if err != nil {
 		return Value{}, err
 	}
-	if b == nil || b.returned || !b.valid(address) || address.Type().LaneBits != 64 && address.Type().LaneBits != NativeBits {
+	if b == nil || b.returned || !b.valid(address) || !addressType(address.Type()) {
 		return Value{}, ErrInvalidFunction
 	}
 	return b.append(instruction{Op: opLoad8, A: address.id}), nil
 }
 
-// Store8 writes the low byte of an 8-, 16-, 32-, or 64-bit value to a native
-// address. The address must remain valid for the write.
+// Store8 writes the low byte of an 8-, 16-, 32-, 64-bit or native value to
+// an address (native, 64 or 32 bits wide). The address must remain valid for
+// the write.
 func (b *Builder) Store8(address, value Value) error {
 	if err := requireScalars("Store8", address, value); err != nil {
 		return err
@@ -910,8 +955,8 @@ func (b *Builder) Store8(address, value Value) error {
 		return err
 	}
 	if b == nil || b.returned || !b.valid(address) || !b.valid(value) ||
-		address.Type().LaneBits != 64 && address.Type().LaneBits != NativeBits || !validScalarBits(value.Type().LaneBits) {
-		return fmt.Errorf("Store8: address value %d has width %d (want native width), data value %d has width %d (want 8, 16, 32, or 64): %w",
+		!addressType(address.Type()) || value.Type().Kind != ir.ScalarKind || !integerBits(value.Type().LaneBits) {
+		return fmt.Errorf("Store8: address value %d has width %d (want native, 64 or 32), data value %d has width %d (want 8, 16, 32, 64 or native): %w",
 			address.id, address.Type().LaneBits, value.id, value.Type().LaneBits, ErrInvalidFunction)
 	}
 	b.append(instruction{Op: opStore8, A: address.id, B: value.id, Bits: 8})
@@ -1083,8 +1128,8 @@ func (b *Builder) call(target Value, operation op, effect *abi.CallEffect, sig *
 	if err != nil {
 		return Value{}, err
 	}
-	if b == nil || b.returned || !b.valid(target) || target.Type().LaneBits != NativeBits {
-		return Value{}, ErrInvalidFunction
+	if b == nil || b.returned || !b.valid(target) || target.Type() != ir.Native() && target.Type() != ir.Scalar(64) {
+		return Value{}, fmt.Errorf("call target value %d has type %v (want native or 64 bits): %w", target.id, target.Type(), ErrInvalidFunction)
 	}
 	limit := backendMaxArgs
 	if operation == opCallGo {
@@ -1096,7 +1141,7 @@ func (b *Builder) call(target Value, operation op, effect *abi.CallEffect, sig *
 	ids := make([]int, 1, len(args)+1)
 	ids[0] = target.id
 	for _, arg := range args {
-		if !b.valid(arg) || arg.Type().LaneBits > 64 {
+		if !b.valid(arg) || !integerType(arg.Type()) {
 			return Value{}, ErrInvalidFunction
 		}
 		ids = append(ids, arg.id)
@@ -1204,7 +1249,7 @@ func (b *Builder) binary(operation op, x, y Value) (Value, error) {
 	if b.canAppend() {
 		tx, okx := b.operand(x)
 		ty, oky := b.operand(y)
-		if okx && oky && tx == ty && tx.Kind == ir.ScalarKind && tx.LaneBits <= 64 {
+		if okx && oky && tx == ty && tx.Kind == ir.ScalarKind && (tx.LaneBits <= 64 || tx.LaneBits == native) {
 			return b.appendScalar(operation, tx.LaneBits, x.id, y.id, 0, 2), nil
 		}
 	}
@@ -1274,8 +1319,8 @@ func (b *Builder) Return(values ...Value) error {
 			return fmt.Errorf("Return: %d values do not match the %d declared result words: %w", len(values), len(b.sig.Results), ErrInvalidFunction)
 		}
 		for i, v := range values {
-			if v.composite != nil || v.Type().Kind != ir.ScalarKind || v.Type().LaneBits > 64 {
-				return fmt.Errorf("Return: value %d of several is not a scalar of at most 64 bits: %w", i, ErrInvalidFunction)
+			if v.composite != nil || !integerType(v.Type()) {
+				return fmt.Errorf("Return: value %d of several is not a scalar of at most 64 bits or native: %w", i, ErrInvalidFunction)
 			}
 			if b != nil && b.sig.Results != nil && b.sig.Results[i].Bits != v.Type().LaneBits {
 				return fmt.Errorf("Return: value %d has %d bits; result word %d has %d: %w", i, v.Type().LaneBits, i, b.sig.Results[i].Bits, ErrInvalidFunction)
@@ -1755,16 +1800,16 @@ func compareWide(b *Builder, x Value, condition ir.BranchCondition, y Value) (Pr
 	}
 }
 
-// loadWide reads a little-endian 128-bit scalar from native memory.
+// loadWide reads a little-endian 128-bit scalar from memory.
 func loadWide(b *Builder, address Value) (Value, error) {
-	if !b.valid(address) || address.Type().LaneBits != 64 {
+	if !b.valid(address) || !addressType(address.Type()) {
 		return Value{}, ErrInvalidFunction
 	}
 	lo, err := b.load64Order(address, ir.ByteOrderLittleEndian)
 	if err != nil {
 		return Value{}, err
 	}
-	eight, err := b.Const(8)
+	eight, err := b.ConstBits(address.Type().LaneBits, 8)
 	if err != nil {
 		return Value{}, err
 	}
@@ -1779,15 +1824,15 @@ func loadWide(b *Builder, address Value) (Value, error) {
 	return compositeValue(lo, hi), nil
 }
 
-// storeWide writes a little-endian 128-bit scalar to native memory.
+// storeWide writes a little-endian 128-bit scalar to memory.
 func storeWide(b *Builder, address Value, value Value) error {
-	if !b.valid(address) || address.Type().LaneBits != 64 || !b.validComposite(value) {
+	if !b.valid(address) || !addressType(address.Type()) || !b.validComposite(value) {
 		return ErrInvalidFunction
 	}
 	if err := b.store64Order(address, wideLow(value), ir.ByteOrderLittleEndian); err != nil {
 		return err
 	}
-	eight, err := b.Const(8)
+	eight, err := b.ConstBits(address.Type().LaneBits, 8)
 	if err != nil {
 		return err
 	}

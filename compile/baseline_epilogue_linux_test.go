@@ -22,7 +22,7 @@ func keepAcrossBuild(callee uintptr) func(*n.Builder) {
 		for k := range vs {
 			vs[k] = b.Xor(b.Mul(x, b.Const(uint64(2*k+5))), b.Const(uint64(k)<<12))
 		}
-		s := b.CallC(b.ConstNative(callee), x)
+		s := b.CallC(b.ConstNative(uint64(callee)), x)
 		for k, v := range vs {
 			s = b.Add(b.ShiftLeft(s, uint8(k%3+1)), v)
 		}

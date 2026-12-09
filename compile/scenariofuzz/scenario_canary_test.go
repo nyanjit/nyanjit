@@ -51,9 +51,9 @@ func scenarioProgram17(seed int64, size int, env scenarioEnv) (*ir.SealedProgram
 	args := []n.Value{ctx, before, y, z, w, count}
 	var got n.Value
 	if env.goCall {
-		got = b.CallGo(b.ConstNative(uintptr(env.targets[0])), args...)
+		got = b.CallGo(b.ConstNative(uint64(env.targets[0])), args...)
 	} else {
-		target := b.Xor(ctx, b.ConstNative(uintptr(env.targets[0]^env.targets[0]^0x5555)))
+		target := b.Xor(ctx, b.ConstNative(uint64(env.targets[0]^env.targets[0]^0x5555)))
 		got = b.CallC(target, args...)
 	}
 	sum := b.CastUnsigned(got, 32)

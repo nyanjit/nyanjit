@@ -9,7 +9,6 @@ import (
 	n "github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 	"github.com/moriyoshi/nyanjit/ir"
 )
@@ -19,7 +18,7 @@ func zzEarly(np int) *ir.SealedProgram {
 	r := newRawIR()
 	pb := r.pb
 	entry := pb.Entry()
-	bits := uint8(builder.NativeBits)
+	bits := hostBits
 	native := ir.Scalar(bits)
 	base := pb.Param(entry, abi.Word{Bits: native.LaneBits})
 	count := pb.Param(entry, abi.Word{Bits: native.LaneBits})

@@ -185,22 +185,24 @@ const (
 func liveKernel(b *nyanjit.Builder) {
 	src, dst, seed, out := b.ParamNative(), b.ParamNative(), b.ParamNative(), b.ParamNative()
 	b.Store64(out, b.CastUnsigned(b.Load32(b.Load64(b.Add(out, b.ConstNative(8)))), 64))
+	// The live values are 64-bit data words, stored with Store64.
+	seed = b.CastUnsigned(seed, 64)
 	var ints []nyanjit.Value
 	for k := range wbLiveInts {
-		ints = append(ints, b.Add(b.Mul(seed, b.ConstNative(uintptr(2*k+3))), b.ConstNative(uintptr(k))))
+		ints = append(ints, b.Add(b.Mul(seed, b.Const(uint64(2*k+3))), b.Const(uint64(k))))
 	}
 	var floats []nyanjit.Value
 	for k := range wbLiveFloats {
-		floats = append(floats, b.FMul(b.FFromSigned(b.Add(seed, b.ConstNative(uintptr(k))), 64), b.Float64(1.5+float64(k))))
+		floats = append(floats, b.FMul(b.FFromSigned(b.Add(seed, b.Const(uint64(k))), 64), b.Float64(1.5+float64(k))))
 	}
 	for k, x := range append(append([]nyanjit.Value(nil), ints...), floats...) {
-		b.Store64(b.Add(out, b.ConstNative(uintptr(16+8*k))), x)
+		b.Store64(b.Add(out, b.ConstNative(uint64(16+8*k))), x)
 	}
 	b.StorePointer(dst, b.Load64(src))
 	b.StorePointer(src, b.ConstNative(0))
-	sum := b.ConstNative(0)
+	sum := b.Const(0)
 	for k, x := range ints {
-		sum = b.Add(sum, b.Mul(x, b.ConstNative(uintptr(k+1))))
+		sum = b.Add(sum, b.Mul(x, b.Const(uint64(k+1))))
 	}
 	fsum := b.Float64(0)
 	for _, x := range floats {
@@ -231,13 +233,13 @@ func vectorKernel(b *nyanjit.Builder) {
 	t := ir.Vec(2, 64)
 	var vs []nyanjit.Value
 	for k := range 4 {
-		v := b.VLoad(t, b.Add(vec, b.ConstNative(uintptr(16*k))))
+		v := b.VLoad(t, b.Add(vec, b.ConstNative(uint64(16*k))))
 		vs = append(vs, b.Add(v, v))
 	}
 	b.StorePointer(dst, b.Load64(src))
 	b.StorePointer(src, b.ConstNative(0))
 	for k, v := range vs {
-		b.VStore(b.Add(vec, b.ConstNative(uintptr(16*k))), b.Add(v, vs[(k+1)%4]))
+		b.VStore(b.Add(vec, b.ConstNative(uint64(16*k))), b.Add(v, vs[(k+1)%4]))
 	}
 	b.Return(f)
 }

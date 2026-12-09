@@ -35,7 +35,7 @@ func callJoinBuild(callee uintptr) func(*n.Builder) {
 			b.Set(v, b.Add(b.Get(v), b.Xor(b.Get(i), b.Const(uint64(k)+1))))
 		}
 		b.Branch(b.Compare(b.And(b.Get(i), b.Const(3)), ir.BranchNotEqual, sel), join)
-		r := b.CallC(b.ConstNative(callee), b.Get(i))
+		r := b.CallC(b.ConstNative(uint64(callee)), b.Get(i))
 		b.Set(acc, b.Add(b.Get(acc), r))
 		b.Bind(join)
 		b.Set(i, b.Add(b.Get(i), b.Const(1)))
@@ -63,7 +63,7 @@ func callJoinStraightBuild(callee uintptr) func(*n.Builder) {
 		}
 		join, tail := b.NewLabel(), b.NewLabel()
 		b.Branch(b.IsZero(b.And(x, b.Const(1))), join)
-		b.Set(acc, b.CallC(b.ConstNative(callee), x))
+		b.Set(acc, b.CallC(b.ConstNative(uint64(callee)), x))
 		b.Bind(join)
 		b.Set(acc, b.Add(b.Get(acc), b.Get(vs[5])))
 		b.Branch(b.IsZero(b.ShiftRight(x, 62)), tail)

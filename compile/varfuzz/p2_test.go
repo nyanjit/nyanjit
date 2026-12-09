@@ -41,7 +41,7 @@ func prog2(tg *Targets) *n.Builder {
 	t21 := qL4[1]
 	_ = t21
 	b.Enter()
-	t22 := b.CallGo(b.ConstNative(tg.goFn[1]), b.ConstBits(64, 0x0))
+	t22 := b.CallGo(b.ConstNative(uint64(tg.goFn[1])), b.ConstBits(64, 0x0))
 	_ = t22
 	kL4 := b.Sub(t20, b.ConstBits(64, 1))
 	xL4 := b.ConstBits(32, 0x0)

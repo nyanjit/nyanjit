@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/moriyoshi/nyanjit/builder"
+	"github.com/moriyoshi/nyanjit/ir"
 )
 
 // FuzzScopedVars checks scoped mutable variables against one AST interpreter.
@@ -201,6 +201,6 @@ func makeNativeCalls(p *Program) {
 	}
 	visit(p.root.body)
 	p.ntemps++
-	p.root.body = append(p.root.body, &Stmt{kind: "call", ck: 2, t: &Temp{id: p.ntemps, bits: 64}, args: []*Expr{{op: "cast", bits: builder.NativeBits, a: &Expr{op: "get", bits: 64, v: p.hash}}}})
+	p.root.body = append(p.root.body, &Stmt{kind: "call", ck: 2, t: &Temp{id: p.ntemps, bits: 64}, args: []*Expr{{op: "cast", bits: ir.NativeWidth, a: &Expr{op: "get", bits: 64, v: p.hash}}}})
 	p.hasCall, p.goCalls = true, false
 }

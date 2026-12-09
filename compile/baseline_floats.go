@@ -76,8 +76,7 @@ func baselineCall(architecture string, kind abi.CallKind, flavor abi.Flavor, cou
 // float result requires every returned value to have its width.
 func (e *baselineEngine) checkFloats() error {
 	e.options.setEntry(e.entrySignature())
-	typed := func(k int) bool { return k < len(e.paramTypes) && e.paramTypes[k] != nil }
-	if err := validateEntrySignature(e.options.signature, e.options, typed); err != nil {
+	if err := validateEntrySignature(e.options.signature, e.options); err != nil {
 		return err
 	}
 	f := &e.floatEntry

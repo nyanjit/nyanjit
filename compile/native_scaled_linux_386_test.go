@@ -30,11 +30,11 @@ func TestNativeScaledAddress386(t *testing.T) {
 	} {
 		t.Run(strconv.FormatUint(tc.scale, 10)+"_"+strconv.FormatUint(uint64(tc.base), 16), func(t *testing.T) {
 			b := builder.NewBuilder()
-			base, err := b.ConstNative(tc.base)
+			base, err := b.ConstNative(uint64(tc.base))
 			if err != nil {
 				t.Fatal(err)
 			}
-			index, err := b.ConstNative(tc.index)
+			index, err := b.ConstNative(uint64(tc.index))
 			if err != nil {
 				t.Fatal(err)
 			}

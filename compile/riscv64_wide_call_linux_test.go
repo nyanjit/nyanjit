@@ -26,7 +26,7 @@ func TestRISCV64WideValueLiveAcrossCCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, err := b.ConstNative(address)
+	target, err := b.ConstNative(uint64(address))
 	if err != nil {
 		t.Fatal(err)
 	}

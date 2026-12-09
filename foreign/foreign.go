@@ -134,7 +134,7 @@ func Call(b *nyanjit.Builder, target ForeignFunc, args ...nyanjit.Value) (nyanji
 	if b == nil {
 		return nyanjit.Value{}, backend.ErrInvalidFunction
 	}
-	address := b.ConstNative(target.address)
+	address := b.ConstNative(uint64(target.address))
 	var results []nyanjit.Value
 	if target.effect != nil {
 		results = b.CallWithEffect(address, *target.effect, args...)

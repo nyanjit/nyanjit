@@ -123,16 +123,18 @@ func buildGame(b *nyanjit.Builder, bridge terminalBridge) {
 		labels[name] = next
 		return next
 	}
+	// Symbols are native addresses; the state words are 64-bit, so an
+	// index is cast to the native width before it offsets an address.
 	address := func(field int) nyanjit.Value {
-		return b.Add(b.Symbol("state"), b.Const(uint64(field)))
+		return b.Add(b.Symbol("state"), b.ConstNative(uint64(field)))
 	}
 	load := func(field int) nyanjit.Value { return b.Load64(address(field)) }
 	store := func(field int, value nyanjit.Value) { b.Store64(address(field), value) }
 	board := func(index nyanjit.Value) nyanjit.Value {
-		return b.Symbol("board").Add(index)
+		return b.Symbol("board").Add(b.CastNative(index))
 	}
 	segment := func(index nyanjit.Value) nyanjit.Value {
-		return b.Symbol("segments").Add(index.MulConst(8))
+		return b.Symbol("segments").Add(b.CastNative(index).MulConst(8))
 	}
 	cellAt := func(index nyanjit.Value) nyanjit.Value { return b.Load8(board(index)) }
 	putAt := func(index, value nyanjit.Value) { b.Store8(board(index), value) }

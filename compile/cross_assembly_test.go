@@ -8,7 +8,6 @@ import (
 
 	"github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 	"github.com/moriyoshi/nyanjit/ir"
 )
@@ -118,9 +117,6 @@ func TestCrossAssemblyControlAndSpills(t *testing.T) {
 }
 
 func TestCrossAssemblyCallsUseTargetABI(t *testing.T) {
-	if builder.NativeBits != 64 {
-		t.Skip("call addresses in this Builder use the host native width")
-	}
 	for _, architecture := range []string{"amd64", "arm64", "riscv64", "ppc64le"} {
 		for _, flavor := range []abi.Flavor{abi.C, abi.Go} {
 			b := nyanjit.NewBuilder()

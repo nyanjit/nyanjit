@@ -51,11 +51,11 @@ func Test386VectorSpillPreservesCalleeRegisters(t *testing.T) {
 		in, out := b.ParamNative(), b.ParamNative()
 		values := make([]n.Value, live)
 		for k := range values {
-			values[k] = b.VLoad(ir.Vec(4, 32), b.Add(in, b.ConstNative(uintptr(k*16))))
+			values[k] = b.VLoad(ir.Vec(4, 32), b.Add(in, b.ConstNative(uint64(k*16))))
 		}
-		called := b.CallC(b.ConstNative(leafEntry))
+		called := b.CallC(b.ConstNative(uint64(leafEntry)))
 		for k, v := range values {
-			b.VStore(b.Add(out, b.ConstNative(uintptr(k*16))), v)
+			b.VStore(b.Add(out, b.ConstNative(uint64(k*16))), v)
 		}
 		b.Return(called)
 		p, err := testFinishRaw(b)

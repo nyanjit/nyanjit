@@ -10,7 +10,6 @@ import (
 	"github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/goregister"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 	"github.com/moriyoshi/nyanjit/ir"
 )
@@ -221,8 +220,8 @@ func TestStackAreaManagedLargeFrames(t *testing.T) {
 // an area is live across them (stack_address_check_test.go has the rule):
 // this one stores to its area before the call and keeps nothing.
 func TestStackAreaManagedCalls(t *testing.T) {
-	if builder.NativeBits != 64 {
-		t.Skip("cross-target fixture uses 64-bit builder addresses")
+	if hostBits != 64 {
+		t.Skip("StackData binds the program to this host's pointer width; the fixture lowers for 64-bit targets")
 	}
 	p := finished(t, func(b *nyanjit.Builder) {
 		x := b.Param()
@@ -310,8 +309,8 @@ func TestStackAreaAlignedAddress(t *testing.T) {
 // Hardened code clamps a checked index into a stack area on its success
 // edge, at both tiers, as it does for every Data index.
 func TestStackAreaHardenClamp(t *testing.T) {
-	if builder.NativeBits != 64 {
-		t.Skip("cross-target fixture uses 64-bit builder addresses")
+	if hostBits != 64 {
+		t.Skip("StackData binds the program to this host's pointer width; the fixture lowers for 64-bit targets")
 	}
 	p := finished(t, func(b *nyanjit.Builder) {
 		i := b.Param()
@@ -425,7 +424,7 @@ func TestStackAreaManagedFrameLimit(t *testing.T) {
 // platform stack and in a workspace, the address is aligned, and stores to
 // the area's last word and to the areas around it do not overlap.
 func TestStackAreaOverAlignedAddress(t *testing.T) {
-	bits := uint8(builder.NativeBits)
+	bits := hostBits
 	for _, align := range []int{8, 16, 32, 64, 256, 2048} {
 		areas := []ir.StackArea{{Bytes: 3, Align: 1}, {Bytes: 40, Align: align}, {Bytes: 8, Align: 4}}
 		p := stackFixtureProgramAreas(t, bits, areas, func(fx *stackFixture) {

@@ -16,7 +16,6 @@ import (
 	"github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 	"github.com/moriyoshi/nyanjit/ir"
 )
@@ -70,7 +69,7 @@ func TestHardenScalarAndFloatBits(t *testing.T) {
 				lo, hi, err := c.CallPair(execution.Words(x)...)
 				// Words passes logical uint64 on 386 as two words; narrow parameters
 				// occupy one word instead.
-				if builder.NativeBits == 32 && w <= 32 {
+				if hostBits == 32 && w <= 32 {
 					lo, hi, err = c.CallPair(uintptr(x))
 				}
 				if err != nil || execution.Wide(lo, hi) != want(x) {
@@ -83,9 +82,9 @@ func TestHardenScalarAndFloatBits(t *testing.T) {
 }
 
 func TestHardenCheckedIndex(t *testing.T) {
-	for _, width := range []uint8{builder.NativeBits, 64} {
+	for _, width := range []uint8{hostBits, 64} {
 		b := nyanjit.NewBuilder()
-		a, i, count := b.ParamBits(width), b.ParamBits(width), b.ParamBits(width)
+		a, i, count := addressParam(b, width), addressParam(b, width), addressParam(b, width)
 		bad := b.NewLabel()
 		address := b.IndexedAddress(a, i, count, 8, bad)
 		b.Return(b.Load64(address))
@@ -112,7 +111,7 @@ func TestHardenCheckedIndex(t *testing.T) {
 		data := []uint64{0xaabbccdd, 0x12345678}
 		for _, test := range []struct{ index, count, want uint64 }{{0, 2, data[0]}, {1, 2, data[1]}, {2, 2, 0xdead}, {0, 0, 0xdead}, {^uint64(0), 2, 0xdead}} {
 			var args []uintptr
-			if width == builder.NativeBits {
+			if width == hostBits {
 				args = execution.Words(&data[0], uintptr(test.index), uintptr(test.count))
 			} else {
 				args = execution.Words(uint64(uintptr(unsafe.Pointer(&data[0]))), test.index, test.count)
@@ -125,7 +124,7 @@ func TestHardenCheckedIndex(t *testing.T) {
 		}
 		// A zero-length nil slice takes the failure edge without accessing memory.
 		var args []uintptr
-		if width == builder.NativeBits {
+		if width == hostBits {
 			args = []uintptr{0, 0, 0}
 		} else {
 			args = execution.Words(uint64(0), uint64(0), uint64(0))
@@ -306,7 +305,7 @@ func hardeningGoCallback(x uint64) uint64 {
 func TestHardenManagedCallbackUnwind(t *testing.T) {
 	b := nyanjit.NewBuilder()
 	x := b.Param()
-	b.Return(b.CallGo(b.ConstNative(reflect.ValueOf(hardeningGoCallback).Pointer()), x))
+	b.Return(b.CallGo(b.ConstNative(uint64(reflect.ValueOf(hardeningGoCallback).Pointer())), x))
 	p, err := b.Finish()
 	if err != nil {
 		t.Fatal(err)
@@ -364,9 +363,6 @@ func TestHardenCompareImmediateEdges(t *testing.T) {
 }
 
 func TestHardenControlReportIncludesClampedArgument(t *testing.T) {
-	if builder.NativeBits != 64 {
-		t.Skip("cross-target fixture uses 64-bit builder addresses")
-	}
 	b := nyanjit.NewBuilder()
 	base, index, count := b.ParamNative(), b.ParamNative(), b.ParamNative()
 	bad := b.NewLabel()

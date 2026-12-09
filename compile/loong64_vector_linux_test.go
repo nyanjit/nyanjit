@@ -51,18 +51,18 @@ func TestLoong64MixedFPVectorPressureAndCalls(t *testing.T) {
 						in, out, x := b.ParamNative(), b.ParamNative(), b.ParamBits(fpBits)
 						vectors := make([]n.Value, live)
 						for k := range vectors {
-							vectors[k] = b.VLoad(ir.Vec(2, 64), b.Add(in, b.ConstNative(uintptr(k*16))))
+							vectors[k] = b.VLoad(ir.Vec(2, 64), b.Add(in, b.ConstNative(uint64(k*16))))
 						}
 						floats := make([]n.Value, fpLive)
 						var want uint64
 						for k := range floats {
 							floats[k] = b.FAdd(x, fpConstant(b, fpBits, float64(k+1)))
-							b.StoreBits(b.Add(out, b.ConstNative(uintptr(512+k*8))), floats[k])
+							b.StoreBits(b.Add(out, b.ConstNative(uint64(512+k*8))), floats[k])
 							want ^= fpBitsValue(fpBits, float64(k+3))
 						}
 						result := b.Const(0)
 						if kind == "managed-Go" {
-							result = b.CallGo(b.ConstNative(reflect.ValueOf(fpGrowAndGC).Pointer()), b.Const(42))
+							result = b.CallGo(b.ConstNative(uint64(reflect.ValueOf(fpGrowAndGC).Pointer())), b.Const(42))
 							want ^= 42
 						} else if kind != "leaf" {
 							// Destroy all volatile scalar FP values, and all 128 bits of
@@ -88,11 +88,11 @@ func TestLoong64MixedFPVectorPressureAndCalls(t *testing.T) {
 							if err != nil {
 								t.Fatal(err)
 							}
-							result = b.CallC(b.ConstNative(entry))
+							result = b.CallC(b.ConstNative(uint64(entry)))
 							want ^= 42
 						}
 						for k, v := range vectors {
-							b.VStore(b.Add(out, b.ConstNative(uintptr(16*k))), v)
+							b.VStore(b.Add(out, b.ConstNative(uint64(16*k))), v)
 						}
 						for _, v := range floats {
 							result = b.Xor(result, b.CastUnsigned(v, 64))
@@ -235,11 +235,11 @@ func TestLoong64LSXManagedFrameBoundary(t *testing.T) {
 		in, out := b.ParamNative(), b.ParamNative()
 		values := make([]n.Value, live)
 		for k := range values {
-			values[k] = b.VLoad(ir.Vec(4, 32), b.Add(in, b.ConstNative(uintptr(16*k))))
+			values[k] = b.VLoad(ir.Vec(4, 32), b.Add(in, b.ConstNative(uint64(16*k))))
 		}
-		called := b.CallGo(b.ConstNative(reflect.ValueOf(fpGrowAndGC).Pointer()), b.Const(42))
+		called := b.CallGo(b.ConstNative(uint64(reflect.ValueOf(fpGrowAndGC).Pointer())), b.Const(42))
 		for k, v := range values {
-			b.VStore(b.Add(out, b.ConstNative(uintptr(16*k))), v)
+			b.VStore(b.Add(out, b.ConstNative(uint64(16*k))), v)
 		}
 		b.Return(called)
 		p, err := testFinishRaw(b)
@@ -403,18 +403,18 @@ func TestLoong64MixedFPVectorPressureAndCallsWithoutSplitPrologues(t *testing.T)
 						in, out, x := b.ParamNative(), b.ParamNative(), b.ParamBits(fpBits)
 						vectors := make([]n.Value, live)
 						for k := range vectors {
-							vectors[k] = b.VLoad(ir.Vec(2, 64), b.Add(in, b.ConstNative(uintptr(k*16))))
+							vectors[k] = b.VLoad(ir.Vec(2, 64), b.Add(in, b.ConstNative(uint64(k*16))))
 						}
 						floats := make([]n.Value, fpLive)
 						var want uint64
 						for k := range floats {
 							floats[k] = b.FAdd(x, fpConstant(b, fpBits, float64(k+1)))
-							b.StoreBits(b.Add(out, b.ConstNative(uintptr(512+k*8))), floats[k])
+							b.StoreBits(b.Add(out, b.ConstNative(uint64(512+k*8))), floats[k])
 							want ^= fpBitsValue(fpBits, float64(k+3))
 						}
 						result := b.Const(0)
 						if kind == "managed-Go" {
-							result = b.CallGo(b.ConstNative(reflect.ValueOf(fpGrowAndGC).Pointer()), b.Const(42))
+							result = b.CallGo(b.ConstNative(uint64(reflect.ValueOf(fpGrowAndGC).Pointer())), b.Const(42))
 							want ^= 42
 						} else if kind != "leaf" {
 							// Destroy all volatile scalar FP values, and all 128 bits of
@@ -440,11 +440,11 @@ func TestLoong64MixedFPVectorPressureAndCallsWithoutSplitPrologues(t *testing.T)
 							if err != nil {
 								t.Fatal(err)
 							}
-							result = b.CallC(b.ConstNative(entry))
+							result = b.CallC(b.ConstNative(uint64(entry)))
 							want ^= 42
 						}
 						for k, v := range vectors {
-							b.VStore(b.Add(out, b.ConstNative(uintptr(16*k))), v)
+							b.VStore(b.Add(out, b.ConstNative(uint64(16*k))), v)
 						}
 						for _, v := range floats {
 							result = b.Xor(result, b.CastUnsigned(v, 64))
@@ -522,11 +522,11 @@ func TestLoong64LSXManagedFrameBoundaryWithoutSplitPrologues(t *testing.T) {
 		in, out := b.ParamNative(), b.ParamNative()
 		values := make([]n.Value, live)
 		for k := range values {
-			values[k] = b.VLoad(ir.Vec(4, 32), b.Add(in, b.ConstNative(uintptr(16*k))))
+			values[k] = b.VLoad(ir.Vec(4, 32), b.Add(in, b.ConstNative(uint64(16*k))))
 		}
-		called := b.CallGo(b.ConstNative(reflect.ValueOf(fpGrowAndGC).Pointer()), b.Const(42))
+		called := b.CallGo(b.ConstNative(uint64(reflect.ValueOf(fpGrowAndGC).Pointer())), b.Const(42))
 		for k, v := range values {
-			b.VStore(b.Add(out, b.ConstNative(uintptr(16*k))), v)
+			b.VStore(b.Add(out, b.ConstNative(uint64(16*k))), v)
 		}
 		b.Return(called)
 		p, err := testFinishRaw(b)

@@ -195,7 +195,7 @@ func TestValueParamsManagedCallback(t *testing.T) {
 	}
 	b := n.NewBuilder()
 	s := n.PointerParam[structParamRecord](b)
-	target := b.ConstNative(reflect.ValueOf(structParamGC).Pointer())
+	target := b.ConstNative(uint64(reflect.ValueOf(structParamGC).Pointer()))
 	result := b.CallGo(target, b.Const(64))
 	// The base pointer must survive stack growth and GC before this read.
 	b.Return(b.Add(s.Field("Wide"), result))

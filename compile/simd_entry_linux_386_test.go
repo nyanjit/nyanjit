@@ -19,7 +19,7 @@ func TestSIMD386TypedEntryCAndGoABI(t *testing.T) {
 	}
 	for _, flavor := range []abi.Flavor{abi.C, abi.Go} {
 		b := nyanjit.NewBuilder()
-		p, count := b.ParamNative(), b.ParamNative()
+		p, count := b.ParamNative(), b.ParamBits(32)
 		label := b.NewLabel()
 		shape := ir.Vec(16, 8)
 		// The vector and count cross the edge by dominance.

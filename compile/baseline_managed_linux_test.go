@@ -92,7 +92,7 @@ func managedLive(goAddress, cAddress uintptr) func(b *n.Builder) {
 		loop := b.NewLabel()
 		b.Jump(loop)
 		b.Bind(loop)
-		c := b.CallGo(b.ConstNative(goAddress), b.Add(b.Get(acc), b.Get(i)))
+		c := b.CallGo(b.ConstNative(uint64(goAddress)), b.Add(b.Get(acc), b.Get(i)))
 		b.Set(acc, b.Xor(c, b.Get(i)))
 		b.Set(i, b.Add(b.Get(i), b.Const(1)))
 		b.Branch(b.CompareImmediate(b.Get(i), ir.BranchBelow, 4), loop)
@@ -101,7 +101,7 @@ func managedLive(goAddress, cAddress uintptr) func(b *n.Builder) {
 			sum = b.Add(sum, v)
 		}
 		if cAddress != 0 {
-			sum = b.CallC(b.ConstNative(cAddress), sum, live[1], b.Const(5))
+			sum = b.CallC(b.ConstNative(uint64(cAddress)), sum, live[1], b.Const(5))
 		}
 		b.Return(b.Add(sum, b.FToUnsigned(f, 64)))
 	}
@@ -241,7 +241,7 @@ func TestBaselineManagedReentry(t *testing.T) {
 				base := b.NewLabel()
 				live := b.Mul(x, b.Const(7))
 				b.Branch(b.IsZero(x), base)
-				r := b.CallGo(b.ConstNative(reenter), x)
+				r := b.CallGo(b.ConstNative(uint64(reenter)), x)
 				b.Return(b.Add(r, live))
 				b.Bind(base)
 				b.Return(b.Const(1))
@@ -282,7 +282,7 @@ func TestBaselineManagedLeafPreserves(t *testing.T) {
 	const count = 24
 	vars := make([]n.Var, count)
 	for k := range vars {
-		vars[k] = b.Var(b.Add(x, b.ConstNative(uintptr(k))))
+		vars[k] = b.Var(b.Add(x, b.ConstNative(uint64(k))))
 	}
 	loop, done := b.NewLabel(), b.NewLabel()
 	b.Jump(loop)

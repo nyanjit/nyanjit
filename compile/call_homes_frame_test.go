@@ -38,7 +38,7 @@ func callLoopVars(t *testing.T, n int, syscall bool) *ir.SealedProgram {
 	if syscall {
 		r = must(b.Syscall(must(b.Const(39))))
 	} else {
-		r = must(b.CallC(must(b.ConstBits(builder.NativeBits, 0x123450)), must(b.Get(vars[n-1]))))
+		r = must(b.CallC(must(b.ConstBits(ir.NativeWidth, 0x123450)), must(b.Get(vars[n-1]))))
 	}
 	for i := range vars {
 		b.Set(vars[i], must(b.Add(must(b.Xor(must(b.Get(vars[i])), r)), must(b.Get(vars[(i+1)%n])))))

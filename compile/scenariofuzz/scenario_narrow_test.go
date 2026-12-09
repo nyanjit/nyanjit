@@ -80,7 +80,7 @@ func scenarioProgram19(seed int64, size int, env scenarioEnv) (*ir.SealedProgram
 	target := b.Xor(ctx, b.ConstNative(0x5555))
 	var called n.Value
 	if env.goCall {
-		called = b.CallGo(b.ConstNative(uintptr(env.targets[0])), args...)
+		called = b.CallGo(b.ConstNative(uint64(env.targets[0])), args...)
 	} else {
 		called = floatCall(b, target, env.floats[0], args...)
 	}

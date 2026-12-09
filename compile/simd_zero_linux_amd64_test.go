@@ -30,7 +30,7 @@ func TestSIMDGoZeroRegister(t *testing.T) {
 		shape := ir.Vec(16, 8)
 		values := make([]nyanjit.Value, 13)
 		for i := range values {
-			values[i] = b.VLoad(shape, b.Add(p, b.ConstNative(uintptr(i*16))))
+			values[i] = b.VLoad(shape, b.Add(p, b.ConstNative(uint64(i*16))))
 		}
 		r := values[0]
 		for _, v := range values[1:] {

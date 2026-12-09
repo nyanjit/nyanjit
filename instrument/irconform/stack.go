@@ -112,14 +112,14 @@ func stackCases() []Case {
 		words := nyanjit.StackData[[2]uint64](b)
 		fail := b.NewLabel()
 		for k := uint64(0); k < 3; k++ {
-			bytes.Index(b.ConstNative(uintptr(k)), fail).Store(b.CastUnsigned(b.Add(x, b.Const(k)), 8))
+			bytes.Index(b.ConstNative(uint64(k)), fail).Store(b.CastUnsigned(b.Add(x, b.Const(k)), 8))
 		}
 		words.At("[0]").Store(y)
 		words.At("[1]").Store(b.Xor(x, y))
-		misaligned := b.CastUnsigned(b.And(words.Addr(), b.ConstNative(unsafe.Alignof(uint64(0))-1)), 64)
+		misaligned := b.CastUnsigned(b.And(words.Addr(), b.ConstNative(uint64(unsafe.Alignof(uint64(0))-1))), 64)
 		sum := b.Add(words.Field("[0]"), words.Field("[1]"))
 		for k := uint64(0); k < 3; k++ {
-			sum = b.Add(sum, b.CastUnsigned(bytes.Index(b.ConstNative(uintptr(k)), fail).Load(), 64))
+			sum = b.Add(sum, b.CastUnsigned(bytes.Index(b.ConstNative(uint64(k)), fail).Load(), 64))
 		}
 		b.Return(b.Or(b.ShiftLeft(misaligned, 56), sum))
 		b.Bind(fail)
@@ -134,7 +134,7 @@ func stackCases() []Case {
 // every address's misaligned low bits, shifted to the top byte, plus the
 // sum of what it stores and loads back through each area.
 func stackAligned() (*ir.SealedProgram, error) {
-	bits := nativeBits
+	bits := ir.NativeWidth
 	p := &ir.Program{}
 	add := func(ins ir.Instruction) int {
 		p.Instructions = append(p.Instructions, ins)

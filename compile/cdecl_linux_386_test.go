@@ -112,9 +112,9 @@ func Test386CdeclMixedOutgoing(t *testing.T) {
 		live := caller.ParamBits(64)
 		var called nyanjit.Value
 		if flavor == abi.C {
-			called = caller.CallC(caller.ConstNative(address), caller.ConstNative(3), live, caller.ConstBits(32, 5))
+			called = caller.CallC(caller.ConstNative(uint64(address)), caller.ConstNative(3), live, caller.ConstBits(32, 5))
 		} else {
-			called = caller.CallGo(caller.ConstNative(address), caller.ConstNative(3), live, caller.ConstBits(32, 5))
+			called = caller.CallGo(caller.ConstNative(uint64(address)), caller.ConstNative(3), live, caller.ConstBits(32, 5))
 		}
 		caller.Return(caller.Add(called, live))
 		p := cdeclProgram(t, caller)
@@ -165,7 +165,7 @@ func cdeclGrow386(depth uint32, value uint64) uint64 {
 func Test386CdeclManagedOddWords(t *testing.T) {
 	b := nyanjit.NewBuilder()
 	depth, value := b.ParamNative(), b.ParamBits(64)
-	called := b.CallGo(b.ConstNative(reflect.ValueOf(cdeclGrow386).Pointer()), depth, value)
+	called := b.CallGo(b.ConstNative(uint64(reflect.ValueOf(cdeclGrow386).Pointer())), depth, value)
 	b.Return(b.Add(called, value)) // Keep a paired value live across stack growth.
 	p := cdeclProgram(t, b)
 	code, err := nyanjit.Compile(p, managedSpec(), compile.Func{ABI: abi.Go, Context: compile.ContextGoManaged, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 640}, AssumePointerFree: true})
@@ -187,7 +187,7 @@ func Test386CdeclMixedControlEntry(t *testing.T) {
 		b := nyanjit.NewBuilder()
 		a, w, c := b.ParamNative(), b.ParamBits(64), b.ParamNative()
 		label := b.NewLabel()
-		called := b.CallGo(b.ConstNative(reflect.ValueOf(cdeclGrow386).Pointer()), a, w)
+		called := b.CallGo(b.ConstNative(uint64(reflect.ValueOf(cdeclGrow386).Pointer())), a, w)
 		sum := b.Add(called, b.CastUnsigned(c, 64))
 		// sum crosses the edge by dominance.
 		b.Jump(label)
@@ -299,7 +299,7 @@ func cdeclGoSubwords(a uint8, b uint16, c uint8, d uint32) uint32 {
 func Test386CdeclGoSubwords(t *testing.T) {
 	b := nyanjit.NewBuilder()
 	sig := abi.Signature{Params: []abi.Word{{Bits: 8}, {Bits: 16}, {Bits: 8}, {Bits: 32}}, Results: []abi.Word{{Bits: 32}}}
-	called := b.Call(abi.Go, b.ConstNative(reflect.ValueOf(cdeclGoSubwords).Pointer()), sig, b.ConstBits(8, 1), b.ConstBits(16, 0x200), b.ConstBits(8, 3), b.ConstBits(32, 4))
+	called := b.Call(abi.Go, b.ConstNative(uint64(reflect.ValueOf(cdeclGoSubwords).Pointer())), sig, b.ConstBits(8, 1), b.ConstBits(16, 0x200), b.ConstBits(8, 3), b.ConstBits(32, 4))
 	b.Return(b.CastUnsigned(called[0], 64))
 	p := cdeclProgram(t, b)
 	fn := compile.Func{ABI: abi.Go, Context: compile.ContextGoManaged, AssumePointerFree: true, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 640}}

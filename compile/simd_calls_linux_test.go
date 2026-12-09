@@ -48,7 +48,7 @@ func TestSIMDLiveAcrossCAndGoCalls(t *testing.T) {
 					shape := ir.Vec(16, 8)
 					values := make([]nyanjit.Value, n)
 					for i := range values {
-						values[i] = b.VLoad(shape, b.Add(p, b.ConstNative(uintptr(i*16))))
+						values[i] = b.VLoad(shape, b.Add(p, b.ConstNative(uint64(i*16))))
 					}
 					var called nyanjit.Value
 					if kind == "managed-go" {
@@ -60,7 +60,7 @@ func TestSIMDLiveAcrossCAndGoCalls(t *testing.T) {
 						}
 					}
 					for i, v := range values {
-						b.VStore(b.Add(out, b.ConstNative(uintptr(i*16))), b.Add(v, b.Splat(shape, b.LiteralBits(8, 1))))
+						b.VStore(b.Add(out, b.ConstNative(uint64(i*16))), b.Add(v, b.Splat(shape, b.LiteralBits(8, 1))))
 					}
 					b.Return(called)
 					program, err := testFinishRaw(b)

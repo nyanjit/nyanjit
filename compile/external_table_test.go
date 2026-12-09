@@ -484,14 +484,11 @@ func TestExternalPi4InLeafCompare(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("execution needs Linux")
 	}
-	native := uint8(strconv.IntSize)
 	for _, swap := range []bool{false, true} {
 		b := builder.NewBuilder()
-		x, _ := b.ParamBits(native)
+		// The parameter and the Symbol are both native.
+		x, _ := b.ParamNative()
 		table, _ := b.Symbol(ir.MathPi4Symbol)
-		if native != 64 {
-			table, _ = b.CastUnsigned(table, native)
-		}
 		left, right := x, table
 		if swap {
 			left, right = table, x
@@ -504,11 +501,11 @@ func TestExternalPi4InLeafCompare(t *testing.T) {
 		if err := b.Branch(predicate, equal); err != nil {
 			t.Fatal(err)
 		}
-		two, _ := b.ConstBits(native, 2)
+		two, _ := b.Const(2)
 		b.Return(two)
 		b.Bind(equal)
 		// Read word 1 through the parameter, which equals the address here.
-		eight, _ := b.ConstBits(native, 8)
+		eight, _ := b.ConstNative(8)
 		at, _ := b.Add(x, eight)
 		word, _ := b.Load64(at)
 		b.Return(word)

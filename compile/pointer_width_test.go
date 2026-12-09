@@ -2,20 +2,22 @@ package compile_test
 
 import (
 	"errors"
+	"strconv"
 	"testing"
 
 	n "github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/compile"
+	"github.com/moriyoshi/nyanjit/ir"
 )
 
 type pointerWidthRecord struct{ A, B uint64 }
 
 // TestWordPointerWidth checks the WordPointer width rule in every pipeline:
-// a WordPointer word of other than the target's pointer width is an
-// invalid function, at an entry or a call, except an entry parameter with
-// a ParameterTypes entry, which a 64-bit host records at 64 bits and a
-// 32-bit target lowers as a 64-bit integer word.
+// a fixed WordPointer word of other than the target's pointer width is an
+// invalid function, at an entry or a call; a native one is the target's.
+// A Data view's parameter is a native word, and the program's
+// HostPointerBits binds it to the width of the process that built it.
 func TestWordPointerWidth(t *testing.T) {
 	p64 := abi.Word{Kind: abi.WordPointer, Bits: 64}
 	p32 := abi.Word{Kind: abi.WordPointer, Bits: 32}
@@ -41,10 +43,22 @@ func TestWordPointerWidth(t *testing.T) {
 			b.Results(p32)
 			b.Return(v[0])
 		}, true},
+		{"native pointer words on 386", "386", func(b *n.Builder) {
+			pn := abi.Word{Kind: abi.WordPointer, Bits: ir.NativeWidth}
+			v := b.Call(abi.Go, b.ConstNative(0x1000), abi.Signature{Params: []abi.Word{pn}, Results: []abi.Word{pn}}, b.ParamWord(pn))
+			b.Results(pn)
+			b.Return(v[0])
+		}, true},
+		// A PointerParam embeds this host's layouts (HostPointerBits), so
+		// it lowers for 386 only when built by a 32-bit process.
 		{"PointerParam from this host on 386", "386", func(b *n.Builder) {
 			d := n.PointerParam[pointerWidthRecord](b)
 			b.Return(d.Field("B"))
-		}, true},
+		}, strconv.IntSize == 32},
+		{"PointerParam from this host on amd64", "amd64", func(b *n.Builder) {
+			d := n.PointerParam[pointerWidthRecord](b)
+			b.Return(d.Field("B"))
+		}, strconv.IntSize == 64},
 	}
 	pipelines := []struct {
 		name string

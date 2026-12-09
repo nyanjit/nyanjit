@@ -30,7 +30,7 @@ func Test386ManagedEntryCallsGo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, err := b.ConstNative(reflect.ValueOf(go386AddSeven).Pointer())
+	target, err := b.ConstNative(uint64(reflect.ValueOf(go386AddSeven).Pointer()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func Test386ManagedEntriesCallC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, err := b.ConstNative(address)
+	target, err := b.ConstNative(uint64(address))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func Test386MaximumGoCallArity(t *testing.T) {
 		t.Skip("runtime module layout is unsupported")
 	}
 	b := builder.NewBuilder()
-	target, err := b.ConstNative(reflect.ValueOf(go386NineArguments).Pointer())
+	target, err := b.ConstNative(uint64(reflect.ValueOf(go386NineArguments).Pointer()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func Test386ManagedCToGoCallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, err := b.ConstNative(callback)
+	target, err := b.ConstNative(uint64(callback))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,8 +2,6 @@ package scenariofuzz
 
 import (
 	"slices"
-	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/moriyoshi/nyanjit/backend/abi"
@@ -199,15 +197,6 @@ func TestFrameTableOracleFaults(t *testing.T) {
 			archs = frameArchs
 		}
 		for _, arch := range archs {
-			// A checkpoint's operands have the target's pointer width, so
-			// a process's Builder cannot build the edge checkpoint programs
-			// for a target of another pointer width until it emits native
-			// widths.
-			if (arch == "386") != (strconv.IntSize == 32) && slices.ContainsFunc(fault.programs, func(name string) bool {
-				return strings.HasPrefix(name, "edge/checkpoint") || name == "edge/resume-only"
-			}) {
-				continue
-			}
 			for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
 				target, err := compile.NewTarget(compile.TargetSpec{Architecture: arch, Tier: tier})
 				if err != nil {

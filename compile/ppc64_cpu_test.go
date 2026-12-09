@@ -7,7 +7,6 @@ import (
 
 	"github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 	"github.com/moriyoshi/nyanjit/ir"
 )
@@ -53,7 +52,7 @@ func TestPPC64CPUAssemblyFusion(t *testing.T) {
 	for _, arch := range []string{"ppc64le"} {
 		for _, level := range []abi.PPC64CPU{0, 8, 9, 10} {
 			for _, width := range []uint8{8, 16, 32, 64} {
-				if width == 64 && builder.NativeBits == 32 {
+				if width == 64 && hostBits == 32 {
 					// Builder values wider than its host word are paired;
 					// those IR shapes have separate wide-arithmetic coverage.
 					continue
@@ -77,7 +76,7 @@ func TestPPC64CPUAssemblyFusion(t *testing.T) {
 					t.Fatalf("shared product was duplicated: %v\n%s", err, listing)
 				}
 			}
-			scaled := multiplyAddProgram(t, builder.NativeBits, false, false, true)
+			scaled := multiplyAddProgram(t, hostBits, false, false, true)
 			listing, err := lowerListing(scaled, ppc64LevelSpec(arch, level), compile.Func{})
 			if err != nil || strings.Contains(listing, "maddld") != (level >= abi.PPC64Power9) {
 				t.Fatalf("scaled expression CPU %s: %v\n%s", level, err, listing)
@@ -87,7 +86,7 @@ func TestPPC64CPUAssemblyFusion(t *testing.T) {
 }
 
 func TestPPC64CPUOptionValidation(t *testing.T) {
-	program := multiplyAddProgram(t, builder.NativeBits, false, false, false)
+	program := multiplyAddProgram(t, hostBits, false, false, false)
 	for _, spec := range []compile.TargetSpec{
 		{Architecture: "ppc64le", CPU: abi.CPUProfile{Level: "power7"}},
 		ppc64LevelSpec("arm64", abi.PPC64Power9),

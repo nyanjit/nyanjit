@@ -281,7 +281,7 @@ func sealedView(sealed *ir.SealedProgram, view *ir.Program) {
 	*view = ir.Program{
 		ParameterTypes: sealed.ParameterTypes(), Finalizers: sealed.Finalizers(), Variables: sealed.Variables(), Instructions: sealed.Instructions(),
 		ScopeExits: sealed.ScopeExits(), Control: sealed.Control(), Signature: viewSignature(sealed), Result: sealed.Result(),
-		ResultParts: sealed.ResultParts(), StackAreas: sealed.StackAreas(),
+		ResultParts: sealed.ResultParts(), StackAreas: sealed.StackAreas(), HostPointerBits: sealed.HostPointerBits(),
 	}
 }
 

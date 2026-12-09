@@ -37,7 +37,7 @@ func TestRISCV64MulAddLiveAcrossCCall(t *testing.T) {
 	if err := b.Leave(live); err != nil {
 		t.Fatal(err)
 	}
-	target, err := b.ConstNative(address)
+	target, err := b.ConstNative(uint64(address))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,10 +56,16 @@ func TestRISCV64MulAddLiveAcrossCCall(t *testing.T) {
 	if err := b.Return(result); err != nil {
 		t.Fatal(err)
 	}
-	program, err := testFinishRaw(b)
+	sealed, err := b.Finish()
 	if err != nil {
 		t.Fatal(err)
 	}
+	// SelectProgram takes fixed widths: resolve the native call target.
+	sealed, err = sealed.Resolve(64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program := sealed.Clone()
 	selected, err := compile.SelectProgram(program.Instructions, program.ScopeExits, paramCount(program),
 		program.Result, nil, abi.MaxArguments(), riscv64.NewPolicy(abi.C, abi.StackPlatform))
 	if err != nil {

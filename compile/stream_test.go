@@ -74,9 +74,19 @@ func TestStreamOptimizedMatchesLower(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		same, failed := 0, 0
+		same, failed, hostTied := 0, 0, 0
 		for _, c := range cases {
 			want, werr := compile.Lower(target, c.program, c.f)
+			if host := c.program.HostPointerBits(); host != 0 && (arch == "386") != (host == 32) {
+				// Lower refuses a program bound to another host's pointer
+				// width. Segments do not carry the width: a bound Builder
+				// refuses such views instead, so the Stream is not asked.
+				if !errors.Is(werr, compile.ErrInvalidFunction) {
+					t.Errorf("%s/%s: a %d-bit host-tied program lowered: %v", arch, c.name, host, werr)
+				}
+				hostTied++
+				continue
+			}
 			got, gerr := streamUnit(target, c.program, c.f)
 			if (werr == nil) != (gerr == nil) {
 				t.Errorf("%s/%s: Lower error %v, Stream error %v", arch, c.name, werr, gerr)
@@ -116,7 +126,7 @@ func TestStreamOptimizedMatchesLower(t *testing.T) {
 			}
 			same++
 		}
-		t.Logf("%s: %d of %d programs identical, %d rejected identically", arch, same, len(cases), failed)
+		t.Logf("%s: %d of %d programs identical, %d rejected identically, %d host-tied refused by Lower", arch, same, len(cases), failed, hostTied)
 	}
 }
 
@@ -176,7 +186,7 @@ func TestStreamOptimizedValidatesAsLower(t *testing.T) {
 // Lower rejects.
 func TestStreamOptimizedRegisterScopesBindConstants(t *testing.T) {
 	p := finished(t, func(b *nyanjit.Builder) {
-		x := b.Param()
+		x := b.ParamNative()
 		b.Enter()
 		v := b.Var(b.Add(x, b.Symbol("k")))
 		loop, done := b.NewLabel(), b.NewLabel()

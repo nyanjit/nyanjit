@@ -11,7 +11,6 @@ import (
 	n "github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 )
 
@@ -75,7 +74,7 @@ func TestCallEffectClobbersRun(t *testing.T) {
 	arch := runtime.GOARCH
 	stub := clobberingIncrement[arch]
 	inc := stubCode(t, stub.code)
-	intSig := abi.Signature{Params: []abi.Word{{Bits: builder.NativeBits}}, Results: []abi.Word{{Bits: builder.NativeBits}}}
+	intSig := abi.Signature{Params: []abi.Word{{Bits: abi.NativeWidth}}, Results: []abi.Word{{Bits: abi.NativeWidth}}}
 	intEffect, err := abi.PreflightCall(abi.CallSpec{Architecture: arch, Kind: abi.FunctionCall, ABI: abi.C, Signature: intSig})
 	if err != nil {
 		t.Fatal(err)
@@ -96,9 +95,9 @@ func TestCallEffectClobbersRun(t *testing.T) {
 			var live []n.Value
 			for i := range 6 {
 				p := b.ParamNative()
-				live = append(live, b.Add(b.Mul(p, b.ConstNative(3)), b.ConstNative(uintptr(i))))
+				live = append(live, b.Add(b.Mul(p, b.ConstNative(3)), b.ConstNative(uint64(i))))
 			}
-			r := b.CallWithEffect(b.ConstNative(inc), intEffect, live[0])[0]
+			r := b.CallWithEffect(b.ConstNative(uint64(inc)), intEffect, live[0])[0]
 			for _, v := range live {
 				r = b.Add(r, v)
 			}
@@ -115,10 +114,10 @@ func TestCallEffectClobbersRun(t *testing.T) {
 			p := b.ParamNative()
 			var live []n.Value
 			for i := range 5 {
-				at := b.Add(p, b.ConstNative(uintptr(4*i)))
+				at := b.Add(p, b.ConstNative(uint64(4*i)))
 				live = append(live, b.CastNative(b.Load32(at)))
 			}
-			r := b.CallWithEffect(b.ConstNative(inc), intEffect, live[0])[0]
+			r := b.CallWithEffect(b.ConstNative(uint64(inc)), intEffect, live[0])[0]
 			for _, v := range live {
 				r = b.Add(r, v)
 			}
@@ -134,7 +133,7 @@ func TestCallEffectClobbersRun(t *testing.T) {
 		}
 		code = signedCompile(t, tier, signedForeign, func(b *n.Builder) {
 			x := b.ParamBits(64)
-			b.Return(b.CallWithEffect(b.ConstNative(identity), floatEffect, x)[0])
+			b.Return(b.CallWithEffect(b.ConstNative(uint64(identity)), floatEffect, x)[0])
 		})
 		defer code.Close()
 		for _, f := range []float64{0, 1.5, -3.25e100, math.Inf(-1)} {

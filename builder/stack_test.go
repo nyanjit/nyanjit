@@ -2,6 +2,7 @@ package builder
 
 import (
 	"errors"
+	"strconv"
 	"testing"
 
 	"github.com/moriyoshi/nyanjit/ir"
@@ -113,7 +114,7 @@ func TestStackDataAcrossBlocks(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := []ir.StackArea{{Bytes: 8, Align: 8}, {Bytes: 32, Align: 8}}
-		if NativeBits == 32 {
+		if strconv.IntSize == 32 {
 			want[0] = ir.StackArea{Bytes: 8, Align: 4}
 			want[1] = ir.StackArea{Bytes: 28, Align: 4}
 		}

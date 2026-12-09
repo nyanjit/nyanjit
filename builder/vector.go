@@ -29,7 +29,7 @@ func (b *Builder) VLoad(t ir.Type, address Value) (Value, error) {
 	if err != nil {
 		return Value{}, err
 	}
-	if !t.Valid() || t.Kind != ir.VectorKind || !b.valid(address) || address.Type().Kind != ir.ScalarKind || address.Type().LaneBits != 32 && address.Type().LaneBits != 64 {
+	if !t.Valid() || t.Kind != ir.VectorKind || !b.valid(address) || !addressType(address.Type()) {
 		return Value{}, fmt.Errorf("VLoad: invalid vector shape or address: %w", ErrInvalidFunction)
 	}
 	return b.append(instruction{Op: ir.OpVLoad, Type: t, Bits: t.LaneBits, A: address.id}), nil
@@ -42,7 +42,7 @@ func (b *Builder) VStore(address, value Value) error {
 		return err
 	}
 	address, value = values[0], values[1]
-	if !b.valid(address) || !b.valid(value) || value.Type().Kind != ir.VectorKind || address.Type().Kind != ir.ScalarKind || address.Type().LaneBits != 32 && address.Type().LaneBits != 64 {
+	if !b.valid(address) || !b.valid(value) || value.Type().Kind != ir.VectorKind || !addressType(address.Type()) {
 		return fmt.Errorf("VStore: invalid vector or address: %w", ErrInvalidFunction)
 	}
 	b.append(instruction{Op: ir.OpVStore, Type: value.Type(), Bits: value.Type().LaneBits, A: address.id, B: value.id})

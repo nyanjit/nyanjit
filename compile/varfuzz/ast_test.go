@@ -12,10 +12,10 @@ import (
 	"math"
 	"math/bits"
 
+	"strconv"
 	"strings"
 
 	n "github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/ir"
 )
 
@@ -178,6 +178,11 @@ func (g *gen) leaf(bits uint8, fp bool) *Expr {
 	for _, t := range g.availTemps() {
 		if t.bits == bits && t.fp == fp {
 			cands = append(cands, &Expr{op: "temp", bits: bits, fp: fp, t: t}, &Expr{op: "temp", bits: bits, fp: fp, t: t})
+		}
+		// A native temp (the ParamNative parameter) enters fixed-width
+		// arithmetic only through a cast: native mixes only with native.
+		if t.bits == ir.NativeWidth && !fp {
+			cands = append(cands, &Expr{op: "cast", bits: bits, a: &Expr{op: "temp", bits: ir.NativeWidth, t: t}})
 		}
 	}
 	if fp {
@@ -443,7 +448,7 @@ func (g *gen) stmt() []*Stmt {
 		s := &Stmt{kind: "call", ck: g.r.Intn(3)}
 		ar := 1 + g.r.Intn(3)
 		for i := 0; i < ar; i++ {
-			s.args = append(s.args, &Expr{op: "cast", bits: builder.NativeBits, a: g.expr(widths[g.r.Intn(4)], false, 2)})
+			s.args = append(s.args, &Expr{op: "cast", bits: ir.NativeWidth, a: g.expr(widths[g.r.Intn(4)], false, 2)})
 		}
 		s.t = g.newTemp(64, false)
 		g.locals = append(g.locals, s.t)
@@ -539,7 +544,7 @@ func generateChoices(r choices, seed int64, fp, calls bool) *Program {
 	root := &Scope{}
 	p.root = root
 	root.hashT = &Temp{id: -1, bits: 64}
-	p.params = []*Temp{g.newTemp(64, false), g.newTemp(32, false), g.newTemp(builder.NativeBits, false)}
+	p.params = []*Temp{g.newTemp(64, false), g.newTemp(32, false), g.newTemp(ir.NativeWidth, false)}
 	g.locals = append([]*Temp(nil), p.params...)
 	g.scopes = []*Scope{root}
 	p.hash = g.newVar(root, 64, false, &Expr{op: "const", bits: 64, val: 0x1234})
@@ -554,7 +559,12 @@ func generateChoices(r choices, seed int64, fp, calls bool) *Program {
 
 // ---------------------------------------------------------------- semantics
 
+// mask truncates v to bits; a native width (ir.NativeWidth) is this host's
+// pointer width, at which the programs run.
 func mask(v uint64, bits uint8) uint64 {
+	if bits == ir.NativeWidth {
+		bits = strconv.IntSize
+	}
 	if bits >= 64 {
 		return v
 	}
@@ -943,6 +953,9 @@ func (em *emitter) expr(e *Expr) (n.Value, string) {
 		return b.ShiftRight(a, uint8(e.val)), fmt.Sprintf("b.ShiftRight(%s, %d)", as, e.val)
 	case "cast":
 		a, as := em.expr(e.a)
+		if e.bits == ir.NativeWidth {
+			return b.CastNative(a), fmt.Sprintf("b.CastNative(%s)", as)
+		}
 		return b.CastUnsigned(a, e.bits), fmt.Sprintf("b.CastUnsigned(%s, %d)", as, e.bits)
 	case "sext":
 		a, as := em.expr(e.a)
@@ -1274,13 +1287,13 @@ func (em *emitter) stmt(s *Stmt) {
 		var fn string
 		switch s.ck {
 		case 0:
-			r = b.CallGo(b.ConstNative(em.tg.goFn[ar]), args...)
+			r = b.CallGo(b.ConstNative(uint64(em.tg.goFn[ar])), args...)
 			fn = fmt.Sprintf("b.CallGo(b.ConstNative(goCallee%d)", ar)
 		case 1:
-			r = b.CallC(b.ConstNative(em.tg.cbFn[ar]), args...)
+			r = b.CallC(b.ConstNative(uint64(em.tg.cbFn[ar])), args...)
 			fn = fmt.Sprintf("b.CallC(b.ConstNative(foreignCallback%d)", ar)
 		case 2:
-			r = b.CallC(b.ConstNative(em.tg.nativeC[ar]), args...)
+			r = b.CallC(b.ConstNative(uint64(em.tg.nativeC[ar])), args...)
 			fn = fmt.Sprintf("b.CallC(b.ConstNative(nyanjitLeafC%d)", ar)
 		}
 		em.let(s.t, r, fn+", "+strings.Join(as, ", ")+")")

@@ -22,3 +22,22 @@ func SealSegments(segs []ir.Segment) error {
 	_, err := r.sealed()
 	return err
 }
+
+// SealSegmentsAt is SealSegments followed by Resolve at pointerBits: it
+// also rejects what depends on the target's pointer width, as a native
+// constant beyond 32 bits on 386.
+func SealSegmentsAt(segs []ir.Segment, pointerBits uint8) error {
+	r := getSegmentRecorder()
+	defer putSegmentRecorder(r)
+	for i := range segs {
+		if err := r.segment(&segs[i]); err != nil {
+			return err
+		}
+	}
+	sealed, err := r.sealed()
+	if err != nil {
+		return err
+	}
+	_, err = sealed.Resolve(pointerBits)
+	return err
+}

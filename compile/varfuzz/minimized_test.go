@@ -3,7 +3,7 @@
 package varfuzz
 
 import (
-	"github.com/moriyoshi/nyanjit/builder"
+	"github.com/moriyoshi/nyanjit/ir"
 )
 
 // Minimized shapes use the same AST, interpreter and emitter as arbitrary
@@ -11,7 +11,7 @@ import (
 // inputs, while execution regressions retain the reviewers' exact Builders.
 func minimizedProgram(kind byte) *Program {
 	root := &Scope{hashT: &Temp{id: -1, bits: 64}}
-	p := &Program{root: root, params: []*Temp{{id: 1, bits: 64}, {id: 2, bits: 32}, {id: 3, bits: builder.NativeBits}}, ntemps: 3}
+	p := &Program{root: root, params: []*Temp{{id: 1, bits: 64}, {id: 2, bits: 32}, {id: 3, bits: ir.NativeWidth}}, ntemps: 3}
 	add := func(scope *Scope, width uint8, value uint64) *VarD {
 		p.nvars++
 		v := &VarD{id: p.nvars, bits: width, scope: scope, init: &Expr{op: "const", bits: width, val: value}}

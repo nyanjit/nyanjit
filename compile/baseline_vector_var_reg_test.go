@@ -32,11 +32,11 @@ func vectorVarBuild(callee uintptr, shape string) func(*n.Builder) {
 		}
 		ys := make([]n.Var, nv)
 		for k := range ys {
-			ys[k] = b.Var(b.VLoad(typ, b.Add(base, b.ConstNative(uintptr(16*k)))))
+			ys[k] = b.Var(b.VLoad(typ, b.Add(base, b.ConstNative(uint64(16*k)))))
 		}
 		i, j := b.Var(b.ConstNative(0)), b.Var(b.ConstNative(0))
 		if shape == "home" {
-			b.CallC(b.ConstNative(callee), count)
+			b.CallC(b.ConstNative(uint64(callee)), count)
 		}
 		loop, done := b.NewLabel(), b.NewLabel()
 		b.Bind(loop)
@@ -53,7 +53,7 @@ func vectorVarBuild(callee uintptr, shape string) func(*n.Builder) {
 			inner, innerDone := b.NewLabel(), b.NewLabel()
 			b.Bind(inner)
 			b.Branch(b.CompareImmediate(b.Get(j), ir.BranchAboveEqual, 3), innerDone)
-			b.CallC(b.ConstNative(callee), b.Get(j))
+			b.CallC(b.ConstNative(uint64(callee)), b.Get(j))
 			b.Set(j, b.Add(b.Get(j), b.ConstNative(1)))
 			b.Jump(inner)
 			b.Bind(innerDone)
@@ -65,20 +65,20 @@ func vectorVarBuild(callee uintptr, shape string) func(*n.Builder) {
 			b.Branch(b.IsZero(b.And(b.Get(i), b.ConstNative(63))), slow)
 			b.Jump(loop)
 			b.Bind(slow)
-			b.CallC(b.ConstNative(callee), b.Get(i))
+			b.CallC(b.ConstNative(uint64(callee)), b.Get(i))
 		case "latch":
 			slow, latch := b.NewLabel(), b.NewLabel()
 			b.Branch(b.IsZero(b.And(b.Get(i), b.ConstNative(63))), slow)
 			b.Jump(latch)
 			b.Bind(slow)
-			b.CallC(b.ConstNative(callee), b.Get(i))
+			b.CallC(b.ConstNative(uint64(callee)), b.Get(i))
 			b.Bind(latch)
 			b.Set(i, b.Add(b.Get(i), b.ConstNative(0)))
 		}
 		b.Jump(loop)
 		b.Bind(done)
 		for k, y := range ys {
-			b.VStore(b.Add(base, b.ConstNative(uintptr(16*k))), b.Get(y))
+			b.VStore(b.Add(base, b.ConstNative(uint64(16*k))), b.Get(y))
 		}
 		b.Return(b.ConstNative(0))
 	}

@@ -61,7 +61,7 @@ func TestLoong64SixteenGoArgumentsAndHomes(t *testing.T) {
 			}
 			// Repeated live use forces real spills above every Go argument home.
 			live := b.Var(b.Const(99))
-			r := b.CallGo(b.ConstNative(reflect.ValueOf(loongSixteen).Pointer()), args...)
+			r := b.CallGo(b.ConstNative(uint64(reflect.ValueOf(loongSixteen).Pointer())), args...)
 			b.Return(b.Add(r, b.Get(live)))
 			want += 99
 			p, e := testFinishRaw(b)
@@ -116,7 +116,7 @@ func TestLoong64CWordExtensionAndCallbacks(t *testing.T) {
 	for _, managed := range []bool{false, true} {
 		b := n.NewBuilder()
 		x := b.ParamBits(32)
-		b.Return(b.CallC(b.ConstNative(address), x))
+		b.Return(b.CallC(b.ConstNative(uint64(address)), x))
 		p, err := testFinishRaw(b)
 		if err != nil {
 			t.Fatal(err)
@@ -144,7 +144,7 @@ func TestLoong64CWordExtensionAndCallbacks(t *testing.T) {
 	}
 	b := n.NewBuilder()
 	x := b.Var(b.Param())
-	y := b.CallC(b.ConstNative(cb), b.Get(x))
+	y := b.CallC(b.ConstNative(uint64(cb)), b.Get(x))
 	b.Return(b.Add(y, b.Get(x)))
 	p, err := testFinishRaw(b)
 	if err != nil {
@@ -172,7 +172,7 @@ func TestLoong64LibcCall(t *testing.T) {
 	for _, managed := range []bool{false, true} {
 		b := n.NewBuilder()
 		x := b.Param()
-		b.Return(b.CallC(b.ConstNative(address), x))
+		b.Return(b.CallC(b.ConstNative(uint64(address)), x))
 		p, err := testFinishRaw(b)
 		if err != nil {
 			t.Fatal(err)
@@ -220,7 +220,7 @@ func TestLoong64CallPairBoundaryAndStackPolicy(t *testing.T) {
 		t.Fatalf("LP64D a0/a1 got%#x:%#x", hi, lo)
 	}
 	b = n.NewBuilder()
-	b.Return(b.CallC(b.ConstNative(entry)))
+	b.Return(b.CallC(b.ConstNative(uint64(entry))))
 	p, err = testFinishRaw(b)
 	if err != nil {
 		t.Fatal(err)
@@ -250,7 +250,7 @@ func TestLoong64ForeignThreadReentersRegisteredCode(t *testing.T) {
 	}
 	b := n.NewBuilder()
 	v := b.ParamNative()
-	b.Return(b.CallGo(b.ConstNative(reflect.ValueOf(loongGrowTarget).Pointer()), v))
+	b.Return(b.CallGo(b.ConstNative(uint64(reflect.ValueOf(loongGrowTarget).Pointer())), v))
 	p, err := testFinishRaw(b)
 	if err != nil {
 		t.Fatal(err)

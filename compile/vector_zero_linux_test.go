@@ -8,7 +8,6 @@ import (
 	n "github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 	"github.com/moriyoshi/nyanjit/ir"
 )
@@ -22,7 +21,7 @@ func TestSIMDPublicZeroAndInsertZero(t *testing.T) {
 				lane := uint64(typ.Lanes - 1)
 				value := uint64(0x8123456789abcdef) & (^uint64(0) >> (64 - bits))
 				p := &ir.Program{Result: 5, Instructions: []ir.Instruction{
-					{Op: ir.OpParam, Bits: builder.NativeBits},
+					{Op: ir.OpParam, Bits: hostBits},
 					{Op: ir.OpConst, Bits: bits, Imm: value},
 					{Op: ir.OpVZero, Type: typ, Bits: bits},
 					{Op: ir.OpVInsertZero, Type: typ, Bits: bits, A: 2, B: 1, Imm: lane},
@@ -68,7 +67,7 @@ func TestSIMDInsertZeroOverwritesLane(t *testing.T) {
 					mask := ^uint64(0) >> (64 - bits)
 					first, second := uint64(0xa5a5a5a5a5a5a5a5)&mask, uint64(0x123456789abcdef0)&mask
 					p := &ir.Program{Result: 8, Instructions: []ir.Instruction{
-						{Op: ir.OpParam, Bits: builder.NativeBits},
+						{Op: ir.OpParam, Bits: hostBits},
 						{Op: ir.OpConst, Bits: bits, Imm: first},
 						{Op: ir.OpConst, Bits: bits, Imm: second},
 						{Op: ir.OpVSplat, Type: typ, Bits: bits, A: 1},

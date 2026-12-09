@@ -32,7 +32,7 @@ func earlyReturnFloatsBuild(callee uintptr, live, floats int) func(*n.Builder) {
 		for k := range fs {
 			fs[k] = b.FAdd(vs[k%live], b.Const(math.Float64bits(float64(k)+0.5)))
 		}
-		s := b.CallC(b.ConstNative(callee), x)
+		s := b.CallC(b.ConstNative(uint64(callee)), x)
 		for k, v := range vs {
 			s = b.Add(b.ShiftLeft(s, uint8(k%5+1)), v)
 		}
@@ -56,7 +56,7 @@ func loopReturnBuild(callee uintptr) func(*n.Builder) {
 		b.Branch(b.Compare(b.Get(i), ir.BranchNotEqual, b.Const(0)), body)
 		b.Return(b.Get(acc))
 		b.Bind(body)
-		b.Set(acc, b.Add(b.ShiftLeft(b.Get(acc), 1), b.CallC(b.ConstNative(callee), b.Get(i))))
+		b.Set(acc, b.Add(b.ShiftLeft(b.Get(acc), 1), b.CallC(b.ConstNative(uint64(callee)), b.Get(i))))
 		b.Set(i, b.Sub(b.Get(i), b.Const(1)))
 		b.Jump(top)
 	}

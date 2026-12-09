@@ -56,7 +56,15 @@ func (b *Builder) Overflow(value Value) (Predicate, error) {
 		// The product's sign, repeated: an arithmetic shift at 64 bits, and
 		// 0 - (p >> (w-1)) at a narrower width, which stays zero-extended.
 		var sign Value
-		if w == 64 {
+		if w == native {
+			// The width is the target's: 0 - (p < 0) at native width.
+			var negative, zero Value
+			if zero, err = b.ConstBits(w, 0); err == nil {
+				if negative, err = b.CompareValue(value, ir.BranchLess, zero); err == nil {
+					sign, err = b.Sub(zero, negative)
+				}
+			}
+		} else if w == 64 {
 			sign, err = b.ShiftRightArithmetic(value, w-1)
 		} else if sign, err = b.ShiftRight(value, w-1); err == nil {
 			var zero Value

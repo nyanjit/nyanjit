@@ -30,7 +30,7 @@ func TestWordsStructArguments(t *testing.T) {
 		b := n.NewBuilder()
 		in, out := b.ParamNative(), b.ParamNative()
 		field := func(base n.Value, offset uintptr) n.Value {
-			return b.Add(base, b.ConstNative(offset))
+			return b.Add(base, b.ConstNative(uint64(offset)))
 		}
 		a := b.CastUnsigned(b.LoadBits(field(in, unsafe.Offsetof(wordsInput{}.A)), 32), 64)
 		x := b.LoadBits(field(in, unsafe.Offsetof(wordsInput{}.B)), 64)

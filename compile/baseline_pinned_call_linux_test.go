@@ -69,14 +69,14 @@ func pinnedCallBuild(callee uintptr, seed uint64) func(*n.Builder) {
 			m := b.Mul(b.Get(h), b.Const(1099511628211))
 			var r n.Value
 			if next(2) == 0 {
-				r = b.CallC(b.ConstNative(callee), expr(1+next(4)))
+				r = b.CallC(b.ConstNative(uint64(callee)), expr(1+next(4)))
 			} else {
 				// The integer argument the callee reads first, then a float:
 				// on ppc64le a float argument takes its position's integer
 				// register too, so an integer after it would not be the
 				// callee's first.
 				fl := b.FFromUnsigned(expr(1+next(3)), 64)
-				r = floatCall(b, abi.C, b.ConstNative(callee), fArg(1), expr(1+next(4)), fl)
+				r = floatCall(b, abi.C, b.ConstNative(uint64(callee)), fArg(1), expr(1+next(4)), fl)
 			}
 			b.Set(h, b.Add(m, r))
 		}
@@ -87,7 +87,7 @@ func pinnedCallBuild(callee uintptr, seed uint64) func(*n.Builder) {
 			for _, v := range vs {
 				gs = append(gs, b.Get(v))
 			}
-			r := b.CallC(b.ConstNative(callee), x)
+			r := b.CallC(b.ConstNative(uint64(callee)), x)
 			temps := make([]n.Value, 6+next(12))
 			for k := range temps {
 				temps[k] = b.Xor(r, b.Const(uint64(20+k)))

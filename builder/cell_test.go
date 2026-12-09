@@ -3,6 +3,7 @@ package builder
 import (
 	"errors"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -247,6 +248,11 @@ func cellLoads(listing string, loads map[string]bool) []string {
 // alignment, with the same loads as the same fields of a ValueParam, on
 // targets where unaligned narrow loads expand to byte sequences.
 func TestCellAlignedLoads(t *testing.T) {
+	if strconv.IntSize != 64 {
+		// Cells and Data views tie the program to this process's pointer
+		// width (HostPointerBits); the targets compared are 64-bit.
+		t.Skip("host-tied programs lower only for targets of this process's pointer width")
+	}
 	item := new(cellLayoutItem)
 	items := make([]cellLayoutItem, 2)
 	build := func(t *testing.T, view func(b *Builder) (Data, error), index bool) *ir.SealedProgram {

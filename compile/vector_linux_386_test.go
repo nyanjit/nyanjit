@@ -36,7 +36,7 @@ func Test386MixedFPVectorPressure(t *testing.T) {
 					} // Keep managed frames within the existing 240-byte limit.
 					vectors := make([]n.Value, vectorCount)
 					for k := range vectors {
-						vectors[k] = b.VLoad(ir.Vec(2, 64), b.Add(in, b.ConstNative(uintptr(k*16))))
+						vectors[k] = b.VLoad(ir.Vec(2, 64), b.Add(in, b.ConstNative(uint64(k*16))))
 					}
 					floats := make([]n.Value, floatCount)
 					for k := range floats {
@@ -45,14 +45,14 @@ func Test386MixedFPVectorPressure(t *testing.T) {
 					// Force computations before the call/vector stores, retaining their FP
 					// values for the sum afterward. The stores are observable scheduling barriers.
 					for k, v := range floats {
-						b.StoreBits(b.Add(out, b.ConstNative(uintptr(512+k*8))), v)
+						b.StoreBits(b.Add(out, b.ConstNative(uint64(512+k*8))), v)
 					}
 					var result n.Value
 					if call {
-						result = b.CallGo(b.ConstNative(reflect.ValueOf(fpGrowAndGC).Pointer()), b.Const(42))
+						result = b.CallGo(b.ConstNative(uint64(reflect.ValueOf(fpGrowAndGC).Pointer())), b.Const(42))
 					}
 					for k, v := range vectors {
-						b.VStore(b.Add(out, b.ConstNative(uintptr(k*16))), v)
+						b.VStore(b.Add(out, b.ConstNative(uint64(k*16))), v)
 					}
 					sum := floats[0]
 					for _, v := range floats[1:] {
@@ -139,11 +139,11 @@ func Test386VectorsSurviveCClobbers(t *testing.T) {
 	in, out := b.ParamNative(), b.ParamNative()
 	vs := make([]n.Value, 8)
 	for k := range vs {
-		vs[k] = b.VLoad(ir.Vec(4, 32), b.Add(in, b.ConstNative(uintptr(k*16))))
+		vs[k] = b.VLoad(ir.Vec(4, 32), b.Add(in, b.ConstNative(uint64(k*16))))
 	}
-	called := b.CallC(b.ConstNative(entry))
+	called := b.CallC(b.ConstNative(uint64(entry)))
 	for k, v := range vs {
-		b.VStore(b.Add(out, b.ConstNative(uintptr(k*16))), v)
+		b.VStore(b.Add(out, b.ConstNative(uint64(k*16))), v)
 	}
 	b.Return(called)
 	p, err := testFinishRaw(b)

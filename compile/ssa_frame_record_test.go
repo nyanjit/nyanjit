@@ -105,7 +105,7 @@ func checkSSARecordFrame(t *testing.T, name string, l string, frame int) {
 func ssaLoads(b *n.Builder, p n.Value, live int) []n.Value {
 	vs := make([]n.Value, live)
 	for k := range vs {
-		vs[k] = b.LoadBits(b.Add(p, b.ConstNative(uintptr(8*k))), 64)
+		vs[k] = b.LoadBits(b.Add(p, b.ConstNative(uint64(8*k))), 64)
 	}
 	return vs
 }
@@ -119,12 +119,12 @@ func ssaRecordBuild(callee uintptr, live int, tail bool) func(*n.Builder) {
 		rest := b.NewLabel()
 		b.Branch(b.IsZero(x), rest)
 		vs := ssaLoads(b, p, live)
-		s := b.CallC(b.ConstNative(callee), x)
+		s := b.CallC(b.ConstNative(uint64(callee)), x)
 		for k, v := range vs {
 			s = b.Add(b.ShiftLeft(s, uint8(k%5+1)), v)
 		}
 		if tail {
-			b.TailCallC(b.ConstNative(callee), s)
+			b.TailCallC(b.ConstNative(uint64(callee)), s)
 		} else {
 			b.Return(s)
 		}
@@ -219,7 +219,7 @@ func TestSSAFrameRecordListing(t *testing.T) {
 			vs := ssaLoads(b, p, 40)
 			// Stores keep the loads apart from their uses.
 			for k := range vs {
-				b.StoreBits(b.Add(p, b.ConstNative(uintptr(8*k))), b.ConstNative(uintptr(k)))
+				b.StoreBits(b.Add(p, b.ConstNative(uint64(8*k))), b.Const(uint64(k)))
 			}
 			// 64 bits, as the loads are, on hosts of any width.
 			s := b.Const(0)

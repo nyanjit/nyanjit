@@ -15,7 +15,6 @@ import (
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/execution"
 	"github.com/moriyoshi/nyanjit/backend/goregister"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 	"github.com/moriyoshi/nyanjit/ir"
 )
@@ -74,12 +73,7 @@ func bridgeNestCallback(x uintptr) uintptr {
 }
 
 // wide widens a native value to 64 bits.
-func wide(b *n.Builder, v n.Value) n.Value {
-	if builder.NativeBits == 32 {
-		return b.CastUnsigned(v, 64)
-	}
-	return v
-}
+func wide(b *n.Builder, v n.Value) n.Value { return b.CastUnsigned(v, 64) }
 
 // native returns v's native low bits, widened to 64: a callback's result
 // on 386 leaves EDX undefined.
@@ -89,7 +83,7 @@ func word(b *n.Builder, p n.Value, k int) n.Value {
 	if k == 0 {
 		return p
 	}
-	return b.Add(p, b.ConstNative(uintptr(8*k)))
+	return b.Add(p, b.ConstNative(uint64(8*k)))
 }
 
 func bridgeCFunc(build func(b *n.Builder)) (uintptr, error) {
@@ -151,14 +145,14 @@ func setupBridgeCallees(t *testing.T) {
 			}},
 			{&c.moveWrite, func(b *n.Builder) {
 				p, x := b.ParamNative(), b.ParamNative()
-				r := native(b, b.CallC(b.ConstNative(moveCallback), x))
+				r := native(b, b.CallC(b.ConstNative(uint64(moveCallback)), x))
 				b.Store64(p, r)
 				b.Store64(word(b, p, 1), b.Add(b.Load64(word(b, p, 1)), b.Const(1)))
 				b.Return(r)
 			}},
 			{&c.nest, func(b *n.Builder) {
 				p, x := b.ParamNative(), b.ParamNative()
-				r := native(b, b.CallC(b.ConstNative(nestCallback), x))
+				r := native(b, b.CallC(b.ConstNative(uint64(nestCallback)), x))
 				b.Store64(word(b, p, 1), b.Add(b.Load64(p), r))
 				b.Return(r)
 			}},
@@ -284,8 +278,8 @@ func TestStackAreaBridgeCalls(t *testing.T) {
 			for k := range 3 {
 				rec.At(fmt.Sprintf("C[%d]", k)).Store(b.Add(x, b.Const(uint64(k+1))))
 			}
-			old := b.CallC(b.ConstNative(c.fill), arr.Addr(), x)
-			r := b.CallC(b.ConstNative(c.record), rec.Addr())
+			old := b.CallC(b.ConstNative(uint64(c.fill)), arr.Addr(), x)
+			r := b.CallC(b.ConstNative(uint64(c.record)), rec.Addr())
 			sum := b.Add(old, r)
 			for i := range 9 {
 				sum = b.Add(sum, arr.At(fmt.Sprintf("[%d]", i)).Load())
@@ -314,7 +308,7 @@ func TestStackAreaBridgeStackMove(t *testing.T) {
 			x := b.Param()
 			area := n.StackData[[2]uint64](b)
 			area.At("[1]").Store(x)
-			r := native(b, b.CallC(b.ConstNative(c.moveWrite), area.Addr(), b.CastNative(x)))
+			r := native(b, b.CallC(b.ConstNative(uint64(c.moveWrite)), area.Addr(), b.CastNative(x)))
 			b.Return(b.Add(r, b.Add(area.At("[0]").Load(), area.At("[1]").Load())))
 		})
 		for k, code := range codes {
@@ -349,7 +343,7 @@ func TestStackAreaBridgePrologueGrowth(t *testing.T) {
 			x := b.Param()
 			area := n.StackData[[2]uint64](b)
 			area.At("[0]").Store(b.Const(5))
-			old := b.CallC(b.ConstNative(c.fill2), area.Addr(), x)
+			old := b.CallC(b.ConstNative(uint64(c.fill2)), area.Addr(), x)
 			b.Return(b.Add(old, b.Add(area.At("[0]").Load(), area.At("[1]").Load())))
 		})
 		for k, code := range codes {
@@ -392,14 +386,14 @@ func TestStackAreaBridgeMaybe(t *testing.T) {
 		probes := bridgeTiers(t, name, f, func(b *n.Builder) {
 			area := n.StackData[[2]uint64](b)
 			m := selected(b, area)
-			b.Return(b.CallC(b.ConstNative(c.probe), m))
+			b.Return(b.CallC(b.ConstNative(uint64(c.probe)), m))
 		})
 		writes := bridgeTiers(t, name, f, func(b *n.Builder) {
 			area := n.StackData[[2]uint64](b)
 			m := selected(b, area)
 			v := b.Param()
 			area.At("[0]").Store(b.Const(5))
-			b.CallC(b.ConstNative(c.writeAt), m, v)
+			b.CallC(b.ConstNative(uint64(c.writeAt)), m, v)
 			b.Return(area.At("[0]").Load())
 		})
 		// The slices must be in the heap: a split prologue may move this
@@ -486,7 +480,7 @@ func TestStackAreaBridgeAlignment(t *testing.T) {
 // whose address the function computes again after the call.
 func TestStackAreaBridgeOverAligned(t *testing.T) {
 	defer debug.SetGCPercent(debug.SetGCPercent(1))
-	bits := uint8(builder.NativeBits)
+	bits := hostBits
 	bridgeRun(t, func(t *testing.T, name string, f compile.Func) {
 		if runtime.GOARCH == "ppc64le" && name == "C" && !compile.SplitPrologues {
 			t.Skip("ppc64le managed C frame exceeds the managed-frame limit")
@@ -584,14 +578,14 @@ func TestStackAreaBridgeNested(t *testing.T) {
 			x := b.Param()
 			area := n.StackData[[3]uint64](b)
 			area.At("[0]").Store(b.Const(7))
-			r := b.CallC(b.ConstNative(c.fill2), area.Addr(), x)
+			r := b.CallC(b.ConstNative(uint64(c.fill2)), area.Addr(), x)
 			b.Return(b.Add(r, b.Add(area.At("[0]").Load(), area.At("[1]").Load())))
 		})
 		outer := bridgeTiers(t, name, f, func(b *n.Builder) {
 			x := b.Param()
 			area := n.StackData[[2]uint64](b)
 			area.At("[0]").Store(x)
-			r := native(b, b.CallC(b.ConstNative(c.nest), area.Addr(), b.CastNative(x)))
+			r := native(b, b.CallC(b.ConstNative(uint64(c.nest)), area.Addr(), b.CastNative(x)))
 			b.Return(b.Add(r, b.Add(area.At("[0]").Load(), area.At("[1]").Load())))
 		})
 		defer func() { bridgeInner = nil }()
@@ -633,7 +627,7 @@ func TestStackAreaBridgePool(t *testing.T) {
 			x, dst := b.Param(), b.ParamNative()
 			area := n.StackData[[9]uint64](b)
 			area.At("[0]").Store(x)
-			b.Return(b.CallC(b.ConstNative(c.copy9), area.Addr(), dst))
+			b.Return(b.CallC(b.ConstNative(uint64(c.copy9)), area.Addr(), dst))
 		}
 		bigCodes := bridgeTiers(t, name, f, bridgeBig(c.copy15))
 		smallCodes := bridgeTiers(t, name, f, small)
@@ -695,10 +689,10 @@ func bridgeBig(copy15 uintptr) func(b *n.Builder) {
 		for i := range 15 {
 			at := area.Addr()
 			if i != 0 {
-				at = b.Add(at, b.ConstNative(uintptr(8*i)))
+				at = b.Add(at, b.ConstNative(uint64(8*i)))
 			}
 			b.Store64(at, b.Add(x, b.Const(uint64(i+1))))
 		}
-		b.Return(b.CallC(b.ConstNative(copy15), area.Addr(), dst))
+		b.Return(b.CallC(b.ConstNative(uint64(copy15)), area.Addr(), dst))
 	}
 }

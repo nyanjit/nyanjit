@@ -125,9 +125,6 @@ func TestBaselineHardenBlindsConstants(t *testing.T) {
 // Hardened bounds checks clamp on their success edge's own path: the
 // record after the success edge's barrier and moves, before its jump.
 func TestBaselineHardenClampRecords(t *testing.T) {
-	if builder.NativeBits != 64 {
-		t.Skip("cross-target fixture uses 64-bit builder addresses")
-	}
 	b := builder.NewBuilder()
 	base, _ := b.ParamNative()
 	index, _ := b.ParamNative()
@@ -172,12 +169,8 @@ func TestBaselineHardenClampRecords(t *testing.T) {
 			}
 			last = ph.k
 		}
-		// One clamp per word: 386 keeps the 64-bit index in a register pair.
-		want := 1
-		if arch == "386" {
-			want = 2
-		}
-		if clamps != want || barriers != labels-1 {
+		// One clamp: the native index is one word on every target.
+		if want := 1; clamps != want || barriers != labels-1 {
 			t.Errorf("%s: %d clamps, %d barriers for %d labels", arch, clamps, barriers, labels)
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"unsafe"
 
@@ -78,6 +79,31 @@ func nativeWords(w abi.Word) int {
 // pointerBits is the host's pointer width.
 const pointerBits = uint8(unsafe.Sizeof(uintptr(0)) * 8)
 
+// hostWord returns w with a NativeWidth integer or pointer width replaced
+// by this host's pointer width.
+func hostWord(w abi.Word) abi.Word {
+	if w.Bits == abi.NativeWidth && w.Kind != abi.WordFloat {
+		w.Bits = pointerBits
+	}
+	return w
+}
+
+// hostSignature returns sig with its NativeWidth words at this host's
+// pointer width: sig itself when it has none, else a copy.
+func hostSignature(sig abi.Signature) abi.Signature {
+	native := func(w abi.Word) bool { return w.Bits == abi.NativeWidth }
+	if !slices.ContainsFunc(sig.Params, native) && !slices.ContainsFunc(sig.Results, native) {
+		return sig
+	}
+	sig = sig.Clone()
+	for _, words := range [2][]abi.Word{sig.Params, sig.Results} {
+		for i := range words {
+			words[i] = hostWord(words[i])
+		}
+	}
+	return sig
+}
+
 // validWord reports whether w is well formed on this host.
 func validWord(w abi.Word) bool {
 	switch w.Kind {
@@ -147,6 +173,10 @@ func validSignature(options CodeOptions) bool {
 // one WordPointer; a string is a WordPointer and a WordUnsigned length; an
 // interface two WordPointers; a slice a WordPointer and two WordUnsigned
 // lengths; a struct its fields in order and an array of one its element.
+// int, uint, uintptr and pointer-shaped words (pointers, lengths and
+// interface words) have Bits NativeWidth, the width of the IR's native
+// values (abi.NativeWidth), which execution reads as this host's pointer
+// width.
 func WordsOf(t reflect.Type) ([]abi.Word, error) {
 	if t == nil || t.Size() == 0 {
 		return nil, ErrSignature
@@ -155,8 +185,8 @@ func WordsOf(t reflect.Type) ([]abi.Word, error) {
 }
 
 func appendWords(words []abi.Word, t reflect.Type) ([]abi.Word, error) {
-	native := uint8(strconv.IntSize)
-	pointer := abi.Word{Kind: abi.WordPointer, Bits: pointerBits}
+	native := abi.NativeWidth
+	pointer := abi.Word{Kind: abi.WordPointer, Bits: native}
 	switch t.Kind() {
 	case reflect.Bool, reflect.Uint8:
 		return append(words, abi.Word{Bits: 8}), nil
@@ -168,7 +198,9 @@ func appendWords(words []abi.Word, t reflect.Type) ([]abi.Word, error) {
 		return append(words, abi.Word{Bits: 64}), nil
 	case reflect.Uint, reflect.Uintptr:
 		return append(words, abi.Word{Bits: native}), nil
-	case reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Int:
+	case reflect.Int:
+		return append(words, abi.Word{Kind: abi.WordSigned, Bits: native}), nil
+	case reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		return append(words, abi.Word{Kind: abi.WordSigned, Bits: uint8(t.Size() * 8)}), nil
 	case reflect.Float32, reflect.Float64:
 		return append(words, abi.Word{Kind: abi.WordFloat, Bits: uint8(t.Size() * 8)}), nil

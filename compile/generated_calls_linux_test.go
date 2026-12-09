@@ -57,7 +57,7 @@ func TestGeneratedGoCallNestingRejected(t *testing.T) {
 				}
 				b = n.NewBuilder()
 				x = b.Param()
-				b.Return(b.CallGo(b.ConstNative(entry), x))
+				b.Return(b.CallGo(b.ConstNative(uint64(entry)), x))
 				p, err = b.Finish()
 				if err != nil {
 					t.Error(err)

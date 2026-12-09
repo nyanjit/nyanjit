@@ -30,7 +30,7 @@ func compressionProgram() (*ir.SealedProgram, error) {
 	state, schedule := b.ParamNative(), b.ParamNative()
 	shape := ir.Vec(4, 32)
 	address := func(base nyanjit.Value, word int) nyanjit.Value {
-		return b.Add(base, b.ConstNative(uintptr(word*16)))
+		return b.Add(base, b.ConstNative(uint64(word*16)))
 	}
 	loadWord := func(word int) nyanjit.Value { return b.VLoad(shape, address(schedule, word&15)) }
 	constant := func(word uint32) nyanjit.Value {

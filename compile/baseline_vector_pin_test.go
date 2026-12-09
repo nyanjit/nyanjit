@@ -45,11 +45,11 @@ func vectorPinBuild(callee uintptr, shape string) func(*n.Builder) {
 			b.Bind(loop)
 			b.Branch(b.Compare(b.Get(i), ir.BranchAboveEqual, count), done)
 			if shape == "first" {
-				b.CallC(b.ConstNative(callee), b.Get(i))
+				b.CallC(b.ConstNative(uint64(callee)), b.Get(i))
 			}
 			x := b.VLoad(typ, b.Add(base, b.ShiftLeft(b.Get(i), 4)))
 			if shape == "branch" {
-				b.CallC(b.ConstNative(callee), b.Get(i))
+				b.CallC(b.ConstNative(uint64(callee)), b.Get(i))
 				odd, join := b.NewLabel(), b.NewLabel()
 				b.Branch(b.IsZero(b.And(b.Get(i), b.ConstNative(1))), odd)
 				b.Set(y, b.FAdd(b.FMul(b.Get(y), b.ConstVector(typ, k)), b.FMul(x, b.Splat(typ, b.Float32(0.5)))))
@@ -59,12 +59,12 @@ func vectorPinBuild(callee uintptr, shape string) func(*n.Builder) {
 				b.Bind(join)
 			} else if shape == "split" {
 				c := b.ConstVector(typ, k)
-				b.CallC(b.ConstNative(callee), b.Get(i))
+				b.CallC(b.ConstNative(uint64(callee)), b.Get(i))
 				t := b.FAdd(b.FMul(b.Get(y), c), x)
 				next := b.NewLabel()
 				b.Jump(next)
 				b.Bind(next)
-				b.CallC(b.ConstNative(callee), b.Get(i))
+				b.CallC(b.ConstNative(uint64(callee)), b.Get(i))
 				b.Set(y, b.FMul(t, c))
 			} else {
 				b.Set(y, b.FAdd(b.FMul(b.Get(y), b.ConstVector(typ, k)), b.FMul(x, b.Splat(typ, b.Float32(0.5)))))
@@ -72,14 +72,14 @@ func vectorPinBuild(callee uintptr, shape string) func(*n.Builder) {
 			b.Set(i, b.Add(b.Get(i), b.ConstNative(1)))
 			switch shape {
 			case "hot":
-				b.CallC(b.ConstNative(callee), b.Get(i))
-				b.CallC(b.ConstNative(callee), b.Get(i))
+				b.CallC(b.ConstNative(uint64(callee)), b.Get(i))
+				b.CallC(b.ConstNative(uint64(callee)), b.Get(i))
 			case "yield":
 				join := b.NewLabel()
 				b.Branch(b.IsZero(b.And(b.Get(i), b.ConstNative(63))), join)
 				b.Jump(loop)
 				b.Bind(join)
-				b.CallC(b.ConstNative(callee), b.Get(i))
+				b.CallC(b.ConstNative(uint64(callee)), b.Get(i))
 			}
 			b.Jump(loop)
 			b.Bind(done)
@@ -89,14 +89,14 @@ func vectorPinBuild(callee uintptr, shape string) func(*n.Builder) {
 			first, next := b.NewLabel(), b.NewLabel()
 			b.Bind(first)
 			b.Branch(b.Compare(b.Get(j), ir.BranchAboveEqual, count), next)
-			b.CallC(b.ConstNative(callee), b.Get(j))
+			b.CallC(b.ConstNative(uint64(callee)), b.Get(j))
 			b.Set(j, b.Add(b.Get(j), b.ConstNative(1)))
 			b.Jump(first)
 			b.Bind(next)
 		case "fork":
 			first, other, end := b.NewLabel(), b.NewLabel(), b.NewLabel()
 			b.Bind(first)
-			b.CallC(b.ConstNative(callee), b.Get(j))
+			b.CallC(b.ConstNative(uint64(callee)), b.Get(j))
 			b.Set(j, b.Add(b.Get(j), b.ConstNative(1)))
 			b.Branch(b.Compare(b.Get(j), ir.BranchBelow, count), first)
 			b.Branch(b.IsZero(b.And(count, b.ConstNative(1))), other)

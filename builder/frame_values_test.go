@@ -10,12 +10,12 @@ import (
 func TestFrameValueBuilder(t *testing.T) {
 	b := NewBuilder()
 	ra, err := b.ReturnAddress()
-	if err != nil || ra.Bits() != NativeBits {
-		t.Fatalf("ReturnAddress: %d bits, %v", ra.Bits(), err)
+	if err != nil || ra.Type() != ir.Native() {
+		t.Fatalf("ReturnAddress: type %v, %v", ra.Type(), err)
 	}
 	cfa, err := b.FrameAddress()
-	if err != nil || cfa.Bits() != NativeBits {
-		t.Fatalf("FrameAddress: %d bits, %v", cfa.Bits(), err)
+	if err != nil || cfa.Type() != ir.Native() {
+		t.Fatalf("FrameAddress: type %v, %v", cfa.Type(), err)
 	}
 	sum, err := b.Add(ra, cfa)
 	if err != nil {
@@ -37,7 +37,7 @@ func TestFrameValueBuilder(t *testing.T) {
 	var ops []ir.Opcode
 	for _, ins := range program.Instructions() {
 		if ins.Op == ir.OpReturnAddress || ins.Op == ir.OpFrameAddress {
-			if ins.Bits != NativeBits {
+			if ins.Bits != ir.NativeWidth {
 				t.Errorf("%v of %d bits", ins.Op, ins.Bits)
 			}
 			ops = append(ops, ins.Op)

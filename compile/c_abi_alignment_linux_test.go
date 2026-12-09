@@ -68,7 +68,7 @@ func TestCABIStackAlignment(t *testing.T) {
 			for i := range args {
 				args[i] = b.Const(uint64(i + 11))
 			}
-			result := b.CallC(b.ConstNative(entry), args...)
+			result := b.CallC(b.ConstNative(uint64(entry)), args...)
 			for _, v := range values {
 				result = b.Add(result, b.And(v, b.Const(0)))
 			}
@@ -119,7 +119,7 @@ func TestLP64CArgumentExtension(t *testing.T) {
 		for _, w := range []uint8{32, 64} {
 			b := n.NewBuilder()
 			x := b.ParamBits(w)
-			b.Return(b.CallC(b.ConstNative(entry), x))
+			b.Return(b.CallC(b.ConstNative(uint64(entry)), x))
 			p, err := testFinishRaw(b)
 			if err != nil {
 				t.Fatal(err)
@@ -166,7 +166,7 @@ func TestGoEntryReportsPreservedRegisterWrites(t *testing.T) {
 		b.Bind(loop)
 		vs := make([]n.Value, 24)
 		for i := range vs {
-			vs[i] = b.Add(b.Load64(b.Add(b.Get(ptr), b.ConstNative(uintptr(i*8)))), b.Const(uint64(i)))
+			vs[i] = b.Add(b.Load64(b.Add(b.Get(ptr), b.ConstNative(uint64(i*8)))), b.Const(uint64(i)))
 		}
 		sum := vs[0]
 		for _, v := range vs[1:] {
@@ -245,7 +245,7 @@ func TestCABIAlignedInt128Local(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			b := n.NewBuilder()
 			arg := b.Param()
-			b.Return(b.CallC(b.ConstNative(entry), arg))
+			b.Return(b.CallC(b.ConstNative(uint64(entry)), arg))
 			p, err := testFinishRaw(b)
 			if err != nil {
 				t.Fatal(err)

@@ -143,8 +143,20 @@ func check(t testing.TB, target compile.Target, c Case, harden bool) {
 			f.Context = compile.ContextExternal
 		}
 		unit, err := compile.Lower(target, program, f)
-		if err == nil && !unit.Report().Signature().Equal(program.Signature()) {
-			t.Fatalf("%s: report signature %+v, want %+v", c.Name, unit.Report().Signature(), program.Signature())
+		if err == nil {
+			// The report lists the entry's words at the target's widths:
+			// native words at its pointer width.
+			pointerBits := uint8(64)
+			if target.Architecture() == "386" {
+				pointerBits = 32
+			}
+			want, rerr := program.Resolve(pointerBits)
+			if rerr != nil {
+				t.Fatalf("%s: Resolve(%d): %v", c.Name, pointerBits, rerr)
+			}
+			if !unit.Report().Signature().Equal(want.Signature()) {
+				t.Fatalf("%s: report signature %+v, want %+v", c.Name, unit.Report().Signature(), want.Signature())
+			}
 		}
 		if err == nil {
 			var template *execution.Template
@@ -267,6 +279,9 @@ func withSignature(program *ir.SealedProgram, sig abi.Signature) (*ir.SealedProg
 
 func argument(bits uint8, x uint64) any {
 	switch {
+	case bits == ir.NativeWidth:
+		// A native word is a host word.
+		return uintptr(x)
 	case bits == 64:
 		return x
 	case bits == 32 && unsafe.Sizeof(uintptr(0)) == 4:

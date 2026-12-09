@@ -140,7 +140,8 @@ func TestBaselineKernels(t *testing.T) {
 
 func TestBaselineSymbolRelocation(t *testing.T) {
 	b := nyanjit.NewBuilder()
-	b.Return(b.Add(b.Param(), b.Symbol("k")))
+	// A Symbol is native: a 64-bit Add takes its zero extension.
+	b.Return(b.Add(b.Param(), b.CastUnsigned(b.Symbol("k"), 64)))
 	p, err := b.Finish()
 	if err != nil {
 		t.Fatal(err)
@@ -154,12 +155,17 @@ func TestBaselineSymbolRelocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, err := tmpl.Bind(execution.Symbols{"k": 0x123456789})
+	// A bound address has the host's width.
+	k, want := uint64(0x123456789), uint64(0x12345678a)
+	if hostBits == 32 {
+		k, want = 0x12345678, 0x12345679
+	}
+	code, err := tmpl.Bind(execution.Symbols{"k": k})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer code.Close()
-	if got, _ := code.Call(execution.Words(uint64(1))...); got != 0x12345678a {
+	if got, _ := code.Call(execution.Words(uint64(1))...); uint64(got) != want {
 		t.Fatalf("got %#x", got)
 	}
 }

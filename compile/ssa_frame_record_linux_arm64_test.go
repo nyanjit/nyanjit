@@ -6,7 +6,6 @@ import (
 
 	n "github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 	"github.com/moriyoshi/nyanjit/ir"
 )
@@ -22,9 +21,9 @@ func ssaScribbler(t *testing.T) uintptr {
 	c, u := fvCode(t, compile.TierBaseline, checkpointFunc, func(b *n.Builder) {
 		x := b.ParamNative()
 		cfa := b.FrameAddress()
-		pattern := b.ConstNative(ssaScribble)
+		pattern := b.ConstNative(uint64(ssaScribble))
 		for k := 1; k <= 16; k++ {
-			b.StoreBits(b.Sub(cfa, b.ConstNative(uintptr(8*k))), pattern)
+			storeNative(b, b.Sub(cfa, b.ConstNative(uint64(8*k))), pattern)
 		}
 		b.Return(b.Add(x, b.ConstNative(1)))
 	})
@@ -44,15 +43,15 @@ func ssaWalker(t *testing.T, leaf uintptr) (uintptr, uintptr) {
 	c, u := fvCode(t, compile.TierBaseline, checkpointFunc, func(b *n.Builder) {
 		out, frame := b.ParamNative(), b.ParamNative()
 		cfa := b.FrameAddress()
-		fp := b.LoadBits(b.Sub(cfa, frame), builder.NativeBits)
-		b.StoreBits(out, cfa)
-		b.StoreBits(b.Add(out, b.ConstNative(fvWord)), fp)
+		fp := loadNative(b, b.Sub(cfa, frame))
+		storeNative(b, out, cfa)
+		storeNative(b, b.Add(out, b.ConstNative(uint64(fvWord))), fp)
 		skip := b.NewLabel()
 		b.Branch(b.Compare(fp, ir.BranchNotEqual, cfa), skip)
-		b.StoreBits(b.Add(out, b.ConstNative(2*fvWord)), b.LoadBits(fp, builder.NativeBits))
-		b.StoreBits(b.Add(out, b.ConstNative(3*fvWord)), b.LoadBits(b.Add(fp, b.ConstNative(fvWord)), builder.NativeBits))
+		storeNative(b, b.Add(out, b.ConstNative(uint64(2*fvWord))), loadNative(b, fp))
+		storeNative(b, b.Add(out, b.ConstNative(uint64(3*fvWord))), loadNative(b, b.Add(fp, b.ConstNative(uint64(fvWord)))))
 		b.Bind(skip)
-		b.Return(fvCallC(b, b.ConstNative(leaf), b.ConstNative(1)))
+		b.Return(fvCallC(b, b.ConstNative(uint64(leaf)), b.ConstNative(1)))
 	})
 	return bfEntry(t, c), uintptr(u.Report().StackBytes())
 }
@@ -71,7 +70,7 @@ func TestSSAFrameRecordSurvivesCallee(t *testing.T) {
 	hc, hu := fvCode(t, compile.TierBaseline, checkpointFunc, func(b *n.Builder) {
 		f, x, out := b.ParamNative(), b.ParamNative(), b.ParamNative()
 		r := fvCallC(b, f, x, out)
-		b.CallC(b.ConstNative(walker), b.Add(out, b.ConstNative(4*fvWord)), b.ConstNative(walkerFrame))
+		b.CallC(b.ConstNative(uint64(walker)), b.Add(out, b.ConstNative(uint64(4*fvWord))), b.ConstNative(uint64(walkerFrame)))
 		b.Return(r)
 	})
 	hEntry, hCode := fvSpan(t, hu, hc)
@@ -92,7 +91,7 @@ func TestSSAFrameRecordSurvivesCallee(t *testing.T) {
 			x, out := b.ParamNative(), b.ParamNative()
 			var lane0, lane1 n.Value
 			if s.vector {
-				v := b.VLoad(ir.Vec(2, 64), b.ConstNative(uintptr(unsafe.Pointer(vector))))
+				v := b.VLoad(ir.Vec(2, 64), b.ConstNative(uint64(uintptr(unsafe.Pointer(vector)))))
 				lane0, lane1 = b.ExtractLane(v, 0), b.ExtractLane(v, 1)
 			}
 			// The fallback takes a vector program without control flow.
@@ -101,23 +100,24 @@ func TestSSAFrameRecordSurvivesCallee(t *testing.T) {
 				early = b.NewLabel()
 				b.Branch(b.IsZero(x), early)
 			}
-			vs := ssaLoads(b, b.ConstNative(uintptr(unsafe.Pointer(data))), s.live)
-			r := fvCallC(b, b.ConstNative(scribbler), x)
-			b.CallC(b.ConstNative(walker), out, b.ConstNative(walkerFrame))
+			vs := ssaLoads(b, b.ConstNative(uint64(uintptr(unsafe.Pointer(data)))), s.live)
+			// The loads are 64-bit; so is the sum.
+			r := b.CastUnsigned(fvCallC(b, b.ConstNative(uint64(scribbler)), x), 64)
+			b.CallC(b.ConstNative(uint64(walker)), out, b.ConstNative(uint64(walkerFrame)))
 			for _, v := range vs {
-				r = b.Add(b.ShiftLeft(r, 1), b.Xor(v, x))
+				r = b.Add(b.ShiftLeft(r, 1), b.Xor(v, b.CastUnsigned(x, 64)))
 			}
 			if s.vector {
 				r = b.Add(r, b.Xor(lane0, lane1))
 			}
 			if s.tail {
-				b.TailCallC(b.ConstNative(scribbler), r)
+				b.TailCallC(b.ConstNative(uint64(scribbler)), r)
 			} else {
 				b.Return(r)
 			}
 			if !s.vector {
 				b.Bind(early)
-				b.Return(b.ConstNative(7))
+				b.Return(b.Const(7))
 			}
 		}
 	}

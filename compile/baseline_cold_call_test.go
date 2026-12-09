@@ -33,7 +33,7 @@ func coldCallBuild(callee uintptr, calls int) func(*n.Builder) {
 		for k := range calls {
 			skip := b.NewLabel()
 			b.Branch(b.Compare(b.And(b.ShiftRight(b.Get(vs[0]), uint8(k)), b.Const(1)), ir.BranchNotEqual, b.Const(0)), skip)
-			r := b.CallC(b.ConstNative(callee), b.Add(b.Get(vs[0]), b.Const(uint64(k))))
+			r := b.CallC(b.ConstNative(uint64(callee)), b.Add(b.Get(vs[0]), b.Const(uint64(k))))
 			b.Set(vs[0], b.Xor(r, b.Const(uint64(k)<<8)))
 			b.Bind(skip)
 		}

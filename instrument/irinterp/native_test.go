@@ -5,6 +5,7 @@ import (
 	"testing"
 	"unsafe"
 
+	"github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/instrument/irinterp"
 	"github.com/moriyoshi/nyanjit/ir"
@@ -103,5 +104,48 @@ func TestNativePointerBits(t *testing.T) {
 	}
 	if _, err := irinterp.Run(tied, []uint64{1, 2}, &irinterp.Options{PointerBits: 16}); !errors.Is(err, ir.ErrInvalidProgram) {
 		t.Errorf("16-bit pointers: %v", err)
+	}
+}
+
+// TestBuilderNativeBothWidths runs a Builder program of native values
+// (ParamNative, ConstNative, CastNative) at both pointer widths: the same
+// sealed program computes at 32 bits for 386 and at 64 bits elsewhere, and
+// a ConstNative that does not fit 32 bits is refused at 32, not truncated.
+func TestBuilderNativeBothWidths(t *testing.T) {
+	b := nyanjit.NewBuilder()
+	x, y := b.ParamNative(), b.ParamNative()
+	r := b.Add(b.Mul(x, b.ConstNative(3)), b.And(y, b.ConstNative(^uint64(7))))
+	r = b.Xor(r, b.ShiftRight(r, 5))
+	b.Return(b.Add(r, b.CastNative(b.ConstBits(8, 0x80))))
+	p, err := b.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Signature().Params[0].Bits != native || p.Signature().Results[0].Bits != native {
+		t.Fatalf("Builder program words %+v, want native", p.Signature())
+	}
+	for _, bits := range []uint8{32, 64} {
+		mask := ^uint64(0) >> (64 - bits)
+		for _, in := range [][]uint64{{0, 0}, {5, 0x1f}, {0x7fffffff, 0xffffffff}, {0x123456789, ^uint64(0)}} {
+			a, c := in[0]&mask, in[1]&mask
+			v := (a*3 + c&^7) & mask
+			want := (v ^ v>>5 + 0x80) & mask
+			got, err := irinterp.Run(p, []uint64{a, c}, &irinterp.Options{PointerBits: bits})
+			if err != nil || got.Lo != want || got.Bits != int(bits) {
+				t.Errorf("%d bits %#x: %v, %v; want %#x", bits, in, got, err, want)
+			}
+		}
+	}
+	b = nyanjit.NewBuilder()
+	b.Return(b.Add(b.ParamNative(), b.ConstNative(1<<40)))
+	wide, err := b.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := irinterp.Run(wide, []uint64{1}, &irinterp.Options{PointerBits: 32}); !errors.Is(err, ir.ErrInvalidProgram) {
+		t.Errorf("ConstNative(1<<40) at 32 bits: %v, want ErrInvalidProgram", err)
+	}
+	if r, err := irinterp.Run(wide, []uint64{1}, &irinterp.Options{PointerBits: 64}); err != nil || r.Lo != 1<<40+1 {
+		t.Errorf("ConstNative(1<<40) at 64 bits: %v, %v", r, err)
 	}
 }

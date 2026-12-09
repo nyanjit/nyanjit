@@ -5,6 +5,7 @@ package builder_test
 import (
 	"errors"
 	"runtime"
+	"strconv"
 	"testing"
 
 	"github.com/moriyoshi/nyanjit"
@@ -13,6 +14,9 @@ import (
 	"github.com/moriyoshi/nyanjit/compile"
 	"github.com/moriyoshi/nyanjit/ir"
 )
+
+// hostBits is the width of this process's native values.
+const hostBits = strconv.IntSize
 
 func expressionValue(t *testing.T) func(builder.Value, error) builder.Value {
 	return func(value builder.Value, err error) builder.Value {
@@ -39,13 +43,13 @@ func TestDeferredExpressionTree(t *testing.T) {
 	must := expressionValue(t)
 	x := must(b.ParamNative())
 	y := must(b.ParamNative())
-	shift := must(b.LiteralBits(builder.NativeBits, 3))
-	mask := must(b.LiteralBits(builder.NativeBits, 0xff))
+	shift := must(b.LiteralBits(ir.NativeWidth, 3))
+	mask := must(b.LiteralBits(ir.NativeWidth, 0xff))
 	// Builder arithmetic also preserves the tree when given an expression.
 	scaled := x.Add(y.MulConst(8))
 	sum := must(b.Add(scaled, shift))
 	result := sum.Xor(x.And(mask)).RotateLeft(3)
-	if !b.Valid(result) || result.Bits() != builder.NativeBits {
+	if !b.Valid(result) || result.Type() != ir.Native() {
 		t.Fatal("deferred expression is not a valid native-width value")
 	}
 	if err := b.Return(result); err != nil {
@@ -72,10 +76,10 @@ func TestDeferredExpressionTree(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		widthMask := ^uint64(0) >> (64 - builder.NativeBits)
+		widthMask := ^uint64(0) >> (64 - hostBits)
 		x, y := pair[0]&widthMask, pair[1]&widthMask
 		intermediate := ((x + y*8 + 3) ^ (x & 0xff)) & widthMask
-		want := (intermediate<<3 | intermediate>>(builder.NativeBits-3)) & widthMask
+		want := (intermediate<<3 | intermediate>>(hostBits-3)) & widthMask
 		if uint64(got) != want {
 			t.Fatalf("Call(%#x, %#x) = %#x, want %#x", x, y, got, want)
 		}
@@ -145,7 +149,7 @@ func TestDeferredExpressionInPredicateAndEdge(t *testing.T) {
 		t.Fatal(err)
 	}
 	x := must(b.ParamNative())
-	one := must(b.LiteralBits(builder.NativeBits, 1))
+	one := must(b.LiteralBits(ir.NativeWidth, 1))
 	condition, err := b.CompareImmediate(x.Sub(one), ir.BranchEqual, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +189,7 @@ func TestDeferredExpressionInPredicateAndEdge(t *testing.T) {
 	defer code.Close()
 	for _, input := range []uint64{0, 1, 5} {
 		got, err := code.Call(uintptr(input))
-		widthMask := ^uint64(0) >> (64 - builder.NativeBits)
+		widthMask := ^uint64(0) >> (64 - hostBits)
 		want := input - 1&widthMask
 		if input == 1 {
 			want = input + 1
@@ -200,14 +204,14 @@ func TestDeferredExpressionInMemoryAndCallOperands(t *testing.T) {
 	b := builder.NewBuilder()
 	must := expressionValue(t)
 	base := must(b.ParamNative())
-	address := base.Add(must(b.LiteralBits(builder.NativeBits, 8)))
+	address := base.Add(must(b.LiteralBits(ir.NativeWidth, 8)))
 	byteValue := must(b.LiteralBits(8, 0x7f)).Xor(must(b.LiteralBits(8, 1)))
 	if err := b.StoreBits(address, byteValue); err != nil {
 		t.Fatal(err)
 	}
 	loaded := must(b.LoadBits(address, 8))
 	argument := loaded.CastUnsigned(64).Add(must(b.Literal(1)))
-	target := base.Add(must(b.LiteralBits(builder.NativeBits, 64)))
+	target := base.Add(must(b.LiteralBits(ir.NativeWidth, 64)))
 	called := must(b.CallC(target, argument))
 	if err := b.Return(called); err != nil {
 		t.Fatal(err)
@@ -240,15 +244,15 @@ func TestDeferredVariableShiftExpression(t *testing.T) {
 	code, err := nyanjit.Compile(program, compile.TargetSpec{}, compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 65536}})
 	requireExpressionBackend(t, err)
 	defer code.Close()
-	for _, pair := range [][2]uint64{{1, 0}, {7, 3}, {9, uint64(builder.NativeBits)}} {
+	for _, pair := range [][2]uint64{{1, 0}, {7, 3}, {9, uint64(hostBits)}} {
 		got, err := code.Call(uintptr(pair[0]), uintptr(pair[1]))
-		mask := ^uint64(0) >> (64 - builder.NativeBits)
+		mask := ^uint64(0) >> (64 - hostBits)
 		value := pair[0] & mask
 		shifted := uint64(0)
-		if pair[1] < uint64(builder.NativeBits) {
+		if pair[1] < uint64(hostBits) {
 			shifted = value << pair[1] & mask
 		}
-		rotated := value>>1 | value<<(builder.NativeBits-1)&mask
+		rotated := value>>1 | value<<(hostBits-1)&mask
 		want := shifted ^ rotated
 		if err != nil || uint64(got) != want {
 			t.Fatalf("Call(%#x, %d) = %#x, %v; want %#x", pair[0], pair[1], got, err, want)
@@ -259,7 +263,7 @@ func TestDeferredVariableShiftExpression(t *testing.T) {
 func TestDeferredExpressionThroughFacade(t *testing.T) {
 	b := nyanjit.NewBuilder()
 	x := b.ParamNative()
-	b.Return(x.Add(b.LiteralBits(builder.NativeBits, 2)))
+	b.Return(x.Add(b.LiteralBits(ir.NativeWidth, 2)))
 	program, err := testFinishRaw(b)
 	if err != nil {
 		t.Fatal(err)

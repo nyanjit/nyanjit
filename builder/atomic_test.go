@@ -75,10 +75,9 @@ func TestAtomicBuilderRejectsShapes(t *testing.T) {
 	if _, err := b.AtomicCompareSwap(address, narrow, word); !errors.Is(err, ErrInvalidFunction) {
 		t.Errorf("mixed compare-and-swap widths: %v", err)
 	}
-	if NativeBits == 64 {
-		if _, err := b.AtomicAdd(word, word); !errors.Is(err, ErrInvalidFunction) {
-			t.Errorf("32-bit address: %v", err)
-		}
+	// Addresses are native, 64 or 32 bits wide, as for plain memory.
+	if _, err := b.AtomicAdd(narrow, narrow); !errors.Is(err, ErrInvalidFunction) {
+		t.Errorf("16-bit address: %v", err)
 	}
 	if err := b.AtomicStore(address, Value{}); !errors.Is(err, ErrInvalidFunction) {
 		t.Errorf("invalid operand: %v", err)

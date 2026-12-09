@@ -15,7 +15,6 @@ import (
 	n "github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 	"github.com/moriyoshi/nyanjit/ir"
 )
@@ -132,7 +131,7 @@ func TestAtomicOperations(t *testing.T) {
 			for _, operation := range atomicOperations {
 				t.Run(fmt.Sprintf("tier%d/%v/%d", tier, operation, w), func(t *testing.T) {
 					code := atomicCompile(t, tier, func(b *n.Builder) {
-						address, operand, replacement := b.ParamBits(builder.NativeBits), b.ParamBits(w), b.ParamBits(w)
+						address, operand, replacement := b.ParamBits(ir.NativeWidth), b.ParamBits(w), b.ParamBits(w)
 						b.Return(b.CastUnsigned(atomicEmit(b, operation, address, operand, replacement, w), 64))
 					})
 					defer code.Close()
@@ -186,7 +185,7 @@ func TestAtomicOperations(t *testing.T) {
 func TestAtomicFenceOrdersPlainMemory(t *testing.T) {
 	for _, tier := range atomicTiers {
 		code := atomicCompile(t, tier, func(b *n.Builder) {
-			address := b.ParamBits(builder.NativeBits)
+			address := b.ParamBits(ir.NativeWidth)
 			b.Store64(address, b.Const(7))
 			b.Fence()
 			b.Return(b.Load64(address))
@@ -237,13 +236,13 @@ func atomicIterations(t *testing.T, native, emulated int) int {
 // atomicLoop builds a function of (count, args...) that runs body count
 // times; body receives the iteration index at native width.
 func atomicLoop(b *n.Builder, count n.Value, body func(i n.Value)) {
-	i := b.Var(b.ConstBits(builder.NativeBits, 0))
+	i := b.Var(b.ConstBits(ir.NativeWidth, 0))
 	loop, done := b.NewLabel(), b.NewLabel()
 	b.Bind(loop)
 	b.Branch(b.Compare(b.Get(i), ir.BranchAboveEqual, count), done)
 	x := b.Get(i)
 	body(x)
-	b.Set(i, b.Add(x, b.ConstBits(builder.NativeBits, 1)))
+	b.Set(i, b.Add(x, b.ConstBits(ir.NativeWidth, 1)))
 	b.Jump(loop)
 	b.Bind(done)
 	b.Return(b.Const(0))
@@ -283,7 +282,7 @@ func TestAtomicCounterStress(t *testing.T) {
 	for _, tier := range atomicTiers {
 		for _, w := range []uint8{8, 16, 32, 64} {
 			code := atomicCompile(t, tier, func(b *n.Builder) {
-				count, address := b.ParamBits(builder.NativeBits), b.ParamBits(builder.NativeBits)
+				count, address := b.ParamBits(ir.NativeWidth), b.ParamBits(ir.NativeWidth)
 				atomicLoop(b, count, func(n.Value) { b.AtomicAdd(address, b.ConstBits(w, 1)) })
 			})
 			buffer := atomicBuffer(1)
@@ -328,7 +327,7 @@ func TestAtomicSpinLock(t *testing.T) {
 	for _, tier := range atomicTiers {
 		for _, w := range []uint8{8, 32, 64} {
 			code := atomicCompile(t, tier, func(b *n.Builder) {
-				count, lock, counter := b.ParamBits(builder.NativeBits), b.ParamBits(builder.NativeBits), b.ParamBits(builder.NativeBits)
+				count, lock, counter := b.ParamBits(ir.NativeWidth), b.ParamBits(ir.NativeWidth), b.ParamBits(ir.NativeWidth)
 				atomicLoop(b, count, func(n.Value) {
 					spin := b.NewLabel()
 					b.Bind(spin)
@@ -359,14 +358,14 @@ func TestAtomicSpinLock(t *testing.T) {
 // what the thread observed.
 func litmusThread(t *testing.T, tier compile.Tier, body func(b *n.Builder, mine, other, result n.Value)) *execution.Code {
 	return atomicCompile(t, tier, func(b *n.Builder) {
-		count, barrier := b.ParamBits(builder.NativeBits), b.ParamBits(builder.NativeBits)
-		mine, other, results := b.ParamBits(builder.NativeBits), b.ParamBits(builder.NativeBits), b.ParamBits(builder.NativeBits)
+		count, barrier := b.ParamBits(ir.NativeWidth), b.ParamBits(ir.NativeWidth)
+		mine, other, results := b.ParamBits(ir.NativeWidth), b.ParamBits(ir.NativeWidth), b.ParamBits(ir.NativeWidth)
 		atomicLoop(b, count, func(i n.Value) {
-			b.AtomicAdd(barrier, b.ConstBits(builder.NativeBits, 1))
-			target := b.ShiftLeft(b.Add(i, b.ConstBits(builder.NativeBits, 1)), 1)
+			b.AtomicAdd(barrier, b.ConstBits(ir.NativeWidth, 1))
+			target := b.ShiftLeft(b.Add(i, b.ConstBits(ir.NativeWidth, 1)), 1)
 			spin := b.NewLabel()
 			b.Bind(spin)
-			b.Branch(b.Compare(b.AtomicLoad(barrier, builder.NativeBits), ir.BranchBelow, target), spin)
+			b.Branch(b.Compare(b.AtomicLoad(barrier, ir.NativeWidth), ir.BranchBelow, target), spin)
 			offset := b.ShiftLeft(i, 3)
 			body(b, b.Add(mine, offset), b.Add(other, offset), b.Add(results, offset))
 		})
@@ -466,7 +465,7 @@ func TestAtomicLitmusMessagePassing(t *testing.T) {
 func TestAtomicRepeatsStayDistinct(t *testing.T) {
 	for _, tier := range atomicTiers {
 		code := atomicCompile(t, tier, func(b *n.Builder) {
-			address := b.ParamBits(builder.NativeBits)
+			address := b.ParamBits(ir.NativeWidth)
 			before := b.AtomicLoad(address, 64)
 			first := b.AtomicAdd(address, b.Const(1))
 			second := b.AtomicAdd(address, b.Const(1))

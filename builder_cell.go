@@ -14,7 +14,7 @@ import "github.com/moriyoshi/nyanjit/builder"
 // becomes unreachable. Store on the view is rejected. See builder.ValueCell.
 func ValueCell[T any](b *Builder, v *T) Data {
 	d := Data{builder: b}
-	if b.ready() {
+	if b.hostReady("ValueCell") {
 		var err error
 		d.inner, err = builder.ValueCell(b.inner, v)
 		b.fail(err)
@@ -35,7 +35,7 @@ func ValueCell[T any](b *Builder, v *T) Data {
 // valid index and nothing to pin. See builder.SliceCell.
 func SliceCell[E any](b *Builder, s []E) Data {
 	d := Data{builder: b}
-	if b.ready() {
+	if b.hostReady("SliceCell") {
 		var err error
 		d.inner, err = builder.SliceCell(b.inner, s)
 		b.fail(err)

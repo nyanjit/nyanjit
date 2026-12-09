@@ -55,7 +55,7 @@ func i386NarrowKernel(w uint8, build func(b *n.Builder, x, y n.Value) n.Value, t
 			b.Return(r)
 			return
 		}
-		called := b.CallC(b.ConstNative(target), b.CastUnsigned(r, 32))
+		called := b.CallC(b.ConstNative(uint64(target)), b.CastUnsigned(r, 32))
 		zero := b.NewLabel()
 		b.Branch(b.IsZero(x), zero)
 		b.Return(b.CastUnsigned(called, 32))

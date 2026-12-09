@@ -21,7 +21,7 @@ func manyCallsBuild(callee uintptr, count int) func(*n.Builder) {
 	return func(b *n.Builder) {
 		values := make([]n.Value, count)
 		for k := range values {
-			values[k] = b.CallC(b.ConstNative(callee), b.Const(uint64(k)))
+			values[k] = b.CallC(b.ConstNative(uint64(callee)), b.Const(uint64(k)))
 		}
 		sum := values[0]
 		for _, v := range values[1:] {

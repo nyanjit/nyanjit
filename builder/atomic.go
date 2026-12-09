@@ -7,8 +7,8 @@ import (
 )
 
 // atomicAddress materializes an atomic operation's address and operands. The
-// address has native or 64-bit width, as for plain memory; operands are
-// scalars of one width (8, 16, 32 or 64 bits).
+// address has native, 64- or 32-bit width, as for plain memory; operands are
+// scalars of one width (8, 16, 32 or 64 bits, or native).
 func (b *Builder) atomicOperands(name string, address Value, operands ...Value) (Value, []Value, error) {
 	if err := requireScalars(name, append([]Value{address}, operands...)...); err != nil {
 		return Value{}, nil, err
@@ -21,12 +21,12 @@ func (b *Builder) atomicOperands(name string, address Value, operands ...Value) 
 	if err != nil {
 		return Value{}, nil, err
 	}
-	if !b.valid(address) || address.Bits() != NativeBits && address.Bits() != 64 {
-		return Value{}, nil, fmt.Errorf("%s: address value %d has width %d (want native or 64): %w", name, address.id, address.Bits(), ErrInvalidFunction)
+	if !b.valid(address) || !addressType(address.Type()) {
+		return Value{}, nil, fmt.Errorf("%s: address value %d has type %v (want native, 64 or 32 bits): %w", name, address.id, address.Type(), ErrInvalidFunction)
 	}
 	for _, v := range operands {
-		if !b.valid(v) || !validScalarBits(v.Bits()) || v.Bits() != operands[0].Bits() {
-			return Value{}, nil, fmt.Errorf("%s: operand value %d has width %d (want 8, 16, 32 or 64, all alike): %w", name, v.id, v.Bits(), ErrInvalidFunction)
+		if !b.valid(v) || !integerType(v.Type()) || v.Type() != operands[0].Type() {
+			return Value{}, nil, fmt.Errorf("%s: operand value %d has type %v (want 8, 16, 32, 64 bits or native, all alike): %w", name, v.id, v.Type(), ErrInvalidFunction)
 		}
 	}
 	return address, operands, nil
@@ -40,26 +40,28 @@ func (b *Builder) appendAtomic(operation instruction) Value {
 	return b.append(operation)
 }
 
-// AtomicLoad atomically loads a bits-wide (8, 16, 32 or 64) zero-extended value
-// from naturally aligned address. Memory order is sequentially consistent.
+// AtomicLoad atomically loads a bits-wide (8, 16, 32 or 64, or ir.NativeWidth
+// for the target's pointer width) zero-extended value from naturally aligned
+// address. Memory order is sequentially consistent.
 func (b *Builder) AtomicLoad(address Value, bits uint8) (Value, error) {
 	address, _, err := b.atomicOperands("AtomicLoad", address)
 	if err != nil {
 		return Value{}, err
 	}
-	if !validScalarBits(bits) {
-		return Value{}, fmt.Errorf("AtomicLoad: width %d is not 8, 16, 32 or 64: %w", bits, ErrInvalidFunction)
+	if !integerBits(bits) {
+		return Value{}, fmt.Errorf("AtomicLoad: width %d is not 8, 16, 32, 64 or NativeWidth: %w", bits, ErrInvalidFunction)
 	}
 	return b.appendAtomic(instruction{Op: ir.OpAtomicLoad, A: address.id, Bits: bits}), nil
 }
 
-// AtomicStore atomically stores value (8, 16, 32 or 64 bits) at address.
+// AtomicStore atomically stores value (8, 16, 32 or 64 bits, or native) at
+// address.
 func (b *Builder) AtomicStore(address, value Value) error {
 	address, operands, err := b.atomicOperands("AtomicStore", address, value)
 	if err != nil {
 		return err
 	}
-	b.appendAtomic(instruction{Op: ir.OpAtomicStore, A: address.id, B: operands[0].id, Bits: uint8(operands[0].Bits())})
+	b.appendAtomic(instruction{Op: ir.OpAtomicStore, A: address.id, B: operands[0].id, Bits: operands[0].Type().LaneBits})
 	return nil
 }
 
@@ -69,7 +71,7 @@ func (b *Builder) atomicUpdate(name string, operation ir.Opcode, address, value 
 	if err != nil {
 		return Value{}, err
 	}
-	return b.appendAtomic(instruction{Op: operation, A: address.id, B: operands[0].id, Bits: uint8(operands[0].Bits())}), nil
+	return b.appendAtomic(instruction{Op: operation, A: address.id, B: operands[0].id, Bits: operands[0].Type().LaneBits}), nil
 }
 
 // AtomicAdd, AtomicAnd, AtomicOr, AtomicXor and AtomicSwap atomically replace
@@ -106,7 +108,7 @@ func (b *Builder) AtomicCompareSwap(address, expected, replacement Value) (Value
 	if err != nil {
 		return Value{}, err
 	}
-	return b.appendAtomic(instruction{Op: ir.OpAtomicCompareSwap, A: address.id, B: operands[0].id, C: operands[1].id, Bits: uint8(operands[0].Bits())}), nil
+	return b.appendAtomic(instruction{Op: ir.OpAtomicCompareSwap, A: address.id, B: operands[0].id, C: operands[1].id, Bits: operands[0].Type().LaneBits}), nil
 }
 
 // Fence orders every earlier memory operation before every later one, as a

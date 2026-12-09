@@ -43,7 +43,7 @@ func pinnedConstBuild(consts, fpArgs int, callee uintptr) func(*n.Builder) {
 		}
 		x = b.FAdd(x, b.Float64(math.Float64frombits(uint64(math.Float32bits(1.5)))))
 		if callee != 0 {
-			r := b.CallC(b.ConstNative(callee), b.Sub(b.Const(0), b.Get(i)))
+			r := b.CallC(b.ConstNative(uint64(callee)), b.Sub(b.Const(0), b.Get(i)))
 			x = b.FAdd(x, b.FMul(b.FFromSigned(r, 64), b.Float64(0.125)))
 		}
 		y := b.FSub(b.FAdd(b.Get(acc32), b.Float32(1.5)), b.Float32(0.75))

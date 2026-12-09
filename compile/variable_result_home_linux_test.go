@@ -103,7 +103,7 @@ func TestVariableResultHomeSurvivesCall(t *testing.T) {
 	x = b.ParamNative()
 	v := b.Var(x)
 	b.Set(v, b.Add(b.Get(v), b.ConstNative(7)))
-	called := b.CastNative(b.CallC(b.ConstNative(uintptr(address)), b.Get(v)))
+	called := b.CastNative(b.CallC(b.ConstNative(uint64(address)), b.Get(v)))
 	b.Return(b.Add(called, b.Get(v)))
 	p, err = b.Finish()
 	if err != nil {

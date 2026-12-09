@@ -73,6 +73,9 @@ func (b *Builder) Finish() (*ir.SealedProgram, error) {
 	if b.cells != nil {
 		program.Finalizers = b.cells.finalizers
 	}
+	if b.hostBound {
+		program.HostPointerBits = hostWordBits
+	}
 	slices.Sort(b.instructionSlices)
 	b.instructionSlices = slices.Compact(b.instructionSlices)
 	compactProgram(program, b.instructionSlices)

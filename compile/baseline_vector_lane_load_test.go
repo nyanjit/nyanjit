@@ -55,7 +55,7 @@ func vectorLaneLoadBuild(callee uintptr, shape string) func(*n.Builder) {
 			b.Store32(b.Add(dst, b.ConstNative(64)), t)
 		case "call":
 			v := lane(b.Load32(src), 0)
-			b.CallC(b.ConstNative(callee), count)
+			b.CallC(b.ConstNative(uint64(callee)), count)
 			add(v)
 		case "loop":
 			i := b.Var(b.ConstNative(0))
@@ -75,7 +75,7 @@ func vectorLaneLoadBuild(callee uintptr, shape string) func(*n.Builder) {
 			add(lane(l, 0))
 		case "between":
 			l := b.Load32(src)
-			b.CallC(b.ConstNative(callee), count)
+			b.CallC(b.ConstNative(uint64(callee)), count)
 			add(lane(l, 0))
 		case "nonzero":
 			add(b.InsertLane(b.VLoad(typ, b.Add(src, b.ConstNative(16))), 0, b.Load32(src)))

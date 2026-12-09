@@ -130,7 +130,7 @@ func TestFuncManagedEntryGrowsStackAndRunsGC(t *testing.T) {
 	}
 	b := nyanjit.NewBuilder()
 	x := b.Param()
-	target := b.ConstNative(reflect.ValueOf(funcCallbackTarget).Pointer())
+	target := b.ConstNative(uint64(reflect.ValueOf(funcCallbackTarget).Pointer()))
 	b.Return(b.Add(b.CallGo(target, x), b.Const(10)))
 	program, err := testFinishRaw(b)
 	if err != nil {

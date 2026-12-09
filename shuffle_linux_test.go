@@ -20,14 +20,14 @@ import (
 // signed widening.
 func buildLaneMoves(b *nyanjit.Builder) {
 	buffer := b.ParamNative()
-	at := func(offset uintptr) nyanjit.Value { return b.Add(buffer, b.ConstNative(offset)) }
+	at := func(offset uint64) nyanjit.Value { return b.Add(buffer, b.ConstNative(offset)) }
 	x, y := b.VLoad(ir.Vec(16, 8), buffer), b.VLoad(ir.Vec(16, 8), at(16))
 	b.VStore(at(32), b.ShuffleLanes(x, y, []uint16{31, 0, 17, 2, 3, 3, 16, 9, 8, 30, 1, 5, 7, 6, 24, 12}))
 	b.VStore(at(48), b.BroadcastLane(b.VLoad(ir.Vec(8, 16), buffer), 5))
 	b.VStore(at(64), b.WidenLanes(x))
 	signed := b.WidenLanesSigned(x)
 	b.VStore(at(96), signed)
-	b.Return(b.CastUnsigned(b.ExtractLane(signed, 3), uint8(8*unsafe.Sizeof(uintptr(0)))))
+	b.Return(b.CastNative(b.ExtractLane(signed, 3)))
 }
 
 func expectedLaneMoves(memory []byte) []byte {

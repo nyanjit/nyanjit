@@ -561,8 +561,8 @@ func TestSplitStackAreaBridge(t *testing.T) {
 				d := b.Param()
 				area := n.StackData[[128]uint64](b)
 				// fill(p, seed) returns p[0]+...+p[8] and sets p[i] = seed+i.
-				b.CallC(b.ConstNative(fill), area.Addr(), d)
-				second := native(b, b.CallC(b.ConstNative(fill), area.Addr(), d))
+				b.CallC(b.ConstNative(uint64(fill)), area.Addr(), d)
+				second := native(b, b.CallC(b.ConstNative(uint64(fill)), area.Addr(), d))
 				base, rec := b.NewLabel(), b.NewLabel()
 				b.Branch(b.IsZero(d), base)
 				b.Jump(rec)

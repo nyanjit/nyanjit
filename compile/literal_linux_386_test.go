@@ -5,7 +5,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"runtime"
 	"testing"
+	"unsafe"
 
 	n "github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
@@ -102,7 +104,9 @@ func Test386LiteralPoolRebinding(t *testing.T) {
 }
 func Test386LiteralPoolAndExternalSymbol(t *testing.T) {
 	b := n.NewBuilder()
-	b.Return(b.FAdd(b.Symbol("bits"), b.Float64(1.25)))
+	// A native symbol holds an address on 386: bind the address of the
+	// float64 and load it.
+	b.Return(b.FAdd(b.Load64(b.Symbol("bits")), b.Float64(1.25)))
 	p := finishCrossAssembly(t, b)
 	tmpl, e := lowerTemplate(p, compile.TargetSpec{}, compile.Func{})
 	if e != nil {
@@ -112,12 +116,14 @@ func Test386LiteralPoolAndExternalSymbol(t *testing.T) {
 		t.Fatalf("missing external: %v", e)
 	}
 	for _, x := range []float64{1.5, -7} {
-		code, e := tmpl.Bind(map[string]uint64{"bits": fpBits(64, x)})
+		data := onHeap([]uint64{fpBits(64, x)})
+		code, e := tmpl.Bind(map[string]uint64{"bits": uint64(uintptr(unsafe.Pointer(&data[0])))})
 		if e != nil {
 			t.Fatal(e)
 		}
 		got, e := callMathBits(code, 64)
 		code.Close()
+		runtime.KeepAlive(data)
 		if e != nil || got != fpBits(64, x+1.25) {
 			t.Fatalf("bound symbol %v got%#x %v", x, got, e)
 		}

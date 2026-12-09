@@ -51,7 +51,7 @@ func bigFrameEntry(env cpEnv, record uintptr, words int) func(*n.Builder) {
 		low.Store(b.Const(1))
 		high.Store(b.Const(2))
 		sum := b.Add(v, b.CastNative(b.Add(low.Load(), high.Load())))
-		b.Resume(b.ConstNative(record), sum, env.key(b))
+		b.Resume(b.ConstNative(uint64(record)), sum, env.key(b))
 	}
 }
 
@@ -61,12 +61,12 @@ func bigFrameEntry(env cpEnv, record uintptr, words int) func(*n.Builder) {
 func guardStarter(t *testing.T, tier compile.Tier, env cpEnv, entry uintptr) func(uintptr) uintptr {
 	m := bfCode(t, tier, checkpointFunc, func(b *n.Builder) {
 		stack := b.ParamNative()
-		r := b.Checkpoint(b.ConstNative(env.record(0)), env.key(b))
+		r := b.Checkpoint(b.ConstNative(uint64(env.record(0))), env.key(b))
 		old := env.increment(b)
 		again := b.NewLabel()
 		b.Branch(b.CompareImmediate(old, ir.BranchNotEqual, 0), again)
-		b.CheckpointStart(b.ConstNative(env.record(1)), stack, b.ConstNative(entry), env.key(b))
-		b.Resume(b.ConstNative(env.record(1)), b.ConstNative(40), env.key(b))
+		b.CheckpointStart(b.ConstNative(uint64(env.record(1))), stack, b.ConstNative(uint64(entry)), env.key(b))
+		b.Resume(b.ConstNative(uint64(env.record(1))), b.ConstNative(40), env.key(b))
 		b.Bind(again)
 		b.Return(r)
 	})

@@ -4,7 +4,6 @@ package varfuzz
 
 import (
 	n "github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/ir"
 )
 
@@ -71,7 +70,7 @@ func prog445(tg *Targets) *n.Builder {
 	b.Bind(L9)
 	b.Jump(L8)
 	b.Bind(L8)
-	t36 := b.CallC(b.ConstNative(tg.cbFn[3]), b.CastUnsigned(t31, builder.NativeBits), b.ConstNative(0), b.ConstNative(0))
+	t36 := b.CallC(b.ConstNative(uint64(tg.cbFn[3])), b.CastUnsigned(t31, ir.NativeWidth), b.ConstNative(0), b.ConstNative(0))
 	_ = t36
 	kL4 := b.Sub(t30, b.ConstBits(16, 1))
 	xL4 := b.Mul(b.ConstBits(16, 0x0), b.ConstBits(16, 0x0))

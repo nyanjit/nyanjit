@@ -101,7 +101,7 @@ func TestFPResidencyAcrossManagedCalls(t *testing.T) {
 			for i := range vs {
 				vs[i] = b.FAdd(x, fpConstant(b, w, float64(i+1)))
 			}
-			called := b.CallGo(b.ConstNative(reflect.ValueOf(fpGrowAndGC).Pointer()), b.Const(42))
+			called := b.CallGo(b.ConstNative(uint64(reflect.ValueOf(fpGrowAndGC).Pointer())), b.Const(42))
 			sum := vs[0]
 			for _, v := range vs[1:] {
 				sum = b.FAdd(sum, v)
@@ -171,14 +171,14 @@ func TestFPAndSIMDShareRegisterOwnership(t *testing.T) {
 	p, out, x := b.ParamNative(), b.ParamNative(), b.Param()
 	vectors := make([]nyanjit.Value, 16)
 	for i := range vectors {
-		vectors[i] = b.VLoad(ir.Vec(2, 64), b.Add(p, b.ConstNative(uintptr(i*16))))
+		vectors[i] = b.VLoad(ir.Vec(2, 64), b.Add(p, b.ConstNative(uint64(i*16))))
 	}
 	floats := make([]nyanjit.Value, 20)
 	for i := range floats {
 		floats[i] = b.FAdd(x, b.Float64(float64(i+1)))
 	}
 	for i, v := range vectors {
-		b.VStore(b.Add(out, b.ConstNative(uintptr(i*16))), v)
+		b.VStore(b.Add(out, b.ConstNative(uint64(i*16))), v)
 	}
 	sum := floats[0]
 	for _, v := range floats[1:] {

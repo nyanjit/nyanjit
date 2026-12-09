@@ -59,7 +59,7 @@ func lp64PressureProgram(t *testing.T, count int) (*ir.Program, uint64) {
 	arg := b.Xor(iv, fv)
 	argBits := ip ^ math.Float64bits(fp)
 	for i := 0; i < 3; i++ {
-		calls = append(calls, b.CallGo(b.ConstNative(reflect.ValueOf(lp64FrameCallee).Pointer()), b.Add(arg, b.Const(uint64(i)))))
+		calls = append(calls, b.CallGo(b.ConstNative(uint64(reflect.ValueOf(lp64FrameCallee).Pointer())), b.Add(arg, b.Const(uint64(i)))))
 		want += (argBits + uint64(i)) ^ 0x9876543210fedcba
 	}
 	for _, bits := range floatBits {

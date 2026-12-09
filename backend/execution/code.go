@@ -266,6 +266,7 @@ func prepareCode(code []byte, options CodeOptions, register FrameRegistrar, relo
 	if options.StackBytes < 0 || options.StackBytes > limit {
 		return mapping{}, fmt.Errorf("call frame %d exceeds %d-byte stack limit: %w", options.StackBytes, limit, backend.ErrBackendLimit)
 	}
+	options.Signature = hostSignature(options.Signature)
 	if !validSignature(options) || options.WorkspaceBytes < 0 ||
 		(options.ParameterTypes != nil && len(options.ParameterTypes) != options.arity()) ||
 		(options.ABI != abi.C && options.ABI != abi.Go) ||

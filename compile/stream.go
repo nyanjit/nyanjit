@@ -3,6 +3,8 @@ package compile
 import (
 	"fmt"
 	"reflect"
+	"slices"
+	"strconv"
 	"sync"
 
 	"github.com/moriyoshi/nyanjit/backend"
@@ -453,6 +455,12 @@ func (r *segmentRecorder) program() (*ir.Program, error) {
 	}
 	if len(r.paramTypes) != 0 {
 		p.ParameterTypes = r.paramTypes
+		// Typed parameters embed this process's Go layouts (segments do not
+		// carry HostPointerBits; a bound Builder refuses them for a target
+		// of another pointer width).
+		if slices.ContainsFunc(r.paramTypes, func(t reflect.Type) bool { return t != nil }) {
+			p.HostPointerBits = strconv.IntSize
+		}
 	}
 	p.Signature = r.signature
 	p.Finalizers = r.finalizers

@@ -363,7 +363,7 @@ func TestPPC64LargeImmediateAndConditionalBranch(t *testing.T) {
 	b.Branch(b.IsZero(x), far)
 	b.Jump(work)
 	b.Bind(work)
-	address := b.ConstNative(uintptr(unsafe.Pointer(&memory[0])))
+	address := b.ConstNative(uint64(uintptr(unsafe.Pointer(&memory[0]))))
 	for i := 0; i < 8200; i++ {
 		b.Load8(address)
 	}

@@ -14,9 +14,6 @@ import (
 	"github.com/moriyoshi/nyanjit/ir"
 )
 
-// prefetchNativeBits is the host pointer width.
-const prefetchNativeBits = uint8(unsafe.Sizeof(uintptr(0)) * 8)
-
 // TestPrefetchBothTiers prefetches nil, an invalid address and a live buffer
 // through a bound Builder of each tier: none faults or changes a result.
 func TestPrefetchBothTiers(t *testing.T) {
@@ -27,12 +24,14 @@ func TestPrefetchBothTiers(t *testing.T) {
 		}
 		b := nyanjit.NewBuilderFor(target, compile.Func{ABI: abi.C})
 		buffer, x := b.ParamNative(), b.ParamNative()
-		b.Prefetch(b.ConstBits(prefetchNativeBits, 0), ir.PrefetchRead)
-		b.Prefetch(b.ConstBits(prefetchNativeBits, ^uint64(0)>>(64-prefetchNativeBits)), ir.PrefetchWrite)
+		b.Prefetch(b.ConstNative(0), ir.PrefetchRead)
+		b.Prefetch(b.ConstNative(^uint64(0)), ir.PrefetchWrite)
 		b.Prefetch(buffer, ir.PrefetchWrite)
-		b.StoreBits(buffer, x)
+		// x is native, which has no fixed width in memory: store it
+		// zero-extended to 64 bits and return the native low word.
+		b.Store64(buffer, b.CastUnsigned(x, 64))
 		b.Prefetch(buffer, ir.PrefetchRead)
-		b.Return(b.CastUnsigned(b.LoadBits(buffer, prefetchNativeBits), 64))
+		b.Return(b.CastNative(b.Load64(buffer)))
 		unit, err := b.Lower()
 		if err != nil {
 			t.Fatalf("tier %d: %v", tier, err)

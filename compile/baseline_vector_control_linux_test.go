@@ -145,7 +145,7 @@ func TestBaselineShufflePressure(t *testing.T) {
 		base := b.ParamNative()
 		vs := make([]n.Value, live)
 		for k := range vs {
-			vs[k] = b.VLoad(typ, b.Add(base, b.ConstNative(uintptr(16*k))))
+			vs[k] = b.VLoad(typ, b.Add(base, b.ConstNative(uint64(16*k))))
 		}
 		var acc n.Value
 		if shape.mask {

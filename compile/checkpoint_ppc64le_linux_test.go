@@ -134,11 +134,11 @@ func TestCheckpointPPC64NonvolatileState(t *testing.T) {
 		e := newCPEnv()
 		resumer := e.resumer(t, tier)
 		f := bfEntry(t, bfCode(t, tier, checkpointFunc, func(b *n.Builder) {
-			r := b.Checkpoint(b.ConstNative(e.record(0)), e.key(b))
+			r := b.Checkpoint(b.ConstNative(uint64(e.record(0))), e.key(b))
 			old := e.increment(b)
 			again := b.NewLabel()
 			b.Branch(b.CompareImmediate(old, ir.BranchNotEqual, 0), again)
-			b.CallC(b.ConstNative(clobber), b.ConstNative(e.record(0)), b.ConstNative(9), b.ConstNative(resumer), b.ConstNative(base+64))
+			b.CallC(b.ConstNative(uint64(clobber)), b.ConstNative(uint64(e.record(0))), b.ConstNative(9), b.ConstNative(uint64(resumer)), b.ConstNative(uint64(base+64)))
 			b.Return(b.ConstNative(999))
 			b.Bind(again)
 			b.Return(r)

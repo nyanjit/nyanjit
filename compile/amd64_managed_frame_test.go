@@ -32,7 +32,7 @@ func TestAMD64ManagedFramesLeaveTopWord(t *testing.T) {
 				iv = b.Add(b.Xor(iv, x), b.Const(uint64(i+9)))
 				live = append(live, iv)
 			}
-			sum := b.CallGo(b.ConstNative(reflect.ValueOf(managedFrameCallee).Pointer()), iv)
+			sum := b.CallGo(b.ConstNative(uint64(reflect.ValueOf(managedFrameCallee).Pointer())), iv)
 			for _, v := range live {
 				sum = b.Add(sum, v)
 			}

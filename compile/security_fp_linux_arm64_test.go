@@ -69,7 +69,7 @@ func securityFPCodeCalling(t *testing.T, count int, callee func(uint64) uint64) 
 		iv = b.Add(b.Xor(iv, x), b.Const(uint64(i+9)))
 		live = append(live, iv)
 	}
-	sum := b.CallGo(b.ConstNative(reflect.ValueOf(callee).Pointer()), iv)
+	sum := b.CallGo(b.ConstNative(uint64(reflect.ValueOf(callee).Pointer())), iv)
 	for _, v := range live {
 		sum = b.Add(sum, v)
 	}

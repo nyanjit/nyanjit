@@ -319,7 +319,7 @@ func slotCallProgram(scopes int) *ir.Program {
 	for range scopes {
 		mustDo(b.Enter())
 		v := must(b.Var(must(b.Get(acc))))
-		mustDo(b.Set(acc, must(b.CallC(must(b.ConstBits(builder.NativeBits, 0x1000)), must(b.Get(v)), x))))
+		mustDo(b.Set(acc, must(b.CallC(must(b.ConstNative(0x1000)), must(b.Get(v)), x))))
 		mustDo(b.Leave())
 	}
 	mustDo(b.Return(must(b.Get(acc))))

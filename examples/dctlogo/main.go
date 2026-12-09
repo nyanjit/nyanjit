@@ -251,7 +251,7 @@ func compileIDCT(terms int) (*execution.Code, error) {
 	twoCos := b.FMul(b.Float64(2), cosine)
 	b.Enter()
 	coef := b.Var(b.Add(base, b.ConstNative(8)))
-	k := b.Var(b.ConstNative(uintptr(terms - 1)))
+	k := b.Var(b.ConstNative(uint64(terms - 1)))
 	sum := b.Var(dc)
 	prev, cur := b.Var(b.Float64(1)), b.Var(cosine)
 	term, exit := b.NewLabel(), b.NewLabel()

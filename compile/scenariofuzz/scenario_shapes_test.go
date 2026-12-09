@@ -91,10 +91,10 @@ func scenarioProgram(shape int, seed int64, size int, env scenarioEnv) (*ir.Seal
 		if uint8(unsafe.Sizeof(uintptr(0))) == 4 {
 			meta.StackArgs += argc
 		}
-		target := b.Xor(ctx, b.ConstNative(uintptr(env.targets[0]^env.targets[which]^0x5555)))
+		target := b.Xor(ctx, b.ConstNative(uint64(env.targets[0]^env.targets[which]^0x5555)))
 		var out n.Value
 		if env.goCall {
-			out = b.CallGo(b.ConstNative(uintptr(env.targets[which])), args...)
+			out = b.CallGo(b.ConstNative(uint64(env.targets[which])), args...)
 		} else {
 			out = floatCall(b, target, env.floats[which], args...)
 		}

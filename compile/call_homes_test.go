@@ -14,8 +14,8 @@ import (
 // before it.
 func callLoop(t *testing.T, inLoop bool) *ir.Program {
 	b := builder.NewBuilder()
-	// The call target has the emitting process's width, as on a 386 host.
-	target, n := must(b.ConstBits(builder.NativeBits, 0x1000)), must(b.Param())
+	// The call target is native, as a Builder's addresses are.
+	target, n := must(b.ConstNative(0x1000)), must(b.Param())
 	a, k := must(b.Var(n)), must(b.Var(must(b.Const(0))))
 	if !inLoop {
 		mustDo(b.Set(a, must(b.CallC(target, must(b.Get(a))))))

@@ -9,8 +9,8 @@ import (
 // builderTailCall ends a block with ir.TermTailCall.
 const builderTailCall = builderTerm(ir.TermTailCall)
 
-// TailCallC ends the current block by calling the native function address
-// target with args through the platform C integer ABI and returning its
+// TailCallC ends the current block by calling the function address target
+// (native or 64 bits wide) with args through the platform C integer ABI and returning its
 // uint64 result as this function's own. The callee reuses this function's
 // frame, so a chain of tail calls runs in constant stack. Arguments follow
 // CallC's width and extension rules and must fit in argument registers; on
@@ -38,8 +38,8 @@ func (b *Builder) TailCallC(target Value, args ...Value) error {
 	if err != nil {
 		return err
 	}
-	if !b.valid(target) || target.Type().LaneBits != NativeBits {
-		return fmt.Errorf("TailCallC: target value %d has width %d (want native width): %w", target.id, target.Type().LaneBits, ErrInvalidFunction)
+	if !b.valid(target) || target.Type() != ir.Native() && target.Type() != ir.Scalar(64) {
+		return fmt.Errorf("TailCallC: target value %d has type %v (want native or 64 bits): %w", target.id, target.Type(), ErrInvalidFunction)
 	}
 	if len(args) > backendMaxArgs {
 		return newLimitError("arguments", len(args), backendMaxArgs, "tail call", "tail call has %d arguments, limit %d", len(args), backendMaxArgs)
@@ -47,8 +47,8 @@ func (b *Builder) TailCallC(target Value, args ...Value) error {
 	ids := make([]int, 1, len(args)+1)
 	ids[0] = target.id
 	for _, arg := range args {
-		if !b.valid(arg) || arg.Type().LaneBits > 64 {
-			return fmt.Errorf("TailCallC: argument value %d is invalid or wider than 64 bits: %w", arg.id, ErrInvalidFunction)
+		if !b.valid(arg) || !integerType(arg.Type()) {
+			return fmt.Errorf("TailCallC: argument value %d is invalid, or not native nor at most 64 bits wide: %w", arg.id, ErrInvalidFunction)
 		}
 		ids = append(ids, arg.id)
 	}

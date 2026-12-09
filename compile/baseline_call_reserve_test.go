@@ -26,7 +26,7 @@ func hotCallBuild(callee uintptr, vars, keep int) func(*n.Builder) {
 		for k := range ks {
 			ks[k] = b.Add(b.Get(vs[k%vars]), b.Const(uint64(k)<<4|1))
 		}
-		s := b.CallC(b.ConstNative(callee), b.Get(vs[0]))
+		s := b.CallC(b.ConstNative(uint64(callee)), b.Get(vs[0]))
 		for _, v := range ks {
 			s = b.Xor(b.ShiftLeft(s, 1), v)
 		}

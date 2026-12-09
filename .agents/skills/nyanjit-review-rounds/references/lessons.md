@@ -200,11 +200,15 @@ over r7–r10.
   programs per target, stack practice and Harden setting, and checks the
   planner's exclusions against `ImplicitWrites` of what was selected. When a
   new fallback or blinding rewrite appears, extend that test.
-- **Generated on one host, compiled for another:** generator programs built
-  on arm64 use 64-bit `NativeBits` (e.g. call targets). Compiling them for
-  386 gives clean `ErrBackendLimit`, not a defect (r14, scope seed
-  2010000117). Generate on the target arch (under qemu) before reporting a
-  386 rejection.
+- **Generated on one host, compiled for another:** before the native IR
+  type (stage 3, 2026-12-09), generator programs built on arm64 used 64-bit
+  host widths (e.g. call targets), and compiling them for 386 gave clean
+  `ErrBackendLimit`, not a defect (r14, scope seed 2010000117). Builder
+  programs now use native values and lower for 386 from any host; a
+  remaining 386 rejection of a host-built program is a fixed 64-bit form
+  in raw IR, a `ConstNative` that does not fit 32 bits, or a host-tied
+  program (`HostPointerBits`: Data views, StackData, cells). Generate on the
+  target arch (under qemu) before reporting a 386 rejection.
 
 ## Process lessons
 

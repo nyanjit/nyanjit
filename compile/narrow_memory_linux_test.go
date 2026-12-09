@@ -12,7 +12,6 @@ import (
 	n "github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 	"github.com/moriyoshi/nyanjit/ir"
 )
@@ -23,7 +22,7 @@ func TestNarrowMemoryRoundTrip(t *testing.T) {
 	for _, flavor := range []abi.Flavor{abi.C, abi.Go} {
 		for _, bits := range []uint8{16, 32} {
 			for _, typed := range []bool{false, true} {
-				for _, addressBits := range []uint8{builder.NativeBits, 64} {
+				for _, addressBits := range []uint8{hostBits, 64} {
 					t.Run(fmt.Sprintf("abi%d/bits%d/typed%v/address%d", flavor, bits, typed, addressBits), func(t *testing.T) {
 						b := n.NewBuilder()
 						a, v := b.ParamBits(addressBits), b.ParamBits(64)
@@ -165,8 +164,8 @@ func TestNarrowMemoryDataPressure(t *testing.T) {
 func TestNarrowMemoryEndianAndOrdering(t *testing.T) {
 	for _, flavor := range []abi.Flavor{abi.C, abi.Go} {
 		p := &ir.Program{Result: 6, Instructions: []ir.Instruction{
-			{Op: ir.OpParam, Bits: builder.NativeBits}, {Op: ir.OpParam, Bits: 64},
-			{Op: ir.OpConst, Bits: builder.NativeBits, Imm: 1}, {Op: ir.OpAdd, Bits: builder.NativeBits, A: 0, B: 2},
+			{Op: ir.OpParam, Bits: hostBits}, {Op: ir.OpParam, Bits: 64},
+			{Op: ir.OpConst, Bits: hostBits, Imm: 1}, {Op: ir.OpAdd, Bits: hostBits, A: 0, B: 2},
 			{Op: ir.OpLoad32, Bits: 32, A: 0, ByteOrder: ir.ByteOrderBigEndian},
 			{Op: ir.OpStore16, Bits: 16, A: 3, B: 1, ByteOrder: ir.ByteOrderBigEndian},
 			{Op: ir.OpCastUnsigned, Bits: 64, A: 4},

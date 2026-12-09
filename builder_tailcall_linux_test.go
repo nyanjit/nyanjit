@@ -15,6 +15,7 @@ import (
 	"github.com/moriyoshi/nyanjit/ir"
 )
 
+// tailNativeBits is the host pointer width, which masks the Go-side results.
 const tailNativeBits = uint8(unsafe.Sizeof(uintptr(0)) * 8)
 
 // tailForeign is the Func of the mutually tail-calling functions: C ABI
@@ -32,10 +33,10 @@ func buildTailStep(b *nyanjit.Builder, tag uint64) {
 	n, acc, self, other := b.ParamNative(), b.ParamNative(), b.ParamNative(), b.ParamNative()
 	done := b.NewLabel()
 	b.Branch(b.IsZero(n), done)
-	next := b.Add(b.Mul(acc, b.ConstNative(3)), b.ConstNative(uintptr(tag)))
+	next := b.Add(b.Mul(acc, b.ConstNative(3)), b.ConstNative(uint64(tag)))
 	b.TailCallC(other, b.Sub(n, b.ConstNative(1)), next, other, self)
 	b.Bind(done)
-	b.Return(b.CastUnsigned(b.Xor(acc, b.ConstNative(uintptr(tag))), 64))
+	b.Return(b.CastUnsigned(b.Xor(acc, b.ConstNative(uint64(tag))), 64))
 }
 
 // tailStepWant computes buildTailStep's pair from a's side in Go.
@@ -113,17 +114,17 @@ func TestTailCallMutualRecursion(t *testing.T) {
 // buildTailStepIR builds buildTailStep's function with ir.ProgramBuilder.
 func buildTailStepIR(t *testing.T, tag uint64) *ir.SealedProgram {
 	t.Helper()
-	native := ir.Scalar(tailNativeBits)
+	native := ir.Native()
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
 	n, acc, self, other := pb.Param(entry, abi.Word{Bits: native.LaneBits}), pb.Param(entry, abi.Word{Bits: native.LaneBits}), pb.Param(entry, abi.Word{Bits: native.LaneBits}), pb.Param(entry, abi.Word{Bits: native.LaneBits})
 	tail, done := pb.NewBlock(), pb.NewBlock()
 	pb.Branch(entry, &ir.PredicateExpr{Kind: ir.PredicateCompare, Condition: ir.BranchEqual, Value: n}, done, nil, tail, nil)
 	constant := func(b ir.Block, v uint64) int {
-		return pb.Append(b, ir.Instruction{Op: ir.OpConst, Imm: v, Bits: tailNativeBits})
+		return pb.Append(b, ir.Instruction{Op: ir.OpConst, Imm: v, Bits: ir.NativeWidth})
 	}
 	binary := func(b ir.Block, o ir.Opcode, x, y int) int {
-		return pb.Append(b, ir.Instruction{Op: o, A: x, B: y, Bits: tailNativeBits})
+		return pb.Append(b, ir.Instruction{Op: o, A: x, B: y, Bits: ir.NativeWidth})
 	}
 	next := binary(tail, ir.OpAdd, binary(tail, ir.OpMul, acc, constant(tail, 3)), constant(tail, tag))
 	pb.TailCall(tail, other, binary(tail, ir.OpSub, n, constant(tail, 1)), next, other, self)
@@ -286,7 +287,7 @@ func TestTailCallPreservesCallerRegisters(t *testing.T) {
 		f, fAddress := lowerTail(t, target, tailForeign, func(b *nyanjit.Builder) {
 			gv, hv, a, c := b.ParamNative(), b.ParamNative(), b.ParamNative(), b.ParamNative()
 			product := b.CallC(gv, a)
-			b.TailCallC(hv, b.CastUnsigned(product, tailNativeBits), c)
+			b.TailCallC(hv, b.CastNative(product), c)
 		})
 		defer f.Close()
 		outer, _ := lowerTail(t, target, tailForeign, func(b *nyanjit.Builder) {
@@ -295,7 +296,7 @@ func TestTailCallPreservesCallerRegisters(t *testing.T) {
 			v2 := b.Add(x, b.ConstNative(11))
 			v3 := b.Xor(x, b.ConstNative(0x55))
 			v4 := b.Sub(b.ConstNative(1000), x)
-			r := b.CastUnsigned(b.CallC(fv, gv, hv, x, v1), tailNativeBits)
+			r := b.CastNative(b.CallC(fv, gv, hv, x, v1))
 			b.Return(b.CastUnsigned(b.Add(b.Add(b.Add(r, v1), b.Add(v2, v3)), v4), 64))
 		})
 		defer outer.Close()

@@ -37,7 +37,7 @@ func TestSecurityCloseAndReenterFromCallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := n.NewBuilder()
-	b.Return(b.CallC(b.ConstNative(callback)))
+	b.Return(b.CallC(b.ConstNative(uint64(callback))))
 	p, err := b.Finish()
 	if err != nil {
 		t.Fatal(err)

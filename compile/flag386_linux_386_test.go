@@ -66,7 +66,7 @@ func TestI386FlagsAcrossCalls(t *testing.T) {
 						// The call takes s, so s is computed before it.
 						var r n.Value
 						if call == "call" {
-							r = b.CallC(b.ConstNative(entry), s)
+							r = b.CallC(b.ConstNative(uint64(entry)), s)
 						} else {
 							r = b.Syscall(b.Const(20), b.CastUnsigned(s, 64)) // getpid
 						}

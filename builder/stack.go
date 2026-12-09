@@ -12,7 +12,9 @@ const maxStackBytes = 1 << 16
 
 // StackData returns a writable Data view of a zeroed, function-lifetime T in
 // the generated function's frame (or workspace). T must be a pointer-free
-// scalar, struct or array; its Go size and alignment give the area's.
+// scalar, struct or array; its Go size and alignment give the area's. Its
+// address is native; like other Data views it ties the program to this
+// process's pointer width (Program.HostPointerBits).
 func StackData[T any](b *Builder) (Data, error) {
 	return newStackData(b, reflect.TypeFor[T]())
 }
@@ -36,6 +38,7 @@ func newStackData(b *Builder, t reflect.Type) (Data, error) {
 		return Data{}, fmt.Errorf("StackData: type %s needs %d bytes; stack areas need 1 to %d bytes in all: %w", t, t.Size(), maxStackBytes, ErrInvalidFunction)
 	}
 	b.stackAreas = append(b.stackAreas, ir.StackArea{Bytes: int(t.Size()), Align: t.Align()})
+	b.hostBound = true
 	return Data{builder: b, stack: len(b.stackAreas), layout: layout, writable: true}, nil
 }
 
@@ -67,5 +70,5 @@ func (b *Builder) stackAddress(index int) (Value, error) {
 	if !b.canAppend() || index < 0 || index >= len(b.stackAreas) {
 		return Value{}, ErrInvalidFunction
 	}
-	return b.appendScalar(ir.OpStackAddress, NativeBits, 0, 0, uint64(index), 0), nil
+	return b.appendScalar(ir.OpStackAddress, native, 0, 0, uint64(index), 0), nil
 }

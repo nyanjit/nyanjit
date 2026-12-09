@@ -102,7 +102,7 @@ func buildScenarioRecorderChecked(buf *scenarioTraceBuffer, id uint64, widths []
 	for i, bits := range widths {
 		args[i] = b.ParamBits(bits)
 	}
-	base := b.ConstNative(buf.ptr)
+	base := b.ConstNative(uint64(buf.ptr))
 	count := b.Load32(base)
 	// Wrap the bounded row address while preserving the true count for diagnostics.
 	row := b.And(count, b.ConstBits(32, scenarioRows-1))
@@ -112,7 +112,7 @@ func buildScenarioRecorderChecked(buf *scenarioTraceBuffer, id uint64, widths []
 	hash := b.ConstBits(32, uint64(uint32(0x9e3779b9)^uint32(id*131)))
 	for i, a := range args {
 		v := b.CastUnsigned(a, 64)
-		b.Store64(b.Add(dest, b.ConstNative(uintptr(16+8*i))), v)
+		b.Store64(b.Add(dest, b.ConstNative(uint64(16+8*i))), v)
 		lo := b.CastUnsigned(v, 32)
 		hi := b.CastUnsigned(b.ShiftRight(v, 32), 32)
 		hash = b.Add(b.Mul(b.Xor(hash, lo), b.ConstBits(32, uint64(33+2*i))), hi)
@@ -188,7 +188,7 @@ func TestScenarioTraceExecutionNegativeControl(t *testing.T) {
 	buf := newScenarioTraceBuffer()
 	b := n.NewBuilder()
 	x, y := b.ParamBits(32), b.ParamBits(32)
-	base := b.ConstNative(buf.ptr)
+	base := b.ConstNative(uint64(buf.ptr))
 	b.Store32(base, b.ConstBits(32, 1))
 	b.Store64(b.Add(base, b.ConstNative(8)), b.Const(1))
 	b.Store64(b.Add(base, b.ConstNative(16)), b.Const(2))
@@ -211,7 +211,7 @@ func TestScenarioTraceExecutionNegativeControl(t *testing.T) {
 	}
 	b = n.NewBuilder()
 	v := b.ParamBits(32)
-	b.CallC(b.ConstNative(addr), v, b.ConstBits(32, 7))
+	b.CallC(b.ConstNative(uint64(addr)), v, b.ConstBits(32, 7))
 	b.Return(b.ConstBits(32, 0))
 	p, err = b.Finish()
 	if err != nil {

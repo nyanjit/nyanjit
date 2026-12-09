@@ -12,7 +12,6 @@ import (
 	n "github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 )
 
@@ -24,7 +23,7 @@ func zzCaller(np int, target uintptr, base uintptr) *n.Builder {
 	// The loop state lives in Vars across the call.
 	state := []n.Var{b.Var(count)}
 	for i := 0; i < np; i++ {
-		state = append(state, b.Var(b.LoadBits(b.Add(p, b.ConstNative(uintptr(i*int(builder.NativeBits/8)))), builder.NativeBits)))
+		state = append(state, b.Var(loadNative(b, b.Add(p, b.ConstNative(uint64(i*int(hostBits/8)))))))
 	}
 	get := func() []n.Value {
 		values := make([]n.Value, len(state))
@@ -35,7 +34,7 @@ func zzCaller(np int, target uintptr, base uintptr) *n.Builder {
 	}
 	b.Bind(loop)
 	s := get()
-	called := b.CastNative(b.CallC(b.ConstNative(target), b.ConstNative(base), b.ConstNative(1)))
+	called := b.CastNative(b.CallC(b.ConstNative(uint64(target)), b.ConstNative(uint64(base)), b.ConstNative(1)))
 	next := []n.Value{b.Sub(s[0], b.ConstNative(1))}
 	for i := 1; i < len(s); i++ {
 		next = append(next, b.Add(b.Mul(s[i], b.ConstNative(3)), b.Xor(s[(i%(len(s)-1))+1], called)))

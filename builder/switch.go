@@ -44,8 +44,8 @@ func (b *Builder) Switch(selector Value, cases []Label, otherwise Label) error {
 	if !b.valid(selector) {
 		return fmt.Errorf("Switch: selector is invalid in this block: %w", ErrInvalidFunction)
 	}
-	if t := selector.Type(); t.Kind != ir.ScalarKind || t.Lanes != 1 || t.LaneBits > 64 {
-		return fmt.Errorf("Switch: selector must be a scalar of at most 64 bits: %w", ErrInvalidFunction)
+	if !integerType(selector.Type()) {
+		return fmt.Errorf("Switch: selector must be a scalar of at most 64 bits or native: %w", ErrInvalidFunction)
 	}
 	if s := b.seg; s != nil {
 		s.predicateNodes += len(cases)

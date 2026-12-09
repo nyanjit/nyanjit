@@ -113,7 +113,7 @@ func TestAnalysisQueries(t *testing.T) {
 			}
 		}
 	}
-	if a.HasLoop() || !reflect.DeepEqual(a.EntryParamBits(), []uint8{uint8(builder.NativeBits)}) {
+	if a.HasLoop() || !reflect.DeepEqual(a.EntryParamBits(), []uint8{ir.NativeWidth}) {
 		t.Fatalf("loop %v, entry bits %v", a.HasLoop(), a.EntryParamBits())
 	}
 	for name, query := range map[string]func(*ir.Analysis) any{

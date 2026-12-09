@@ -7,6 +7,7 @@ import (
 	"math"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"unsafe"
@@ -63,8 +64,13 @@ func floatCode(t *testing.T, tier compile.Tier, e floatEntry, build func(*nyanji
 	if err != nil {
 		t.Fatalf("context %d, ABI %d, floats %#x: %v", e.f.Context, e.f.ABI, e.floats, err)
 	}
-	if got := u.Report().Signature(); !got.Equal(p.Signature()) {
-		t.Fatalf("report signature %+v, want %+v", got, p.Signature())
+	// The report lists native words at the host's pointer width.
+	want, err := p.Resolve(uint8(strconv.IntSize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := u.Report().Signature(); !got.Equal(want.Signature()) {
+		t.Fatalf("report signature %+v, want %+v", got, want.Signature())
 	}
 	template, err := u.Template()
 	if err != nil {
@@ -294,8 +300,8 @@ func TestFloatCallLibm(t *testing.T) {
 			for _, context := range contexts {
 				code := floatCode(t, tier.tier, floatFunc(abi.C, context, 0), func(b *nyanjit.Builder) {
 					x, y, z, e := b.Param(), b.Param(), b.Param(), b.ParamBits(32)
-					r := floatCall(b, abi.C, b.ConstNative(fma), fArg(0)|fArg(1)|fArg(2)|fResult64, x, y, z)
-					b.Return(floatCall(b, abi.C, b.ConstNative(ldexp), fArg(0)|fResult64, r, e))
+					r := floatCall(b, abi.C, b.ConstNative(uint64(fma)), fArg(0)|fArg(1)|fArg(2)|fResult64, x, y, z)
+					b.Return(floatCall(b, abi.C, b.ConstNative(uint64(ldexp)), fArg(0)|fResult64, r, e))
 				})
 				// fma(3, 0.5, 0.25) = 1.75; ldexp(1.75, 3) = 14.
 				if got := math.Float64frombits(callBits(t, code, math.Float64bits(3), math.Float64bits(0.5), math.Float64bits(0.25), uint32(3))); got != 14 {
@@ -303,7 +309,7 @@ func TestFloatCallLibm(t *testing.T) {
 				}
 				single := floatCode(t, tier.tier, floatFunc(abi.C, context, fArg(0)|fResult32), func(b *nyanjit.Builder) {
 					x := b.ParamBits(32)
-					b.Return(floatCall(b, abi.C, b.ConstNative(fmaf), fArg(0)|fArg(1)|fArg(2)|fResult32, x, x, b.ConstBits(32, uint64(math.Float32bits(-1)))))
+					b.Return(floatCall(b, abi.C, b.ConstNative(uint64(fmaf)), fArg(0)|fArg(1)|fArg(2)|fResult32, x, x, b.ConstBits(32, uint64(math.Float32bits(-1)))))
 				})
 				if got := math.Float32frombits(uint32(callBits(t, single, math.Float32bits(3)))); got != 8 {
 					t.Errorf("context %d: fmaf(3, 3, -1) = %v", context, got)
@@ -337,7 +343,7 @@ func TestFloatCallVariadic(t *testing.T) {
 		t.Run(tier.name, func(t *testing.T) {
 			code := floatCode(t, tier.tier, floatFunc(abi.C, compile.ContextForeign, 0), func(b *nyanjit.Builder) {
 				buf, format := b.ParamNative(), b.ParamNative()
-				r := floatCall(b, abi.C, b.ConstNative(snprintf), fArg(3)|fArg(5),
+				r := floatCall(b, abi.C, b.ConstNative(uint64(snprintf)), fArg(3)|fArg(5),
 					buf, b.ConstNative(64), format, b.Const(math.Float64bits(1.5)), b.ConstBits(32, 7), b.Const(math.Float64bits(-0.25)))
 				b.Return(r)
 			})
@@ -372,7 +378,7 @@ func TestFloatCallGo(t *testing.T) {
 			for _, flavor := range []abi.Flavor{abi.C, abi.Go} {
 				code := floatCode(t, tier.tier, floatFunc(flavor, compile.ContextGoManaged, fArg(0)|fResult64), func(b *nyanjit.Builder) {
 					x, n := b.Param(), b.Param()
-					r := floatCall(b, abi.Go, b.ConstNative(address), fArg(0)|fResult64, x, n)
+					r := floatCall(b, abi.Go, b.ConstNative(uint64(address)), fArg(0)|fResult64, x, n)
 					b.Return(b.FAdd(r, x))
 				})
 				// 1.25*4 + 0.5 + 1.25 = 6.75

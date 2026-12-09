@@ -168,8 +168,7 @@ func lowerSSA(t Target, program ir.Input, f Func) (*Unit, error) {
 		return nil, err
 	}
 	options.setEntry(derivedSignature(input.origin))
-	types := input.origin.ParameterTypes
-	if err := validateEntrySignature(options.signature, options, func(k int) bool { return k < len(types) && types[k] != nil }); err != nil {
+	if err := validateEntrySignature(options.signature, options); err != nil {
 		return fail(err)
 	}
 	if err := checkTailCalls(input.source, f, targetArchitecture(options)); err != nil {

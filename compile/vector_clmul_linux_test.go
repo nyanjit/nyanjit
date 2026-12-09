@@ -60,9 +60,9 @@ func TestCarrylessMulDifferential(t *testing.T) {
 							// Both input positions receive a prior result; stores materialize each
 							// stage once, and last-use reuse can destructively update a register.
 							product = b.CarrylessMul(product, y, xLane, yLane)
-							b.VStore(b.Add(out, b.ConstNative(uintptr(size))), product)
+							b.VStore(b.Add(out, b.ConstNative(uint64(size))), product)
 							product = b.CarrylessMul(x, product, xLane, yLane)
-							b.VStore(b.Add(out, b.ConstNative(uintptr(2*size))), product)
+							b.VStore(b.Add(out, b.ConstNative(uint64(2*size))), product)
 							b.Return(b.ConstNative(0))
 							p, err := testFinishRaw(b)
 							if err != nil {

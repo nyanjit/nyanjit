@@ -1,6 +1,7 @@
 package compile_test
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -46,6 +47,13 @@ func TestNarrowMemoryDataListing(t *testing.T) {
 					t.Fatalf("got %d loads", loads)
 				}
 				s, e := lowerListing(p, compile.TargetSpec{Architecture: arch}, compile.Func{Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 8192}})
+				if (arch == "386") != (hostBits == 32) {
+					// A Data view binds the program to this host's layout.
+					if !errors.Is(e, compile.ErrInvalidFunction) {
+						t.Fatalf("a Data view lowered for %s from a %d-bit host: %v", arch, hostBits, e)
+					}
+					return
+				}
 				if e != nil {
 					t.Fatal(e)
 				}

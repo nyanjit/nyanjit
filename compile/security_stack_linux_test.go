@@ -19,7 +19,7 @@ func securityPressure(t *testing.T, count int) *ir.Program {
 	p := b.ParamNative()
 	values := make([]n.Value, count)
 	for i := range values {
-		values[i] = b.Load64(b.Add(p, b.ConstNative(uintptr(i*8))))
+		values[i] = b.Load64(b.Add(p, b.ConstNative(uint64(i*8))))
 	}
 	sum := values[0]
 	for _, v := range values[1:] {

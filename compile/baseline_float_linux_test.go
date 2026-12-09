@@ -287,7 +287,7 @@ func TestBaselineFloatGoCalls(t *testing.T) {
 					for i, w := range c.bits {
 						args[i] = b.ParamBits(w)
 					}
-					b.Return(floatCall(b, abi.Go, b.ConstNative(target), c.floats, args...))
+					b.Return(floatCall(b, abi.Go, b.ConstNative(uint64(target)), c.floats, args...))
 				})
 				for _, in := range c.inputs {
 					words := make([]any, len(in))
@@ -357,12 +357,12 @@ func bfLibmContext(t *testing.T, f compile.Func, fma, ldexp uintptr) {
 	for _, tier := range bfTiers {
 		fmaCode := bfCode(t, tier, f, func(b *n.Builder) {
 			x, y, z := b.ParamBits(64), b.ParamBits(64), b.ParamBits(64)
-			b.Return(floatCall(b, abi.C, b.ConstNative(fma), 7|fResult64, x, y, z))
+			b.Return(floatCall(b, abi.C, b.ConstNative(uint64(fma)), 7|fResult64, x, y, z))
 		})
 		ldexpCode := bfCode(t, tier, f, func(b *n.Builder) {
 			// A C int is a sign-extended word (ppc64le requires it); 386 passes one stack word.
 			x, e := b.ParamBits(64), b.ParamBits(uint8(strconv.IntSize))
-			b.Return(floatCall(b, abi.C, b.ConstNative(ldexp), fArg(0)|fResult64, x, e))
+			b.Return(floatCall(b, abi.C, b.ConstNative(uint64(ldexp)), fArg(0)|fResult64, x, e))
 		})
 		for _, in := range [][3]float64{{2, 3, 4}, {1e308, 10, -math.Inf(1)}, {0.1, 0.1, -0.01}} {
 			lo, hi, err := fmaCode.CallPair(execution.Words(bf64(in[0]), bf64(in[1]), bf64(in[2]))...)
@@ -399,7 +399,7 @@ func TestBaselineFloatVariadic(t *testing.T) {
 	for _, tier := range bfTiers {
 		code := bfCode(t, tier, compile.Func{ABI: abi.C, Context: compile.ContextForeign, Stack: bfStack()}, func(b *n.Builder) {
 			buf, size, fmt, x, y := b.ParamNative(), b.Param(), b.ParamNative(), b.ParamBits(64), b.ParamBits(64)
-			b.Return(floatCall(b, abi.C, b.ConstNative(snprintf), fArg(3)|fArg(4), buf, size, fmt, x, y))
+			b.Return(floatCall(b, abi.C, b.ConstNative(uint64(snprintf)), fArg(3)|fArg(4), buf, size, fmt, x, y))
 		})
 		buf := make([]byte, 64)
 		got, err := code.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), uintptr(unsafe.Pointer(&format[0])), uintptr(bf64(2.5)), uintptr(bf64(-1e-300)))

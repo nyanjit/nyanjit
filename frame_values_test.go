@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/ir"
 )
 
@@ -18,7 +17,7 @@ func TestBuilderFrameValues(t *testing.T) {
 	var ops []ir.Opcode
 	for _, ins := range program.Instructions() {
 		if ins.Op == ir.OpReturnAddress || ins.Op == ir.OpFrameAddress {
-			if ins.Bits != builder.NativeBits {
+			if ins.Bits != ir.NativeWidth {
 				t.Errorf("%v of %d bits", ins.Op, ins.Bits)
 			}
 			ops = append(ops, ins.Op)

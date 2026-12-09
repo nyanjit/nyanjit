@@ -9,7 +9,7 @@ import (
 // builderResume ends a block with ir.TermResume.
 const builderResume = builderTerm(ir.TermResume)
 
-// checkpointOperands materializes the native-width scalar operands of a
+// checkpointOperands materializes the native scalar operands of a
 // checkpoint operation, whose last operand is the key, and returns their IDs.
 // The key must not be a compile-time constant.
 func (b *Builder) checkpointOperands(name string, values ...Value) ([]int, error) {
@@ -22,8 +22,8 @@ func (b *Builder) checkpointOperands(name string, values ...Value) ([]int, error
 	}
 	ids := make([]int, len(values))
 	for i, v := range values {
-		if !b.valid(v) || v.Type().LaneBits != NativeBits {
-			return nil, fmt.Errorf("%s: operand value %d has width %d (want native width): %w", name, v.id, v.Type().LaneBits, ErrInvalidFunction)
+		if !b.valid(v) || v.Type() != ir.Native() {
+			return nil, fmt.Errorf("%s: operand value %d has type %v (want native, ir.NativeWidth): %w", name, v.id, v.Type(), ErrInvalidFunction)
 		}
 		ids[i] = v.id
 	}
@@ -45,7 +45,7 @@ func (b *Builder) Checkpoint(record, key Value) (Value, error) {
 	if err != nil {
 		return Value{}, err
 	}
-	return b.append(instruction{Op: ir.OpCheckpoint, A: ids[0], B: ids[1], Bits: NativeBits}), nil
+	return b.append(instruction{Op: ir.OpCheckpoint, A: ids[0], B: ids[1], Bits: native}), nil
 }
 
 // CheckpointStart fills the resume record at record so that a Resume of it

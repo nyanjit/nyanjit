@@ -71,7 +71,7 @@ func multiResultCases() []Case {
 		{Name: "multi/go-call", Inputs: inputs, Signature: abi.Signature{Params: []abi.Word{u64, u32}, Results: []abi.Word{i16, u64, f64, u8}},
 			Build: built(func(b *nyanjit.Builder) {
 				x, y := b.ParamBits(64), b.ParamBits(32)
-				v := b.Call(abi.Go, b.ConstNative(uintptr(multiHelperAddress)), multiHelperSignature, x, y)
+				v := b.Call(abi.Go, b.ConstNative(uint64(multiHelperAddress)), multiHelperSignature, x, y)
 				b.Return(v[3], b.Add(v[0], b.CastUnsigned(v[1], 64)), v[2], v[1])
 			})},
 	}

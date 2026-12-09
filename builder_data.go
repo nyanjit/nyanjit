@@ -16,11 +16,14 @@ type Data struct {
 	builder *Builder
 }
 
-// ValueParam adds one native-width parameter for a read-only struct/array value
-// supplied by execution.Words. Slice backing arrays remain writable.
+// ValueParam adds one native parameter for a read-only struct/array value
+// supplied by execution.Words. Slice backing arrays remain writable. Data
+// views use this process's Go layouts: the program records its pointer width
+// (ir.Program.HostPointerBits) and lowers only for targets of that width, and
+// a Builder bound to a target of another width refuses them (NewBuilderFor).
 func ValueParam[T any](b *Builder) Data {
 	d := Data{builder: b}
-	if b.ready() {
+	if b.hostReady("ValueParam") {
 		var err error
 		d.inner, err = builder.ValueParam[T](b.inner)
 		b.fail(err)
@@ -32,7 +35,7 @@ func ValueParam[T any](b *Builder) Data {
 // a transferable struct or array. Nil pointers must not be accessed.
 func PointerParam[T any](b *Builder) Data {
 	d := Data{builder: b}
-	if b.ready() {
+	if b.hostReady("PointerParam") {
 		var err error
 		d.inner, err = builder.PointerParam[T](b.inner)
 		b.fail(err)
@@ -44,7 +47,7 @@ func PointerParam[T any](b *Builder) Data {
 // Elements are writable, but slice headers cannot be written with Store.
 func SliceParam[E any](b *Builder) Data {
 	d := Data{builder: b}
-	if b.ready() {
+	if b.hostReady("SliceParam") {
 		var err error
 		d.inner, err = builder.SliceParam[E](b.inner)
 		b.fail(err)
@@ -54,10 +57,13 @@ func SliceParam[E any](b *Builder) Data {
 
 // StackData returns a writable Data view of a zeroed, function-lifetime T in
 // the generated function's frame (or workspace). T must be a pointer-free
-// scalar, struct or array; its Go size and alignment give the area's.
+// scalar, struct or array; its Go size and alignment give the area's. Like
+// the other Data views it ties the program to this process's pointer width
+// (ir.Program.HostPointerBits), and a Builder bound to a target of another
+// width refuses it (NewBuilderFor).
 func StackData[T any](b *Builder) Data {
 	d := Data{builder: b}
-	if b.ready() {
+	if b.hostReady("StackData") {
 		var err error
 		d.inner, err = builder.StackData[T](b.inner)
 		b.fail(err)
@@ -141,7 +147,7 @@ func (d Data) Base() Value {
 // The replacement base must retain the original Go type's alignment.
 func (d Data) Rebase(base Value) Data {
 	if d.builder.ready() {
-		if !d.builder.inner.Valid(base) || base.Type() != ir.Scalar(builder.NativeBits) {
+		if !d.builder.inner.Valid(base) || base.Type() != ir.Native() {
 			d.builder.fail(compile.ErrInvalidFunction)
 		} else {
 			d.inner = d.inner.Rebase(base)

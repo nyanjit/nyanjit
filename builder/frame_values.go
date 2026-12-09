@@ -12,7 +12,7 @@ func (b *Builder) frameValue(name string, o ir.Opcode) (Value, error) {
 	if b == nil || !b.canAppend() {
 		return Value{}, fmt.Errorf("%s: current block is closed: %w", name, ErrInvalidFunction)
 	}
-	return b.appendScalar(o, NativeBits, 0, 0, 0, 0), nil
+	return b.appendScalar(o, native, 0, 0, 0, 0), nil
 }
 
 // ReturnAddress returns the native-width address the function returns to.

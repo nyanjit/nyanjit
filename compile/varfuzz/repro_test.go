@@ -212,7 +212,7 @@ func TestReproFPCaptureAcrossCall(t *testing.T) {
 		if variant&1 == 0 {
 			r = b.FAdd(f, b.Float64(1)) // capture used before the call
 		}
-		called := b.CallC(b.ConstNative(tg.nativeC[1]), b.ConstNative(0))
+		called := b.CallC(b.ConstNative(uint64(tg.nativeC[1])), b.ConstNative(0))
 		if variant&1 == 1 {
 			r = b.FAdd(f, b.Float64(1)) // and after
 		}
@@ -518,7 +518,7 @@ func TestRepro386CallLoop64(t *testing.T) {
 		}
 		k, x := b.Var(b.ConstBits(8, 0)), b.Var(b.ConstBits(w, 0))
 		if variant&4 != 0 {
-			b.CallC(b.ConstNative(tg.nativeC[1]), b.ConstNative(0))
+			b.CallC(b.ConstNative(uint64(tg.nativeC[1])), b.ConstNative(0))
 		}
 		L, B, X := b.NewLabel(), b.NewLabel(), b.NewLabel()
 		b.Set(k, b.ConstBits(8, 1))

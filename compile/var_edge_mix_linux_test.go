@@ -11,7 +11,6 @@ import (
 
 	n "github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 )
 
@@ -22,13 +21,13 @@ func zzMix(nv, np int) *n.Builder {
 	b.Enter()
 	vars := make([]n.Var, nv)
 	for i := range vars {
-		vars[i] = b.Var(b.Add(b.LoadBits(b.Add(base, b.ConstNative(uintptr(i*int(builder.NativeBits/8)))), builder.NativeBits), b.ConstNative(uintptr(i))))
+		vars[i] = b.Var(b.Add(loadNative(b, b.Add(base, b.ConstNative(uint64(i*int(hostBits/8))))), b.ConstNative(uint64(i))))
 	}
 	loop, exit := b.NewLabel(), b.NewLabel()
 	// The loop state lives in Vars beside the live homes of vars.
 	state := []n.Var{b.Var(count)}
 	for i := 0; i < np; i++ {
-		state = append(state, b.Var(b.LoadBits(b.Add(base, b.ConstNative(uintptr((32+i)*int(builder.NativeBits/8)))), builder.NativeBits)))
+		state = append(state, b.Var(loadNative(b, b.Add(base, b.ConstNative(uint64((32+i)*int(hostBits/8)))))))
 	}
 	get := func() []n.Value {
 		values := make([]n.Value, len(state))

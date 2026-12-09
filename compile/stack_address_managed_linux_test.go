@@ -84,15 +84,15 @@ func stackAddressManaged[A any](mover, shallow uintptr) func(*n.Builder) {
 		local := n.StackData[uint64](b)
 		oob := b.NewLabel()
 		for i := range stackAddressWords {
-			arr.Index(b.ConstNative(uintptr(i)), oob).Store(b.Add(x, b.Const(uint64(7*i))))
+			arr.Index(b.ConstNative(uint64(i)), oob).Store(b.Add(x, b.Const(uint64(7*i))))
 		}
 		rec.At("A").Store(b.Mul(x, b.Const(3)))
 		d := b.Sub(rec.At("C[2]").Addr(), rec.Addr())
 		b.Store64(local.Addr(), x)
-		r1 := b.CallGo(b.ConstNative(mover), x)
+		r1 := b.CallGo(b.ConstNative(uint64(mover)), x)
 		sum := b.Add(r1, rec.At("A").Load())
 		for i := range stackAddressWords {
-			sum = b.Add(sum, arr.Index(b.ConstNative(uintptr(i)), oob).Load())
+			sum = b.Add(sum, arr.Index(b.ConstNative(uint64(i)), oob).Load())
 		}
 		b.Store64(b.Add(rec.Addr(), d), sum)
 		sum = b.Add(sum, b.Load64(local.Addr()))
@@ -102,15 +102,15 @@ func stackAddressManaged[A any](mover, shallow uintptr) func(*n.Builder) {
 		b.Jump(loop)
 		b.Bind(loop)
 		v := arr.Index(b.Get(i), oob).Load()
-		c := b.CallGo(b.ConstNative(shallow), v)
+		c := b.CallGo(b.ConstNative(uint64(shallow)), v)
 		b.Set(acc, b.Add(b.Get(acc), c))
 		arr.Index(b.Get(i), oob).Store(c)
 		b.Set(i, b.Add(b.Get(i), b.ConstNative(1)))
 		b.Branch(b.CompareImmediate(b.Get(i), ir.BranchBelow, int64(stackAddressWords)), loop)
-		r2 := b.CallGo(b.ConstNative(mover), b.Add(sum, b.Get(acc)))
+		r2 := b.CallGo(b.ConstNative(uint64(mover)), b.Add(sum, b.Get(acc)))
 		result := b.Add(r2, b.Add(rec.At("C[2]").Load(), b.Load64(b.Add(rec.Addr(), d))))
 		for i := range stackAddressWords {
-			result = b.Add(result, arr.Index(b.ConstNative(uintptr(i)), oob).Load())
+			result = b.Add(result, arr.Index(b.ConstNative(uint64(i)), oob).Load())
 		}
 		b.Return(result)
 		b.Bind(oob)

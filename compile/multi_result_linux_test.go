@@ -40,12 +40,12 @@ type mrPipeline struct {
 var mrPipelines = []mrPipeline{{"baseline", compile.TierBaseline, false}, {"optimized", compile.TierOptimized, false}, {"ssa", compile.TierOptimized, true}}
 
 var (
-	mrNative  = uint8(strconv.IntSize)
+	mrNative  = ir.NativeWidth
 	mrI64     = abi.Word{Kind: abi.WordSigned, Bits: 64}
 	mrU64     = abi.Word{Bits: 64}
-	mrPtr     = abi.Word{Kind: abi.WordPointer, Bits: uint8(strconv.IntSize)}
-	mrInt     = abi.Word{Kind: abi.WordSigned, Bits: uint8(strconv.IntSize)}
-	mrUint    = abi.Word{Bits: uint8(strconv.IntSize)}
+	mrPtr     = abi.Word{Kind: abi.WordPointer, Bits: ir.NativeWidth}
+	mrInt     = abi.Word{Kind: abi.WordSigned, Bits: ir.NativeWidth}
+	mrUint    = abi.Word{Bits: ir.NativeWidth}
 	mrF64     = abi.Word{Kind: abi.WordFloat, Bits: 64}
 	mrF32     = abi.Word{Kind: abi.WordFloat, Bits: 32}
 	mrManaged = compile.Func{ABI: abi.Go, Context: compile.ContextGoManaged, AssumePointerFree: true,
@@ -202,8 +202,8 @@ func TestMultiResultGlobalError(t *testing.T) {
 			b.Branch(b.IsZero(x), fail)
 			b.Return(x, b.ConstBits(mrNative, 0), b.ConstBits(mrNative, 0))
 			b.Bind(fail)
-			base := b.ConstNative(address)
-			b.Return(b.Const(0), b.LoadBits(base, mrNative), b.LoadBits(b.Add(base, b.ConstNative(unsafe.Sizeof(uintptr(0)))), mrNative))
+			base := b.ConstNative(uint64(address))
+			b.Return(b.Const(0), loadNative(b, base), loadNative(b, b.Add(base, b.ConstNative(uint64(unsafe.Sizeof(uintptr(0)))))))
 		})
 		if v, err := fn(9); v != 9 || err != nil {
 			t.Fatalf("fn(9) = %d, %v", v, err)
@@ -440,7 +440,7 @@ func TestMultiResultPointerRules(t *testing.T) {
 		}, "live across the call"},
 		{"plain store", func(b *n.Builder) {
 			v := b.Call(abi.Go, b.CastNative(b.Symbol("helper")), helper, b.ParamWord(mrI64))
-			b.StoreBits(b.ConstNative(uintptr(unsafe.Pointer(&mrSlot))), v[0])
+			storeNative(b, b.ConstNative(uint64(uintptr(unsafe.Pointer(&mrSlot)))), v[0])
 			b.Return(v[1])
 		}, "plain store"},
 		{"passed to C", func(b *n.Builder) {
@@ -634,7 +634,7 @@ func TestMultiResultCPair(t *testing.T) {
 			external := compile.Func{ABI: abi.C, Context: compile.ContextExternal, Stack: native.Stack}
 			u, err = mrLower(t, pl, external, func(b *n.Builder) {
 				x := b.ParamWord(mrU64)
-				v := b.Call(abi.C, b.ConstNative(entry), pair, x)
+				v := b.Call(abi.C, b.ConstNative(uint64(entry)), pair, x)
 				b.Results(mrU64, mrU64)
 				b.Return(v[1], v[0])
 			})
@@ -679,7 +679,7 @@ func TestMultiResultPacked(t *testing.T) {
 		mrBind(t, pl, map[string]uint64{"packed": mrAddress(mrPacked), "wide": mrAddress(mrWide)}, &fn, func(b *n.Builder) {
 			a, c, d := b.ParamWord(u8), b.ParamWord(u8), b.ParamWord(mrI64)
 			sig := abi.Signature{Params: []abi.Word{u8, u8, mrI64, mrPtr, mrUint}, Results: []abi.Word{i8, u8}}
-			v := b.Call(abi.Go, b.CastNative(b.Symbol("packed")), sig, a, c, d, b.ConstNative(data), b.ConstNative(3))
+			v := b.Call(abi.Go, b.CastNative(b.Symbol("packed")), sig, a, c, d, b.ConstNative(uint64(data)), b.ConstNative(3))
 			// The Go function returns 0xffff_ffff_ff12 in its second
 			// register; this call declares it 8 bits wide.
 			w := b.Call(abi.Go, b.CastNative(b.Symbol("wide")), abi.Signature{Results: []abi.Word{mrU64, u8}})

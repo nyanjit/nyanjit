@@ -165,7 +165,7 @@ func TestBaselineCallsList(t *testing.T) {
 
 func TestBaselineSymbols(t *testing.T) {
 	target := baselineTarget(t)
-	p := finished(t, func(b *nyanjit.Builder) { b.Return(b.Add(b.Param(), b.Symbol("k"))) })
+	p := finished(t, func(b *nyanjit.Builder) { b.Return(b.Add(b.ParamNative(), b.Symbol("k"))) })
 	if _, err := compile.Lower(target, p, compile.Func{ABI: abi.C, Constants: map[string]uint64{"k": 5}}); err != nil {
 		t.Fatal(err)
 	}

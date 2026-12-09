@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/bits"
 	"math/rand"
+	"strconv"
 	"sync"
 	"testing"
 
@@ -67,7 +68,7 @@ func TestConcurrentNativeArithmeticCalls(t *testing.T) {
 					return
 				}
 				var want uint64
-				if builder.NativeBits == 32 {
+				if strconv.IntSize == 32 {
 					want = uint64(bits.RotateLeft32((uint32(x)+uint32(y)*13)^uint32(x), 7))
 				} else {
 					want = bits.RotateLeft64((x+y*13)^x, 7)
@@ -108,7 +109,7 @@ func TestDifferentialNativeArithmetic(t *testing.T) {
 			t.Fatal(err)
 		}
 		var want uint64
-		if builder.NativeBits == 32 {
+		if strconv.IntSize == 32 {
 			want = uint64(bits.RotateLeft32((uint32(x)+uint32(y)*13)^uint32(x), 7))
 		} else {
 			want = bits.RotateLeft64((x+y*13)^x, 7)

@@ -81,7 +81,7 @@ func manyVars(nv int) func(b *n.Builder) {
 		x := b.ParamNative()
 		vs := []n.Var{}
 		for i := 0; i < nv; i++ {
-			vs = append(vs, b.Var(b.Add(x, b.ConstNative(uintptr(i)))))
+			vs = append(vs, b.Var(b.Add(x, b.ConstNative(uint64(i)))))
 		}
 		t := b.ConstNative(0)
 		for _, v := range vs {
@@ -103,7 +103,7 @@ func manyVals(nv int) func(b *n.Builder) {
 		x := b.ParamNative()
 		vs := []n.Value{}
 		for i := 0; i < nv; i++ {
-			vs = append(vs, b.Add(x, b.ConstNative(uintptr(i))))
+			vs = append(vs, b.Add(x, b.ConstNative(uint64(i))))
 		}
 		t := b.ConstNative(0)
 		for _, v := range vs {
@@ -119,13 +119,13 @@ func captureClobber(outer, inner int) func(b *n.Builder) {
 		b.Enter()
 		vs := []n.Var{}
 		for i := 0; i < outer; i++ {
-			vs = append(vs, b.Var(b.Add(x, b.ConstNative(uintptr(i*3)))))
+			vs = append(vs, b.Var(b.Add(x, b.ConstNative(uint64(i*3)))))
 		}
 		g := b.Get(vs[0])
 		b.Enter()
 		ws := []n.Var{}
 		for i := 0; i < inner; i++ {
-			ws = append(ws, b.Var(b.Add(x, b.ConstNative(uintptr(100+i)))))
+			ws = append(ws, b.Var(b.Add(x, b.ConstNative(uint64(100+i)))))
 		}
 		a := b.Var(b.Add(g, b.ConstNative(1)))
 		c := b.Var(b.Add(g, b.ConstNative(2)))
@@ -232,7 +232,7 @@ var rvCases = []rvCase{
 		// c crosses the edge by dominance.
 		b.Jump(l)
 		b.Bind(l)
-		b.Return(b.Add(b.ShiftLeft(b.CastNative(c), 32), b.CastNative(b.Get(v))))
+		b.Return(b.Add(b.ShiftLeft(b.CastUnsigned(c, 64), 32), b.CastUnsigned(b.Get(v), 64)))
 	}, []uintptr{uintptr(math.Float32bits(1.5))}, uintptr(uint64(math.Float32bits(2.5))<<32 | uint64(math.Float32bits(12.5)))},
 	{"fpGetLeaveExport32", func(b *n.Builder) {
 		x := b.ParamNative()
@@ -250,7 +250,7 @@ var rvCases = []rvCase{
 		c := b.Get(v)
 		b.Set(v, b.Float32(100))
 		b.Leave(c)
-		b.Return(b.Add(b.ShiftLeft(b.CastNative(c), 32), b.CastNative(b.Get(v))))
+		b.Return(b.Add(b.ShiftLeft(b.CastUnsigned(c, 64), 32), b.CastUnsigned(b.Get(v), 64)))
 	}, []uintptr{uintptr(math.Float32bits(1.5))}, uintptr(uint64(math.Float32bits(3.5))<<32 | uint64(math.Float32bits(100)))},
 	{"fpSwap64Loop", func(b *n.Builder) {
 		b.Enter()

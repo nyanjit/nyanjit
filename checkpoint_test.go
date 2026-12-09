@@ -6,7 +6,6 @@ import (
 
 	"github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 	"github.com/moriyoshi/nyanjit/ir"
 )
@@ -26,9 +25,10 @@ func buildCheckpoint(b *nyanjit.Builder, key func(b *nyanjit.Builder) nyanjit.Va
 	b.Return(returned)
 }
 
-// loadedKey loads the key from memory, as a program does with its secret.
+// loadedKey loads the key from memory, as a program does with its secret: a
+// native Value, the low word of a 64-bit load on 386.
 func loadedKey(b *nyanjit.Builder) nyanjit.Value {
-	return b.LoadBits(b.ConstNative(0x1000), builder.NativeBits)
+	return b.CastNative(b.Load64(b.ConstNative(0x1000)))
 }
 
 func TestBuilderCheckpoint(t *testing.T) {
@@ -43,16 +43,16 @@ func TestBuilderCheckpoint(t *testing.T) {
 	for _, ins := range code {
 		switch ins.Op {
 		case ir.OpCheckpoint:
-			checkpoint = ins.Bits == builder.NativeBits && code[ins.A].Op == ir.OpParam && loaded(code[ins.B].Op)
+			checkpoint = ins.Bits == ir.NativeWidth && code[ins.A].Op == ir.OpParam && loaded(code, ins.B)
 		case ir.OpCheckpointStart:
-			start = len(ins.Args) == 4 && loaded(code[ins.Args[3]].Op)
+			start = len(ins.Args) == 4 && loaded(code, ins.Args[3])
 		}
 	}
 	resumes := 0
 	for _, step := range program.Control().Steps {
 		if !step.IsLabel && step.Term == ir.TermResume {
 			resumes++
-			if len(step.Args) != 3 || code[step.Args[0]].Op != ir.OpParam || !loaded(code[step.Args[2]].Op) {
+			if len(step.Args) != 3 || code[step.Args[0]].Op != ir.OpParam || !loaded(code, step.Args[2]) {
 				t.Errorf("Resume operands %v", step.Args)
 			}
 		}
@@ -111,5 +111,12 @@ func TestBuilderCheckpointLowers(t *testing.T) {
 	}
 }
 
-// loaded reports whether o loads a native-width key.
-func loaded(o ir.Opcode) bool { return o == ir.OpLoad32 || o == ir.OpLoad64 }
+// loaded reports whether value id of code is a native key cast from a load.
+func loaded(code []ir.Instruction, id int) bool {
+	ins := code[id]
+	if ins.Op != ir.OpCastUnsigned || ins.Bits != ir.NativeWidth {
+		return false
+	}
+	o := code[ins.A].Op
+	return o == ir.OpLoad32 || o == ir.OpLoad64
+}

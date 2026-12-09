@@ -63,7 +63,7 @@ func TestMultiResultFuzz(t *testing.T) {
 		}
 		build := func(b *n.Builder) {
 			x, y := b.ParamBits(64), b.ParamBits(32)
-			v := b.Call(abi.Go, b.ConstNative(uintptr(callee)), multiFuzzSignature, x, y, b.CastUnsigned(y, 16))
+			v := b.Call(abi.Go, b.ConstNative(uint64(callee)), multiFuzzSignature, x, y, b.CastUnsigned(y, 16))
 			pool := []n.Value{v[0], b.CastUnsigned(v[1], 64), v[2], b.CastUnsigned(v[3], 64), b.CastUnsigned(v[4], 64), x, b.CastUnsigned(y, 64), b.Add(v[0], x)}
 			values := func(offset int) []n.Value {
 				out := make([]n.Value, count)

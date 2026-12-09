@@ -34,8 +34,8 @@ func (b *Builder) ReverseBytes(x Value) (Value, error) {
 		return Value{}, b.invalidValue(x)
 	}
 	w := x.Type().LaneBits
-	if w != 16 && w != 32 && w != 64 {
-		return Value{}, fmt.Errorf("ReverseBytes: operand has %d bits; want 16, 32, 64 or 128: %w", w, ErrInvalidFunction)
+	if w != 16 && w != 32 && w != 64 && w != native {
+		return Value{}, fmt.Errorf("ReverseBytes: operand has %d bits; want 16, 32, 64, 128 or native: %w", w, ErrInvalidFunction)
 	}
 	return b.append(instruction{Op: ir.OpReverseBytes, A: x.id, Bits: w}), nil
 }

@@ -117,7 +117,7 @@ func TestResultsAndReturn(t *testing.T) {
 	b := NewBuilder()
 	x, _ := b.ParamWord(abi.Word{Kind: abi.WordSigned, Bits: 32})
 	f, _ := b.ParamWord(abi.Word{Kind: abi.WordFloat, Bits: 64})
-	p, _ := b.ParamWord(abi.Word{Kind: abi.WordPointer, Bits: NativeBits})
+	p, _ := b.ParamWord(abi.Word{Kind: abi.WordPointer, Bits: ir.NativeWidth})
 	if err := b.Results(abi.Word{Kind: abi.WordSigned, Bits: 64}); err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestResultsAndReturn(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := abi.Signature{
-		Params:  []abi.Word{{Kind: abi.WordSigned, Bits: 32}, {Kind: abi.WordFloat, Bits: 64}, {Kind: abi.WordPointer, Bits: NativeBits}},
+		Params:  []abi.Word{{Kind: abi.WordSigned, Bits: 32}, {Kind: abi.WordFloat, Bits: 64}, {Kind: abi.WordPointer, Bits: ir.NativeWidth}},
 		Results: []abi.Word{{Kind: abi.WordSigned, Bits: 64}},
 	}
 	if got := program.Signature(); !got.Equal(want) {

@@ -16,12 +16,12 @@ func leaveExport(outer, inner int) (func(b *n.Builder), uintptr) {
 		b.Enter()
 		vs := []n.Var{}
 		for i := 0; i < outer; i++ {
-			vs = append(vs, b.Var(b.Add(x, b.ConstNative(uintptr(i*3)))))
+			vs = append(vs, b.Var(b.Add(x, b.ConstNative(uint64(i*3)))))
 		}
 		b.Enter()
 		ws := []n.Var{}
 		for i := 0; i < inner; i++ {
-			ws = append(ws, b.Var(b.ConstNative(uintptr(1000+i))))
+			ws = append(ws, b.Var(b.ConstNative(uint64(1000+i))))
 		}
 		t := b.ConstNative(0)
 		for _, w := range ws {

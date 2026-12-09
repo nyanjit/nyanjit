@@ -254,7 +254,15 @@ func (m *mathEmitter) monic(t Value, c ...float64) Value {
 	return acc
 }
 
-func (m *mathEmitter) pi4Table() Value { return m.take(m.b.Symbol(ir.MathPi4Symbol)) }
+// pi4Table is the address of the 4/pi digits, a 64-bit symbol constant:
+// the reduction indexes it with 64-bit arithmetic, and 386 keeps the low
+// word of a 64-bit address.
+func (m *mathEmitter) pi4Table() Value {
+	if !m.b.canAppend() {
+		return m.take(Value{}, ErrInvalidFunction)
+	}
+	return m.take(m.b.append(instruction{Op: opConst, Symbol: ir.MathPi4Symbol}), nil)
+}
 
 func mathExpression(name string, args ...Value) Value {
 	left := args[0]

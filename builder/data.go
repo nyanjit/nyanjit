@@ -40,6 +40,12 @@ type Data struct {
 	cellLen   uintptr
 }
 
+// Data views make the program host-bound: they set the program's
+// HostPointerBits to this process's pointer width (ir.Program), so it lowers
+// only for targets of that width. Addresses (Addr, Base, Rebase, Index) are
+// native Values (ir.NativeWidth), as are int, uint and uintptr fields and
+// slice lengths.
+
 // ValueParam adds one native-width parameter addressing a read-only boxed
 // struct or array supplied by execution.Words. T must consist of integers,
 // bools, floats, structs, arrays and slices of those types. Slice backing arrays
@@ -72,6 +78,7 @@ func newDataParam(b *Builder, t reflect.Type, name string, writable, slice bool)
 	if err != nil {
 		return Data{}, fmt.Errorf("%s: %w", name, err)
 	}
+	b.hostBound = true
 	if b.parameterTypes == nil {
 		b.parameterTypes = make(map[int]reflect.Type)
 	}
@@ -106,7 +113,7 @@ func (d Data) valid() bool {
 	if d.rooted {
 		return d.builder.validVar(d.root)
 	}
-	return d.blockStart == d.currentBlock() && d.builder.Valid(d.local) && d.local.Type() == ir.Scalar(NativeBits)
+	return d.blockStart == d.currentBlock() && d.builder.Valid(d.local) && d.local.Type() == ir.Native()
 }
 func (d Data) currentBlock() int {
 	if d.builder != nil && d.builder.control != nil {
@@ -123,7 +130,7 @@ func (d Data) baseValue() (Value, error) {
 		return d.builder.stackAddress(d.stack - 1)
 	}
 	if d.constant {
-		return d.builder.ConstNative(d.address)
+		return d.builder.ConstNative(uint64(d.address))
 	}
 	if d.rooted {
 		return d.builder.Get(d.root)
@@ -216,7 +223,7 @@ func (d Data) At(path string) (Data, error) {
 // pointer words and slice headers must not be stored.
 func (d Data) Addr() (Value, error) {
 	if d.constant && d.valid() {
-		return d.builder.ConstNative(d.address + d.offset)
+		return d.builder.ConstNative(uint64(d.address + d.offset))
 	}
 	base, err := d.baseValue()
 	if err != nil {
@@ -225,7 +232,7 @@ func (d Data) Addr() (Value, error) {
 	if d.offset == 0 {
 		return base, nil
 	}
-	delta, err := d.builder.ConstNative(d.offset)
+	delta, err := d.builder.ConstNative(uint64(d.offset))
 	if err != nil {
 		return Value{}, err
 	}
@@ -239,9 +246,24 @@ func (d Data) load(address Value, bits uint8) (Value, error) {
 	return b.loadNarrow(address, bits, true)
 }
 
+// hostWordBits is the width of a Go int, uint, uintptr or pointer in this
+// process, whose layouts Data views use.
+const hostWordBits = strconv.IntSize
+
+// loadNative loads a host-width word (an int, uint, uintptr or pointer) as
+// a native Value.
+func (d Data) loadNative(address Value) (Value, error) {
+	v, err := d.load(address, hostWordBits)
+	if err != nil {
+		return Value{}, err
+	}
+	return d.builder.CastNative(v)
+}
+
 // Load reads a scalar leaf at its declared width, zero-extending integers.
-// Use SignExtend for signed fields. Bools have width 8; floats use the IEEE
-// bit-pattern Values expected by Float32/Float64 and floating-point operations.
+// Use SignExtend for signed fields. Bools have width 8; int, uint and uintptr
+// are native Values; floats use the IEEE bit-pattern Values expected by
+// Float32/Float64 and floating-point operations.
 func (d Data) Load() (Value, error) {
 	if !d.valid() || d.layout.bits == 0 {
 		return Value{}, d.viewError("Load", "view must be an available scalar leaf")
@@ -249,6 +271,9 @@ func (d Data) Load() (Value, error) {
 	address, err := d.Addr()
 	if err != nil {
 		return Value{}, err
+	}
+	if d.layout.native {
+		return d.loadNative(address)
 	}
 	return d.load(address, d.layout.bits)
 }
@@ -266,16 +291,26 @@ func (d Data) Field(path string) (Value, error) {
 // bits. Aggregates and slice headers cannot be stored. Slice backing arrays are
 // writable even when their headers belong to read-only ValueParam regions.
 // ValueCell and SliceCell views, and the slices they reach, are read-only.
+// An int, uint or uintptr leaf takes a native Value.
 func (d Data) Store(value Value) error {
 	if !d.valid() || !d.writable || d.layout.bits == 0 {
 		return d.viewError("Store", "view must be a writable scalar leaf")
 	}
-	if value.Type() != ir.Scalar(d.layout.bits) || !d.builder.Valid(value) {
-		return d.viewError("Store", "value must be in scope and match the scalar leaf width")
+	want := ir.Scalar(d.layout.bits)
+	if d.layout.native {
+		want = ir.Native()
+	}
+	if value.Type() != want || !d.builder.Valid(value) {
+		return d.viewError("Store", "value must be in scope and match the scalar leaf width (native for int, uint and uintptr)")
 	}
 	address, err := d.Addr()
 	if err != nil {
 		return err
+	}
+	if d.layout.native {
+		if value, err = d.builder.CastUnsigned(value, d.layout.bits); err != nil {
+			return err
+		}
 	}
 	switch d.layout.bits {
 	case 8:
@@ -289,16 +324,17 @@ func (d Data) Store(value Value) error {
 	}
 }
 
-// Len returns a native-width constant array length or freshly loads slice length.
+// Len returns a native constant array length or freshly loads a slice's
+// length as a native Value.
 func (d Data) Len() (Value, error) {
 	if !d.valid() {
 		return Value{}, d.viewError("Len", "view is uninitialized or unavailable")
 	}
 	if d.layout.typ.Kind() == reflect.Array {
-		return d.builder.ConstNative(uintptr(d.layout.typ.Len()))
+		return d.builder.ConstNative(uint64(d.layout.typ.Len()))
 	}
 	if d.cellSlice {
-		return d.builder.ConstNative(d.cellLen)
+		return d.builder.ConstNative(uint64(d.cellLen))
 	}
 	if d.layout.typ.Kind() != reflect.Slice {
 		return Value{}, d.viewError("Len", "view must be an array or slice")
@@ -307,11 +343,11 @@ func (d Data) Len() (Value, error) {
 	if err != nil {
 		return Value{}, err
 	}
-	at, err := d.builder.nativeByteAddress(header, int(NativeBits/8))
+	at, err := d.builder.nativeByteAddress(header, hostWordBits/8)
 	if err != nil {
 		return Value{}, err
 	}
-	return d.load(at, NativeBits)
+	return d.loadNative(at)
 }
 
 // Index checks unsigned bounds and branches to outOfBounds on failure, then
@@ -324,8 +360,8 @@ func (d Data) Index(index Value, outOfBounds Label) (Data, error) {
 	if !d.valid() || d.layout.typ.Kind() != reflect.Array && d.layout.typ.Kind() != reflect.Slice {
 		return Data{}, d.viewError("Index", "view must be an available array or slice")
 	}
-	if !d.builder.Valid(index) || index.Type().Kind != ir.ScalarKind || index.Bits() > 64 {
-		return Data{}, d.viewError("Index", "index must be an in-scope scalar of at most 64 bits")
+	if !d.builder.Valid(index) || !integerType(index.Type()) {
+		return Data{}, d.viewError("Index", "index must be an in-scope scalar of at most 64 bits or native")
 	}
 	b := d.builder
 	address, err := d.Addr()
@@ -335,24 +371,31 @@ func (d Data) Index(index Value, outOfBounds Label) (Data, error) {
 	var count Value
 	writable := d.writable
 	if d.cellSlice {
-		count, err = b.ConstNative(d.cellLen)
+		count, err = b.ConstNative(uint64(d.cellLen))
 	} else if d.layout.typ.Kind() == reflect.Slice {
-		at, e := b.nativeByteAddress(address, int(NativeBits/8))
+		// The header's words are host-width; they are cast to the
+		// comparison width below.
+		at, e := b.nativeByteAddress(address, hostWordBits/8)
 		if e != nil {
 			return Data{}, e
 		}
-		count, err = d.load(at, NativeBits)
+		count, err = d.load(at, hostWordBits)
 		if err == nil {
-			address, err = d.load(address, NativeBits)
+			address, err = d.load(address, hostWordBits)
 		}
 		writable = !d.cell
 	} else {
-		count, err = b.ConstNative(uintptr(d.layout.typ.Len()))
+		count, err = b.ConstNative(uint64(d.layout.typ.Len()))
 	}
 	if err != nil {
 		return Data{}, err
 	}
-	bits := max(NativeBits, index.Type().LaneBits)
+	// The bounds check compares at 64 bits for a 64-bit index, which a
+	// 32-bit target must not truncate, and at native width otherwise.
+	bits := native
+	if index.Type() == ir.Scalar(64) {
+		bits = 64
+	}
 	index, err = b.CastUnsigned(index, bits)
 	if err != nil {
 		return Data{}, err

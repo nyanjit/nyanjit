@@ -26,11 +26,10 @@ import (
 // validateEntrySignature checks the entry Signature sig against what
 // lowering for options supports: at most eight float parameters, no
 // pointer result in a C entry, and WordPointer words of the target's
-// pointer width (checkPointerWidth). The IR validation has checked the
-// words against the program's widths. typed reports the parameters with a
-// ParameterTypes entry.
-func validateEntrySignature(sig abi.Signature, options compileOptions, typed func(int) bool) error {
-	if err := checkPointerWidths(options, sig, typed); err != nil {
+// pointer width (checkPointerWidths). The IR validation has checked the
+// words against the program's widths.
+func validateEntrySignature(sig abi.Signature, options compileOptions) error {
+	if err := checkPointerWidths(options, sig); err != nil {
 		return err
 	}
 	if n := floatWordCount(sig.Params); n > 8 {
@@ -223,15 +222,13 @@ func targetPointerBits(options compileOptions) uint8 {
 
 // checkPointerWidths rejects a WordPointer word of sig that is not the
 // target's pointer width or native (which the baseline engine reads as
-// that width; the SSA pipeline sees resolved words only), except a parameter typed reports (one with a
-// ParameterTypes entry, from PointerParam, ValueParam or SliceParam), which
-// a 64-bit host records at its width and a 32-bit target then lowers as a
-// 64-bit integer word: such a program, cross-lowered, runs only where it
-// was built.
-func checkPointerWidths(options compileOptions, sig abi.Signature, typed func(int) bool) error {
+// that width; the SSA pipeline sees resolved words only). Data views'
+// parameters are native words; the program's HostPointerBits binds them to
+// the width of the process that built them.
+func checkPointerWidths(options compileOptions, sig abi.Signature) error {
 	bits := targetPointerBits(options)
 	for k, w := range sig.Params {
-		if w.Kind == abi.WordPointer && w.Bits != bits && w.Bits != ir.NativeWidth && (typed == nil || !typed(k)) {
+		if w.Kind == abi.WordPointer && w.Bits != bits && w.Bits != ir.NativeWidth {
 			return fmt.Errorf("parameter %d is a %d-bit WordPointer; %s pointers have %d bits: %w", k, w.Bits, targetArchitecture(options), bits, ErrInvalidFunction)
 		}
 	}
@@ -249,7 +246,7 @@ func checkCallPointerWidths(options compileOptions, ins *ir.Instruction) error {
 	if ins.Signature == nil || ins.Op != ir.OpCallGo && ins.Op != ir.OpCallC {
 		return nil
 	}
-	if err := checkPointerWidths(options, *ins.Signature, nil); err != nil {
+	if err := checkPointerWidths(options, *ins.Signature); err != nil {
 		return fmt.Errorf("call: %w", err)
 	}
 	return nil

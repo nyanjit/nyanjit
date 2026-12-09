@@ -3,10 +3,13 @@ package builder
 import (
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"unsafe"
+
+	"github.com/moriyoshi/nyanjit/ir"
 )
 
 type structLayoutFixture struct {
@@ -55,7 +58,7 @@ func TestDataHostLayoutAndViews(t *testing.T) {
 		}
 	}
 	wantWide := uintptr(8)
-	if NativeBits == 32 {
+	if strconv.IntSize == 32 {
 		wantWide = 4
 	}
 	if unsafe.Offsetof(v.Wide) != wantWide {
@@ -71,8 +74,8 @@ func TestDataHostLayoutAndViews(t *testing.T) {
 		t.Fatalf("nested view: offset %d, err %v", offset, err)
 	}
 	cells, _ := child.At("Cells")
-	if address, err := cells.Addr(); err != nil || address.Bits() != uint16(NativeBits) {
-		t.Fatalf("aggregate Addr: %v, width %d", err, address.Bits())
+	if address, err := cells.Addr(); err != nil || address.Type() != ir.Native() {
+		t.Fatalf("aggregate Addr: %v, type %v", err, address.Type())
 	}
 	a, err := s.Field("Wide")
 	if err != nil {

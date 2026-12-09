@@ -16,7 +16,6 @@ import (
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/execution"
 	"github.com/moriyoshi/nyanjit/backend/goregister"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 	"github.com/moriyoshi/nyanjit/ir"
 )
@@ -42,7 +41,7 @@ func narrowArg(w uint8, x uint64) any {
 	switch {
 	case w == 64:
 		return x
-	case builder.NativeBits == 32:
+	case hostBits == 32:
 		return uintptr(x)
 	case w == 32:
 		return uint32(x)
@@ -312,7 +311,7 @@ func boundsCheck(t *testing.T, w uint8, dataIndex bool) *ir.SealedProgram {
 		index := b.ParamNative()
 		b.Return(view.Index(index, bad).Load())
 	} else {
-		base, index, count := b.ParamBits(w), b.ParamBits(w), b.ParamBits(w)
+		base, index, count := addressParam(b, w), addressParam(b, w), addressParam(b, w)
 		b.Return(b.Load64(b.IndexedAddress(base, index, count, 8, bad)))
 	}
 	b.Bind(bad)
@@ -328,7 +327,7 @@ func boundsCheck(t *testing.T, w uint8, dataIndex bool) *ir.SealedProgram {
 // elements, and the failure edge for out-of-range, wrapped and nil inputs.
 func TestBaselineHardenCheckedIndex(t *testing.T) {
 	data := onHeap([]uint64{0xaabbccdd, 0x12345678, 0x9999})
-	for _, w := range []uint8{builder.NativeBits, 64} {
+	for _, w := range []uint8{hostBits, 64} {
 		p := boundsCheck(t, w, false)
 		for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
 			code, err := nyanjit.Compile(p, compile.TargetSpec{Tier: tier}, hardenFunc)
@@ -356,7 +355,7 @@ func TestBaselineHardenCheckedIndex(t *testing.T) {
 					t.Errorf("width %d tier %d index %#x count %d: got %#x want %#x err %v", w, tier, c.index, c.count, execution.Wide(lo, hi), c.want, err)
 				}
 			}
-			lo, hi, err := code.CallPair(make([]uintptr, 3*int(w/builder.NativeBits))...)
+			lo, hi, err := code.CallPair(make([]uintptr, 3*int(w/hostBits))...)
 			if err != nil || execution.Wide(lo, hi) != 0xdead {
 				t.Errorf("width %d tier %d nil: %#x %v", w, tier, execution.Wide(lo, hi), err)
 			}
@@ -364,7 +363,7 @@ func TestBaselineHardenCheckedIndex(t *testing.T) {
 		}
 		runtime.KeepAlive(data)
 	}
-	p := boundsCheck(t, builder.NativeBits, true)
+	p := boundsCheck(t, hostBits, true)
 	for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
 		code, err := nyanjit.Compile(p, compile.TargetSpec{Tier: tier}, hardenFunc)
 		if !hardensControl() {
@@ -404,7 +403,7 @@ func TestBaselineHardenClampsMistrainedBranch(t *testing.T) {
 	for i := range data {
 		data[i] = 100 + uint64(i)
 	}
-	for _, w := range []uint8{builder.NativeBits, 64} {
+	for _, w := range []uint8{hostBits, 64} {
 		p := boundsCheck(t, w, false)
 		target, err := compile.NewTarget(compile.TargetSpec{Tier: compile.TierBaseline})
 		if err != nil {

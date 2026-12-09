@@ -162,10 +162,10 @@ func compileSnake(dataAddress uintptr, gridEnd, inputOffset, segmentsOffset, sta
 		b.Jump(no)
 	}
 	exit := func(status uint64) { b.Return(b.ConstBits(8, status)) }
-	board := dataAddress
-	input := board + uintptr(inputOffset)
-	segments := board + uintptr(segmentsOffset)
-	state := board + uintptr(stateOffset)
+	board := uint64(dataAddress)
+	input := board + uint64(inputOffset)
+	segments := board + uint64(segmentsOffset)
+	state := board + uint64(stateOffset)
 
 	b.Bind(inputCheck)
 	key := b.CastUnsigned(load(b.ConstNative(input)), 8)
@@ -179,7 +179,7 @@ func compileSnake(dataAddress uintptr, gridEnd, inputOffset, segmentsOffset, sta
 	b.Bind(setW)
 	branch(load(b.ConstNative(state+directionField)), stride, ir.BranchEqual, move, doW)
 	b.Bind(doW)
-	store(b.ConstNative(state+directionField), b.ConstNative(^uintptr(stride-1)))
+	store(b.ConstNative(state+directionField), b.ConstNative(^uint64(stride-1)))
 	b.Jump(move)
 
 	b.Bind(checkA)
@@ -187,7 +187,7 @@ func compileSnake(dataAddress uintptr, gridEnd, inputOffset, segmentsOffset, sta
 	b.Bind(setA)
 	branch(load(b.ConstNative(state+directionField)), 1, ir.BranchEqual, move, doA)
 	b.Bind(doA)
-	store(b.ConstNative(state+directionField), b.ConstNative(^uintptr(0)))
+	store(b.ConstNative(state+directionField), b.ConstNative(^uint64(0)))
 	b.Jump(move)
 
 	b.Bind(checkS)
@@ -218,7 +218,7 @@ func compileSnake(dataAddress uintptr, gridEnd, inputOffset, segmentsOffset, sta
 	store(b.ConstNative(state+ateField), b.ConstNative(0))
 	tailIndex := b.Sub(load(b.ConstNative(state+lengthField)), b.ConstNative(1))
 	tail := load(b.ConstNative(segments).Add(tailIndex))
-	store(b.ConstNative(board).Add(tail), b.ConstNative(uintptr(' ')))
+	store(b.ConstNative(board).Add(tail), b.ConstNative(uint64(' ')))
 	b.Jump(afterTail)
 
 	b.Bind(eat)
@@ -241,11 +241,11 @@ func compileSnake(dataAddress uintptr, gridEnd, inputOffset, segmentsOffset, sta
 	b.Jump(shift)
 
 	b.Bind(shiftDone)
-	store(b.ConstNative(board).Add(load(b.ConstNative(state+headField))), b.ConstNative(uintptr('o')))
+	store(b.ConstNative(board).Add(load(b.ConstNative(state+headField))), b.ConstNative(uint64('o')))
 	next = load(b.ConstNative(state + nextField))
 	store(b.ConstNative(segments), next)
 	store(b.ConstNative(state+headField), next)
-	store(b.ConstNative(board).Add(next), b.ConstNative(uintptr('@')))
+	store(b.ConstNative(board).Add(next), b.ConstNative(uint64('@')))
 	branch(load(b.ConstNative(state+ateField)), 0, ir.BranchEqual, done, foodInit)
 
 	b.Bind(foodInit)
@@ -256,13 +256,13 @@ func compileSnake(dataAddress uintptr, gridEnd, inputOffset, segmentsOffset, sta
 	store(b.ConstNative(state+scanIndexField), scan)
 	branch(scan, int64(gridEnd), ir.BranchBelow, foodCandidate, foodWrap)
 	b.Bind(foodWrap)
-	store(b.ConstNative(state+scanIndexField), b.ConstNative(uintptr(len(prefix)+stride+1)))
+	store(b.ConstNative(state+scanIndexField), b.ConstNative(uint64(len(prefix)+stride+1)))
 	b.Jump(foodCandidate)
 	b.Bind(foodCandidate)
 	branch(load(b.ConstNative(board).Add(load(b.ConstNative(state+scanIndexField)))), ' ', ir.BranchNotEqual, foodScan, foodPlace)
 	b.Bind(foodPlace)
 	scan = load(b.ConstNative(state + scanIndexField))
-	store(b.ConstNative(board).Add(scan), b.ConstNative(uintptr('*')))
+	store(b.ConstNative(board).Add(scan), b.ConstNative(uint64('*')))
 	store(b.ConstNative(state+foodField), scan)
 	b.Jump(done)
 

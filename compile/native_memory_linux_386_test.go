@@ -30,7 +30,7 @@ func TestNativeWidthTypedMemory386(t *testing.T) {
 			pinner.Pin(&data[0])
 			defer pinner.Unpin()
 			b := builder.NewBuilder()
-			address, err := b.ConstNative(uintptr(unsafe.Pointer(&data[1])))
+			address, err := b.ConstNative(uint64(uintptr(unsafe.Pointer(&data[1]))))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -76,7 +76,7 @@ func TestNativeWidthMemory64386(t *testing.T) {
 	}
 	defer execution.FreeScratch(memory)
 	b := builder.NewBuilder()
-	address, err := b.ConstNative(uintptr(unsafe.Pointer(&memory[0])))
+	address, err := b.ConstNative(uint64(uintptr(unsafe.Pointer(&memory[0]))))
 	if err != nil {
 		t.Fatal(err)
 	}

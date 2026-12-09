@@ -29,7 +29,7 @@ func pinShareBuild(loops int, fp bool, callee uintptr, calls int) func(*n.Builde
 		v := b.Var(b.Const(5))
 		o := b.Var(b.Add(b.And(x, b.Const(1)), b.Const(2)))
 		for range calls {
-			b.Set(acc, b.Xor(b.Get(acc), b.CallC(b.ConstNative(callee), b.Get(acc))))
+			b.Set(acc, b.Xor(b.Get(acc), b.CallC(b.ConstNative(uint64(callee)), b.Get(acc))))
 		}
 		top, end := b.NewLabel(), b.NewLabel()
 		b.Jump(top)

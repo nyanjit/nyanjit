@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/moriyoshi/nyanjit/backend/abi"
@@ -15,11 +16,14 @@ import (
 // Builder records construction errors and reports the first one at Finish.
 // Once an operation fails, later operations leave the underlying program alone.
 type Builder struct {
-	inner    *builder.Builder
-	stream   *compile.Stream // set for a Builder from NewBuilderFor
-	bound    bool
-	err      error
-	finished bool
+	inner  *builder.Builder
+	stream *compile.Stream // set for a Builder from NewBuilderFor
+	bound  bool
+	// pointerBits is the bound target's pointer width, 32 or 64; zero for
+	// a Builder from NewBuilder.
+	pointerBits uint8
+	err         error
+	finished    bool
 }
 
 // NewBuilder creates a Builder whose operations do not return errors.
@@ -29,8 +33,17 @@ func NewBuilder() *Builder { return &Builder{inner: builder.NewBuilder()} }
 // function at t's tier: TierBaseline without building SSA, TierOptimized as
 // Lower does for a sealed program. Both tiers accept the same programs. An
 // error from compile.NewStream is recorded and returned by Lower.
+//
+// Data views, StackData, ValueCell and SliceCell embed this process's
+// layouts or addresses; for a target whose pointer width differs from this
+// process's, a bound Builder refuses them with an error wrapping
+// compile.ErrInvalidFunction (a sealed program records the width in
+// ir.Program.HostPointerBits instead, which Lower checks).
 func NewBuilderFor(t compile.Target, f compile.Func) *Builder {
-	b := &Builder{bound: true}
+	b := &Builder{bound: true, pointerBits: 64}
+	if t != nil && t.Architecture() == "386" {
+		b.pointerBits = 32
+	}
 	stream, err := compile.NewStream(t, f)
 	if err != nil {
 		b.err = fmt.Errorf("NewBuilderFor: %w", err)
@@ -71,6 +84,20 @@ func (b *Builder) ready() bool {
 		return true
 	}
 	return b.notReady()
+}
+
+// hostReady is ready for an operation that embeds this process's layouts
+// or addresses (name: a Data view, StackData or a cell). A Builder bound to
+// a target of another pointer width records an error instead.
+func (b *Builder) hostReady(name string) bool {
+	if !b.ready() {
+		return false
+	}
+	if b.bound && b.pointerBits != strconv.IntSize {
+		b.fail(fmt.Errorf("%s: the Builder is bound to a target with %d-bit pointers, but the view embeds this process's %d-bit layouts or addresses: %w", name, b.pointerBits, strconv.IntSize, compile.ErrInvalidFunction))
+		return false
+	}
+	return true
 }
 
 // notReady is ready's slow path: it records misuse of a finished or
@@ -295,7 +322,8 @@ func (b *Builder) Param() Value {
 	return b.okValue(b.inner.Param())
 }
 
-// ParamBits adds an entry argument with the given integer width.
+// ParamBits adds an entry argument with the given integer width, or of the
+// target's pointer width for ir.NativeWidth.
 func (b *Builder) ParamBits(bits uint8) Value {
 	if !b.ready() {
 		return Value{}
@@ -303,7 +331,8 @@ func (b *Builder) ParamBits(bits uint8) Value {
 	return b.okValue(b.inner.ParamBits(bits))
 }
 
-// ParamNative adds a pointer-width entry argument.
+// ParamNative adds an integer parameter of the target's pointer width, a
+// WordUnsigned word of ir.NativeWidth.
 func (b *Builder) ParamNative() Value {
 	if !b.ready() {
 		return Value{}
@@ -352,7 +381,8 @@ func (b *Builder) LiteralBits(bits uint8, value uint64) Value {
 	return b.okValue(b.inner.LiteralBits(bits, value))
 }
 
-// ConstBits creates an integer constant truncated to bits.
+// ConstBits creates an integer constant truncated to bits. A native constant
+// (ir.NativeWidth) keeps all 64 bits of value, as ConstNative describes.
 func (b *Builder) ConstBits(bits uint8, value uint64) Value {
 	if !b.ready() {
 		return Value{}
@@ -360,8 +390,11 @@ func (b *Builder) ConstBits(bits uint8, value uint64) Value {
 	return b.okValue(b.inner.ConstBits(bits, value))
 }
 
-// ConstNative creates a pointer-width constant.
-func (b *Builder) ConstNative(value uintptr) Value {
+// ConstNative creates an integer constant of the target's pointer width.
+// On 386, value must be the zero or sign extension of its low 32 bits;
+// lowering rejects another value with an error wrapping
+// compile.ErrInvalidFunction.
+func (b *Builder) ConstNative(value uint64) Value {
 	if !b.ready() {
 		return Value{}
 	}
@@ -592,7 +625,8 @@ func (b *Builder) RotateRightBy(value, count Value) Value {
 	return b.okValue(b.inner.RotateRightBy(value, count))
 }
 
-// CastUnsigned truncates or zero-extends value to bits.
+// CastUnsigned truncates or zero-extends value to bits, or to the target's
+// pointer width for ir.NativeWidth.
 func (b *Builder) CastUnsigned(value Value, bits uint8) Value {
 	if !b.ready() {
 		return Value{}
@@ -600,7 +634,7 @@ func (b *Builder) CastUnsigned(value Value, bits uint8) Value {
 	return b.okValue(b.inner.CastUnsigned(value, bits))
 }
 
-// CastNative truncates or zero-extends value to the pointer width.
+// CastNative truncates or zero-extends value to the target's pointer width.
 func (b *Builder) CastNative(value Value) Value {
 	if !b.ready() {
 		return Value{}
@@ -608,7 +642,9 @@ func (b *Builder) CastNative(value Value) Value {
 	return b.okValue(b.inner.CastNative(value))
 }
 
-// SignExtend sign-extends the low width bits of value to 64 bits.
+// SignExtend sign-extends the low width bits of value to 64 bits: 8, 16 or 32
+// bits, or ir.NativeWidth of a native value (from 32 bits on 386; on the
+// 64-bit targets the result is value).
 func (b *Builder) SignExtend(value Value, width uint8) Value {
 	if !b.ready() {
 		return Value{}

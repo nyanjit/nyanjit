@@ -51,7 +51,7 @@ func frameEdgePrograms(t *testing.T) []frameProgram {
 			b.Branch(b.IsZero(x), early)
 			vs := make([]n.Value, live)
 			for k := range vs {
-				vs[k] = b.LoadBits(b.Add(p, b.ConstNative(uintptr(8*k))), 64)
+				vs[k] = b.LoadBits(b.Add(p, b.ConstNative(uint64(8*k))), 64)
 			}
 			s := b.CallC(callee, x)
 			for k, v := range vs {
@@ -94,7 +94,7 @@ func frameEdgePrograms(t *testing.T) []frameProgram {
 	})
 	add("checkpoint", false, func(b *n.Builder) {
 		record, value, top, entry := b.ParamNative(), b.ParamNative(), b.ParamNative(), b.ParamNative()
-		k := b.LoadBits(b.ConstNative(0x1000), 64)
+		k := b.CastNative(b.LoadBits(b.ConstNative(0x1000), 64))
 		returned := b.Checkpoint(record, k)
 		b.CheckpointStart(record, top, entry, k)
 		second := b.NewLabel()
@@ -105,10 +105,10 @@ func frameEdgePrograms(t *testing.T) []frameProgram {
 	})
 	add("checkpoint-calls", false, func(b *n.Builder) {
 		record, callee := b.ParamNative(), b.ParamNative()
-		k := b.LoadBits(b.ConstNative(0x1000), 64)
+		k := b.CastNative(b.LoadBits(b.ConstNative(0x1000), 64))
 		vs := make([]n.Value, 6)
 		for i := range vs {
-			vs[i] = b.LoadBits(b.Add(record, b.ConstNative(uintptr(64+8*i))), 64)
+			vs[i] = b.LoadBits(b.Add(record, b.ConstNative(uint64(64+8*i))), 64)
 		}
 		returned := b.Checkpoint(record, k)
 		s := b.CallC(callee, returned)
@@ -119,12 +119,12 @@ func frameEdgePrograms(t *testing.T) []frameProgram {
 	})
 	add("resume-only", false, func(b *n.Builder) {
 		record, value := b.ParamNative(), b.ParamNative()
-		b.Resume(record, value, b.LoadBits(b.ConstNative(0x1000), 64))
+		b.Resume(record, value, b.CastNative(b.LoadBits(b.ConstNative(0x1000), 64)))
 	})
 	add("frame-values", false, func(b *n.Builder) {
 		callee := b.ParamNative()
 		r := b.CallC(callee, b.ReturnAddress())
-		b.Return(b.Add(r, b.FrameAddress()))
+		b.Return(b.Add(b.CastNative(r), b.FrameAddress()))
 	})
 	add("switch", true, func(b *n.Builder) {
 		x := b.Param()
@@ -146,7 +146,7 @@ func frameEdgePrograms(t *testing.T) []frameProgram {
 		v := b.VLoad(ir.Vec(2, 64), p)
 		vs := make([]n.Value, 12)
 		for k := range vs {
-			vs[k] = b.LoadBits(b.Add(p, b.ConstNative(uintptr(16+8*k))), 64)
+			vs[k] = b.LoadBits(b.Add(p, b.ConstNative(uint64(16+8*k))), 64)
 		}
 		r := b.CallC(callee, b.ExtractLane(v, 0))
 		for k, x := range vs {
@@ -266,7 +266,17 @@ func frameCode(u *compile.Unit) ([]byte, error) {
 
 type frameStats struct {
 	units, boundaries, rows, undefined, skipped, lowerErr, unsupported int
-	failures                                                           []string
+	// checkpoints counts the checkpoint edge programs lowered where
+	// checkpoints are allowed: every target from any host, since their
+	// operands are native.
+	checkpoints int
+	failures    []string
+}
+
+// frameCheckpointProgram reports whether name is an edge program with
+// checkpoint operations.
+func frameCheckpointProgram(name string) bool {
+	return strings.HasPrefix(name, "edge/checkpoint") || name == "edge/resume-only"
 }
 
 // runFrameOracle checks every program of the corpus under every config at
@@ -291,9 +301,16 @@ func runFrameOracle(t *testing.T, arch string, tier compile.Tier, programs []fra
 			}
 			key := fmt.Sprintf("%s|%d|%s|%s", arch, tier, pr.name, cfg.name)
 			u, err := compile.Lower(target, pr.p, cfg.f)
+			checkpointsAllowed := cfg.f.ABI == abi.C && cfg.f.Stack.Practice == abi.StackPlatform
 			if err != nil {
+				if frameCheckpointProgram(pr.name) && checkpointsAllowed {
+					st.failures = append(st.failures, fmt.Sprintf("%s: a checkpoint program does not lower: %v", key, err))
+				}
 				st.lowerErr++
 				continue
+			}
+			if frameCheckpointProgram(pr.name) {
+				st.checkpoints++
 			}
 			ft, err := u.FrameTable()
 			if err != nil {
@@ -368,8 +385,11 @@ func TestFrameTableOracle(t *testing.T) {
 		for _, tier := range tiers {
 			var st frameStats
 			runFrameOracle(t, arch, tier, programs, &st)
-			t.Logf("%s tier %d: %d units, %d boundaries, %d rows (%d Undefined), %d not lowered, %d not linked, %d workspace saves refused, %d failures",
-				arch, tier, st.units, st.boundaries, st.rows, st.undefined, st.lowerErr, st.skipped, st.unsupported, len(st.failures))
+			t.Logf("%s tier %d: %d units, %d boundaries, %d rows (%d Undefined), %d not lowered, %d not linked, %d workspace saves refused, %d checkpoint units, %d failures",
+				arch, tier, st.units, st.boundaries, st.rows, st.undefined, st.lowerErr, st.skipped, st.unsupported, st.checkpoints, len(st.failures))
+			if st.checkpoints == 0 && os.Getenv("FRAMEORACLE_ONLY") == "" {
+				t.Errorf("%s tier %d: no checkpoint program lowered", arch, tier)
+			}
 			sort.Strings(st.failures)
 			for k, f := range st.failures {
 				if k == 6 {

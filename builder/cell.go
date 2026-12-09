@@ -41,6 +41,7 @@ func ValueCell[T any](b *Builder, v *T) (Data, error) {
 		return Data{}, fmt.Errorf("ValueCell: type %s has no bytes to read: %w", t, ErrInvalidFunction)
 	}
 	b.cellPins().pin(unsafe.Pointer(v))
+	b.hostBound = true
 	return Data{builder: b, layout: layout, cell: true, constant: true, address: uintptr(unsafe.Pointer(v))}, nil
 }
 
@@ -64,6 +65,7 @@ func SliceCell[E any](b *Builder, s []E) (Data, error) {
 	if invalid != nil {
 		return Data{}, fmt.Errorf("SliceCell: field %q has unsupported type %s: %w", invalid.path, invalid.typ, ErrInvalidFunction)
 	}
+	b.hostBound = true
 	d := Data{builder: b, layout: layout, cell: true, constant: true, cellSlice: true, cellLen: uintptr(len(s))}
 	if len(s) != 0 {
 		d.address = uintptr(unsafe.Pointer(unsafe.SliceData(s)))

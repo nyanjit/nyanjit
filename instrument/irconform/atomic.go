@@ -37,15 +37,15 @@ func atomicCases() []Case {
 				inputs := [][]uint64{{0, 0}, {1, mask(w)}, {mask(w), 1}, {0x0123456789abcdef & mask(w), 0x7e & mask(w)},
 					{current, ^current & mask(w)}, {current ^ 1, 5}}
 				body := []ir.Instruction{
-					{Op: ir.OpConst, Bits: nativeBits, Imm: offset},
-					{Op: ir.OpAdd, Bits: nativeBits, A: 0, B: 3},
+					{Op: ir.OpConst, Bits: ir.NativeWidth, Imm: offset},
+					{Op: ir.OpAdd, Bits: ir.NativeWidth, A: 0, B: 3},
 					atomicInstruction(operation, w, 4, 1, 2),
 				}
 				if operation == ir.OpAtomicStore {
 					body = append(body, ir.Instruction{Op: ir.OpLoad64, Bits: 64, A: 0})
 				}
 				cases = append(cases, Case{Name: name("memory", "atomic", operation, w, offset), Buffer: memorySize, Inputs: inputs,
-					Build: straight(append(params(nativeBits, w, w), body...)...)})
+					Build: straight(append(params(ir.NativeWidth, w, w), body...)...)})
 			}
 			if operation == ir.OpAtomicLoad || operation == ir.OpAtomicStore {
 				continue
@@ -53,16 +53,16 @@ func atomicCases() []Case {
 			// The result is unused: the store still happens.
 			cases = append(cases, Case{Name: name("memory", "atomic", operation, w, "unused"), Buffer: memorySize,
 				Inputs: [][]uint64{{1, 2}, {patternValue(16, w), mask(w)}},
-				Build: straight(append(params(nativeBits, w, w),
-					ir.Instruction{Op: ir.OpConst, Bits: nativeBits, Imm: 16},
-					ir.Instruction{Op: ir.OpAdd, Bits: nativeBits, A: 0, B: 3},
+				Build: straight(append(params(ir.NativeWidth, w, w),
+					ir.Instruction{Op: ir.OpConst, Bits: ir.NativeWidth, Imm: 16},
+					ir.Instruction{Op: ir.OpAdd, Bits: ir.NativeWidth, A: 0, B: 3},
 					atomicInstruction(operation, w, 4, 1, 2),
 					ir.Instruction{Op: ir.OpLoad64, Bits: 64, A: 0})...)})
 		}
 	}
 	// Plain accesses around a fence keep their order.
 	cases = append(cases, Case{Name: "memory/fence", Buffer: memorySize, Inputs: [][]uint64{{0}, {0x0123456789abcdef}},
-		Build: straight(append(params(nativeBits, 64),
+		Build: straight(append(params(ir.NativeWidth, 64),
 			ir.Instruction{Op: ir.OpStore64, A: 0, B: 1},
 			ir.Instruction{Op: ir.OpFence},
 			ir.Instruction{Op: ir.OpLoad64, Bits: 64, A: 0})...)})
@@ -70,8 +70,8 @@ func atomicCases() []Case {
 	// word n times through AtomicLoad and AtomicCompareSwap.
 	cases = append(cases, Case{Name: "control/atomic-cas-loop", Buffer: memorySize, Inputs: [][]uint64{{0, 3}, {5, 1}, {^uint64(0), 4}},
 		Build: built(func(b *nyanjit.Builder) {
-			buffer, x, count := b.ParamBits(nativeBits), b.Param(), b.Param()
-			address := b.Add(buffer, b.ConstBits(nativeBits, 8))
+			buffer, x, count := b.ParamBits(ir.NativeWidth), b.Param(), b.Param()
+			address := b.Add(buffer, b.ConstBits(ir.NativeWidth, 8))
 			i := b.Var(b.Const(0))
 			loop, retry, done := b.NewLabel(), b.NewLabel(), b.NewLabel()
 			b.Bind(loop)

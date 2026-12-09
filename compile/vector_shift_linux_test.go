@@ -51,7 +51,7 @@ func TestSIMDImmediateShiftDifferential(t *testing.T) {
 							in, out := b.ParamNative(), b.ParamNative()
 							x := b.VLoad(typ, in)
 							for count := first; count < first+batchSize; count++ {
-								b.VStore(b.Add(out, b.ConstNative(uintptr((count-first)*size))), immediateVectorShift(b, op, x, uint8(count)))
+								b.VStore(b.Add(out, b.ConstNative(uint64((count-first)*size))), immediateVectorShift(b, op, x, uint8(count)))
 							}
 							b.Return(b.ConstNative(0))
 							p, err := testFinishRaw(b)
@@ -142,7 +142,7 @@ func TestSIMDImmediateShiftPressureChains(t *testing.T) {
 			in, out := b.ParamNative(), b.ParamNative()
 			values := make([]nyanjit.Value, live)
 			for i := range values {
-				values[i] = b.VLoad(ir.Vec(lanes, 32), b.Add(in, b.ConstNative(uintptr(i*size))))
+				values[i] = b.VLoad(ir.Vec(lanes, 32), b.Add(in, b.ConstNative(uint64(i*size))))
 			}
 			chain := make([]operation, 40+random.IntN(21))
 			for i := range chain {
@@ -151,7 +151,7 @@ func TestSIMDImmediateShiftPressureChains(t *testing.T) {
 				values[k.slot] = immediateVectorShift(b, k.op, values[k.slot], k.count)
 			}
 			for i, v := range values {
-				b.VStore(b.Add(out, b.ConstNative(uintptr(i*size))), v)
+				b.VStore(b.Add(out, b.ConstNative(uint64(i*size))), v)
 			}
 			b.Return(b.ConstNative(0))
 			p, err := testFinishRaw(b)

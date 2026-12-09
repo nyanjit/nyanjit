@@ -6,7 +6,6 @@ import (
 
 	"github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 	"github.com/moriyoshi/nyanjit/ir"
 )
@@ -14,7 +13,7 @@ import (
 // POWER9 remainders use mod*, POWER8 the divide-multiply-subtract formula;
 // checked semantics guard the divisor with cmpdi and isel.
 func TestPPC64DivisionCPUForms(t *testing.T) {
-	if builder.NativeBits == 32 {
+	if hostBits == 32 {
 		t.Skip("64-bit builder values are paired on 32-bit hosts")
 	}
 	for _, level := range []abi.PPC64CPU{abi.PPC64Power8, abi.PPC64Power9} {
@@ -38,7 +37,7 @@ func TestPPC64DivisionCPUForms(t *testing.T) {
 }
 
 func TestPPC64ConversionForms(t *testing.T) {
-	if builder.NativeBits == 32 {
+	if hostBits == 32 {
 		t.Skip("64-bit builder values are paired on 32-bit hosts")
 	}
 	b := nyanjit.NewBuilder()

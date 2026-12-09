@@ -15,6 +15,9 @@ type dataLayout struct {
 	fields map[string]dataField
 	elem   *dataLayout
 	bits   uint8
+	// native marks an int, uint or uintptr leaf, whose Values are native
+	// (ir.NativeWidth); bits is its width in memory, the host's.
+	native bool
 }
 type dataLayoutError struct {
 	path string
@@ -78,6 +81,7 @@ func makeDataLayout(t reflect.Type, local map[reflect.Type]*dataLayout) (*dataLa
 		l.bits = 8
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr, reflect.Float32, reflect.Float64:
 		l.bits = uint8(8 * t.Size())
+		l.native = t.Kind() == reflect.Int || t.Kind() == reflect.Uint || t.Kind() == reflect.Uintptr
 	case reflect.Array, reflect.Slice:
 		var invalid *dataLayoutError
 		l.elem, invalid = makeDataLayout(t.Elem(), local)

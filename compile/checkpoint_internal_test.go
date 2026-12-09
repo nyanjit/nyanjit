@@ -26,14 +26,14 @@ func checkpointLoop(t *testing.T, arch string, checkpoint bool) *ir.SealedProgra
 		}
 		return v
 	}
-	// The Builder takes the process's native width, which a checkpoint's
-	// operands need on the target (checkpointArchitectures).
-	bits := uint8(builder.NativeBits)
+	// A checkpoint's operands are native, which every target resolves to
+	// its pointer width.
+	bits := ir.NativeWidth
 	b := builder.NewBuilder()
-	record := must(b.ParamBits(bits))
-	n := must(b.ParamBits(bits))
+	record := must(b.ParamNative())
+	n := must(b.ParamNative())
 	if checkpoint {
-		key := must(b.LoadBits(record, bits))
+		key := must(b.CastNative(must(b.Load64(record))))
 		must(b.Checkpoint(record, key))
 	}
 	vs := make([]builder.Var, 6)
@@ -44,7 +44,7 @@ func checkpointLoop(t *testing.T, arch string, checkpoint bool) *ir.SealedProgra
 		}
 		vs[k] = v
 	}
-	f, err := b.Var(must(b.FFromUnsigned(n, 64)))
+	f, err := b.Var(must(b.FFromUnsigned(must(b.CastUnsigned(n, 64)), 64)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func checkpointLoop(t *testing.T, arch string, checkpoint bool) *ir.SealedProgra
 	b.Set(i, must(b.Sub(must(b.Get(i)), must(b.ConstBits(bits, 1)))))
 	b.Jump(head)
 	b.Bind(done)
-	sum := must(b.FToUnsigned(must(b.Get(f)), bits))
+	sum := must(b.CastNative(must(b.FToUnsigned(must(b.Get(f)), 64))))
 	for _, v := range vs {
 		sum = must(b.Add(sum, must(b.Get(v))))
 	}
@@ -78,15 +78,10 @@ func checkpointLoop(t *testing.T, arch string, checkpoint bool) *ir.SealedProgra
 	return p
 }
 
-// checkpointArchitectures are the targets a checkpointLoop built by this
-// process lowers for: a checkpoint's operands have the target's pointer
-// width, so a process cannot build one for a target of another pointer
-// width until the Builder emits native widths.
+// checkpointArchitectures are the targets a checkpointLoop lowers for: all
+// six from any host, since the Builder emits native checkpoint operands.
 func checkpointArchitectures() []string {
-	if builder.NativeBits == 32 {
-		return []string{"386"}
-	}
-	return []string{"amd64", "arm64", "riscv64", "loong64", "ppc64le"}
+	return []string{"amd64", "arm64", "386", "riscv64", "loong64", "ppc64le"}
 }
 
 // lowerEngine lowers p with the baseline engine at TierBaseline and returns
@@ -253,15 +248,16 @@ func TestCheckpointContexts(t *testing.T) {
 // TestCheckpointTailCallRestores checks that a ppc64le function with an
 // OpCheckpoint restores CR2-CR4, V20-V31 and VRSAVE before a tail call too.
 func TestCheckpointTailCallRestores(t *testing.T) {
-	if builder.NativeBits != 64 {
-		t.Skip("the Builder builds checkpoints at the host's pointer width")
-	}
 	b := builder.NewBuilder()
-	record, err := b.ParamBits(builder.NativeBits)
+	record, err := b.ParamNative()
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := b.LoadBits(record, builder.NativeBits)
+	word, err := b.Load64(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := b.CastNative(word)
 	if err != nil {
 		t.Fatal(err)
 	}

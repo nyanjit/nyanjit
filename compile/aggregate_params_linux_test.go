@@ -206,7 +206,7 @@ func TestAggregateSliceManagedCallback(t *testing.T) {
 	b := n.NewBuilder()
 	root := n.PointerParam[aggregateArgs](b)
 	bad := b.NewLabel()
-	result := b.Var(b.CallGo(b.ConstNative(reflect.ValueOf(structParamGC).Pointer()), b.Const(64)))
+	result := b.Var(b.CallGo(b.ConstNative(uint64(reflect.ValueOf(structParamGC).Pointer())), b.Const(64)))
 	elem := root.At("Items").Index(b.ConstNative(0), bad)
 	b.Return(b.Add(b.CastUnsigned(elem.Field("A"), 64), b.Get(result))) // fresh lookup after GC
 	b.Bind(bad)

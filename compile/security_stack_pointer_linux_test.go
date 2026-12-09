@@ -46,7 +46,7 @@ func securityStackPointerCall(code interface {
 func TestSecurityCallPointerEscapes(t *testing.T) {
 	b := n.NewBuilder()
 	p := b.ParamNative()
-	b.CallGo(b.ConstNative(reflect.ValueOf(securityGrowingCallee).Pointer()), p)
+	b.CallGo(b.ConstNative(uint64(reflect.ValueOf(securityGrowingCallee).Pointer())), p)
 	// Compare addresses after stack growth without dereferencing the old address.
 	// If Words loses heap escape/root ownership, this fails safely.
 	b.Return(p)

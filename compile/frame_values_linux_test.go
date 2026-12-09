@@ -11,7 +11,6 @@ import (
 	n "github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 )
 
@@ -99,14 +98,10 @@ func fvReturnSites(t *testing.T, u *compile.Unit, c *execution.Code) []uintptr {
 	return sites
 }
 
-// fvCallC calls h through CallC with args and returns its result at the
-// native width: a C call's result is 64 bits on 386 too.
+// fvCallC calls h through CallC with args and returns its result as a
+// native value: a C call's result is 64 bits on 386 too.
 func fvCallC(b *n.Builder, h n.Value, args ...n.Value) n.Value {
-	r := b.CallC(h, args...)
-	if r.Bits() != builder.NativeBits {
-		r = b.CastUnsigned(r, builder.NativeBits)
-	}
-	return r
+	return b.CastNative(b.CallC(h, args...))
 }
 
 // fvShape builds the body of a function f(h, ...) before it reads a frame
@@ -120,12 +115,12 @@ type fvShape struct {
 var fvShapes = []fvShape{
 	{"leaf", func(*n.Builder, n.Value, n.Value) {}},
 	{"call", func(b *n.Builder, h, out n.Value) {
-		b.StoreBits(b.Add(out, b.ConstNative(3*fvWord)), fvCallC(b, h, b.ConstNative(41)))
+		storeNative(b, b.Add(out, b.ConstNative(uint64(3*fvWord))), fvCallC(b, h, b.ConstNative(41)))
 	}},
 	{"large", func(b *n.Builder, h, out n.Value) {
 		vs := cpValues(b, h, 90)
 		r := fvCallC(b, h, b.ConstNative(41))
-		b.StoreBits(b.Add(out, b.ConstNative(3*fvWord)), b.Add(r, cpCombine(b, vs, nil)))
+		storeNative(b, b.Add(out, b.ConstNative(uint64(3*fvWord))), b.Add(r, cpCombine(b, vs, nil)))
 	}},
 }
 
@@ -162,8 +157,8 @@ func TestReturnAddress(t *testing.T) {
 			f := bfEntry(t, fc)
 			gc, gu := fvCode(t, tier, checkpointFunc, func(b *n.Builder) {
 				fv, hv, out := b.ParamNative(), b.ParamNative(), b.ParamNative()
-				b.StoreBits(out, fvCallC(b, fv, hv, out))
-				b.StoreBits(b.Add(out, b.ConstNative(fvWord)), fvCallC(b, fv, hv, out))
+				storeNative(b, out, fvCallC(b, fv, hv, out))
+				storeNative(b, b.Add(out, b.ConstNative(uint64(fvWord))), fvCallC(b, fv, hv, out))
 				b.Return(b.ConstNative(0))
 			})
 			sites := fvReturnSites(t, gu, gc)
@@ -217,7 +212,7 @@ func TestReturnAddressGoABI(t *testing.T) {
 func fvSavedOffset(b *n.Builder, cfa, frame n.Value) n.Value {
 	switch runtime.GOARCH {
 	case "amd64", "386":
-		return b.Sub(cfa, b.ConstNative(fvWord))
+		return b.Sub(cfa, b.ConstNative(uint64(fvWord)))
 	case "arm64":
 		return b.Add(b.Sub(cfa, frame), b.ConstNative(8))
 	case "ppc64le":
@@ -246,10 +241,10 @@ func TestFrameAddress(t *testing.T) {
 				hv, frame, out := b.ParamNative(), b.ParamNative(), b.ParamNative()
 				shape.build(b, hv, out)
 				ra, cfa := b.ReturnAddress(), b.FrameAddress()
-				b.StoreBits(out, ra)
-				b.StoreBits(b.Add(out, b.ConstNative(fvWord)), cfa)
+				storeNative(b, out, ra)
+				storeNative(b, b.Add(out, b.ConstNative(uint64(fvWord))), cfa)
 				if fvSaves(shape.name) {
-					b.StoreBits(b.Add(out, b.ConstNative(2*fvWord)), b.LoadBits(fvSavedOffset(b, cfa, frame), builder.NativeBits))
+					storeNative(b, b.Add(out, b.ConstNative(uint64(2*fvWord))), loadNative(b, fvSavedOffset(b, cfa, frame)))
 				}
 				b.Return(cfa)
 			})
@@ -258,7 +253,7 @@ func TestFrameAddress(t *testing.T) {
 			gc, gu := fvCode(t, tier, checkpointFunc, func(b *n.Builder) {
 				fv, hv, frame, out := b.ParamNative(), b.ParamNative(), b.ParamNative(), b.ParamNative()
 				r := fvCallC(b, fv, hv, frame, out)
-				b.StoreBits(b.Add(out, b.ConstNative(3*fvWord)), b.Sub(r, b.LoadBits(b.Add(out, b.ConstNative(fvWord)), builder.NativeBits)))
+				storeNative(b, b.Add(out, b.ConstNative(uint64(3*fvWord))), b.Sub(r, loadNative(b, b.Add(out, b.ConstNative(uint64(fvWord))))))
 				b.Return(b.FrameAddress())
 			})
 			sites := fvReturnSites(t, gu, gc)

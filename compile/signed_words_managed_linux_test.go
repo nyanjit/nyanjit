@@ -10,7 +10,6 @@ import (
 	n "github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/goregister"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 )
 
@@ -78,7 +77,7 @@ func TestSignedAreaBridgeArguments(t *testing.T) {
 		}
 	})
 	signed := func(w uint8) abi.Word { return abi.Word{Kind: abi.WordSigned, Bits: w} }
-	sig := abi.Signature{Params: []abi.Word{{Bits: builder.NativeBits}, signed(8), signed(16)}, Results: []abi.Word{{Bits: 64}}}
+	sig := abi.Signature{Params: []abi.Word{{Bits: abi.NativeWidth}, signed(8), signed(16)}, Results: []abi.Word{{Bits: 64}}}
 	signedManaged(t, func(t *testing.T, f compile.Func) {
 		for k := 1; k < 3; k++ {
 			raw := signedStub(t, fmt.Sprintf("raw%d", k))
@@ -86,7 +85,7 @@ func TestSignedAreaBridgeArguments(t *testing.T) {
 				x, y := b.Param(), b.Param()
 				area := n.StackData[[2]uint64](b)
 				area.At("[0]").Store(x)
-				r := b.Call(abi.C, b.ConstNative(raw), sig, area.Addr(), b.CastUnsigned(x, 8), b.CastUnsigned(y, 16))[0]
+				r := b.Call(abi.C, b.ConstNative(uint64(raw)), sig, area.Addr(), b.CastUnsigned(x, 8), b.CastUnsigned(y, 16))[0]
 				b.Return(b.Add(r, b.Sub(area.At("[0]").Load(), x)))
 			})
 			for tier, code := range codes {

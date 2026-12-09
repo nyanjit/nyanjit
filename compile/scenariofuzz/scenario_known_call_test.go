@@ -8,7 +8,6 @@ import (
 	"math/bits"
 	"math/rand"
 	"runtime"
-	"strconv"
 	"testing"
 	"testing/cryptotest"
 
@@ -127,7 +126,7 @@ func scenarioKnownCallProgram(seed int64, variables, liveCount int, effect abi.C
 	inputs := []n.Value{b.CastNative(y), b.CastNative(z), b.CastNative(u), b.CastNative(v)}
 	vars := make([]n.Var, 0, variables)
 	for i := 0; i < variables; i++ {
-		vars = append(vars, b.Var(b.Add(inputs[i%4], b.ConstNative(uintptr(i+1)))))
+		vars = append(vars, b.Var(b.Add(inputs[i%4], b.ConstNative(uint64(i+1)))))
 	}
 	head, done := b.NewLabel(), b.NewLabel()
 	b.Jump(head)
@@ -135,7 +134,7 @@ func scenarioKnownCallProgram(seed int64, variables, liveCount int, effect abi.C
 	b.Branch(b.CompareImmediate(b.Load32(ctx), ir.BranchNotEqual, 0), done)
 	live := make([]n.Value, liveCount)
 	for i := range live {
-		live[i] = b.Add(b.Mul(b.Get(vars[i%variables]), b.ConstNative(uintptr(3+2*i))), b.ConstNative(uintptr(17+19*i)))
+		live[i] = b.Add(b.Mul(b.Get(vars[i%variables]), b.ConstNative(uint64(3+2*i))), b.ConstNative(uint64(17+19*i)))
 	}
 	materialized := b.Get(vars[0])
 	for _, value := range live {
@@ -156,7 +155,7 @@ func scenarioKnownCallProgram(seed int64, variables, liveCount int, effect abi.C
 	}
 	b.Set(vars[0], b.Add(result, b.Get(vars[0])))
 	for i, variable := range vars {
-		b.Set(variable, b.Add(b.Get(variable), b.ConstNative(uintptr(i+1))))
+		b.Set(variable, b.Add(b.Get(variable), b.ConstNative(uint64(i+1))))
 	}
 	b.Jump(head)
 	b.Bind(done)
@@ -185,11 +184,11 @@ func scenarioARMContractLeaf() []byte {
 }
 
 // knownCallSignature is the known callee's eight native words and its
-// 64-bit result.
+// native result.
 var knownCallSignature = func() abi.Signature {
-	sig := abi.Signature{Params: make([]abi.Word, 8), Results: []abi.Word{{Bits: 64}}}
+	sig := abi.Signature{Params: make([]abi.Word, 8), Results: []abi.Word{{Bits: abi.NativeWidth}}}
 	for i := range sig.Params {
-		sig.Params[i] = abi.Word{Bits: uint8(strconv.IntSize)}
+		sig.Params[i] = abi.Word{Bits: abi.NativeWidth}
 	}
 	return sig
 }()

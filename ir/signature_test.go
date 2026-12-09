@@ -35,6 +35,7 @@ func TestEntrySignatureDerivation(t *testing.T) {
 	}
 	p := entryProgram(64)
 	p.ParameterTypes = []reflect.Type{reflect.TypeFor[*[4]byte](), nil}
+	p.HostPointerBits = 64
 	p.Signature.Results = []abi.Word{{Kind: abi.WordSigned, Bits: 64}}
 	if sealed, err = ir.Seal(p); err != nil {
 		t.Fatal(err)
@@ -94,6 +95,7 @@ func TestEntrySignatureValidation(t *testing.T) {
 	// A parameter with a ParameterTypes entry is a WordPointer.
 	p := entryProgram(32)
 	p.ParameterTypes = []reflect.Type{reflect.TypeFor[*[4]byte](), nil}
+	p.HostPointerBits = 64
 	p.Signature.Params = []abi.Word{{Bits: 64}, {Bits: 32}}
 	if err := p.Validate(); !errors.Is(err, ir.ErrInvalidProgram) {
 		t.Errorf("integer word for a ParameterTypes entry: %v", err)

@@ -14,10 +14,10 @@ var vectorTypes = []ir.Type{ir.Vec(16, 8), ir.Vec(8, 16), ir.Vec(4, 32), ir.Vec(
 // stored vector and the returned scalar (or -1).
 func vectorProgram(t ir.Type, extra []uint8, body func(next, x, y int) ([]ir.Instruction, int, int)) func() (*ir.SealedProgram, error) {
 	return func() (*ir.SealedProgram, error) {
-		ins := params(append([]uint8{nativeBits}, extra...)...)
+		ins := params(append([]uint8{ir.NativeWidth}, extra...)...)
 		at := func(offset uint64) int {
-			ins = append(ins, ir.Instruction{Op: ir.OpConst, Bits: nativeBits, Imm: offset},
-				ir.Instruction{Op: ir.OpAdd, Bits: nativeBits, A: 0, B: len(ins)})
+			ins = append(ins, ir.Instruction{Op: ir.OpConst, Bits: ir.NativeWidth, Imm: offset},
+				ir.Instruction{Op: ir.OpAdd, Bits: ir.NativeWidth, A: 0, B: len(ins)})
 			return len(ins) - 1
 		}
 		load := func(offset uint64) int {

@@ -99,6 +99,10 @@ func (p *Program) validate(regions *[]int, native *bool) error {
 		if typ != nil && typ.Kind() != reflect.Struct && typ.Kind() != reflect.Array && typ.Kind() != reflect.Slice && typ.Kind() != reflect.Pointer {
 			return invalidRule("parameter type %s is not a struct, array, slice or pointer", typ)
 		}
+		// A typed parameter embeds the host's layouts.
+		if typ != nil && p.HostPointerBits == 0 {
+			return invalidRule("parameter type %s needs HostPointerBits: the program embeds a host Go layout", typ)
+		}
 	}
 	if p.Control != nil {
 		c := p.Control

@@ -41,7 +41,13 @@ func checkedStream(target compile.Target, f compile.Func, segs []ir.Segment, che
 // checkAgainstSeal reports how a TierBaseline Stream with CheckSegments
 // fed segs disagrees with sealing their concatenation, or nil.
 func checkAgainstSeal(target compile.Target, f compile.Func, segs []ir.Segment) error {
-	sealed := compile.SealSegments(copySegments(segs))
+	// Sealing and resolving at the target's pointer width: a native
+	// constant beyond 32 bits is valid IR but invalid for 386.
+	pointerBits := uint8(64)
+	if target.Architecture() == "386" {
+		pointerBits = 32
+	}
+	sealed := compile.SealSegmentsAt(copySegments(segs), pointerBits)
 	got := checkedStream(target, f, segs, true)
 	var bad string
 	switch {

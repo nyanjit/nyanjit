@@ -9,16 +9,12 @@ import (
 
 	"github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 )
 
 // Each target with a speculation barrier starts every hardened label with it
 // and clamps the checked index; targets without one reject the control graph.
 func TestHardenControlBarrierPerTarget(t *testing.T) {
-	if builder.NativeBits != 64 {
-		t.Skip("cross-target fixture uses 64-bit builder addresses")
-	}
 	b := nyanjit.NewBuilder()
 	base, index, count := b.ParamNative(), b.ParamNative(), b.ParamNative()
 	bad := b.NewLabel()

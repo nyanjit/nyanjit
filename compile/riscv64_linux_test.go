@@ -179,7 +179,7 @@ func TestRISCV64SymbolScaledMemory(t *testing.T) {
 	}
 	defer syscall.Munmap(memory)
 	b := builder.NewBuilder()
-	index, err := b.Param()
+	index, err := b.ParamNative() // indexes the native symbol address
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +240,7 @@ func TestRISCV64OutboundCCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, err := b.ConstNative(address)
+	target, err := b.ConstNative(uint64(address))
 	if err != nil {
 		t.Fatal(err)
 	}

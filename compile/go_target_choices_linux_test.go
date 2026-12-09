@@ -71,8 +71,8 @@ func goChoiceTemplate(t *testing.T, tier compile.Tier, shape string, streamed, s
 	if symbolic {
 		first, second = b.CastNative(b.Symbol("first")), b.CastNative(b.Symbol("second"))
 	} else {
-		first = b.ConstNative(reflect.ValueOf(choiceGoFirst).Pointer())
-		second = b.ConstNative(reflect.ValueOf(choiceGoSecond).Pointer())
+		first = b.ConstNative(uint64(reflect.ValueOf(choiceGoFirst).Pointer()))
+		second = b.ConstNative(uint64(reflect.ValueOf(choiceGoSecond).Pointer()))
 	}
 	goChoiceBody(b, shape, first, second)
 	var u *compile.Unit
@@ -179,7 +179,7 @@ func TestGoCallChoicesRejectDynamicSources(t *testing.T) {
 				Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 640}}
 			b := n.NewBuilder()
 			condition, x, dynamic := b.Param(), b.Param(), b.ParamNative()
-			fixed := b.ConstNative(reflect.ValueOf(choiceGoFirst).Pointer())
+			fixed := b.ConstNative(uint64(reflect.ValueOf(choiceGoFirst).Pointer()))
 			var fn n.Value
 			var late n.Var
 			switch shape {

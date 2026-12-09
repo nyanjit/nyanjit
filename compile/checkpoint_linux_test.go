@@ -14,7 +14,6 @@ import (
 	n "github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
 	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 	"github.com/moriyoshi/nyanjit/ir"
 )
@@ -45,7 +44,7 @@ func (e cpEnv) addr(word int) uintptr { return uintptr(unsafe.Pointer(&e.words[w
 
 // key loads the secret, as a program does.
 func (e cpEnv) key(b *n.Builder) n.Value {
-	return b.LoadBits(b.ConstNative(e.addr(0)), builder.NativeBits)
+	return loadNative(b, b.ConstNative(uint64(e.addr(0))))
 }
 
 // counter is word 1; records start at words 2, 5 and 8.
@@ -54,9 +53,9 @@ func (e cpEnv) record(k int) uintptr { return e.addr(2 + 3*k) }
 
 // increment adds one to the counter in memory and returns its old value.
 func (e cpEnv) increment(b *n.Builder) n.Value {
-	c := b.ConstNative(e.counter())
-	old := b.LoadBits(c, builder.NativeBits)
-	b.StoreBits(c, b.Add(old, b.ConstNative(1)))
+	c := b.ConstNative(uint64(e.counter()))
+	old := loadNative(b, c)
+	storeNative(b, c, b.Add(old, b.ConstNative(1)))
 	return old
 }
 
@@ -93,14 +92,14 @@ func TestCheckpointLongjmp(t *testing.T) {
 			g := e.resumer(t, tier)
 			f := bfCode(t, tier, fn, func(b *n.Builder) {
 				value := b.ParamNative()
-				r := b.Checkpoint(b.ConstNative(e.record(0)), e.key(b))
+				r := b.Checkpoint(b.ConstNative(uint64(e.record(0))), e.key(b))
 				old := e.increment(b)
 				again := b.NewLabel()
 				b.Branch(b.CompareImmediate(old, ir.BranchNotEqual, 0), again)
-				b.CallC(b.ConstNative(g), b.ConstNative(e.record(0)), value)
+				b.CallC(b.ConstNative(uint64(g)), b.ConstNative(uint64(e.record(0))), value)
 				b.Return(b.ConstNative(999))
 				b.Bind(again)
-				b.Return(b.Add(r, b.LoadBits(b.ConstNative(e.counter()), builder.NativeBits)))
+				b.Return(b.Add(r, loadNative(b, b.ConstNative(uint64(e.counter())))))
 			})
 			for _, value := range []uintptr{7, 0, ^uintptr(0)} {
 				e.words[1] = 0
@@ -117,7 +116,7 @@ func TestCheckpointLongjmp(t *testing.T) {
 func cpValues(b *n.Builder, x n.Value, count int) []n.Value {
 	vs := make([]n.Value, count)
 	for k := range vs {
-		vs[k] = b.Xor(b.Mul(x, b.ConstNative(uintptr(2*k+3))), b.ConstNative(uintptr(k)<<11))
+		vs[k] = b.Xor(b.Mul(x, b.ConstNative(uint64(2*k+3))), b.ConstNative(uint64(k)<<11))
 	}
 	return vs
 }
@@ -128,8 +127,8 @@ func cpValue(x uintptr, k int) uintptr { return x*uintptr(2*k+3) ^ uintptr(k)<<1
 func cpFloats(b *n.Builder, vs []n.Value) []n.Value {
 	fs := make([]n.Value, len(vs))
 	for k, v := range vs {
-		low := b.Add(b.And(v, b.ConstNative(0xffff)), b.ConstNative(uintptr(k)))
-		fs[k] = b.FFromUnsigned(low, 64)
+		low := b.Add(b.And(v, b.ConstNative(0xffff)), b.ConstNative(uint64(k)))
+		fs[k] = b.FFromUnsigned(b.CastUnsigned(low, 64), 64)
 	}
 	return fs
 }
@@ -145,7 +144,7 @@ func cpCombine(b *n.Builder, vs, fs []n.Value) n.Value {
 		for _, f := range fs[1:] {
 			sum = b.FAdd(sum, f)
 		}
-		s = b.Add(s, b.FToUnsigned(sum, builder.NativeBits))
+		s = b.Add(s, b.CastNative(b.FToUnsigned(sum, 64)))
 	}
 	return s
 }
@@ -176,10 +175,10 @@ func (e cpEnv) chain(t *testing.T, tier compile.Tier, depth int) uintptr {
 		callee := next
 		next = bfEntry(t, bfCode(t, tier, checkpointFunc, func(b *n.Builder) {
 			record, value := b.ParamNative(), b.ParamNative()
-			vs := cpValues(b, b.Add(value, b.ConstNative(uintptr(level+11))), count)
+			vs := cpValues(b, b.Add(value, b.ConstNative(uint64(level+11))), count)
 			fs := cpFloats(b, vs[:floats])
-			r := b.CallC(b.ConstNative(callee), record, value)
-			b.Return(b.Add(cpCombine(b, vs, fs), b.CastUnsigned(r, builder.NativeBits)))
+			r := b.CallC(b.ConstNative(uint64(callee)), record, value)
+			b.Return(b.Add(cpCombine(b, vs, fs), b.CastUnsigned(r, ir.NativeWidth)))
 		}))
 	}
 	return next
@@ -189,7 +188,7 @@ func (e cpEnv) chain(t *testing.T, tier compile.Tier, depth int) uintptr {
 func cpOthers(b *n.Builder, x n.Value, count int) []n.Value {
 	vs := make([]n.Value, count)
 	for k := range vs {
-		vs[k] = b.Add(b.Mul(x, b.ConstNative(uintptr(5*k+7))), b.ConstNative(uintptr(k)))
+		vs[k] = b.Add(b.Mul(x, b.ConstNative(uint64(5*k+7))), b.ConstNative(uint64(k)))
 	}
 	return vs
 }
@@ -219,13 +218,13 @@ func TestCheckpointValuesSurvive(t *testing.T) {
 			vs := cpValues(b, x, count)
 			fs := cpFloats(b, vs[:floats])
 			v := b.Var(b.Xor(x, b.ConstNative(0x5a5a)))
-			r := b.Checkpoint(b.ConstNative(e.record(0)), e.key(b))
+			r := b.Checkpoint(b.ConstNative(uint64(e.record(0))), e.key(b))
 			old := e.increment(b)
 			first := cpCombine(b, vs, fs)
 			second := cpCombine(b, cpOthers(b, x, count), nil)
 			again := b.NewLabel()
 			b.Branch(b.CompareImmediate(old, ir.BranchNotEqual, 0), again)
-			b.CallC(b.ConstNative(chain), b.ConstNative(e.record(0)), b.ConstNative(5))
+			b.CallC(b.ConstNative(uint64(chain)), b.ConstNative(uint64(e.record(0))), b.ConstNative(5))
 			b.Return(b.ConstNative(999))
 			b.Bind(again)
 			b.Return(b.Add(b.Add(b.Add(first, second), r), b.Get(v)))
@@ -252,9 +251,9 @@ func TestCheckpointVarsInLoop(t *testing.T) {
 			x := b.ParamNative()
 			var cs []n.Var
 			for k := range 4 {
-				cs = append(cs, b.Var(b.Mul(x, b.ConstNative(uintptr(2*k+3)))))
+				cs = append(cs, b.Var(b.Mul(x, b.ConstNative(uint64(2*k+3)))))
 			}
-			r := b.Checkpoint(b.ConstNative(e.record(0)), e.key(b))
+			r := b.Checkpoint(b.ConstNative(uint64(e.record(0))), e.key(b))
 			old := e.increment(b)
 			i, sum := b.Var(b.ConstNative(0)), b.Var(b.ConstNative(0))
 			loop, done, again := b.NewLabel(), b.NewLabel(), b.NewLabel()
@@ -267,7 +266,7 @@ func TestCheckpointVarsInLoop(t *testing.T) {
 			b.Jump(loop)
 			b.Bind(done)
 			b.Branch(b.CompareImmediate(old, ir.BranchNotEqual, 0), again)
-			b.CallC(b.ConstNative(chain), b.ConstNative(e.record(0)), b.ConstNative(5))
+			b.CallC(b.ConstNative(uint64(chain)), b.ConstNative(uint64(e.record(0))), b.ConstNative(5))
 			b.Return(b.ConstNative(999))
 			b.Bind(again)
 			b.Return(b.Add(b.Get(sum), r))
@@ -299,16 +298,16 @@ func TestCheckpointVarHome(t *testing.T) {
 			v := b.Var(b.ConstNative(0))
 			w := b.Mul(x, b.ConstNative(13))
 			b.Set(v, w)
-			r := b.Checkpoint(b.ConstNative(e.record(0)), e.key(b))
+			r := b.Checkpoint(b.ConstNative(uint64(e.record(0))), e.key(b))
 			old := e.increment(b)
 			b.Set(v, b.Mul(x, b.ConstNative(17)))
 			// A second Checkpoint, never resumed, stores the Var to its
 			// home before w's use.
-			b.Checkpoint(b.ConstNative(e.record(1)), e.key(b))
+			b.Checkpoint(b.ConstNative(uint64(e.record(1))), e.key(b))
 			sum := b.Add(b.Add(w, b.Get(v)), r)
 			again := b.NewLabel()
 			b.Branch(b.CompareImmediate(old, ir.BranchNotEqual, 0), again)
-			b.CallC(b.ConstNative(chain), b.ConstNative(e.record(0)), b.ConstNative(5))
+			b.CallC(b.ConstNative(uint64(chain)), b.ConstNative(uint64(e.record(0))), b.ConstNative(5))
 			b.Return(b.ConstNative(999))
 			b.Bind(again)
 			b.Return(sum)
@@ -335,11 +334,11 @@ func TestCheckpointCalleeSaved(t *testing.T) {
 		e := newCPEnv()
 		chain := e.chain(t, tier, 3)
 		f := bfEntry(t, bfCode(t, tier, checkpointFunc, func(b *n.Builder) {
-			r := b.Checkpoint(b.ConstNative(e.record(0)), e.key(b))
+			r := b.Checkpoint(b.ConstNative(uint64(e.record(0))), e.key(b))
 			old := e.increment(b)
 			again := b.NewLabel()
 			b.Branch(b.CompareImmediate(old, ir.BranchNotEqual, 0), again)
-			b.CallC(b.ConstNative(chain), b.ConstNative(e.record(0)), b.ConstNative(9))
+			b.CallC(b.ConstNative(uint64(chain)), b.ConstNative(uint64(e.record(0))), b.ConstNative(9))
 			b.Return(b.ConstNative(999))
 			b.Bind(again)
 			b.Return(r)
@@ -348,8 +347,8 @@ func TestCheckpointCalleeSaved(t *testing.T) {
 			x := b.ParamNative()
 			vs := cpValues(b, x, count)
 			fs := cpFloats(b, vs[:floats])
-			r := b.CallC(b.ConstNative(f))
-			b.Return(b.Add(cpCombine(b, vs, fs), b.CastUnsigned(r, builder.NativeBits)))
+			r := b.CallC(b.ConstNative(uint64(f)))
+			b.Return(b.Add(cpCombine(b, vs, fs), b.CastUnsigned(r, ir.NativeWidth)))
 		})
 		for _, x := range []uintptr{5, uintptr(rand.Uint64())} {
 			e.words[1] = 0
@@ -370,15 +369,15 @@ func TestCheckpointMultiple(t *testing.T) {
 			x := b.ParamNative()
 			var rs []n.Value
 			for k := range 3 {
-				r := b.Checkpoint(b.ConstNative(e.record(k)), e.key(b))
+				r := b.Checkpoint(b.ConstNative(uint64(e.record(k))), e.key(b))
 				rs = append(rs, r)
 				// Word 13+k counts the returns of Checkpoint k.
-				c := b.ConstNative(e.addr(13 + k))
-				old := b.LoadBits(c, builder.NativeBits)
-				b.StoreBits(c, b.Add(old, b.ConstNative(1)))
+				c := b.ConstNative(uint64(e.addr(13 + k)))
+				old := loadNative(b, c)
+				storeNative(b, c, b.Add(old, b.ConstNative(1)))
 				again := b.NewLabel()
 				b.Branch(b.CompareImmediate(old, ir.BranchNotEqual, 0), again)
-				b.CallC(b.ConstNative(g), b.ConstNative(e.record(k)), b.Add(x, b.ConstNative(uintptr(11*(k+1)))))
+				b.CallC(b.ConstNative(uint64(g)), b.ConstNative(uint64(e.record(k))), b.Add(x, b.ConstNative(uint64(11*(k+1)))))
 				b.Return(b.ConstNative(999))
 				b.Bind(again)
 			}
@@ -418,25 +417,25 @@ func TestCheckpointStartPingPong(t *testing.T) {
 			b.Jump(loop)
 			b.Bind(loop)
 			env.increment(b)
-			rr := b.Checkpoint(b.ConstNative(recB), env.key(b))
+			rr := b.Checkpoint(b.ConstNative(uint64(recB)), env.key(b))
 			b.Branch(b.CompareImmediate(rr, ir.BranchNotEqual, 0), loop)
-			b.Resume(b.ConstNative(recA), b.LoadBits(b.ConstNative(env.counter()), builder.NativeBits), env.key(b))
+			b.Resume(b.ConstNative(uint64(recA)), loadNative(b, b.ConstNative(uint64(env.counter()))), env.key(b))
 		}))
 		top := cpStack(t)
 		m := bfCode(t, tier, checkpointFunc, func(b *n.Builder) {
 			stack := b.ParamNative()
-			r := b.Checkpoint(b.ConstNative(recA), env.key(b))
-			count := b.LoadBits(b.ConstNative(env.counter()), builder.NativeBits)
+			r := b.Checkpoint(b.ConstNative(uint64(recA)), env.key(b))
+			count := loadNative(b, b.ConstNative(uint64(env.counter())))
 			later, done := b.NewLabel(), b.NewLabel()
 			b.Branch(b.CompareImmediate(count, ir.BranchNotEqual, 0), later)
-			b.StoreBits(b.ConstNative(env.counter()), b.ConstNative(1))
-			b.CheckpointStart(b.ConstNative(recB), stack, b.ConstNative(entry), env.key(b))
-			b.Resume(b.ConstNative(recB), b.ConstNative(1), env.key(b))
+			storeNative(b, b.ConstNative(uint64(env.counter())), b.ConstNative(1))
+			b.CheckpointStart(b.ConstNative(uint64(recB)), stack, b.ConstNative(uint64(entry)), env.key(b))
+			b.Resume(b.ConstNative(uint64(recB)), b.ConstNative(1), env.key(b))
 			b.Bind(later)
 			b.Branch(b.CompareImmediate(count, ir.BranchGreaterEqual, 10), done)
 			next := b.Add(count, b.ConstNative(1))
-			b.StoreBits(b.ConstNative(env.counter()), next)
-			b.Resume(b.ConstNative(recB), next, env.key(b))
+			storeNative(b, b.ConstNative(uint64(env.counter())), next)
+			b.Resume(b.ConstNative(uint64(recB)), next, env.key(b))
 			b.Bind(done)
 			b.Return(b.Add(b.Mul(count, b.ConstNative(100)), r))
 		})
@@ -456,17 +455,17 @@ func TestCheckpointStartResumesOriginal(t *testing.T) {
 		recA, recB := env.record(0), env.record(1)
 		entry := bfEntry(t, bfCode(t, tier, checkpointFunc, func(b *n.Builder) {
 			v := b.ParamNative()
-			b.Resume(b.ConstNative(recA), b.Add(v, b.ConstNative(1)), env.key(b))
+			b.Resume(b.ConstNative(uint64(recA)), b.Add(v, b.ConstNative(1)), env.key(b))
 		}))
 		top := cpStack(t)
 		m := bfCode(t, tier, checkpointFunc, func(b *n.Builder) {
 			stack := b.ParamNative()
-			r := b.Checkpoint(b.ConstNative(recA), env.key(b))
+			r := b.Checkpoint(b.ConstNative(uint64(recA)), env.key(b))
 			old := env.increment(b)
 			again := b.NewLabel()
 			b.Branch(b.CompareImmediate(old, ir.BranchNotEqual, 0), again)
-			b.CheckpointStart(b.ConstNative(recB), stack, b.ConstNative(entry), env.key(b))
-			b.Resume(b.ConstNative(recB), b.ConstNative(42), env.key(b))
+			b.CheckpointStart(b.ConstNative(uint64(recB)), stack, b.ConstNative(uint64(entry)), env.key(b))
+			b.Resume(b.ConstNative(uint64(recB)), b.ConstNative(42), env.key(b))
 			b.Bind(again)
 			b.Return(r)
 		})
@@ -487,16 +486,16 @@ func TestCheckpointTraps(t *testing.T) {
 		env := newCPEnv()
 		g := e2Resumer(t, env, mode == "key")
 		f := bfCode(t, compile.TierBaseline, checkpointFunc, func(b *n.Builder) {
-			r := b.Checkpoint(b.ConstNative(env.record(0)), env.key(b))
+			r := b.Checkpoint(b.ConstNative(uint64(env.record(0))), env.key(b))
 			old := env.increment(b)
 			again := b.NewLabel()
 			b.Branch(b.CompareImmediate(old, ir.BranchNotEqual, 0), again)
 			if mode == "corrupt" {
 				// Flip a bit of the scrambled PC.
-				w := b.ConstNative(env.record(0))
-				b.StoreBits(w, b.Xor(b.LoadBits(w, builder.NativeBits), b.ConstNative(1<<9)))
+				w := b.ConstNative(uint64(env.record(0)))
+				storeNative(b, w, b.Xor(loadNative(b, w), b.ConstNative(1<<9)))
 			}
-			b.CallC(b.ConstNative(g), b.ConstNative(env.record(0)), b.ConstNative(3))
+			b.CallC(b.ConstNative(uint64(g)), b.ConstNative(uint64(env.record(0))), b.ConstNative(3))
 			b.Return(b.ConstNative(999))
 			b.Bind(again)
 			b.Return(r)
@@ -526,7 +525,7 @@ func e2Resumer(t *testing.T, env cpEnv, wrongKey bool) uintptr {
 		record, value := b.ParamNative(), b.ParamNative()
 		key := env.key(b)
 		if wrongKey {
-			key = b.Xor(key, b.ConstNative(^uintptr(0)))
+			key = b.Xor(key, b.ConstNative(^uint64(0)))
 		}
 		b.Resume(record, value, key)
 	}))

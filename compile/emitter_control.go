@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math/bits"
-	"reflect"
 	"unsafe"
 
 	"github.com/moriyoshi/nyanjit/backend"
@@ -276,11 +275,7 @@ func (e *Emitter) emitterOptions(t Target, f Func) (compileOptions, error) {
 		return compileOptions{}, err
 	}
 	options.setEntry(e.entrySignature())
-	var types []reflect.Type
-	if e.source != nil {
-		types = e.source.ParameterTypes
-	}
-	return options, validateEntrySignature(options.signature, options, func(k int) bool { return k < len(types) && types[k] != nil })
+	return options, validateEntrySignature(options.signature, options)
 }
 
 // entrySignature is the Signature of the function the fragments form: no

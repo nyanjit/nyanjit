@@ -8,7 +8,6 @@ import (
 
 	"github.com/moriyoshi/nyanjit"
 	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/compile"
 	"github.com/moriyoshi/nyanjit/ir"
 )
@@ -36,9 +35,6 @@ func hardenedBoundsCheck(t *testing.T) *ir.SealedProgram {
 // baseline function with it and clamps the checked index on the success
 // edge; targets without one reject control flow, as the optimized tier does.
 func TestBaselineHardenControlPerTarget(t *testing.T) {
-	if builder.NativeBits != 64 {
-		t.Skip("cross-target fixture uses 64-bit builder addresses")
-	}
 	p := hardenedBoundsCheck(t)
 	f := compile.Func{Context: compile.ContextExternal, Harden: true, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
 	for _, c := range []struct{ arch, barrier, clamp string }{
@@ -112,9 +108,6 @@ func TestBaselineHardenRandomizesEachLowering(t *testing.T) {
 // report says so, as TestHardenControlReportIncludesClampedArgument checks for
 // the optimized tier.
 func TestBaselineHardenReportIncludesClampedArgument(t *testing.T) {
-	if builder.NativeBits != 64 {
-		t.Skip("cross-target fixture uses 64-bit builder addresses")
-	}
 	p := hardenedBoundsCheck(t)
 	f := compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 640}, Harden: true}
 	report, err := lowerReport(p, compile.TargetSpec{Architecture: "amd64", Tier: compile.TierBaseline}, f)

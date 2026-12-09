@@ -17,21 +17,27 @@ func (b *Builder) normalizeAddress(address Value) (Value, error) {
 	if !b.valid(address) {
 		return Value{}, ErrInvalidFunction
 	}
-	switch address.Type().LaneBits {
-	case 32:
-		return b.CastUnsigned(address, 64)
-	case 64:
+	switch t := address.Type(); {
+	case t == ir.Scalar(32):
+		return b.CastUnsigned(address, native)
+	case t == ir.Scalar(64) || t == ir.Native():
 		return address, nil
 	default:
 		return Value{}, ErrInvalidFunction
 	}
 }
 
+// fastAddress reports whether address is a valid native or 64-bit address,
+// which LoadBits and StoreBits use as it is.
+func (b *Builder) fastAddress(address Value) bool {
+	return b.valid(address) && (address.Type() == ir.Native() || address.Type() == ir.Scalar(64))
+}
+
 func (b *Builder) nativeByteAddress(address Value, offset int) (Value, error) {
 	if offset == 0 {
 		return address, nil
 	}
-	delta, err := b.ConstNative(uintptr(offset))
+	delta, err := b.ConstNative(uint64(offset))
 	if err != nil {
 		return Value{}, err
 	}
@@ -41,7 +47,7 @@ func (b *Builder) nativeByteAddress(address Value, offset int) (Value, error) {
 // LoadBits reads a little-endian unsigned integer and gives it the requested
 // virtual width. Widths up to 32 bits permit arbitrary byte alignment in
 // ordinary user memory, without atomicity guarantees. Wider accesses require
-// target alignment. Native describes the address width, not the byte order.
+// target alignment. The address is native, 64 or 32 bits wide.
 func (b *Builder) LoadBits(address Value, bits uint8) (Value, error) {
 	if err := requireScalars("LoadBits", address); err != nil {
 		return Value{}, err
@@ -54,10 +60,10 @@ func (b *Builder) LoadBits(address Value, bits uint8) (Value, error) {
 	if !validScalarBits(bits) && bits != 128 {
 		return Value{}, ErrInvalidFunction
 	}
-	if bits <= 32 && b.valid(address) && address.Type().LaneBits == NativeBits {
+	if bits <= 32 && b.fastAddress(address) {
 		return b.loadNarrow(address, bits, false)
 	}
-	if bits == 64 && b.valid(address) && address.Type().LaneBits == NativeBits {
+	if bits == 64 && b.fastAddress(address) {
 		return b.load64Order(address, ir.ByteOrderLittleEndian)
 	}
 	address, err = b.normalizeAddress(address)
@@ -85,8 +91,8 @@ func (b *Builder) LoadBits(address Value, bits uint8) (Value, error) {
 	return b.CastUnsigned(value, bits)
 }
 
-// StoreBits writes a width-matched integer to native memory in little-endian
-// order. Widths up to 32 bits permit arbitrary byte alignment in ordinary user
+// StoreBits writes a width-matched integer to memory, at a native, 64- or
+// 32-bit address, in little-endian order. Widths up to 32 bits permit arbitrary byte alignment in ordinary user
 // memory, without atomicity guarantees. Wider accesses require target alignment.
 func (b *Builder) StoreBits(address, value Value) error {
 	if err := requireScalars("StoreBits", address, value); err != nil {
@@ -101,10 +107,10 @@ func (b *Builder) StoreBits(address, value Value) error {
 	if err != nil {
 		return err
 	}
-	if b.valid(address) && b.valid(value) && address.Type().LaneBits == NativeBits && value.Type().LaneBits <= 32 {
+	if b.fastAddress(address) && b.valid(value) && value.Type().LaneBits <= 32 {
 		return b.storeNarrow(address, value, value.Type().LaneBits, false)
 	}
-	if b.valid(address) && b.valid(value) && address.Type().LaneBits == NativeBits && value.Type().LaneBits == 64 {
+	if b.fastAddress(address) && b.valid(value) && value.Type().LaneBits == 64 {
 		return b.store64Order(address, value, ir.ByteOrderLittleEndian)
 	}
 	address, err = b.normalizeAddress(address)
@@ -141,7 +147,7 @@ func (b *Builder) StoreBits(address, value Value) error {
 }
 
 // Load16 reads a little-endian unsigned integer as Scalar(16). The address
-// may have native or 64-bit width and any byte alignment. Ordinary user memory
+// may have native, 64- or 32-bit width and any byte alignment. Ordinary user memory
 // is required; this API provides neither atomic nor device-memory semantics.
 func (b *Builder) Load16(address Value) (Value, error) { return b.loadNarrow(address, 16, false) }
 
@@ -149,7 +155,8 @@ func (b *Builder) Load16(address Value) (Value, error) { return b.loadNarrow(add
 func (b *Builder) Load32(address Value) (Value, error) { return b.loadNarrow(address, 32, false) }
 
 // Store16 writes the low 16 bits of a 16- or 64-bit scalar, leaving adjacent
-// bytes untouched. Addresses have native or 64-bit width and any byte alignment.
+// bytes untouched. Addresses have native, 64- or 32-bit width and any byte
+// alignment.
 // Like Load16, it accesses ordinary user memory without atomicity guarantees.
 func (b *Builder) Store16(address, value Value) error {
 	return b.storeNarrow(address, value, 16, false)
@@ -169,7 +176,7 @@ func (b *Builder) loadNarrow(address Value, bits uint8, aligned bool) (Value, er
 	if err != nil {
 		return Value{}, err
 	}
-	if !b.valid(address) || (address.Bits() != NativeBits && address.Bits() != 64) {
+	if !b.valid(address) || !addressType(address.Type()) {
 		return Value{}, ErrInvalidFunction
 	}
 	op := opLoad8
@@ -194,8 +201,8 @@ func (b *Builder) storeNarrow(address, value Value, bits uint8, aligned bool) er
 	if err != nil {
 		return err
 	}
-	if !b.valid(address) || !b.valid(value) || (address.Bits() != NativeBits && address.Bits() != 64) || (value.Bits() != uint16(bits) && value.Bits() != 64) {
-		return fmt.Errorf("store %d bits: address width %d (want native or 64), data width %d (want %d or 64): %w", bits, address.Bits(), value.Bits(), bits, ErrInvalidFunction)
+	if !b.valid(address) || !b.valid(value) || !addressType(address.Type()) || value.Type() != ir.Scalar(bits) && value.Type() != ir.Scalar(64) {
+		return fmt.Errorf("store %d bits: address type %v (want native, 64 or 32 bits), data type %v (want %d or 64 bits): %w", bits, address.Type(), value.Type(), bits, ErrInvalidFunction)
 	}
 	op := opStore8
 	if bits == 16 {
@@ -209,13 +216,15 @@ func (b *Builder) storeNarrow(address, value Value, bits uint8, aligned bool) er
 }
 
 // SignExtend interprets the low 8, 16, or 32 bits as a signed integer and
-// returns its uint64 two's-complement representation.
+// returns its uint64 two's-complement representation. With width
+// ir.NativeWidth, value must be native: it is sign-extended from the target's
+// pointer width (from 32 bits on 386; on the 64-bit targets it is value).
 func (b *Builder) SignExtend(value Value, width uint8) (Value, error) {
 	if err := requireScalars("SignExtend", value); err != nil {
 		return Value{}, err
 	}
 	if value.expression != nil {
-		if !b.validExpression(value) || width != 8 && width != 16 && width != 32 {
+		if !b.validExpression(value) || !signExtendWidth(value.Type(), width) {
 			return Value{}, ErrInvalidFunction
 		}
 		return value.SignExtend(width), nil
@@ -225,7 +234,7 @@ func (b *Builder) SignExtend(value Value, width uint8) (Value, error) {
 	if err != nil {
 		return Value{}, err
 	}
-	if !b.valid(value) || width != 8 && width != 16 && width != 32 {
+	if !b.valid(value) || !signExtendWidth(value.Type(), width) {
 		return Value{}, ErrInvalidFunction
 	}
 	return b.append(instruction{Op: opSignExtend, A: value.id, Imm: uint64(width)}), nil
@@ -264,7 +273,7 @@ func (b *Builder) IndexedAddress(base, index, count Value, scale uint64, outOfBo
 	if err := requireScalars("IndexedAddress", base, index, count); err != nil {
 		return Value{}, err
 	}
-	if base.Bits() != index.Bits() || index.Bits() != count.Bits() || base.Bits() != 64 && base.Bits() != uint16(NativeBits) {
+	if base.Type() != index.Type() || index.Type() != count.Type() || base.Type() != ir.Scalar(64) && base.Type() != ir.Native() {
 		return Value{}, ErrInvalidFunction
 	}
 	predicate, err := b.Compare(index, ir.BranchBelow, count)
@@ -277,7 +286,7 @@ func (b *Builder) IndexedAddress(base, index, count Value, scale uint64, outOfBo
 	if _, err := b.branch(predicate, valid, []Value{base, index}, outOfRange, nil, true); err != nil {
 		return Value{}, err
 	}
-	params, err := b.bindParamsBits(valid, []uint8{uint8(base.Bits()), uint8(index.Bits())})
+	params, err := b.bindParamsBits(valid, []uint8{base.Type().LaneBits, index.Type().LaneBits})
 	if err != nil {
 		return Value{}, err
 	}
@@ -290,4 +299,14 @@ func (b *Builder) IndexedAddress(base, index, count Value, scale uint64, outOfBo
 		b.markCheckedAddress(address)
 	}
 	return address, err
+}
+
+// signExtendWidth reports whether a value of type t can be sign-extended
+// from width bits: 8, 16 or 32 bits of an integer scalar, or ir.NativeWidth
+// of a native one.
+func signExtendWidth(t ir.Type, width uint8) bool {
+	if width == native {
+		return t == ir.Native()
+	}
+	return (width == 8 || width == 16 || width == 32) && t.Kind == ir.ScalarKind && t.Lanes == 1 && integerBits(t.LaneBits)
 }

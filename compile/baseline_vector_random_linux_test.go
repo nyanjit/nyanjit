@@ -130,7 +130,7 @@ func newVectorProgramGen(r, consts, shapes *rand.Rand, callback uintptr) *vector
 	g.calls = r.Intn(3) == 0
 	b := g.b
 	base, count := b.ParamNative(), b.ParamNative()
-	at := func(k int) n.Value { return b.Add(base, b.ConstNative(uintptr(k*g.size))) }
+	at := func(k int) n.Value { return b.Add(base, b.ConstNative(uint64(k*g.size))) }
 	nv, no := 1+r.Intn(6), r.Intn(4)
 	if r.Intn(4) == 0 {
 		// More vectors than registers: label parameters in slots.
@@ -151,7 +151,7 @@ func newVectorProgramGen(r, consts, shapes *rand.Rand, callback uintptr) *vector
 	}
 	j := b.Var(b.ConstNative(0))
 	if shape&shapeCallBefore != 0 {
-		b.Set(g.scalar, b.Xor(b.Get(g.scalar), b.CastUnsigned(b.CallC(b.ConstNative(g.callback), b.ConstNative(3)), 64)))
+		b.Set(g.scalar, b.Xor(b.Get(g.scalar), b.CastUnsigned(b.CallC(b.ConstNative(uint64(g.callback)), b.ConstNative(3)), 64)))
 	}
 	loop := b.NewLabel()
 	b.Bind(loop)
@@ -168,7 +168,7 @@ func newVectorProgramGen(r, consts, shapes *rand.Rand, callback uintptr) *vector
 		b.Set(j, b.ConstNative(0))
 		b.Bind(inner)
 		b.Branch(b.CompareImmediate(b.Get(j), ir.BranchAboveEqual, 2), done)
-		b.Set(g.scalar, b.Add(b.Get(g.scalar), b.CastUnsigned(b.CallC(b.ConstNative(g.callback), b.Get(j)), 64)))
+		b.Set(g.scalar, b.Add(b.Get(g.scalar), b.CastUnsigned(b.CallC(b.ConstNative(uint64(g.callback)), b.Get(j)), 64)))
 		b.Set(j, b.Add(b.Get(j), b.ConstNative(1)))
 		b.Jump(inner)
 		b.Bind(done)
@@ -182,7 +182,7 @@ func newVectorProgramGen(r, consts, shapes *rand.Rand, callback uintptr) *vector
 		b.Branch(b.Compare(b.Get(i), ir.BranchNotEqual, b.ConstNative(0)), loop)
 		b.Jump(exit)
 		b.Bind(slow)
-		b.Set(g.scalar, b.RotateLeft(b.Xor(b.Get(g.scalar), b.CastUnsigned(b.CallC(b.ConstNative(g.callback), b.Get(i)), 64)), 3))
+		b.Set(g.scalar, b.RotateLeft(b.Xor(b.Get(g.scalar), b.CastUnsigned(b.CallC(b.ConstNative(uint64(g.callback)), b.Get(i)), 64)), 3))
 		b.Branch(b.Compare(b.Get(i), ir.BranchNotEqual, b.ConstNative(0)), loop)
 		b.Bind(exit)
 	} else {
@@ -193,7 +193,7 @@ func newVectorProgramGen(r, consts, shapes *rand.Rand, callback uintptr) *vector
 		// when the program calls: the head constant's own value, and a new
 		// vector constant with a loop constant's bits.
 		if g.calls {
-			b.Set(g.scalar, b.Xor(b.Get(g.scalar), b.CastUnsigned(b.CallC(b.ConstNative(g.callback), b.ConstNative(5)), 64)))
+			b.Set(g.scalar, b.Xor(b.Get(g.scalar), b.CastUnsigned(b.CallC(b.ConstNative(uint64(g.callback)), b.ConstNative(5)), 64)))
 		}
 		v := g.vars[consts.Intn(len(g.vars))]
 		b.Set(v, b.Xor(b.Get(v), head))
@@ -450,7 +450,7 @@ func (g *vectorProgramGen) statements(count int, i n.Var, at func(int) n.Value, 
 				continue
 			}
 			lane := b.CastNative(b.CastUnsigned(b.ExtractLane(b.Get(g.pick()), uint16(r.Intn(int(lanes)))), 64))
-			b.Set(g.scalar, b.Xor(b.Get(g.scalar), b.CastUnsigned(b.CallC(b.ConstNative(g.callback), lane), 64)))
+			b.Set(g.scalar, b.Xor(b.Get(g.scalar), b.CastUnsigned(b.CallC(b.ConstNative(uint64(g.callback)), lane), 64)))
 		case 5:
 			v := g.pick()
 			b.Set(v, b.InsertLane(b.Get(v), uint16(r.Intn(int(lanes))), b.CastUnsigned(b.Get(g.scalar), g.typ.LaneBits)))

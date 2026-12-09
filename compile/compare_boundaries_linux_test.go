@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	n "github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/builder"
 	"github.com/moriyoshi/nyanjit/ir"
 )
 
@@ -15,7 +14,7 @@ func compareWordArgument(width uint8, x uint64) any {
 	if width == 64 {
 		return x
 	}
-	if builder.NativeBits == 64 {
+	if hostBits == 64 {
 		return uintptr(x)
 	}
 	return uint32(x)
@@ -82,9 +81,9 @@ func TestCompareImmediateRegisterDifferential(t *testing.T) {
 						}
 						checkedIndexResult(t, immediate, want, compareWordArgument(width, xv))
 						checkedIndexResult(t, register, want, compareWordArgument(width, xv), compareWordArgument(width, ky))
-						if width < uint8(builder.NativeBits) {
+						if width < hostBits {
 							upper := ^mask
-							if builder.NativeBits == 32 {
+							if hostBits == 32 {
 								upper &= 1<<32 - 1
 							}
 							// Supply dirty bits through the actual argument registers;

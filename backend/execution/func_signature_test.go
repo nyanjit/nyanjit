@@ -11,7 +11,7 @@ import (
 )
 
 func TestWordsOfScalars(t *testing.T) {
-	native := uint8(strconv.IntSize)
+	native := abi.NativeWidth // WordsOf gives native words
 	pointer := abi.Word{Kind: abi.WordPointer, Bits: native}
 	type pair struct {
 		A int16
@@ -64,7 +64,7 @@ func TestWordsOfScalars(t *testing.T) {
 
 func TestSignatureOf(t *testing.T) {
 	sig, err := SignatureOf(reflect.TypeFor[func(int8, *uint64, float32) (uint16, error)]())
-	native := uint8(strconv.IntSize)
+	native := abi.NativeWidth
 	want := abi.Signature{
 		Params:  []abi.Word{{Kind: abi.WordSigned, Bits: 8}, {Kind: abi.WordPointer, Bits: native}, {Kind: abi.WordFloat, Bits: 32}},
 		Results: []abi.Word{{Bits: 16}, {Kind: abi.WordPointer, Bits: native}, {Kind: abi.WordPointer, Bits: native}},

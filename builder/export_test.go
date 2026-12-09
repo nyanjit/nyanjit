@@ -95,6 +95,13 @@ func (r *SegmentRecorder) Program() (*ir.Program, error) {
 	}
 	first := r.Segments[0]
 	p.ParameterTypes = first.ParameterTypes
+	// Segments do not carry HostPointerBits: what makes Finish set it,
+	// Data views, StackData and cells, shows as ParameterTypes, stack areas
+	// or a cell's pin (a Stream's Builder refuses them for a target of
+	// another width instead).
+	if len(p.ParameterTypes) != 0 || len(p.StackAreas) != 0 || len(p.Finalizers) != 0 {
+		p.HostPointerBits = hostWordBits
+	}
 	for _, v := range p.Variables {
 		if v.Immutable {
 			enter := &p.Instructions[v.Declaration]
@@ -202,7 +209,8 @@ func ProgramDifference(a, b *ir.Program) string {
 	}{
 		{"Variables", ca.Variables, cb.Variables}, {"ScopeExits", ca.ScopeExits, cb.ScopeExits},
 		{"Params", countParams(ca), countParams(cb)}, {"Result", ca.Result, cb.Result}, {"ResultParts", ca.ResultParts, cb.ResultParts},
-		{"ParameterTypes", ca.ParameterTypes, cb.ParameterTypes}, {"Control", ca.Control == nil, cb.Control == nil},
+		{"ParameterTypes", ca.ParameterTypes, cb.ParameterTypes}, {"HostPointerBits", ca.HostPointerBits, cb.HostPointerBits},
+		{"Control", ca.Control == nil, cb.Control == nil},
 	} {
 		if !reflect.DeepEqual(field.x, field.y) {
 			return fmt.Sprintf("%s: %+v, want %+v", field.name, field.y, field.x)

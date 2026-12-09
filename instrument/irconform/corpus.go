@@ -4,13 +4,9 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"unsafe"
 
 	"github.com/moriyoshi/nyanjit/ir"
 )
-
-// nativeBits is the pointer width of the host, which addresses use.
-const nativeBits = uint8(unsafe.Sizeof(uintptr(0)) * 8)
 
 var widths = []uint8{8, 16, 32, 64}
 
@@ -339,9 +335,9 @@ func memoryCases() []Case {
 				for _, offset := range offsets {
 					for _, lb := range loadBits {
 						cases = append(cases, Case{Name: name("memory", a.load, lb, order, aligned, offset), Buffer: memorySize, Inputs: [][]uint64{{}},
-							Build: straight(append(params(nativeBits),
-								ir.Instruction{Op: ir.OpConst, Bits: nativeBits, Imm: offset},
-								ir.Instruction{Op: ir.OpAdd, Bits: nativeBits, A: 0, B: 1},
+							Build: straight(append(params(ir.NativeWidth),
+								ir.Instruction{Op: ir.OpConst, Bits: ir.NativeWidth, Imm: offset},
+								ir.Instruction{Op: ir.OpAdd, Bits: ir.NativeWidth, A: 0, B: 1},
 								ir.Instruction{Op: a.load, Bits: lb, A: 2, ByteOrder: order, Aligned: aligned})...)})
 					}
 					valueBits := []uint8{a.bits}
@@ -354,9 +350,9 @@ func memoryCases() []Case {
 					for _, vb := range valueBits {
 						cases = append(cases, Case{Name: name("memory", a.store, vb, order, aligned, offset), Buffer: memorySize,
 							Inputs: [][]uint64{{0x0123456789abcdef & mask(vb)}, {mask(vb)}, {0}},
-							Build: straight(append(params(nativeBits, vb),
-								ir.Instruction{Op: ir.OpConst, Bits: nativeBits, Imm: offset},
-								ir.Instruction{Op: ir.OpAdd, Bits: nativeBits, A: 0, B: 2},
+							Build: straight(append(params(ir.NativeWidth, vb),
+								ir.Instruction{Op: ir.OpConst, Bits: ir.NativeWidth, Imm: offset},
+								ir.Instruction{Op: ir.OpAdd, Bits: ir.NativeWidth, A: 0, B: 2},
 								ir.Instruction{Op: a.store, Bits: a.bits, A: 3, B: 1, ByteOrder: order, Aligned: aligned},
 								ir.Instruction{Op: ir.OpLoad64, Bits: 64, A: 0})...)})
 					}
@@ -367,10 +363,6 @@ func memoryCases() []Case {
 	return cases
 }
 
-// addressWidths returns the widths AddScaled accepts: 64 and the native width.
-func addressWidths() []uint8 {
-	if nativeBits == 64 {
-		return []uint8{64}
-	}
-	return []uint8{nativeBits, 64}
-}
+// addressWidths returns the widths of addresses AddScaled cases use: 64
+// and native.
+func addressWidths() []uint8 { return []uint8{64, ir.NativeWidth} }
