@@ -12453,3 +12453,55 @@ and with nyanjit_go_write_barrier, alloc-check and poison builds, the
 2,000-seed Var sweep (192 seeds under QEMU 386), the six-target listing
 differential against main (classified above), and QEMU root, compile and
 irconform on amd64, 386, riscv64, loong64 and ppc64le: all pass.
+
+## 2026-12-10 — Async-safe scopes on ppc64le vector and CTR-loop code
+
+Stages 1-2 of async-safe scopes gave ppc64le functions with vector
+operations (scalar Min and Max included) or CTR loops no safe ranges,
+because Go's asyncPreempt on ppc64le (runtime/preempt_ppc64x.s, Go 1.27.4)
+saves R3-R29 except R12/R13, CR, XER, F0-F31 and FPSCR only: doubleword 1
+of VSR0-31, the VMX file (VSR32-63), VSCR, VRSAVE, R0 and CTR (it returns
+through CTR) are lost. The design round (ppcv-20261209/proposal.md) found
+that scalar Min/Max is compare plus isel with no VSX: the stages refused it
+by looking at the IR rather than the code. Only native vectors (v2-v31,
+baseline engine, sealed programs) and CTR loop counts are live there.
+
+**Approved (the user, 2026-12-10, all eight decisions):** (a) a data-flow
+over the final code makes any PC where a VMX register or CTR is live unsafe
+(unknown VMX forms conservatively), kept in production; (b) a marked block
+starts with every vector in its memory home (Var parts, cross-block values,
+label parameters), so every marked loop has a safe PC each iteration; (a)
+alone gave the loops no safe instruction at all; (c1) no CTR loops in marked
+code (the engine skips loops spanning a marked label, the SSA pipeline skips
+FuseLoops for the whole marked function: a per-loop mask would have changed
+machine.LoopFuser); a test parsing preempt_ppc64x.s that fails if the saved
+set changes; the README, Go runtime contract and PreferCompactLoops wording;
+the power8 X-form home cost accepted for now; QEMU_ONE_INSN_PER_TB=1 in the
+QEMU skill. Rejected: splitting vectors across FPRs (2-3 instructions per
+use), signal-context or trampoline tricks (runtime internals), loop polls.
+
+**Soundness fixes in the landing round:** a record's writes after its first
+internal branch no longer hide later reads (the branch may skip them), and
+a label the engine's liveness cannot find counts as everything live instead
+of falling back to PC 0.
+
+**Results** (QEMU power10 and power8, plain and with one instruction per
+translation block, which lets a signal land at any instruction): marked
+vector, Min/Max and compact loops return (16-43 ms plain), GC under
+GOMAXPROCS(2) completes, unmarked controls still hang; vector stress with a
+competitor scribbling 16 vector registers and a GC every millisecond is
+correct. 11 planted faults caught (the dropped-liveness fault dynamically
+only with one instruction per block). Cost, marked ppc64le vector loops
+only: +2 instructions per vector Var per iteration on power10, +4 on power8
+(TestAsyncSafePPC64Cost); compact loops +2. Unmarked code is unchanged.
+Hardware preemption latency in vector-heavy loops is estimated, not
+measured: few PCs are safe (4 of 48 in the heaviest kernel), so a time-slice
+stop may take several scheduler ticks.
+
+**Byte identity:** generated code unchanged on six targets (41,334 rows
+each). Verification: vet on six targets (root and backend), host and backend
+suites by default, with nyanjit_no_split_prologue and with
+nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
+sweep, the six-target listing differential against main (unchanged), and
+QEMU root, compile and irconform on amd64, 386, riscv64, loong64 and
+ppc64le (power10 and power8): all pass.

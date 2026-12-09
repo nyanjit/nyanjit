@@ -2645,8 +2645,11 @@ and encodings) or document it as intended. Needs the user's decision.
 Stage 1 is in (JOURNAL 2026-12-09 "Async-safe scopes: asynchronous
 preemption of marked managed code (stage 1)"). Open:
 - stage 2: done (JOURNAL 2026-12-09 "Async-safe scopes, stage 2: the SSA
-  pipeline honours the mark"); ppc64le vector (including scalar Min/Max)
-  and CTR-loop functions still get no ranges at either tier;
+  pipeline honours the mark");
+- ppc64le vector and CTR-loop code: done (JOURNAL 2026-12-10 "Async-safe
+  scopes on ppc64le vector and CTR-loop code"); open: power8 X-form vector
+  home accesses cost an extra li each (use a base register); hardware
+  preemption latency of vector-heavy marked loops is unmeasured;
 - Go 1.26 (the user: later, if easy): asyncPreempt matches 1.27.4 on these
   paths (1.26 does not save loong64 FCSR0, which nyanjit never writes), but
   managed frames themselves are gated to Go 1.27 since R2;
@@ -2687,3 +2690,11 @@ with a runtime.cgocall thunk, as ../pythago/py/ccall.go does, which still
 needs the fake-cgo hooks. Removing purego entirely means also replacing
 NewCallback and providing our own fake-cgo hooks: assess separately (more
 runtime coupling, version-gated like goregister).
+
+## examples/vectors under nyanjit_alloc_check (2026-12-10)
+
+TestVectorsExample fails with -tags nyanjit_alloc_check ("the host has
+SIMD, but the loads are not native"): the allocation checker lowers vectors
+as lanes. The landing gate's alloc-check run covers only ./compile, so it
+did not see it. Skip the native-load assertion under the checker, or run
+the examples in the alloc-check gate.
