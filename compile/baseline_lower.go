@@ -1096,20 +1096,24 @@ func (e *baselineEngine) branchCompare(n *bPred, t, f, next int32) {
 		e.jumpIf(cond, t, f, next)
 		return
 	}
-	left := e.predicateOperand(n.value, e.m.transit)
+	left := e.predicateOperand(n.value, e.narrowScratch(n.value, e.m.transit))
 	if n.withValue && e.isConst(n.other) && e.recs[n.other].fl&rfSymbol == 0 && (e.recs[n.other].imm <= 4095 || !e.options.Harden && arm64ShiftedCompare(e.target.architecture, int64(e.recs[n.other].imm)) ||
 		// A 64-bit constant of -4095 to -1 is the immediate a CMN takes.
 		!e.options.Harden && e.recs[n.other].bits == 64 && int64(e.recs[n.other].imm) >= -4095 && int64(e.recs[n.other].imm) < 0) {
 		// A small constant operand compares as an immediate.
 		e.put(bPhys{k: pkCmpImm, sub: uint8(cond), w: w, b: left, imm: e.recs[n.other].imm})
 	} else if n.withValue {
-		right := e.predicateOperand(n.other, e.m.cycle)
+		right := e.predicateOperand(n.other, e.narrowScratch(n.other, e.m.cycle))
 		e.put(bPhys{k: pkCmp, sub: uint8(cond), w: w, b: left, c: right})
 	} else if n.imm >= -4095 && n.imm <= 4095 || !e.options.Harden && arm64ShiftedCompare(e.target.architecture, n.imm) {
 		e.put(bPhys{k: pkCmpImm, sub: uint8(cond), w: w, b: left, imm: uint64(n.imm)})
 	} else {
-		e.put(bPhys{k: pkConst, a: e.m.cycle, imm: uint64(n.imm)})
-		e.put(bPhys{k: pkCmp, sub: uint8(cond), w: w, b: left, c: e.m.cycle})
+		// On 386 a constant reaches an XMM register through EAX, which
+		// may hold left (narrowScratch): a narrow comparison takes the
+		// constant in ECX.
+		c := e.narrowScratch(n.value, e.m.cycle)
+		e.put(bPhys{k: pkConst, a: c, imm: uint64(n.imm)})
+		e.put(bPhys{k: pkCmp, sub: uint8(cond), w: w, b: left, c: c})
 	}
 	e.jumpIf(cond, t, f, next)
 }
@@ -1380,6 +1384,21 @@ func (e *baselineEngine) predicateOperand(v uint32, scratch int8) int8 {
 	}
 	e.load(scratch, v)
 	return scratch
+}
+
+// narrowScratch is the register branchCompare loads predicate operand v
+// into when v is not in a register: scratch, or on a wide target (386)
+// its general counterpart for a value of at most 32 bits, which the
+// comparison reads in a general register anyway. A reload or constant
+// there is one move, not a load into an XMM register and a MOVD out.
+func (e *baselineEngine) narrowScratch(v uint32, scratch int8) int8 {
+	if !e.m.wide || e.valueBits(v) > 32 {
+		return scratch
+	}
+	if scratch == e.m.transit {
+		return e.m.transitGP
+	}
+	return e.m.cycleGP
 }
 
 func trailingZeros(m uint64) int { return bits.TrailingZeros64(m) }

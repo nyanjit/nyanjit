@@ -327,6 +327,16 @@ func (e *baselineEngine) buildDominators() {
 func (e *baselineEngine) analyzeUses() error {
 	a := &e.alloc
 	nrec := len(e.recs)
+	if e.aliases {
+		// A Var's initial values were declared before their records; its
+		// declaring Sets read them aliased.
+		for v := range e.vars {
+			bv := &e.vars[v]
+			for k := range bv.parts {
+				bv.initial[k] = e.alias(bv.initial[k])
+			}
+		}
+	}
 	a.xid = growInt32(a.xid, nrec)
 	for i := range a.xid {
 		a.xid[i] = -1

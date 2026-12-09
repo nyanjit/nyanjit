@@ -256,6 +256,9 @@ type baselineEngine struct {
 	// checkpoints: the function has an OpCheckpoint; checkpointOps: it has
 	// any checkpoint operation or a TermResume (checkpoint.go).
 	checkpoints, checkpointOps bool
+	// aliases: some record is an identity cast (castIdentity), whose
+	// readers the engine records reading its operand instead (alias).
+	aliases bool
 	// seqs are the code of the pkSequence records; seqTarget, once
 	// seqReady, is the target's sequence.Target with the engine's sizes.
 	seqs      []bSequence
@@ -380,6 +383,7 @@ func (e *baselineEngine) reset() {
 	e.resolver = nil
 	e.stack.reset()
 	e.checkpoints, e.checkpointOps, e.seqReady = false, false, false
+	e.aliases = false
 	e.storePointers = false
 	e.wb.reset()
 	clear(e.seqs)
@@ -648,7 +652,7 @@ func (e *baselineEngine) segment(seg *ir.Segment) error {
 			if v < 0 || v >= len(e.recs) {
 				return baselineInvalid(-1, 0, "scope %d exports value %d out of range", x.ID, v)
 			}
-			e.args = append(e.args, uint32(v))
+			e.args = append(e.args, e.alias(uint32(v)))
 		}
 	}
 	return e.terminator(b, step)
@@ -685,6 +689,35 @@ func (e *baselineEngine) variable(v *ir.Variable) error {
 	}
 	e.vars = append(e.vars, bv)
 	return nil
+}
+
+// castIdentity marks, in an OpCastUnsigned record's x, a cast whose
+// operand has its width: the same register image.
+const castIdentity = 1
+
+// identityCast marks cast record r an identity (castIdentity) when its
+// operand is a scalar of its width, which a native width resolved to the
+// pointer width makes common: CastUnsigned(native, 64) on a 64-bit target,
+// CastUnsigned(x32, native) on 386. Readers recorded after it read the
+// operand (alias), as if the program had no cast, so it dies and emits no
+// move, and a native program still lowers as its resolution does. A cast of
+// a constant stays: it keeps the register the cast gives it (castWidens).
+func (e *baselineEngine) identityCast(r *bRec) {
+	if s := &e.recs[r.a]; s.bits == r.bits && s.op != ir.OpConst && !isVectorRecord(s.op) {
+		r.x, e.aliases = castIdentity, true
+	}
+}
+
+// alias returns the value a reader of v reads: the operand of an identity
+// cast, else v itself. Identity casts read aliased operands, so one step
+// suffices.
+func (e *baselineEngine) alias(v uint32) uint32 {
+	if v < uint32(len(e.recs)) {
+		if r := &e.recs[v]; r.x == castIdentity && r.op == ir.OpCastUnsigned {
+			return r.a
+		}
+	}
+	return v
 }
 
 func (e *baselineEngine) operand(id, x int, ins *ir.Instruction) (uint32, error) {
@@ -776,6 +809,9 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 				}
 				r.c = uint32(x)
 			}
+		}
+		if e.aliases {
+			r.a, r.b, r.c = e.alias(r.a), e.alias(r.b), e.alias(r.c)
 		}
 	}
 	if e.m.banks != nil && (shape.defFP || shape.fpUse != 0) {
@@ -881,7 +917,7 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 			if err != nil {
 				return err
 			}
-			e.args = append(e.args, v)
+			e.args = append(e.args, e.alias(v))
 		}
 		if err := e.checkpointWidth(id, ins.Op, e.recs[e.args[r.x]].bits); err != nil {
 			return err
@@ -898,7 +934,7 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 			if err != nil {
 				return err
 			}
-			e.args = append(e.args, v)
+			e.args = append(e.args, e.alias(v))
 		}
 		r.imm = uint64(callFloats(ins))
 		if err := checkCallPointerWidths(e.options, ins); err != nil {
@@ -940,6 +976,7 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 			e.maskedExtension(r, b)
 		}
 	case ir.OpCastUnsigned:
+		e.identityCast(r)
 		if e.castWidens(r) {
 			e.blocks[b].casts = true
 		}
@@ -949,6 +986,7 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 			// no-op cast on a 64-bit target.
 			if e.ptrBits == 64 {
 				r.op, r.imm = ir.OpCastUnsigned, 0
+				e.identityCast(r)
 				if e.castWidens(r) {
 					e.blocks[b].casts = true
 				}
@@ -960,6 +998,13 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		// from that one's width instead: it reads that one's operand.
 		if s := &e.recs[r.a]; bits == 64 && r.imm == 32 && s.op == ir.OpSignExtend && s.bits == 32 && e.vblock[r.a] == uint32(b) {
 			r.a, r.imm = s.a, s.imm
+		}
+		// An extension from at least its width of a value of its width
+		// (SignExtend(x32, 32) to a native result on 386, which
+		// Builder.Compare emits) is an identity cast.
+		if r.imm >= uint64(bits) && e.recs[r.a].bits == bits {
+			r.op, r.imm = ir.OpCastUnsigned, 0
+			e.identityCast(r)
 		}
 	case ir.OpLoad8, ir.OpLoad16, ir.OpLoad32, ir.OpLoad64:
 		e.memRead, e.loads = true, true
@@ -1003,7 +1048,7 @@ func (e *baselineEngine) terminator(b int32, step *ir.ControlStep) error {
 		if x < 0 || x >= end || !baselineShapes[e.recs[x].op].value {
 			return 0, baselineInvalid(-1, 0, "segment %d %s %d is not a preceding value", b, what, x)
 		}
-		return uint32(x), nil
+		return e.alias(uint32(x)), nil
 	}
 	edge := func(label int, args []int) (int32, uint32, error) {
 		if label < 0 {
@@ -1238,6 +1283,11 @@ func (e *baselineEngine) predicateNode(n *ir.PredicateExpr, end int, left, right
 		}
 		if n.HasAnchor && n.Anchor >= 0 && n.Anchor < end {
 			p.anchor, p.hasAnchor = uint32(n.Anchor), true
+		}
+		if e.aliases {
+			// After the native check, which reads the compared value's
+			// own width.
+			p.value, p.other, p.anchor = e.alias(p.value), e.alias(p.other), e.alias(p.anchor)
 		}
 	case ir.PredicateAnd, ir.PredicateOr:
 		if left < 0 || right < 0 {

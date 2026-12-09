@@ -30,10 +30,12 @@ var flag386Builds = []struct {
 	{name: "sub-borrow", w: 32, build: func(b *nyanjit.Builder, x, y nyanjit.Value) (nyanjit.Predicate, nyanjit.Value) {
 		return b.Compare(x, ir.BranchBelow, y), b.Sub(x, y)
 	}, want: `\nsub E\w+, E\w+\nj(b|ae) `, never: `cmp`},
+	// The Builder extends a signed 32-bit comparison's operand to native,
+	// a no-op on 386: the branch reads the SUB's sign.
 	{name: "sub-sign", w: 32, build: func(b *nyanjit.Builder, x, y nyanjit.Value) (nyanjit.Predicate, nyanjit.Value) {
 		s := b.Sub(x, y)
 		return b.CompareImmediate(s, ir.BranchLess, 0), s
-	}, want: `\nsub E\w+, E\w+\n(mov [^\n]*\n)*sar E\w+, 31\n(mov [^\n]*\n)*j(s|ns) `, never: `cmp`},
+	}, want: `\nsub E\w+, E\w+\n(mov [^\n]*\n)*j(s|ns) `, never: `cmp|sar`},
 	{name: "inc-zero", w: 32, build: func(b *nyanjit.Builder, x, y nyanjit.Value) (nyanjit.Predicate, nyanjit.Value) {
 		s := b.Add(x, b.ConstBits(32, 1))
 		return b.IsZero(s), s

@@ -58,11 +58,11 @@ func (b *Builder) Compare(left Value, condition ir.BranchCondition, right Value)
 	}
 	if left.Type().LaneBits < 64 && signedCondition(condition) {
 		var err error
-		left, err = b.SignExtend(left, left.Type().LaneBits)
+		left, err = b.signExtendNative(left)
 		if err != nil {
 			return Predicate{}, err
 		}
-		right, err = b.SignExtend(right, right.Type().LaneBits)
+		right, err = b.signExtendNative(right)
 		if err != nil {
 			return Predicate{}, err
 		}
@@ -115,7 +115,7 @@ func (b *Builder) CompareImmediate(value Value, condition ir.BranchCondition, im
 				return Predicate{}, ErrInvalidFunction
 			}
 			var err error
-			value, err = b.SignExtend(value, bits)
+			value, err = b.signExtendNative(value)
 			if err != nil {
 				return Predicate{}, err
 			}
@@ -137,6 +137,18 @@ func (b *Builder) CompareImmediate(value Value, condition ir.BranchCondition, im
 	return Predicate{builder: b, node: b.newPredicate(predicateNode{
 		kind: predicateCompare, condition: condition, value: value.id, immediate: immediate,
 	})}, nil
+}
+
+// signExtendNative sign-extends narrow value to a native result for a
+// signed comparison, which reads the register image (docs/ir.md §5.3): a
+// native value fills its register on every target, so the condition holds
+// as it does at value's own width, and on 386 a 32-bit operand stays one
+// register (a no-op extension) rather than becoming a 64-bit pair.
+func (b *Builder) signExtendNative(value Value) (Value, error) {
+	if !b.valid(value) {
+		return Value{}, ErrInvalidFunction
+	}
+	return b.append(instruction{Op: opSignExtend, Bits: native, A: value.id, Imm: uint64(value.Type().LaneBits)}), nil
 }
 
 func signedCondition(condition ir.BranchCondition) bool {

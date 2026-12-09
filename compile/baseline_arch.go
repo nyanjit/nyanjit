@@ -66,6 +66,10 @@ type baselineModel struct {
 	// wide keeps every 64-bit value in the floating-point bank, on a target
 	// whose general registers hold 32 bits (386: XMM registers).
 	wide bool
+	// transitGP and cycleGP, on a wide target, are the general registers
+	// that a branch comparison of narrower operands reads them in instead
+	// of transit and cycle (narrowScratch).
+	transitGP, cycleGP int8
 	// singleABI marks a target whose FP registers pass binary32 in another
 	// format than its bits (ppc64le: double format), so float passing
 	// converts it (mvConv); singleTemp is a general register free at a

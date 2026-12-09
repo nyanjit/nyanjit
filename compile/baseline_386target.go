@@ -94,6 +94,7 @@ func (i386BaselineArch) model(o compileOptions) baselineModel {
 		callTarget: x86EAX,
 		spillLimit: maxSpillSlots,
 		wide:       true,
+		transitGP:  x86EAX, cycleGP: x86ECX,
 	}
 	m.allocatable = regBit(x86EBX) | regBit(x86ESI) | regBit(x86EDI)
 	for r := int8(3); r < 8; r++ {

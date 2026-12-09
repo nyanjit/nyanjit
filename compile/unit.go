@@ -146,7 +146,7 @@ func lowerSSA(t Target, program ir.Input, f Func) (*Unit, error) {
 	if err != nil {
 		return nil, err
 	}
-	program = resolved
+	program = forwardIdentityCasts(resolved)
 	if len(f.Constants) != 0 {
 		bound, err := bindSymbols(program, f.Constants, pointerBits)
 		if err != nil {
