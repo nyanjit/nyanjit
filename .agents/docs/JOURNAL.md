@@ -12362,3 +12362,20 @@ Verification: go test ./examples/... natively (and the write-barrier example
 with its tag), and under QEMU on amd64, 386, riscv64, loong64 and ppc64le
 (power10; vectors also power8); vet for six GOARCH with and without the tag;
 gofmt. No library code changed.
+
+## 2026-12-10 — Module path is github.com/nyanjit/nyanjit
+
+The user changed the root module path from github.com/moriyoshi/nyanjit to
+github.com/nyanjit/nyanjit. The rename was carried through every tracked
+file: Go imports (1,500 files), the backend, e2e, e2e/ppc64cgo and
+examples/snake_termbox modules' paths, requirements and replace
+directives, README, docs, NOTICE's project URL, scripts and skills. Earlier
+JOURNAL entries keep the old path, as written. gofmt reordered the imports
+of examples/snake_termbox (nyanjit now sorts after nsf). Downstream
+modules (nyancc, wao) must rename their imports and replace directives.
+Verification: vet on six targets (root and backend) and for the e2e and
+snake_termbox modules, host and backend suites by default, with
+nyanjit_no_split_prologue and with nyanjit_go_write_barrier, alloc-check
+and poison builds, the 2,000-seed Var sweep, the six-target listing
+differential against main (unchanged), and QEMU root, compile and irconform on
+amd64, 386, riscv64, loong64 and ppc64le: all pass.
