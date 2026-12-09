@@ -2,8 +2,10 @@ package compile_test
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -110,6 +112,22 @@ var asyncKernels = map[string]func(b *nyanjit.Builder, scope func()){
 		b.Leave()
 		b.Return(b.Get(x))
 	},
+	// minmax: a scalar MaxUnsigned in the loop, which the engine leaves
+	// to the SSA pipeline at TierOptimized.
+	"minmax": func(b *nyanjit.Builder, scope func()) {
+		n := b.Param()
+		i, x := b.Var(b.Const(0)), b.Var(b.Const(0))
+		scope()
+		l, done := b.NewLabel(), b.NewLabel()
+		b.Bind(l)
+		b.Branch(b.Compare(b.Get(i), ir.BranchAboveEqual, n), done)
+		b.Set(x, b.MaxUnsigned(b.Add(b.Get(x), b.Get(i)), b.Xor(b.Get(x), b.Get(i))))
+		b.Set(i, b.Add(b.Get(i), b.Const(1)))
+		b.Jump(l)
+		b.Bind(done)
+		b.Leave()
+		b.Return(b.Get(x))
+	},
 	// vectors: Vec(2, 64) accumulators, which ppc64le keeps in VSX
 	// registers when it does not scalarize them.
 	"vectors": func(b *nyanjit.Builder, scope func()) {
@@ -176,10 +194,15 @@ func asyncUnit(t *testing.T, spec compile.TargetSpec, f compile.Func, kernel str
 	return u
 }
 
-// asyncListing returns u's listing.
+// asyncListing returns u's listing: with the template's PCs, or with
+// symbolic gateways for a unit of the SSA pipeline whose Go-managed C calls
+// need another host's gateways (laid out symbolically, at the same PCs).
 func asyncListing(t *testing.T, u *compile.Unit) string {
 	t.Helper()
 	l, err := u.Listing()
+	if errors.Is(err, compile.ErrUnsupported) {
+		l, err = u.ListingSymbolic()
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,27 +223,40 @@ var ppc64Vector = regexp.MustCompile(`\b(lxv\w*|stxv\w*|xx\w+|xv\w+|v[a-z]+\w*)\
 var asyncSaveRestore = regexp.MustCompile(`\b(str|ldr|stp|ldp|st\.d|ld\.d)\b.*\b(SP|r3)\b`)
 
 // TestAsyncSafeLowering lowers each kernel marked and unmarked on every
-// target, at both tiers, from Streams and sealed programs: unmarked units
-// have no ranges; marked ones have ranges (except where lowering may leave
-// them unpreemptible), the same code but for the register withheld from
-// the allocation, and none of that register. On riscv64, no safe PC has X31
-// live.
+// target, at both tiers and through the SSA pipeline, from Streams and
+// sealed programs: unmarked units have no ranges; marked ones have ranges
+// (except where lowering may leave them unpreemptible), the same code but
+// for the register withheld from the allocation, and none of that
+// register. On riscv64, no safe PC has X31 live.
 func TestAsyncSafeLowering(t *testing.T) {
 	if !compile.AsyncPreemption() {
 		t.Skip("async-safe scopes are ignored by this Go release")
 	}
 	for _, arch := range asyncArchitectures {
-		for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
-			for _, kernel := range []string{"tight", "pressure", "calls", "nested", "vectors"} {
+		for _, mode := range []string{"baseline", "optimized", "ssa"} {
+			tier := compile.TierBaseline
+			if mode != "baseline" {
+				tier = compile.TierOptimized
+			}
+			for _, kernel := range []string{"tight", "pressure", "calls", "nested", "vectors", "minmax"} {
 				for _, sealed := range []bool{false, true} {
 					for _, flavor := range []abi.Flavor{abi.Go, abi.C} {
-						name := fmt.Sprintf("%s/%v/%s/sealed=%v/%v", arch, tier, kernel, sealed, flavor)
+						name := fmt.Sprintf("%s/%s/%s/sealed=%v/%v", arch, mode, kernel, sealed, flavor)
 						spec := compile.TargetSpec{Architecture: arch, Tier: tier}
 						f := asyncManaged(flavor)
 						// The C entries' Streams also run the segment checker.
 						f.CheckSegments = flavor == abi.C
+						restore := func() {}
+						if mode == "ssa" {
+							restore = compile.ForceSSA()
+						}
 						plain := asyncUnit(t, spec, f, kernel, false, sealed)
 						marked := asyncUnit(t, spec, f, kernel, true, sealed)
+						restore()
+						pipeline := compile.UnitPipeline(marked)
+						if mode == "ssa" && pipeline != "ssa" {
+							t.Fatalf("%s: lowered by the %s pipeline", name, pipeline)
+						}
 						none, plainCode, err := compile.AsyncSafeRanges(plain)
 						if err != nil || none != nil {
 							t.Fatalf("%s: unmarked ranges %v, %v", name, none, err)
@@ -230,16 +266,22 @@ func TestAsyncSafeLowering(t *testing.T) {
 							t.Fatalf("%s: %v", name, err)
 						}
 						listing := asyncListing(t, marked)
+						if mode == "optimized" && kernel == "minmax" && pipeline != "ssa" {
+							// The natural route through the SSA pipeline.
+							t.Errorf("%s: lowered by the %s pipeline", name, pipeline)
+						}
 						plainListing := asyncListing(t, plain)
-						baseline := code != nil
-						// The SSA pipeline (TierOptimized vectors) and
-						// ppc64le functions with vector registers stay
-						// unpreemptible; scalarized vectors need not.
-						expect := baseline
-						if arch == "ppc64le" && kernel == "vectors" {
+						// ppc64le functions with vector operations (Min and
+						// Max count) stay unpreemptible; scalarized vectors
+						// need not, but the SSA pipeline decides by the
+						// program. Code the
+						// SSA pipeline cannot encode on this host (Go-managed
+						// C calls of another target) is not checked.
+						expect := code != nil
+						if arch == "ppc64le" && (kernel == "vectors" || kernel == "minmax") {
 							expect = len(ranges) != 0
-							if expect && ppc64Vector.MatchString(listing) {
-								t.Errorf("%s: ranges %v in a function with vector registers\n%s", name, ranges, listing)
+							if expect && (pipeline == "ssa" || ppc64Vector.MatchString(listing)) {
+								t.Errorf("%s: ranges %v in a function with vector operations\n%s", name, ranges, listing)
 							}
 						}
 						if expect && len(ranges) == 0 {
@@ -257,10 +299,15 @@ func TestAsyncSafeLowering(t *testing.T) {
 									break
 								}
 							}
+							// The runtime may change it: a C entry saves and
+							// restores it.
+							if flavor == abi.C && len(re.FindAllString(listing, -1)) < 2 {
+								t.Errorf("%s: a marked C entry does not save and restore %s\n%s", name, re, listing)
+							}
 							if flavor != abi.C && !re.MatchString(plainListing) && !bytes.Equal(code, plainCode) {
 								t.Errorf("%s: the marked code differs without the withheld register", name)
 							}
-						} else if baseline && !bytes.Equal(code, plainCode) {
+						} else if code != nil && !bytes.Equal(code, plainCode) {
 							t.Errorf("%s: the marked code differs\n%s\n%s", name, plainListing, listing)
 						}
 						if arch == "riscv64" {
@@ -370,6 +417,122 @@ func checkRISCV64X31(t *testing.T, name, listing string, ranges []goregister.PCR
 				}
 				if next.writes || next.mnemonic == "jal" || next.mnemonic == "jalr" || next.mnemonic == "ret" || strings.HasPrefix(next.mnemonic, "b") {
 					break
+				}
+			}
+		}
+	}
+}
+
+// TestAsyncSafeSSAVariants lowers marked kernels through the SSA pipeline
+// with the options that change its layout (hardening, compact loops, loop
+// alignment): the ranges pass both checks, and are present except in a
+// ppc64le function with CTR loops.
+func TestAsyncSafeSSAVariants(t *testing.T) {
+	if !compile.AsyncPreemption() {
+		t.Skip("async-safe scopes are ignored by this Go release")
+	}
+	defer compile.ForceSSA()()
+	for _, arch := range asyncArchitectures {
+		for _, variant := range []string{"harden", "compact", "align"} {
+			for _, kernel := range []string{"tight", "pressure", "nested", "calls"} {
+				name := fmt.Sprintf("%s/%s/%s", arch, variant, kernel)
+				spec := compile.TargetSpec{Architecture: arch, Tier: compile.TierOptimized}
+				f := asyncManaged(abi.Go)
+				switch variant {
+				case "harden":
+					if arch == "riscv64" || arch == "loong64" {
+						continue // hardened control flow is refused there
+					}
+					f.Harden = true
+				case "compact":
+					f.PreferCompactLoops = true
+				case "align":
+					spec.LoopAlignment = 64
+				}
+				u := asyncUnit(t, spec, f, kernel, true, false)
+				ranges, _, err := compile.AsyncSafeRanges(u)
+				if err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+				if want := !(arch == "ppc64le" && variant == "compact"); want != (len(ranges) != 0) {
+					t.Errorf("%s: ranges %v\n%s", name, ranges, asyncListing(t, u))
+				}
+				if arch == "riscv64" {
+					checkRISCV64X31(t, name, asyncListing(t, u), ranges)
+				}
+			}
+		}
+	}
+}
+
+// TestAsyncSafeTemplateFrames checks, on the host, the frames the
+// Templates hand to goregister: an unmarked function's has no ranges, so it
+// is registered as before (FuncFlagAsm, every PC unsafe); a marked one's
+// has the unit's ranges, from both pipelines.
+func TestAsyncSafeTemplateFrames(t *testing.T) {
+	if !compile.AsyncPreemption() {
+		t.Skip("async-safe scopes are ignored by this Go release")
+	}
+	for _, mode := range []string{"baseline", "ssa"} {
+		for _, kernel := range []string{"tight", "pressure", "calls", "nested", "minmax"} {
+			for _, flavor := range []abi.Flavor{abi.Go, abi.C} {
+				for _, marked := range []bool{false, true} {
+					name := fmt.Sprintf("%s/%s/%v/marked=%v", mode, kernel, flavor, marked)
+					spec := compile.TargetSpec{Tier: compile.TierBaseline}
+					restore := func() {}
+					if mode == "ssa" {
+						spec.Tier = compile.TierOptimized
+						restore = compile.ForceSSA()
+					}
+					u := asyncUnit(t, spec, asyncManaged(flavor), kernel, marked, false)
+					restore()
+					if compile.UnitPipeline(u) != mode {
+						t.Fatalf("%s: lowered by the %s pipeline", name, compile.UnitPipeline(u))
+					}
+					ranges, err := compile.TemplateAsyncSafe(u)
+					if err != nil {
+						t.Fatalf("%s: %v", name, err)
+					}
+					want, _, err := compile.AsyncSafeRanges(u)
+					if err != nil {
+						t.Fatalf("%s: %v", name, err)
+					}
+					if !marked && ranges != nil {
+						t.Errorf("%s: an unmarked frame has ranges %v", name, ranges)
+					}
+					// ppc64le functions with Min or Max stay unpreemptible.
+					required := marked && !(runtime.GOARCH == "ppc64le" && kernel == "minmax")
+					if required && len(ranges) == 0 || fmt.Sprint(ranges) != fmt.Sprint(want) {
+						t.Errorf("%s: the Template's ranges %v, the unit's %v", name, ranges, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestAsyncSafeSSAEpilogues marks every block of SSA units async-safe, as
+// if their returns lay inside a marked scope (the Builders close nested
+// scopes before a return): the ranges must still leave out each epilogue
+// from its first restore or frame leave, and a C entry's restore of the
+// withheld register, and pass both checks.
+func TestAsyncSafeSSAEpilogues(t *testing.T) {
+	if !compile.AsyncPreemption() {
+		t.Skip("async-safe scopes are ignored by this Go release")
+	}
+	defer compile.ForceSSA()()
+	for _, arch := range asyncArchitectures {
+		for _, kernel := range []string{"tight", "pressure", "calls"} {
+			for _, flavor := range []abi.Flavor{abi.Go, abi.C} {
+				name := fmt.Sprintf("%s/%s/%v", arch, kernel, flavor)
+				u := asyncUnit(t, compile.TargetSpec{Architecture: arch, Tier: compile.TierOptimized}, asyncManaged(flavor), kernel, true, false)
+				compile.MarkAllBlocksAsyncSafe(u)
+				ranges, _, err := compile.AsyncSafeRanges(u)
+				if err != nil {
+					t.Fatalf("%s: %v\n%s", name, err, asyncListing(t, u))
+				}
+				if len(ranges) == 0 {
+					t.Errorf("%s: no ranges", name)
 				}
 			}
 		}

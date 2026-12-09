@@ -13,7 +13,10 @@ type registerListKey struct {
 	workspace        physReg
 	excludeWorkspace bool
 	extraBP          bool
-	architecture     string
+	// asyncWithheld keeps the register asyncPreempt clobbers out of the
+	// preserved list (async_safe_ssa.go).
+	asyncWithheld bool
+	architecture  string
 }
 
 var registerLists = struct {
@@ -128,7 +131,8 @@ func memoPreservedRegisters(memo *tableMemo, t machineTarget) []physReg {
 // memoPreservedRegistersKeyed is memoPreservedRegisters by the list's full
 // key.
 func memoPreservedRegistersKeyed(memo *tableMemo, t machineTarget) []physReg {
-	key := registerListKey{architecture: t.Architecture(), extraBP: t.ABIFlavor() == abi.C && !t.managedFrames()}
+	_, withheld := asyncWithheldRegister(t)
+	key := registerListKey{architecture: t.Architecture(), extraBP: t.ABIFlavor() == abi.C && !t.managedFrames(), asyncWithheld: withheld}
 	if t.Registers().Len() > len(key.registers) {
 		return buildPreservedAllocatable(t)
 	}

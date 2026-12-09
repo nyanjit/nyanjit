@@ -199,6 +199,9 @@ func lowerControlProgram(b *loweringInput, options compileOptions, kind emission
 		e.entries[i].compactPin = -1
 	}
 	e.labelBits = b.control.ParamBits
+	if options.asyncSafe {
+		e.asyncBlocks = ssaAsyncBlocks(b.control, b.leaves)
+	}
 	target := newMachineTarget(options)
 	if target == nil {
 		return emissionArtifact{}, abi.EmissionReport{}, ErrUnsupported

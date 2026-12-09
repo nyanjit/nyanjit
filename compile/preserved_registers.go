@@ -45,6 +45,9 @@ func buildPreservedAllocatable(t machineTarget) []physReg {
 	for _, r := range t.Registers().AppendTo(availableScanBuffer[:0]) {
 		present[r] = true
 	}
+	if r, ok := asyncWithheldRegister(t); ok {
+		present[r] = true
+	}
 	out := []physReg{}
 	for _, r := range registers {
 		if !present[r] {

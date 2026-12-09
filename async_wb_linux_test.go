@@ -123,7 +123,8 @@ func asyncWriteBarrierLoss(t *testing.T) {
 	}
 }
 
-// TestAsyncWriteBarrier runs wbloss, marked, at both tiers.
+// TestAsyncWriteBarrier runs wbloss, marked, at both tiers and through the
+// SSA pipeline.
 func TestAsyncWriteBarrier(t *testing.T) {
 	if asyncEnv("SCENARIO") != "" {
 		t.Skip("parent only")
@@ -134,14 +135,19 @@ func TestAsyncWriteBarrier(t *testing.T) {
 	if testing.Short() {
 		t.Skip("GC stress in a child process")
 	}
-	for _, tier := range []string{"baseline", "optimized"} {
+	for _, tier := range []string{"baseline", "optimized", "ssa"} {
 		t.Run(tier, func(t *testing.T) {
 			setup := 2 * time.Minute
 			if asyncEmulated() {
 				setup = 10 * time.Minute
 			}
-			o := asyncRun(t, setup, setup, "ASYNC_SCENARIO=wbloss", "ASYNC_MARK=1", "ASYNC_TIER="+tier,
-				"GODEBUG=gccheckmark=1,clobberfree=1", "ASYNC_DURATION="+os.Getenv("ASYNC_DURATION"))
+			env := []string{"ASYNC_SCENARIO=wbloss", "ASYNC_MARK=1", "ASYNC_TIER=" + tier,
+				"GODEBUG=gccheckmark=1,clobberfree=1", "ASYNC_DURATION=" + os.Getenv("ASYNC_DURATION")}
+			if tier == "ssa" {
+				// The SSA pipeline's write barrier.
+				env = append(env, "ASYNC_TIER=optimized", "NYANJIT_INTERNAL_OPTIMIZED=ssa")
+			}
+			o := asyncRun(t, setup, setup, env...)
 			t.Log(asyncResults(o.out))
 			if !o.returned || o.err != nil {
 				t.Fatalf("child: returned %v, %v\n%s", o.returned, o.err, o.out)

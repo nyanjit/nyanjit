@@ -374,6 +374,10 @@ type compileOptions struct {
 	// outgrows a small frame budget retries with it before withholdPreserved;
 	// withholdPreserved implies it.
 	plainHomes bool
+	// asyncSafe marks a ContextGoManaged function of the SSA pipeline with a
+	// block inside an async-safe scope: arm64 X27 and loong64 R30 are not
+	// allocated (async_safe_ssa.go).
+	asyncSafe bool
 	// cpuBound keeps the target's validated CPU contract after lowering
 	// detaches its feature list and stores the report's CPU copy.
 	cpuBound bool

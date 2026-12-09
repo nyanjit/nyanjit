@@ -5,3 +5,7 @@ package compile
 func goUnwindFromProgram(physicalProgram, int) (goUnwindInfo, error) {
 	return goUnwindInfo{}, ErrUnsupported
 }
+
+func goUnwindFor(string, physicalProgram, int) (goUnwindInfo, error) {
+	return goUnwindInfo{}, ErrUnsupported
+}

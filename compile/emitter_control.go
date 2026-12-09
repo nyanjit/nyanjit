@@ -98,6 +98,9 @@ type Emitter struct {
 	// preserve marks registers a previous lowering pass wrote without
 	// saving; lower plans their entry saves up front.
 	preserve registerWrites
+	// asyncBlocks marks the blocks wholly inside an async-safe scope
+	// (async_safe_ssa.go); nil without any.
+	asyncBlocks []bool
 }
 
 // loopHomesOf returns the constant homes live at label's entry, or nil.
@@ -1168,6 +1171,9 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	entrySaveBase := edgeTempBase + edgeTempSlots
 	for r, preserve := range e.preserve {
 		written[r] = written[r] || preserve
+	}
+	if e.asyncBlocks != nil {
+		ssaAsyncClobbers(target, stream, &written)
 	}
 	planAllocatedPreservation(target, stream, &written)
 	stream.planEntryPreservation(hasCall)
@@ -2282,7 +2288,12 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	}
 	// The OpStorePointer slow paths follow the last return, each ending
 	// with a jump back to its store.
+	// The first label after the body, for async-safe ranges.
+	outOfLine := ir.Label(-1)
 	for _, p := range pendingStubs {
+		if outOfLine < 0 {
+			outOfLine = p.stub
+		}
 		bindInternal(p.stub)
 		for _, ins := range p.code {
 			stream.append(ins)
@@ -2333,6 +2344,9 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		// No speculation barrier: only the stack check reaches it.
 		slow := newInternalLabel()
 		labels[slow], bound[slow] = stream.machineStream().PC(), true
+		if outOfLine < 0 {
+			outOfLine = slow
+		}
 		for _, ins := range split.slowPath(nil) {
 			stream.append(ins)
 		}
@@ -2378,6 +2392,10 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		}
 		physical.code.add(ins, resolved[n].PC)
 	}
+	var async *ssaAsyncPlan
+	if e.asyncBlocks != nil {
+		async = e.newSSAAsyncPlan(labels, outOfLine, physical.codeBytes, target)
+	}
 	codeBytes := finishOrMeasureLiterals(&physical, kind)
 	resolveSplit(&physical)
 	if !unchanged {
@@ -2395,10 +2413,14 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	}
 	if kind == emitNative && options.ManagedCalls && target.managedFrames() {
 		artifact.goUnwind, err = goUnwindFromProgram(physical, resolveSplit(&physical))
+		if err == nil && async != nil {
+			artifact.goUnwind, err = async.apply(artifact.goUnwind, &physical, artifact.code)
+		}
 		if err != nil {
 			return emissionArtifact{}, abi.EmissionReport{}, err
 		}
 	}
+	artifact.async = async
 	report.CodeBytes = codeBytes
 	report.StackBytes = frame
 	report.FlagsClobbered = stream.flagsClobbered()

@@ -155,7 +155,12 @@ type arm64Target struct {
 	profile abi.ResolvedCPU
 	stack   abi.StackPractice
 	homes   int
+	// async withholds X27, which asyncPreempt clobbers, from allocation
+	// (compileOptions.asyncSafe).
+	async bool
 }
+
+func (t *arm64Target) asyncWithheld() bool { return t.async }
 
 func (t *arm64Target) SupportsFloatFMA() bool { return t.profile.Has("fp") }
 
@@ -164,7 +169,7 @@ func (*arm64Target) onesCountNative(uint8) bool { return true }
 
 func newARM64MachineTarget(options compileOptions) machineTarget {
 	homes := arm64Homes(options)
-	return &arm64Target{Policy: targetarm64.NewPolicy(options.ABI, options.Stack), profile: resolvedFeatures(options), stack: options.Stack, homes: homes}
+	return &arm64Target{Policy: targetarm64.NewPolicy(options.ABI, options.Stack), profile: resolvedFeatures(options), stack: options.Stack, homes: homes, async: options.asyncSafe}
 }
 
 // arm64SizeFuncs holds the sizing functions for every stack practice and Go

@@ -13,7 +13,12 @@ type loong64Target struct {
 	goHomes int
 	// target is the Target whose CPU and features the options carry, or nil.
 	target *resolvedTarget
+	// async withholds R30, which asyncPreempt clobbers, from allocation
+	// (compileOptions.asyncSafe).
+	async bool
 }
+
+func (t *loong64Target) asyncWithheld() bool { return t.async }
 
 // onesCountNative reports the LSX count, gated as LSX vector code is: the
 // Target's vector lowering must use LSX. Without the options' Target, it
@@ -39,7 +44,7 @@ func (t *loong64Target) ImplicitWrites(i machine.Instruction) []backend.Register
 	return targetloong64.ImplicitWrites(i, t.stack, t.goHomes)
 }
 func newLoong64MachineTarget(o compileOptions) machineTarget {
-	t := &loong64Target{Policy: targetloong64.NewPolicy(o.ABI, o.Stack), stack: o.Stack, goHomes: loong64GoHomes(o)}
+	t := &loong64Target{Policy: targetloong64.NewPolicy(o.ABI, o.Stack), stack: o.Stack, goHomes: loong64GoHomes(o), async: o.asyncSafe}
 	if o.cpuBound {
 		t.target = o.target
 	}

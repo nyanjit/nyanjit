@@ -120,6 +120,9 @@ type emissionArtifact struct {
 	stackBytes  int
 	relocations []machine.Relocation
 	goUnwind    goUnwindInfo
+	// async locates an SSA function's async-safe blocks
+	// (async_safe_ssa.go), or nil.
+	async *ssaAsyncPlan
 }
 
 type emissionKind uint8

@@ -73,6 +73,16 @@ var asyncBenchKernels = map[string]func(b *nyanjit.Builder, mark bool){
 	},
 }
 
+// asyncBenchSpec is the benchmarks' target: TierBaseline, or TierOptimized
+// with ASYNC_BENCH_TIER=optimized (with NYANJIT_INTERNAL_OPTIMIZED=ssa, the
+// SSA pipeline).
+func asyncBenchSpec() compile.TargetSpec {
+	if asyncEnv("BENCH_TIER") == "optimized" {
+		return compile.TargetSpec{Tier: compile.TierOptimized}
+	}
+	return compile.TargetSpec{Tier: compile.TierBaseline}
+}
+
 func asyncBenchScope(b *nyanjit.Builder, mark bool) {
 	if mark {
 		b.Enter(builder.AsyncSafe)
@@ -94,7 +104,7 @@ func asyncBenchUnit(tb testing.TB, target compile.Target, kernel string, mark bo
 
 // BenchmarkAsyncCompile is Lower and Template of each kernel.
 func BenchmarkAsyncCompile(b *testing.B) {
-	target, err := compile.NewTarget(compile.TargetSpec{Tier: compile.TierBaseline})
+	target, err := compile.NewTarget(asyncBenchSpec())
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -122,7 +132,7 @@ func BenchmarkAsyncRun(b *testing.B) {
 				key := b.Name()
 				code := asyncBenchCodes[key]
 				if code == nil {
-					target, err := compile.NewTarget(compile.TargetSpec{Tier: compile.TierBaseline})
+					target, err := compile.NewTarget(asyncBenchSpec())
 					if err != nil {
 						b.Fatal(err)
 					}

@@ -121,17 +121,43 @@ func asyncLower(build func(b *nyanjit.Builder)) (*execution.Code, error) {
 
 // asyncTight is nyancc's reproducer, long tight(volatile long *flag) { long
 // x = 0; while (!*flag) x++; return x; }, with the loop in its own scope.
+// ASYNC_KERNEL=minmax also counts with a MaxUnsigned, and ASYNC_KERNEL=vector
+// also adds to a vector Var: the engine leaves either program to the SSA
+// pipeline at TierOptimized (vectors only on some targets).
 func asyncTight(b *nyanjit.Builder) {
 	flag := b.ParamNative()
 	x := b.Var(b.ConstNative(0))
+	var v nyanjit.Var
+	kernel := asyncEnv("KERNEL")
+	switch kernel {
+	case "vector":
+		v = b.Var(b.Splat(ir.Vec(2, 64), b.Const(3)))
+	case "minmax":
+		v = b.Var(b.Const(0))
+	}
 	asyncScope(b)
 	l, done := b.NewLabel(), b.NewLabel()
 	b.Bind(l)
 	b.Branch(b.IsZero(b.Load64(flag)).Not(), done)
-	b.Set(x, b.Add(b.Get(x), b.ConstNative(1)))
+	next := b.Add(b.Get(x), b.ConstNative(1))
+	switch kernel {
+	case "minmax":
+		b.Set(v, b.MaxUnsigned(b.Add(b.Get(v), b.Const(1)), b.Get(v)))
+	case "vector":
+		b.Set(v, b.Add(b.Get(v), b.Splat(ir.Vec(2, 64), b.Const(1))))
+	}
+	b.Set(x, next)
 	b.Jump(l)
 	b.Bind(done)
 	b.Leave()
+	switch kernel {
+	case "vector":
+		b.Return(b.Xor(b.Get(x), b.CastNative(b.ExtractLane(b.Get(v), 0))))
+		return
+	case "minmax":
+		b.Return(b.Xor(b.Get(x), b.CastNative(b.Get(v))))
+		return
+	}
 	b.Return(b.Get(x))
 }
 
@@ -655,9 +681,10 @@ func asyncResults(text string) string {
 }
 
 // TestAsyncPreempt runs the scenarios on the host: marked, each must
-// return and pass; unmarked, the reproducer must hang (the control), and
-// so must a marked one that the SSA pipeline lowers (stage 2 makes it
-// preemptible).
+// return and pass, from the baseline engine and from the SSA pipeline
+// (NYANJIT_INTERNAL_OPTIMIZED=ssa forces it; programs with Min, Max or, on
+// some targets, vector operations take it at TierOptimized); unmarked, the
+// reproducer must hang (the control).
 func TestAsyncPreempt(t *testing.T) {
 	if asyncEnv("SCENARIO") != "" {
 		t.Skip("parent only")
@@ -672,6 +699,7 @@ func TestAsyncPreempt(t *testing.T) {
 		// harden: a Harden variant, refused on riscv64 and loong64.
 		harden bool
 	}
+	const ssa = "NYANJIT_INTERNAL_OPTIMIZED=ssa"
 	runs := []run{
 		{"gmp1/baseline", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=1"}, false, false},
 		{"gmp1/optimized", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=1", "ASYNC_TIER=optimized"}, false, false},
@@ -683,20 +711,45 @@ func TestAsyncPreempt(t *testing.T) {
 		{"gc2/optimized", []string{"ASYNC_SCENARIO=gc2", "ASYNC_MARK=1", "ASYNC_TIER=optimized"}, false, false},
 		{"gmp1/unmarked", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=0"}, true, false},
 		{"gc2/unmarked", []string{"ASYNC_SCENARIO=gc2", "ASYNC_MARK=0", "ASYNC_TIER=optimized"}, true, false},
-		{"gmp1/ssa", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=1", "ASYNC_TIER=optimized", "NYANJIT_INTERNAL_OPTIMIZED=ssa"}, true, false},
+		{"gmp1/ssa", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=1", "ASYNC_TIER=optimized", ssa}, false, false},
+		{"gmp1/ssa-sealed", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=1", "ASYNC_TIER=optimized", "ASYNC_SEALED=1", ssa}, false, false},
+		{"gmp1/ssa-cabi", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=1", "ASYNC_TIER=optimized", "ASYNC_CABI=1", ssa}, false, false},
+		{"gmp1/ssa-harden", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=1", "ASYNC_TIER=optimized", "ASYNC_HARDEN=1", ssa}, false, true},
+		{"gc2/ssa", []string{"ASYNC_SCENARIO=gc2", "ASYNC_MARK=1", "ASYNC_TIER=optimized", ssa}, false, false},
+		{"gmp1/ssa-unmarked", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=0", "ASYNC_TIER=optimized", ssa}, true, false},
+		{"gc2/ssa-unmarked", []string{"ASYNC_SCENARIO=gc2", "ASYNC_MARK=0", "ASYNC_TIER=optimized", ssa}, true, false},
+		// The SSA pipeline's natural route at TierOptimized; on ppc64le
+		// a function with Min, Max or vector operations stays
+		// unpreemptible.
+		{"gmp1/minmax", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=1", "ASYNC_TIER=optimized", "ASYNC_KERNEL=minmax"}, runtime.GOARCH == "ppc64le", false},
+		{"gmp1/vector", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=1", "ASYNC_TIER=optimized", "ASYNC_KERNEL=vector"}, runtime.GOARCH == "ppc64le", false},
+		{"gmp1/minmax-unmarked", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=0", "ASYNC_TIER=optimized", "ASYNC_KERNEL=minmax"}, true, false},
 	}
 	if !testing.Short() {
+		// ppc64le's SSA pipeline keeps a function with vector operations
+		// unpreemptible: its stress runs are scalar.
+		novec := ""
+		if runtime.GOARCH == "ppc64le" {
+			novec = "ASYNC_NOVEC=1"
+		}
 		runs = append(runs,
 			run{"regs/baseline", []string{"ASYNC_SCENARIO=regs", "ASYNC_MARK=1", "ASYNC_EXPECT_PREEMPT=1"}, false, false},
 			run{"regs/optimized", []string{"ASYNC_SCENARIO=regs", "ASYNC_MARK=1", "ASYNC_TIER=optimized", "ASYNC_EXPECT_PREEMPT=1"}, false, false},
 			run{"regs/cabi", []string{"ASYNC_SCENARIO=regs", "ASYNC_MARK=1", "ASYNC_CABI=1", "ASYNC_EXPECT_PREEMPT=1"}, false, false},
 			run{"regs/harden", []string{"ASYNC_SCENARIO=regs", "ASYNC_MARK=1", "ASYNC_HARDEN=1"}, false, true},
 			run{"regs/unmarked", []string{"ASYNC_SCENARIO=regs", "ASYNC_MARK=0", "ASYNC_N=3000000"}, false, false},
+			run{"regs/ssa", []string{"ASYNC_SCENARIO=regs", "ASYNC_MARK=1", "ASYNC_TIER=optimized", "ASYNC_EXPECT_PREEMPT=1", novec, ssa}, false, false},
+			run{"regs/ssa-cabi", []string{"ASYNC_SCENARIO=regs", "ASYNC_MARK=1", "ASYNC_TIER=optimized", "ASYNC_CABI=1", "ASYNC_EXPECT_PREEMPT=1", novec, ssa}, false, false},
+			run{"regs/ssa-harden", []string{"ASYNC_SCENARIO=regs", "ASYNC_MARK=1", "ASYNC_TIER=optimized", "ASYNC_HARDEN=1", novec, ssa}, false, true},
+			run{"regs/ssa-unmarked", []string{"ASYNC_SCENARIO=regs", "ASYNC_MARK=0", "ASYNC_TIER=optimized", "ASYNC_N=3000000", novec, ssa}, false, false},
 			run{"stackaddr/baseline", []string{"ASYNC_SCENARIO=stackaddr", "ASYNC_MARK=1"}, false, false},
 			run{"stackaddr/optimized", []string{"ASYNC_SCENARIO=stackaddr", "ASYNC_MARK=1", "ASYNC_TIER=optimized"}, false, false},
+			run{"stackaddr/ssa", []string{"ASYNC_SCENARIO=stackaddr", "ASYNC_MARK=1", "ASYNC_TIER=optimized", ssa}, false, false},
 			run{"frames/small", []string{"ASYNC_SCENARIO=frames", "ASYNC_MARK=1"}, false, false},
 			run{"frames/large", []string{"ASYNC_SCENARIO=frames", "ASYNC_MARK=1", "ASYNC_AREA=large"}, false, false},
 			run{"frames/large-optimized", []string{"ASYNC_SCENARIO=frames", "ASYNC_MARK=1", "ASYNC_AREA=large", "ASYNC_TIER=optimized"}, false, false},
+			run{"frames/small-ssa", []string{"ASYNC_SCENARIO=frames", "ASYNC_MARK=1", "ASYNC_TIER=optimized", ssa}, false, false},
+			run{"frames/large-ssa", []string{"ASYNC_SCENARIO=frames", "ASYNC_MARK=1", "ASYNC_AREA=large", "ASYNC_TIER=optimized", ssa}, false, false},
 		)
 	}
 	// Under emulation the call itself also runs slower; the control's
@@ -711,7 +764,12 @@ func TestAsyncPreempt(t *testing.T) {
 			if r.harden && (runtime.GOARCH == "riscv64" || runtime.GOARCH == "loong64") {
 				t.Skip("hardened control flow is refused on " + runtime.GOARCH)
 			}
-			env := r.env
+			var env []string
+			for _, e := range r.env {
+				if e != "" {
+					env = append(env, e)
+				}
+			}
 			if asyncEmulated() {
 				// Shorter runs of the stress scenarios.
 				switch {

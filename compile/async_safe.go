@@ -40,9 +40,9 @@ import (
 // The ranges follow the final layout: goUnwind derives them from the unit's
 // records and code, and checkAsyncSafe verifies that each lies where the
 // frame is fully open and outside the sequences above, or fails the
-// Template with ErrInvalidFunction. Marks in other contexts, on Go releases
-// other than 1.27, and in code the SSA pipeline lowers are ignored: that
-// code stays unpreemptible.
+// Template with ErrInvalidFunction. Marks in other contexts and on Go
+// releases other than 1.27 are ignored: that code stays unpreemptible. The
+// SSA pipeline applies the same rules (async_safe_ssa.go).
 
 // pkLabel sub flags of a function with async-safe blocks.
 const (
@@ -426,6 +426,12 @@ func ppc64VectorOrSPR(xo uint32) bool {
 // exact and the return address where it looks. A failure is an internal
 // error.
 func checkAsyncSafeFrame(info goUnwindInfo, ranges []goregister.PCRange) error {
+	return checkAsyncSafeFrameOf("baseline", info, ranges)
+}
+
+// checkAsyncSafeFrameOf is checkAsyncSafeFrame for the ranges pipeline
+// (baseline or ssa) chose.
+func checkAsyncSafeFrameOf(pipeline string, info goUnwindInfo, ranges []goregister.PCRange) error {
 	for _, r := range ranges {
 		for k, point := range info.SP {
 			next := info.CodeBytes
@@ -433,7 +439,7 @@ func checkAsyncSafeFrame(info goUnwindInfo, ranges []goregister.PCRange) error {
 				next = info.SP[k+1].PC
 			}
 			if next > r.Start && point.PC < r.End && point.Delta != info.FrameBytes {
-				return asyncRangeError(r, "overlaps SP delta %d at %d of a %d-byte frame", point.Delta, point.PC, info.FrameBytes)
+				return fmt.Errorf("%s: async-safe range [%d,%d) overlaps SP delta %d at %d of a %d-byte frame: %w", pipeline, r.Start, r.End, point.Delta, point.PC, info.FrameBytes, ErrInvalidFunction)
 			}
 		}
 	}

@@ -22,8 +22,15 @@ import (
 // the split prologue's slow path, which runs at SP delta zero to the end of
 // the code (split_prologue.go), or negative for none.
 func goUnwindFromProgram(program physicalProgram, slow int) (goUnwindInfo, error) {
+	return goUnwindFor(runtime.GOARCH, program, slow)
+}
+
+// goUnwindFor is goUnwindFromProgram with architecture's GoFrame, which
+// describes a frame of any target (the async-safe tests check other
+// targets' ranges on the host).
+func goUnwindFor(architecture string, program physicalProgram, slow int) (goUnwindInfo, error) {
 	var goFrame func([]machine.LocatedInstruction, int, int) (goregister.Frame, error)
-	switch runtime.GOARCH {
+	switch architecture {
 	case "amd64":
 		goFrame = targetamd64.GoFrame
 	case "arm64":
@@ -36,6 +43,8 @@ func goUnwindFromProgram(program physicalProgram, slow int) (goUnwindInfo, error
 		goFrame = targetloong64.GoFrame
 	case "ppc64le":
 		goFrame = targetppc64.GoFrame
+	default:
+		return goUnwindInfo{}, ErrUnsupported
 	}
 	frame, err := goFrame(goFrameCode(&program.code), program.codeBytes, program.stackBytes)
 	if err != nil {

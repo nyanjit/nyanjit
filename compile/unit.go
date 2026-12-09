@@ -29,6 +29,7 @@ type optimizedUnit struct {
 	pointerLive                             bool // a WordPointer entry parameter is live across a call (pointer_words.go)
 	kind                                    emissionKind
 	physical                                physicalProgram
+	async                                   *ssaAsyncPlan      // async_safe_ssa.go
 	report                                  abi.EmissionReport // view shares its storage
 	input                                   *loweringInput
 	listingOnce, encodingOnce, templateOnce sync.Once
@@ -154,6 +155,7 @@ func lowerSSA(t Target, program ir.Input, f Func) (*Unit, error) {
 		program = bound
 	}
 	options := t.resolved().options(f)
+	options.asyncSafe = ssaAsyncProgram(program, f, targetArchitecture(options))
 	kind := emitLayoutText
 	if t.resolved().native {
 		kind = emitLayoutNative
@@ -240,13 +242,14 @@ func lowerUnitInputOnce(input *loweringInput, options compileOptions, kind emiss
 	}
 	options.Features = slices.Clone(options.Features)
 	var physical *physicalProgram
+	var async *ssaAsyncPlan
 	var report abi.EmissionReport
 	if input.control != nil {
 		artifact, r, err := lowerControlProgram(input, options, kind)
 		if err != nil {
 			return nil, err
 		}
-		physical, report = artifact.physical, r
+		physical, report, async = artifact.physical, r, artifact.async
 	} else {
 		result, err := lowerFunctionMode(input.code, input.leaves, input.arity, input.result, input.resultParts, options, kind, input)
 		if err != nil {
@@ -261,7 +264,7 @@ func lowerUnitInputOnce(input *loweringInput, options compileOptions, kind emiss
 	// Legalization creates this list exclusively for this lowering. Keep it
 	// read-only with the Unit; public reports and templates copy it.
 	report.VectorOperations = input.vectorOperations
-	return &Unit{options: options, boundary: boundary, optimizedUnit: &optimizedUnit{kind: kind, physical: *physical, report: report, input: input}}, nil
+	return &Unit{options: options, boundary: boundary, optimizedUnit: &optimizedUnit{kind: kind, physical: *physical, async: async, report: report, input: input}}, nil
 }
 
 // Report returns the unit's resource and effect report without encoding.
@@ -408,6 +411,9 @@ func (u *Unit) encoded() (emissionTemplate, error) {
 		var unwind goUnwindInfo
 		if u.options.ManagedCalls {
 			unwind, err = goUnwindFromProgram(u.physical, resolveSplit(&u.physical))
+			if err == nil && u.async != nil {
+				unwind, err = u.async.apply(unwind, &u.physical, artifact.code)
+			}
 			if err != nil {
 				u.encodingErr = err
 				return
