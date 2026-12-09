@@ -2638,3 +2638,17 @@ target: 16 KiB on 386, 32 KiB on the 64-bit targets. nyancc hits it on 386
 with two 16 KiB local arrays. Frames up to 1 MiB are probed now, so raise
 the cap (a design round: what the word count protects per target, offsets
 and encodings) or document it as intended. Needs the user's decision.
+
+## Async-safe scopes: follow-ups (2026-12-09)
+
+Stage 1 is in (JOURNAL 2026-12-09 "Async-safe scopes: asynchronous
+preemption of marked managed code (stage 1)"). Open:
+- stage 2: the SSA pipeline (TierOptimized fallback, vector programs)
+  ignores the mark, so a marked loop it lowers is still unpreemptible;
+- Go 1.26 (the user: later, if easy): asyncPreempt matches 1.27.4 on these
+  paths (1.26 does not save loong64 FCSR0, which nyanjit never writes), but
+  managed frames themselves are gated to Go 1.27 since R2;
+- optional: a report bit for marked code the compiler left unsafe (ppc64le
+  vector and CTR-loop functions, SSA-lowered code);
+- the dynamic tests do not catch prologue, out-of-line or write-barrier
+  windows marked safe; the static checks are the guard and must stay on.

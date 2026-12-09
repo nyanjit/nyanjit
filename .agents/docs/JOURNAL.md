@@ -12176,3 +12176,92 @@ nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
 sweep, the six-target listing differential against main (386 classified
 above), QEMU root, compile and irconform on amd64, 386, riscv64, loong64 and
 ppc64le: all pass; the root suites again after the Builder size fix.
+
+## 2026-12-09 — Async-safe scopes: asynchronous preemption of marked managed code (stage 1)
+
+nyancc found that a ContextGoManaged function whose loop makes no call never
+yields: with GOMAXPROCS(1) a goroutine that would end the loop never runs,
+and with GOMAXPROCS(2) a runtime.GC() waits forever to stop the world.
+Managed frames are registered as assembly (FuncFlagAsm) with every PC
+unsafe, so the runtime refuses the preemption signal at every PC, and a loop
+without calls never reaches a stack check, the only synchronous safe point.
+README documented it ("Do not run unbounded loops in-process").
+
+**Rejected first: back-edge polls** (poll-20261209/proposal.md): a check of
+g.stackguard0 at every loop header and a call to morestack_noctxt when
+preemption is requested. The prototype fixed the reproducer on arm64 and
+amd64, at 3 instructions per iteration and a forced frame (loop: 0 to 112
+bytes), but a poll can let the runtime move the stack, and a stack-area
+address held across the loop then pointed into the old stack (wrong in 20 of
+20 runs): such loops would have stayed unpolled. The case for polls rested on
+my claim that Go's asyncPreempt saves only the low 64 bits of vector
+registers on arm64 and only X registers on amd64. The user questioned it, and
+the Go 1.27.4 source says otherwise: arm64 saves all 32 V registers in full,
+amd64 X0-X15 (Y, Z and K with GOEXPERIMENT=simd), 386 XMM, loong64 LSX and
+LASX; only ppc64le saves just the 64-bit FPRs. nyanjit emits 128-bit SSE2,
+NEON and LSX only. Hand-written Go assembly is never preempted
+asynchronously; compiled Go, SIMD included, is, and the runtime never copies
+or shrinks a stack at an asynchronous stop (runtime/stack.go) and scans the
+interrupted frame conservatively, so stack-area addresses stay valid and
+pointer-free frames need no maps.
+
+**Design** (async-20261209/proposal.md). The user chose opt-in: "We should
+be able to mark arbitrary scopes async-safe, default unsafe." Approved
+(2026-12-09): ir.ScopeExit.AsyncSafe bool (nested scopes inherit; a
+permission, ignored outside ContextGoManaged and, until stage 2, by the SSA
+pipeline); the Builder form the user shaped, builder.ScopeOption
+func(*scopeOptions), func builder.AsyncSafe(o *scopeOptions) as the option
+itself, Enter(options ...ScopeOption) in both Builders, the root package
+aliasing ScopeOption and its callers writing Enter(builder.AsyncSafe) (an
+EnterAsyncSafe method, a constructor returning an option, an exported
+package variable and an exported options struct were the alternatives);
+goregister.PCRange{Start, End int} and Frame.AsyncSafe []PCRange; the
+README contract text; Go 1.27 only (the agent suggested 1.26 too; managed
+frames themselves are gated to 1.27). Accepted deviations: the
+Frame.AsyncSafe doc says ranges are ErrUnsupported on other releases; a
+marked scope must be bracketed by its enter and leave markers; Enter(nil)
+is ErrInvalidFunction; marked C-ABI managed entries on arm64 and loong64
+save X27/R30; marks keep working under nyanjit_no_split_prologue.
+
+**Rules.** At a safe PC the SP delta must be exact with the return address
+where the unwinder looks, nothing may be live below SP, no write barrier may
+be in progress, and no register that asyncPreempt does not restore may hold
+a value (arm64 X27 and loong64 R30, which it returns through; riscv64 X31;
+ppc64le R0, CTR and VSX; 386 x87). So: whole blocks inside a marked scope
+are safe, minus the prologue, frame leaves, returns, tail calls,
+out-of-line code and the write-barrier window; X27 and R30 are withheld in
+marked functions; riscv64 runs an X31 liveness pass (the prototype's
+record-start rule missed X31 live from a call-target load to the jalr and
+from a compare to its branch); ppc64le safe-at-first-PC for groups using
+R0, CTR, LR or VSX, and no ranges in functions with vectors or CTR loops;
+386 excludes the x87 records. goregister drops FuncFlagAsm only for frames
+with ranges and writes them into the unsafe-point table; frames without
+ranges register byte for byte as before. Two static checks stay on in
+production (ranges at the full-frame SP delta; a layout check of the
+excluded sequences): the planted prologue, out-of-line and write-barrier
+faults are caught deterministically only by them.
+
+**Results.** On all six targets a marked loop returns 21-58 ms after the flag
+is set (the 20 ms sleep plus a 10 ms slice, as for compiled Go) and a GC
+under GOMAXPROCS(2) completes (0.5 ms on arm64, 18-166 ms emulated);
+unmarked loops and marked loops lowered by the SSA pipeline still hang.
+Register, vector and stack-address stress under constant GC: correct
+everywhere it ran; the write-barrier loss test passes on arm64 and amd64.
+19 planted faults caught. Unmarked programs: generated code and goregister
+metadata unchanged, compile time within noise (instructions -1.8% to
++0.9%); marked programs: +0.7% to +3.2% compile time, run time unchanged
+except under register pressure (pressure kernel +3.9%, X27 withheld).
+Under QEMU with all five targets running at once (host load about 25), the
+first version of TestAsyncPreempt hit its one-minute hang limit on amd64 and
+386 (compile, bind and emulated child start take most of a subtest) while
+the computation took 0.9 s: hangs are now judged from a line the child
+prints just before entering generated code (controls must not return within
+2 s of it; marked runs return 25-60 ms after it).
+
+**Byte identity:** generated code unchanged on six targets (41,334 rows
+each). Verification: vet on six targets (root and backend), host and backend
+suites by default, with nyanjit_no_split_prologue and with
+nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
+sweep, the six-target listing differential against main (unchanged), and
+QEMU root, compile and irconform on amd64, 386, riscv64, loong64 and
+ppc64le: all pass.
