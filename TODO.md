@@ -2653,3 +2653,16 @@ preemption of marked managed code (stage 1)"). Open:
   vector and CTR-loop functions, SSA-lowered code);
 - the dynamic tests do not catch prologue, out-of-line or write-barrier
   windows marked safe; the static checks are the guard and must stay on.
+
+## Examples round: findings (2026-12-10)
+
+From writing examples/vectors (JOURNAL 2026-12-10 "Examples for vectors,
+write barriers, preemption, checkpoints and unwinding"):
+- docs/simd-design.md says floating vector lanes are unsupported; README
+  says they are supported: reconcile;
+- float32 lane multiply and add scalarize on loong64 and ppc64le, and the
+  int32 lane multiply on amd64 (SSE2 has no pmulld): candidates for native
+  or expanded forms;
+- 386 keeps vectors native only in straight-line programs; vector loops
+  scalarize there;
+- Report.VectorOperations lists an OpLabelParam entry under VectorsOff.

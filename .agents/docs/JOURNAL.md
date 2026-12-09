@@ -12330,3 +12330,35 @@ nyanjit_no_split_prologue and with nyanjit_go_write_barrier, alloc-check
 and poison builds, the 2,000-seed Var sweep, the six-target listing
 differential against main (unchanged), and QEMU root, compile and irconform
 on amd64, 386, riscv64, loong64 and ppc64le: all pass.
+
+## 2026-12-10 — Examples for vectors, write barriers, preemption, checkpoints and unwinding
+
+The user asked for examples of the recently added features. Five runnable
+examples, each with a test in the normal suite and a README row: vectors
+(AXPY over int16 in Vec(8, 16) lanes with a scalar tail, VectorsAuto vs
+VectorsOff, printing each operation's lowering class and the host's vector
+instructions), writebarrier (StorePointer reversing a Go linked list while
+the collector runs at GOGC=1; -plain with Store64 loses nodes within one or
+two rounds, or the runtime aborts on a marked free object), preemption (a
+call-free spin loop in Enter(builder.AsyncSafe) under GOMAXPROCS(1);
+-control re-runs it unmarked in a child killed after 2 s), checkpoints
+(Checkpoint and Resume as setjmp/longjmp out of deep recursion of generated
+C functions, with a per-process key) and unwind (FrameTable rows interleaved
+with the listing and the CIE/FDE instructions they encode to, for any of the
+six targets). barriers, which predates them, got its missing README row.
+Each degrades with a message where the feature is unavailable (build tag,
+target, Go 1.27).
+
+Found while writing them: float32 lanes scalarize their multiply and add on
+loong64 and ppc64le, and int32 lanes scalarize the multiply on amd64 (SSE2
+has no 32-bit lane multiply), so the vectors example uses int16, native or
+expanded on all four SIMD engines; on 386 the baseline engine keeps vectors
+native only in straight-line programs, so a vector loop is scalarized there;
+docs/simd-design.md still says floating vector lanes are unsupported, which
+the README contradicts; Report.VectorOperations lists an OpLabelParam entry
+under VectorsOff.
+
+Verification: go test ./examples/... natively (and the write-barrier example
+with its tag), and under QEMU on amd64, 386, riscv64, loong64 and ppc64le
+(power10; vectors also power8); vet for six GOARCH with and without the tag;
+gofmt. No library code changed.
