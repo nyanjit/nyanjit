@@ -101,3 +101,7 @@ func MarkAllBlocksAsyncSafe(u *Unit) {
 		u.async.marks[i].safe = true
 	}
 }
+
+// PPC64AsyncWord is ppc64AsyncWord: the VMX registers (bits 0-31) and CTR
+// (bit 32) a ppc64le instruction reads and writes.
+var PPC64AsyncWord = ppc64AsyncWord

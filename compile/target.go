@@ -400,7 +400,9 @@ type Func struct {
 	AssumePointerFree bool
 	// PreferCompactLoops permits amd64 LOOP and PPC64 CTR countdown loops
 	// when register/flag liveness permits them. PPC64 uses a dedicated CTR;
-	// calls or other CTR consumers prevent loop fusion.
+	// calls, other CTR consumers and, in a ContextGoManaged function,
+	// async-safe scopes prevent loop fusion (the Go runtime's preemption
+	// returns through CTR).
 	PreferCompactLoops bool
 	// SkipDeadVarInitializers lets the baseline engine skip a Var's initial
 	// value where nothing reads it before the Var is set: no move into its

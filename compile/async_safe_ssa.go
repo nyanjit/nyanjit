@@ -34,38 +34,38 @@ import (
 // the store, inclusive; and the code after the body. As in the engine,
 // riscv64 instructions that use X31 are safe at their first PC only and
 // none where X31 is live into them, ppc64le instructions that may write R0,
-// CTR or LR or use VSX registers are safe at their first PC only, and 386
-// x87 results are unsafe. A ppc64le program with vector operations or
-// PreferCompactLoops gets no ranges. checkAsyncSafeFrame and
+// CTR or LR or use VSX registers are safe at their first PC only and none
+// where a VMX register or CTR is live (the pipeline scalarizes ppc64le
+// vectors and forms no CTR loop in such a program), and 386 x87 results are
+// unsafe. checkAsyncSafeFrame and
 // ssaAsyncPlan.checkLayout verify the ranges as the engine's checks do.
 
-// ssaAsyncProgram reports whether lowering program for f on architecture
-// through the SSA pipeline honours an async-safe scope: a ContextGoManaged
+// ssaAsyncProgram reports whether lowering program for f through the SSA
+// pipeline honours an async-safe scope: a ContextGoManaged
 // function, this Go release, and a block wholly inside a marked scope.
-func ssaAsyncProgram(program ir.Input, f Func, architecture string) bool {
+func ssaAsyncProgram(program ir.Input, f Func) bool {
 	if !asyncPreemption || f.Context != ContextGoManaged || program == nil {
 		return false
 	}
 	var exits []ir.ScopeExit
 	var control *ir.Control
-	var instructions []ir.Instruction
 	switch p := program.(type) {
 	case *ir.SealedProgram:
 		if p == nil {
 			return false
 		}
-		exits, control, instructions = p.ScopeExits(), p.Control(), p.Instructions()
+		exits, control = p.ScopeExits(), p.Control()
 	case *ir.Program:
 		if p == nil {
 			return false
 		}
-		exits, control, instructions = p.ScopeExits, p.Control, p.Instructions
+		exits, control = p.ScopeExits, p.Control
 	default:
 		c := program.Clone()
 		if c == nil {
 			return false
 		}
-		exits, control, instructions = c.ScopeExits, c.Control, c.Instructions
+		exits, control = c.ScopeExits, c.Control
 	}
 	marked := false
 	for i := range exits {
@@ -74,26 +74,7 @@ func ssaAsyncProgram(program ir.Input, f Func, architecture string) bool {
 	if !marked || control == nil {
 		return false
 	}
-	if architecture == "ppc64le" {
-		// asyncPreempt saves the FPRs, not the VSX registers, and returns
-		// through CTR.
-		if f.PreferCompactLoops {
-			return false
-		}
-		for i := range instructions {
-			if vectorInstruction(&instructions[i]) {
-				return false
-			}
-		}
-	}
 	return slices.Contains(ssaAsyncBlocks(control, exits), true)
-}
-
-// vectorInstruction reports a vector operation, as the engine's hasVector
-// does.
-func vectorInstruction(ins *ir.Instruction) bool {
-	return ins.Type != (ir.Type{}) && (ins.Type.Kind != ir.ScalarKind || ins.Type.Lanes != 1) ||
-		ins.Op >= ir.OpVLoad && ins.Op <= ir.OpVInsertZero || ins.Op == ir.OpVCarrylessMul || batchAScalar(ins.Op)
 }
 
 // ssaAsyncBlocks reports, for each block of control (its segments in step
@@ -330,6 +311,7 @@ func (p *ssaAsyncPlan) ranges(program *physicalProgram, code []byte) []goregiste
 				grain[i] = asyncStart
 			}
 		}
+		p.ppc64Liveness(program, grain, pcs, code)
 	}
 	return asyncMergeRanges(grain, pcs, p.architecture)
 }
@@ -519,4 +501,32 @@ func (p *ssaAsyncPlan) checkLayout(program *physicalProgram, codeBytes int, rang
 		}
 	}
 	return nil
+}
+
+// ppc64Liveness makes each body instruction that VMX state or CTR is live
+// into unsafe (ppc64AsyncLiveness over all of program's instructions).
+func (p *ssaAsyncPlan) ppc64Liveness(program *physicalProgram, grain []uint8, pcs []int, code []byte) {
+	n := program.code.count()
+	units := make([]ppc64Flow, n)
+	for i := range n {
+		ins := program.code.at(i)
+		f := ppc64Flow{start: pcs[i], end: pcs[i+1]}
+		switch ins.Op {
+		case machine.OpJump:
+			f.kind, f.target = flowJump, int(ins.Imm)
+		case machine.OpJumpIf, machine.OpBranchZero, machine.OpBranchBit, machine.OpLoop:
+			f.kind, f.target = flowBranch, int(ins.Imm)
+		case machine.OpJumpTable:
+			f.kind, f.targets = flowTable, ins.Table
+		case machine.OpReturn, machine.OpTailCall, machine.OpJumpRegister:
+			f.kind = flowStop
+		}
+		units[i] = f
+	}
+	live := ppc64AsyncLiveness(units, code)
+	for i := range grain {
+		if live[i] != 0 {
+			grain[i] = asyncNone
+		}
+	}
 }

@@ -155,7 +155,7 @@ func lowerSSA(t Target, program ir.Input, f Func) (*Unit, error) {
 		program = bound
 	}
 	options := t.resolved().options(f)
-	options.asyncSafe = ssaAsyncProgram(program, f, targetArchitecture(options))
+	options.asyncSafe = ssaAsyncProgram(program, f)
 	kind := emitLayoutText
 	if t.resolved().native {
 		kind = emitLayoutNative

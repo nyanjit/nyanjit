@@ -47,11 +47,13 @@ func asyncEnvInt(name string, def int) int {
 }
 
 // asyncFunc is the child's function: ContextGoManaged, Go ABI unless
-// ASYNC_CABI, hardened with ASYNC_HARDEN.
+// ASYNC_CABI, hardened with ASYNC_HARDEN, PreferCompactLoops with
+// ASYNC_COMPACT.
 func asyncFunc() compile.Func {
 	f := compile.Func{ABI: abi.Go, Context: compile.ContextGoManaged, AssumePointerFree: true,
 		Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 1 << 14}}
 	f.Harden = asyncEnv("HARDEN") != ""
+	f.PreferCompactLoops = asyncEnv("COMPACT") != ""
 	if asyncEnv("CABI") != "" {
 		f.ABI = abi.C
 	}
@@ -129,6 +131,10 @@ func asyncTight(b *nyanjit.Builder) {
 	x := b.Var(b.ConstNative(0))
 	var v nyanjit.Var
 	kernel := asyncEnv("KERNEL")
+	if kernel == "vstress" {
+		asyncTightVectors(b, flag, x)
+		return
+	}
 	switch kernel {
 	case "vector":
 		v = b.Var(b.Splat(ir.Vec(2, 64), b.Const(3)))
@@ -159,6 +165,40 @@ func asyncTight(b *nyanjit.Builder) {
 		return
 	}
 	b.Return(b.Get(x))
+}
+
+// asyncTightVectors is asyncTight's ASYNC_KERNEL=vstress: six vector Vars
+// whose temporaries stay live across the loop's scalar work, so that few
+// of its PCs are async-safe on ppc64le (async_safe_vmx.go).
+func asyncTightVectors(b *nyanjit.Builder, flag nyanjit.Value, x nyanjit.Var) {
+	const vectors = 6
+	vec := ir.Vec(2, 64)
+	v := make([]nyanjit.Var, vectors)
+	for k := range v {
+		v[k] = b.Var(b.Splat(vec, b.Const(uint64(k+1))))
+	}
+	y := b.Var(b.Const(0))
+	asyncScope(b)
+	l, done := b.NewLabel(), b.NewLabel()
+	b.Bind(l)
+	b.Branch(b.IsZero(b.Load64(flag)).Not(), done)
+	s := b.Splat(vec, b.CastUnsigned(b.Get(x), 64))
+	tmp := make([]nyanjit.Value, vectors)
+	for k := range tmp {
+		tmp[k] = b.Xor(b.Get(v[k]), s)
+	}
+	// The temporaries feed scalar work, then the Vars.
+	for k := range tmp {
+		b.Set(y, b.Add(b.Get(y), b.Xor(b.ExtractLane(tmp[k], 0), b.Get(y))))
+	}
+	for k := range v {
+		b.Set(v[k], b.Add(tmp[k], tmp[(k+1)%vectors]))
+	}
+	b.Set(x, b.Add(b.Get(x), b.ConstNative(1)))
+	b.Jump(l)
+	b.Bind(done)
+	b.Leave()
+	b.Return(b.Xor(b.Get(x), b.CastNative(b.And(b.Xor(b.Get(y), b.ExtractLane(b.Get(v[0]), 0)), b.Const(0xff)))))
 }
 
 var asyncFlag int64
@@ -251,6 +291,258 @@ var asyncScenarios = map[string]func(t *testing.T){
 	"regs":      asyncRegisters,
 	"stackaddr": asyncStackAddress,
 	"frames":    asyncFrames,
+	"vregs":     asyncVectorRegisters,
+	"countdown": asyncCountdown,
+	"gc2count":  asyncCountdownGC,
+}
+
+// asyncJunk is what asyncClobber loads into vector registers.
+var asyncJunk [32]uint64
+
+// asyncClobber returns a function that fills 16 vector registers with
+// junk from asyncJunk (each call's differs) and stores them back, so that
+// a competitor scribbles over the vector registers a preempted loop might
+// wrongly expect to survive.
+func asyncClobber(t *testing.T) func() {
+	vec := ir.Vec(2, 64)
+	code := asyncBind(t, func(b *nyanjit.Builder) {
+		p := b.ParamNative()
+		v := make([]nyanjit.Value, 16)
+		for k := range v {
+			v[k] = b.VLoad(vec, b.Add(p, b.ConstNative(uint64(16*k))))
+		}
+		s := v[0]
+		for _, x := range v[1:] {
+			s = b.Add(s, x)
+		}
+		for k := range v {
+			b.VStore(b.Add(p, b.ConstNative(uint64(16*k))), b.Xor(v[k], s))
+		}
+		b.Return(b.ConstNative(0))
+	})
+	fn := asyncNative(t, code)
+	seed := uint64(0x9e3779b97f4a7c15)
+	return func() {
+		for k := range asyncJunk {
+			seed ^= seed << 13
+			seed ^= seed >> 7
+			seed ^= seed << 17
+			asyncJunk[k] = seed
+		}
+		fn(uintptr(unsafe.Pointer(&asyncJunk[0])))
+	}
+}
+
+// asyncVectorRegisters keeps six vector Vars and six vector temporaries
+// live across scalar work in one marked block, with a vector load and
+// store, under GOMAXPROCS(1) with a competitor that scribbles over the
+// vector registers (asyncClobber) and a collection every millisecond, and
+// checks the result against a Go model. On ppc64le asyncPreempt saves no
+// VMX register: a safe PC with a vector live gives a wrong result. Run
+// with ASYNC_SEALED for native vectors on every engine.
+func asyncVectorRegisters(t *testing.T) {
+	runtime.GOMAXPROCS(1)
+	debug.SetGCPercent(1)
+	const vectors, ints = 6, 4
+	vec := ir.Vec(2, 64)
+	code := asyncBind(t, func(b *nyanjit.Builder) {
+		n := b.Param()
+		area := nyanjit.StackData[[2]uint64](b)
+		i := b.Var(b.Const(0))
+		v := make([]nyanjit.Var, vectors)
+		for k := range v {
+			v[k] = b.Var(b.Splat(vec, b.Const(uint64(k+1)*0x0101010101010101)))
+		}
+		a := make([]nyanjit.Var, ints)
+		for k := range a {
+			a[k] = b.Var(b.Const(uint64(k + 1)))
+		}
+		asyncScope(b)
+		l, done := b.NewLabel(), b.NewLabel()
+		b.Bind(l)
+		b.Branch(b.Compare(b.Get(i), ir.BranchAboveEqual, n), done)
+		s := b.Splat(vec, b.Get(i))
+		tmp := make([]nyanjit.Value, vectors)
+		for k := range tmp {
+			tmp[k] = b.Xor(b.Get(v[k]), s)
+		}
+		// The temporaries feed the scalar work, so they are live across
+		// it, then the Vars' new values.
+		for k := range a {
+			b.Set(a[k], b.Add(b.Get(a[k]), b.Xor(b.Get(a[(k+1)%ints]), b.ExtractLane(tmp[k], 0))))
+		}
+		m := b.VLoad(vec, area.Addr())
+		for k := range v {
+			x := b.Add(tmp[k], tmp[(k+1)%vectors])
+			if k == 0 {
+				x = b.Add(x, m)
+			}
+			b.Set(v[k], x)
+		}
+		b.VStore(area.Addr(), b.Xor(m, tmp[0]))
+		b.Set(i, b.Add(b.Get(i), b.Const(1)))
+		b.Jump(l)
+		b.Bind(done)
+		b.Leave()
+		x := b.Get(a[0])
+		for _, w := range a[1:] {
+			x = b.Xor(x, b.Get(w))
+		}
+		for _, w := range v {
+			x = b.Xor(x, b.Xor(b.ExtractLane(b.Get(w), 0), b.RotateLeft(b.ExtractLane(b.Get(w), 1), 7)))
+		}
+		x = b.Xor(x, b.Xor(area.At("[0]").Load(), b.RotateLeft(area.At("[1]").Load(), 13)))
+		b.Return(x)
+	})
+	model := func(n uint64) uint64 {
+		var v [vectors][2]uint64
+		var a [ints]uint64
+		var area [2]uint64
+		for k := range v {
+			v[k] = [2]uint64{uint64(k+1) * 0x0101010101010101, uint64(k+1) * 0x0101010101010101}
+		}
+		for k := range a {
+			a[k] = uint64(k + 1)
+		}
+		for i := uint64(0); i < n; i++ {
+			var tmp [vectors][2]uint64
+			for k := range tmp {
+				tmp[k] = [2]uint64{v[k][0] ^ i, v[k][1] ^ i}
+			}
+			for k := range a {
+				a[k] += a[(k+1)%ints] ^ tmp[k][0]
+			}
+			m := area
+			for k := range v {
+				for lane := range 2 {
+					v[k][lane] = tmp[k][lane] + tmp[(k+1)%vectors][lane]
+					if k == 0 {
+						v[k][lane] += m[lane]
+					}
+				}
+			}
+			area = [2]uint64{m[0] ^ tmp[0][0], m[1] ^ tmp[0][1]}
+		}
+		x := a[0]
+		for _, w := range a[1:] {
+			x ^= w
+		}
+		for _, w := range v {
+			x ^= w[0] ^ (w[1]<<7 | w[1]>>57)
+		}
+		return x ^ area[0] ^ (area[1]<<13 | area[1]>>51)
+	}
+	fn := asyncWide(t, code)
+	clobber := asyncClobber(t)
+	var stop atomic.Bool
+	var competitor atomic.Int64
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for !stop.Load() {
+			clobber()
+			competitor.Add(1)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for !stop.Load() {
+			runtime.GC()
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	n := uint64(asyncEnvInt("N", 30_000_000))
+	runtime.Gosched()
+	asyncCalling()
+	before := competitor.Load()
+	start := time.Now()
+	got := fn(n)
+	elapsed := time.Since(start)
+	during := competitor.Load() - before
+	stop.Store(true)
+	wg.Wait()
+	want := model(n)
+	fmt.Printf("RESULT vregs got=%#x want=%#x competitor-during=%d elapsed=%v\n", got, want, during, elapsed)
+	if got != want {
+		t.Fatalf("got %#x, want %#x", got, want)
+	}
+	if asyncEnv("MARK") == "1" && asyncEnv("EXPECT_PREEMPT") != "" && during == 0 {
+		t.Fatalf("the loop was never preempted")
+	}
+}
+
+// asyncCountdownLoop counts a Var down from the parameter to zero, in the
+// loop's scope.
+func asyncCountdownLoop(b *nyanjit.Builder) {
+	n := b.Param()
+	c, x := b.Var(n), b.Var(b.Const(1))
+	asyncScope(b)
+	l := b.NewLabel()
+	b.Bind(l)
+	b.Set(x, b.Add(b.Mul(b.Get(x), b.Const(3)), b.Const(1)))
+	b.Set(c, b.Sub(b.Get(c), b.Const(1)))
+	b.Branch(b.Compare(b.Get(c), ir.BranchNotEqual, b.Const(0)), l)
+	b.Leave()
+	b.Return(b.Get(x))
+}
+
+// asyncCountdownGC starts asyncCountdownLoop with a count that never ends
+// in practice on another goroutine under GOMAXPROCS(2), then collects: the
+// collection completes only if the loop stops for it. The process then
+// exits with the loop still running.
+func asyncCountdownGC(t *testing.T) {
+	runtime.GOMAXPROCS(2)
+	fn := asyncWide(t, asyncBind(t, asyncCountdownLoop))
+	asyncCalling()
+	go fn(1 << 62)
+	time.Sleep(10 * time.Millisecond)
+	start := time.Now()
+	runtime.GC()
+	fmt.Printf("RESULT gc2count GC took %v\n", time.Since(start))
+}
+
+// asyncCountdown runs a loop that counts a Var down to zero, which
+// ASYNC_COMPACT (PreferCompactLoops) makes a CTR loop on ppc64le when it
+// is not marked, under GOMAXPROCS(1) with a competitor and constant
+// collection, and checks the result: asyncPreempt returns through CTR, so
+// a marked loop must not keep its count there.
+func asyncCountdown(t *testing.T) {
+	runtime.GOMAXPROCS(1)
+	fn := asyncWide(t, asyncBind(t, asyncCountdownLoop))
+	var stop atomic.Bool
+	var competitor atomic.Int64
+	var wg sync.WaitGroup
+	asyncCompetitor(&stop, &competitor, &wg)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for !stop.Load() {
+			runtime.GC()
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	n := uint64(asyncEnvInt("N", 300_000_000))
+	runtime.Gosched()
+	asyncCalling()
+	before := competitor.Load()
+	start := time.Now()
+	got := fn(n)
+	elapsed := time.Since(start)
+	during := competitor.Load() - before
+	stop.Store(true)
+	wg.Wait()
+	want := uint64(1)
+	for range n {
+		want = want*3 + 1
+	}
+	fmt.Printf("RESULT countdown got=%#x want=%#x competitor-during=%d elapsed=%v\n", got, want, during, elapsed)
+	if got != want {
+		t.Fatalf("got %#x, want %#x", got, want)
+	}
+	if asyncEnv("MARK") == "1" && asyncEnv("EXPECT_PREEMPT") != "" && during == 0 {
+		t.Fatalf("the loop was never preempted")
+	}
 }
 
 // TestAsyncChild runs the scenario ASYNC_SCENARIO names.
@@ -287,7 +579,6 @@ func asyncRegisters(t *testing.T) {
 	debug.SetGCPercent(1)
 	const vars, fvars, vvars = 16, 8, 4
 	vec := ir.Vec(2, 64)
-	useVectors := asyncEnv("NOVEC") == ""
 	code := asyncBind(t, func(b *nyanjit.Builder) {
 		n := b.Param()
 		area := nyanjit.StackData[[4]uint64](b)
@@ -301,12 +592,9 @@ func asyncRegisters(t *testing.T) {
 		for k := range f {
 			f[k] = b.Var(b.Float64(float64(k) + 0.5))
 		}
-		var v []nyanjit.Var
-		if useVectors {
-			v = make([]nyanjit.Var, vvars)
-			for k := range v {
-				v[k] = b.Var(b.Splat(vec, b.Const(uint64(k)*0x0101010101010101)))
-			}
+		v := make([]nyanjit.Var, vvars)
+		for k := range v {
+			v[k] = b.Var(b.Splat(vec, b.Const(uint64(k)*0x0101010101010101)))
 		}
 		asyncScope(b)
 		l, done := b.NewLabel(), b.NewLabel()
@@ -364,11 +652,9 @@ func asyncRegisters(t *testing.T) {
 			for k := range f {
 				f[k] = f[k]*0.999 + f[(k+1)%fvars]
 			}
-			if useVectors {
-				for k := range v {
-					for lane := range 2 {
-						v[k][lane] += v[(k+1)%vvars][lane] ^ i
-					}
+			for k := range v {
+				for lane := range 2 {
+					v[k][lane] += v[(k+1)%vvars][lane] ^ i
 				}
 			}
 			area[i&3] += i
@@ -384,10 +670,8 @@ func asyncRegisters(t *testing.T) {
 				x ^= uint64(int64(w))
 			}
 		}
-		if useVectors {
-			for _, w := range v {
-				x ^= w[0] ^ (w[1]<<7 | w[1]>>57)
-			}
+		for _, w := range v {
+			x ^= w[0] ^ (w[1]<<7 | w[1]>>57)
 		}
 		for k := range 4 {
 			r := uint(13*k + 1)
@@ -718,30 +1002,39 @@ func TestAsyncPreempt(t *testing.T) {
 		{"gc2/ssa", []string{"ASYNC_SCENARIO=gc2", "ASYNC_MARK=1", "ASYNC_TIER=optimized", ssa}, false, false},
 		{"gmp1/ssa-unmarked", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=0", "ASYNC_TIER=optimized", ssa}, true, false},
 		{"gc2/ssa-unmarked", []string{"ASYNC_SCENARIO=gc2", "ASYNC_MARK=0", "ASYNC_TIER=optimized", ssa}, true, false},
-		// The SSA pipeline's natural route at TierOptimized; on ppc64le
-		// a function with Min, Max or vector operations stays
-		// unpreemptible.
-		{"gmp1/minmax", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=1", "ASYNC_TIER=optimized", "ASYNC_KERNEL=minmax"}, runtime.GOARCH == "ppc64le", false},
-		{"gmp1/vector", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=1", "ASYNC_TIER=optimized", "ASYNC_KERNEL=vector"}, runtime.GOARCH == "ppc64le", false},
+		// The SSA pipeline's natural route at TierOptimized (on ppc64le
+		// the engine lowers vectors natively).
+		{"gmp1/minmax", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=1", "ASYNC_TIER=optimized", "ASYNC_KERNEL=minmax"}, false, false},
+		{"gmp1/vector", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=1", "ASYNC_TIER=optimized", "ASYNC_KERNEL=vector"}, false, false},
 		{"gmp1/minmax-unmarked", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=0", "ASYNC_TIER=optimized", "ASYNC_KERNEL=minmax"}, true, false},
+		// Native vectors in the engine (sealed programs) and Min/Max at
+		// the baseline tier.
+		{"gmp1/vector-sealed", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=1", "ASYNC_SEALED=1", "ASYNC_KERNEL=vector"}, false, false},
+		{"gmp1/vector-sealed-optimized", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=1", "ASYNC_SEALED=1", "ASYNC_TIER=optimized", "ASYNC_KERNEL=vector"}, false, false},
+		{"gc2/vector-sealed", []string{"ASYNC_SCENARIO=gc2", "ASYNC_MARK=1", "ASYNC_SEALED=1", "ASYNC_KERNEL=vector"}, false, false},
+		{"gmp1/vstress-sealed", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=1", "ASYNC_SEALED=1", "ASYNC_KERNEL=vstress"}, false, false},
+		{"gc2/vstress-sealed", []string{"ASYNC_SCENARIO=gc2", "ASYNC_MARK=1", "ASYNC_SEALED=1", "ASYNC_KERNEL=vstress"}, false, false},
+		{"gmp1/vector-sealed-unmarked", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=0", "ASYNC_SEALED=1", "ASYNC_KERNEL=vector"}, true, false},
+		{"gmp1/minmax-baseline", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=1", "ASYNC_KERNEL=minmax"}, false, false},
+		{"gc2/minmax-baseline", []string{"ASYNC_SCENARIO=gc2", "ASYNC_MARK=1", "ASYNC_KERNEL=minmax"}, false, false},
+		// PreferCompactLoops (ppc64le CTR loops).
+		{"gmp1/compact", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=1", "ASYNC_COMPACT=1"}, false, false},
+		{"gmp1/compact-ssa", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=1", "ASYNC_COMPACT=1", "ASYNC_TIER=optimized", ssa}, false, false},
+		{"gc2count/compact", []string{"ASYNC_SCENARIO=gc2count", "ASYNC_MARK=1", "ASYNC_COMPACT=1"}, false, false},
+		{"gc2count/compact-ssa", []string{"ASYNC_SCENARIO=gc2count", "ASYNC_MARK=1", "ASYNC_COMPACT=1", "ASYNC_TIER=optimized", ssa}, false, false},
+		{"gc2count/compact-unmarked", []string{"ASYNC_SCENARIO=gc2count", "ASYNC_MARK=0", "ASYNC_COMPACT=1"}, true, false},
 	}
 	if !testing.Short() {
-		// ppc64le's SSA pipeline keeps a function with vector operations
-		// unpreemptible: its stress runs are scalar.
-		novec := ""
-		if runtime.GOARCH == "ppc64le" {
-			novec = "ASYNC_NOVEC=1"
-		}
 		runs = append(runs,
 			run{"regs/baseline", []string{"ASYNC_SCENARIO=regs", "ASYNC_MARK=1", "ASYNC_EXPECT_PREEMPT=1"}, false, false},
 			run{"regs/optimized", []string{"ASYNC_SCENARIO=regs", "ASYNC_MARK=1", "ASYNC_TIER=optimized", "ASYNC_EXPECT_PREEMPT=1"}, false, false},
 			run{"regs/cabi", []string{"ASYNC_SCENARIO=regs", "ASYNC_MARK=1", "ASYNC_CABI=1", "ASYNC_EXPECT_PREEMPT=1"}, false, false},
 			run{"regs/harden", []string{"ASYNC_SCENARIO=regs", "ASYNC_MARK=1", "ASYNC_HARDEN=1"}, false, true},
 			run{"regs/unmarked", []string{"ASYNC_SCENARIO=regs", "ASYNC_MARK=0", "ASYNC_N=3000000"}, false, false},
-			run{"regs/ssa", []string{"ASYNC_SCENARIO=regs", "ASYNC_MARK=1", "ASYNC_TIER=optimized", "ASYNC_EXPECT_PREEMPT=1", novec, ssa}, false, false},
-			run{"regs/ssa-cabi", []string{"ASYNC_SCENARIO=regs", "ASYNC_MARK=1", "ASYNC_TIER=optimized", "ASYNC_CABI=1", "ASYNC_EXPECT_PREEMPT=1", novec, ssa}, false, false},
-			run{"regs/ssa-harden", []string{"ASYNC_SCENARIO=regs", "ASYNC_MARK=1", "ASYNC_TIER=optimized", "ASYNC_HARDEN=1", novec, ssa}, false, true},
-			run{"regs/ssa-unmarked", []string{"ASYNC_SCENARIO=regs", "ASYNC_MARK=0", "ASYNC_TIER=optimized", "ASYNC_N=3000000", novec, ssa}, false, false},
+			run{"regs/ssa", []string{"ASYNC_SCENARIO=regs", "ASYNC_MARK=1", "ASYNC_TIER=optimized", "ASYNC_EXPECT_PREEMPT=1", ssa}, false, false},
+			run{"regs/ssa-cabi", []string{"ASYNC_SCENARIO=regs", "ASYNC_MARK=1", "ASYNC_TIER=optimized", "ASYNC_CABI=1", "ASYNC_EXPECT_PREEMPT=1", ssa}, false, false},
+			run{"regs/ssa-harden", []string{"ASYNC_SCENARIO=regs", "ASYNC_MARK=1", "ASYNC_TIER=optimized", "ASYNC_HARDEN=1", ssa}, false, true},
+			run{"regs/ssa-unmarked", []string{"ASYNC_SCENARIO=regs", "ASYNC_MARK=0", "ASYNC_TIER=optimized", "ASYNC_N=3000000", ssa}, false, false},
 			run{"stackaddr/baseline", []string{"ASYNC_SCENARIO=stackaddr", "ASYNC_MARK=1"}, false, false},
 			run{"stackaddr/optimized", []string{"ASYNC_SCENARIO=stackaddr", "ASYNC_MARK=1", "ASYNC_TIER=optimized"}, false, false},
 			run{"stackaddr/ssa", []string{"ASYNC_SCENARIO=stackaddr", "ASYNC_MARK=1", "ASYNC_TIER=optimized", ssa}, false, false},
@@ -750,6 +1043,14 @@ func TestAsyncPreempt(t *testing.T) {
 			run{"frames/large-optimized", []string{"ASYNC_SCENARIO=frames", "ASYNC_MARK=1", "ASYNC_AREA=large", "ASYNC_TIER=optimized"}, false, false},
 			run{"frames/small-ssa", []string{"ASYNC_SCENARIO=frames", "ASYNC_MARK=1", "ASYNC_TIER=optimized", ssa}, false, false},
 			run{"frames/large-ssa", []string{"ASYNC_SCENARIO=frames", "ASYNC_MARK=1", "ASYNC_AREA=large", "ASYNC_TIER=optimized", ssa}, false, false},
+			run{"regs/sealed", []string{"ASYNC_SCENARIO=regs", "ASYNC_MARK=1", "ASYNC_SEALED=1", "ASYNC_EXPECT_PREEMPT=1"}, false, false},
+			run{"vregs/sealed", []string{"ASYNC_SCENARIO=vregs", "ASYNC_MARK=1", "ASYNC_SEALED=1", "ASYNC_EXPECT_PREEMPT=1"}, false, false},
+			run{"vregs/sealed-optimized", []string{"ASYNC_SCENARIO=vregs", "ASYNC_MARK=1", "ASYNC_SEALED=1", "ASYNC_TIER=optimized", "ASYNC_EXPECT_PREEMPT=1"}, false, false},
+			run{"vregs/ssa", []string{"ASYNC_SCENARIO=vregs", "ASYNC_MARK=1", "ASYNC_TIER=optimized", "ASYNC_EXPECT_PREEMPT=1", ssa}, false, false},
+			run{"vregs/unmarked", []string{"ASYNC_SCENARIO=vregs", "ASYNC_MARK=0", "ASYNC_SEALED=1", "ASYNC_N=3000000"}, false, false},
+			run{"countdown/compact", []string{"ASYNC_SCENARIO=countdown", "ASYNC_MARK=1", "ASYNC_COMPACT=1", "ASYNC_EXPECT_PREEMPT=1"}, false, false},
+			run{"countdown/compact-ssa", []string{"ASYNC_SCENARIO=countdown", "ASYNC_MARK=1", "ASYNC_COMPACT=1", "ASYNC_TIER=optimized", "ASYNC_EXPECT_PREEMPT=1", ssa}, false, false},
+			run{"countdown/compact-unmarked", []string{"ASYNC_SCENARIO=countdown", "ASYNC_MARK=0", "ASYNC_COMPACT=1", "ASYNC_N=30000000"}, false, false},
 		)
 	}
 	// Under emulation the call itself also runs slower; the control's
@@ -773,8 +1074,10 @@ func TestAsyncPreempt(t *testing.T) {
 			if asyncEmulated() {
 				// Shorter runs of the stress scenarios.
 				switch {
-				case strings.HasPrefix(r.name, "regs/"):
+				case strings.HasPrefix(r.name, "regs/"), strings.HasPrefix(r.name, "vregs/"):
 					env = append(env[:len(env):len(env)], "ASYNC_N=3000000")
+				case strings.HasPrefix(r.name, "countdown/"):
+					env = append(env[:len(env):len(env)], "ASYNC_N=30000000")
 				case strings.HasPrefix(r.name, "stackaddr/"):
 					env = append(env[:len(env):len(env)], "ASYNC_N=5000000", "ASYNC_ROUNDS=5")
 				}

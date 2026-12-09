@@ -2305,7 +2305,9 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	if layoutErr != nil {
 		return emissionArtifact{}, abi.EmissionReport{}, layoutErr
 	}
-	if fuser, ok := target.(machine.LoopFuser); ok && options.PreferCompactLoops {
+	// asyncPreempt returns through CTR: a ppc64le function with async-safe
+	// blocks keeps its loops' compares (async_safe_vmx.go).
+	if fuser, ok := target.(machine.LoopFuser); ok && options.PreferCompactLoops && !(options.asyncSafe && target.Architecture() == "ppc64le") {
 		labels, bound, layoutErr = fuser.FuseLoops(stream.machineStream(), labels, bound)
 		if layoutErr != nil {
 			return emissionArtifact{}, abi.EmissionReport{}, layoutErr

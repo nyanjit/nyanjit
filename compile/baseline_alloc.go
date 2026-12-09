@@ -2367,7 +2367,12 @@ func (e *baselineEngine) fixDefault(b int32) {
 	blk.stateStart = int32(len(a.states))
 	taken := uint64(0)
 	for j := int32(0); j < blk.nparams; j++ {
-		a.states = append(a.states, bEntry{kind: eParam, id: uint32(j), loc: e.pickLocation(e.labelParamBank(b, j), taken, e.labelParamVector(b, j))})
+		vector := e.labelParamVector(b, j)
+		if vector && e.vectorHomesAt(b) {
+			a.states = append(a.states, bEntry{kind: eParam, id: uint32(j), loc: int16(bSlotLoc + e.vectorSlot())})
+			continue
+		}
+		a.states = append(a.states, bEntry{kind: eParam, id: uint32(j), loc: e.pickLocation(e.labelParamBank(b, j), taken, vector)})
 		if l := a.states[len(a.states)-1].loc; l < bSlotLoc {
 			taken |= regBit(int8(l))
 		}
@@ -2453,10 +2458,15 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 	tb := &e.blocks[t]
 	tb.stateStart = int32(len(a.states))
 	taken := uint64(0)
+	// A marked ppc64le block takes every vector in memory
+	// (vectorHomesAt).
+	homes := e.vectorHomesAt(t)
 	for j, v := range args {
 		s := &a.vs[v]
 		loc := int16(-1)
-		if s.reg >= 0 && taken&regBit(s.reg) == 0 && a.pinned&regBit(s.reg) == 0 {
+		if homes && e.isVector(v) {
+			loc = int16(bSlotLoc + e.vectorSlot())
+		} else if s.reg >= 0 && taken&regBit(s.reg) == 0 && a.pinned&regBit(s.reg) == 0 {
 			loc = int16(s.reg)
 		} else {
 			bank := bankGP
@@ -2483,7 +2493,7 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 					continue
 				}
 				s := &a.vs[v]
-				if s.reg < 0 {
+				if s.reg < 0 || homes && e.isVector(v) {
 					continue
 				}
 				loc := int16(s.reg)
@@ -2517,7 +2527,7 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 		}
 	}
 	e.forEachEndPart(a.block, func(p int32) {
-		if !e.partLiveIn(t, p) || !e.partActive(p, tb.first) || e.pinAt(p, t) >= 0 {
+		if !e.partLiveIn(t, p) || !e.partActive(p, tb.first) || e.pinAt(p, t) >= 0 || homes && e.vars[e.partVar[p]].bits == 128 {
 			return
 		}
 		c := a.varCur[p]
@@ -2555,6 +2565,8 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 			}
 			mask, vector := bankMask(bankGP), e.vars[e.partVar[p]].bits == 128
 			switch {
+			case vector && homes:
+				continue
 			case vector:
 				mask = bankMask(bankFP) &^ e.m.vectorLock
 			case e.pinAt(p, t) >= 0 || a.loopCalls[t]:

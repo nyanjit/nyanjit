@@ -32,8 +32,8 @@ import (
 //     encoders' temporary) is tracked by decoding each record: a record that
 //     uses it is safe at its first PC only, and none where X31 is live into
 //     it. ppc64le records that write R0, CTR or LR or use VSX registers are
-//     safe at their first PC only (R0 is zero and CTR dead between records);
-//     a ppc64le function with vectors or CTR loops gets no ranges. The 386
+//     safe at their first PC only (R0 is zero between records), and none
+//     where a VMX register or CTR is live (async_safe_vmx.go). The 386
 //     x87 records of a C float result are unsafe, as is the code after the
 //     load of a C float return value.
 //
@@ -95,11 +95,6 @@ func asyncClobberedRegister(architecture string) int8 {
 // clobbers out of the allocation when a reachable one exists.
 func (e *baselineEngine) prepareAsyncSafe() {
 	if !asyncPreemption || e.f.Context != ContextGoManaged || len(e.scopes) < 2 {
-		return
-	}
-	if e.target.architecture == "ppc64le" && (e.hasVector || e.options.PreferCompactLoops) {
-		// asyncPreempt saves the FPRs, not the VSX registers, and returns
-		// through CTR.
 		return
 	}
 	// Scopes follow their parents: inherit the mark in one pass.
@@ -262,6 +257,7 @@ func (u *baselineUnit) asyncSafeRanges() []goregister.PCRange {
 				grain[i] = asyncStart
 			}
 		}
+		u.asyncPPC64Liveness(grain, pcs)
 	}
 	quantum := 1
 	switch arch {

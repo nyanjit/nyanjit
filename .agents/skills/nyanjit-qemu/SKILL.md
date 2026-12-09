@@ -27,6 +27,10 @@ QEMU_CPU=power8 NYANJIT_CPUS=14-19 .agents/skills/nyanjit-qemu/run.sh ppc64le x/
 - `NYANJIT_VMEM_KB`: default 24000000.
 - `QEMU_CPU`: default `power10` for ppc64le and `max` elsewhere. Gates run
   ppc64le on both `power10` and `power8`.
+- `QEMU_ONE_INSN_PER_TB=1`: one guest instruction per translation block,
+  so signals (async preemption) land at any instruction rather than only at
+  block starts; 3-10 times slower. Children started through binfmt inherit
+  it.
 - `NYANJIT_QEMU_BIN` and `NYANJIT_SYSROOT`: override the paths below.
 
 ## Where things are

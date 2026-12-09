@@ -14,8 +14,10 @@ import "github.com/nyanjit/nyanjit/ir"
 // Every entry to the header initializes CTR, the back edge targets the body
 // after it, and c is zero after the loop as before. Loops with calls, side
 // entries, early exits, other back edges to the header or a CTR loop inside
-// keep their compare. CR0 is dead across records (baseline_ppc64target.go),
-// so dropping the latch's compare strands no reader.
+// keep their compare, as do loops with a block in an async-safe scope,
+// since asyncPreempt returns through CTR. CR0 is dead across records
+// (baseline_ppc64target.go), so dropping the latch's compare strands no
+// reader.
 
 // ctrBranch in the d of a pkJumpIf or pkJumpIfLong makes it BDNZ (the long
 // form: BDZ over a B).
@@ -58,6 +60,12 @@ func (e *baselineEngine) ctrLoops(ps []bPhys) []bPhys {
 			p := &ps[i]
 			inside := i > h && i < j
 			if inside && (occupied[i] || i != k && i != cmp && (ctrForbidden(p) || ctrTouches(p, c))) {
+				valid = false
+				break
+			}
+			if i >= h && i <= j && p.k == pkLabel && p.sub&bLabelAsyncSafe != 0 {
+				// asyncPreempt returns through CTR: a loop in a marked
+				// block keeps its compare (async_safe_vmx.go).
 				valid = false
 				break
 			}

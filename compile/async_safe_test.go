@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -216,9 +215,6 @@ var asyncClobbered = map[string]*regexp.Regexp{
 	"loong64": regexp.MustCompile(`\br30\b`),
 }
 
-// ppc64Vector matches a VSX or VMX instruction in a ppc64le listing.
-var ppc64Vector = regexp.MustCompile(`\b(lxv\w*|stxv\w*|xx\w+|xv\w+|v[a-z]+\w*)\s`)
-
 // asyncSaveRestore matches a prologue's save or an epilogue's restore.
 var asyncSaveRestore = regexp.MustCompile(`\b(str|ldr|stp|ldp|st\.d|ld\.d)\b.*\b(SP|r3)\b`)
 
@@ -271,18 +267,13 @@ func TestAsyncSafeLowering(t *testing.T) {
 							t.Errorf("%s: lowered by the %s pipeline", name, pipeline)
 						}
 						plainListing := asyncListing(t, plain)
-						// ppc64le functions with vector operations (Min and
-						// Max count) stay unpreemptible; scalarized vectors
-						// need not, but the SSA pipeline decides by the
-						// program. Code the
-						// SSA pipeline cannot encode on this host (Go-managed
-						// C calls of another target) is not checked.
+						// On ppc64le no safe PC has a VMX register or CTR
+						// live. Code the SSA pipeline cannot encode on this
+						// host (Go-managed C calls of another target) is not
+						// checked.
 						expect := code != nil
-						if arch == "ppc64le" && (kernel == "vectors" || kernel == "minmax") {
-							expect = len(ranges) != 0
-							if expect && (pipeline == "ssa" || ppc64Vector.MatchString(listing)) {
-								t.Errorf("%s: ranges %v in a function with vector operations\n%s", name, ranges, listing)
-							}
+						if arch == "ppc64le" {
+							checkPPC64Ranges(t, name, listing, ranges)
 						}
 						if expect && len(ranges) == 0 {
 							t.Errorf("%s: no async-safe ranges\n%s", name, listing)
@@ -307,7 +298,9 @@ func TestAsyncSafeLowering(t *testing.T) {
 							if flavor != abi.C && !re.MatchString(plainListing) && !bytes.Equal(code, plainCode) {
 								t.Errorf("%s: the marked code differs without the withheld register", name)
 							}
-						} else if code != nil && !bytes.Equal(code, plainCode) {
+						} else if code != nil && !bytes.Equal(code, plainCode) && !(arch == "ppc64le" && ppc64VMXUse.MatchString(plainListing)) {
+							// A marked ppc64le block keeps vectors in
+							// memory at its entry.
 							t.Errorf("%s: the marked code differs\n%s\n%s", name, plainListing, listing)
 						}
 						if arch == "riscv64" {
@@ -341,14 +334,33 @@ func TestAsyncSafeIgnored(t *testing.T) {
 	}
 }
 
-// TestAsyncSafeCompactLoops checks that a ppc64le function with CTR loops
-// gets no ranges.
+// TestAsyncSafeCompactLoops checks that a marked ppc64le countdown loop
+// with PreferCompactLoops keeps its compare and gets ranges, and that the
+// unmarked one is a CTR loop.
 func TestAsyncSafeCompactLoops(t *testing.T) {
+	if !compile.AsyncPreemption() {
+		t.Skip("async-safe scopes are ignored by this Go release")
+	}
 	f := asyncManaged(abi.Go)
 	f.PreferCompactLoops = true
-	u := asyncUnit(t, compile.TargetSpec{Architecture: "ppc64le"}, f, "pressure", true, false)
-	if r, _, err := compile.AsyncSafeRanges(u); r != nil || err != nil {
-		t.Errorf("ranges %v, %v; want none", r, err)
+	for _, mode := range []string{"baseline", "ssa"} {
+		restore := func() {}
+		if mode == "ssa" {
+			restore = compile.ForceSSA()
+		}
+		spec := compile.TargetSpec{Architecture: "ppc64le", Tier: compile.TierOptimized}
+		plain := asyncUnit(t, spec, f, "countdown", false, false)
+		u := asyncUnit(t, spec, f, "countdown", true, false)
+		restore()
+		if l := asyncListing(t, plain); !strings.Contains(l, "bdnz") {
+			t.Errorf("%s: the unmarked countdown is no CTR loop\n%s", mode, l)
+		}
+		r, _, err := compile.AsyncSafeRanges(u)
+		l := asyncListing(t, u)
+		if len(r) == 0 || err != nil || strings.Contains(l, "bdnz") {
+			t.Errorf("%s: ranges %v, %v; want some, and no CTR loop\n%s", mode, r, err, l)
+		}
+		checkPPC64Ranges(t, mode, l, r)
 	}
 }
 
@@ -425,8 +437,7 @@ func checkRISCV64X31(t *testing.T, name, listing string, ranges []goregister.PCR
 
 // TestAsyncSafeSSAVariants lowers marked kernels through the SSA pipeline
 // with the options that change its layout (hardening, compact loops, loop
-// alignment): the ranges pass both checks, and are present except in a
-// ppc64le function with CTR loops.
+// alignment): the ranges pass both checks, and are present.
 func TestAsyncSafeSSAVariants(t *testing.T) {
 	if !compile.AsyncPreemption() {
 		t.Skip("async-safe scopes are ignored by this Go release")
@@ -454,11 +465,14 @@ func TestAsyncSafeSSAVariants(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%s: %v", name, err)
 				}
-				if want := !(arch == "ppc64le" && variant == "compact"); want != (len(ranges) != 0) {
+				if len(ranges) == 0 {
 					t.Errorf("%s: ranges %v\n%s", name, ranges, asyncListing(t, u))
 				}
 				if arch == "riscv64" {
 					checkRISCV64X31(t, name, asyncListing(t, u), ranges)
+				}
+				if arch == "ppc64le" {
+					checkPPC64Ranges(t, name, asyncListing(t, u), ranges)
 				}
 			}
 		}
@@ -500,9 +514,7 @@ func TestAsyncSafeTemplateFrames(t *testing.T) {
 					if !marked && ranges != nil {
 						t.Errorf("%s: an unmarked frame has ranges %v", name, ranges)
 					}
-					// ppc64le functions with Min or Max stay unpreemptible.
-					required := marked && !(runtime.GOARCH == "ppc64le" && kernel == "minmax")
-					if required && len(ranges) == 0 || fmt.Sprint(ranges) != fmt.Sprint(want) {
+					if marked && len(ranges) == 0 || fmt.Sprint(ranges) != fmt.Sprint(want) {
 						t.Errorf("%s: the Template's ranges %v, the unit's %v", name, ranges, want)
 					}
 				}
