@@ -65,6 +65,7 @@ func main() {
 | --- | --- | --- |
 | [add](examples/add/main.go) | `go run ./examples/add` | Builder, compilation, and `Code.Call`. |
 | [sha256](examples/sha256/main.go) | `go run ./examples/sha256` | Four independent SHA-256 messages in portable SIMD lanes; native SSE2/NEON/LSX shifts and rotations. |
+| [vectors](examples/vectors/main.go) | `go run ./examples/vectors` | AXPY over `int16` slices in `Vec(8, 16)` lanes with a scalar tail, compiled with `VectorsAuto` and `VectorsOff`: equal results, each operation's lowering class and the host's vector instructions. |
 | [scopes](examples/scopes/main.go) | `go run ./examples/scopes` | `Enter`/`Leave`, temporary lifetimes, and exporting a value. |
 | [aggregates](examples/aggregates) | `go run ./examples/aggregates` | Struct, array and slice parameters through `Data` views. |
 | [dctlogo](examples/dctlogo/main.go) | `go run ./examples/dctlogo` | Generated FP64 inverse DCT with square root, cosine, and nested loops. |
@@ -72,6 +73,11 @@ func main() {
 | [snake](examples/snake/main.go) | `go run ./examples/snake` | Game rules built with labels and predicates. |
 | [snake_termbox](examples/snake_termbox/main.go) | `go -C examples/snake_termbox run .` | Interactive rendering and managed Go ABI calls (Linux amd64, arm64 and riscv64). |
 | [stackvm](examples/stackvm/main.go) | `go run ./examples/stackvm` | One stack bytecode and interpreter with backend (`-alloc online` or `batch`) and SSA IR (`-frontend ir`) compilers; `-S -arch riscv64` prints a listing. Unsigned `Div` returns zero for a zero divisor. |
+| [barriers](examples/barriers/main.go) | `go run ./examples/barriers` | `machine.OpBarrier` guarantees and each target's `Policy.Barrier`: a bounds-checked lookup hardened with speculation barriers (`Func.Harden`), and a store-buffering litmus test that `BarrierMemory` forbids. |
+| [writebarrier](examples/writebarrier/main.go) | `go run -tags nyanjit_go_write_barrier ./examples/writebarrier` | `StorePointer` in a `ContextGoManaged` function reversing a Go linked list while the collector runs; every node survives, and `-plain` (`Store64`) loses nodes. Linux amd64 and arm64, Go 1.27. |
+| [preemption](examples/preemption/main.go) | `go run ./examples/preemption` | A call-free spin loop in `Enter(builder.AsyncSafe)` that the runtime preempts under `GOMAXPROCS(1)`, so another goroutine and `runtime.GC` run; `-control` shows the unmarked loop never returning. Go 1.27. |
+| [checkpoints](examples/checkpoints/main.go) | `go run ./examples/checkpoints` | `Checkpoint` and `Resume` as setjmp/longjmp: an error escape from deep recursion of generated C functions, with a key loaded from a per-process secret. |
+| [unwind](examples/unwind/main.go) | `go run ./examples/unwind` | `Unit.FrameTable` rows interleaved with the listing, and the `.eh_frame` CIE and FDE instructions they encode to; `-arch` selects any of the six targets. |
 
 `snake_termbox` is a separate module, keeping `termbox-go` out of the library module. `stackvm` belongs to the root module so both compilation paths share its programs, tests and benchmarks.
 
