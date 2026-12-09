@@ -79,7 +79,7 @@ type bBlock struct {
 	result, resStart   uint32
 	to, other          int32 // labels while recording, blocks after analysis
 	pred               int32
-	scopeEnd           int32 // scope ID active at the end
+	scopeEnd           int32 // index in scopes of the scope active at the end
 	term               ir.ControlTerm
 	nRes               uint8
 	reach              bool
@@ -89,6 +89,7 @@ type bBlock struct {
 	vars               bool // the block reads or writes Vars or label parameters
 	calls              bool // the block contains a call
 	casts              bool // the block contains a widening cast (forwardCasts)
+	async              bool // the block lies wholly inside an async-safe scope (async_safe.go)
 	idom, rpo          int32
 	pre, post          int32
 	stateStart, stateN int32
@@ -140,6 +141,9 @@ type bScope struct {
 	enter, position  int32
 	exportsStart, nx uint32
 	block            int32 // block leaving the scope
+	// asyncSafe is the ScopeExit's mark, and after prepareAsyncSafe also
+	// an enclosing scope's (nested scopes inherit it).
+	asyncSafe bool
 }
 
 // baselineEngine holds one function's records and the reusable state of the
@@ -217,7 +221,10 @@ type baselineEngine struct {
 	fpArith         bool
 	literals        bool // the architecture loads FP constants from a literal pool
 	vectorConsts    bool // a vector record builds a constant: a VConst or a splat of a constant (pinVectors)
-	archID          uint8
+	// async: a reachable block lies wholly inside an async-safe scope
+	// (prepareAsyncSafe).
+	async  bool
+	archID uint8
 	// ptrBits is the target's pointer width, which a native width reads
 	// as (native.go).
 	ptrBits uint8
@@ -365,6 +372,7 @@ func (e *baselineEngine) reset() {
 	e.usedSymbols = nil
 	e.returns, e.partsReturns = 0, 0
 	e.hasVector, e.hasGoCall, e.hasCall, e.hasSyscall, e.hasTable = false, false, false, false, false
+	e.async = false
 	e.frameRecord = false
 	e.memRead, e.memWrite, e.fpArith = false, false, false
 	e.loads, e.stores, e.branches, e.hasFunctionCall = false, false, false, false
@@ -635,6 +643,7 @@ func (e *baselineEngine) segment(seg *ir.Segment) error {
 		}
 		s := &e.scopes[index]
 		s.exportsStart, s.nx, s.block = uint32(len(e.args)), uint32(len(x.Exports)), b
+		s.asyncSafe = x.AsyncSafe
 		for _, v := range x.Exports {
 			if v < 0 || v >= len(e.recs) {
 				return baselineInvalid(-1, 0, "scope %d exports value %d out of range", x.ID, v)

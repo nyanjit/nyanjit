@@ -105,6 +105,7 @@ type originalBaselineEngine struct {
 	fpArith         bool
 	literals        bool // the architecture loads FP constants from a literal pool
 	vectorConsts    bool
+	async           bool
 	archID          uint8
 	ptrBits         uint8
 

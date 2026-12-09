@@ -1206,7 +1206,7 @@ func (pr *variablePromoter) emit() *ir.Program {
 	// Scope exits.
 	out.ScopeExits = make([]ir.ScopeExit, len(p.ScopeExits))
 	for i, exit := range p.ScopeExits {
-		next := ir.ScopeExit{ID: exit.ID, Parent: exit.Parent, Enter: newID[exit.Enter], Position: newID[exit.Position-1] + 1}
+		next := ir.ScopeExit{ID: exit.ID, Parent: exit.Parent, Enter: newID[exit.Enter], Position: newID[exit.Position-1] + 1, AsyncSafe: exit.AsyncSafe}
 		for _, id := range exit.Hidden {
 			if !removed(id) {
 				next.Hidden = append(next.Hidden, newID[id])

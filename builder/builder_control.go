@@ -207,12 +207,12 @@ func (b *Builder) bind(id ir.Label, falseEdge bool) error {
 		// An immediately preceding Enter supplies the scope entry edge.
 		// Otherwise this is an ordinary implicit fallthrough edge.
 		entry := len(b.scopes) > 1 && b.codeLen() == b.scopeStarts[b.scopeID()]+1
-		terminated := b.scopeTerminated[b.scopeID()]
+		flags := b.scopeFlags[b.scopeID()]
 		if _, endErr := b.endControl(controlEnd{term: builderJump, result: -1, to: id, other: -1}); err == nil {
 			err = endErr
 		}
 		if entry {
-			b.scopeTerminated[b.scopeID()] = terminated
+			b.scopeFlags[b.scopeID()] = flags
 		}
 	}
 	b.control.labels[id] = true
@@ -325,7 +325,7 @@ func (b *Builder) endControl(e controlEnd) (ir.Label, error) {
 		err = b.flushStaged()
 	}
 	c := b.control
-	b.scopeTerminated[b.scopeID()] = true
+	b.scopeFlags[b.scopeID()] |= scopeTerminated
 	arity := 0
 	if !c.hasTerm {
 		arity = b.arity

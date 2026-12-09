@@ -27,7 +27,7 @@ import (
 
 // The runtime's write-barrier flag, read by the kernels to report whether
 // a call ran while the GC marked (the flag cannot change during the call:
-// generated code has no safe point).
+// these kernels have no async-safe scope, so no safe point).
 //
 //go:linkname testWriteBarrier runtime.writeBarrier
 var testWriteBarrier struct {

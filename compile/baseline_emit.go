@@ -124,6 +124,7 @@ func (e *baselineEngine) unit() (*Unit, error) {
 	if err := e.analyze(); err != nil {
 		return nil, err
 	}
+	e.prepareAsyncSafe()
 	if err := e.prepareHarden(); err != nil {
 		return nil, err
 	}
@@ -201,6 +202,9 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		s.sizeErr = false
 		return nil, fmt.Errorf("baseline: an operation does not encode: %w", ErrBackendLimit)
 	}
+	// The register asyncPreempt clobbers counts as written: a C entry
+	// saves and restores it (async_safe.go).
+	a.used |= e.asyncClobbers()
 	// Callee-saved registers the body writes, or its calls clobber (a call
 	// whose effect says so), are saved in the frame.
 	saved := (a.used | a.callers) & e.calleeSavedMask()
@@ -272,7 +276,12 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	// The body follows the prologue in place.
 	pro = a.main[start:]
 	body := len(pro)
-	add(bPhys{k: pkLabel, imm: uint64(a.epilogue)})
+	// The labels that begin code after the body end the async-safe walk.
+	var outOfLine uint8
+	if e.async {
+		outOfLine = bLabelOutOfLine
+	}
+	add(bPhys{k: pkLabel, sub: outOfLine, imm: uint64(a.epilogue)})
 	e.calleeSaves(add, pkReload, saved, uint64(saveBase))
 	if frame > 0 {
 		add(bPhys{k: pkFrameLeave, sub: form, imm: uint64(frame)})
@@ -281,14 +290,19 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	for _, tail := range a.tails {
 		// A tail-call epilogue restores as the epilogue does, then leaves
 		// the frame and jumps to the callee (§9).
-		add(bPhys{k: pkLabel, imm: uint64(tail.label)})
+		add(bPhys{k: pkLabel, sub: outOfLine, imm: uint64(tail.label)})
 		e.calleeSaves(add, pkReload, saved, uint64(saveBase))
 		add(bPhys{k: pkTailCall, sub: form, imm: uint64(frame), w: tail.words})
 	}
+	stubs := len(pro)
 	pro = append(pro, a.stubs...)
+	asyncSafe := e.async && e.asyncStubs(pro[stubs:])
 	if splitManaged(&e.options) {
 		// The slow path goes last.
 		for _, p := range split.slow {
+			if p.k == pkLabel {
+				p.sub = outOfLine
+			}
 			add(p)
 		}
 	}
@@ -474,8 +488,8 @@ func (e *baselineEngine) finish() (*Unit, error) {
 			hasCall: e.hasCall, hasGoCall: e.hasGoCall,
 			hasSyscall: e.hasSyscall, hasFunctionCall: e.hasFunctionCall, fpArith: e.fpArith,
 			memRead: e.memRead, memWrite: e.memWrite, loads: e.loads, stores: e.stores,
-			storePointers: e.storePointers,
-			saved:         saved, saveBase: uint64(saveBase),
+			storePointers: e.storePointers, asyncSafe: asyncSafe,
+			saved: saved, saveBase: uint64(saveBase),
 		},
 	}
 	if len(u.paramTypes) == 0 {
@@ -573,6 +587,10 @@ type baselineFacts struct {
 	memRead, memWrite  bool
 	loads, stores      bool
 	storePointers      bool
+	// asyncSafe: block labels carry bLabelAsyncSafe and the first label
+	// after the body bLabelOutOfLine, from which goUnwind derives the
+	// async-safe PC ranges (async_safe.go).
+	asyncSafe bool
 	// saved are the callee-saved registers the prologue stores, to the
 	// slots from saveBase (FrameTable).
 	saved, saveBase uint64

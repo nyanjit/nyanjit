@@ -15,8 +15,9 @@ import (
 // verbatim: the stack areas' contents move with the frame and stay right,
 // but an address of them that the frame keeps in a spill, a home or memory
 // across the call still points into the old stack. Generated frames have
-// no pointer maps and no safe points, so nothing moves the stack between
-// two calls.
+// no pointer maps and no synchronous safe points, and an asynchronous stop
+// at an async-safe point (async_safe.go) never moves or shrinks the stack,
+// so nothing moves the stack between two calls.
 //
 // checkStackAddresses therefore proves that, in a Go-managed function that
 // calls, no value that may hold an address of the function's stack areas

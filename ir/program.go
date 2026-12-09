@@ -29,6 +29,16 @@ type ScopeExit struct {
 	Position int
 	Hidden   []int
 	Exports  []int
+	// AsyncSafe lets the Go runtime preempt the scope's code asynchronously
+	// in a ContextGoManaged function, as it preempts compiled Go code: a
+	// loop without calls then yields to the scheduler, the collector and
+	// stop-the-world operations instead of delaying them until it ends.
+	// Nested scopes inherit it. It is a permission: the code of blocks that
+	// lie wholly inside the scope may be preempted, except compiler
+	// sequences that must not be interrupted (frame entry and exit, write
+	// barriers, out-of-line paths), and lowering may leave any of it
+	// unpreemptible (docs/ir.md §7.1). Other contexts ignore it.
+	AsyncSafe bool
 }
 
 // Program is a mutable target-independent construction/inspection form.
@@ -177,9 +187,18 @@ func (p *Program) Clone() *Program {
 	}
 	for i, exit := range p.ScopeExits {
 		copyProgram.ScopeExits[i] = ScopeExit{ID: exit.ID, Parent: exit.Parent, Enter: exit.Enter, Position: exit.Position,
-			Hidden: append([]int(nil), exit.Hidden...), Exports: append([]int(nil), exit.Exports...)}
+			Hidden: append([]int(nil), exit.Hidden...), Exports: append([]int(nil), exit.Exports...), AsyncSafe: exit.AsyncSafe}
 	}
 	return copyProgram
+}
+
+// scopeMarkers reports whether exit's Enter holds its OpScopeEnter and
+// Position-1 its OpScopeLeave, as lowering needs to find an AsyncSafe
+// scope's blocks.
+func scopeMarkers(code []Instruction, exit ScopeExit) bool {
+	enter, leave := exit.Enter, exit.Position-1
+	return enter < leave && code[enter].Op == OpScopeEnter && code[enter].Imm == uint64(exit.ID) &&
+		code[leave].Op == OpScopeLeave && code[leave].Imm == uint64(exit.ID)
 }
 
 func validateProgram(spec *Program, regionsOut *[]int, nativeOut *bool) error {
@@ -540,6 +559,9 @@ func validateProgram(spec *Program, regionsOut *[]int, nativeOut *bool) error {
 		}
 		if _, duplicate := scopeByID[exit.ID]; duplicate {
 			return invalidRule("scope %d: duplicate ID", exit.ID)
+		}
+		if exit.AsyncSafe && !scopeMarkers(spec.Instructions, exit) {
+			return invalidRule("scope %d: an AsyncSafe scope needs its OpScopeEnter at Enter and its OpScopeLeave before Position", exit.ID)
 		}
 		scopeByID[exit.ID] = exit
 		lastExit = exit.Position

@@ -38,7 +38,7 @@ func (b *Builder) detachCopy() {
 	b.scopeActive = slices.Clone(b.scopeActive)
 	b.captureStarts = slices.Clone(b.captureStarts)
 	b.captureEnds = slices.Clone(b.captureEnds)
-	b.scopeTerminated = slices.Clone(b.scopeTerminated)
+	b.scopeFlags = slices.Clone(b.scopeFlags)
 	if b.captures != nil {
 		m := make(map[int]map[int]int, len(b.captures))
 		for k, v := range b.captures {

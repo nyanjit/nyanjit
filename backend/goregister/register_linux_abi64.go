@@ -321,6 +321,11 @@ func validFrames(layout runtimeLayout, code []byte, frames []Frame) error {
 				return ErrInvalidFrame
 			}
 		}
+		if len(info.AsyncSafe) != 0 {
+			if err := validAsyncSafe(layout, info); err != nil {
+				return err
+			}
+		}
 		if info.Splittable {
 			// The assertion is checked: the function must begin with a
 			// stack check that covers its frame.
@@ -348,7 +353,7 @@ func appendFunctionTables(pctab []byte, info *Frame) ([]byte, functionTables, er
 		points []SPPoint
 	}{
 		{&offsets.pcsp, info.SP},
-		{&offsets.unsafePC, []SPPoint{{PC: 0, Delta: -2}}},
+		{&offsets.unsafePC, unsafePoints(info)},
 		{&offsets.stackPC, []SPPoint{{PC: 0, Delta: 0}}},
 		{&offsets.unknownPC, []SPPoint{{PC: 0, Delta: -1}}},
 	} {
@@ -360,6 +365,58 @@ func appendFunctionTables(pctab []byte, info *Frame) ([]byte, functionTables, er
 		pctab = append(pctab, encoded...)
 	}
 	return pctab, offsets, nil
+}
+
+// asyncPreemptible reports whether frames may register async-safe ranges
+// for the runtime of layout. The runtime contract they rely on (the
+// conditions of isAsyncSafePoint, the registers each asyncPreempt saves,
+// the stores each signal context's pushCall makes below SP, the unwinder's
+// rules for an injected call, and that an asynchronous stop neither moves
+// nor shrinks the stack) is verified for Go 1.27 only. To support another
+// release, check those against its runtime (runtime/preempt.go,
+// preempt_<arch>.s, signal_<arch>.go, traceback.go, stack.go) and widen
+// this test and compile's asyncPreemptionRelease together.
+func asyncPreemptible(layout runtimeLayout) bool { return layout == layout127 }
+
+// validAsyncSafe checks a frame's AsyncSafe ranges: sorted, disjoint,
+// non-empty, at PC-quantum boundaries and inside its code, on a runtime
+// whose preemption protocol is verified.
+func validAsyncSafe(layout runtimeLayout, info *Frame) error {
+	if !asyncPreemptible(layout) {
+		return ErrUnsupported
+	}
+	quantum, end := pcQuantum(), 0
+	for _, r := range info.AsyncSafe {
+		if r.Start < end || r.End <= r.Start || r.End > info.CodeBytes || r.Start%quantum != 0 || r.End%quantum != 0 {
+			return ErrInvalidFrame
+		}
+		end = r.End
+	}
+	return nil
+}
+
+// unsafePoints is a frame's PCDATA_UnsafePoint table: abi.UnsafePointUnsafe
+// (-2) everywhere but its AsyncSafe ranges, which are abi.UnsafePointSafe
+// (-1). Adjacent ranges merge.
+func unsafePoints(info *Frame) []SPPoint {
+	if len(info.AsyncSafe) == 0 {
+		return []SPPoint{{PC: 0, Delta: -2}}
+	}
+	points := make([]SPPoint, 0, 2*len(info.AsyncSafe)+1)
+	at := 0
+	for _, r := range info.AsyncSafe {
+		switch {
+		case r.Start > at:
+			points = append(points, SPPoint{PC: at, Delta: -2}, SPPoint{PC: r.Start, Delta: -1})
+		case len(points) == 0:
+			points = append(points, SPPoint{PC: r.Start, Delta: -1})
+		}
+		at = r.End
+	}
+	if at < info.CodeBytes {
+		points = append(points, SPPoint{PC: at, Delta: -2})
+	}
+	return points
 }
 
 // findFuncTab builds the runtime's findfunctab for functions starting at
@@ -436,8 +493,10 @@ func newJITModule(layout runtimeLayout, code []byte, frames []Frame) (*jitRegist
 		binary.NativeEndian.PutUint32(fn[24:], uint32(tables[i].unknownPC))
 		binary.NativeEndian.PutUint32(fn[28:], 2)          // unsafe point and stack-map index
 		binary.NativeEndian.PutUint32(fn[32:], ^uint32(0)) // no compilation unit
-		fn[41] = 4                                         // abi.FuncFlagAsm: no asynchronous preemption
-		fn[43] = 2                                         // argument and local pointer maps
+		if len(info.AsyncSafe) == 0 {
+			fn[41] = 4 // abi.FuncFlagAsm: no asynchronous preemption
+		}
+		fn[43] = 2 // argument and local pointer maps
 		binary.NativeEndian.PutUint32(fn[44:], uint32(tables[i].unsafePC))
 		binary.NativeEndian.PutUint32(fn[48:], uint32(tables[i].stackPC))
 	}

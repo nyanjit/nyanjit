@@ -26,7 +26,7 @@ func (b *Builder) Var(initial Value) (Var, error) {
 		return Var{}, ErrInvalidFunction
 	}
 	scope := b.scopeID()
-	if b.scopeTerminated[scope] {
+	if b.scopeFlags[scope]&scopeTerminated != 0 {
 		return Var{}, fmt.Errorf("Var: scope %d entry sequence is already terminated: %w", scope, ErrInvalidFunction)
 	}
 	value, err := b.materialize(initial)

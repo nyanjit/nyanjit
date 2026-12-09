@@ -28,9 +28,9 @@ type SymbolResolver func([]machine.Relocation, map[string]uint64) (map[string]ui
 // patches into relocations.
 type Symbols map[string]uint64
 
-// NewTemplate copies code, relocations, parameter widths and frame.SP, and
-// keeps report, an immutable view; nil gives an empty report. Frame metadata
-// is used only when options.GoManaged is true.
+// NewTemplate copies code, relocations, parameter widths, frame.SP and
+// frame.AsyncSafe, and keeps report, an immutable view; nil gives an empty
+// report. Frame metadata is used only when options.GoManaged is true.
 func NewTemplate(code []byte, report abi.Report, relocations []machine.Relocation, options CodeOptions, frame goregister.Frame) *Template {
 	return NewTemplateWithResolver(code, report, relocations, options, frame, nil)
 }
@@ -38,6 +38,7 @@ func NewTemplate(code []byte, report abi.Report, relocations []machine.Relocatio
 // NewTemplateWithResolver adds automatic built-in symbol resolution to a template.
 func NewTemplateWithResolver(code []byte, report abi.Report, relocations []machine.Relocation, options CodeOptions, frame goregister.Frame, resolver SymbolResolver) *Template {
 	frame.SP = append([]goregister.SPPoint(nil), frame.SP...)
+	frame.AsyncSafe = append([]goregister.PCRange(nil), frame.AsyncSafe...)
 	options.Signature = hostSignature(options.Signature).Clone()
 	options.ParameterTypes = append([]reflect.Type(nil), options.ParameterTypes...)
 	options.GoCallTargets = append([]GoCallTarget(nil), options.GoCallTargets...)

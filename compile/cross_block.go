@@ -643,7 +643,7 @@ func threadCrossBlockValues(p *ir.Program, owned bool, storage *threadedStorage)
 		}
 	}
 	for i, exit := range p.ScopeExits {
-		next := ir.ScopeExit{ID: exit.ID, Parent: exit.Parent, Enter: newIndex(exit.Enter), Position: newIndex(exit.Position-1) + 1}
+		next := ir.ScopeExit{ID: exit.ID, Parent: exit.Parent, Enter: newIndex(exit.Enter), Position: newIndex(exit.Position-1) + 1, AsyncSafe: exit.AsyncSafe}
 		for _, id := range exit.Hidden {
 			next.Hidden = append(next.Hidden, newIndex(id))
 		}

@@ -2227,7 +2227,11 @@ func (e *baselineEngine) enterBlock(b int32) {
 	}
 	if b != 0 || e.entryLoops() {
 		// The entry block's label follows the prologue.
-		e.put(bPhys{k: pkLabel, imm: uint64(blk.label)})
+		label := bPhys{k: pkLabel, imm: uint64(blk.label)}
+		if blk.async {
+			label.sub = bLabelAsyncSafe
+		}
+		e.put(label)
 	}
 	if a.vpinned != 0 {
 		a.vvalid = a.vin[b] &^ a.vstart[b]

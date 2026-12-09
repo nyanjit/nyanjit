@@ -851,12 +851,19 @@ func (b *Builder) Carry(value Value) Predicate {
 	return b.okPred(b.inner.Carry(value))
 }
 
+// ScopeOption configures a scope that Enter opens: builder.AsyncSafe marks
+// it async-safe (ir.ScopeExit.AsyncSafe).
+type ScopeOption = builder.ScopeOption
+
 // Enter opens a nested value scope.
 // It also terminates the preceding block when the scope contains a jump or
 // branch, allowing Bind immediately after Enter without an explicit Jump.
-func (b *Builder) Enter() {
+// Options configure the scope: Enter(builder.AsyncSafe) lets the Go runtime
+// preempt its code asynchronously in a ContextGoManaged function; see
+// builder.AsyncSafe.
+func (b *Builder) Enter(options ...ScopeOption) {
 	if b.ready() {
-		b.okDo(b.inner.Enter())
+		b.okDo(b.inner.Enter(options...))
 	}
 }
 

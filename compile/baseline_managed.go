@@ -662,5 +662,9 @@ func (u *baselineUnit) goUnwind() (goUnwindInfo, error) {
 	if u.splitSlow >= 0 {
 		slow = int(u.labels[u.splitSlow])
 	}
-	return goUnwindFromProgram(program, slow)
+	info, err := goUnwindFromProgram(program, slow)
+	if err != nil || !u.facts.asyncSafe {
+		return info, err
+	}
+	return u.asyncSafe(info)
 }

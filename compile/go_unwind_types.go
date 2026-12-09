@@ -8,4 +8,7 @@ type goUnwindInfo struct {
 	CodeBytes  int
 	FrameBytes int
 	SP         []goregister.SPPoint
+	// AsyncSafe are the PC ranges the runtime may preempt asynchronously
+	// (async_safe.go); nil keeps every PC unsafe.
+	AsyncSafe []goregister.PCRange
 }

@@ -50,6 +50,7 @@ func newExecutableTemplate(emission emissionTemplate, report abi.Report, arity i
 	}, goregister.Frame{
 		Name: "nyanjit.generated", CodeBytes: info.CodeBytes,
 		FrameBytes: info.FrameBytes, ArgBytes: argBytes, SP: info.SP, PointerFree: goManaged, Splittable: goManaged && splitPrologues,
+		AsyncSafe: info.AsyncSafe,
 	}, goCallSignatureBindings(resolveMathBindings, signatures, pointerLive))
 }
 

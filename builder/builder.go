@@ -114,16 +114,16 @@ type Builder struct {
 	// ownedStack lists the values owned by the active nested scopes,
 	// innermost last; ownedMarks[i] is where scopes[i+1]'s values start.
 	// Root values never become hidden, so they are not listed.
-	ownedStack      []int
-	ownedMarks      []int
-	scopeActive     []bool
-	scopeTerminated []bool
-	captureStarts   []int
-	captureEnds     []int
-	scopeStarts     []int
-	nextScope       int
-	leaves          []scopeEvent
-	arity           int
+	ownedStack    []int
+	ownedMarks    []int
+	scopeActive   []bool
+	scopeFlags    []scopeFlag
+	captureStarts []int
+	captureEnds   []int
+	scopeStarts   []int
+	nextScope     int
+	leaves        []scopeEvent
+	arity         int
 	// paramEnd is one past the last OpParam.
 	paramEnd int
 	returned bool
@@ -215,7 +215,7 @@ func (b *Builder) initRoot() {
 	}
 	if len(b.scopeActive) == 0 {
 		b.scopeActive = []bool{true}
-		b.scopeTerminated = []bool{false}
+		b.scopeFlags = []scopeFlag{0}
 		b.captureStarts, b.captureEnds = []int{0}, []int{0}
 	}
 }
@@ -224,9 +224,23 @@ func (b *Builder) initRoot() {
 // If the scope contains a jump or branch, Enter also terminates the preceding
 // block. Bind may immediately follow Enter without an explicit Jump.
 // Declare entry parameters before Enter for scopes containing control flow.
-func (b *Builder) Enter() error {
+// Options configure the scope: AsyncSafe marks it async-safe.
+func (b *Builder) Enter(options ...ScopeOption) error {
 	if !b.canAppend() {
 		return ErrInvalidFunction
+	}
+	var flags scopeFlag
+	if len(options) != 0 {
+		var o scopeOptions
+		for _, option := range options {
+			if option == nil {
+				return fmt.Errorf("Enter: nil ScopeOption: %w", ErrInvalidFunction)
+			}
+			option(&o)
+		}
+		if o.asyncSafe {
+			flags |= scopeAsyncSafe
+		}
 	}
 	b.ensureRoot()
 	start := 0
@@ -236,7 +250,7 @@ func (b *Builder) Enter() error {
 	b.nextScope++
 	b.validationEpoch++
 	b.scopeActive = append(b.scopeActive, true)
-	b.scopeTerminated = append(b.scopeTerminated, false)
+	b.scopeFlags = append(b.scopeFlags, flags)
 	b.ownedMarks = append(b.ownedMarks, len(b.ownedStack))
 	if b.seg != nil {
 		b.seg.enterVars = append(b.seg.enterVars, len(b.variables))
@@ -335,7 +349,8 @@ func (b *Builder) Leave(exports ...Value) error {
 	b.ownedMarks = b.ownedMarks[:len(b.ownedMarks)-1]
 	b.scopeActive[current] = false
 	delete(b.captures, current)
-	b.appendLeave(scopeEvent{ID: current, Parent: parent, Enter: b.scopeStarts[current], Position: b.codeLen(), Hidden: hidden, Exports: ids})
+	b.appendLeave(scopeEvent{ID: current, Parent: parent, Enter: b.scopeStarts[current], Position: b.codeLen(), Hidden: hidden, Exports: ids,
+		AsyncSafe: b.scopeFlags[current]&scopeAsyncSafe != 0})
 	b.scopes = b.scopes[:len(b.scopes)-1]
 	b.validationEpoch++
 	return nil

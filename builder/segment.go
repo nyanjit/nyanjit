@@ -120,7 +120,8 @@ func (s *segmentState) recycle(values []valueRecord, labels []bool, labelScopes 
 // buffers, between Builders.
 type scopeFrame struct {
 	scopes, scopeStarts, captureStarts, captureEnds []int
-	scopeActive, scopeTerminated                    []bool
+	scopeActive                                     []bool
+	scopeFlags                                      []scopeFlag
 	variables                                       []ir.Variable
 	initials                                        []int
 	predicateWork                                   []*predicateNode
@@ -131,7 +132,7 @@ type scopeFrame struct {
 func (f scopeFrame) empty() scopeFrame {
 	return scopeFrame{
 		scopes: f.scopes[:0], scopeStarts: f.scopeStarts[:0], captureStarts: f.captureStarts[:0], captureEnds: f.captureEnds[:0],
-		scopeActive: f.scopeActive[:0], scopeTerminated: f.scopeTerminated[:0],
+		scopeActive: f.scopeActive[:0], scopeFlags: f.scopeFlags[:0],
 		variables: f.variables[:0], initials: f.initials[:0],
 		predicateWork: f.predicateWork[:0], predicateIDs: f.predicateIDs[:0], leaveWork: f.leaveWork[:0],
 	}
@@ -159,7 +160,7 @@ func NewSegmentBuilder(emit func(*ir.Segment) error) *Builder {
 	// The root scope's tables reuse an ended Builder's.
 	f := &b.seg.spareFrame
 	b.scopes, b.scopeStarts = append(f.scopes, 0), append(f.scopeStarts, 0)
-	b.scopeActive, b.scopeTerminated = append(f.scopeActive, true), append(f.scopeTerminated, false)
+	b.scopeActive, b.scopeFlags = append(f.scopeActive, true), append(f.scopeFlags, 0)
 	b.captureStarts, b.captureEnds = append(f.captureStarts, 0), append(f.captureEnds, 0)
 	b.variables, b.variableInitials = f.variables, f.initials
 	b.predicateWork, b.predicateIDs, b.leaveWork = f.predicateWork, f.predicateIDs, f.leaveWork
@@ -229,13 +230,13 @@ func (b *Builder) releaseSegment() {
 	}
 	b.seg.recycle(b.values, labels, labelScopes, scopeFrame{
 		scopes: b.scopes, scopeStarts: b.scopeStarts, captureStarts: b.captureStarts, captureEnds: b.captureEnds,
-		scopeActive: b.scopeActive, scopeTerminated: b.scopeTerminated,
+		scopeActive: b.scopeActive, scopeFlags: b.scopeFlags,
 		variables: b.variables, initials: b.variableInitials,
 		predicateWork: b.predicateWork, predicateIDs: b.predicateIDs, leaveWork: b.leaveWork,
 	})
 	b.seg, b.codeSize, b.stackAreas, b.cells = nil, 0, nil, nil
 	b.values, b.scopes, b.scopeStarts, b.control, b.variables, b.captures = nil, nil, nil, nil, nil, nil
-	b.scopeActive, b.scopeTerminated, b.captureStarts, b.captureEnds = nil, nil, nil, nil
+	b.scopeActive, b.scopeFlags, b.captureStarts, b.captureEnds = nil, nil, nil, nil
 	b.ownedStack, b.ownedMarks, b.variableInitials, b.checkedAddresses = nil, nil, nil, nil
 	if arena := b.expressionArena; arena != nil {
 		arena.mu.Lock()

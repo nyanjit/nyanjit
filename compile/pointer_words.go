@@ -8,12 +8,13 @@ import (
 // Go pointers at Go-ABI boundaries (WordPointer words) in a
 // ContextGoManaged function.
 //
-// Generated frames have no pointer maps and are never preempted
-// asynchronously, so the collector finds no pointer in them. A Go pointer
-// the function obtains, a WordPointer result of a Go call, is safe while it
-// is only in a register and no call runs: no collection can start before the
-// function calls again or returns, and a result register the function
-// returns it in is its caller's, which has the maps. checkPointerWords
+// Generated frames have no pointer maps, so the collector finds no pointer
+// in them at a call. A Go pointer the function obtains, a WordPointer result
+// of a Go call, is safe while it is only in a register and no call runs: no
+// collection can start before the function calls again or returns, except
+// at an async-safe point (async_safe.go), where the collector scans the
+// registers and the frame conservatively and so roots it, and a result
+// register the function returns it in is its caller's, which has the maps. checkPointerWords
 // therefore proves, on the function as its front end wrote it (both tiers,
 // with the stack-address check's reading of it), that a pointer-bound value
 //

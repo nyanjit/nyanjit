@@ -44,8 +44,10 @@ import (
 // gcWriteBarrier2 through the call-target register, writes the slots,
 // restores the registers and jumps back to the store. Nothing between the
 // flag's load and the store is a GC safe point: the code makes no other call
-// and has no stack check, and the runtime does not preempt code without
-// function metadata (README, "Go runtime contract").
+// and has no stack check, and the runtime preempts generated code
+// asynchronously only in async-safe ranges, which exclude the fast path and
+// the out-of-line slow path (async_safe.go; README, "Go runtime
+// contract").
 //
 // The registers the allocator sees are unchanged across the operation; only
 // the flags and the scratch registers are written.

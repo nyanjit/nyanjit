@@ -99,7 +99,7 @@ func (b *Builder) Finish() (*ir.SealedProgram, error) {
 	b.expressionWork = nil
 	b.expressionSeen = nil
 	b.predicateWork, b.predicateIDs, b.leaveWork = nil, nil, nil
-	b.variables, b.captures, b.scopeTerminated, b.stackAreas = nil, nil, nil, nil
+	b.variables, b.captures, b.scopeFlags, b.stackAreas = nil, nil, nil, nil
 	b.variableInitials = nil
 	b.resultParts = nil
 	b.cells = nil
