@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 // flagStaircase builds a raw stream whose flag liveness crosses one back

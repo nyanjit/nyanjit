@@ -2,7 +2,7 @@
 
 package abicheck
 
-import "github.com/moriyoshi/nyanjit/backend/abi"
+import "github.com/nyanjit/nyanjit/backend/abi"
 
 // ELFv2 preserves R14–R31 and F14–F31 and keeps the TOC pointer R2 and
 // thread pointer R13; ABIInternal fixes a zero R0, R2, R13 and g (R30). R29

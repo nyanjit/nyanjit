@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/execution"
+	"github.com/nyanjit/nyanjit/backend/execution"
 )
 
 // The frame-pointer chain stays intact through generated frames that the

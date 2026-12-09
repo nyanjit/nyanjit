@@ -3,9 +3,9 @@ package main
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/compile"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/compile"
 )
 
 // BenchmarkPhase splits baseline compile into setup, build (Builder calls,

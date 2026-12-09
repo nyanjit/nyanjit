@@ -3,8 +3,8 @@ package machine
 import (
 	"slices"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 // FloatWrites reports the FP registers a scalar instruction writes on arch:

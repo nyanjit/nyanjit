@@ -1,6 +1,6 @@
 package compile
 
-import "github.com/moriyoshi/nyanjit/backend/machine"
+import "github.com/nyanjit/nyanjit/backend/machine"
 
 // fragmentMeasure keeps the size and flag mask already recorded by a
 // fragment's stream, one word per instruction in control scratch only.

@@ -3,9 +3,9 @@ package arm64
 import (
 	"fmt"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 // Masks (FORMS batch B): a compare yields lanes of all ones or zero, which

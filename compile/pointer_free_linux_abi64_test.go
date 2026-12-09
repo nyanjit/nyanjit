@@ -6,8 +6,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/builder"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/builder"
 )
 
 func TestPrepareGoRequiresPointerFreeAssertion(t *testing.T) {

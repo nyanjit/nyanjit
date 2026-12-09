@@ -5,9 +5,9 @@ import (
 	"runtime"
 	"slices"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/op"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // VectorInfo describes the selected SIMD baseline and estimates operation lowering.

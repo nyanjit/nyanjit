@@ -4,7 +4,7 @@ package goregister_test
 
 import (
 	"errors"
-	"github.com/moriyoshi/nyanjit/backend/goregister"
+	"github.com/nyanjit/nyanjit/backend/goregister"
 	"runtime"
 	"testing"
 )

@@ -4,10 +4,10 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/op"
-	targetloong64 "github.com/moriyoshi/nyanjit/backend/target/loong64"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/op"
+	targetloong64 "github.com/nyanjit/nyanjit/backend/target/loong64"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // TestLoong64BaselineSizes checks the loong64 baseline's computed sizes

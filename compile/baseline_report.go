@@ -1,6 +1,6 @@
 package compile
 
-import "github.com/moriyoshi/nyanjit/backend/abi"
+import "github.com/nyanjit/nyanjit/backend/abi"
 
 // baselineReport is a baseline Unit's report view. The unit builds the
 // report the first time a method is called; Lower and Template need only

@@ -4,10 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/builder"
-	"github.com/moriyoshi/nyanjit/instrument/irconform"
-	"github.com/moriyoshi/nyanjit/instrument/workload"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/builder"
+	"github.com/nyanjit/nyanjit/instrument/irconform"
+	"github.com/nyanjit/nyanjit/instrument/workload"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // buildBothWays runs build once against recording Builders and once against

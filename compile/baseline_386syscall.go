@@ -1,6 +1,6 @@
 package compile
 
-import "github.com/moriyoshi/nyanjit/ir"
+import "github.com/nyanjit/nyanjit/ir"
 
 // i386SyscallRegs are the Linux INT 0x80 registers of the number and the
 // six arguments.

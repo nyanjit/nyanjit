@@ -1,8 +1,8 @@
 package i386
 
 import (
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
 // slotAddressOperands returns the base register and displacement of spill

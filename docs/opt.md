@@ -116,7 +116,7 @@ if err != nil {
 defer code.Close()
 ```
 
-Import `github.com/moriyoshi/nyanjit/opt` alongside `nyanjit`, `compile` and
+Import `github.com/nyanjit/nyanjit/opt` alongside `nyanjit`, `compile` and
 `backend/abi`. The same sealed result may be compiled for different targets
 and tiers. `compile` does not import `opt`; passes belong to the caller's
 front end, rather than to `compile.Func`.

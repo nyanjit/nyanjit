@@ -4,7 +4,7 @@ package execution
 
 import (
 	"errors"
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 	"reflect"
 	"testing"
 )

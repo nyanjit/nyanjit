@@ -1,6 +1,6 @@
 package arm64
 
-import "github.com/moriyoshi/nyanjit/backend/machine"
+import "github.com/nyanjit/nyanjit/backend/machine"
 
 // DSB SY; ISB is Arm's speculation barrier for cores without FEAT_SB: no
 // later instruction executes speculatively past it.

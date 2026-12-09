@@ -3,7 +3,7 @@ package compile
 import (
 	"sync"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
 // Allocation reads entry geometry; public reports get separately owned data.

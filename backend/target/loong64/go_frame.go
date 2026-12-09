@@ -1,8 +1,8 @@
 package loong64
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/goregister"
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/goregister"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 // GoFrame describes a laid-out LA64 function to the Go runtime unwinder.

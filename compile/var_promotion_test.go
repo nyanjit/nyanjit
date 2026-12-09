@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/builder"
-	"github.com/moriyoshi/nyanjit/instrument/irinterp"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/builder"
+	"github.com/nyanjit/nyanjit/instrument/irinterp"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // promotionPolicies are the policies the pass runs with: the per-block

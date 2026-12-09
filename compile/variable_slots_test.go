@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	builder "github.com/moriyoshi/nyanjit/builder"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	builder "github.com/nyanjit/nyanjit/builder"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // slotTestProgram declares roots root Vars, then siblings sibling scopes with

@@ -6,8 +6,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/compile"
 )
 
 // errorClass names the sentinel an error from compile.Lower wraps.

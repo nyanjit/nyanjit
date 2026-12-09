@@ -1,6 +1,6 @@
 package riscv64
 
-import "github.com/moriyoshi/nyanjit/backend/machine"
+import "github.com/nyanjit/nyanjit/backend/machine"
 
 // OpTailCall leaves the frame, restoring ra, and jumps through t6 (x31), the
 // C call target, with jalr x0.

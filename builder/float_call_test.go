@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // TestCallRecordsSignature records the call's Signature on the instruction

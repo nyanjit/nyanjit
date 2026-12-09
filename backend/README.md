@@ -1,6 +1,6 @@
 # NyanJIT backend toolkit
 
-`github.com/moriyoshi/nyanjit/backend` holds NyanJIT's lower layers as a
+`github.com/nyanjit/nyanjit/backend` holds NyanJIT's lower layers as a
 separate Go module. A project with its own IR (a bytecode VM, a wasm or DSL
 compiler, a regex engine) can use them without NyanJIT's IR, Builder or
 `compile`.
@@ -24,7 +24,7 @@ documented in the [main README](../README.md#what-is-nyanjit).
 | `cpuprofile` | Host ISA feature discovery. |
 
 This module does not require the main module
-(`github.com/moriyoshi/nyanjit`), and no package here, tests included, imports
+(`github.com/nyanjit/nyanjit`), and no package here, tests included, imports
 `ir`, `builder`, `compile` or the root package. The main module checks both
 with `instrument/imports_test.go`. Tests that need compiled IR live in the
 main module (for example `compile/goregister_*_test.go`).

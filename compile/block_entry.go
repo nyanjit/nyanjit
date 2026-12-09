@@ -1,6 +1,6 @@
 package compile
 
-import "github.com/moriyoshi/nyanjit/ir"
+import "github.com/nyanjit/nyanjit/ir"
 
 // blockEntry is a block's entry contract: where each label parameter is
 // when the block starts, and the constant homes live there. Every edge into

@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	n "github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/compile"
+	n "github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/execution"
+	"github.com/nyanjit/nyanjit/compile"
 )
 
 // Additional L1 leaf regressions enforce all four ABI/stack configurations

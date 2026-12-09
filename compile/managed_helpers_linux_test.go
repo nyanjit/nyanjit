@@ -5,8 +5,8 @@ package compile_test
 import (
 	"runtime"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/compile"
 )
 
 // Shared by managed execution tests and lowering-only contract tests. Keep

@@ -1,8 +1,8 @@
 package compile
 
 import (
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 // recordImplicitWrites adds architecture expansion registers to the emitter's

@@ -1,8 +1,8 @@
 package compile
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Test-only exports for package compile_test. Tests that use fixtures built

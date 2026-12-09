@@ -1,6 +1,6 @@
 package compile
 
-import "github.com/moriyoshi/nyanjit/backend"
+import "github.com/nyanjit/nyanjit/backend"
 
 // appendFinalizers appends a segment's Finalizers to the function's list. A
 // list that comes whole from one segment is kept as it is, without a copy:

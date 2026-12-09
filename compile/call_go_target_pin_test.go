@@ -3,8 +3,8 @@ package compile
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // callGoThroughNarrowCast is a 64-bit Var whose Get, cast to 32 bits, is a

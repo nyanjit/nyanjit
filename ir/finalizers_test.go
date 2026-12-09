@@ -3,8 +3,8 @@ package ir_test
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // TestFinalizersShared checks that Clone, Seal and SealedProgram share one

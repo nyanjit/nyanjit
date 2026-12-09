@@ -3,11 +3,11 @@ package compile
 import (
 	"reflect"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/backend/goregister"
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/execution"
+	"github.com/nyanjit/nyanjit/backend/goregister"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 // emissionTemplate is a unit's encoded body: bytes, relocations, the report

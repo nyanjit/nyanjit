@@ -6,7 +6,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Var promotion turns Vars into SSA values before cross-block threading.

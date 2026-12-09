@@ -1,6 +1,6 @@
 package machine
 
-import "github.com/moriyoshi/nyanjit/backend/op"
+import "github.com/nyanjit/nyanjit/backend/op"
 
 // ComparisonMode specifies how the operands establish comparison flags.
 // Equality comparisons need no ordering interpretation.

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/regalloc"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/regalloc"
 )
 
 // compilers lower the same bytecode through both backend allocators and IR.

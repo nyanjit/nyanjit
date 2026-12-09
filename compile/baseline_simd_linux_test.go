@@ -5,11 +5,11 @@ package compile_test
 import (
 	"testing"
 
-	n "github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/compile"
-	"github.com/moriyoshi/nyanjit/instrument/irinterp"
-	"github.com/moriyoshi/nyanjit/ir"
+	n "github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/instrument/irinterp"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // TestBaselineNativeVectorPressure runs, at the baseline tier, vectors

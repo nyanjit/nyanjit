@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/execution"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Execute the byte retry plan directly so the fallback's truncation, endian

@@ -6,10 +6,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Float passing (the WordFloat words of the entry Signature and of OpCallC

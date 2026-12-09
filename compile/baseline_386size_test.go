@@ -3,9 +3,9 @@ package compile
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/op"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // TestI386BaselineSizes checks the 386 baseline's computed sizes against the

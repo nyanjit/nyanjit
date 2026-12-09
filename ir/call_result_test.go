@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
 // callResultProgram returns x + f(x)'s first result, and the call's other

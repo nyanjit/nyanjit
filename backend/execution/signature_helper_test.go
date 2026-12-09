@@ -1,6 +1,6 @@
 package execution
 
-import "github.com/moriyoshi/nyanjit/backend/abi"
+import "github.com/nyanjit/nyanjit/backend/abi"
 
 // signatureFor describes parameters of widths bits, those marked in marks
 // (bit i, as floatMarks packs them) WordFloat and the others WordUnsigned,

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/moriyoshi/nyanjit/e2e/harness"
+	"github.com/nyanjit/nyanjit/e2e/harness"
 )
 
 func main() {

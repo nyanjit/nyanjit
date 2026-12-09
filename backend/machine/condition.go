@@ -1,6 +1,6 @@
 package machine
 
-import "github.com/moriyoshi/nyanjit/backend/op"
+import "github.com/nyanjit/nyanjit/backend/op"
 
 // Flag branches are allocated-machine conditions, never source comparisons.
 const (

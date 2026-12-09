@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"math"
 
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 // The split prologue operations (OpStackCheck, OpMoreStack) follow Go's

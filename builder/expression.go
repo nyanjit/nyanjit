@@ -1,7 +1,7 @@
 package builder
 
 import (
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 	"sync"
 )
 

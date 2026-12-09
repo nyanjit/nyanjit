@@ -2,7 +2,7 @@
 
 package abicheck
 
-import "github.com/moriyoshi/nyanjit/backend/abi"
+import "github.com/nyanjit/nyanjit/backend/abi"
 
 // The psABI preserves s0–s11 (X8, X9, X18–X27) and fs0–fs11 (F8, F9,
 // F18–F27) and never allocates gp (X3) or tp (X4); ABIInternal fixes gp, tp

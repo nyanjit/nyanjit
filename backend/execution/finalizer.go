@@ -5,7 +5,7 @@ import (
 	"sync"
 	"weak"
 
-	"github.com/moriyoshi/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend"
 )
 
 // finalizerOwner counts the open Codes that share one Finalizers list. The

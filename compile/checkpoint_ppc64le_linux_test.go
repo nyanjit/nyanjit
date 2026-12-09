@@ -8,11 +8,11 @@ import (
 	"testing"
 	"unsafe"
 
-	n "github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/execution"
-	targetppc64 "github.com/moriyoshi/nyanjit/backend/target/ppc64"
-	"github.com/moriyoshi/nyanjit/ir"
+	n "github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/execution"
+	targetppc64 "github.com/nyanjit/nyanjit/backend/target/ppc64"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // ppcRaw assembles native ppc64le code: instructions, and raw words for

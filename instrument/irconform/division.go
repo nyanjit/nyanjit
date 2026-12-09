@@ -3,7 +3,7 @@ package irconform
 import (
 	"math"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 var divisionSemantics = []struct {

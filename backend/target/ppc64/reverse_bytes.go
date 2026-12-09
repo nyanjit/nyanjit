@@ -1,9 +1,9 @@
 package ppc64
 
 import (
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 // CanReverseBytes reports byte reversal at every width, with rotate/insert

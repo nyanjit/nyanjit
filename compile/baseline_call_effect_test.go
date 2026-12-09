@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/builder"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/builder"
 )
 
 // TestBaselineCallEffectSavesCalleeSaved checks that a C entry whose call's

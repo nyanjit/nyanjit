@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
 // Block identifies a block of a ProgramBuilder.

@@ -1,6 +1,6 @@
 package ir
 
-import "github.com/moriyoshi/nyanjit/backend/abi"
+import "github.com/nyanjit/nyanjit/backend/abi"
 
 // validWord reports whether w is a well-formed boundary word: an integer of
 // 8 to 64 bits or native, a binary32 or binary64 float, or a native, 32-bit

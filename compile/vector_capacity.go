@@ -1,6 +1,6 @@
 package compile
 
-import "github.com/moriyoshi/nyanjit/ir"
+import "github.com/nyanjit/nyanjit/ir"
 
 // instructionCapacity bounds successful legalization without building a
 // second program. Native operations cost one instruction per 128-bit piece;

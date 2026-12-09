@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
 // TestNativeWordsAreHostWords checks that a Signature from SignatureOf,

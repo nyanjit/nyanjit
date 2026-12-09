@@ -3,8 +3,8 @@
 package execution_test
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/execution"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/execution"
 	"os"
 	"testing"
 	"unsafe"

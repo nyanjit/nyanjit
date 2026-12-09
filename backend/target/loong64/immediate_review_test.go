@@ -4,10 +4,10 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/op"
-	"github.com/moriyoshi/nyanjit/backend/target/loong64"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend/target/loong64"
 )
 
 func TestImmediateOutOfRangeRejected(t *testing.T) {

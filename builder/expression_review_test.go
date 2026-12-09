@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/moriyoshi/nyanjit/builder"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/builder"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func TestDeferredOuterLeavesCapturedOnce(t *testing.T) {

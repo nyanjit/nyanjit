@@ -2,7 +2,7 @@ nyanjit
 Copyright 2026 Moriyoshi Koizumi
 
 This product includes software developed by Moriyoshi Koizumi
-(https://github.com/moriyoshi/nyanjit).
+(https://github.com/nyanjit/nyanjit).
 
 This product uses PureGo (github.com/ebitengine/purego) for foreign calls
 and callbacks on supported platforms.

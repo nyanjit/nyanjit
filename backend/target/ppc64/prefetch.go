@@ -1,8 +1,8 @@
 package ppc64
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 // prefetch expands OpPrefetch to dcbt 0, rA or dcbtst 0, rA.

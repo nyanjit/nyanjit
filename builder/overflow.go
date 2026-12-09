@@ -3,7 +3,7 @@ package builder
 import (
 	"fmt"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Overflow tests signed overflow of the Add, Sub or Mul that defined value: the

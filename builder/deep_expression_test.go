@@ -3,7 +3,7 @@ package builder_test
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/builder"
+	"github.com/nyanjit/nyanjit/builder"
 )
 
 // Sharing both inputs must not turn validation into an exponential tree walk,

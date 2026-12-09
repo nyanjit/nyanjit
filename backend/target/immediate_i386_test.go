@@ -8,11 +8,11 @@ import (
 
 	"golang.org/x/arch/x86/x86asm"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/op"
-	"github.com/moriyoshi/nyanjit/backend/target/i386"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend/target/i386"
 )
 
 // i386ShortImmediate reports whether imm is a sign-extended byte.

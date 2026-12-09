@@ -9,7 +9,7 @@ import (
 	"testing"
 	"unsafe"
 
-	"github.com/moriyoshi/nyanjit/backend/execution"
+	"github.com/nyanjit/nyanjit/backend/execution"
 )
 
 type agreementRecursive []agreementRecursive

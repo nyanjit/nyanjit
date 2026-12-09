@@ -3,7 +3,7 @@ package builder
 import (
 	"fmt"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // builderTailCall ends a block with ir.TermTailCall.

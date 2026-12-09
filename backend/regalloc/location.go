@@ -1,6 +1,6 @@
 package regalloc
 
-import "github.com/moriyoshi/nyanjit/backend/abi"
+import "github.com/nyanjit/nyanjit/backend/abi"
 
 // ValueLocation is a virtual value's spill and incoming argument position.
 // Incoming offsets are relative to the stack pointer at function entry.

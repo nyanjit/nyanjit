@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 
-	"github.com/moriyoshi/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend"
 )
 
 // ErrUnboundSymbol means a symbol load has no binding.

@@ -4,8 +4,8 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 // ElideDeadFlags implements machine.FlagElider. When no path reads the

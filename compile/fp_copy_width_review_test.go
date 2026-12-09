@@ -3,9 +3,9 @@ package compile
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func TestFPBankCopyUsesConsumerWidth(t *testing.T) {

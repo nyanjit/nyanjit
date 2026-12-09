@@ -4,10 +4,10 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/target/loong64"
-	"github.com/moriyoshi/nyanjit/backend/target/riscv64"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/target/loong64"
+	"github.com/nyanjit/nyanjit/backend/target/riscv64"
 )
 
 func TestLoong64GoClobbersR21(t *testing.T) {

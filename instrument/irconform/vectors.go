@@ -1,6 +1,6 @@
 package irconform
 
-import "github.com/moriyoshi/nyanjit/ir"
+import "github.com/nyanjit/nyanjit/ir"
 
 // vectorSize holds two source vectors of up to 256 bits at offsets 0 and 32
 // and the destination at offset 64.

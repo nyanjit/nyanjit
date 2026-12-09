@@ -8,7 +8,7 @@ package builder
 // replaced with harmless values so no path can fault.
 
 import (
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 	"math"
 )
 

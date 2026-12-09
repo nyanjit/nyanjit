@@ -1,11 +1,11 @@
 package compile
 
 import (
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/regalloc"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/regalloc"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // The 386 expansions on the regalloc.Allocator protocol. A 64-bit integer is

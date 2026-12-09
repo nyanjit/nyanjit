@@ -3,9 +3,9 @@ package amd64
 import (
 	"fmt"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 func (Policy) CanCountZeros(op op.Opcode, w uint8) bool {

@@ -3,9 +3,9 @@ package compile_test
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/compile"
-	"github.com/moriyoshi/nyanjit/instrument/workload"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/instrument/workload"
 )
 
 func TestVectorReportSnapshotsAreIndependent(t *testing.T) {

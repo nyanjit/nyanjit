@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
 // TestNativeWidthWords checks that the Architecture-taking functions read a

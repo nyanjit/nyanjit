@@ -1,8 +1,8 @@
 package irconform
 
 import (
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // vectorVarCases keep vectors and masks of each vector type in Vars across

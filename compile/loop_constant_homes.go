@@ -5,8 +5,8 @@ import (
 	"os"
 	"slices"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 type loopConstantKey struct {

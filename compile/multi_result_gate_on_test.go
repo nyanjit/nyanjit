@@ -2,7 +2,7 @@
 
 package compile_test
 
-import "github.com/moriyoshi/nyanjit/compile"
+import "github.com/nyanjit/nyanjit/compile"
 
 // Several Go-ABI result words beyond the registers are a backend limit in
 // a build that returns several (compile's multipleGoResults).

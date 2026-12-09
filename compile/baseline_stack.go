@@ -3,7 +3,7 @@ package compile
 import (
 	"fmt"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // baselineStack lays out a function's stack areas in the baseline engine.

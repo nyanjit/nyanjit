@@ -5,7 +5,7 @@ import (
 	"os"
 	"runtime"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 	"golang.org/x/sys/cpu"
 )
 

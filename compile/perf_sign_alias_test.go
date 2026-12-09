@@ -3,9 +3,9 @@
 package compile_test
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/instrument/workload"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/instrument/workload"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // signAliasPrefix is the length of signAliases' flag-free prefix per tail

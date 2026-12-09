@@ -4,7 +4,7 @@ import (
 	byteorder "encoding/binary"
 	"math"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // floatLanePairs are the lanes of the float inputs of vector batch A: equal

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	builder "github.com/moriyoshi/nyanjit/builder"
+	builder "github.com/nyanjit/nyanjit/builder"
 )
 
 func TestVarScopeAndTypeErrors(t *testing.T) {

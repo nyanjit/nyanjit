@@ -5,8 +5,8 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 // ElideDeadFlags implements machine.FlagElider. An addition, increment or

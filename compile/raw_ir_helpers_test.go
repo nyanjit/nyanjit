@@ -1,7 +1,7 @@
 package compile_test
 
 import (
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // rawIR wraps an ir.ProgramBuilder for tests of raw-IR block parameters,

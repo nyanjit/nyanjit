@@ -3,8 +3,8 @@
 package abicheck
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/execution"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/execution"
 )
 
 // cdecl preserves EBX, ESI, EDI and EBP; the stack-based Go ABI fixes only

@@ -1,8 +1,8 @@
 package amd64
 
 import (
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 // floatCompareForm is the flag test that decides a float condition after

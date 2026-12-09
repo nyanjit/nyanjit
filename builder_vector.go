@@ -1,8 +1,8 @@
 package nyanjit
 
 import (
-	"github.com/moriyoshi/nyanjit/builder"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/builder"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // VMask is a logical boolean per vector lane.

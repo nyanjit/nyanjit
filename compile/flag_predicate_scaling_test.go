@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 // signAliasProgram defines 8n values, then n sign extensions that alias a

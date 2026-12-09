@@ -1,6 +1,6 @@
 package builder
 
-import "github.com/moriyoshi/nyanjit/ir"
+import "github.com/nyanjit/nyanjit/ir"
 
 // ShiftLeftBy shifts by an unsigned Value count. Counts at least the value
 // width produce zero.

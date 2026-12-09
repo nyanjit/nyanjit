@@ -3,7 +3,7 @@ package builder
 import (
 	"fmt"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Prefetch hints that address will soon be read (ir.PrefetchRead) or written

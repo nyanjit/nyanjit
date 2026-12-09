@@ -1,6 +1,6 @@
 package irconform
 
-import "github.com/moriyoshi/nyanjit/ir"
+import "github.com/nyanjit/nyanjit/ir"
 
 // block is one label and its segment in a hand-written control program.
 // Operands are absolute value indices; end holds the terminator fields.

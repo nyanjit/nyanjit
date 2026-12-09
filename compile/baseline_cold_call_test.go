@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	n "github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	n "github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // coldCallBuild builds a loop over four Vars, which pinVars pins, followed

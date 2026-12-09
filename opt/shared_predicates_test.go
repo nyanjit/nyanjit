@@ -6,10 +6,10 @@ import (
 	"reflect"
 	"testing"
 
-	n "github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/instrument/irinterp"
-	"github.com/moriyoshi/nyanjit/ir"
-	"github.com/moriyoshi/nyanjit/opt"
+	n "github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/instrument/irinterp"
+	"github.com/nyanjit/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/opt"
 )
 
 // The branch segment leaves an inner scope; all inserted labels must be in

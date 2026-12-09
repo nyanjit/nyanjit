@@ -1,6 +1,6 @@
 package builder
 
-import "github.com/moriyoshi/nyanjit/ir"
+import "github.com/nyanjit/nyanjit/ir"
 
 // Checked addresses are borrows confined to one straight-line checked block.
 // Neither control edges nor mutable storage may extend the borrow's lifetime.

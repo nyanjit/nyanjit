@@ -1,7 +1,7 @@
 package riscv64
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 // OpJumpTable clamps the index into B without a branch and jumps through a

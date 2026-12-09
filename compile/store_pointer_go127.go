@@ -5,7 +5,7 @@ package compile
 import (
 	"unsafe"
 
-	"github.com/moriyoshi/nyanjit/backend/goregister"
+	"github.com/nyanjit/nyanjit/backend/goregister"
 )
 
 // The write barrier's runtime protocol, verified for Go 1.27 on linux/amd64

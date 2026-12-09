@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-const module = "github.com/moriyoshi/nyanjit"
+const module = "github.com/nyanjit/nyanjit"
 
 // moduleRoot returns the main module's source directory. go test runs this
 // binary in its package directory; the E2E matrix runs it from elsewhere,

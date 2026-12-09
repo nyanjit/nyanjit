@@ -9,7 +9,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // bindSymbols substitutes Func.Constants before selection so target

@@ -1,6 +1,6 @@
 package compile
 
-import "github.com/moriyoshi/nyanjit/ir"
+import "github.com/nyanjit/nyanjit/ir"
 
 // terminateSwitch lowers block b's TermSwitch to a compare tree, as the
 // optimized tier does (switch_lower.go): one unsigned bounds comparison sends

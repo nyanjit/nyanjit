@@ -1,10 +1,10 @@
 package compile
 
 import (
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	targetloong64 "github.com/moriyoshi/nyanjit/backend/target/loong64"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	targetloong64 "github.com/nyanjit/nyanjit/backend/target/loong64"
 )
 
 type loong64Target struct {

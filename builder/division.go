@@ -3,7 +3,7 @@ package builder
 import (
 	"fmt"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // SetDivisionSemantics sets what later Div, DivSigned, Rem and RemSigned

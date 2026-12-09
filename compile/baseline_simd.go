@@ -5,10 +5,10 @@ import (
 	"runtime"
 	"slices"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/op"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Native vectors in the baseline engine (arm64, amd64, loong64 and ppc64le). The legalizer

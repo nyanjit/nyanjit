@@ -10,12 +10,12 @@ import (
 	"testing"
 	"unsafe"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/backend/goregister"
-	"github.com/moriyoshi/nyanjit/compile"
-	"github.com/moriyoshi/nyanjit/instrument/irinterp"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/execution"
+	"github.com/nyanjit/nyanjit/backend/goregister"
+	"github.com/nyanjit/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/instrument/irinterp"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func narrowCallGoTarget(x uint32) uint64 { return uint64(x)*0x9e3779b97f4a7c15 ^ 0xffff0000ffff0000 }

@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // SegmentRecorder keeps copies of a segment Builder's segments and

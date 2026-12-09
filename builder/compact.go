@@ -1,6 +1,6 @@
 package builder
 
-import "github.com/moriyoshi/nyanjit/ir"
+import "github.com/nyanjit/nyanjit/ir"
 
 // tightCopy transfers an exactly sized backing array into a sealed program.
 // Merely clipping capacity would still keep the complete old allocation alive.

@@ -1,8 +1,8 @@
 package compile
 
 import (
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/regalloc"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/regalloc"
 )
 
 // allocationProgram presents one selected program to regalloc.Residency: a

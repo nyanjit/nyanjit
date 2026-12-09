@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func shuffleProgram(typ ir.Type, data []byte) *ir.Program {

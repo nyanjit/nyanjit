@@ -1,6 +1,6 @@
 package arm64
 
-import "github.com/moriyoshi/nyanjit/backend"
+import "github.com/nyanjit/nyanjit/backend"
 
 // CanReverseBytes reports native byte reversal at every width: REV for 64
 // and 32 bits and REV16 for 16.

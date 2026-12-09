@@ -1,6 +1,6 @@
 package i386
 
-import "github.com/moriyoshi/nyanjit/backend/machine"
+import "github.com/nyanjit/nyanjit/backend/machine"
 
 func (e *ByteAssembler) SymbolInstruction(i machine.Instruction) {
 	if !e.require(validInstructionRegisters(i)) {

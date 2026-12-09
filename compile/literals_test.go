@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/compile"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/compile"
 )
 
 func TestFloatLiteralPoolListings(t *testing.T) {

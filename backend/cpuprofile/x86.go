@@ -2,8 +2,8 @@ package cpuprofile
 
 import (
 	"encoding/binary"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/execution"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/execution"
 	"golang.org/x/sys/cpu"
 	"runtime"
 	"slices"

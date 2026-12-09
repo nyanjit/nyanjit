@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
 // scalingShape builds a Function of size n with eight registers.

@@ -5,12 +5,12 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/op"
-	targetarm64 "github.com/moriyoshi/nyanjit/backend/target/arm64"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/op"
+	targetarm64 "github.com/nyanjit/nyanjit/backend/target/arm64"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // arm64BaselineArch is the baseline engine's arm64 part. It encodes through

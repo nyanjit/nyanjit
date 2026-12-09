@@ -5,10 +5,10 @@ package varfuzz
 import (
 	"errors"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/goregister"
-	"github.com/moriyoshi/nyanjit/compile"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/goregister"
+	"github.com/nyanjit/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // lowerUnit resolves spec and lowers p.

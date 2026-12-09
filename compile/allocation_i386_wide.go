@@ -1,8 +1,8 @@
 package compile
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/regalloc"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/regalloc"
 )
 
 // The 386 expansions of a 64-bit division and of the conversions between a

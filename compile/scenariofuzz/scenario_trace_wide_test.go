@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/execution"
+	"github.com/nyanjit/nyanjit/backend/execution"
 )
 
 func TestScenarioRecorderWide(t *testing.T) {

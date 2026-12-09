@@ -26,8 +26,8 @@ import (
  "path/filepath"
  "runtime"
  "sync"
- "github.com/moriyoshi/nyanjit/backend/abi"
- "github.com/moriyoshi/nyanjit/ir"
+ "github.com/nyanjit/nyanjit/backend/abi"
+ "github.com/nyanjit/nyanjit/ir"
 )
 var perfListingSeen = struct{sync.Mutex; keys map[[32]byte]bool}{keys:make(map[[32]byte]bool)}
 func perfCapture(input ir.Input,o abi.CompileOptions,mode string) {

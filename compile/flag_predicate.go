@@ -1,8 +1,8 @@
 package compile
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // flagBranchPlan is a comparison that the surviving arithmetic flags can decide.

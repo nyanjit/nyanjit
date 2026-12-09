@@ -6,12 +6,12 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/op"
-	targetloong64 "github.com/moriyoshi/nyanjit/backend/target/loong64"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/op"
+	targetloong64 "github.com/nyanjit/nyanjit/backend/target/loong64"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // loong64BaselineArch is the baseline engine's loong64 part. It encodes

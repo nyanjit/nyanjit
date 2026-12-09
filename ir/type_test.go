@@ -1,7 +1,7 @@
 package ir_test
 
 import (
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 	"testing"
 )
 

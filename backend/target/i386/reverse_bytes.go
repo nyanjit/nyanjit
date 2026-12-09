@@ -1,6 +1,6 @@
 package i386
 
-import "github.com/moriyoshi/nyanjit/backend"
+import "github.com/nyanjit/nyanjit/backend"
 
 // CanReverseBytes reports native byte reversal of one word: BSWAP for 32
 // bits and ROL by 8 for 16. Selection reverses a 64-bit pair as two words.

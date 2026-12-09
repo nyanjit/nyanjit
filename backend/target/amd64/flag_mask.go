@@ -1,6 +1,6 @@
 package amd64
 
-import "github.com/moriyoshi/nyanjit/backend/machine"
+import "github.com/nyanjit/nyanjit/backend/machine"
 
 // ModifiedFlags reports the baseline modified Sign/Zero/Carry mask without
 // constructing arithmetic provenance. Operand validation belongs to encoding.

@@ -1,6 +1,6 @@
 package loong64
 
-import "github.com/moriyoshi/nyanjit/backend/machine"
+import "github.com/nyanjit/nyanjit/backend/machine"
 
 // LoongArch defines no speculation barrier. Loongson states that its cores
 // mitigate bounds-check bypass internally, but that is not an ISA contract.

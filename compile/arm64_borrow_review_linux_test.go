@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/compile"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/backend/execution"
+	"github.com/nyanjit/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func subtractImmediateBranch(t *testing.T, width uint8, immediate uint64, predicate string) *execution.Code {

@@ -1,6 +1,6 @@
 package amd64
 
-import "github.com/moriyoshi/nyanjit/backend/machine"
+import "github.com/nyanjit/nyanjit/backend/machine"
 
 // OpTailCall leaves the frame and jumps through R11, the C call target. As
 // CallC does, it clears AL, the vector-register count of a variadic callee.

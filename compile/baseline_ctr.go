@@ -1,6 +1,6 @@
 package compile
 
-import "github.com/moriyoshi/nyanjit/ir"
+import "github.com/nyanjit/nyanjit/ir"
 
 // CTR countdown loops (ppc64le, PreferCompactLoops), as targetppc64's
 // FuseLoops selects them for the optimized tier: a loop whose latch is

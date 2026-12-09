@@ -1,6 +1,6 @@
 package compile_test
 
-import "github.com/moriyoshi/nyanjit/ir"
+import "github.com/nyanjit/nyanjit/ir"
 
 // Historical selection/validation fixtures inspect and mutate raw snapshots.
 // Performance fixtures and immutable-program contract tests use sealed inputs.

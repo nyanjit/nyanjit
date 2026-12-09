@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	targetppc64 "github.com/moriyoshi/nyanjit/backend/target/ppc64"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	targetppc64 "github.com/nyanjit/nyanjit/backend/target/ppc64"
 )
 
 // Frame tables (Unit.FrameTable) come from the unit's final physical code,

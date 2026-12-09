@@ -1,6 +1,6 @@
 package machine
 
-import "github.com/moriyoshi/nyanjit/backend/op"
+import "github.com/nyanjit/nyanjit/backend/op"
 
 // FlagFact describes the value and operands whose arithmetic established a
 // surviving CPU flag. A fact is valid only until another instruction changes

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 	"golang.org/x/arch/arm64/arm64asm"
 )
 

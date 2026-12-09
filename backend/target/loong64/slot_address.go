@@ -1,8 +1,8 @@
 package loong64
 
 import (
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 // SlotAddress implements OpSlotAddress: dst gets the address of spill slot

@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 func LiteralSize(ins machine.Instruction) int {

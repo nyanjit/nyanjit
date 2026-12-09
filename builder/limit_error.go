@@ -3,7 +3,7 @@ package builder
 import (
 	"fmt"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // limitError is a numeric backend limit the Builder checks while building. It

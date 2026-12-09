@@ -1,6 +1,6 @@
 package compile
 
-import "github.com/moriyoshi/nyanjit/ir"
+import "github.com/nyanjit/nyanjit/ir"
 
 // initializeVariables gives each source Var its legalized Vars: one per
 // native piece for a vector the baseline engine keeps whole (pieceType),

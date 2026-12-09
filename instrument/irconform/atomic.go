@@ -1,8 +1,8 @@
 package irconform
 
 import (
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 var atomicOperations = []ir.Opcode{ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap}

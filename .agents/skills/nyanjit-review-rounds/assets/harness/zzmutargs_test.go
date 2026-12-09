@@ -14,7 +14,7 @@ import (
 	"runtime/debug"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func zzNonValue(op ir.Opcode) bool {

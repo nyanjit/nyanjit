@@ -2,7 +2,7 @@ package builder
 
 import (
 	"fmt"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Var identifies mutable storage owned by one Builder scope.

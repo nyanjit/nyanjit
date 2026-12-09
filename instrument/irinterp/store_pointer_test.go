@@ -5,8 +5,8 @@ import (
 	"testing"
 	"unsafe"
 
-	"github.com/moriyoshi/nyanjit/instrument/irinterp"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/instrument/irinterp"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 var storePointerSink any

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
 func TestCallRacesClose(t *testing.T) {

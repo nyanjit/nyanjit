@@ -1,6 +1,6 @@
 package irconform
 
-import "github.com/moriyoshi/nyanjit"
+import "github.com/nyanjit/nyanjit"
 
 // nanPayloads are NaNs with payloads and both signs, quiet and signaling,
 // which sign operations must keep exactly.

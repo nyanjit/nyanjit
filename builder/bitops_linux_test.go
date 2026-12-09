@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/compile"
 )
 
 func applyScalarShift(b *Builder, operation op, value Value, count uint8) (Value, error) {

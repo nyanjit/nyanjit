@@ -3,17 +3,17 @@ package compile_test
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/target/amd64"
-	"github.com/moriyoshi/nyanjit/backend/target/arm64"
-	"github.com/moriyoshi/nyanjit/backend/target/i386"
-	"github.com/moriyoshi/nyanjit/backend/target/loong64"
-	"github.com/moriyoshi/nyanjit/backend/target/ppc64"
-	"github.com/moriyoshi/nyanjit/backend/target/riscv64"
-	"github.com/moriyoshi/nyanjit/compile"
-	"github.com/moriyoshi/nyanjit/instrument/workload"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/target/amd64"
+	"github.com/nyanjit/nyanjit/backend/target/arm64"
+	"github.com/nyanjit/nyanjit/backend/target/i386"
+	"github.com/nyanjit/nyanjit/backend/target/loong64"
+	"github.com/nyanjit/nyanjit/backend/target/ppc64"
+	"github.com/nyanjit/nyanjit/backend/target/riscv64"
+	"github.com/nyanjit/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/instrument/workload"
 )
 
 func TestRegisterSetsCannotChangeCompilation(t *testing.T) {

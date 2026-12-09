@@ -1,8 +1,8 @@
 package workload
 
 import (
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Chain applies n integer operations to eight rotating accumulators, so

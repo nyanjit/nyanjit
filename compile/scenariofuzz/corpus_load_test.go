@@ -7,8 +7,8 @@ import (
 	"io"
 	"os"
 
-	"github.com/moriyoshi/nyanjit/compile"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 type scenarioCorpusRecord struct {

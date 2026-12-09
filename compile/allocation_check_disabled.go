@@ -3,7 +3,7 @@
 package compile
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/regalloc"
+	"github.com/nyanjit/nyanjit/backend/regalloc"
 )
 
 const allocationCheckEnabled = false

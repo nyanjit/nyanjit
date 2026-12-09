@@ -6,15 +6,15 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/goregister"
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/target/amd64"
-	"github.com/moriyoshi/nyanjit/backend/target/arm64"
-	"github.com/moriyoshi/nyanjit/backend/target/i386"
-	"github.com/moriyoshi/nyanjit/backend/target/loong64"
-	"github.com/moriyoshi/nyanjit/backend/target/ppc64"
-	"github.com/moriyoshi/nyanjit/backend/target/riscv64"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/goregister"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/target/amd64"
+	"github.com/nyanjit/nyanjit/backend/target/arm64"
+	"github.com/nyanjit/nyanjit/backend/target/i386"
+	"github.com/nyanjit/nyanjit/backend/target/loong64"
+	"github.com/nyanjit/nyanjit/backend/target/ppc64"
+	"github.com/nyanjit/nyanjit/backend/target/riscv64"
 )
 
 // TestSplitCheckCovers decodes every target's stack check, as its encoder

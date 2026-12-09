@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/regalloc"
+	"github.com/nyanjit/nyanjit/backend/regalloc"
 )
 
 func TestSplitIntegerWords(t *testing.T) {

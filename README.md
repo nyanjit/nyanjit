@@ -1,7 +1,7 @@
 # NyanJIT
 
-[![CI](https://github.com/moriyoshi/nyanjit/actions/workflows/ci.yml/badge.svg)](https://github.com/moriyoshi/nyanjit/actions/workflows/ci.yml)
-[![Linux E2E](https://github.com/moriyoshi/nyanjit/actions/workflows/e2e-linux.yml/badge.svg)](https://github.com/moriyoshi/nyanjit/actions/workflows/e2e-linux.yml)
+[![CI](https://github.com/nyanjit/nyanjit/actions/workflows/ci.yml/badge.svg)](https://github.com/nyanjit/nyanjit/actions/workflows/ci.yml)
+[![Linux E2E](https://github.com/nyanjit/nyanjit/actions/workflows/e2e-linux.yml/badge.svg)](https://github.com/nyanjit/nyanjit/actions/workflows/e2e-linux.yml)
 
 <img src="assets/nyanjit-logo-29x23-large.png" width="324" />
 
@@ -26,7 +26,7 @@ NyanJIT is meant to be embedded: as a JIT in an interpreter, query engine, emula
 ## Getting started
 
 ```sh
-go get github.com/moriyoshi/nyanjit
+go get github.com/nyanjit/nyanjit
 ```
 
 ```go
@@ -36,9 +36,9 @@ import (
     "fmt"
     "log"
 
-    "github.com/moriyoshi/nyanjit"
-    "github.com/moriyoshi/nyanjit/backend/abi"
-    "github.com/moriyoshi/nyanjit/compile"
+    "github.com/nyanjit/nyanjit"
+    "github.com/nyanjit/nyanjit/backend/abi"
+    "github.com/nyanjit/nyanjit/compile"
 )
 
 func main() {
@@ -257,7 +257,7 @@ Integer values carry a width of 8, 16, 32, 64 or 128 bits, or are native: `Param
 
 Floating point values are IEEE 754 bit patterns in ordinary `Value`s. `Float32` and `Float64` create constants. `FAdd`, `FSub`, `FMul` and `FDiv` operate on two matching 32- or 64-bit values. Use `ParamBits(32)` or `ParamBits(64)` for inputs, pass their bits to `Code.Call`, and reinterpret the returned bits with `math.Float32frombits` or `math.Float64frombits`. By default, ABI boundaries pass these bit patterns as integers. For native floating-point parameters and results, declare `abi.WordFloat` words: `ParamWord` and `Results` for an entry, and the `abi.Signature` of `Call` for an outgoing call (see [Call boundaries](#call-boundaries-signatures)).
 
-For example, with `math` and `github.com/moriyoshi/nyanjit/backend/execution` added to the imports from the getting-started example:
+For example, with `math` and `github.com/nyanjit/nyanjit/backend/execution` added to the imports from the getting-started example:
 
 ```go
 b := nyanjit.NewBuilder()

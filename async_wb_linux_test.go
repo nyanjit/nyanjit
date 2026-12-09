@@ -13,8 +13,8 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // The write barrier in an async-safe loop: a stop between the flag's load

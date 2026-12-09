@@ -6,8 +6,8 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/backend/goregister"
+	"github.com/nyanjit/nyanjit/backend/execution"
+	"github.com/nyanjit/nyanjit/backend/goregister"
 )
 
 func TestRegister386PointerFreeLeaf(t *testing.T) {

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // FuzzScopedVars checks scoped mutable variables against one AST interpreter.

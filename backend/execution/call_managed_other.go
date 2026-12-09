@@ -2,7 +2,7 @@
 
 package execution
 
-import "github.com/moriyoshi/nyanjit/backend/abi"
+import "github.com/nyanjit/nyanjit/backend/abi"
 
 // callManagedEntry enters Go-managed code through the ordinary trampolines,
 // which already follow Go's frame convention on these targets and hold its

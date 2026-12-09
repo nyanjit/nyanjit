@@ -732,7 +732,7 @@ func (h *Harness) goPackages(ctx context.Context, t Target) ExecResult {
 
 func (h *Harness) goPackageCommand(ctx context.Context, t Target, pkg string, args ...string) ExecResult {
 	for _, module := range nestedModules {
-		path := "github.com/moriyoshi/nyanjit/" + module
+		path := "github.com/nyanjit/nyanjit/" + module
 		if pkg == path || strings.HasPrefix(pkg, path+"/") {
 			args = append([]string{"-C", module}, args...)
 			break

@@ -1,6 +1,6 @@
 package nyanjit
 
-import "github.com/moriyoshi/nyanjit/builder"
+import "github.com/nyanjit/nyanjit/builder"
 
 // ValueCell returns a read-only Data view of *v in host Go layout. T may be a
 // pointer-free scalar, struct or array (as StackData accepts). The address is

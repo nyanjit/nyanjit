@@ -3,8 +3,8 @@ package ppc64
 import (
 	"sort"
 
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 const everyFlag = machine.FlagSign | machine.FlagZero | machine.FlagCarry

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/compile"
 )
 
 func TestVectorsExample(t *testing.T) {

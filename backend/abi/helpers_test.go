@@ -1,6 +1,6 @@
 package abi_test
 
-import "github.com/moriyoshi/nyanjit/backend/abi"
+import "github.com/nyanjit/nyanjit/backend/abi"
 
 // unsignedWords returns n WordUnsigned words of bits each.
 func unsignedWords(n int, bits uint8) []abi.Word {

@@ -1,7 +1,7 @@
 package loong64
 
 import (
-	"github.com/moriyoshi/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend"
 )
 
 func validOnesCount(w uint8, d, s backend.Register) bool {

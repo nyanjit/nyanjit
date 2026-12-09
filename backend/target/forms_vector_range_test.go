@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend"
 )
 
 // TestDocumentedFormsRejectUpperVectors renumbers every vector operand of

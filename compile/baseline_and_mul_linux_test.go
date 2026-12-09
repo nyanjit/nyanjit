@@ -5,11 +5,11 @@ package compile_test
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/compile"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/execution"
+	"github.com/nyanjit/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 var andMulInputs = []uint64{0, 1, 2, 3, 0xff, 0x100, 0xff00, 0x7fffffff, 0x80000000, 0xffffffff, 1 << 32, 1 << 63, 0x123456789abcdef0, ^uint64(0)}

@@ -1,8 +1,8 @@
 package amd64
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 // Float lanes (FORMS batch B) with SSE2: binary32 (PS forms) or binary64 (PD

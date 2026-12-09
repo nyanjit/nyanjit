@@ -1,6 +1,6 @@
 package builder
 
-import "github.com/moriyoshi/nyanjit/ir"
+import "github.com/nyanjit/nyanjit/ir"
 
 // MulHigh returns the upper half of the full unsigned product of
 // equal-width integers x and y.

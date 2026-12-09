@@ -3,7 +3,7 @@ package compile
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 func TestScratchDropsOversizedBuffers(t *testing.T) {

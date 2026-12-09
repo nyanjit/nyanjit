@@ -1,6 +1,6 @@
 package compile
 
-import "github.com/moriyoshi/nyanjit/builder"
+import "github.com/nyanjit/nyanjit/builder"
 
 // oneValue returns the single result Value of a call.
 func oneValue(values []builder.Value, err error) (builder.Value, error) {

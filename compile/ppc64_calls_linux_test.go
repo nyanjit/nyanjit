@@ -15,13 +15,13 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/target/ppc64"
-	"github.com/moriyoshi/nyanjit/compile"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/execution"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/target/ppc64"
+	"github.com/nyanjit/nyanjit/compile"
 )
 
 func ppcNativeCode(t *testing.T, instructions ...ppc64.Instruction) []byte {

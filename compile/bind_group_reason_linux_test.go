@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/builder"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/execution"
+	"github.com/nyanjit/nyanjit/builder"
 )
 
 // TestBindGroupSaysWhy checks that BindGroup's ErrInvalidCodeOptions names

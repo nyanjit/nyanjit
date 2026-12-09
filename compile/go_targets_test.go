@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend/execution"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 type countedGoTargetSource struct {

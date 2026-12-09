@@ -4,7 +4,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/cpuprofile"
+	"github.com/nyanjit/nyanjit/backend/cpuprofile"
 	"golang.org/x/sys/cpu"
 )
 

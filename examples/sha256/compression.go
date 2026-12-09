@@ -2,8 +2,8 @@ package main
 
 import (
 	"encoding/binary"
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 var roundConstants = [...]uint32{

@@ -1,8 +1,8 @@
 package irconform
 
 import (
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // flagCases branch on the result of arithmetic right after it, so a target

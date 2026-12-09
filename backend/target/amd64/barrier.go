@@ -1,6 +1,6 @@
 package amd64
 
-import "github.com/moriyoshi/nyanjit/backend/machine"
+import "github.com/nyanjit/nyanjit/backend/machine"
 
 // LFENCE does not dispatch later instructions until earlier ones complete
 // when the processor is configured for it (some AMD parts need an MSR set by

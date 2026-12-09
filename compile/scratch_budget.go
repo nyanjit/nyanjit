@@ -3,8 +3,8 @@ package compile
 import (
 	"slices"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 type scratchDiscard struct {

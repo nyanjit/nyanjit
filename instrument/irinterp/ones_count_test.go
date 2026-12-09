@@ -3,7 +3,7 @@ package irinterp_test
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // OpOnesCount counts the set bits of its width, checked against a bit loop.

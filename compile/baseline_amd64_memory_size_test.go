@@ -3,9 +3,9 @@ package compile
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	targetamd64 "github.com/moriyoshi/nyanjit/backend/target/amd64"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	targetamd64 "github.com/nyanjit/nyanjit/backend/target/amd64"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // TestAMD64FoldedMemorySize checks amd64FoldedMemorySize against the

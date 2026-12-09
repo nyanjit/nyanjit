@@ -1,6 +1,6 @@
 package riscv64
 
-import "github.com/moriyoshi/nyanjit/backend/machine"
+import "github.com/nyanjit/nyanjit/backend/machine"
 
 // No ratified RISC-V instruction stops speculation; memory fences do not, and
 // FENCE.I only happens to on some cores. FENCE.I is in RV64G (Zifencei).

@@ -3,8 +3,8 @@ package amd64
 import (
 	"fmt"
 
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 // expansionStep is one instruction of a fixed expansion. A short branch's

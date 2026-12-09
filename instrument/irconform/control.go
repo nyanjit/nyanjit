@@ -4,8 +4,8 @@ import (
 	"math"
 	"strconv"
 
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func built(build func(b *nyanjit.Builder)) func() (*ir.SealedProgram, error) {

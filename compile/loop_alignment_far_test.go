@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 // TestLoopAlignmentFarLiteralAddress exercises the real 16 MiB ARM64 address

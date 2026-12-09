@@ -5,10 +5,10 @@ import (
 	mathbits "math/bits"
 	"slices"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/regalloc"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/regalloc"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Variable homes on the regalloc.Allocator protocol. A home register belongs

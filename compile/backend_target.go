@@ -6,9 +6,9 @@ import (
 	"runtime"
 	"slices"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/cpuprofile"
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/cpuprofile"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 func targetArchitecture(options compileOptions) string {

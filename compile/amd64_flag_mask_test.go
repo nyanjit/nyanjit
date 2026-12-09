@@ -3,10 +3,10 @@ package compile
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	targetamd64 "github.com/moriyoshi/nyanjit/backend/target/amd64"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	targetamd64 "github.com/nyanjit/nyanjit/backend/target/amd64"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func TestAMD64CachedMaskMatchesCPUFacts(t *testing.T) {

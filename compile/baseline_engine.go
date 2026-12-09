@@ -6,11 +6,11 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/op"
-	"github.com/moriyoshi/nyanjit/backend/sequence"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend/sequence"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // The baseline tier (TierBaseline) compiles a function without building SSA.

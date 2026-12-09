@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
 // TestTargetCacheNormalizesCPUNames checks that CPU profiles differing only in

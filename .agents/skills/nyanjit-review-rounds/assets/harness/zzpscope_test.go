@@ -5,8 +5,8 @@ package varfuzz
 import (
 	"math/rand"
 
-	n "github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	n "github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Scope/loop-heavy generator with mixed-width entry parameters (8/16/32/64/

@@ -1,6 +1,6 @@
 package machine
 
-import "github.com/moriyoshi/nyanjit/backend"
+import "github.com/nyanjit/nyanjit/backend"
 
 // ResourceClass distinguishes general registers from independently modified
 // architectural state. A Resource is an effect identity, not an allocator slot.

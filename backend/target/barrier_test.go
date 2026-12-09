@@ -5,13 +5,13 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/target/amd64"
-	"github.com/moriyoshi/nyanjit/backend/target/arm64"
-	"github.com/moriyoshi/nyanjit/backend/target/i386"
-	"github.com/moriyoshi/nyanjit/backend/target/loong64"
-	"github.com/moriyoshi/nyanjit/backend/target/ppc64"
-	"github.com/moriyoshi/nyanjit/backend/target/riscv64"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/target/amd64"
+	"github.com/nyanjit/nyanjit/backend/target/arm64"
+	"github.com/nyanjit/nyanjit/backend/target/i386"
+	"github.com/nyanjit/nyanjit/backend/target/loong64"
+	"github.com/nyanjit/nyanjit/backend/target/ppc64"
+	"github.com/nyanjit/nyanjit/backend/target/riscv64"
 )
 
 // Encodings were checked against Go's disassembler (cmd/objdump).

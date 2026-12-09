@@ -1,8 +1,8 @@
 package i386
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 // ModifiedFlags reports the same modified Sign/Zero/Carry mask as FlagFacts

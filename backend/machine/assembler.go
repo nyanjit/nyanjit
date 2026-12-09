@@ -3,8 +3,8 @@ package machine
 import (
 	"errors"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 var ErrUnsupportedOperation = errors.New("machine: assembler does not support operation")

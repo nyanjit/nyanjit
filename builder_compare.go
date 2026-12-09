@@ -1,6 +1,6 @@
 package nyanjit
 
-import "github.com/moriyoshi/nyanjit/ir"
+import "github.com/nyanjit/nyanjit/ir"
 
 // CompareValue compares equal-width Values by condition and returns 1 when it
 // holds and 0 otherwise, at the operands' width (64 bits for 128-bit

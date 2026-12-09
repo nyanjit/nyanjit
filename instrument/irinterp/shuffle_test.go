@@ -3,8 +3,8 @@ package irinterp_test
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/instrument/irinterp"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/instrument/irinterp"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // laneProgram builds x = {0x80, 0x81, ...} and y = {0x10, 0x11, ...} of

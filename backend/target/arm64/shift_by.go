@@ -3,8 +3,8 @@ package arm64
 import (
 	"fmt"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 // A single plan feeds both assemblers and PC accounting. X16/X17 are reserved

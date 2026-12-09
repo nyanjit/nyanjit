@@ -3,7 +3,7 @@ package compile
 import (
 	"fmt"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Stack areas (ir.StackArea) are reserved spill slots at the bottom of the

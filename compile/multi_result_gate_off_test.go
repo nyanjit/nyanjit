@@ -2,7 +2,7 @@
 
 package compile_test
 
-import "github.com/moriyoshi/nyanjit/compile"
+import "github.com/nyanjit/nyanjit/compile"
 
 // A build without several Go-ABI result words refuses them all (compile's
 // multipleGoResults).

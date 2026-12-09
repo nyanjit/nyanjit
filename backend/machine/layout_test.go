@@ -3,7 +3,7 @@ package machine_test
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 func TestLayoutInstructionAt(t *testing.T) {

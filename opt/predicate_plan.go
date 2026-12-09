@@ -1,7 +1,7 @@
 package opt
 
 import (
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // predicateDecision is a reduced ordered decision: terminals 0 and 1 mean

@@ -1,4 +1,4 @@
-module github.com/moriyoshi/nyanjit/backend
+module github.com/nyanjit/nyanjit/backend
 
 go 1.26.0
 

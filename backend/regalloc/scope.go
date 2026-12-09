@@ -1,6 +1,6 @@
 package regalloc
 
-import "github.com/moriyoshi/nyanjit/backend"
+import "github.com/nyanjit/nyanjit/backend"
 
 // Scope is a run of positions [Start, End) in layout order with its own
 // reserved registers: while inside it, the allocator keeps its values out of

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend"
 )
 
 // pairIndex returns a two-word group at low and high.

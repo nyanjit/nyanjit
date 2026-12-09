@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/compile"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/compile"
 )
 
 // Var names itself in its errors, like the operations that share its helper.

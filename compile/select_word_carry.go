@@ -1,9 +1,9 @@
 package compile
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/regalloc"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/regalloc"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func appendWordCarryFallback(program *machine.SelectedProgram, dst, a, b, c int, operation ir.Opcode, width, registerBits uint8) {

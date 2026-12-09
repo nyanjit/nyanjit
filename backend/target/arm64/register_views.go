@@ -3,7 +3,7 @@ package arm64
 import (
 	"fmt"
 
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 // registerField describes what an encoded operand addresses. SP and ZR are

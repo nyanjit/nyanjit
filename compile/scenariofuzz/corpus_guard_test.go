@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/moriyoshi/nyanjit/instrument/irinterp"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/instrument/irinterp"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 type corpusRange struct{ start, end uint64 }

@@ -2,7 +2,7 @@ package ir_test
 
 import (
 	"errors"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 	"testing"
 )
 

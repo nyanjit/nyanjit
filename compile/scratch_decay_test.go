@@ -5,10 +5,10 @@ import (
 	"runtime/debug"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/compile"
-	"github.com/moriyoshi/nyanjit/instrument/workload"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/instrument/workload"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // One large compile followed by a steady trickle of tiny compiles: the large

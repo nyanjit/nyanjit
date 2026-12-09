@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // bridgeManagedCCalls changes only the execution transition of C call sites.

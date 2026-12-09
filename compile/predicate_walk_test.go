@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func TestPredicateComparisonsRejectMalformedGraphs(t *testing.T) {

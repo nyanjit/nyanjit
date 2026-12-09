@@ -1,8 +1,8 @@
 package arm64
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 // ModifiedFlags reports the ARMv8.0 baseline modified Sign/Zero/Carry mask

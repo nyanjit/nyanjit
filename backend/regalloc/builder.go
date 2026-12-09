@@ -1,8 +1,8 @@
 package regalloc
 
 import (
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
 // FunctionBuilder builds a Function in layout order and implements it from

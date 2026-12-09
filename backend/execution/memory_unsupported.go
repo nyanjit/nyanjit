@@ -2,7 +2,7 @@
 
 package execution
 
-import "github.com/moriyoshi/nyanjit/backend/abi"
+import "github.com/nyanjit/nyanjit/backend/abi"
 
 func mapCode([]byte, func([]byte) error) ([]byte, error)                          { return nil, ErrUnsupported }
 func unmapCode([]byte) error                                                      { return nil }

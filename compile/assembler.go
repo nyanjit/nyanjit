@@ -3,7 +3,7 @@ package compile
 import (
 	"errors"
 
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 // machineAssembler is an architecture assembler with a root artifact adapter.

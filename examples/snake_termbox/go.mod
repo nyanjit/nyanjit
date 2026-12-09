@@ -1,10 +1,10 @@
-module github.com/moriyoshi/nyanjit/examples/snake_termbox
+module github.com/nyanjit/nyanjit/examples/snake_termbox
 
 go 1.26.0
 
 require (
-	github.com/moriyoshi/nyanjit v0.0.0
-	github.com/moriyoshi/nyanjit/backend v0.0.0
+	github.com/nyanjit/nyanjit v0.0.0
+	github.com/nyanjit/nyanjit/backend v0.0.0
 	github.com/nsf/termbox-go v1.1.2
 )
 
@@ -16,6 +16,6 @@ require (
 )
 
 replace (
-	github.com/moriyoshi/nyanjit => ../..
-	github.com/moriyoshi/nyanjit/backend => ../../backend
+	github.com/nyanjit/nyanjit => ../..
+	github.com/nyanjit/nyanjit/backend => ../../backend
 )

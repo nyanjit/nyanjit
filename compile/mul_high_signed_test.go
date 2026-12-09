@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/compile"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/compile"
 )
 
 // Each target selects its native signed high product; 386 expands only the

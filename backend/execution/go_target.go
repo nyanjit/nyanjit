@@ -9,9 +9,9 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/goregister"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/goregister"
 )
 
 // GoCallTarget is a fixed CallGo destination. Symbol is resolved at Bind; an
@@ -323,7 +323,7 @@ func goCallTrampoline(name string) bool {
 	for _, prefix := range []string{
 		"runtime.morestack", "runtime.asmcgocall", "runtime.cgocallback", "runtime.systemstack", "runtime.reflectcall",
 		"reflect.makeFuncStub", "reflect.methodValueCall", "callbackasm", "github.com/ebitengine/purego.",
-		"github.com/moriyoshi/nyanjit/backend/execution.",
+		"github.com/nyanjit/nyanjit/backend/execution.",
 	} {
 		if strings.HasPrefix(name, prefix) {
 			return true

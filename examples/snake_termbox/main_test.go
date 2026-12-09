@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/moriyoshi/nyanjit/backend/goregister"
 	termbox "github.com/nsf/termbox-go"
+	"github.com/nyanjit/nyanjit/backend/goregister"
 )
 
 var (

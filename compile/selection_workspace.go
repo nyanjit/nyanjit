@@ -1,6 +1,6 @@
 package compile
 
-import "github.com/moriyoshi/nyanjit/backend/machine"
+import "github.com/nyanjit/nyanjit/backend/machine"
 
 type selectionFrame struct{ id, nextArg int }
 type selectionBuffers struct {

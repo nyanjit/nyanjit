@@ -4,7 +4,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // The normal builder consumes its owned graph at Finish. Preserve the previous

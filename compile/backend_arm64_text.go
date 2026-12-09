@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	targetarm64 "github.com/moriyoshi/nyanjit/backend/target/arm64"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	targetarm64 "github.com/nyanjit/nyanjit/backend/target/arm64"
 )
 
 var arm64FrameBytes = targetarm64.FrameBytes

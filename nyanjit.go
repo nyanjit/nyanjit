@@ -5,7 +5,7 @@
 // compile.
 package nyanjit
 
-import "github.com/moriyoshi/nyanjit/builder"
+import "github.com/nyanjit/nyanjit/builder"
 
 // Value and Predicate are the Builder's value handle types.
 type (

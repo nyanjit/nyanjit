@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/compile"
 )
 
 // TestWriteBarrierExample runs in builds with -tags nyanjit_go_write_barrier

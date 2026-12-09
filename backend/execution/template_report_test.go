@@ -4,8 +4,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/goregister"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/goregister"
 )
 
 func TestTemplateNilReportIsEmpty(t *testing.T) {

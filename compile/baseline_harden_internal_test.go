@@ -9,9 +9,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/builder"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/builder"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // A blinded share can coincidentally contain a source constant's 16-bit chunk.

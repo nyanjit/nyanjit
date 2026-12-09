@@ -2,7 +2,7 @@
 
 package abicheck
 
-import "github.com/moriyoshi/nyanjit/backend/abi"
+import "github.com/nyanjit/nyanjit/backend/abi"
 
 // The psABI preserves R22–R31 (fp and s0–s8) and F24–F31; ABIInternal fixes
 // g (R22). R23 carries the workspace.

@@ -3,7 +3,7 @@ package compile
 import (
 	"iter"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // predicateComparisons visits each comparison once, in left-to-right order.

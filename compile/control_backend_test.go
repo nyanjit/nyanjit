@@ -5,7 +5,7 @@ package compile
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
 // controlOptions are host lowering options for the control-flow backend tests.

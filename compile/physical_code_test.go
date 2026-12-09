@@ -8,14 +8,14 @@ import (
 	"testing"
 	"unsafe"
 
-	"github.com/moriyoshi/nyanjit/backend/goregister"
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	targetamd64 "github.com/moriyoshi/nyanjit/backend/target/amd64"
-	targetarm64 "github.com/moriyoshi/nyanjit/backend/target/arm64"
-	targeti386 "github.com/moriyoshi/nyanjit/backend/target/i386"
-	targetloong64 "github.com/moriyoshi/nyanjit/backend/target/loong64"
-	targetppc64 "github.com/moriyoshi/nyanjit/backend/target/ppc64"
-	targetriscv64 "github.com/moriyoshi/nyanjit/backend/target/riscv64"
+	"github.com/nyanjit/nyanjit/backend/goregister"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	targetamd64 "github.com/nyanjit/nyanjit/backend/target/amd64"
+	targetarm64 "github.com/nyanjit/nyanjit/backend/target/arm64"
+	targeti386 "github.com/nyanjit/nyanjit/backend/target/i386"
+	targetloong64 "github.com/nyanjit/nyanjit/backend/target/loong64"
+	targetppc64 "github.com/nyanjit/nyanjit/backend/target/ppc64"
+	targetriscv64 "github.com/nyanjit/nyanjit/backend/target/riscv64"
 )
 
 // decoded returns a copy of c's instructions with their PCs.

@@ -2,7 +2,7 @@ package builder
 
 import (
 	"fmt"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // LeadingZeros returns the number of zero bits before the first set bit.

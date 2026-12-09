@@ -3,7 +3,7 @@ package ppc64
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 func TestPPCFlagReadsIncludeCarryConsumers(t *testing.T) {

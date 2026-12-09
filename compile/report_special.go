@@ -1,6 +1,6 @@
 package compile
 
-import "github.com/moriyoshi/nyanjit/backend/machine"
+import "github.com/nyanjit/nyanjit/backend/machine"
 
 func specialWritesFromPhysical(program physicalProgram, target machineTarget) []string {
 	provider, ok := target.(interface {

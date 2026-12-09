@@ -3,7 +3,7 @@
 package varfuzz
 
 import (
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Minimized shapes use the same AST, interpreter and emitter as arbitrary

@@ -1,8 +1,8 @@
 package ir
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 // Opcode names a target-independent operation. It is op.Opcode; the

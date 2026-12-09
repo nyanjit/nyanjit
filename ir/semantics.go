@@ -1,6 +1,6 @@
 package ir
 
-import "github.com/moriyoshi/nyanjit/backend/op"
+import "github.com/nyanjit/nyanjit/backend/op"
 
 // DivisionSemantics says what OpDiv, OpDivSigned, OpRem and OpRemSigned do
 // for a zero divisor and for signed MIN / -1; see op.DivisionSemantics.

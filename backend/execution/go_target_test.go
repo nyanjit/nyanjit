@@ -6,9 +6,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/goregister"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/goregister"
 )
 
 func TestGoCallTrampolinesRejected(t *testing.T) {
@@ -20,7 +20,7 @@ func TestGoCallTrampolinesRejected(t *testing.T) {
 	if _, err := RegisterForeignCallback(func() uintptr { return 0 }); err != nil {
 		t.Fatal(err)
 	}
-	names := []string{"github.com/moriyoshi/nyanjit/backend/execution.call", "github.com/moriyoshi/nyanjit/backend/execution.callPair", "github.com/moriyoshi/nyanjit/backend/execution.call386", "runtime.call16", "runtime.asmcgocall", "runtime.systemstack", "runtime.morestack", "runtime.morestack_noctxt", "reflect.makeFuncStub", "callbackasm"}
+	names := []string{"github.com/nyanjit/nyanjit/backend/execution.call", "github.com/nyanjit/nyanjit/backend/execution.callPair", "github.com/nyanjit/nyanjit/backend/execution.call386", "runtime.call16", "runtime.asmcgocall", "runtime.systemstack", "runtime.morestack", "runtime.morestack_noctxt", "reflect.makeFuncStub", "callbackasm"}
 	checked := 0
 	for _, name := range names {
 		pc, err := goregister.RuntimeEntry(name)

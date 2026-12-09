@@ -1,6 +1,6 @@
 package amd64
 
-import "github.com/moriyoshi/nyanjit/backend/machine"
+import "github.com/nyanjit/nyanjit/backend/machine"
 
 // callCSize is the size of an OpCallC: AL is set by a 2-byte XOR for no FP
 // arguments, otherwise by a 5-byte MOV EAX, imm32.

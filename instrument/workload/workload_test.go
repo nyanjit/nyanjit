@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/instrument/workload"
+	"github.com/nyanjit/nyanjit/instrument/workload"
 )
 
 func TestAllWorkloadsAreDeterministic(t *testing.T) {

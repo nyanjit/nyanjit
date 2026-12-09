@@ -1,6 +1,6 @@
 package compile
 
-import "github.com/moriyoshi/nyanjit/ir"
+import "github.com/nyanjit/nyanjit/ir"
 
 // ProgramSegments exposes the segment splitter to package compile_test.
 var ProgramSegments = programSegments

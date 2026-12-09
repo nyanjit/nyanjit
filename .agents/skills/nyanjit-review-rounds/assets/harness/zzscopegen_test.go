@@ -5,8 +5,8 @@ package varfuzz
 import (
 	"math/rand"
 
-	n "github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	n "github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Scope/Var-heavy structured generator: deep nesting, shadowing Vars, many

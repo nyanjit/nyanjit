@@ -3,8 +3,8 @@ package nyanjit_test
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func TestBuilderFrameValues(t *testing.T) {

@@ -1,8 +1,8 @@
 package irconform
 
 import (
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // onesCountCases cover OpOnesCount at each width: alone, feeding wider

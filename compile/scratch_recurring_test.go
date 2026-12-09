@@ -4,7 +4,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 // recurringScratch returns a scratch whose puts go to a private pool, so the

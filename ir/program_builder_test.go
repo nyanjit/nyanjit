@@ -2,10 +2,10 @@ package ir_test
 
 import (
 	"errors"
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // sumBelow builds sum(0..n-1) in SSA style, with the loop counter and the

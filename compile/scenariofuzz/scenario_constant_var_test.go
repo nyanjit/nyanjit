@@ -3,8 +3,8 @@
 package scenariofuzz
 
 import (
-	n "github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	n "github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Each constant assignment leaves an earlier Get live in the same block.

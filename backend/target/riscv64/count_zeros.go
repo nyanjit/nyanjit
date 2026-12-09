@@ -1,8 +1,8 @@
 package riscv64
 
 import (
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 func countZerosWords(operation op.Opcode, w uint8, d, s backend.Register) []uint32 {

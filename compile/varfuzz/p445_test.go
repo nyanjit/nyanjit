@@ -3,8 +3,8 @@
 package varfuzz
 
 import (
-	n "github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	n "github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func prog445(tg *Targets) *n.Builder {

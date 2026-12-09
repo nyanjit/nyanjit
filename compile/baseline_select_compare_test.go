@@ -1,12 +1,12 @@
 package compile_test
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 	"regexp"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/compile"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // selectCompareShape is f(x, y, p, q) = (x cond y) ? p : q at bits bits,

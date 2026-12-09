@@ -5,7 +5,7 @@ package compile
 import (
 	"reflect"
 
-	"github.com/moriyoshi/nyanjit/backend/execution"
+	"github.com/nyanjit/nyanjit/backend/execution"
 )
 
 // cCallBridgeAddress returns a Go ABI gateway for a scalar C call of the

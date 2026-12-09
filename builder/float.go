@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Float32 creates a constant containing the IEEE 754 bits of value.

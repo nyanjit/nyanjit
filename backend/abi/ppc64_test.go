@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
 func TestPPC64ProfilesDescribeIndependentBoundaries(t *testing.T) {

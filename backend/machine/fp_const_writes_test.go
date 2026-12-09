@@ -1,7 +1,7 @@
 package machine
 
 import (
-	"github.com/moriyoshi/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend"
 	"slices"
 	"testing"
 )

@@ -3,8 +3,8 @@ package irconform
 import (
 	"fmt"
 
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // prefetchCases prefetch nil, invalid and valid addresses before a load and

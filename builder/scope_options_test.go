@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // asyncScopes builds scope 1 (marked when outer) around scope 2 (marked

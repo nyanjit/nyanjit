@@ -13,10 +13,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/compile"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/execution"
+	"github.com/nyanjit/nyanjit/compile"
 )
 
 func ppcFloatProgram(t *testing.T, width uint8, operation string, expression bool) (*nyanjit.Builder, func(uint64, uint64, uint64) uint64) {

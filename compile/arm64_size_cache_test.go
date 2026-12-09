@@ -3,10 +3,10 @@ package compile
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	targetarm64 "github.com/moriyoshi/nyanjit/backend/target/arm64"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	targetarm64 "github.com/nyanjit/nyanjit/backend/target/arm64"
 )
 
 func TestARM64LiteralRelaxationReusesMeasuredSizes(t *testing.T) {

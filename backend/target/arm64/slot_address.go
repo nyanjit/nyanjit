@@ -1,8 +1,8 @@
 package arm64
 
 import (
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
 // slotAddressMax bounds the byte offset an OpSlotAddress forms: two ADD

@@ -21,7 +21,7 @@ func TestNestedModuleDiscoveryAndBuild(t *testing.T) {
 		if err := os.MkdirAll(module, 0755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(module, "go.mod"), []byte("module github.com/moriyoshi/nyanjit/"+dir+"\n"), 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(module, "go.mod"), []byte("module github.com/nyanjit/nyanjit/"+dir+"\n"), 0644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -31,12 +31,12 @@ if [ "$1" = '-C' ]; then
  dir=$2
  shift 2
  case "$1" in
- list) if [ "$dir" = backend ]; then echo github.com/moriyoshi/nyanjit/backend/machine; else echo github.com/moriyoshi/nyanjit/examples/snake_termbox; fi;;
+ list) if [ "$dir" = backend ]; then echo github.com/nyanjit/nyanjit/backend/machine; else echo github.com/nyanjit/nyanjit/examples/snake_termbox; fi;;
  test) exit 0;;
  esac
 else
  case "$1" in
- list) echo github.com/moriyoshi/nyanjit/compile;;
+ list) echo github.com/nyanjit/nyanjit/compile;;
  test) exit 0;;
  esac
 fi
@@ -63,9 +63,9 @@ main()
 	}
 	lines := strings.Split(strings.TrimSpace(string(calls)), "\n")
 	if len(lines) != 6 || !strings.HasPrefix(lines[1], "-C backend list ") || !strings.HasPrefix(lines[2], "-C examples/snake_termbox list ") ||
-		!strings.HasPrefix(lines[3], "test -c ") || !strings.HasSuffix(lines[3], " github.com/moriyoshi/nyanjit/compile") ||
-		!strings.HasPrefix(lines[4], "-C backend test -c ") || !strings.HasSuffix(lines[4], " github.com/moriyoshi/nyanjit/backend/machine") ||
-		!strings.HasPrefix(lines[5], "-C examples/snake_termbox test -c ") || !strings.HasSuffix(lines[5], " github.com/moriyoshi/nyanjit/examples/snake_termbox") {
+		!strings.HasPrefix(lines[3], "test -c ") || !strings.HasSuffix(lines[3], " github.com/nyanjit/nyanjit/compile") ||
+		!strings.HasPrefix(lines[4], "-C backend test -c ") || !strings.HasSuffix(lines[4], " github.com/nyanjit/nyanjit/backend/machine") ||
+		!strings.HasPrefix(lines[5], "-C examples/snake_termbox test -c ") || !strings.HasSuffix(lines[5], " github.com/nyanjit/nyanjit/examples/snake_termbox") {
 		t.Fatalf("incorrect module routing:\n%s", calls)
 	}
 }

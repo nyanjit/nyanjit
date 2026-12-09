@@ -1,6 +1,6 @@
 package builder
 
-import "github.com/moriyoshi/nyanjit/ir"
+import "github.com/nyanjit/nyanjit/ir"
 
 // Value is a typed scalar, vector, or mask produced by a Builder. Its fields are private
 // so values can only be used with the function that created them.

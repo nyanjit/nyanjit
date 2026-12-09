@@ -3,7 +3,7 @@ package regalloc
 import (
 	"math/bits"
 
-	"github.com/moriyoshi/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend"
 )
 
 // registerIndex is a Config's registers as indices: a table from register

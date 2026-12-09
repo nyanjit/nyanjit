@@ -1,6 +1,6 @@
 package compile
 
-import "github.com/moriyoshi/nyanjit/ir"
+import "github.com/nyanjit/nyanjit/ir"
 
 // programSegments hands a validated program to yield one ir.Segment per
 // block, in layout order. The segments borrow the program's storage, and seg

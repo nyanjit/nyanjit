@@ -1,8 +1,8 @@
 package ppc64
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 // tailCall expands OpTailCall: the frame is left as OpFrameLeave leaves it,

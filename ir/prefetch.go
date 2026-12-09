@@ -1,6 +1,6 @@
 package ir
 
-import "github.com/moriyoshi/nyanjit/backend/op"
+import "github.com/nyanjit/nyanjit/backend/op"
 
 // PrefetchKind says which access OpPrefetch anticipates; see
 // op.PrefetchKind.

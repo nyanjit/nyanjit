@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 func TestScratchTotalBudgetKeepsSmallerBuffers(t *testing.T) {

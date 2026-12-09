@@ -2,7 +2,7 @@
 
 package irconform
 
-import "github.com/moriyoshi/nyanjit/instrument/irinterp"
+import "github.com/nyanjit/nyanjit/instrument/irinterp"
 
 // syscallCases has Linux system calls only.
 func syscallCases() []Case { return nil }

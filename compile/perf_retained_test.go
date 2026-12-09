@@ -5,8 +5,8 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/instrument/workload"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/instrument/workload"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func TestSealedProgramRetention(t *testing.T) {

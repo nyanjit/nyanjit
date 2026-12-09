@@ -1,8 +1,8 @@
 package irconform
 
 import (
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // shiftBranchCases branch on a narrow shift or rotation result at register

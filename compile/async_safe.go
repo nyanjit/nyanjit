@@ -5,8 +5,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/moriyoshi/nyanjit/backend/goregister"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend/goregister"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Async-safe scopes (ir.ScopeExit.AsyncSafe) in the baseline engine.

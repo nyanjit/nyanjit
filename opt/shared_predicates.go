@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // SharedPredicates rewrites branches whose predicates share subtrees into

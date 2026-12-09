@@ -1,13 +1,13 @@
 package i386
 
 import (
-	"github.com/moriyoshi/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend"
 	"math/rand/v2"
 	"reflect"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 func TestMaskOnlyFlagsMatchFacts(t *testing.T) {

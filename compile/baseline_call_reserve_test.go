@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	n "github.com/moriyoshi/nyanjit"
+	n "github.com/nyanjit/nyanjit"
 )
 
 // hotCallBuild builds a loop over vars Vars and a counter that calls

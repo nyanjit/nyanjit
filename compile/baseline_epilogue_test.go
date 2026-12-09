@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	n "github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	n "github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // earlyReturnBuild builds a function that returns x+1 early when x is

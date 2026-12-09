@@ -1,8 +1,8 @@
 package workload
 
 import (
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Tiny adds its two arguments. It has a fixed size and ignores n.

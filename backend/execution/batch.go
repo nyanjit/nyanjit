@@ -5,7 +5,7 @@ import (
 	"math"
 	"unsafe"
 
-	"github.com/moriyoshi/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend"
 )
 
 // slotAlignment separates the images that one BindAll packs into shared

@@ -3,7 +3,7 @@ package arm64
 import (
 	"fmt"
 
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 // OpJumpTable clamps the index into B and jumps through a table of 32-bit

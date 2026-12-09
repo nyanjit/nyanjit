@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func TestSealOwnsSourceAndEditableClones(t *testing.T) {
@@ -66,7 +66,7 @@ func TestEmptySealedInput(t *testing.T) {
 
 func TestSealedProgramPublicIdentity(t *testing.T) {
 	typ := reflect.TypeOf(ir.SealedProgram{})
-	if typ.Name() != "SealedProgram" || typ.PkgPath() != "github.com/moriyoshi/nyanjit/ir" {
+	if typ.Name() != "SealedProgram" || typ.PkgPath() != "github.com/nyanjit/nyanjit/ir" {
 		t.Fatalf("public identity: %v", typ)
 	}
 	pointer := reflect.PointerTo(typ)

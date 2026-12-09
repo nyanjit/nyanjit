@@ -1,6 +1,6 @@
 package nyanjit
 
-import "github.com/moriyoshi/nyanjit/ir"
+import "github.com/nyanjit/nyanjit/ir"
 
 // SetDivisionSemantics sets what later Div, DivSigned, Rem and RemSigned
 // operations do for a zero divisor and for signed MIN / -1. The default is

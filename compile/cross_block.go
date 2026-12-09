@@ -5,7 +5,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Lowering selects each block separately, so a value used outside its

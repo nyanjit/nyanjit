@@ -1,6 +1,6 @@
 # The NyanJIT IR
 
-This document specifies `github.com/moriyoshi/nyanjit/ir`: the program form that every front end, the `Builder` or a front end that emits IR directly, hands to `compile`. It covers program structure, value numbering, types, every opcode, blocks and control flow, the dominance rule, scopes and variables, ordering of effects, validation and backend limits.
+This document specifies `github.com/nyanjit/nyanjit/ir`: the program form that every front end, the `Builder` or a front end that emits IR directly, hands to `compile`. It covers program structure, value numbering, types, every opcode, blocks and control flow, the dominance rule, scopes and variables, ordering of effects, validation and backend limits.
 
 The modules are unpublished and the exported API may still change. This document specifies the current IR. Where behaviour depends on the target architecture or CPU, this document says so; anything it does not specify is unspecified, even if one backend happens to behave consistently today.
 

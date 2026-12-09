@@ -3,8 +3,8 @@ package ir
 import (
 	"reflect"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
 // Segment is one terminated block of a function, in layout order, as a

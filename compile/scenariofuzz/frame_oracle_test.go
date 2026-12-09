@@ -25,7 +25,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/moriyoshi/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/compile"
 	"golang.org/x/arch/arm64/arm64asm"
 	"golang.org/x/arch/loong64/loong64asm"
 	"golang.org/x/arch/ppc64/ppc64asm"

@@ -1,6 +1,6 @@
 package compile
 
-import "github.com/moriyoshi/nyanjit/backend/abi"
+import "github.com/nyanjit/nyanjit/backend/abi"
 
 // FrameTable describes, at every instruction boundary of a unit's code, how
 // to find the caller: the canonical frame address (CFA), the stack pointer's

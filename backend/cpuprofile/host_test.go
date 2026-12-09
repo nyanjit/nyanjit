@@ -1,8 +1,8 @@
 package cpuprofile_test
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/cpuprofile"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/cpuprofile"
 	"golang.org/x/sys/cpu"
 	"runtime"
 	"testing"

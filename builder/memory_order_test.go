@@ -3,7 +3,7 @@ package builder
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func TestWordMemoryRecordsItsRepresentation(t *testing.T) {

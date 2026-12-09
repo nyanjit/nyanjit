@@ -5,7 +5,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
 // Native values: an integer scalar whose width is the target's pointer

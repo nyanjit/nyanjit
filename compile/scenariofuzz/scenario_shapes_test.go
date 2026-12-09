@@ -6,8 +6,8 @@ import (
 	"math/rand"
 	"unsafe"
 
-	n "github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	n "github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 type scenarioEnv struct {

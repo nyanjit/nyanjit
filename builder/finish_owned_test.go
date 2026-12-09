@@ -6,8 +6,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/builder"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/builder"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func TestFinishOwnershipOfVectorAndControlStorage(t *testing.T) {

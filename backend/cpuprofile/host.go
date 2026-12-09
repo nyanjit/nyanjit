@@ -2,8 +2,8 @@
 package cpuprofile
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/target/ppc64"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/target/ppc64"
 	"golang.org/x/sys/cpu"
 	"runtime"
 	"sync"

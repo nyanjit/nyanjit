@@ -10,7 +10,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
 // Hand-assembled kernels for the float-passing boundary. Each copies one

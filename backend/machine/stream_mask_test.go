@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 func TestModifiedMaskIsTheOnlyAuthority(t *testing.T) {

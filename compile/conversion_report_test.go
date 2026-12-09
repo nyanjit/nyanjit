@@ -3,8 +3,8 @@ package compile_test
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/compile"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/compile"
 )
 
 // Conversions raise inexact and invalid, so a body whose only floating

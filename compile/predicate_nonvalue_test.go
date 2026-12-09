@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	n "github.com/moriyoshi/nyanjit"
+	n "github.com/nyanjit/nyanjit"
 
-	"github.com/moriyoshi/nyanjit/compile"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func TestPredicateNonValueOperands(t *testing.T) {

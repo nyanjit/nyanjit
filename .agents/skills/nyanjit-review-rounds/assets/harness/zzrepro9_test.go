@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // ZZR9_GEN, ZZR9_SEED, ZZR9_MUT: replay one zzmut9 mutation and print the

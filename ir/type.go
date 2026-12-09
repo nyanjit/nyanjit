@@ -1,6 +1,6 @@
 package ir
 
-import "github.com/moriyoshi/nyanjit/backend/abi"
+import "github.com/nyanjit/nyanjit/backend/abi"
 
 // Kind distinguishes scalar, vector and mask shapes.
 type Kind = abi.ValueKind

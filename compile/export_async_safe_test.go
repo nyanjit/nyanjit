@@ -3,7 +3,7 @@ package compile
 import (
 	"runtime"
 
-	"github.com/moriyoshi/nyanjit/backend/goregister"
+	"github.com/nyanjit/nyanjit/backend/goregister"
 )
 
 // AsyncSafeRanges returns the async-safe PC ranges that u's Template would

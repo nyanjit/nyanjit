@@ -1,6 +1,6 @@
 package regalloc
 
-import "github.com/moriyoshi/nyanjit/backend"
+import "github.com/nyanjit/nyanjit/backend"
 
 // testRegisters returns n allocatable registers: index i is general register
 // i, or vector register i when vector has bit i set.

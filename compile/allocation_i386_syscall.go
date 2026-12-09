@@ -1,7 +1,7 @@
 package compile
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/regalloc"
+	"github.com/nyanjit/nyanjit/backend/regalloc"
 )
 
 // i386SyscallRegisters are the Linux INT 0x80 registers of the number and

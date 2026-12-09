@@ -3,8 +3,8 @@ package irconform
 import (
 	"math"
 
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // wordPairs are 64-bit operand pairs whose order is decided across the word

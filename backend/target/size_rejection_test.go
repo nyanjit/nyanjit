@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 // These rejected forms once measured as accepted ones and must stay at zero

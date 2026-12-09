@@ -9,7 +9,7 @@ import (
 	"math/rand"
 	"syscall"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Env supplies call targets for generated programs.

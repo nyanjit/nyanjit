@@ -1,7 +1,7 @@
 package compile
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 // No control buffer escapes into the final physical program.

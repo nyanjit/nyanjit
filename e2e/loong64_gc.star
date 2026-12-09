@@ -16,7 +16,7 @@ def run_gc_profile(t, binary, cpu, suite):
     check(t, suite, binary, result)
 
 def run_gc_target(t, profiles):
-    binaries = build_tests(t, ["github.com/moriyoshi/nyanjit/compile/varfuzz"], timeout = 1200)
+    binaries = build_tests(t, ["github.com/nyanjit/nyanjit/compile/varfuzz"], timeout = 1200)
     tasks = [go(run_gc_profile, t, binary, cpu, suite) for suite, cpu in profiles for binary in binaries]
     for task in tasks:
         join(task, timeout = 2700)

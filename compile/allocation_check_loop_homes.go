@@ -2,7 +2,7 @@
 
 package compile
 
-import "github.com/moriyoshi/nyanjit/backend/machine"
+import "github.com/nyanjit/nyanjit/backend/machine"
 
 func (c *allocationChecker) seedLoopConstants(homes *loopConstantHomes) {
 	if homes != nil {

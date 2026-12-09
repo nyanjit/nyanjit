@@ -1,6 +1,6 @@
 package loong64
 
-import "github.com/moriyoshi/nyanjit/backend"
+import "github.com/nyanjit/nyanjit/backend"
 
 // CanReverseBytes reports native byte reversal at every width.
 func (Policy) CanReverseBytes(width uint8) bool { return width == 16 || width == 32 || width == 64 }

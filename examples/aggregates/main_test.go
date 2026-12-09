@@ -3,7 +3,7 @@
 package main
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/execution"
+	"github.com/nyanjit/nyanjit/backend/execution"
 	"testing"
 )
 

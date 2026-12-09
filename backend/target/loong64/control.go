@@ -1,7 +1,7 @@
 package loong64
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 // isControl reports whether op is one of the operations Control encodes.

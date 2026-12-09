@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
 // testdata/classify_base.txt.gz records, for each architecture, flavor,

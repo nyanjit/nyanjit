@@ -3,7 +3,7 @@ package ppc64
 import (
 	"encoding/binary"
 
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 // ByteAssembler renders concrete instructions as little-endian words.

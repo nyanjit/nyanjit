@@ -3,7 +3,7 @@ package compile
 import (
 	"fmt"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // programFacts is owned by an immutable source program, never a global cache.

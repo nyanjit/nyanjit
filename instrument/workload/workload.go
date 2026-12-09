@@ -11,8 +11,8 @@ package workload
 import (
 	"runtime"
 
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Workload is one named program shape and the settings nyanjit's benchmarks

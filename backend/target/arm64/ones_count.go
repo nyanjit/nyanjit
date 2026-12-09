@@ -1,7 +1,7 @@
 package arm64
 
 import (
-	"github.com/moriyoshi/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend"
 )
 
 // onesCountScratch is the vector register the population count works in.

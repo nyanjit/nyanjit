@@ -3,7 +3,7 @@ package compile
 import (
 	"slices"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // analyze resolves labels and computes the facts allocation needs: reachable

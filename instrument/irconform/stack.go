@@ -3,8 +3,8 @@ package irconform
 import (
 	"unsafe"
 
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // stackCases cover stack areas (nyanjit.StackData, ir.StackArea). No result

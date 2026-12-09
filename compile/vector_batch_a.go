@@ -3,7 +3,7 @@ package compile
 import (
 	"slices"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Vector batch A (Wasm SIMD's hot set): OpVReinterpret, OpFMin, OpFMax,

@@ -3,7 +3,7 @@ package regalloc
 import (
 	"math/bits"
 
-	"github.com/moriyoshi/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend"
 )
 
 // Group is the registers holding one value, low word first. A 386 uint64

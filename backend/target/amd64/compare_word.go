@@ -1,6 +1,6 @@
 package amd64
 
-import "github.com/moriyoshi/nyanjit/backend"
+import "github.com/nyanjit/nyanjit/backend"
 
 // compareWordSize returns the encoded size of a 32-bit compare of reg with
 // right (a register) or with value: CMP r32, r32 (39 /r) is 2 bytes, and an

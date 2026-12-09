@@ -2,7 +2,7 @@
 
 package execution
 
-import "github.com/moriyoshi/nyanjit/backend/abi"
+import "github.com/nyanjit/nyanjit/backend/abi"
 
 // No float-passing boundary exists here; NewCode rejects such hosts first.
 func enterFloat(*floatPlan, bool, abi.Flavor, *floatCall, uintptr) { panic(ErrUnsupported) }

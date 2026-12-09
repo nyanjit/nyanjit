@@ -1,8 +1,8 @@
 package amd64
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 // NarrowMemory emits a 16/32-bit scalar access. Addresses on strict-alignment

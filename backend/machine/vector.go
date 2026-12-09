@@ -1,6 +1,6 @@
 package machine
 
-import "github.com/moriyoshi/nyanjit/backend"
+import "github.com/nyanjit/nyanjit/backend"
 
 // buildVectorRegisters reserves scalar-FP and expansion temporaries.
 func buildVectorRegisters(arch string) []backend.Register {

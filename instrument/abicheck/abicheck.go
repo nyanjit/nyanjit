@@ -16,7 +16,7 @@ package abicheck
 import (
 	"errors"
 
-	"github.com/moriyoshi/nyanjit/backend/execution"
+	"github.com/nyanjit/nyanjit/backend/execution"
 )
 
 // ErrUnsupported means the target, ABI, argument count, stack size or entry

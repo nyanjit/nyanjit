@@ -1,14 +1,14 @@
 package compile
 
 import (
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	targetamd64 "github.com/moriyoshi/nyanjit/backend/target/amd64"
-	targetarm64 "github.com/moriyoshi/nyanjit/backend/target/arm64"
-	targeti386 "github.com/moriyoshi/nyanjit/backend/target/i386"
-	targetloong64 "github.com/moriyoshi/nyanjit/backend/target/loong64"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	targetamd64 "github.com/nyanjit/nyanjit/backend/target/amd64"
+	targetarm64 "github.com/nyanjit/nyanjit/backend/target/arm64"
+	targeti386 "github.com/nyanjit/nyanjit/backend/target/i386"
+	targetloong64 "github.com/nyanjit/nyanjit/backend/target/loong64"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // laneMove reports a shuffle or widening extend, which legalization lowers

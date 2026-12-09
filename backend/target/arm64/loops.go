@@ -1,6 +1,6 @@
 package arm64
 
-import "github.com/moriyoshi/nyanjit/backend/machine"
+import "github.com/nyanjit/nyanjit/backend/machine"
 
 // FuseLoops implements machine.LoopFuser with machine.FuseZeroLoops.
 func (Policy) FuseLoops(s *machine.Stream, labels []int, bound []bool) ([]int, []bool, error) {

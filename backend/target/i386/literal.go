@@ -1,8 +1,8 @@
 package i386
 
 import (
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 // Literal emits absolute SSE2 loads, and OpLiteralAddress as MOV r32, imm32

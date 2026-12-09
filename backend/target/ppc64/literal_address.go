@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 // OpLiteralAddress forms the address of literal-pool data at Disp from the

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
 func TestSignatureEqualAndClone(t *testing.T) {

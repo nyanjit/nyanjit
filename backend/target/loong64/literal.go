@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 // Literal loads always occupy two words, so pools and branches share a stable

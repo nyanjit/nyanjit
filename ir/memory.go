@@ -1,6 +1,6 @@
 package ir
 
-import "github.com/moriyoshi/nyanjit/backend/op"
+import "github.com/nyanjit/nyanjit/backend/op"
 
 // ByteOrder specifies the representation of a memory word. It is
 // op.ByteOrder.

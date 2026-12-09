@@ -1,6 +1,6 @@
 package compile
 
-import "github.com/moriyoshi/nyanjit/backend/goregister"
+import "github.com/nyanjit/nyanjit/backend/goregister"
 
 // goUnwindInfo is the Go unwind table of a native managed frame. Its SP
 // points come from final physical PCs, after branch layout.

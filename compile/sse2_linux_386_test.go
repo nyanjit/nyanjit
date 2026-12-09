@@ -7,10 +7,10 @@ import (
 	"os"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/cpuprofile"
-	"github.com/moriyoshi/nyanjit/compile"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/cpuprofile"
+	"github.com/nyanjit/nyanjit/compile"
 )
 
 func Test386MissingSSE2Gate(t *testing.T) {

@@ -2,7 +2,7 @@
 
 package compile
 
-import "github.com/moriyoshi/nyanjit/backend/goregister"
+import "github.com/nyanjit/nyanjit/backend/goregister"
 
 // morestackAddress returns the entry of runtime.morestack_noctxt in this
 // process. The split prologue's protocol (split_prologue.go) is verified for

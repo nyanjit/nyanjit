@@ -1,6 +1,6 @@
 package machine
 
-import "github.com/moriyoshi/nyanjit/backend"
+import "github.com/nyanjit/nyanjit/backend"
 
 // Lookup returns a variable's home in a region. Register overrides are sparse;
 // other visible variables use their assigned physical slot. Vars in disjoint

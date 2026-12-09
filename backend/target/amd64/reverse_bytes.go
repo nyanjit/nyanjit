@@ -1,8 +1,8 @@
 package amd64
 
 import (
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 // CanReverseBytes reports native byte reversal: BSWAP for 32 and 64 bits and

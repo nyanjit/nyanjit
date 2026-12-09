@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // The optimized tier lowers a TermSwitch to a compare tree before Var

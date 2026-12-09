@@ -2,7 +2,7 @@ package builder
 
 import (
 	"fmt"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func (b *Builder) normalizeAddress(address Value) (Value, error) {

@@ -2,7 +2,7 @@
 
 package varfuzz
 
-import n "github.com/moriyoshi/nyanjit"
+import n "github.com/nyanjit/nyanjit"
 
 func prog2(tg *Targets) *n.Builder {
 	b := n.NewBuilder()

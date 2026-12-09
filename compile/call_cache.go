@@ -3,7 +3,7 @@ package compile
 import (
 	"sync"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
 // Call effects used by lowering are immutable. Public PreflightCall continues

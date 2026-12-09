@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/ir"
-	"github.com/moriyoshi/nyanjit/opt"
+	"github.com/nyanjit/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/opt"
 )
 
 type mapPass map[int]int

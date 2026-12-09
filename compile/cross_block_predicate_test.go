@@ -1,7 +1,7 @@
 package compile
 
 import (
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 	"testing"
 )
 

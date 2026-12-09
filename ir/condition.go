@@ -1,6 +1,6 @@
 package ir
 
-import "github.com/moriyoshi/nyanjit/backend/op"
+import "github.com/nyanjit/nyanjit/backend/op"
 
 // BranchCondition selects the integer comparison used by a predicate. It is
 // op.BranchCondition.

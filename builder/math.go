@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Math functions expand inline into branch-free sequences of Builder

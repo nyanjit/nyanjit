@@ -1,7 +1,7 @@
 package compile
 
 import (
-	targetamd64 "github.com/moriyoshi/nyanjit/backend/target/amd64"
+	targetamd64 "github.com/nyanjit/nyanjit/backend/target/amd64"
 )
 
 var amd64FrameBytes = targetamd64.FrameBytes

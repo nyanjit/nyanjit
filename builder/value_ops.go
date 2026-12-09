@@ -2,7 +2,7 @@ package builder
 
 import (
 	"fmt"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // requireScalars rejects vector/mask handles before a scalar operation changes IR.

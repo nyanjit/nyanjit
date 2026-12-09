@@ -2,13 +2,13 @@ package builder
 
 import (
 	"fmt"
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 	"math"
 	"reflect"
 	"sort"
 	"sync"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // A segment Builder keeps no program. It keeps the open block's instructions

@@ -1,8 +1,8 @@
 package amd64
 
 import (
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
 // slotAddressSize is the byte size of a valid OpSlotAddress, or zero. The

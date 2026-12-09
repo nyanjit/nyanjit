@@ -22,13 +22,13 @@ module poc
 go $goversion
 
 require (
-	github.com/moriyoshi/nyanjit v0.0.0
-	github.com/moriyoshi/nyanjit/backend v0.0.0
+	github.com/nyanjit/nyanjit v0.0.0
+	github.com/nyanjit/nyanjit/backend v0.0.0
 )
 
 replace (
-	github.com/moriyoshi/nyanjit => $tree
-	github.com/moriyoshi/nyanjit/backend => $tree/backend
+	github.com/nyanjit/nyanjit => $tree
+	github.com/nyanjit/nyanjit/backend => $tree/backend
 )
 MOD
 cp "$tree/go.sum" "$dir/go.sum"

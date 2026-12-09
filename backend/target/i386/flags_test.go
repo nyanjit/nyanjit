@@ -3,9 +3,9 @@ package i386_test
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/op"
-	"github.com/moriyoshi/nyanjit/backend/target/i386"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend/target/i386"
 )
 
 // TestFlagFacts lists the modified flags and the widths of the result facts

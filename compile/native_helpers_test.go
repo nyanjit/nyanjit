@@ -3,7 +3,7 @@ package compile_test
 import (
 	"strconv"
 
-	n "github.com/moriyoshi/nyanjit"
+	n "github.com/nyanjit/nyanjit"
 )
 
 // hostBits is this process's pointer width: the width of the Go words and

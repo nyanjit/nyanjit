@@ -5,7 +5,7 @@ package compile
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
 func machineOpCount(program machineProgram, operation machineOp) int {

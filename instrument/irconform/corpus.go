@@ -5,7 +5,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 var widths = []uint8{8, 16, 32, 64}

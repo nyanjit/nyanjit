@@ -1,8 +1,8 @@
 package ppc64
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 // compareSet sets GP A to 1 when the Bits-wide integers in B and C satisfy

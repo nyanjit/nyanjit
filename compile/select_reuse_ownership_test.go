@@ -3,8 +3,8 @@ package compile
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/op"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func TestExpiredSelectionsStayPoisonedAfterReuse(t *testing.T) {

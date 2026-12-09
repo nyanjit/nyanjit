@@ -3,10 +3,10 @@ package compile
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	targetarm64 "github.com/moriyoshi/nyanjit/backend/target/arm64"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	targetarm64 "github.com/nyanjit/nyanjit/backend/target/arm64"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func TestARM64ScalarLiteralForms(t *testing.T) {

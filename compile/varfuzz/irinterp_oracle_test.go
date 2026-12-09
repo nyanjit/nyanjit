@@ -3,8 +3,8 @@
 package varfuzz
 
 import (
-	"github.com/moriyoshi/nyanjit/instrument/irinterp"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/instrument/irinterp"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // interpretIR runs the built program in the reference IR interpreter. Every

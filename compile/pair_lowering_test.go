@@ -3,9 +3,9 @@ package compile
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	target386 "github.com/moriyoshi/nyanjit/backend/target/i386"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	target386 "github.com/nyanjit/nyanjit/backend/target/i386"
 )
 
 func pairTestTarget(t *testing.T) machineTarget {

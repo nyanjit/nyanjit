@@ -3,8 +3,8 @@ package amd64
 import (
 	"encoding/binary"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 // OpJumpTable clamps the index into B and jumps through a table of 32-bit

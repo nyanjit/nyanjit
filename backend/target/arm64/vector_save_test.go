@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
 func TestCFloatSaveUsesLowDRegisterAndGoHomeOffset(t *testing.T) {

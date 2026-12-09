@@ -3,7 +3,7 @@ package i386
 import (
 	"fmt"
 
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 type registerField uint8

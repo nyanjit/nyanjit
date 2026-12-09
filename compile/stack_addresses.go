@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Stack-address provenance (docs/ir.md §4.5).

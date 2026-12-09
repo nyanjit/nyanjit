@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func TestParameterizedEntryWithoutIncomingEdgeIsInvalid(t *testing.T) {

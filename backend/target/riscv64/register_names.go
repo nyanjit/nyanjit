@@ -3,7 +3,7 @@ package riscv64
 import (
 	"strconv"
 
-	"github.com/moriyoshi/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend"
 )
 
 // registerNames names registers by ordinal for RegisterName and the

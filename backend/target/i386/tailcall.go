@@ -1,6 +1,6 @@
 package i386
 
-import "github.com/moriyoshi/nyanjit/backend/machine"
+import "github.com/nyanjit/nyanjit/backend/machine"
 
 // OpTailCall jumps through EAX, the C call target. C arguments are stack
 // words, so it first copies the Disp words of the outgoing area at [ESP] to

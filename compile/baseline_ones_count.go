@@ -1,6 +1,6 @@
 package compile
 
-import "github.com/moriyoshi/nyanjit/ir"
+import "github.com/nyanjit/nyanjit/ir"
 
 // lowerOnesCount lowers OpOnesCount of the w-bit value in register s into d
 // on a target with 64-bit general registers. It writes the SWAR population

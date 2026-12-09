@@ -3,7 +3,7 @@ package builder_test
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/builder"
+	"github.com/nyanjit/nyanjit/builder"
 )
 
 func TestLoad8NativeAddress(t *testing.T) {

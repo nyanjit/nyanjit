@@ -2,7 +2,7 @@
 
 package abicheck
 
-import "github.com/moriyoshi/nyanjit/backend/abi"
+import "github.com/nyanjit/nyanjit/backend/abi"
 
 // The System V ABI preserves RBX, RBP and R12–R15; ABIInternal fixes RBP,
 // g (R14) and a zero X15. R10 carries the workspace.

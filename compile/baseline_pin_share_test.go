@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	n "github.com/moriyoshi/nyanjit"
+	n "github.com/nyanjit/nyanjit"
 )
 
 // pinShareBuild builds an outer loop around loops scoped inner loops, each

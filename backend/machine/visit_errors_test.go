@@ -2,7 +2,7 @@ package machine
 
 import (
 	"errors"
-	"github.com/moriyoshi/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend"
 	"testing"
 )
 

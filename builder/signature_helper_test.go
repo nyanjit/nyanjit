@@ -3,7 +3,7 @@ package builder
 import (
 	"strconv"
 
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
 // nativeCallSignature is n native-width WordUnsigned arguments and one

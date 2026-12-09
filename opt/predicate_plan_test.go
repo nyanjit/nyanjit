@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func readPredicatePlan(n *ir.PredicateExpr) (ir.PredicateKind, *ir.PredicateExpr, *ir.PredicateExpr) {

@@ -2,7 +2,7 @@
 
 package execution
 
-import "github.com/moriyoshi/nyanjit/backend/abi"
+import "github.com/nyanjit/nyanjit/backend/abi"
 
 func call386Float(block *floatCall, workspace uintptr)
 func floatForeignEntry() uintptr

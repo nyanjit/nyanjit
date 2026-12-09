@@ -7,9 +7,9 @@ import (
 
 	"golang.org/x/arch/x86/x86asm"
 
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/op"
-	"github.com/moriyoshi/nyanjit/backend/target/i386"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend/target/i386"
 )
 
 // x86FlagWrites is the S/Z/C subset of EFLAGS a decoded instruction may

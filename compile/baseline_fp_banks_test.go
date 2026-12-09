@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/builder"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/builder"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // fpBankLoop builds x = 1.0; for i := n; i != 0; i-- { x = x*0.5 + 2 }, or,

@@ -1,6 +1,6 @@
 package nyanjit
 
-import "github.com/moriyoshi/nyanjit/ir"
+import "github.com/nyanjit/nyanjit/ir"
 
 // Reinterpret returns vector v as type t, a vector of the same total width:
 // the same bytes, in memory lane order.

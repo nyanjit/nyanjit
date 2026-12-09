@@ -1,7 +1,7 @@
 package cpuprofile
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 	"testing"
 )
 

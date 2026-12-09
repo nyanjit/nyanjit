@@ -2,7 +2,7 @@ package builder
 
 import (
 	"fmt"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // VMask is a logical boolean per vector lane; its physical representation is private.

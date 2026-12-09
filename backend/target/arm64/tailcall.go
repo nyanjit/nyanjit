@@ -1,6 +1,6 @@
 package arm64
 
-import "github.com/moriyoshi/nyanjit/backend/machine"
+import "github.com/nyanjit/nyanjit/backend/machine"
 
 // OpTailCall leaves the frame, restoring FP and LR, and branches through
 // X16, the C call target, with BR: LR stays the caller's return address.

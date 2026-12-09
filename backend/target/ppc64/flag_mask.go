@@ -1,6 +1,6 @@
 package ppc64
 
-import "github.com/moriyoshi/nyanjit/backend/machine"
+import "github.com/nyanjit/nyanjit/backend/machine"
 
 // ModifiedFlags reports writes to CR0 sign/zero, XER carry, and FlagOther for
 // auxiliary condition fields. FlagOther has no arithmetic result provenance.

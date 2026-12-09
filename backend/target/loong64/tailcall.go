@@ -1,6 +1,6 @@
 package loong64
 
-import "github.com/moriyoshi/nyanjit/backend/machine"
+import "github.com/nyanjit/nyanjit/backend/machine"
 
 // OpTailCall leaves the frame, restoring ra, and jumps through r20 (t8), the
 // C call target, with jirl r0.

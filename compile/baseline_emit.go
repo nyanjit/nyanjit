@@ -9,13 +9,13 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/abi"
-	"github.com/moriyoshi/nyanjit/backend/execution"
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	targetarm64 "github.com/moriyoshi/nyanjit/backend/target/arm64"
-	targetppc64 "github.com/moriyoshi/nyanjit/backend/target/ppc64"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/execution"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	targetarm64 "github.com/nyanjit/nyanjit/backend/target/arm64"
+	targetppc64 "github.com/nyanjit/nyanjit/backend/target/ppc64"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // baselineEmitState holds the reusable encoders and the final layout.

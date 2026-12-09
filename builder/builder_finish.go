@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Finish validates and consumes the Builder, returning an immutable snapshot

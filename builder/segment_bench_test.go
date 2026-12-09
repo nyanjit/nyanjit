@@ -3,7 +3,7 @@ package builder
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // The segment benchmarks compare the Builder's own cost in segment mode,

@@ -3,8 +3,8 @@ package compile
 import (
 	"fmt"
 
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // emitPairedPredicate compares high words first, then unsigned low words.

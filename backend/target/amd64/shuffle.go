@@ -1,7 +1,7 @@
 package amd64
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 // The SSE2 planner for OpVShuffle and OpVExtend* is shared verbatim with

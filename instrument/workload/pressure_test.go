@@ -3,7 +3,7 @@ package workload
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/instrument/irinterp"
+	"github.com/nyanjit/nyanjit/instrument/irinterp"
 )
 
 func TestPressureSmallSizes(t *testing.T) {

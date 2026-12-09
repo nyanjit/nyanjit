@@ -5,8 +5,8 @@ package scenariofuzz
 import (
 	"fmt"
 
-	n "github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	n "github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func scenarioProgram19(seed int64, size int, env scenarioEnv) (*ir.SealedProgram, scenarioMeta, error) {

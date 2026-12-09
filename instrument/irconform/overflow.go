@@ -1,6 +1,6 @@
 package irconform
 
-import "github.com/moriyoshi/nyanjit"
+import "github.com/nyanjit/nyanjit"
 
 // overflowCases cover Builder.Overflow of Add, Sub and Mul at every width,
 // over operands at the signed limits, as a branch, as a value, and as a

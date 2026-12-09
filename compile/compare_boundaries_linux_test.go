@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"testing"
 
-	n "github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	n "github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func compareWordArgument(width uint8, x uint64) any {

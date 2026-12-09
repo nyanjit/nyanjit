@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // TestPrepareScaling excludes IR construction and executable mapping. Four

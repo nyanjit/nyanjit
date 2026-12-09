@@ -5,8 +5,8 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/compile"
-	"github.com/moriyoshi/nyanjit/instrument/workload"
+	"github.com/nyanjit/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/instrument/workload"
 )
 
 func TestSealedLoweringBorrowsFactsWithoutCloning(t *testing.T) {

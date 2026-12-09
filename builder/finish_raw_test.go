@@ -1,6 +1,6 @@
 package builder
 
-import "github.com/moriyoshi/nyanjit/ir"
+import "github.com/nyanjit/nyanjit/ir"
 
 // Inspection/mutation fixtures explicitly opt back into editable raw IR.
 func testFinishRaw(b interface {

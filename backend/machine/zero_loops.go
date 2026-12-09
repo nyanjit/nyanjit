@@ -3,7 +3,7 @@ package machine
 import (
 	"slices"
 
-	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 // FuseZeroLoops uses a direct register branch for ARM/RISC countdown loops.

@@ -1,6 +1,6 @@
 package regalloc
 
-import "github.com/moriyoshi/nyanjit/backend/abi"
+import "github.com/nyanjit/nyanjit/backend/abi"
 
 // Allocator allocates a Function's registers and emits its moves through a
 // Mover while the client walks the function and emits its instructions:

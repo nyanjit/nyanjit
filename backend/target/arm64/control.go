@@ -1,7 +1,7 @@
 package arm64
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 // localAddressReach bounds OpLocalAddress's offset: ADR's signed 21-bit

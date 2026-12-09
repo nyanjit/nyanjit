@@ -1,7 +1,7 @@
 package ppc64
 
 import (
-	"github.com/moriyoshi/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend"
 )
 
 // Opcode identifies one concrete, four-byte POWER instruction.

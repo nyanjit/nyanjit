@@ -7,8 +7,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/ir"
-	"github.com/moriyoshi/nyanjit/opt"
+	"github.com/nyanjit/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/opt"
 )
 
 type passFunc func(*ir.SealedProgram) (*ir.Program, error)

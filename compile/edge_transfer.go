@@ -2,7 +2,7 @@ package compile
 
 import (
 	"cmp"
-	"github.com/moriyoshi/nyanjit/backend/regalloc"
+	"github.com/nyanjit/nyanjit/backend/regalloc"
 	"slices"
 )
 

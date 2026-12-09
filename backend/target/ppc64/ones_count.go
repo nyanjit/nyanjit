@@ -1,8 +1,8 @@
 package ppc64
 
 import (
-	"github.com/moriyoshi/nyanjit/backend"
-	"github.com/moriyoshi/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
 // onesCountInstruction selects POPCNTD at 64 bits and POPCNTW below, which

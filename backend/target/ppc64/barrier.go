@@ -1,6 +1,6 @@
 package ppc64
 
-import "github.com/moriyoshi/nyanjit/backend/machine"
+import "github.com/nyanjit/nyanjit/backend/machine"
 
 // The speculation barrier is the one Linux patches in for barrier_nospec. It
 // takes effect only once host firmware enables it.

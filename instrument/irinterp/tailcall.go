@@ -3,7 +3,7 @@ package irinterp
 import (
 	"fmt"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // tailCall runs a TermTailCall as a C call through Options.Call followed by

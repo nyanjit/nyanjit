@@ -1,8 +1,8 @@
 package loong64
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/machine"
-	"github.com/moriyoshi/nyanjit/backend/op"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 // prefetchHints are the PRELD hints: 0 loads and 8 stores into L1.

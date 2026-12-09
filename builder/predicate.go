@@ -1,6 +1,6 @@
 package builder
 
-import "github.com/moriyoshi/nyanjit/ir"
+import "github.com/nyanjit/nyanjit/ir"
 
 // Predicate is an immutable boolean expression over Builder values. Values
 // are evaluated by the Builder; comparisons and short-circuit edges are

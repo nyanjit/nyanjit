@@ -2,7 +2,7 @@
 
 package abicheck
 
-import "github.com/moriyoshi/nyanjit/backend/abi"
+import "github.com/nyanjit/nyanjit/backend/abi"
 
 // AAPCS64 preserves X19–X29 and the low halves of V8–V15; ABIInternal fixes
 // the reserved X18, the frame pointer X29 and g (X28). X8 carries the

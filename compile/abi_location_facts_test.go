@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func TestEntryWordsFromFactsMatchesInstructionScan(t *testing.T) {

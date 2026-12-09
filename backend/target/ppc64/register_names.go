@@ -3,7 +3,7 @@ package ppc64
 import (
 	"strconv"
 
-	"github.com/moriyoshi/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend"
 )
 
 // registerNamesCR names condition-register fields.

@@ -5,7 +5,7 @@ package builder_test
 import (
 	"testing"
 
-	"github.com/moriyoshi/nyanjit/builder"
+	"github.com/nyanjit/nyanjit/builder"
 )
 
 // Test386CallGoSubwordRules records Go and C calls with adjacent narrow

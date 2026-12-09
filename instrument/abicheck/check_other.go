@@ -2,6 +2,6 @@
 
 package abicheck
 
-import "github.com/moriyoshi/nyanjit/backend/execution"
+import "github.com/nyanjit/nyanjit/backend/execution"
 
 func checkPreserved(*execution.Template, []uintptr) (Result, error) { return Result{}, ErrUnsupported }

@@ -3,8 +3,8 @@ package irconform
 import (
 	"math/rand/v2"
 
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // shuffleSet is a named list of shuffle indices, one per lane.

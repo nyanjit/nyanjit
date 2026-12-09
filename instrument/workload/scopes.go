@@ -1,8 +1,8 @@
 package workload
 
 import (
-	"github.com/moriyoshi/nyanjit"
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // The scope workloads keep their scope and Var counts proportional to n. They

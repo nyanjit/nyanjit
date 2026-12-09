@@ -1,10 +1,10 @@
 package irconform
 
 import (
-	"github.com/moriyoshi/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/abi"
 	"math"
 
-	"github.com/moriyoshi/nyanjit/ir"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // paramCases are raw-IR programs built with ir.ProgramBuilder that pass
