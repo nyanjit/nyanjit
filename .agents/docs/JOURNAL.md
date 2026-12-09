@@ -12265,3 +12265,68 @@ nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
 sweep, the six-target listing differential against main (unchanged), and
 QEMU root, compile and irconform on amd64, 386, riscv64, loong64 and
 ppc64le: all pass.
+
+## 2026-12-09 — Async-safe scopes, stage 2: the SSA pipeline honours the mark
+
+Stage 1 (previous entry) left code the SSA pipeline lowers unpreemptible
+even inside a marked scope: TierOptimized vector programs on most targets,
+the Min/Max operations the engine does not lower, engine refusals and
+frame-fit fallbacks. Stage 2 gives that code stage 1's ranges and
+guarantees. No exported identifier changed.
+
+**Design.** lowerSSA marks a program async-safe only for ContextGoManaged on
+the Go 1.27 gate with a block wholly inside a marked scope; ppc64le vector
+programs (scalar Min and Max included) and compact loops stay unmarked, as
+in the engine. Provenance is by label rather than a tag on each physical
+instruction: the layout passes keep labels in order and never move one past
+code, so the plan records each block label's final PC and mark, and the
+first out-of-line label (write-barrier stubs, then the split slow path).
+Ranges are cut at encoding by machine opcode: frame entry, returns, tail
+calls, jump tables, literal data, saves, the stack check and sequences are
+unsafe; frame leave, restores, an x87 return load and any instruction
+naming the withheld register are unsafe up to the next block label; the
+write-barrier window is found by walking back from the branch to
+out-of-line code to the flag load; nothing after the body is safe. riscv64
+X31 and 386 x87 use backward liveness with labels and branch targets as
+joins; ppc64le uses stage 1's start-only decoding. arm64 X27 leaves the SSA
+allocators through the preserved list (its memo key gained the case);
+loong64 R30 is in no SSA list but is reported written and saved by a marked
+C entry. The frame check is shared with stage 1, and a second, independent
+layout check finds the forbidden spans and the out-of-line start from the
+stack-check slow path and the write-barrier branches. README drops the SSA
+exception; ppc64le's now reads "vector operations (scalar Min and Max
+included) or CTR loops".
+
+**Bug found on the way** (by the agent's own tests): the range walk decoded
+in batches of 16 and could run past the body into out-of-line code, an
+index out of range, a panic in production whenever the last block before
+the stubs is marked. The decode window is clamped.
+
+**Results.** On all six targets the marked reproducer forced through the
+SSA pipeline returns in 22-60 ms (33 ms on arm64), and marked Min/Max and
+vector loops at TierOptimized, which take the pipeline naturally, return
+too, except on ppc64le, where they stay unpreemptible as documented;
+unmarked controls still hang. Register, vector and stack-address stress
+through the SSA path correct on all six targets; the write-barrier loss
+test passes on all three paths on arm64 and amd64. 18 planted faults caught
+(static checks: prologue, epilogue, frame records, the withheld-register
+restore, a stub given its block's provenance, the write-barrier window,
+riscv64 X31; listing checks: X27 and R30 allocatable, R30 unsaved in a C
+entry, ppc64le vector and CTR functions given ranges; root runs: the mark
+ignored, unmarked frames given ranges). As in stage 1, the prologue, stub
+and write-barrier plants with the static checks off are not caught
+dynamically. Compile time of unmarked programs within noise (instructions
+-1.9% to +0.9% in every mode and forced SSA); marked SSA functions +2.6% to
++3.9% compile time, run time +1.6% (pressure, X27 withheld) and +0.3%.
+With the SSA pipeline forced, five arm64 gm/Go scenario rows differed
+between base and work; the agent showed they also differ between two runs
+of one tree (a host mmap address in X0) and match once addresses are
+masked.
+
+**Byte identity:** generated code unchanged on six targets (41,334 rows
+each); unmarked goregister metadata unchanged. Verification: vet on six
+targets (root and backend), host and backend suites by default, with
+nyanjit_no_split_prologue and with nyanjit_go_write_barrier, alloc-check
+and poison builds, the 2,000-seed Var sweep, the six-target listing
+differential against main (unchanged), and QEMU root, compile and irconform
+on amd64, 386, riscv64, loong64 and ppc64le: all pass.
