@@ -12629,3 +12629,63 @@ sweep, the six-target listing differential (386 classified above), QEMU
 root, compile and irconform on amd64, 386, riscv64, loong64 and ppc64le: all
 pass; after rebasing onto the spin hints, the host suites and the QEMU 386
 root and compile suites again.
+
+## 2026-12-10 — Jump tables for dense switches in the baseline engine
+
+nyancc's SQLite speedtest1 was 1.55x gcc's cycles; the largest single gap
+(its H2, docs/PERF-GAPS.md in nyancc) was the baseline engine lowering every
+Switch as a compare tree: sqlite3VdbeExec (about 170 dense cases, 14% of
+cycles) was 1.5x gcc and switch_dense.c 1.72x. The user scheduled it.
+
+**Rule:** the SSA pipeline's thresholds: at least 8 runs, starting at least
+40% of the cases the selector's width reaches; one entry per reachable case,
+holes and the default to the default. Hardened functions keep compare trees,
+as in the SSA pipeline, so hardened code has no indirect jump; 386 keeps
+trees for 64-bit selectors; on arm64 and ppc64le a switch stays a tree if no
+allocatable register is free for the table's temporary. Measured why 8: below
+it a table helps periodic dispatch but costs on random dispatch (6 random
+cases 1.12x); at 8 it wins both ways (periodic 0.65x, random 0.86x). Earlier
+jump-table work in the optimized tier measured neutral for wao and was
+dropped; this one is measured on dense dispatch.
+
+**Built from the shared machinery:** each target's machine.OpJumpTable
+sequence encodes the table (the SSA pipeline's); a pkJumpTable record holds
+the code before it and pkData records of up to 252 bytes hold the words;
+async-safe ranges never cover the table code or data; ppc64le gets the SSA
+pipeline's link-register FrameTable rows around its BCL/MTLR; ppc64le CTR
+loops are refused around tables; loop alignment counts table entries as back
+edges. Also fixed in the SSA pipeline: on ppc64le, the BCL inside a jump table
+hid its MTCTR, so CTR looked live and any ppc64le function with a jump table
+lost all its async-safe ranges; the new async test caught it.
+
+**Results** (core 5, alternating): a dense 64-case switch 2.82 to 1.15
+ns/iteration (0.41x), random over 64 0.50x, dense 8 0.65x; nyancc's
+switch_dense.c 2.84 to 1.14 ns/iteration, against gcc -O2's 1.65; SQLite
+speedtest1 (size 300, identical verification hash): sqlite3VdbeExec -4.15%
+cycles (a 186-entry table), total -0.82%, text 1,640,450 to 1,636,898 bytes.
+Compile time: retired instructions within 0.4%, allocations identical;
+wall time within noise on a loaded host.
+
+**Tests:** a switch differential (8- to 64-bit selectors, dense, with holes,
+coalesced runs, 1,000 cases across several data records, full 8-bit width,
+selectors below, in and above the range, holes, negative values, garbage
+upper bits) at both tiers, hardened where supported, against irinterp on six
+targets (ppc64le power10 and power8); a switch kernel in the async-safe test;
+three switch programs in the frame-table oracle. Planted faults (off-by-one
+bound, holes not to the default, a hardened function given a table, an entry
+to the wrong label, arm64 clamp removed, tables missing from async-safe
+exclusions) all caught.
+
+**Listings** (against main d1e6b06): 260 rows on each 64-bit target and 190 on
+386, all dense switches (26 programs: dense and sparse switches of 8, 64 and
+1,000 cases at all widths, switch loops, params tables), none gaining or
+losing an error; switches of 7 cases or fewer, hardened rows and every other
+program unchanged. 1,000 cases shrink to 0.48-0.93x and 64 to 0.49-0.91x; 8
+cases shrink on amd64, arm64 and 386 and grow 5-15% on riscv64 and ppc64le,
+where the table's fixed code outweighs a 3-level tree.
+
+**Verification:** vet on six targets (root and backend), host and backend
+suites by default, with nyanjit_no_split_prologue and with
+nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
+sweep, the six-target listing differential (classified above), QEMU root,
+compile and irconform on amd64, 386, riscv64, loong64 and ppc64le: all pass.

@@ -2707,3 +2707,18 @@ the examples in the alloc-check gate.
 - TestBaselineDeadInitialListing compares hardened listing lengths, which
   depend on random blinding keys: it fails about 1% of runs (19 of 1,500 on
   main). Compare the listings with the keys masked, or fix the key.
+
+## Performance queue from nyancc and nyanvm (2026-12-10)
+
+nyancc's arm64 gaps (its docs/PERF-GAPS.md) and nyanvm's code-quality
+findings (its TestCodeQuality yardstick), scheduled by the user:
+- H2 switch jump tables: done (JOURNAL 2026-12-10 "Jump tables for dense
+  switches in the baseline engine"); 8-case tables grow 5-15% on riscv64
+  and ppc64le;
+- H4 dead Var homes zeroed in leaf frames, add+ldr instead of ldr [sp,#n],
+  with nyanvm's B6 and F3 (address and vector-offset folding);
+- H3 32-bit compares, parameters and results sign/zero-extended, with
+  nyanvm's B2 and B7;
+- peepholes: B4 subs flag reuse, B8 ubfx, B9 tbz, Add(x, 0);
+- B3 loop-invariant values spilled on back edges;
+- H1 direct calls and adrp+add for same-object symbols (a design round).
