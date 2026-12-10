@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"unsafe"
@@ -82,7 +83,7 @@ func (a *Arena) BindAll(templates []*Template, bindings Symbols) ([]*Code, error
 }
 
 // symbolsFrom returns the bindings that t's relocations and Go call targets
-// name, and marks those names in used.
+// name, and marks those names in used unless it is nil.
 func (t *Template) symbolsFrom(bindings Symbols, used map[string]bool) Symbols {
 	if t == nil || len(bindings) == 0 {
 		return nil
@@ -94,7 +95,9 @@ func (t *Template) symbolsFrom(bindings Symbols, used map[string]bool) Symbols {
 				symbols = make(Symbols, len(bindings))
 			}
 			symbols[name] = value
-			used[name] = true
+			if used != nil {
+				used[name] = true
+			}
 		}
 	}
 	for _, r := range t.relocations {
@@ -110,41 +113,205 @@ func (t *Template) symbolsFrom(bindings Symbols, used map[string]bool) Symbols {
 	return symbols
 }
 
+// Batch queues templates and binds them together. Add links a template and
+// keeps the linked image; no page of any Arena is touched until Flush, which
+// binds everything queued as Arena.BindAll does: one run of pages, written
+// while not executable and made executable once. The queued image is a private
+// heap copy, never a writable executable page. A Batch is not safe for
+// concurrent use; it holds one Finalizers share per queued template until
+// Flush or Discard. The zero Batch is not usable; use NewBatch.
+type Batch struct {
+	list mappingList
+	size int
+}
+
+// NewBatch returns an empty Batch. It is not tied to an Arena.
+func NewBatch() *Batch {
+	return &Batch{list: mappingList{first: batchFirst, shift: batchShift}}
+}
+
+// A Batch keeps its first batchFirst mappings in a small chunk and the rest
+// in chunks of 1<<batchShift (150 KB). Smaller later chunks make a garbage
+// collection that starts while a large batch fills run long, and its write
+// barrier slows the Adds in progress.
+const (
+	batchFirst = 16
+	batchShift = 9
+)
+
+// Add links t with the entries of bindings that its relocations and Go call
+// targets name (names no template uses are ignored, unlike BindAll, which
+// rejects a binding no template names), queues it and returns the index of
+// its Code in the next Flush result. On error nothing is queued. Add returns the
+// errors of Template.Bind that precede mapping: backend.ErrInvalidFunction for
+// a nil Template or an unbound Go call target, machine.ErrUnboundSymbol,
+// ErrExternalCallOnly, ErrClosed once the template's Finalizers have run, and
+// the option errors of NewCode.
+func (b *Batch) Add(t *Template, bindings Symbols) (int, error) {
+	m, err := t.prepare(t.symbolsFrom(bindings, nil))
+	if err != nil {
+		return 0, err
+	}
+	size := (b.size + slotAlignment - 1) &^ (slotAlignment - 1)
+	if len(m.image) > math.MaxInt/2-size {
+		m.cancel()
+		return 0, fmt.Errorf("%d templates: %w", b.list.n+1, ErrArenaFull)
+	}
+	b.size = size + len(m.image)
+	if b.list.n == b.list.capacity() {
+		size := 1 << batchShift
+		if len(b.list.chunks) == 0 {
+			size = batchFirst
+		}
+		b.list.chunks = append(b.list.chunks, make([]mapping, size))
+	}
+	*b.list.at(b.list.n) = m
+	b.list.n++
+	return b.list.n - 1, nil
+}
+
+// Len returns the number of queued templates.
+func (b *Batch) Len() int { return b.list.n }
+
+// Size returns the bytes the queued images occupy, slot padding included: the
+// largest run of pages Flush can need is Size rounded up to whole pages.
+func (b *Batch) Size() int { return b.size }
+
+// Flush binds the queued templates into arena and returns their Codes in Add
+// order; the batch is then empty and may be reused. It has the errors, sharing
+// and release rules of Arena.BindAll: neighbouring Codes share pages, a page is
+// returned when its last Code closes, no page is ever writable and executable at
+// once, and pages that held Go-managed code are never released. After
+// ErrArenaFull the batch is unchanged (flush it into another Arena, or Discard);
+// after any other error it is empty and its shares are released. Flush of an
+// empty batch returns no Codes and no error; a nil or closed arena returns
+// ErrClosed.
+func (b *Batch) Flush(arena *Arena) ([]*Code, error) {
+	if arena == nil {
+		b.Discard()
+		return nil, ErrClosed
+	}
+	if b.list.n == 0 {
+		arena.mu.Lock()
+		defer arena.mu.Unlock()
+		if arena.closed || arena.mem == nil {
+			return nil, ErrClosed
+		}
+		return []*Code{}, nil
+	}
+	codes, err := arena.bindList(b.list)
+	if errors.Is(err, ErrArenaFull) {
+		return nil, err
+	}
+	if err != nil {
+		b.cancel()
+	}
+	b.reset()
+	return codes, err
+}
+
+// Discard drops the queued templates and releases their Finalizers shares.
+func (b *Batch) Discard() {
+	b.cancel()
+	b.reset()
+}
+
+func (b *Batch) cancel() {
+	for i := 0; i < b.list.n; i++ {
+		b.list.at(i).cancel()
+	}
+}
+
+// reset empties the batch and keeps its first two chunks for reuse.
+func (b *Batch) reset() {
+	start := 0
+	for i, c := range b.list.chunks {
+		if i > 1 {
+			// Dropped chunks need no clearing.
+			b.list.chunks[i] = nil
+			continue
+		}
+		clear(c[:min(max(b.list.n-start, 0), len(c))])
+		start += len(c)
+	}
+	b.list.chunks = b.list.chunks[:min(len(b.list.chunks), 2)]
+	b.list.n = 0
+	b.size = 0
+}
+
+// mappingList is prepared mappings kept in chunks, so that a Batch grows
+// without copying them: a mapping is several hundred bytes. The first chunk
+// holds first mappings and each later one 1<<shift.
+type mappingList struct {
+	chunks [][]mapping
+	first  int
+	shift  uint
+	n      int
+}
+
+// listOf views one slice as a mappingList.
+func listOf(mappings []mapping) mappingList {
+	return mappingList{chunks: [][]mapping{mappings}, first: len(mappings), n: len(mappings)}
+}
+
+func (l *mappingList) at(i int) *mapping {
+	if i < l.first {
+		return &l.chunks[0][i]
+	}
+	i -= l.first
+	return &l.chunks[1+i>>l.shift][i&(1<<l.shift-1)]
+}
+
+// capacity returns the mappings the chunks hold.
+func (l *mappingList) capacity() int {
+	if len(l.chunks) == 0 {
+		return 0
+	}
+	return l.first + (len(l.chunks)-1)<<l.shift
+}
+
 // bindMappings places prepared images as BindAll does.
 func (a *Arena) bindMappings(mappings []mapping) ([]*Code, error) {
-	offsets := make([]int, len(mappings))
+	return a.bindList(listOf(mappings))
+}
+
+func (a *Arena) bindList(list mappingList) ([]*Code, error) {
+	n := list.n
+	offsets := make([]int, n)
 	size := 0
-	for i := range mappings {
+	for i := 0; i < n; i++ {
 		size = (size + slotAlignment - 1) &^ (slotAlignment - 1)
-		if len(mappings[i].image) > math.MaxInt/2-size {
-			return nil, fmt.Errorf("%d templates: %w", len(mappings), ErrArenaFull)
+		image := len(list.at(i).image)
+		if image > math.MaxInt/2-size {
+			return nil, fmt.Errorf("%d templates: %w", n, ErrArenaFull)
 		}
 		offsets[i] = size
-		size += len(mappings[i].image)
+		size += image
 	}
-	pages, err := a.take(size, len(mappings))
+	pages, err := a.take(size, n)
 	if err != nil {
 		return nil, err
 	}
-	if err = a.fillRun(pages, size, mappings, offsets); err != nil {
-		_ = a.releasePages(pages, len(mappings))
+	if err = a.fillRun(pages, size, list, offsets); err != nil {
+		_ = a.releasePages(pages, n)
 		return nil, err
 	}
 	run := &sharedRun{pages: pages, refs: make([]int32, len(pages)/a.page)}
-	codes := make([]*Code, len(mappings))
-	for i := range mappings {
-		slot := pages[offsets[i] : offsets[i]+len(mappings[i].image) : offsets[i]+len(mappings[i].image)]
+	codes := make([]*Code, n)
+	for i := range codes {
+		m := list.at(i)
+		slot := pages[offsets[i] : offsets[i]+len(m.image) : offsets[i]+len(m.image)]
 		first, last := run.span(slot, a.page)
 		for p := first; p <= last; p++ {
 			run.refs[p]++
 		}
-		codes[i] = mappings[i].code(slot, a, run)
+		codes[i] = m.code(slot, a, run)
 	}
-	if err = a.registerRun(run, mappings, codes); err != nil {
+	if err = a.registerRun(run, list, codes); err != nil {
 		return nil, err
 	}
-	for i := range mappings {
-		mappings[i].publish(codes[i], nil)
+	for i := range codes {
+		list.at(i).publish(codes[i], nil)
 	}
 	return codes, nil
 }
@@ -152,13 +319,14 @@ func (a *Arena) bindMappings(mappings []mapping) ([]*Code, error) {
 // fillRun makes the fresh pages writable, writes and relocates every image
 // at its offset, and seals the pages executable. size is the number of bytes
 // written.
-func (a *Arena) fillRun(pages []byte, size int, mappings []mapping, offsets []int) error {
+func (a *Arena) fillRun(pages []byte, size int, list mappingList, offsets []int) error {
 	if err := commitPages(pages); err != nil {
 		return err
 	}
-	for i := range mappings {
-		end := offsets[i] + len(mappings[i].image)
-		if err := writeCode(pages[offsets[i]:end:end], mappings[i].image, mappings[i].relocate); err != nil {
+	for i := 0; i < list.n; i++ {
+		m := list.at(i)
+		end := offsets[i] + len(m.image)
+		if err := writeCode(pages[offsets[i]:end:end], m.image, m.relocate); err != nil {
 			return err
 		}
 	}
@@ -168,14 +336,15 @@ func (a *Arena) fillRun(pages []byte, size int, mappings []mapping, offsets []in
 // registerRun registers the Go-managed Codes of a filled run. On failure it
 // returns the run's pages to the arena, except those holding code the Go
 // runtime already retained.
-func (a *Arena) registerRun(run *sharedRun, mappings []mapping, codes []*Code) error {
+func (a *Arena) registerRun(run *sharedRun, list mappingList, codes []*Code) error {
 	var retained []bool
 	var failure error
-	for i := range mappings {
-		if mappings[i].register == nil {
+	for i := range codes {
+		m := list.at(i)
+		if m.register == nil {
 			continue
 		}
-		linked, err := mappings[i].register(mappings[i].body(codes[i].mem))
+		linked, err := m.register(m.body(codes[i].mem))
 		if linked {
 			if retained == nil {
 				retained = make([]bool, len(codes))

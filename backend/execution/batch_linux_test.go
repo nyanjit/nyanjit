@@ -622,5 +622,28 @@ func BenchmarkBindClose(b *testing.B) {
 			}
 			b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*n)/1e3, "µs/func")
 		})
+		b.Run(fmt.Sprintf("Batch/%d", n), func(b *testing.B) {
+			a, err := NewArena(1 << 20)
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer a.Close()
+			batch := NewBatch()
+			for b.Loop() {
+				for _, t := range templates {
+					if _, err := batch.Add(t, nil); err != nil {
+						b.Fatal(err)
+					}
+				}
+				codes, err := batch.Flush(a)
+				if err != nil {
+					b.Fatal(err)
+				}
+				for _, c := range codes {
+					c.Close()
+				}
+			}
+			b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*n)/1e3, "µs/func")
+		})
 	}
 }

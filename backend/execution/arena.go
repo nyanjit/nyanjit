@@ -16,7 +16,8 @@ var ErrArenaFull = errors.New("execution: arena is full")
 // Template.BindIn takes whole pages from the arena instead of creating a
 // mapping of its own, so functions bound in one arena share one address
 // range. Arena.BindAll binds several templates into one run of pages with a
-// single write-to-execute transition. Free pages are inaccessible and commit
+// single write-to-execute transition, and a Batch queues templates for one
+// later BindAll-style flush. Free pages are inaccessible and commit
 // no memory. Closing a Code returns its pages to the arena.
 //
 // An Arena is safe for concurrent use. Close stops new bindings; the range

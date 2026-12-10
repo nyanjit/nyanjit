@@ -6,6 +6,15 @@
 // thunk, with the argument frame on the calling goroutine's stack; a Go
 // callback during the call may move that stack. Code.Call enters the
 // integer entry kinds without allocating, apart from its variadic slice.
+//
+// Template.Bind and BindIn bind one template at a time; each makes its pages
+// executable on its own, which dominates their cost. Arena.BindAll binds
+// templates that are all in hand with one write-to-execute transition, and
+// Batch does the same for templates that arrive over time: Add queues a linked
+// private heap image and touches no page, and Flush binds everything queued.
+// Codes of one flush share pages and Codes of different flushes never do. No
+// page is ever writable and executable at once, and none is written after it
+// is made executable.
 package execution
 
 import (
