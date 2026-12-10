@@ -303,7 +303,7 @@ func validFrames(layout runtimeLayout, code []byte, frames []Frame) error {
 		info := &frames[i]
 		limit := nosplitFrameLimit()
 		if info.Splittable {
-			if !splitPrologues || layout != layout127 {
+			if !splitPrologues || !verifiedLayout(layout) {
 				return ErrUnsupported
 			}
 			limit = maxSplitFrameBytes
@@ -367,16 +367,27 @@ func appendFunctionTables(pctab []byte, info *Frame) ([]byte, functionTables, er
 	return pctab, offsets, nil
 }
 
+// verifiedLayout reports whether the runtime of layout has the protocols
+// beyond module registration verified: the split prologue's (g.stackguard0's
+// offset, Go's 800-byte nosplit allowance, runtime.morestack_noctxt's link
+// convention and the spill area; split_on.go) and the asynchronous
+// preemption contract (asyncPreemptible). Go 1.26 and 1.27 keep both
+// unchanged. To support another release, check those against its runtime
+// (runtime/stack.go, runtime2.go, asm_<arch>.s morestack, preempt.go,
+// preempt_<arch>.s, signal_<arch>.go, traceback.go) and add its layout here,
+// with the go1.N constraints of split_on.go and the negated ones of
+// split_off.go, and compile's asyncPreemptionRelease.
+func verifiedLayout(layout runtimeLayout) bool {
+	return layout == layout126 || layout == layout127
+}
+
 // asyncPreemptible reports whether frames may register async-safe ranges
 // for the runtime of layout. The runtime contract they rely on (the
 // conditions of isAsyncSafePoint, the registers each asyncPreempt saves,
 // the stores each signal context's pushCall makes below SP, the unwinder's
 // rules for an injected call, and that an asynchronous stop neither moves
-// nor shrinks the stack) is verified for Go 1.27 only. To support another
-// release, check those against its runtime (runtime/preempt.go,
-// preempt_<arch>.s, signal_<arch>.go, traceback.go, stack.go) and widen
-// this test and compile's asyncPreemptionRelease together.
-func asyncPreemptible(layout runtimeLayout) bool { return layout == layout127 }
+// nor shrinks the stack) is verified for Go 1.26 and 1.27 (verifiedLayout).
+func asyncPreemptible(layout runtimeLayout) bool { return verifiedLayout(layout) }
 
 // validAsyncSafe checks a frame's AsyncSafe ranges: sorted, disjoint,
 // non-empty, at PC-quantum boundaries and inside its code, on a runtime

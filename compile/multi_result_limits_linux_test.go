@@ -1,4 +1,4 @@
-//go:build linux && go1.27 && !go1.28 && !nyanjit_no_split_prologue
+//go:build linux && go1.26 && !go1.28 && !nyanjit_no_split_prologue
 
 package compile_test
 

@@ -110,7 +110,7 @@ func checkMulti(t testing.TB, target compile.Target, c Case, program *ir.SealedP
 	}
 	switch {
 	case err == nil:
-	case errors.Is(err, compile.ErrUnsupported) && strings.Contains(err.Error(), "Go 1.27"):
+	case errors.Is(err, compile.ErrUnsupported) && strings.Contains(err.Error(), "several Go-ABI result words"):
 		t.Skipf("%s: %v", c.Name, err)
 	case errors.Is(err, compile.ErrCPUUnsupported):
 		t.Skipf("%s: %v", c.Name, err)

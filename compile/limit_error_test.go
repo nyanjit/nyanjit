@@ -74,7 +74,7 @@ func TestLimitErrorArguments(t *testing.T) {
 
 func TestLimitErrorFrameBytes(t *testing.T) {
 	if !compile.SplitPrologues {
-		t.Skip("needs split prologues (split_gate_go127.go)")
+		t.Skip("needs split prologues (split_gate_on.go)")
 	}
 	b := nyanjit.NewBuilder()
 	x := b.Param()
@@ -178,7 +178,7 @@ func TestTargetTier(t *testing.T) {
 
 func TestLimitErrorFrameBytesWithoutSplitPrologues(t *testing.T) {
 	if compile.SplitPrologues {
-		t.Skip("split prologues replace this behaviour (split_gate_go127.go)")
+		t.Skip("split prologues replace this behaviour (split_gate_on.go)")
 	}
 	b := nyanjit.NewBuilder()
 	x := b.Param()

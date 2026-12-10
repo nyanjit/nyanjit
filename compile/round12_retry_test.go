@@ -46,7 +46,7 @@ var round12ManagedFixtures = []string{"loong64-managed-frame.json", "loong64-man
 // retries it with the narrow-memory byte plan any more.
 func TestRound12ManagedNarrowFrameRetry(t *testing.T) {
 	if !splitPrologues {
-		t.Skip("needs split prologues (split_gate_go127.go)")
+		t.Skip("needs split prologues (split_gate_on.go)")
 	}
 	WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's narrow-memory frame retry
 	// The fixtures' frames come from their Var homes.
@@ -119,7 +119,7 @@ func TestRound12ManagedNarrowFrameRetry(t *testing.T) {
 // retry.
 func TestRound12NarrowMemoryRetryStatistics(t *testing.T) {
 	if !splitPrologues {
-		t.Skip("needs split prologues (split_gate_go127.go)")
+		t.Skip("needs split prologues (split_gate_on.go)")
 	}
 	WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's narrow-memory retry
 	// The fixtures' frames come from their Var homes.
@@ -172,7 +172,7 @@ func TestRound12NarrowMemoryRetryStatistics(t *testing.T) {
 // limit; only callable-template construction used to reject it.
 func TestRound12ManagedNarrowFrameRetryWithoutSplitPrologues(t *testing.T) {
 	if splitPrologues {
-		t.Skip("split prologues replace this behaviour (split_gate_go127.go)")
+		t.Skip("split prologues replace this behaviour (split_gate_on.go)")
 	}
 	WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's narrow-memory frame retry
 	// The fixtures' frames come from their Var homes.
@@ -249,7 +249,7 @@ func TestRound12ManagedNarrowFrameRetryWithoutSplitPrologues(t *testing.T) {
 // either allocator; each allocator also retries one managed fixture.
 func TestRound12NarrowMemoryRetryStatisticsWithoutSplitPrologues(t *testing.T) {
 	if splitPrologues {
-		t.Skip("split prologues replace this behaviour (split_gate_go127.go)")
+		t.Skip("split prologues replace this behaviour (split_gate_on.go)")
 	}
 	WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's narrow-memory retry
 	// The fixtures' frames come from their Var homes.

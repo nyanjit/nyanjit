@@ -223,7 +223,7 @@ func (e *baselineEngine) returnResults(parts []uint32) error {
 // multipleResultsUnsupported is the error for a Go-ABI boundary of several
 // result words in a build without them (multipleGoResults).
 func multipleResultsUnsupported() error {
-	return unsupportedf("several Go-ABI result words need Go 1.27 without the nyanjit_no_split_prologue tag, like generated Go calls")
+	return unsupportedf("several Go-ABI result words need Go 1.26 or 1.27 without the nyanjit_no_split_prologue tag, like generated Go calls")
 }
 
 // checkResults checks the entry's returns of several result words against

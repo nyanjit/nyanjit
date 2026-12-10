@@ -1,4 +1,4 @@
-//go:build linux && (amd64 || arm64 || 386 || riscv64 || ppc64le || loong64) && go1.27 && !go1.28 && !nyanjit_no_split_prologue
+//go:build !nyanjit_no_goregister && linux && (amd64 || arm64 || 386 || riscv64 || ppc64le || loong64) && go1.26 && !go1.28 && !nyanjit_no_split_prologue
 
 package compile_test
 

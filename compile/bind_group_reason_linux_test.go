@@ -47,7 +47,7 @@ func TestBindGroupSaysWhy(t *testing.T) {
 		cases["managed"] = struct {
 			member execution.Member
 			want   string
-		}{execution.Member{Name: "f", Template: managed}, `BindGroup member 0 ("f") has no split prologue: this build gives Go-managed functions none (they need Go 1.27`}
+		}{execution.Member{Name: "f", Template: managed}, `BindGroup member 0 ("f") has no split prologue: this build gives Go-managed functions none (they need Go 1.26 or 1.27`}
 	}
 	for name, c := range cases {
 		members := []execution.Member{{Name: "first", Template: managed}, c.member}

@@ -8,7 +8,7 @@ compiler, a regex engine) can use them without NyanJIT's IR, Builder or
 The six Linux targets are amd64, arm64, 386, riscv64, ppc64le and loong64.
 Encoders and listings for these targets are available on any host; executable
 mappings and calls require a supported host. Big-endian ppc64 is unsupported.
-The modules target Go 1.26; managed Go frames also support Go 1.27, as
+The modules support Go 1.26 and 1.27, managed Go frames included, as
 documented in the [main README](../README.md#what-is-nyanjit).
 
 | Package | Purpose |
@@ -139,7 +139,8 @@ prologue, `machine.OpStackCheck` at SP delta zero branching to a slow path
 that stores the register arguments to the caller's spill area, calls
 `machine.OpMoreStack` and restarts, may set `Frame.Splittable` and use up to
 1 MiB; its SP table must give delta zero on the slow path too. Each target's
-FORMS.md lists the two operations' forms, registers and reach (Go 1.27).
+FORMS.md lists the two operations' forms, registers and reach (Go 1.26 and
+1.27).
 
 **C calls from Go-managed code.** `execution.CallForeign` performs the
 runtime-aware Go-to-C transition (through purego). Generated code running in

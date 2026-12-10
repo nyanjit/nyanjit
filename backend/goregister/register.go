@@ -63,8 +63,8 @@ type Frame struct {
 	// register must hold g, and no sequence that a collection must not
 	// split, such as a write barrier, may be in progress. Register returns
 	// ErrInvalidFrame for malformed ranges, and ErrUnsupported for ranges
-	// on a Go release whose preemption protocol is not verified (Go 1.27
-	// only). Without ranges, the default, the function is registered as
+	// on a Go release whose preemption protocol is not verified (Go 1.26
+	// and 1.27 are). Without ranges, the default, the function is registered as
 	// assembly with every PC unsafe, and the runtime never preempts it
 	// asynchronously.
 	AsyncSafe []PCRange

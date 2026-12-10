@@ -25,7 +25,7 @@ import (
 
 func TestLoong64MixedFPVectorPressureAndCalls(t *testing.T) {
 	if !compile.SplitPrologues {
-		t.Skip("needs split prologues (split_gate_go127.go)")
+		t.Skip("needs split prologues (split_gate_on.go)")
 	}
 	m, ptr := simdMemory(t)
 	for k := range 512 {
@@ -218,7 +218,7 @@ func TestLoong64LSXAliasedDestinations(t *testing.T) {
 
 func TestLoong64LSXManagedFrameBoundary(t *testing.T) {
 	if !compile.SplitPrologues {
-		t.Skip("needs split prologues (split_gate_go127.go)")
+		t.Skip("needs split prologues (split_gate_on.go)")
 	}
 	// The former managed-frame limit: split prologues lift it.
 	const frameLimit = 640
@@ -334,7 +334,7 @@ func loong64VectorBits(t *testing.T, spec compile.TargetSpec) int {
 // Check the fixed 2x64 vector-call boundary using the complete managed emission.
 func TestLoong64LSXManagedVectorCallFrameBoundary(t *testing.T) {
 	if !compile.SplitPrologues {
-		t.Skip("needs split prologues (split_gate_go127.go)")
+		t.Skip("needs split prologues (split_gate_on.go)")
 	}
 	// The former managed-frame limit: split prologues lift it.
 	const frameLimit = 640
@@ -376,7 +376,7 @@ func TestLoong64LSXManagedVectorCallFrameBoundary(t *testing.T) {
 
 func TestLoong64MixedFPVectorPressureAndCallsWithoutSplitPrologues(t *testing.T) {
 	if compile.SplitPrologues {
-		t.Skip("split prologues replace this behaviour (split_gate_go127.go)")
+		t.Skip("split prologues replace this behaviour (split_gate_on.go)")
 	}
 	frameLimit := 640
 	m, ptr := simdMemory(t)
@@ -506,7 +506,7 @@ func TestLoong64MixedFPVectorPressureAndCallsWithoutSplitPrologues(t *testing.T)
 
 func TestLoong64LSXManagedFrameBoundaryWithoutSplitPrologues(t *testing.T) {
 	if compile.SplitPrologues {
-		t.Skip("split prologues replace this behaviour (split_gate_go127.go)")
+		t.Skip("split prologues replace this behaviour (split_gate_on.go)")
 	}
 	frameLimit := 640
 	if !cpuprofile.Host().Has("lsx") {
@@ -577,7 +577,7 @@ func TestLoong64LSXManagedFrameBoundaryWithoutSplitPrologues(t *testing.T) {
 // Check the fixed 2x64 vector-call boundary using the complete managed emission.
 func TestLoong64LSXManagedVectorCallFrameBoundaryWithoutSplitPrologues(t *testing.T) {
 	if compile.SplitPrologues {
-		t.Skip("split prologues replace this behaviour (split_gate_go127.go)")
+		t.Skip("split prologues replace this behaviour (split_gate_on.go)")
 	}
 	frameLimit := 640
 	if !cpuprofile.Host().Has("lsx") {

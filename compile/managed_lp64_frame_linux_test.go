@@ -85,7 +85,7 @@ func lp64PressureProgram(t *testing.T, count int) (*ir.Program, uint64) {
 
 func TestLP64ManagedFrameAtLimit(t *testing.T) {
 	if !compile.SplitPrologues {
-		t.Skip("needs split prologues (split_gate_go127.go)")
+		t.Skip("needs split prologues (split_gate_on.go)")
 	}
 	fn := compile.Func{ABI: abi.C, Context: compile.ContextGoManaged, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}, AssumePointerFree: true}
 	foundLimit, foundAbove := false, false
@@ -156,7 +156,7 @@ func TestLP64ManagedLeafAvoidsCallSaveSet(t *testing.T) {
 
 func TestLP64ManagedFrameAtLimitWithoutSplitPrologues(t *testing.T) {
 	if compile.SplitPrologues {
-		t.Skip("split prologues replace this behaviour (split_gate_go127.go)")
+		t.Skip("split prologues replace this behaviour (split_gate_on.go)")
 	}
 	fn := compile.Func{ABI: abi.C, Context: compile.ContextGoManaged, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}, AssumePointerFree: true}
 	foundLimit, foundAbove := false, false

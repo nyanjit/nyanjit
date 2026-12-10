@@ -35,7 +35,7 @@ import (
 // Both the baseline engine and the SSA pipeline (see ssaStorePointer below)
 // lower it, in Go-ABI functions of ContextNative or ContextGoManaged with a
 // stack, and only in builds with the nyanjit_go_write_barrier tag whose Go
-// release store_pointer_go127.go has verified. In the engine, the fast path
+// release store_pointer_on.go has verified. In the engine, the fast path
 // is the flag's address (a symbol the Template links to this process's
 // runtime.writeBarrier), a 32-bit load of it, a branch on
 // it (arm64 CBNZ, amd64 CMP and JNE) and the plain store. The slow path, out
@@ -66,7 +66,7 @@ const (
 // of the last function that checked the stack (the nosplit allowance,
 // internal/abi.StackNosplitBase). A ContextGoManaged function is that
 // function itself (its split prologue, split_prologue.go), so the caps do not
-// apply to it. Measured by disassembly on Go 1.27:
+// apply to it. Measured by disassembly on Go 1.26.11 and 1.27.4 (the same):
 //
 //   - arm64: the chain takes 280 bytes (gcWriteBarrier 224, wbBufFlush 32,
 //     systemstack 16 and the frame pointer systemstack saves below its SP),
@@ -121,7 +121,7 @@ func (e *baselineEngine) checkStorePointers() error {
 		return nil
 	}
 	if !writeBarrierLowering {
-		return storePointerUnsupported("needs a build with the nyanjit_go_write_barrier tag on linux/amd64 or linux/arm64 with a verified Go release (1.27) and goregister")
+		return storePointerUnsupported("needs a build with the nyanjit_go_write_barrier tag on linux/amd64 or linux/arm64 with a verified Go release (1.26 or 1.27) and goregister")
 	}
 	o := &e.options
 	if arch := e.target.architecture; arch != "amd64" && arch != "arm64" {
@@ -342,7 +342,7 @@ const storePointerStubBase = uint64(1) << 48
 // ContextExternal (the Go ABI excludes ContextForeign), and a platform stack.
 func storePointerRules(options compileOptions) error {
 	if !writeBarrierLowering {
-		return storePointerUnsupported("needs a build with the nyanjit_go_write_barrier tag on linux/amd64 or linux/arm64 with a verified Go release (1.27) and goregister")
+		return storePointerUnsupported("needs a build with the nyanjit_go_write_barrier tag on linux/amd64 or linux/arm64 with a verified Go release (1.26 or 1.27) and goregister")
 	}
 	if arch := targetArchitecture(options); arch != "amd64" && arch != "arm64" {
 		return storePointerUnsupported("is lowered on amd64 and arm64, not %s", arch)

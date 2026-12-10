@@ -42,7 +42,7 @@ import (
 // records and code, and checkAsyncSafe verifies that each lies where the
 // frame is fully open and outside the sequences above, or fails the
 // Template with ErrInvalidFunction. Marks in other contexts and on Go
-// releases other than 1.27 are ignored: that code stays unpreemptible. The
+// releases other than 1.26 and 1.27 are ignored: that code stays unpreemptible. The
 // SSA pipeline applies the same rules (async_safe_ssa.go).
 
 // pkLabel sub flags of a function with async-safe blocks.
@@ -55,28 +55,35 @@ const (
 )
 
 // asyncPreemption reports whether this process honours async-safe scopes:
-// goregister registers async-safe ranges only on Go 1.27, whose runtime
-// contract is verified (goregister's asyncPreemptible).
+// goregister registers async-safe ranges only on Go 1.26 and 1.27, whose
+// runtime contract is verified (goregister's verifiedLayout).
 var asyncPreemption = asyncPreemptionRelease(runtime.Version())
 
 // asyncPreemptionRelease reports whether Go release version, as
 // runtime.Version gives it, has the verified asynchronous preemption
-// protocol: go1.27 and its patch releases. Widen it with goregister's
-// asyncPreemptible.
+// protocol: go1.26, go1.27 and their patch releases. Widen it with
+// goregister's verifiedLayout.
 func asyncPreemptionRelease(version string) bool {
-	if version == "go1.27" {
-		return true
-	}
-	patch, ok := strings.CutPrefix(version, "go1.27.")
-	if !ok || patch == "" {
-		return false
-	}
-	for _, c := range patch {
-		if c < '0' || c > '9' {
-			return false
+	for _, family := range []string{"go1.26", "go1.27"} {
+		if version == family {
+			return true
+		}
+		patch, ok := strings.CutPrefix(version, family+".")
+		if !ok || patch == "" {
+			continue
+		}
+		digits := true
+		for _, c := range patch {
+			if c < '0' || c > '9' {
+				digits = false
+				break
+			}
+		}
+		if digits {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 // asyncClobberedRegister is the allocatable register asyncPreempt returns

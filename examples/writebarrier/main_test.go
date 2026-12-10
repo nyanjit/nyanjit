@@ -9,7 +9,7 @@ import (
 )
 
 // TestWriteBarrierExample runs in builds with -tags nyanjit_go_write_barrier
-// on linux/amd64 and linux/arm64 with Go 1.27, and skips elsewhere.
+// on linux/amd64 and linux/arm64 with Go 1.26 or 1.27, and skips elsewhere.
 func TestWriteBarrierExample(t *testing.T) {
 	var out strings.Builder
 	err := run(&out, 10000, 100, false)

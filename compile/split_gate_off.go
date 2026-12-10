@@ -1,9 +1,9 @@
-//go:build !(go1.27 && !go1.28 && !nyanjit_no_split_prologue)
+//go:build !(go1.26 && !go1.28 && !nyanjit_no_split_prologue)
 
 package compile
 
 // splitPrologues reports that Go-managed functions have no split prologue
-// in this build (split_gate_go127.go).
+// in this build (split_gate_on.go).
 const splitPrologues = false
 
 // multipleGoResults reports whether Go-ABI boundaries may have several result

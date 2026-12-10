@@ -974,11 +974,22 @@ func asyncResults(text string) string {
 // (NYANJIT_INTERNAL_OPTIMIZED=ssa forces it; programs with Min, Max or, on
 // some targets, vector operations take it at TierOptimized); unmarked, the
 // reproducer must hang (the control).
+// asyncPreemptionVerified reports whether Go release v honours async-safe
+// scopes (compile's asyncPreemptionRelease): Go 1.26 and 1.27.
+func asyncPreemptionVerified(v string) bool {
+	for _, family := range []string{"go1.26", "go1.27"} {
+		if v == family || strings.HasPrefix(v, family+".") {
+			return true
+		}
+	}
+	return false
+}
+
 func TestAsyncPreempt(t *testing.T) {
 	if asyncEnv("SCENARIO") != "" {
 		t.Skip("parent only")
 	}
-	if v := runtime.Version(); v != "go1.27" && !strings.HasPrefix(v, "go1.27.") {
+	if v := runtime.Version(); !asyncPreemptionVerified(v) {
 		t.Skip("async-safe scopes are ignored on " + v)
 	}
 	type run struct {

@@ -120,7 +120,7 @@ type stackValue struct {
 // multiple of n (stackpoolalloc carves fixedStack<<order elements from a
 // page-aligned _StackCacheSize span), or a page-aligned sysAlloc (efence,
 // stackFromSystem). So lo and hi, and delta, are multiples of at least 2048
-// in Go 1.27. The clean rule uses 16, which keeps a wide margin should the
+// in Go 1.26 and 1.27. The clean rule uses 16, which keeps a wide margin should the
 // runtime's minimum ever shrink.
 const stackMoveAlignment = 16
 

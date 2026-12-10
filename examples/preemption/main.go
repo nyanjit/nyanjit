@@ -25,7 +25,7 @@
 // -control the program runs the same loop without the mark in a child
 // process, which never returns and is killed after two seconds.
 //
-// Async-safe scopes take effect with Go 1.27 only: other releases ignore the
+// Async-safe scopes take effect with Go 1.26 and 1.27 only: other releases ignore the
 // mark and leave the loop unpreemptible, so the program then only explains
 // that and exits. The other requirements are a ContextGoManaged function and
 // one of the six Linux targets.
@@ -51,10 +51,21 @@ import (
 	"github.com/nyanjit/nyanjit/compile"
 )
 
+// verifiedRelease reports whether Go release v is one whose asynchronous
+// preemption protocol nyanjit has verified: Go 1.26 and 1.27.
+func verifiedRelease(v string) bool {
+	for _, family := range []string{"go1.26", "go1.27"} {
+		if v == family || strings.HasPrefix(v, family+".") {
+			return true
+		}
+	}
+	return false
+}
+
 // unavailable says why this build cannot preempt generated code, or "".
 func unavailable() string {
-	if v := runtime.Version(); v != "go1.27" && !strings.HasPrefix(v, "go1.27.") {
-		return "async-safe scopes take effect with Go 1.27 only; " + v + " ignores the mark, so the loop below would never yield"
+	if v := runtime.Version(); !verifiedRelease(v) {
+		return "async-safe scopes take effect with Go 1.26 and 1.27 only; " + v + " ignores the mark, so the loop below would never yield"
 	}
 	switch runtime.GOOS + "/" + runtime.GOARCH {
 	case "linux/amd64", "linux/arm64", "linux/386", "linux/riscv64", "linux/loong64", "linux/ppc64le":

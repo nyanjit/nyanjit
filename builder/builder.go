@@ -552,7 +552,7 @@ func (b *Builder) ParamWord(w abi.Word) (Value, error) {
 // returned value is a WordUnsigned word. Every Return then returns values of
 // the declared widths, one per word. A C function returns one word, or the
 // two 64-bit WordUnsigned words of a 128-bit result; a Go-ABI function
-// returns up to the words Call describes for Go calls (on Go 1.27). A C entry (without
+// returns up to the words Call describes for Go calls (on Go 1.26 and 1.27). A C entry (without
 // compile.Func.ZeroExtendedNarrow) returns a narrow WordSigned result
 // sign-extended to the register, as riscv64, loong64 and ppc64le C callers
 // expect, and a narrow WordUnsigned one zero-extended, except a 32-bit one
@@ -1057,7 +1057,7 @@ func (b *Builder) CallGo(target Value, args ...Value) (Value, error) {
 // has the caller do (amd64 and 386 sign-extend 8- and 16-bit ones, ppc64le,
 // riscv64 and loong64 8-, 16- and 32-bit ones, arm64 none) and a WordUnsigned
 // one as CallC describes; a narrow result of either kind is its low bits,
-// zero-extended. Several Go results need Go 1.27, like generated Go calls;
+// zero-extended. Several Go results need Go 1.26 or 1.27, like generated Go calls;
 // other releases and the nyanjit_no_split_prologue tag reject them when the
 // function is lowered.
 func (b *Builder) Call(flavor abi.Flavor, target Value, sig abi.Signature, args ...Value) ([]Value, error) {

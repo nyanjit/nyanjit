@@ -196,7 +196,7 @@ func runScenarioTests(t *testing.T, goCall bool) {
 					}
 					u, e := compile.Lower(target, p, f)
 					if shape == 18 && (goCall || runtime.GOARCH == "386") && errors.Is(e, compile.ErrBackendLimit) ||
-						shape == 18 && goCall && errors.Is(e, compile.ErrUnsupported) && strings.Contains(e.Error(), "Go 1.27") {
+						shape == 18 && goCall && errors.Is(e, compile.ErrUnsupported) && strings.Contains(e.Error(), "several Go-ABI result words") {
 						c.Refused++
 						c.Refusals["wide-result-entry"]++
 						continue

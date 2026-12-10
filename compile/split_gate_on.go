@@ -1,9 +1,9 @@
-//go:build go1.27 && !go1.28 && !nyanjit_no_split_prologue
+//go:build go1.26 && !go1.28 && !nyanjit_no_split_prologue
 
 package compile
 
 // splitPrologues reports that Go-managed functions get split prologues
-// (split_prologue.go). The protocol is verified for Go 1.27 only; on other
+// (split_prologue.go). The protocol is verified for Go 1.26 and 1.27; on other
 // releases, and with the nyanjit_no_split_prologue tag, Go-managed functions
 // keep the behaviour they had without it: no stack check, frames within the
 // nosplit allowance (640 bytes, 240 on 386), and no generated CallGo targets.

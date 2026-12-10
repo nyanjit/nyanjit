@@ -12,7 +12,7 @@ import (
 // declaring two 64-bit results and returning two values lowered with
 // "function exceeds backend limits", and a Go call of two result words
 // failed Finish. The Builder now emits a return of two values and an
-// OpCallResult after the call, and both lower (on Go 1.27; see
+// OpCallResult after the call, and both lower (on Go 1.26 and 1.27; see
 // compile/multi_result_linux_test.go for their execution).
 func TestMultiResultBuilder(t *testing.T) {
 	u := abi.Word{Bits: 64}

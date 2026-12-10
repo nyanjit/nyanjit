@@ -678,7 +678,7 @@ func TestNativeCalls(t *testing.T) {
 			}
 			native := nativeSeal(t, program(nativeWidth))
 			if _, err := compile.Lower(target, nativeSeal(t, program(bits)), f); errors.Is(err, compile.ErrUnsupported) {
-				// Several Go result words need Go 1.27 and split prologues.
+				// Several Go result words need Go 1.26 or 1.27 and split prologues.
 				if _, nerr := compile.Lower(target, native, f); !errors.Is(nerr, compile.ErrUnsupported) {
 					t.Errorf("%s: native Lower returned %v, the fixed program %v", name, nerr, err)
 				}

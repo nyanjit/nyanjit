@@ -474,11 +474,12 @@ func TestAsyncSafeCompactLoops(t *testing.T) {
 	}
 }
 
-// TestAsyncPreemptionRelease checks the Go-version gate: Go 1.27 only.
+// TestAsyncPreemptionRelease checks the Go-version gate: Go 1.26 and 1.27.
 func TestAsyncPreemptionRelease(t *testing.T) {
 	for version, want := range map[string]bool{
 		"go1.27": true, "go1.27.0": true, "go1.27.4": true, "go1.27.12": true,
-		"go1.26": false, "go1.26.11": false, "go1.28": false, "go1.28.0": false,
+		"go1.26": true, "go1.26.0": true, "go1.26.11": true,
+		"go1.25": false, "go1.25.12": false, "go1.28": false, "go1.28.0": false, "go1.26rc2": false, "go1.26.x": false,
 		"go1.27rc1": false, "go1.27.": false, "go1.27.x": false, "devel go1.27-abc": false, "go1.270": false,
 	} {
 		if got := compile.AsyncPreemptionRelease(version); got != want {

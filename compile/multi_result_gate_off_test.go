@@ -1,4 +1,4 @@
-//go:build !(go1.27 && !go1.28 && !nyanjit_no_split_prologue)
+//go:build !(go1.26 && !go1.28 && !nyanjit_no_split_prologue)
 
 package compile_test
 
@@ -8,5 +8,5 @@ import "github.com/nyanjit/nyanjit/compile"
 // multipleGoResults).
 var (
 	mrGateError = compile.ErrUnsupported
-	mrGateText  = "Go 1.27"
+	mrGateText  = "several Go-ABI result words need Go 1.26 or 1.27"
 )

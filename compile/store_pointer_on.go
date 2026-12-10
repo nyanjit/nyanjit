@@ -1,4 +1,4 @@
-//go:build nyanjit_go_write_barrier && !nyanjit_no_goregister && linux && (amd64 || arm64) && go1.27 && !go1.28
+//go:build nyanjit_go_write_barrier && !nyanjit_no_goregister && linux && (amd64 || arm64) && go1.26 && !go1.28
 
 package compile
 
@@ -8,7 +8,7 @@ import (
 	"github.com/nyanjit/nyanjit/backend/goregister"
 )
 
-// The write barrier's runtime protocol, verified for Go 1.27 on linux/amd64
+// The write barrier's runtime protocol, verified for Go 1.26 and 1.27 on linux/amd64
 // and linux/arm64 (runtime/mgc.go writeBarrier, runtime/asm_amd64.s and
 // asm_arm64.s gcWriteBarrier, cmd/compile/internal/ssa/writebarrier.go). To
 // support another Go release, check that its runtime keeps the protocol

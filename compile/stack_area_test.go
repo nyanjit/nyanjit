@@ -143,7 +143,7 @@ func TestStackAreaBytesAvailable(t *testing.T) {
 // 64-bit targets, 240 on 386) is gone, also on a fresh goroutine.
 func TestStackAreaManagedLargeFrames(t *testing.T) {
 	if !compile.SplitPrologues {
-		t.Skip("needs split prologues (split_gate_go127.go)")
+		t.Skip("needs split prologues (split_gate_on.go)")
 	}
 	if !goregister.Supported() {
 		t.Skip("runtime module layout is unsupported")
@@ -352,7 +352,7 @@ func TestStackAreaHardenClamp(t *testing.T) {
 // beyond it, never a crash, and the frames below it run.
 func TestStackAreaManagedFrameLimit(t *testing.T) {
 	if compile.SplitPrologues {
-		t.Skip("split prologues replace this behaviour (split_gate_go127.go)")
+		t.Skip("split prologues replace this behaviour (split_gate_on.go)")
 	}
 	if !goregister.Supported() {
 		t.Skip("runtime module layout is unsupported")

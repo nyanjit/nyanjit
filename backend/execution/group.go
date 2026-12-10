@@ -166,7 +166,7 @@ func BindGroup(members []Member, bindings Symbols) ([]*Code, error) {
 // groupMemberError says why member i, named name, cannot join a BindGroup,
 // wrapping ErrInvalidCodeOptions: its template has no code, is not
 // ContextGoManaged, or has no split prologue, which this build gives
-// Go-managed functions only on Go 1.27 without the nyanjit_no_split_prologue
+// Go-managed functions only on Go 1.26 and 1.27 without the nyanjit_no_split_prologue
 // tag.
 func groupMemberError(i int, name string, t *Template) error {
 	var reason string
@@ -176,7 +176,7 @@ func groupMemberError(i int, name string, t *Template) error {
 	case !t.options.GoManaged:
 		reason = "is not a ContextGoManaged template"
 	case !splitPrologues:
-		reason = fmt.Sprintf("has no split prologue: this build gives Go-managed functions none (they need Go 1.27 and no nyanjit_no_split_prologue build tag; this is %s)", runtime.Version())
+		reason = fmt.Sprintf("has no split prologue: this build gives Go-managed functions none (they need Go 1.26 or 1.27 and no nyanjit_no_split_prologue build tag; this is %s)", runtime.Version())
 	default:
 		reason = "has no split prologue"
 	}

@@ -26,7 +26,7 @@
 //
 // The lowering needs the build tag (go run -tags nyanjit_go_write_barrier),
 // linux/amd64 or linux/arm64, and a Go release whose barrier protocol nyanjit
-// has verified (Go 1.27). Elsewhere compile.Lower returns an error wrapping
+// has verified (Go 1.26 and 1.27). Elsewhere compile.Lower returns an error wrapping
 // compile.ErrUnsupported, which this program prints before it exits.
 package main
 

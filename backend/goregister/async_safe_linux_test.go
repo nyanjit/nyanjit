@@ -88,8 +88,8 @@ func TestAsyncSafeTables(t *testing.T) {
 	}
 }
 
-// TestAsyncSafeRejects checks the ranges' rules, and that only Go 1.27's
-// layout accepts them (the version gate).
+// TestAsyncSafeRejects checks the ranges' rules, and that only the verified
+// layouts (Go 1.26 and 1.27) accept them (the version gate).
 func TestAsyncSafeRejects(t *testing.T) {
 	q := pcQuantum()
 	code := make([]byte, 16*q)
@@ -123,10 +123,10 @@ func TestAsyncSafeRejects(t *testing.T) {
 	if err := validFrames(layout127, code, []Frame{frame}); err != nil {
 		t.Errorf("Go 1.27: %v", err)
 	}
-	if err := validFrames(layout126, code, []Frame{frame}); !errors.Is(err, ErrUnsupported) {
-		t.Errorf("Go 1.26: %v, want ErrUnsupported", err)
+	if err := validFrames(layout126, code, []Frame{frame}); err != nil {
+		t.Errorf("Go 1.26: %v", err)
 	}
-	if err := validFrames(layout126, code, []Frame{base}); err != nil {
-		t.Errorf("Go 1.26 without ranges: %v", err)
+	if err := validFrames(layoutUnknown, code, []Frame{frame}); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("unknown release: %v, want ErrUnsupported", err)
 	}
 }

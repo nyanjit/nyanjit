@@ -38,7 +38,7 @@ type funcval struct {
 // also return nothing or one integer or float of the word's kind, and an
 // integer of another width than the compiled result reads its low bits
 // (bits wider than the compiled result are unspecified). Several result
-// words need Go 1.27 (see builder.Builder.Call). On 386, Go's ABI0 frame of
+// words need Go 1.26 or 1.27 (see builder.Builder.Call). On 386, Go's ABI0 frame of
 // the type must place every word where the entry was compiled to find it
 // (a struct's trailing padding can move later words), and one result must
 // be a 64-bit value, since the generated epilogue stores both 32-bit words

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"runtime"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -129,7 +128,7 @@ func TestAsyncWriteBarrier(t *testing.T) {
 	if asyncEnv("SCENARIO") != "" {
 		t.Skip("parent only")
 	}
-	if v := runtime.Version(); v != "go1.27" && !strings.HasPrefix(v, "go1.27.") {
+	if v := runtime.Version(); !asyncPreemptionVerified(v) {
 		t.Skip("async-safe scopes are ignored on " + v)
 	}
 	if testing.Short() {

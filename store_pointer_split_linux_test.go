@@ -1,4 +1,4 @@
-//go:build nyanjit_go_write_barrier && linux && (amd64 || arm64) && go1.27 && !go1.28 && !nyanjit_no_split_prologue
+//go:build nyanjit_go_write_barrier && linux && (amd64 || arm64) && go1.26 && !go1.28 && !nyanjit_no_split_prologue
 
 package nyanjit_test
 

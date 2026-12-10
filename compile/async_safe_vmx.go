@@ -1,6 +1,6 @@
 package compile
 
-// ppc64le state that asyncPreempt does not restore (Go 1.27,
+// ppc64le state that asyncPreempt does not restore (Go 1.26 and 1.27,
 // runtime/preempt_ppc64x.s): it saves R3-R29 but R12 and R13, CR, XER,
 // FPSCR and the 64-bit FPRs F0-F31, which are doubleword 0 of VSR0-31. So
 // doubleword 1 of VSR0-31, all of VSR32-63 (the VMX registers v0-v31),
