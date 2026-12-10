@@ -7,14 +7,14 @@ import (
 	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
-// The allocation-free entry of Code.Call. The argument words go to an
-// ArgumentWords on the caller's frame, which the integer trampolines (or,
-// for a foreign entry, the C call thunk) read into registers before entering
-// the code and never retain: the trampolines' declarations are
-// go:noescape, so a trampoline must never read its args after its CALL,
-// when a callback may have moved this goroutine's stack and with it the
-// array. Entries the trampolines cannot enter (float-passing ones, two
-// result words, 386 Go-ABI packing) take callWords instead.
+// The allocation-free entry of Code.Call and Code.Call1 … Call4. The
+// argument words go to an ArgumentWords on the caller's frame, which the
+// integer trampolines (or, for a foreign entry, the C call thunk) read into
+// registers before entering the code and never retain: the trampolines'
+// declarations are go:noescape, so a trampoline must never read its args
+// after its CALL, when a callback may have moved this goroutine's stack and
+// with it the array. Entries the trampolines cannot enter (float-passing
+// ones, two result words, 386 Go-ABI packing) take callWords instead.
 
 // fixedPlan is what enterFixed needs to know about an entry,
 // computed once when its Code is made.
@@ -32,9 +32,62 @@ func fixedPlanOf(options CodeOptions, floats *floatPlan) fixedPlan {
 	return fixedPlan{words: int8(options.argumentWords())}
 }
 
+// Call1 is Call of exactly one argument word. Call1 … Call4 take the words
+// as parameters instead of Call's variadic slice, so a call allocates
+// nothing; otherwise they are Call: the same entries, errors (ErrClosed
+// after Close, ErrArity when the entry does not take exactly that many
+// native argument words, ErrResultWidth for a two-word result, Scratch's
+// error), result extension, workspace per call, Close and Finalizers
+// behaviour, and panics from Go callbacks unwinding through them.
+//
+// Like Call they are uintptrescapes: an argument written as
+// uintptr(unsafe.Pointer(p)) in the call expression keeps p's memory in the
+// heap and alive until the call returns. That holds only for the direct
+// call, not for a method value or an interface. They do not retain a Words
+// result: pass Words(values...)... to Call, or keep the Words slice alive
+// across the call with runtime.KeepAlive. On 32-bit hosts a 64-bit
+// parameter takes two words, low first.
+//
+//go:uintptrescapes
+func (c *Code) Call1(a0 uintptr) (uintptr, error) { return c.callFixed(1, a0, 0, 0, 0) }
+
+// Call2 is Call1 for two argument words.
+//
+//go:uintptrescapes
+func (c *Code) Call2(a0, a1 uintptr) (uintptr, error) { return c.callFixed(2, a0, a1, 0, 0) }
+
+// Call3 is Call1 for three argument words.
+//
+//go:uintptrescapes
+func (c *Code) Call3(a0, a1, a2 uintptr) (uintptr, error) { return c.callFixed(3, a0, a1, a2, 0) }
+
+// Call4 is Call1 for four argument words.
+//
+//go:uintptrescapes
+func (c *Code) Call4(a0, a1, a2, a3 uintptr) (uintptr, error) {
+	return c.callFixed(4, a0, a1, a2, a3)
+}
+
+// callFixed is Call of the first n of a0 … a3.
+func (c *Code) callFixed(n int, a0, a1, a2, a3 uintptr) (uintptr, error) {
+	if c == nil || c.entry == 0 {
+		return 0, ErrClosed
+	}
+	if c.fixed.words < 0 {
+		args := [4]uintptr{a0, a1, a2, a3}
+		lo, _, err := c.call(false, args[:n])
+		return lo, err
+	}
+	var words ArgumentWords
+	words[0], words[1], words[2], words[3] = a0, a1, a2, a3
+	lo, err := c.enterFixed(&words, n)
+	lo, _ = c.result.apply(lo, 0)
+	return lo, err
+}
+
 // enterFixed enters c, whose fixed plan has words, with the first n of
-// words, and returns the result word unextended. Code.Call takes it for
-// such entries: it holds no pooled block and, unlike callWords, keeps its
+// words, and returns the result word unextended. Code.Call and Call1 …
+// Call4 take it for such entries: it holds no pooled block and, unlike callWords, keeps its
 // defers open-coded.
 func (c *Code) enterFixed(words *ArgumentWords, n int) (uintptr, error) {
 	if !c.beginCall() {

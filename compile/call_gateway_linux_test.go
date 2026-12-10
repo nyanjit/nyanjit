@@ -66,7 +66,7 @@ func callSetupCallbacks(t *testing.T) {
 // Go callback that grows the goroutine stack by 100,000 frames and collects
 // garbage. The gateway's frame on that stack moves during the C call; the
 // result must still arrive (the thunk relocates it), on fresh goroutines
-// whose small stacks must move.
+// whose small stacks must move, through Call and Call1.
 func TestGatewayCallbackMovesStack(t *testing.T) {
 	callSetupCallbacks(t)
 	one := callManaged(t, "cb/mover", func(b *n.Builder) {
@@ -86,11 +86,17 @@ func TestGatewayCallbackMovesStack(t *testing.T) {
 		wg.Go(func() {
 			for i := range 4 {
 				x := uintptr(g*16 + i)
-				r, err := one.Call(x)
+				var r uintptr
+				var err error
+				if i%2 == 0 {
+					r, err = one.Call(x)
+				} else {
+					r, err = one.Call1(x)
+				}
 				if err != nil || r != x*3+1 {
 					t.Errorf("one(%d) = %d, %v; want %d", x, r, err, x*3+1)
 				}
-				r, err = many.Call(x)
+				r, err = many.Call1(x)
 				want := callEncode([]uintptr{x, 4, 5, 6, 7, 8, 9, 10}[:callMaxArgs()])
 				if err != nil || r != want {
 					t.Errorf("many(%d) = %#x, %v; want %#x", x, r, err, want)
