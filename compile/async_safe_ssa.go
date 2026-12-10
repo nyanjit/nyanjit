@@ -517,7 +517,10 @@ func (p *ssaAsyncPlan) ppc64Liveness(program *physicalProgram, grain []uint8, pc
 		case machine.OpJumpIf, machine.OpBranchZero, machine.OpBranchBit, machine.OpLoop:
 			f.kind, f.target = flowBranch, int(ins.Imm)
 		case machine.OpJumpTable:
-			f.kind, f.targets = flowTable, ins.Table
+			// Its MTCTR writes CTR before its BCTR reads it, but the BCL
+			// between them hides the write from ppc64AsyncEffect: it has
+			// no effect of its own, and its table is no code.
+			f.kind, f.targets, f.end = flowTable, ins.Table, f.start
 		case machine.OpReturn, machine.OpTailCall, machine.OpJumpRegister:
 			f.kind = flowStop
 		}

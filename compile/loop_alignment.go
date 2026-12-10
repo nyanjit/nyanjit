@@ -196,17 +196,20 @@ func trimLoopPadding(stream *machine.Stream, labels []int, bound []bool, pads ma
 }
 
 // baselineReserveLoopPadding adds maximum-sized records before backwards
-// branch targets. Baseline switches lower to branches rather than jump tables.
+// branch targets.
 func baselineReserveLoopPadding(records []bPhys, nlabels int, arch string, alignment int) []bPhys {
-	out, _ := baselineReserveLoopPaddingScratch(records, nlabels, arch, alignment, nil)
+	out, _ := baselineReserveLoopPaddingScratch(records, nlabels, arch, alignment, nil, nil)
 	return out
 }
 
-func baselineReserveLoopPaddingScratch(records []bPhys, nlabels int, arch string, alignment int, scratch []int32) ([]bPhys, bool) {
+// baselineReserveLoopPaddingScratch is baselineReserveLoopPadding with the
+// engine's sequences, which hold the labels of the jump tables' entries
+// (branch targets too), and a buffer for the label PCs.
+func baselineReserveLoopPaddingScratch(records []bPhys, nlabels int, arch string, alignment int, seqs []bSequence, scratch []int32) ([]bPhys, bool) {
 	// Straight-line functions need no per-label or record buffers.
 	hasBranch := false
 	for _, p := range records {
-		if p.k == pkJump || p.k == pkJumpIf || p.k == pkJumpIfLong {
+		if p.k == pkJump || p.k == pkJumpIf || p.k == pkJumpIfLong || p.k == pkJumpTable {
 			hasBranch = true
 			break
 		}
@@ -222,25 +225,38 @@ func baselineReserveLoopPaddingScratch(records []bPhys, nlabels int, arch string
 		}
 		pc += int(p.sz)
 	}
+	// backward calls f with each label that p, at pc, branches back to.
+	backward := func(p *bPhys, pc int, f func(label int32)) {
+		switch p.k {
+		case pkJump, pkJumpIf, pkJumpIfLong:
+			if int(labelPC[p.imm]) <= pc {
+				f(int32(p.imm))
+			}
+		case pkJumpTable:
+			for _, l := range jumpTableLabels(seqs, p) {
+				if int(labelPC[l]) <= pc {
+					f(int32(l))
+				}
+			}
+		}
+	}
 	pc = 0
 	any := false
-	for _, p := range records {
-		if (p.k == pkJump || p.k == pkJumpIf || p.k == pkJumpIfLong) && int(labelPC[p.imm]) <= pc {
-			any = true
+	for i := range records {
+		backward(&records[i], pc, func(int32) { any = true })
+		if any {
 			break
 		}
-		pc += int(p.sz)
+		pc += int(records[i].sz)
 	}
 	if !any {
 		return records, false
 	}
 	headers := make([]bool, nlabels)
 	pc = 0
-	for _, p := range records {
-		if (p.k == pkJump || p.k == pkJumpIf || p.k == pkJumpIfLong) && int(labelPC[p.imm]) <= pc {
-			headers[p.imm] = true
-		}
-		pc += int(p.sz)
+	for i := range records {
+		backward(&records[i], pc, func(l int32) { headers[l] = true })
+		pc += int(records[i].sz)
 	}
 	unit := 4
 	if arch == "amd64" || arch == "386" {

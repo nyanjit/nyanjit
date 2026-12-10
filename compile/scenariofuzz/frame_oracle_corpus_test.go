@@ -141,6 +141,68 @@ func frameEdgePrograms(t *testing.T) []frameProgram {
 		b.Bind(other)
 		b.Return(b.Const(99))
 	})
+	// Jump tables in framed code: a dense switch whose cases call, and
+	// one in a loop whose Vars give its edges stubs. A large table spans
+	// several of the engine's data records.
+	add("switch-calls", false, func(b *n.Builder) {
+		x, callee := b.ParamNative(), b.ParamNative()
+		cases := make([]n.Label, 12)
+		for i := range cases {
+			cases[i] = b.NewLabel()
+		}
+		other := b.NewLabel()
+		b.Switch(x, cases, other)
+		for i, c := range cases {
+			b.Bind(c)
+			b.Return(b.Add(b.CallC(callee, b.ConstNative(uint64(i))), b.CastUnsigned(x, 64)))
+		}
+		b.Bind(other)
+		b.Return(b.CastUnsigned(x, 64))
+	})
+	add("switch-large", true, func(b *n.Builder) {
+		x := b.Param()
+		targets := make([]n.Label, 40)
+		for i := range targets {
+			targets[i] = b.NewLabel()
+		}
+		cases := make([]n.Label, 300)
+		for i := range cases {
+			cases[i] = targets[(i*7)%len(targets)]
+		}
+		other := b.NewLabel()
+		b.Switch(b.CastUnsigned(x, 32), cases, other)
+		for i, c := range targets {
+			b.Bind(c)
+			b.Return(b.Const(uint64(i * 3)))
+		}
+		b.Bind(other)
+		b.Return(b.Const(1))
+	})
+	add("switch-loop", true, func(b *n.Builder) {
+		p, iters := b.ParamNative(), b.Param()
+		acc, i := b.Var(b.Const(1)), b.Var(b.Const(0))
+		head, next, other, done := b.NewLabel(), b.NewLabel(), b.NewLabel(), b.NewLabel()
+		b.Bind(head)
+		b.Branch(b.Compare(b.Get(i), ir.BranchAboveEqual, iters), done)
+		op := b.CastUnsigned(b.Load8(b.Add(p, b.CastNative(b.And(b.Get(i), b.Const(255))))), 32)
+		cases := make([]n.Label, 16)
+		for k := range cases {
+			cases[k] = b.NewLabel()
+		}
+		b.Switch(op, cases, other)
+		for k, c := range cases {
+			b.Bind(c)
+			b.Set(acc, b.Add(b.Mul(b.Get(acc), b.Const(31)), b.Const(uint64(k))))
+			b.Jump(next)
+		}
+		b.Bind(other)
+		b.Set(acc, b.Xor(b.Get(acc), b.Const(5)))
+		b.Bind(next)
+		b.Set(i, b.Add(b.Get(i), b.Const(1)))
+		b.Jump(head)
+		b.Bind(done)
+		b.Return(b.Get(acc))
+	})
 	add("vector-call", false, func(b *n.Builder) {
 		p, callee := b.ParamNative(), b.ParamNative()
 		v := b.VLoad(ir.Vec(2, 64), p)

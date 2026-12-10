@@ -43,6 +43,8 @@ type baselineEmitState struct {
 	// tableBase is the PC of the embedded table (see pkTable), when the
 	// unit has one.
 	tableBase int
+	// tableTargets is jumpTableInstruction's buffer.
+	tableTargets []int
 	// framed reports that the unit has a frame, whose entry saves LR on
 	// ppc64le (pkTable's address sequence may then overwrite it).
 	framed bool
@@ -66,7 +68,8 @@ type baselineUnit struct {
 	// vshuffles are the engine's shuffle indices, which listings re-render
 	// (baselineEngine.vectorInstruction).
 	vshuffles [][2]uint64
-	// sequences are the engine's checkpoint sequences (pkSequence).
+	// sequences are the engine's checkpoint sequences (pkSequence) and jump
+	// tables (pkJumpTable).
 	sequences []bSequence
 	// splitSlow is the label of a Go-managed function's split prologue
 	// slow path (split_prologue.go), or -1.
@@ -336,7 +339,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	loopPadding := false
 	if e.options.LoopAlignment != 0 {
 		s.labels = growInt32(s.labels, int(a.labels))
-		pro, loopPadding = baselineReserveLoopPaddingScratch(pro, int(a.labels), e.target.architecture, int(e.options.LoopAlignment), s.labels)
+		pro, loopPadding = baselineReserveLoopPaddingScratch(pro, int(a.labels), e.target.architecture, int(e.options.LoopAlignment), e.seqs, s.labels)
 	}
 	s.phys = pro
 	// Literal pool entries, deduplicated.

@@ -108,6 +108,8 @@ func (e *baselineEngine) checkpointWidth(id int, o ir.Opcode, bits uint8) error 
 
 // bSequence is the code of one pkSequence record: its instructions, whose
 // jumps take positions relative to the record, and each one's offset in it.
+// A pkJumpTable record's is its one OpJumpTable, whose Table holds labels
+// (switchTable), and no offsets.
 type bSequence struct {
 	ins []machine.Instruction
 	at  []int32
@@ -389,9 +391,6 @@ func (e *baselineEngine) resume(blk *bBlock) error {
 	a.flags = true
 	return nil
 }
-
-// sequenceBytes is the size of pkSequence record p.
-func (e *baselineEngine) sequenceBytes(p *bPhys) int { return int(p.sz) }
 
 // encodeSequence encodes pkSequence record p at pc through a, rebasing its
 // jumps to pc, and checks its size.

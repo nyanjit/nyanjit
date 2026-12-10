@@ -194,6 +194,18 @@ type baselineDeferredCompare interface {
 	flagsCompare(e *baselineEngine, r *bRec, x, y int8) op.BranchCondition
 }
 
+// baselineJumpTabler is implemented by every architecture: it chooses the
+// registers of a dense switch's machine.OpJumpTable (switchTable). sel is
+// the selector's general register, or noReg when it is elsewhere. It
+// returns the index, which holds the selector during the table's code (sel
+// itself, or a register switchTable loads it into), and the temporary, or
+// ok false to keep the compare tree. Both must be free of any value a
+// successor reads unless the index is sel and the expansion leaves it
+// unchanged; the expansion's own temporaries are no candidates.
+type baselineJumpTabler interface {
+	jumpTableRegisters(e *baselineEngine, sel int8) (index, temporary int8, ok bool)
+}
+
 // baselineEncoder is the output of an encoding pass: bytes or a listing.
 type baselineEncoder interface {
 	AssembledSize() int

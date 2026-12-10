@@ -259,8 +259,9 @@ type baselineEngine struct {
 	// aliases: some record is an identity cast (castIdentity), whose
 	// readers the engine records reading its operand instead (alias).
 	aliases bool
-	// seqs are the code of the pkSequence records; seqTarget, once
-	// seqReady, is the target's sequence.Target with the engine's sizes.
+	// seqs are the code of the pkSequence and pkJumpTable records;
+	// seqTarget, once seqReady, is the target's sequence.Target with the
+	// engine's sizes.
 	seqs      []bSequence
 	seqTarget sequence.Target
 	seqReady  bool

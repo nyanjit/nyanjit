@@ -605,11 +605,27 @@ func (u *baselineUnit) frameTable() (FrameTable, error) {
 				// R0) from its BCL to its MTLR.
 				st.kind, st.off, st.frame = fsLinkWindow, 8, 24
 			}
+		case pkJumpTable:
+			if u.architecture == "ppc64le" {
+				// As for the SSA pipeline's OpJumpTable: LR is in R12
+				// from the BCL to the MTLR.
+				k := ppcJumpTableWords(len(jumpTableLabels(u.sequences, p)))
+				st.kind, st.off, st.frame = fsLinkWindow, 4*(k+4), 4*(k+6)
+			}
 		}
 		steps = append(steps, st)
 		pc += int(p.sz)
 	}
 	return newFrameWalk(&d).run(steps, pc)
+}
+
+// ppcJumpTableWords is the number of instructions of the count's constant
+// that begins ppc64le's OpJumpTable of n entries: LI, or LIS and ORI.
+func ppcJumpTableWords(n int) int {
+	if n-1 > 32767 {
+		return 2
+	}
+	return 1
 }
 
 // ssaFrameTable builds an SSA-pipeline unit's frame table.
@@ -694,10 +710,7 @@ func (u *Unit) ssaFrameTable() (FrameTable, error) {
 				case machine.OpLiteralAddress:
 					st.frame = 16
 				case machine.OpJumpTable:
-					k := 1 // the count's constant
-					if len(ins.Table)-1 > 32767 {
-						k = 2
-					}
+					k := ppcJumpTableWords(len(ins.Table))
 					st.off, st.frame = 4*(k+4), 4*(k+6)
 				}
 			}

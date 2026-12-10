@@ -305,8 +305,8 @@ func arm64PairFits(e *baselineEngine, slot uint64) bool {
 
 func (x arm64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 	switch p.k {
-	case pkSequence:
-		return e.sequenceBytes(p)
+	case pkSequence, pkJumpTable, pkData:
+		return int(p.sz)
 	case pkLabel:
 		return 0
 	case pkMove:
@@ -594,6 +594,11 @@ func arm64EncodeOne(e *baselineEngine, a arm64Encoder, p *bPhys, pc int, labels 
 	switch p.k {
 	case pkSequence:
 		return encodeSequence(e.seqs, a.(machine.Assembler), p, pc)
+	case pkJumpTable:
+		return encodeJumpTable(e, a.(machine.Assembler), p, pc, labels)
+	case pkData:
+		// Encoded with its pkJumpTable.
+		return nil
 	case pkReturnAddress, pkFrameAddress:
 		return encodeFrameValue(e, a.(frameValueAssembler), p, 30, 31)
 	case pkMemory:
@@ -1135,4 +1140,19 @@ func (arm64BaselineArch) memoryFold(r *bRec, disp uint64, indexed bool) bool {
 		return true
 	}
 	return int64(disp) >= -256 && int64(disp) <= 255 || disp <= 4095*size && disp%size == 0
+}
+
+// jumpTableRegisters: OpJumpTable leaves its index unchanged, so the
+// selector's register serves; X16 and X17, its temporaries, are not
+// allocatable.
+func (arm64BaselineArch) jumpTableRegisters(e *baselineEngine, sel int8) (int8, int8, bool) {
+	index := sel
+	if index < 0 {
+		index = e.freeJumpTableRegister(0)
+	}
+	if index < 0 {
+		return noReg, noReg, false
+	}
+	temporary := e.freeJumpTableRegister(regBit(index))
+	return index, temporary, temporary >= 0
 }

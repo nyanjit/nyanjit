@@ -22,7 +22,8 @@ import (
 //     after the body on (shared epilogue, tail-call epilogues, write-barrier
 //     and edge stubs, the split slow path): bLabelOutOfLine ends the walk;
 //   - frame leaves, returns and tail calls in the body (inline epilogues),
-//     sequences (pkSequence) and embedded tables;
+//     sequences (pkSequence), embedded tables, and jump tables (pkJumpTable)
+//     with their data (pkData);
 //   - an OpStorePointer's fast path, from the flag's address to the store:
 //     a stop there could enable the write barrier between the flag's load
 //     and the store;
@@ -217,7 +218,7 @@ func (u *baselineUnit) asyncSafeRanges() []goregister.PCRange {
 		}
 		safe := state
 		switch p.k {
-		case pkFrameEnter, pkFrameLeave, pkRet, pkTailCall, pkSequence, pkTable:
+		case pkFrameEnter, pkFrameLeave, pkRet, pkTailCall, pkSequence, pkTable, pkJumpTable, pkData:
 			safe = false
 		case pkSymbol:
 			if u.symbols[p.imm] == writeBarrierFlagSymbol {
@@ -308,6 +309,11 @@ func (u *baselineUnit) asyncLiveness(grain []uint8, pcs []int, effect asyncEffec
 		case pkJump, pkRet, pkTailCall:
 			// The successor is a label (checked there), or none.
 			live = false
+		case pkJumpTable, pkData:
+			// Labels succeed a jump table, and its data is no code; the
+			// record is unsafe whatever it uses.
+			live = false
+			continue
 		}
 		reads, kills, touches := effect(p, u.code[pcs[i]:pcs[i+1]])
 		live = reads || live && !kills
@@ -451,8 +457,8 @@ func asyncRangeError(r goregister.PCRange, format string, args ...any) error {
 // checkAsyncSafeLayout verifies async-safe ranges against the records,
 // independently of how asyncSafeRanges chose them: each lies after the
 // prologue and before the code after the body, and outside frame entries
-// and leaves, returns, tail calls, sequences, tables and write-barrier fast
-// paths. A failure is an internal error.
+// and leaves, returns, tail calls, sequences, tables, jump tables and
+// write-barrier fast paths. A failure is an internal error.
 func (u *baselineUnit) checkAsyncSafeLayout(codeBytes int, ranges []goregister.PCRange) error {
 	bad := asyncRangeError
 	// The forbidden PCs: before the first safe block, from the first label
@@ -472,7 +478,7 @@ func (u *baselineUnit) checkAsyncSafeLayout(codeBytes int, ranges []goregister.P
 			if p.sub&bLabelOutOfLine != 0 && last == codeBytes {
 				last = pc
 			}
-		case pkFrameEnter, pkFrameLeave, pkRet, pkTailCall, pkSequence, pkTable:
+		case pkFrameEnter, pkFrameLeave, pkRet, pkTailCall, pkSequence, pkTable, pkJumpTable, pkData:
 			forbidden = append(forbidden, span{pc, end})
 		case pkSymbol:
 			if u.symbols[p.imm] == writeBarrierFlagSymbol {

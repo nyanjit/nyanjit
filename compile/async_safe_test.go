@@ -159,6 +159,35 @@ var asyncKernels = map[string]func(b *nyanjit.Builder, scope func()){
 		b.Leave()
 		b.Return(b.Get(x))
 	},
+	// switch: a dense switch in the loop, which lowers to a jump table:
+	// its code and its data are never safe.
+	"switch": func(b *nyanjit.Builder, scope func()) {
+		n := b.Param()
+		i, x := b.Var(b.Const(0)), b.Var(b.Const(0))
+		scope()
+		l, next, other, done := b.NewLabel(), b.NewLabel(), b.NewLabel(), b.NewLabel()
+		b.Bind(l)
+		b.Branch(b.Compare(b.Get(i), ir.BranchAboveEqual, n), done)
+		cases := make([]nyanjit.Label, 12)
+		for k := range cases {
+			cases[k] = b.NewLabel()
+		}
+		// A 32-bit selector: 386 keeps a 64-bit one's tree.
+		b.Switch(b.CastUnsigned(b.And(b.Get(i), b.Const(15)), 32), cases, other)
+		for k, c := range cases {
+			b.Bind(c)
+			b.Set(x, b.Add(b.Mul(b.Get(x), b.Const(31)), b.Const(uint64(k))))
+			b.Jump(next)
+		}
+		b.Bind(other)
+		b.Set(x, b.Xor(b.Get(x), b.Const(5)))
+		b.Bind(next)
+		b.Set(i, b.Add(b.Get(i), b.Const(1)))
+		b.Jump(l)
+		b.Bind(done)
+		b.Leave()
+		b.Return(b.Get(x))
+	},
 	// vectors: Vec(2, 64) accumulators, which ppc64le keeps in VSX
 	// registers when it does not scalarize them.
 	"vectors": func(b *nyanjit.Builder, scope func()) {
@@ -266,7 +295,7 @@ func TestAsyncSafeLowering(t *testing.T) {
 			if mode != "baseline" {
 				tier = compile.TierOptimized
 			}
-			for _, kernel := range []string{"tight", "hint", "pressure", "calls", "nested", "vectors", "minmax"} {
+			for _, kernel := range []string{"tight", "hint", "pressure", "calls", "nested", "vectors", "minmax", "switch"} {
 				for _, sealed := range []bool{false, true} {
 					for _, flavor := range []abi.Flavor{abi.Go, abi.C} {
 						name := fmt.Sprintf("%s/%s/%s/sealed=%v/%v", arch, mode, kernel, sealed, flavor)
@@ -338,10 +367,59 @@ func TestAsyncSafeLowering(t *testing.T) {
 						if arch == "riscv64" {
 							checkRISCV64X31(t, name, listing, ranges)
 						}
+						if kernel == "switch" {
+							checkJumpTableUnsafe(t, name, listing, ranges)
+						}
 					}
 				}
 			}
 		}
+	}
+}
+
+// asyncTableData matches a jump table's data line without a PC (386).
+var asyncTableData = regexp.MustCompile(`(?m)^\s*\.long `)
+
+// asyncListingPC matches a listing line's PC and text.
+var asyncListingPC = regexp.MustCompile(`^\s*([0-9a-f]+):?\s+(.*)$`)
+
+// checkJumpTableUnsafe checks that no range covers a jump table: its data
+// words (.word, .long or riscv64's .byte lines) and the indirect jump
+// before them. It
+// requires a table, which a marked switch kernel has on every target.
+func checkJumpTableUnsafe(t *testing.T, name, listing string, ranges []goregister.PCRange) {
+	t.Helper()
+	lines := strings.Split(listing, "\n")
+	tables := 0
+	for k, line := range lines {
+		m := asyncListingPC.FindStringSubmatch(line)
+		if m == nil || !strings.HasPrefix(m[2], ".word") && !strings.HasPrefix(m[2], ".long") && !strings.HasPrefix(m[2], ".byte") {
+			continue
+		}
+		pcs := []string{m[1]}
+		if k > 0 {
+			if prev := asyncListingPC.FindStringSubmatch(lines[k-1]); prev != nil && !strings.HasPrefix(prev[2], ".") {
+				pcs = append(pcs, prev[1]) // the indirect jump
+				tables++
+			}
+		}
+		for _, text := range pcs {
+			pc, err := strconv.ParseUint(text, 16, 64)
+			if err != nil {
+				t.Fatalf("%s: %q: %v", name, line, err)
+			}
+			for _, r := range ranges {
+				if int(pc) >= r.Start && int(pc) < r.End {
+					t.Errorf("%s: range [%d,%d) covers the jump table at %#x\n%s", name, r.Start, r.End, pc, listing)
+					return
+				}
+			}
+		}
+	}
+	if tables == 0 && !asyncTableData.MatchString(listing) {
+		// 386 listings carry no PCs: only the table's presence is
+		// checked there (checkAsyncSafeLayout checks its ranges).
+		t.Errorf("%s: no jump table\n%s", name, listing)
 	}
 }
 
@@ -520,7 +598,7 @@ func TestAsyncSafeTemplateFrames(t *testing.T) {
 		t.Skip("async-safe scopes are ignored by this Go release")
 	}
 	for _, mode := range []string{"baseline", "ssa"} {
-		for _, kernel := range []string{"tight", "pressure", "calls", "nested", "minmax"} {
+		for _, kernel := range []string{"tight", "pressure", "calls", "nested", "minmax", "switch"} {
 			for _, flavor := range []abi.Flavor{abi.Go, abi.C} {
 				for _, marked := range []bool{false, true} {
 					name := fmt.Sprintf("%s/%s/%v/marked=%v", mode, kernel, flavor, marked)

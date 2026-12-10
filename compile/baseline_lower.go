@@ -75,6 +75,14 @@ const (
 	// link register (sub 0) or the word at SP+imm (sub 1), and a <- SP+imm.
 	pkReturnAddress
 	pkFrameAddress
+	// pkJumpTable is a dense switch's machine.OpJumpTable on index a and
+	// temporary b (switchTable), sequences[imm] of the engine, whose Table
+	// holds the labels of its entries, the default last. sz is the code
+	// before the table; the pkData records that follow it hold the table's
+	// bytes, which it encodes.
+	pkJumpTable
+	// pkData is sz bytes of data that the record before it encodes.
+	pkData
 )
 
 // bPhys is one physical operation (16 bytes). Registers use the engine's

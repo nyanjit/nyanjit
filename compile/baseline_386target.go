@@ -871,8 +871,8 @@ func (s *i386EmitState) measurer(e *baselineEngine) *i386Enc {
 func (i386BaselineArch) size(e *baselineEngine, p *bPhys) int {
 	platform := e.options.Stack == abi.StackPlatform
 	switch p.k {
-	case pkSequence:
-		return e.sequenceBytes(p)
+	case pkSequence, pkJumpTable, pkData:
+		return int(p.sz)
 	case pkLabel:
 		return 0
 	case pkMove:
@@ -1283,6 +1283,11 @@ func (x *i386Enc) one(e *baselineEngine, p *bPhys, pc int, labels []int32) error
 	switch p.k {
 	case pkSequence:
 		return encodeSequence(e.seqs, a.(machine.Assembler), p, pc)
+	case pkJumpTable:
+		return encodeJumpTable(e, a.(machine.Assembler), p, pc, labels)
+	case pkData:
+		// Encoded with its pkJumpTable.
+		return nil
 	case pkReturnAddress, pkFrameAddress:
 		return encodeX86FrameValue(a.(x86FrameValueAssembler), p, rx(p.a), 32)
 	case pkLabel:
@@ -2359,4 +2364,10 @@ func (i386BaselineArch) flagsKept(records []bPhys) bool {
 		}
 	}
 	return true
+}
+
+// jumpTableRegisters: OpJumpTable overwrites its index, so the selector is
+// loaded into EAX, the general transit register; the temporary is ECX.
+func (i386BaselineArch) jumpTableRegisters(e *baselineEngine, _ int8) (int8, int8, bool) {
+	return e.m.transitGP, e.m.cycleGP, true
 }

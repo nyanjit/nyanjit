@@ -289,8 +289,8 @@ func ppcConstWords(v uint64) int {
 
 func (x ppc64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 	switch p.k {
-	case pkSequence:
-		return e.sequenceBytes(p)
+	case pkSequence, pkJumpTable, pkData:
+		return int(p.sz)
 	case pkLabel:
 		return 0
 	case pkMove:
@@ -956,6 +956,20 @@ func ppc64EncodeOne(e *baselineEngine, o *ppcOut, ps []bPhys, i int, pc int, lab
 			o.expand(e, ins)
 		}
 		return nil
+	case pkJumpTable:
+		// Through the Emitter, its table included; the pkData records
+		// that follow account for the table's bytes.
+		ins, err := e.jumpTableInstruction(p, labels)
+		if err != nil {
+			return err
+		}
+		o.expand(e, ins)
+		if want := pc + int(p.sz) + 4*len(ins.Table); o.err == nil && o.pc != want {
+			return fmt.Errorf("baseline ppc64le: a jump table encoded %d bytes, sized %d: %w", o.pc-pc, want-pc, ErrInvalidFunction)
+		}
+		o.pc = pc + int(p.sz)
+	case pkData:
+		o.pc = pc + int(p.sz)
 	case pkReturnAddress, pkFrameAddress:
 		return encodePPC64FrameValue(e, o, p)
 	case pkLabel:
@@ -1607,4 +1621,19 @@ func (ppc64BaselineArch) flagsKept(records []bPhys) bool {
 		}
 	}
 	return true
+}
+
+// jumpTableRegisters: OpJumpTable leaves its index unchanged, so the
+// selector's register serves; R11 and R12, its temporaries, are the
+// engine's scratch registers, so the temporary is a free allocatable one.
+func (ppc64BaselineArch) jumpTableRegisters(e *baselineEngine, sel int8) (int8, int8, bool) {
+	index := sel
+	if index < 0 {
+		index = e.freeJumpTableRegister(0)
+	}
+	if index < 0 {
+		return noReg, noReg, false
+	}
+	temporary := e.freeJumpTableRegister(regBit(index))
+	return index, temporary, temporary >= 0
 }

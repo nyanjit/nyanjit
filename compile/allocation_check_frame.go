@@ -229,6 +229,14 @@ func checkBaselineAllocationFrame(e *baselineEngine, code []bPhys, slots int) er
 		case pkJumpIf, pkJumpIfLong:
 			o.ins.Op = machine.OpJumpIf
 			o.targets = []int{labels[p.imm]}
+		case pkJumpTable:
+			o.ins.Op = machine.OpJumpTable
+			for _, l := range jumpTableLabels(e.seqs, &p) {
+				o.targets = append(o.targets, labels[uint64(l)])
+			}
+			o.terminal = true
+		case pkData:
+			o.ins.Op = machine.OpLiteralData
 		}
 	}
 	allocationCheckTotals.baselineFrames.Add(1)

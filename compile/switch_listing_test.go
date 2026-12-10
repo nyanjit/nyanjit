@@ -65,27 +65,16 @@ func switchListing(t *testing.T, arch string, tier compile.Tier, harden bool, pr
 }
 
 // A dense switch of many ranges becomes a jump table whose index is clamped
-// without a branch; Harden and the baseline tier keep compare trees, so
-// they emit no indirect jump.
+// without a branch, in the SSA pipeline (TierOptimized here) and in the
+// baseline engine alike; Harden keeps compare trees, so it emits no indirect
+// jump.
 func TestSwitchJumpTableListings(t *testing.T) {
 	compile.WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's jump tables
 	dense := switchProgram(t, 32, 16, 16, func(i int) int { return i })
 	for arch, sequence := range switchSequences {
 		t.Run(arch, func(t *testing.T) {
-			listing, err := switchListing(t, arch, compile.TierOptimized, false, dense)
-			if err != nil {
-				t.Fatal(err)
-			}
-			clamp := strings.Index(listing, sequence[0])
-			jump := strings.Index(listing, sequence[1])
-			if clamp < 0 || jump < clamp {
-				t.Fatalf("no clamped jump table (%q before %q):\n%s", sequence[0], sequence[1], listing)
-			}
 			for _, harden := range []bool{false, true} {
 				for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
-					if tier == compile.TierOptimized && !harden {
-						continue
-					}
 					listing, err := switchListing(t, arch, tier, harden, dense)
 					if harden && errors.Is(err, compile.ErrUnsupported) && (arch == "riscv64" || arch == "loong64") {
 						continue // no speculation barrier for hardened control flow
@@ -93,8 +82,16 @@ func TestSwitchJumpTableListings(t *testing.T) {
 					if err != nil {
 						t.Fatalf("tier %d harden %v: %v", tier, harden, err)
 					}
-					if strings.Contains(listing, sequence[1]) {
-						t.Fatalf("tier %d harden %v has an indirect jump:\n%s", tier, harden, listing)
+					if harden {
+						if strings.Contains(listing, sequence[1]) {
+							t.Fatalf("tier %d harden %v has an indirect jump:\n%s", tier, harden, listing)
+						}
+						continue
+					}
+					clamp := strings.Index(listing, sequence[0])
+					jump := strings.Index(listing, sequence[1])
+					if clamp < 0 || jump < clamp {
+						t.Fatalf("tier %d: no clamped jump table (%q before %q):\n%s", tier, sequence[0], sequence[1], listing)
 					}
 				}
 			}
@@ -102,8 +99,8 @@ func TestSwitchJumpTableListings(t *testing.T) {
 	}
 }
 
-// Below the thresholds, and for a 64-bit selector on 386, the optimized
-// tier keeps a compare tree.
+// Below the thresholds, and for a 64-bit selector on 386, the SSA pipeline
+// and the baseline engine keep a compare tree.
 func TestSwitchJumpTableThresholds(t *testing.T) {
 	compile.WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's jump tables
 	cases := []struct {
@@ -120,12 +117,14 @@ func TestSwitchJumpTableThresholds(t *testing.T) {
 		{"386-narrow", switchProgram(t, 16, 16, 16, func(i int) int { return i }), "386", true},
 	}
 	for _, c := range cases {
-		listing, err := switchListing(t, c.arch, compile.TierOptimized, false, c.program)
-		if err != nil {
-			t.Fatalf("%s: %v", c.name, err)
-		}
-		if got := strings.Contains(listing, switchSequences[c.arch][1]); got != c.table {
-			t.Errorf("%s: jump table %v, want %v:\n%s", c.name, got, c.table, listing)
+		for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
+			listing, err := switchListing(t, c.arch, tier, false, c.program)
+			if err != nil {
+				t.Fatalf("%s tier %d: %v", c.name, tier, err)
+			}
+			if got := strings.Contains(listing, switchSequences[c.arch][1]); got != c.table {
+				t.Errorf("%s tier %d: jump table %v, want %v:\n%s", c.name, tier, got, c.table, listing)
+			}
 		}
 	}
 }

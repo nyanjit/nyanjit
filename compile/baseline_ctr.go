@@ -12,10 +12,11 @@ import "github.com/nyanjit/nyanjit/ir"
 //	header: mtctr c ; body: ... ; bdnz body ; li c, 0
 //
 // Every entry to the header initializes CTR, the back edge targets the body
-// after it, and c is zero after the loop as before. Loops with calls, side
-// entries, early exits, other back edges to the header or a CTR loop inside
-// keep their compare, as do loops with a block in an async-safe scope,
-// since asyncPreempt returns through CTR. CR0 is dead across records
+// after it, and c is zero after the loop as before. Loops with calls or
+// jump tables, side entries (a jump table's entries included), early exits,
+// other back edges to the header or a CTR loop inside keep their compare,
+// as do loops with a block in an async-safe scope, since asyncPreempt
+// returns through CTR. CR0 is dead across records
 // (baseline_ppc64target.go), so dropping the latch's compare strands no
 // reader.
 
@@ -67,6 +68,16 @@ func (e *baselineEngine) ctrLoops(ps []bPhys) []bPhys {
 				// asyncPreempt returns through CTR: a loop in a marked
 				// block keeps its compare (async_safe_vmx.go).
 				valid = false
+				break
+			}
+			if p.k == pkJumpTable && !inside {
+				for _, l := range jumpTableLabels(e.seqs, p) {
+					if to := int(at[l]); to > h && to <= j {
+						valid = false // a side entry
+					}
+				}
+			}
+			if !valid {
 				break
 			}
 			if p.k != pkJump && p.k != pkJumpIf {
@@ -136,10 +147,11 @@ func ctrTouches(p *bPhys, c int8) bool {
 }
 
 // ctrForbidden reports whether p, inside a loop body, keeps the loop from
-// using CTR: calls and tail calls write CTR, and returns leave the loop.
+// using CTR: calls, tail calls and jump tables write CTR, and returns leave
+// the loop.
 func ctrForbidden(p *bPhys) bool {
 	switch p.k {
-	case pkCall, pkSyscall, pkTailCall, pkRet, pkFrameEnter, pkFrameLeave, pkSetCount, pkTable:
+	case pkCall, pkSyscall, pkTailCall, pkRet, pkFrameEnter, pkFrameLeave, pkSetCount, pkTable, pkJumpTable:
 		return true
 	case pkJumpIf, pkJumpIfLong:
 		return p.d != 0

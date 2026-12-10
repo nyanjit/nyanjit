@@ -265,6 +265,17 @@ func (u *baselineUnit) asyncPPC64Liveness(grain []uint8, pcs []int) {
 			f.kind, f.target = flowBranch, target(p.imm)
 		case pkRet, pkTailCall:
 			f.kind = flowStop
+		case pkJumpTable:
+			// Its MTCTR writes CTR before its BCTR reads it, but the
+			// BCL between them hides the write from ppc64AsyncEffect:
+			// the record has no effect of its own. Its entries are in
+			// the pkData records, no code.
+			f.kind, f.end = flowTable, f.start
+			for _, l := range jumpTableLabels(u.sequences, p) {
+				f.targets = append(f.targets, target(uint64(l)))
+			}
+		case pkData:
+			f.kind, f.end = flowStop, f.start
 		}
 		units[i] = f
 	}

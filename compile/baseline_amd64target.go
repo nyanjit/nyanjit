@@ -462,8 +462,8 @@ func amd64MoveSize(d, s int8) int {
 
 func (x amd64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 	switch p.k {
-	case pkSequence:
-		return e.sequenceBytes(p)
+	case pkSequence, pkJumpTable, pkData:
+		return int(p.sz)
 	case pkLabel:
 		return 0
 	case pkMove:
@@ -976,6 +976,11 @@ func amd64EncodeOne(e *baselineEngine, a amd64Encoder, p *bPhys, pc int, labels 
 	switch p.k {
 	case pkSequence:
 		return encodeSequence(e.seqs, a.(machine.Assembler), p, pc)
+	case pkJumpTable:
+		return encodeJumpTable(e, a.(machine.Assembler), p, pc, labels)
+	case pkData:
+		// Encoded with its pkJumpTable.
+		return nil
 	case pkReturnAddress, pkFrameAddress:
 		return encodeX86FrameValue(a.(x86FrameValueAssembler), p, breg(p.a), 64)
 	case pkLabel:
@@ -1464,4 +1469,11 @@ func (amd64BaselineArch) flagsKept(records []bPhys) bool {
 // subtraction of 1 whose readers need only ZF and SF, encodes as INC or DEC.
 func amd64IncDec(p *bPhys) bool {
 	return p.d == amd64SetZeroSign && p.w == 64 && p.imm == 1 && (ir.Opcode(p.sub) == ir.OpAdd || ir.Opcode(p.sub) == ir.OpSub)
+}
+
+// jumpTableRegisters: OpJumpTable overwrites its index, so the selector is
+// copied to the transit register R11; the temporary is the cycle register
+// (R10, or RAX or R12 with a workspace), which can be an index.
+func (amd64BaselineArch) jumpTableRegisters(e *baselineEngine, _ int8) (int8, int8, bool) {
+	return e.m.transit, e.m.cycle, true
 }

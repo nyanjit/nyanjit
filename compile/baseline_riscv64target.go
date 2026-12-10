@@ -227,8 +227,8 @@ func rvNarrowSize(w uint8) int {
 
 func (x riscv64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 	switch p.k {
-	case pkSequence:
-		return e.sequenceBytes(p)
+	case pkSequence, pkJumpTable, pkData:
+		return int(p.sz)
 	case pkLabel, pkCmp:
 		return 0
 	case pkMove:
@@ -482,12 +482,24 @@ func (riscv64BaselineArch) encode(e *baselineEngine, enc baselineEncoder, ps []b
 		if err := rvEncodeOne(e, st, a, p, pc, labels); err != nil {
 			return pc, err
 		}
-		if n := a.AssembledSize() - before; n != int(p.sz) && a.Err() == nil {
-			return pc, fmt.Errorf("baseline riscv64: record %d (kind %d, op %d) encoded %d bytes, sized %d: %w", i, p.k, p.sub, n, p.sz, ErrInvalidFunction)
+		// A jump table encodes its pkData records' bytes too.
+		if n, want := a.AssembledSize()-before, rvRecordBytes(e, p); n != want && a.Err() == nil {
+			return pc, fmt.Errorf("baseline riscv64: record %d (kind %d, op %d) encoded %d bytes, sized %d: %w", i, p.k, p.sub, n, want, ErrInvalidFunction)
 		}
 		pc += int(p.sz)
 	}
 	return pc, nil
+}
+
+// rvRecordBytes is the number of bytes record p encodes.
+func rvRecordBytes(e *baselineEngine, p *bPhys) int {
+	switch p.k {
+	case pkJumpTable:
+		return int(p.sz) + 4*len(jumpTableLabels(e.seqs, p))
+	case pkData:
+		return 0
+	}
+	return int(p.sz)
 }
 
 // rvFloatBits is the bank-crossing width of a w-bit value: 32-bit values
@@ -524,6 +536,11 @@ func rvEncodeOne(e *baselineEngine, st *riscv64EmitState, a *targetriscv64.ByteA
 	switch p.k {
 	case pkSequence:
 		return encodeSequence(e.seqs, a, p, pc)
+	case pkJumpTable:
+		return encodeJumpTable(e, a, p, pc, labels)
+	case pkData:
+		// Encoded with its pkJumpTable.
+		return nil
 	case pkReturnAddress, pkFrameAddress:
 		return encodeFrameValue(e, a, p, 1, 2)
 	case pkLabel:
@@ -892,4 +909,14 @@ func rvCountZeros(a *targetriscv64.ByteAssembler, leading bool, w uint8, d, s ba
 		a.BinaryImmediate(op.OpAdd, 64, d, d, uint64(sh))
 		a.Shift(op.OpShiftRight, 64, rvX30, rvX30, sh)
 	}
+}
+
+// jumpTableRegisters: OpJumpTable leaves its index unchanged and keeps its
+// own temporaries in X30 and X31, so the index is the selector's register
+// or the transit register X28, and the temporary is the cycle register X29.
+func (riscv64BaselineArch) jumpTableRegisters(e *baselineEngine, sel int8) (int8, int8, bool) {
+	if sel < 0 {
+		sel = e.m.transit
+	}
+	return sel, e.m.cycle, true
 }

@@ -232,8 +232,8 @@ func loong64AdjustSize(n int) int { return 4 * ((n + 2031) / 2032) }
 
 func (loong64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 	switch p.k {
-	case pkSequence:
-		return e.sequenceBytes(p)
+	case pkSequence, pkJumpTable, pkData:
+		return int(p.sz)
 	case pkLabel, pkCmp:
 		return 0
 	case pkMove:
@@ -627,6 +627,11 @@ func loong64EncodeOne(e *baselineEngine, a *targetloong64.ByteAssembler, p *bPhy
 	switch p.k {
 	case pkSequence:
 		return encodeSequence(e.seqs, a, p, pc)
+	case pkJumpTable:
+		return encodeJumpTable(e, a, p, pc, labels)
+	case pkData:
+		// Encoded with its pkJumpTable.
+		return nil
 	case pkReturnAddress, pkFrameAddress:
 		return encodeFrameValue(e, a, p, 1, 3)
 	case pkLabel:
@@ -958,4 +963,14 @@ func loong64EncodeOp(a *targetloong64.ByteAssembler, p *bPhys) error {
 		return unsupportedf("baseline loong64: %v", o)
 	}
 	return nil
+}
+
+// jumpTableRegisters: OpJumpTable leaves its index unchanged and keeps its
+// own temporaries in R19 and R20, so the index is the selector's register
+// or the transit register R12, and the temporary is the cycle register R18.
+func (loong64BaselineArch) jumpTableRegisters(e *baselineEngine, sel int8) (int8, int8, bool) {
+	if sel < 0 {
+		sel = e.m.transit
+	}
+	return sel, e.m.cycle, true
 }
