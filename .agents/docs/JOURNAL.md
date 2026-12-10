@@ -12866,3 +12866,68 @@ nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
 sweep, the six-target listing differential (unchanged), QEMU root, compile
 and irconform on amd64, 386, riscv64, loong64 and ppc64le, and the foreign
 suite under QEMU 386 and amd64: all pass.
+
+## 2026-12-11 — Faster calls into and out of generated code; Code.Call1..Call4 and Lease
+
+nyancc measured Code.Call of a trivial Go-ABI entry at 52 ns and asked for a
+fixed-arity call; the user pointed at pythago (py/ccall.go), which halved its
+Go-to-C cost with fixed-arity runtime.cgocall thunks, and scheduled a design
+round for both directions (fc-20261210/proposal.md), then a Lease design
+(lease-20261210/proposal.md). Both approved as recommended.
+
+**Where the time went:** Go to generated code: the variadic uintptrescapes
+slice allocated on every call, callWords' defers took the slow path (too
+many returns for open-coded defers, ~12%), a sync.Pool of argument blocks
+(~8%) existed only because the trampolines lacked //go:noescape. Managed code
+to C: purego.SyscallN and its pooled 32-word block (26%) and the pool (13%),
+and the gateway's slice escaping. What remains in a fixed call is the two
+atomic read-modify-writes of the per-Code count Close waits on (~16 of 22 ns).
+
+**Stage A, no API:** execution.callForeign is one runtime.cgocall of a
+per-target assembly thunk on six targets (ppc64le ELFv2 frame with TOC save
+and parameter save area; riscv64 and loong64 realign SP to 16; 386 passes 16
+cdecl words and returns EDX:EAX); the argument frame lives on the calling
+goroutine's stack and the thunk stores the results at the frame's address
+shifted by the change in _cgo_topofstack, because a Go callback during the
+call can move the stack (as cgo's wrappers and pythago do); fixedPlan and
+enterFixed with open-coded defers; //go:noescape trampolines; Code.Call
+routed through enterFixed. Runtime coupling: runtime.cgocall (a linkname the
+runtime commits to keeping) and _cgo_topofstack (verified on Go 1.27.4);
+purego's fakecgo still sets iscgo, so execution keeps importing purego.
+Stage B: Code.Call1..Call4 (uintptrescapes, no allocation; no Call0, since
+Call() allocates nothing). Stage C: Lease (Code.Lease, Lease.Call,
+Call1..Call4, Release): one admission held across calls; calls after Close
+return ErrClosed (one atomic load); Release is idempotent and safe
+concurrently (a CAS picks the one release that ends the admission); a
+runtime.AddCleanup ends a lost lease's admission; Release must follow every
+call through the lease (a race the detector reports; without it a call may
+run in a reclaimed mapping, the price of skipping per-call admission).
+
+**Results** (arm64 core 5, medians of 7 alternating rounds, host shared with
+QEMU): Code.Call 0/1/4 args (Go ABI) 35.7/41.2/71.3 to 24.2/32.2/40.0 ns;
+foreign entries 94/102/133 to 52/60/70; a managed C call 64.5 (0 args) and
+93.4 (8 args) to 35.9 and 40.0 with no allocation; CallForeign 61.7 to 33.2;
+a Go-to-C-to-Go round trip 278.7 to 235.5 (purego's reflect-based callback
+dispatch is most of the rest); Code.Call1..Call4 about 22 ns; Lease calls
+about 6 ns; nyancc's shape (read lock, one-word call, unlock) 31.2 to 17.6
+ns with a lease.
+
+**Tests:** callbacks during managed C calls that grow the stack 100,000
+frames and run GC on fresh goroutines, every argument position and both
+result words from Go and from managed code, panics through fixed calls,
+stack addresses across stack moves, fixed calls and leases racing Close,
+per-call StackNoUse workspaces, lease release ordering, -race on execution
+and the call tests, CGO_ENABLED=0 and 1; 15 planted faults caught (a thunk
+without the stack relocation, swapped argument registers, missing
+uintptrescapes, workspace or endCall, the closed bit unchecked, Release
+without its guard or cleanup, use after Release, missing KeepAlive, a shared
+workspace; a nil-check-only Release guard only under -race).
+
+**Byte identity:** generated code unchanged on six targets (the gateway is
+runtime code). Verification: vet on six targets (root and backend), host and
+backend suites by default, with nyanjit_no_split_prologue and with
+nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
+sweep, the six-target listing differential (unchanged), and QEMU root,
+compile and irconform on amd64, 386, riscv64, loong64 and ppc64le, plus the
+execution package under QEMU on all five (ppc64le power10 and power8): all
+pass.

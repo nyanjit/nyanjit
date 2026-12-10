@@ -2751,3 +2751,13 @@ refused (Wrap cannot save it without a machine operation); the listing
 corpus has no program with a widened effect, so only the dedicated tests
 cover these paths; vet for linux/ppc64 (big-endian) fails on some test files
 (undefined Emit, scenarioTraceBuffer, bfCode, scenarioWidths), on main too.
+
+## Calls between Go and generated code (2026-12-11)
+
+Done (JOURNAL 2026-12-11 "Faster calls into and out of generated code;
+Code.Call1..Call4 and Lease"). Open: execution.Batch (approved 2026-12-11,
+x1-20261210/proposal.md) lands next; purego removal stages A (callbacks)
+and B (own cgo hooks, the nyanjit_no_fakecgo tag; nopg-20261210); a
+callback round trip is still ~235 ns, mostly purego's reflect dispatch
+(stage A of the purego work targets it); _cgo_topofstack verified on Go
+1.27.4 only: check under 1.26 in the gate's 1.26 lane.
