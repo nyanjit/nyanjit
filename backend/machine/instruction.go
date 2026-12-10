@@ -242,6 +242,10 @@ const (
 	// with every register but SP, the frame pointer, the link register and g
 	// clobbered.
 	OpMoreStack
+	// Hints. OpHint emits the target's instruction for the op.HintKind in
+	// Imm. It reads and writes no register, flag or memory; each target's
+	// FORMS.md lists its instructions.
+	OpHint
 	opcodeEnd // Keep last: the exclusive upper bound of recognized opcodes.
 )
 

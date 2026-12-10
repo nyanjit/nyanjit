@@ -35,6 +35,38 @@ var asyncKernels = map[string]func(b *nyanjit.Builder, scope func()){
 		b.Leave()
 		b.Return(b.Get(x))
 	},
+	// hint: tight with a spin-wait hint per poll (OpHint), an ordinary
+	// safe PC.
+	"hint": func(b *nyanjit.Builder, scope func()) {
+		flag := b.ParamNative()
+		x := b.Var(b.ConstNative(0))
+		scope()
+		l, done := b.NewLabel(), b.NewLabel()
+		b.Bind(l)
+		b.Hint(ir.HintSpinPause)
+		b.Branch(b.IsZero(b.Load64(flag)).Not(), done)
+		b.Set(x, b.Add(b.Get(x), b.ConstNative(1)))
+		b.Jump(l)
+		b.Bind(done)
+		b.Leave()
+		b.Return(b.Get(x))
+	},
+	// atomic: a spin-wait on an atomic load, whose riscv64 fences must not
+	// count as X31 uses.
+	"atomic": func(b *nyanjit.Builder, scope func()) {
+		flag := b.ParamNative()
+		x := b.Var(b.ConstNative(0))
+		scope()
+		l, done := b.NewLabel(), b.NewLabel()
+		b.Bind(l)
+		b.Hint(ir.HintSpinPause)
+		b.Branch(b.IsZero(b.AtomicLoad(flag, 64)).Not(), done)
+		b.Set(x, b.Add(b.Get(x), b.ConstNative(1)))
+		b.Jump(l)
+		b.Bind(done)
+		b.Leave()
+		b.Return(b.Get(x))
+	},
 	// pressure: 24 integer and 8 float accumulators, which reach arm64 X27
 	// and loong64 R30 when they are allocatable, and a compare with a wide
 	// constant (a riscv64 X31 temporary).
@@ -234,7 +266,7 @@ func TestAsyncSafeLowering(t *testing.T) {
 			if mode != "baseline" {
 				tier = compile.TierOptimized
 			}
-			for _, kernel := range []string{"tight", "pressure", "calls", "nested", "vectors", "minmax"} {
+			for _, kernel := range []string{"tight", "hint", "pressure", "calls", "nested", "vectors", "minmax"} {
 				for _, sealed := range []bool{false, true} {
 					for _, flavor := range []abi.Flavor{abi.Go, abi.C} {
 						name := fmt.Sprintf("%s/%s/%s/sealed=%v/%v", arch, mode, kernel, sealed, flavor)

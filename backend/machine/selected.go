@@ -115,6 +115,9 @@ const (
 	// SelectedStorePointer stores pointer B at address A with Go's write
 	// barrier (op.OpStorePointer). It defines no value.
 	SelectedStorePointer
+	// SelectedHint emits the op.HintKind in Imm (op.OpHint). It has no
+	// operands and defines no value.
+	SelectedHint
 )
 
 // SelectedInstruction refers to virtual value IDs. The allocator replaces

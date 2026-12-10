@@ -472,6 +472,18 @@ the instruction set or also on host configuration.
 | `OpBarrier` | `Barrier=Instruction` | 4 | `ibar 0` |
 | `OpBarrier` | — | rejected | Barrier must name a guarantee. |
 
+## Hints
+
+`OpHint` emits the target's instruction for the `op.HintKind` in Imm. It
+reads and writes no register, flag or memory.
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpHint` | `Imm=1` | 4 | `ibar 0` (`38728000`) for HintSpinPause, as Rust's spin_loop and Go's procyield use. LoongArch has no pause hint, and IBAR orders no memory. |
+| `OpHint` | `Imm=2` | 4 | `nop` (`andi r0, r0, 0`, `03400000`). |
+| `OpHint` | `Imm=0` | rejected | Imm must be an `op.HintKind`. |
+| `OpHint` | `Imm=3` | rejected | Imm must be an `op.HintKind`. |
+
 ## Stack areas
 
 `OpSlotAddress` writes to GP register A the address of spill slot Slot, as

@@ -282,6 +282,11 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 				return machine.SelectedProgram{}, backend.ErrInvalidFunction
 			}
 			inputs = append(inputBuffer[:0], ins.A)
+		case ir.OpHint:
+			if ins.Imm > 0xff || !ir.HintKind(ins.Imm).Valid() {
+				return machine.SelectedProgram{}, backend.ErrInvalidFunction
+			}
+			inputs = nil
 		case ir.OpSyscall, ir.OpCallC, ir.OpCallGo:
 			inputs = ins.Args
 			limit := 7
@@ -449,7 +454,7 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 	}
 	for id, ins := range ops {
 		if ins.Op == ir.OpGet || ins.Op == ir.OpSet || ins.Op == ir.OpScopeEnter || ins.Op == ir.OpScopeLeave || ins.Op == ir.OpVLoad || ins.Op == ir.OpVStore || ins.Op == ir.OpLoad64 || ins.Op == ir.OpLoad8 || ins.Op == ir.OpLoad16 || ins.Op == ir.OpLoad32 || ins.Op == ir.OpStore64 || ins.Op == ir.OpStore8 || ins.Op == ir.OpStore16 || ins.Op == ir.OpStore32 || ins.Op == ir.OpSyscall || ins.Op == ir.OpCallC || ins.Op == ir.OpCallGo ||
-			ins.Op == ir.OpPrefetch || ins.Op == ir.OpStorePointer || ins.Op >= ir.OpAtomicLoad && ins.Op <= ir.OpFence {
+			ins.Op == ir.OpPrefetch || ins.Op == ir.OpStorePointer || ins.Op >= ir.OpAtomicLoad && ins.Op <= ir.OpFence || ins.Op == ir.OpHint {
 			mark(id)
 		}
 	}
@@ -1562,6 +1567,8 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 				return ins.A
 			}
 			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedPrefetch, Dst: -1, A: ins.A, Imm: ins.Imm})
+		case ir.OpHint:
+			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedHint, Dst: -1, A: -1, B: -1, C: -1, Imm: ins.Imm})
 		case ir.OpStorePointer:
 			if !scheduled[ins.A] {
 				return ins.A
@@ -1712,7 +1719,7 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 		}
 		boundaries[position] = len(program.Instructions)
 		if position < len(ops) && (ops[position].Op == ir.OpGet || ops[position].Op == ir.OpSet || ops[position].Op == ir.OpScopeEnter || ops[position].Op == ir.OpScopeLeave || ops[position].Op == ir.OpVLoad || ops[position].Op == ir.OpVStore || ops[position].Op == ir.OpLoad64 || ops[position].Op == ir.OpLoad8 || ops[position].Op == ir.OpLoad16 || ops[position].Op == ir.OpLoad32 || ops[position].Op == ir.OpStore64 || ops[position].Op == ir.OpStore8 || ops[position].Op == ir.OpStore16 || ops[position].Op == ir.OpStore32 || ops[position].Op == ir.OpSyscall || ops[position].Op == ir.OpCallC || ops[position].Op == ir.OpCallGo ||
-			ops[position].Op == ir.OpPrefetch || ops[position].Op == ir.OpStorePointer || ops[position].Op >= ir.OpAtomicLoad && ops[position].Op <= ir.OpFence) {
+			ops[position].Op == ir.OpPrefetch || ops[position].Op == ir.OpStorePointer || ops[position].Op >= ir.OpAtomicLoad && ops[position].Op <= ir.OpFence || ops[position].Op == ir.OpHint) {
 			schedule(position)
 		}
 	}

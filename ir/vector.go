@@ -28,7 +28,7 @@ func instructionInputsInto(opcode Opcode, a, b, c int, args, dst []int) []int {
 	switch opcode {
 	case OpScopeEnter, OpScopeLeave:
 		return args
-	case OpGet, OpParam, OpLabelParam, OpConst, OpVConst, OpVZero, OpStackAddress, OpFence, OpReturnAddress, OpFrameAddress:
+	case OpGet, OpParam, OpLabelParam, OpConst, OpVConst, OpVZero, OpStackAddress, OpFence, OpReturnAddress, OpFrameAddress, OpHint:
 		return nil
 	case OpAdd, OpSub, OpMul, OpAnd, OpOr, OpXor, OpAddScaled, OpFAdd, OpFSub, OpFMul, OpFDiv, OpMulHigh, OpMulHighSigned, OpFCompare, OpCarryAdd, OpBorrowSub, OpShiftLeftBy, OpShiftRightBy, OpShiftRightArithmeticBy, OpRotateLeftBy, OpRotateRightBy, OpStore64, OpStore8, OpStore16, OpStore32, OpVStore, OpVInsert, OpVInsertZero, OpVCompare, OpVCarrylessMul,
 		OpDiv, OpDivSigned, OpRem, OpRemSigned,

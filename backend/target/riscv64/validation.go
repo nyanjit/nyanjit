@@ -164,6 +164,8 @@ func validSizeFields(i *machine.Instruction) bool {
 		return BarrierSize(i.Barrier) > 0
 	case machine.OpPrefetch:
 		return validPrefetch(*i)
+	case machine.OpHint:
+		return validHint(*i)
 	case machine.OpTailCall:
 		return i.Imm <= 1<<20
 	case machine.OpBinaryImmediate:

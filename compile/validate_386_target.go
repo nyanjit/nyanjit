@@ -209,7 +209,7 @@ func (*i386Target) validateProgram(program machineProgram) error {
 				ins.B >= 0 && words(ins.B) != n || ins.C >= 0 && words(ins.C) != n {
 				return limit(ins)
 			}
-		case mBarrier:
+		case mBarrier, machine.SelectedHint:
 		case mSyscall:
 			// INT 0x80 reads the low word of the number and of each
 			// argument; the result pair is EAX sign-extended.

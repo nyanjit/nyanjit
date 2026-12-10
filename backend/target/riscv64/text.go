@@ -301,6 +301,8 @@ func decodeWord(word uint32, pc int) string {
 			return "fence rw, w"
 		case 0x0230000f:
 			return "fence r, rw"
+		case 0x0100000f:
+			return "pause"
 		}
 	case 0x2f:
 		return decodeAtomic(word)

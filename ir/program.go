@@ -285,6 +285,9 @@ func validateProgram(spec *Program, regionsOut *[]int, nativeOut *bool) error {
 			}
 			continue
 		}
+		if ins.Op == OpHint && (ins.Bits != 0 || ins.Type != (Type{}) || ins.Imm > 0xff || !HintKind(ins.Imm).Valid()) {
+			return invalidAt(spec.Instructions, index, "Hint needs Bits 0 and a HintKind")
+		}
 		vector := ins.IsVector()
 		// Check references and scalar operand kinds together. Scoped reference
 		// validity was checked by validateVariables; it still needs the kind

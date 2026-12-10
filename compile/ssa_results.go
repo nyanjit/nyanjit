@@ -38,7 +38,7 @@ import (
 // mCallResult is a compile-private selected operation: Dst is result Disp of
 // the call it follows, which that call's emission stored to slot Imm from
 // register Variable (a physReg); Bits is the word's width.
-const mCallResult = machine.SelectedStorePointer + 1
+const mCallResult = machine.SelectedHint + 1
 
 // multiResultSource prepares program p for the SSA pipeline when a call or a
 // Go-ABI return has several result words, as described above, and returns p

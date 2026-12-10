@@ -65,7 +65,7 @@ func ImplicitWrites(i machine.Instruction, s abi.StackPractice, goHomes int) []b
 	if !validSizeFields(i) {
 		return nil
 	}
-	if i.Op == machine.OpLiteralData || i.Op == machine.OpBarrier {
+	if i.Op == machine.OpLiteralData || i.Op == machine.OpBarrier || i.Op == machine.OpHint {
 		return nil
 	}
 	if i.Op == machine.OpPrefetch {

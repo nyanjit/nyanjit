@@ -600,6 +600,18 @@ the instruction set or also on host configuration.
 | `OpBarrier` | `Barrier=Instruction` | unsupported | Code written by another thread needs a serializing instruction, and none leaves registers intact. |
 | `OpBarrier` | — | rejected | Barrier must name a guarantee. |
 
+## Hints
+
+`OpHint` emits the target's instruction for the `op.HintKind` in Imm. It
+reads and writes no register, flag or memory.
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpHint` | `Imm=1` | 2 | `PAUSE` (`F3 90`) for HintSpinPause. Cores before PAUSE run it as `REP NOP`. |
+| `OpHint` | `Imm=2` | 1 | `NOP` (`90`) for HintNop. |
+| `OpHint` | `Imm=0` | rejected | Imm must be an `op.HintKind`. |
+| `OpHint` | `Imm=3` | rejected | Imm must be an `op.HintKind`. |
+
 ## Stack areas
 
 `OpSlotAddress` writes to GP register A the address of spill slot Slot, as

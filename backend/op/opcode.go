@@ -328,6 +328,12 @@ const (
 	// follows with the call's other results in index order. Bits is the
 	// result's width; a narrow integer result is its low bits, zero-extended.
 	OpCallResult
+	// Hints.
+	//
+	// OpHint emits the processor hint named by the HintKind in Imm: one
+	// instruction that reads and writes no register, flag or memory the
+	// program can observe. It is ordered and defines no value.
+	OpHint
 
 	opcodeEnd // Keep last: the exclusive upper bound of valid opcodes.
 )
@@ -338,7 +344,7 @@ func (op Opcode) ProducesValue() bool {
 	switch op {
 	case OpSet, OpScopeEnter, OpScopeLeave, OpStore64, OpStore8, OpStore16, OpStore32, OpVStore, OpAtomicStore, OpFence:
 		return false
-	case OpPrefetch, OpCheckpointStart, OpStorePointer:
+	case OpPrefetch, OpCheckpointStart, OpStorePointer, OpHint:
 		return false
 	}
 	return op < opcodeEnd
@@ -455,6 +461,7 @@ func (op Opcode) String() string {
 		OpFrameAddress:           "OpFrameAddress",
 		OpStorePointer:           "OpStorePointer",
 		OpCallResult:             "OpCallResult",
+		OpHint:                   "OpHint",
 	}
 	if int(op) < len(names) && names[op] != "" {
 		return names[op]

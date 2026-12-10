@@ -440,6 +440,10 @@ func Encode(ins Instruction) (word uint32, err error) {
 		return 0x4c00012c, nil
 	case SpeculationBarrier:
 		return 0x63ff0000, nil
+	case yieldHint:
+		return 0x7f7bdb78, nil // or 27, 27, 27
+	case nopHint:
+		return 0x60000000, nil // ori 0, 0, 0
 	default:
 		return 0, invalidInstruction(ins)
 	}

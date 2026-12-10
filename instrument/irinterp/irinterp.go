@@ -787,6 +787,11 @@ func (m *machine) scalar(i int, ins *ir.Instruction) error {
 	case ir.OpScopeLeave:
 	case ir.OpPrefetch:
 		// A prefetch is only a hint and has no observable effect.
+	case ir.OpHint:
+		// A processor hint has no observable effect.
+		if ins.Imm > 0xff || !ir.HintKind(ins.Imm).Valid() {
+			return fmt.Errorf("%s at value %d: kind %d: %w", ins.Op, i, ins.Imm, ErrUnsupported)
+		}
 	default:
 		return fmt.Errorf("%s at value %d: %w", ins.Op, i, ErrUnsupported)
 	}

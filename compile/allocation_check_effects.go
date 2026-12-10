@@ -122,7 +122,7 @@ func (c *allocationChecker) markWrites(p machine.Instruction) {
 	case machine.OpSaveLink,
 		machine.OpStore8, machine.OpStore16, machine.OpStore32, machine.OpStore64, machine.OpStoreAddress, machine.OpStoreOffset,
 		machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpJump, machine.OpJumpIf, machine.OpBranchZero, machine.OpBranchBit, machine.OpLoop,
-		machine.OpReturn, machine.OpTailCall, machine.OpFrameEnter, machine.OpFrameLeave, machine.OpBarrier, machine.OpPrefetch, machine.OpLiteralData,
+		machine.OpReturn, machine.OpTailCall, machine.OpFrameEnter, machine.OpFrameLeave, machine.OpBarrier, machine.OpPrefetch, machine.OpHint, machine.OpLiteralData,
 		machine.OpSaveCondition, machine.OpRestoreCondition, machine.OpSetCount, machine.OpJumpTable:
 	case machine.OpX87Result:
 		if p.Imm == 1 {

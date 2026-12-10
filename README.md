@@ -112,6 +112,8 @@ Native loads and stores require an address valid for the entire access. `Store8`
 
 `Prefetch(address, ir.PrefetchRead)` or `ir.PrefetchWrite` hints that an address will soon be read or written. It is only a hint: it never faults, even for nil or an unmapped address, has no effect on results, and takes no locality options. It stays in order with memory operations and is never removed. The instructions per target are in [the parity notes](docs/backend-parity.md#prefetch).
 
+`Hint(ir.HintSpinPause)` emits the target's spin-wait hint at that point, for one poll of a spin loop such as PostgreSQL's `spin_delay`: PAUSE on amd64 and 386, ISB on arm64, `pause` on riscv64, `ibar 0` on loong64 and `or 27,27,27` on ppc64le. `Hint(ir.HintNop)` emits the target's no-op. A hint changes no register, flag or memory and orders no memory. It is never removed or moved across memory operations or calls. The instructions per target are in [the parity notes](docs/backend-parity.md#hints).
+
 `AtomicLoad(address, bits)`, `AtomicStore`, `AtomicAdd`, `AtomicAnd`, `AtomicOr`, `AtomicXor`, `AtomicSwap` and `AtomicCompareSwap(address, expected, replacement)` are sequentially consistent atomics of 8, 16, 32 or 64 bits, as Go's `sync/atomic` is, on every target and at both tiers; `Fence()` is a sequentially consistent fence. Loads and read-modify-write operations return the old value, zero-extended; stores and fences return no value. They order plain loads and stores around them, so generated code and Go code can share memory through them. The address must be naturally aligned (see [Safety / trust model](#safety--trust-model)). Like calls, atomics expire indexed Data views.
 
 ### Lowering examples

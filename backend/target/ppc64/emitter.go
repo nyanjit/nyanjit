@@ -497,6 +497,8 @@ func (p *expansion) operation(ins machine.Instruction, pc int) error {
 		return p.barrier(ins.Barrier)
 	case machine.OpPrefetch:
 		return p.prefetch(ins)
+	case machine.OpHint:
+		return p.hint(ins)
 	case machine.OpTailCall:
 		return p.tailCall(ins, pc)
 	case machine.OpSymbol:
@@ -1037,7 +1039,7 @@ func (ins Instruction) writesGeneral() bool {
 	case Std, Stdx, Stdbrx, Stb, Sth, Stw, stbx, sthx, stwx, Stdu, Stdux, Cmp, Cmpl, Cmpi, Cmpli, B, Bc, Blr, Mtlr, Mtctr, Bctrl, Bctr, Sc, Mcrxrx, Sync, Isync, SpeculationBarrier, Lfd, Stfd, Lfs, stfs, lfsx, lfdx, stfsx, stfdx, Fmr, Fneg, Fabs, Lvx, Stvx, Mtcrf, Mtvsrd, Mtvsrwa, Mtvsrwz, Xscvspdpn, Xscvdpspn, Xxsldwi, Fadd, Fsub, Fmul, Fdiv, Fmadd, Fsqrt, Frsp,
 		Fcfid, Fcfidu, Fctidz, Fctiduz, Fctiwz, Fctiwuz, Fcmpu, Cror, Crnor, tableWord, stbcx, sthcx, stwcx, stdcx:
 		return false
-	case dcbt, dcbtst, trap:
+	case dcbt, dcbtst, trap, yieldHint, nopHint:
 		return false
 	default:
 		return true

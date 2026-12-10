@@ -1514,6 +1514,8 @@ func ppc64EncodeOp(e *baselineEngine, o *ppcOut, p *bPhys) error {
 		emit(ppcI{Op: targetppc64.Stb, A: s1, B: s0})
 	case ir.OpPrefetch:
 		o.expand(e, machine.Instruction{Op: machine.OpPrefetch, A: s0, Imm: p.imm})
+	case ir.OpHint:
+		o.expand(e, machine.Instruction{Op: machine.OpHint, Imm: p.imm})
 	case ir.OpLoad16, ir.OpLoad32:
 		n := int64(2)
 		if opc == ir.OpLoad32 {

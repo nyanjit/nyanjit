@@ -147,6 +147,8 @@ var operandFields = [...]operandField{
 	// Split prologue operations: Disp is OpStackCheck's branch target.
 	machine.OpStackCheck: fieldImm | fieldDisp,
 	machine.OpMoreStack:  fieldA,
+	// Hints: Imm is the op.HintKind.
+	machine.OpHint: fieldImm,
 }
 
 // clearUnused zeroes the fields i's opcode does not read.

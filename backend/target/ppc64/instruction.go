@@ -189,6 +189,12 @@ const (
 	// trap is tw 31, 0, 0: an unconditional trap (SIGTRAP on Linux). It
 	// stays unexported; Control names it for OpTrap.
 	trap
+	// yieldHint is or 27,27,27, the yield hint (glibc's __ppc_yield): it
+	// leaves r27 unchanged and, unlike the Program Priority Register forms,
+	// leaves no state behind. nopHint is ori 0,0,0. Neither writes a
+	// register; they stay unexported, and Expand names them for OpHint.
+	yieldHint
+	nopHint
 )
 
 // Instruction is a concrete instruction selected by Emitter. A is the

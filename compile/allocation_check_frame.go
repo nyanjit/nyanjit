@@ -248,7 +248,7 @@ func frameDefines(p machine.Instruction) bool {
 	case machine.OpSpill, machine.OpFloatSpill, machine.OpVectorSpill, machine.OpSaveCFloat, machine.OpSaveCVector,
 		machine.OpSaveLink, machine.OpRestoreLink, machine.OpFrameEnter, machine.OpFrameLeave,
 		machine.OpCallC, machine.OpCallGo, machine.OpSyscall, machine.OpReturn, machine.OpTailCall,
-		machine.OpBarrier, machine.OpLiteralData, machine.OpJump, machine.OpJumpIf, machine.OpBranchZero, machine.OpBranchBit, machine.OpLoop, machine.OpJumpTable, machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpStore64, machine.OpStore8, machine.OpStore16, machine.OpStore32, machine.OpStoreAddress, machine.OpStoreOffset, machine.OpPrefetch, machine.OpSaveCondition, machine.OpRestoreCondition, machine.OpSetCount:
+		machine.OpBarrier, machine.OpLiteralData, machine.OpJump, machine.OpJumpIf, machine.OpBranchZero, machine.OpBranchBit, machine.OpLoop, machine.OpJumpTable, machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpStore64, machine.OpStore8, machine.OpStore16, machine.OpStore32, machine.OpStoreAddress, machine.OpStoreOffset, machine.OpPrefetch, machine.OpHint, machine.OpSaveCondition, machine.OpRestoreCondition, machine.OpSetCount:
 		return false
 	}
 	return (p.Op != machine.OpVector || p.Arithmetic != ir.OpVStore) && (p.Op != machine.OpAtomic || p.Arithmetic != ir.OpAtomicStore)
@@ -461,7 +461,7 @@ func checkAllocationFrame(target machineTarget, ops []allocationFrameOp, slots i
 			case machine.OpConst, machine.OpSymbol, machine.OpLiteralLoad, machine.OpSlotAddress, machine.OpLiteralAddress, machine.OpLoadIncoming:
 				st.regs[p.A] = 0
 				st.highs[p.A] = 0
-			case machine.OpBarrier, machine.OpLiteralData, machine.OpJump, machine.OpJumpIf, machine.OpBranchZero, machine.OpBranchBit, machine.OpLoop, machine.OpJumpTable, machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpStore64, machine.OpStore8, machine.OpStore16, machine.OpStore32, machine.OpStoreAddress, machine.OpStoreOffset, machine.OpPrefetch, machine.OpSaveCondition, machine.OpRestoreCondition, machine.OpSetCount:
+			case machine.OpBarrier, machine.OpLiteralData, machine.OpJump, machine.OpJumpIf, machine.OpBranchZero, machine.OpBranchBit, machine.OpLoop, machine.OpJumpTable, machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpStore64, machine.OpStore8, machine.OpStore16, machine.OpStore32, machine.OpStoreAddress, machine.OpStoreOffset, machine.OpPrefetch, machine.OpHint, machine.OpSaveCondition, machine.OpRestoreCondition, machine.OpSetCount:
 			default:
 				if (p.Op != machine.OpVector || p.Arithmetic != ir.OpVStore) && (p.Op != machine.OpAtomic || p.Arithmetic != ir.OpAtomicStore) {
 					st.regs[p.A] = 0

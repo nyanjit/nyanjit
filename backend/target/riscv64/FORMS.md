@@ -383,6 +383,18 @@ the instruction set or also on host configuration.
 | `OpBarrier` | `Barrier=Instruction` | 4 | `fence.i` (Zifencei, part of RV64G) |
 | `OpBarrier` | — | rejected | Barrier must name a guarantee. |
 
+## Hints
+
+`OpHint` emits the target's instruction for the `op.HintKind` in Imm. It
+reads and writes no register, flag or memory.
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpHint` | `Imm=1` | 4 | Zihintpause `pause` (`0100000f`), which is `fence w, 0` and orders nothing. A core without Zihintpause runs it as a no-op, so no CPU profile is needed. |
+| `OpHint` | `Imm=2` | 4 | `nop` (`addi x0, x0, 0`, `00000013`). |
+| `OpHint` | `Imm=0` | rejected | Imm must be an `op.HintKind`. |
+| `OpHint` | `Imm=3` | rejected | Imm must be an `op.HintKind`. |
+
 ## Stack areas
 
 `OpSlotAddress` writes to GP register A the address of spill slot Slot, as

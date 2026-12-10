@@ -853,6 +853,8 @@ func walkOnline(s *onlineSetup, a onlineWalk, homes *onlineHomePlan) error {
 			emitter.store64(inputRegs[0], inputRegs[1], ins.ByteOrder)
 		case ins.Op == machine.SelectedPrefetch:
 			emitter.prefetch(inputRegs[0], ins.Imm)
+		case ins.Op == machine.SelectedHint:
+			emitter.(*physicalEmitter).hint(ins.Imm)
 		case ins.Op == mBarrier || ins.Op == mAtomic && ins.Dst < 0:
 			emitAtomic(emitter.(*physicalEmitter), ins, 0, inputRegs)
 		default:

@@ -482,6 +482,15 @@ func Visit(ins Instruction, assembler Assembler) error {
 			return ErrInvalidInstruction
 		}
 		return checkedAssemblyError(prefetch.Prefetch(ins), checked)
+	case OpHint:
+		hint, ok := assembler.(interface{ Hint(Instruction) error })
+		if !ok {
+			return ErrUnsupportedOperation
+		}
+		if ins.Imm > 0xff || !op.HintKind(ins.Imm).Valid() {
+			return ErrInvalidInstruction
+		}
+		return checkedAssemblyError(hint.Hint(ins), checked)
 	case OpTailCall:
 		tail, ok := assembler.(interface{ TailCall(Instruction) error })
 		if !ok {

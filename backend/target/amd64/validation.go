@@ -206,6 +206,8 @@ func validSizeFields(i *machine.Instruction) bool {
 		return BarrierSize(i.Barrier) > 0
 	case machine.OpPrefetch:
 		return validPrefetch(*i)
+	case machine.OpHint:
+		return validHint(*i)
 	case machine.OpStackPointer, machine.OpSetStackPointer, machine.OpLocalAddress, machine.OpJumpRegister, machine.OpTrap:
 		return controlSize(i) != 0
 	case machine.OpStackCheck, machine.OpMoreStack:

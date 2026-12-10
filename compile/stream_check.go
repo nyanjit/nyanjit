@@ -258,7 +258,7 @@ const (
 	cfParam
 )
 
-const checkOpcodeEnd = ir.OpCallResult + 1
+const checkOpcodeEnd = ir.OpHint + 1
 
 // checkSimple marks the integer operations of two same-width operands and
 // no other rule, which instruction checks inline.
@@ -276,7 +276,7 @@ var checkFieldRules = func() (rules [256]checkFields) {
 		case ir.OpParam, ir.OpLabelParam, ir.OpConst, ir.OpGet, ir.OpScopeEnter, ir.OpScopeLeave, ir.OpVConst, ir.OpVZero, ir.OpSyscall, ir.OpCallC, ir.OpCallGo, ir.OpFence, ir.OpCheckpointStart,
 			ir.OpReturnAddress, ir.OpFrameAddress:
 			flags &^= cfA
-		case ir.OpStackAddress:
+		case ir.OpStackAddress, ir.OpHint:
 			flags = cfImm
 		}
 		switch o {
@@ -795,6 +795,9 @@ func (c *streamChecker) instruction(index int, ins *ir.Instruction, b int32) err
 		return checkInvalid(index, o, "inconsistent load width")
 	case fields&cfVarAccess != 0:
 		return c.access(index, ins)
+	}
+	if o == ir.OpHint && (ins.Bits != 0 || ins.Type != (ir.Type{}) || ins.Imm > 0xff || !ir.HintKind(ins.Imm).Valid()) {
+		return checkInvalid(index, o, "Hint needs Bits 0 and a HintKind")
 	}
 	vector := ins.IsVector()
 	if !vector && c.e == nil {

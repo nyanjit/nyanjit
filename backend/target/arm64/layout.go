@@ -462,7 +462,7 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 		machine.OpLoad16, machine.OpStore16, machine.OpLoad32, machine.OpStore32,
 		machine.OpSyscall, machine.OpCallC, machine.OpCallGo, machine.OpReturn, machine.OpJump:
 		return 4
-	case machine.OpPrefetch:
+	case machine.OpPrefetch, machine.OpHint:
 		return 4
 	case machine.OpTailCall:
 		return tailCallSize(ins.Imm)

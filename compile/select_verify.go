@@ -168,6 +168,10 @@ func verifySelectedProgram(source []ir.Instruction, selected machine.SelectedPro
 				originalMemory.store64(original[ins.A], original[ins.B], ir.ByteOrderNative)
 			case ir.OpPrefetch:
 				// A hint: no value and no memory effect.
+			case ir.OpHint:
+				if ins.Imm > 0xff || !ir.HintKind(ins.Imm).Valid() {
+					return backend.ErrInvalidFunction
+				}
 			case ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap:
 				original[id] = verifyAtomic(&originalMemory, ins.Op, selectedInstructionBits(ins), original[ins.A], original[max(ins.B, 0)], original[max(ins.C, 0)])
 			case ir.OpFence:
@@ -313,6 +317,10 @@ func verifySelectedProgram(source []ir.Instruction, selected machine.SelectedPro
 			case machine.SelectedStoreOffset:
 				selectedMemory.storeN((lowered[ins.A]+ins.Disp)&verifyIntegerMask(registerBits), lowered[ins.B], foldedMemoryBits(ins.Bits), ins.ByteOrder)
 			case machine.SelectedPrefetch:
+			case machine.SelectedHint:
+				if ins.Imm > 0xff || !ir.HintKind(ins.Imm).Valid() {
+					return backend.ErrInvalidFunction
+				}
 			case machine.SelectedAtomic:
 				old := verifyAtomic(&selectedMemory, ins.Arithmetic, ins.Bits, lowered[ins.A], lowered[max(ins.B, 0)], lowered[max(ins.C, 0)])
 				if ins.Dst >= 0 {

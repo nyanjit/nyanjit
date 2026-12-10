@@ -128,12 +128,14 @@ const (
 	// OpStorePointer is a 64-bit store of a Go pointer with Go's write
 	// barrier (§4.11).
 	OpStorePointer = op.OpStorePointer
+	// OpHint emits a processor hint (§4.12).
+	OpHint = op.OpHint
 	// OpCallResult is result Imm ≥ 1 of the call A, directly after it.
 	OpCallResult = op.OpCallResult
 )
 
 // opcodeEnd is the exclusive upper bound of valid opcodes.
-const opcodeEnd = OpCallResult + 1
+const opcodeEnd = OpHint + 1
 
 // Instruction is a semantic operation. A, B, C, and Args refer to preceding
 // instruction indices in the same Program: values defined earlier in the same

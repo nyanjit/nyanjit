@@ -1804,6 +1804,8 @@ func (x *i386Enc) op(e *baselineEngine, p *bPhys, pc int) error {
 		x.fromPair(d)
 	case ir.OpPrefetch:
 		return baselinePrefetch(a, x.gp(p.b, gECX), p.imm)
+	case ir.OpHint:
+		return baselineHint(a, p.imm)
 	case ir.OpStore8:
 		addr := x.gp(p.b, gECX)
 		v := x.gp(p.c, gEAX)

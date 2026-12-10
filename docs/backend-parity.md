@@ -293,6 +293,29 @@ The Zicbop hints are encoded as `ori x0, rs1, 1` and `ori x0, rs1, 3`, so a
 core without Zicbop runs them as no-ops; no CPU profile enables them. A 64-bit
 address on 386 uses its low word, as the other memory operations do.
 
+## Hints
+
+`Builder.Hint(kind)` and `OpHint` emit one instruction per target.
+
+| Target | HintSpinPause | HintNop |
+| --- | --- | --- |
+| amd64 / 386 | `pause` (`F3 90`) | `nop` (`90`) |
+| arm64 | `isb` | `nop` |
+| riscv64 | Zihintpause `pause` | `nop` (`addi x0, x0, 0`) |
+| ppc64le | `or 27,27,27` (yield hint) | `nop` (`ori 0,0,0`) |
+| loong64 | `ibar 0` | `nop` (`andi r0, r0, 0`) |
+
+- **arm64 uses ISB, not YIELD.** This follows PostgreSQL's `spin_delay`
+  and Rust's `spin_loop`. YIELD runs as a NOP on cores without SMT, so it
+  gives no back-off; ISB's pipeline refill delays the next poll.
+- **riscv64 `pause` needs no CPU profile.** It is a FENCE that orders
+  nothing, so a core without Zihintpause runs it as a no-op.
+- **loong64 has no pause instruction.** `ibar 0` is what Rust's
+  `spin_loop` and Go's `procyield` use, and it orders no memory.
+- **ppc64le leaves the thread's priority alone.** The Program Priority
+  Register forms (`or 1,1,1`, `or 2,2,2`) change the priority until the
+  next such instruction, and POWER10's `wait 2,0` is illegal before ISA 3.1.
+
 ## Tail calls
 
 `Builder.TailCallC(target, args...)` and `ir.TermTailCall` end a block with a

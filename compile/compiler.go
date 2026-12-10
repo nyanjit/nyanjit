@@ -1326,6 +1326,10 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			alloc.Consume(inputs)
 			continue
 		}
+		if ins.Op == machine.SelectedHint {
+			emitter.(*physicalEmitter).hint(ins.Imm)
+			continue
+		}
 		if ins.Op == mCallC || ins.Op == mCallGo || ins.Op == mSyscall {
 			if err := beforeHomeCall(ins); err != nil {
 				return physicalProgram{}, 0, registerWrites{}, err

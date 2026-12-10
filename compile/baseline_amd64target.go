@@ -1324,6 +1324,8 @@ func amd64EncodeOp(e *baselineEngine, a amd64Encoder, p *bPhys) error {
 		a.Store8(s0, s1)
 	case ir.OpPrefetch:
 		return baselinePrefetch(a, s0, p.imm)
+	case ir.OpHint:
+		return baselineHint(a, p.imm)
 	case ir.OpLoad16, ir.OpLoad32:
 		n := uint8(16)
 		if o == ir.OpLoad32 {

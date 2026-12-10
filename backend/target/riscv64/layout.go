@@ -120,7 +120,7 @@ func PhysicalSizeWithCPU(ins machine.Instruction, stack abi.StackPractice, profi
 		return len(ins.Data)
 	case machine.OpBarrier:
 		return BarrierSize(ins.Barrier)
-	case machine.OpPrefetch:
+	case machine.OpPrefetch, machine.OpHint:
 		return 4
 	case machine.OpTailCall:
 		return tailCallSize(ins.Imm)

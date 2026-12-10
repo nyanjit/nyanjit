@@ -532,6 +532,18 @@ the instruction set or also on host configuration.
 | `OpBarrier` | `Barrier=Instruction` | 4 | `ISB`. |
 | `OpBarrier` | — | rejected | Barrier must name a guarantee. |
 
+## Hints
+
+`OpHint` emits the target's instruction for the `op.HintKind` in Imm. It
+reads and writes no register, flag or memory.
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpHint` | `Imm=1` | 4 | `ISB` (`d5033fdf`) for HintSpinPause, as PostgreSQL's spin_delay and Rust's spin_loop use. `YIELD` runs as a NOP on cores without SMT. |
+| `OpHint` | `Imm=2` | 4 | `NOP` (`d503201f`) for HintNop. |
+| `OpHint` | `Imm=0` | rejected | Imm must be an `op.HintKind`. |
+| `OpHint` | `Imm=3` | rejected | Imm must be an `op.HintKind`. |
+
 ## Stack areas
 
 `OpSlotAddress` writes to GP register A the address of spill slot Slot, as

@@ -359,6 +359,10 @@ func instructionText(ins Instruction) string {
 		return "isync"
 	case SpeculationBarrier:
 		return "ori r31, r31, 0"
+	case yieldHint:
+		return "or r27, r27, r27"
+	case nopHint:
+		return "nop"
 	default:
 		return "invalid"
 	}

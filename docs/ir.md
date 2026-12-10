@@ -97,7 +97,7 @@ The builder checks operand IDs and edge argument counts as it goes; `Seal` retur
 
 ## 2. Values and numbering
 
-- **Value IDs.** Every instruction occupies one index, and an instruction that produces a value is referred to by that index. `Opcode.ProducesValue` says which opcodes produce one. Every opcode does except `OpSet`, `OpScopeEnter`, `OpScopeLeave`, `OpStore8`, `OpStore16`, `OpStore32`, `OpStore64`, `OpVStore`, `OpAtomicStore`, `OpFence`, `OpPrefetch` and `OpCheckpointStart`.
+- **Value IDs.** Every instruction occupies one index, and an instruction that produces a value is referred to by that index. `Opcode.ProducesValue` says which opcodes produce one. Every opcode does except `OpSet`, `OpScopeEnter`, `OpScopeLeave`, `OpStore8`, `OpStore16`, `OpStore32`, `OpStore64`, `OpVStore`, `OpAtomicStore`, `OpFence`, `OpPrefetch`, `OpCheckpointStart` and `OpHint`.
 - **Operands.** `A`, `B`, `C` and `Args` hold operand value IDs. Each operand must name a value-producing instruction with a lower index than the user. Where the user is in a different block from the definition, the dominance rule (§6) also applies.
 - **Defined once.** Values are immutable. Mutable state lives in Vars (§7) or, in raw IR, is passed between blocks as label parameters (§5).
 - **Unused fields.** An opcode's unused fields must be zero or empty. This covers `A`, `B`, `C`, `Imm`, `Args`, `Data`, `Symbol`, `Variable`, `Effect`, `Contract`, `Aligned` and a non-native `ByteOrder`. `EntryReg` must be 0, or -1 on `OpLabelParam`. The compiler assigns registers; source IR never names them.
@@ -473,6 +473,17 @@ The frame address is the CFA that `Unit.FrameTable` describes ([frame tables](fr
 - **Where it is supported.** Validation accepts it everywhere. Lowering exists only in builds with the `nyanjit_go_write_barrier` tag on linux/amd64 and linux/arm64, without `nyanjit_no_goregister`, with a Go release whose barrier protocol nyanjit has verified (Go 1.27), for amd64 and arm64 targets, in Go-ABI functions of `ContextNative` or `ContextGoManaged` with `abi.StackPlatform`. Both the baseline engine and the SSA pipeline lower it, so it follows the usual tier rules, and `compile.Emitter` fragments may contain it. Elsewhere `compile.Lower`, `compile.Stream` and `compile.Emitter` return an error wrapping `ErrUnsupported`. The IR interpreter performs it as a Go pointer store.
 - **Code.** The fast path materializes the flag's address (a symbol the Template links, or with the SSA pipeline the address itself in native code), loads its first 32-bit word, branches on it and stores. The slow path, out of line after the function's epilogue, saves every register the barrier call may clobber that holds a value (on arm64 X25, X27 and the FP and SIMD registers; on amd64 the XMM registers), calls `gcWriteBarrier2`, fills the two slots, restores the registers and jumps back to the store. No GC safe point lies between the flag's load and the store. A function with `OpStorePointer` has a frame; in `ContextNative`, which has no stack check, its stack use is limited to 464 bytes on arm64 and 576 on amd64 (§10), while a `ContextGoManaged` function's split prologue leaves Go's nosplit allowance below its frame for the barrier.
 
+### 4.12 Hints
+
+| Opcode | Operands | Semantics |
+|---|---|---|
+| `OpHint` | `Imm` = `HintSpinPause` (1) or `HintNop` (2); `Bits` and `Type` zero | Emits the target's instruction for the hint. It produces no value and reads and writes no register, flag or memory the program can observe. |
+
+- `HintSpinPause` marks one poll of a spin-wait loop. Each target emits its spin-loop hint ([backend-parity](backend-parity.md#hints)). The hint may delay the thread for a short, unspecified time and release shared core resources to sibling hardware threads, or it may do nothing. It orders no memory, so the loop must still read the polled word with an atomic load (or order it with a fence).
+- `HintNop` is the target's canonical no-operation instruction.
+- A hint is ordered (§8). It is never removed, runs once each time control reaches it, and keeps its place among the other ordered instructions. Pure instructions may be evaluated on either side of it. It is not a call: it clobbers no register and expires no Data view.
+- Other values of `Imm` are invalid.
+
 ## 5. Blocks and control flow
 
 ### 5.1 Structure
@@ -629,6 +640,7 @@ A `Variable{Type, Scope, Region, Declaration, Initial, Immutable}` is mutable st
 - every load and store, including `OpVLoad` and `OpVStore`;
 - the atomic operations and `OpFence`, even when their result is unused;
 - `OpPrefetch`;
+- `OpHint`;
 - `OpSyscall`, `OpCallC` and `OpCallGo`, and the call of a `TermTailCall`, which follows every ordered instruction of its block;
 - `OpCheckpoint` and `OpCheckpointStart`, which write their record, and the transfer of a `TermResume`, which follows every ordered instruction of its block. An `OpCheckpoint` is at least as strong as a call: it reads and writes memory and clobbers every register, and code after it may run again (§4.9).
 

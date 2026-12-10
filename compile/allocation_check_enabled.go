@@ -651,7 +651,7 @@ func (c *allocationChecker) physical(p machine.Instruction) error {
 			c.regs[r] = c.slots[p.Slot]
 		}
 		return nil
-	case machine.OpStore8, machine.OpStore16, machine.OpStore32, machine.OpStore64, machine.OpStoreAddress, machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpJump, machine.OpJumpIf, machine.OpBranchZero, machine.OpBranchBit, machine.OpLoop, machine.OpReturn, machine.OpFrameEnter, machine.OpFrameLeave, machine.OpBarrier, machine.OpPrefetch, machine.OpLiteralData, machine.OpSaveCondition, machine.OpRestoreCondition, machine.OpSetCount, machine.OpTailCall:
+	case machine.OpStore8, machine.OpStore16, machine.OpStore32, machine.OpStore64, machine.OpStoreAddress, machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpJump, machine.OpJumpIf, machine.OpBranchZero, machine.OpBranchBit, machine.OpLoop, machine.OpReturn, machine.OpFrameEnter, machine.OpFrameLeave, machine.OpBarrier, machine.OpPrefetch, machine.OpHint, machine.OpLiteralData, machine.OpSaveCondition, machine.OpRestoreCondition, machine.OpSetCount, machine.OpTailCall:
 		// Memory stores through arbitrary IR pointers do not address allocator
 		// spill storage. Explicit spill opcodes above are the only slot writes.
 	case machine.OpAtomic:

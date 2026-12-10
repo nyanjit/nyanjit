@@ -125,7 +125,8 @@ func asyncLower(build func(b *nyanjit.Builder)) (*execution.Code, error) {
 // x = 0; while (!*flag) x++; return x; }, with the loop in its own scope.
 // ASYNC_KERNEL=minmax also counts with a MaxUnsigned, and ASYNC_KERNEL=vector
 // also adds to a vector Var: the engine leaves either program to the SSA
-// pipeline at TierOptimized (vectors only on some targets).
+// pipeline at TierOptimized (vectors only on some targets). ASYNC_KERNEL=hint
+// begins each poll with Hint(ir.HintSpinPause).
 func asyncTight(b *nyanjit.Builder) {
 	flag := b.ParamNative()
 	x := b.Var(b.ConstNative(0))
@@ -144,6 +145,10 @@ func asyncTight(b *nyanjit.Builder) {
 	asyncScope(b)
 	l, done := b.NewLabel(), b.NewLabel()
 	b.Bind(l)
+	if kernel == "hint" {
+		// A spin-wait hint per poll: an ordinary safe PC.
+		b.Hint(ir.HintSpinPause)
+	}
 	b.Branch(b.IsZero(b.Load64(flag)).Not(), done)
 	next := b.Add(b.Get(x), b.ConstNative(1))
 	switch kernel {
@@ -1017,6 +1022,13 @@ func TestAsyncPreempt(t *testing.T) {
 		{"gmp1/vector-sealed-unmarked", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=0", "ASYNC_SEALED=1", "ASYNC_KERNEL=vector"}, true, false},
 		{"gmp1/minmax-baseline", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=1", "ASYNC_KERNEL=minmax"}, false, false},
 		{"gc2/minmax-baseline", []string{"ASYNC_SCENARIO=gc2", "ASYNC_MARK=1", "ASYNC_KERNEL=minmax"}, false, false},
+		// A spin-wait hint in the loop (OpHint) is an ordinary safe PC.
+		{"gmp1/hint", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=1", "ASYNC_KERNEL=hint"}, false, false},
+		{"gmp1/hint-optimized", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=1", "ASYNC_TIER=optimized", "ASYNC_KERNEL=hint"}, false, false},
+		{"gmp1/hint-ssa", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=1", "ASYNC_TIER=optimized", "ASYNC_KERNEL=hint", ssa}, false, false},
+		{"gc2/hint", []string{"ASYNC_SCENARIO=gc2", "ASYNC_MARK=1", "ASYNC_KERNEL=hint"}, false, false},
+		{"gc2/hint-ssa", []string{"ASYNC_SCENARIO=gc2", "ASYNC_MARK=1", "ASYNC_TIER=optimized", "ASYNC_KERNEL=hint", ssa}, false, false},
+		{"gmp1/hint-unmarked", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=0", "ASYNC_KERNEL=hint"}, true, false},
 		// PreferCompactLoops (ppc64le CTR loops).
 		{"gmp1/compact", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=1", "ASYNC_COMPACT=1"}, false, false},
 		{"gmp1/compact-ssa", []string{"ASYNC_SCENARIO=gmp1", "ASYNC_MARK=1", "ASYNC_COMPACT=1", "ASYNC_TIER=optimized", ssa}, false, false},

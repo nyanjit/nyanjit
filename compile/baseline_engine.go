@@ -487,6 +487,8 @@ var baselineShapes = func() (s [256]opShape) {
 	set(2, 0, false, false, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap)
 	set(3, 0, false, false, ir.OpAtomicCompareSwap)
 	set(0, 0, false, false, ir.OpFence)
+	// Hints are ordered and touch nothing (hint.go).
+	set(0, 0, false, false, ir.OpHint)
 	s[bOpCopy] = opShape{operands: 1, pure: true, value: true, ok: true}
 	// Vector records (baseline_simd.go).
 	s[bOpVLoad] = opShape{operands: 1, defFP: true, value: true, ok: true}
@@ -862,6 +864,10 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 	case ir.OpPrefetch:
 		if ins.Bits != 0 || ins.Imm > uint64(ir.PrefetchWrite) {
 			return baselineInvalid(id, ins.Op, "Prefetch needs Bits 0 and a PrefetchKind")
+		}
+	case ir.OpHint:
+		if ins.Bits != 0 || ins.Imm > 0xff || !ir.HintKind(ins.Imm).Valid() {
+			return baselineInvalid(id, ins.Op, "Hint needs Bits 0 and a HintKind")
 		}
 	case ir.OpLabelParam:
 		if b == 0 || ins.Imm > 1<<16 {

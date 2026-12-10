@@ -362,6 +362,8 @@ func riscv64UsesX31(w uint32) (reads, writes bool) {
 		return false, false
 	case 0x43, 0x47, 0x4b, 0x4f: // fused multiply-adds
 		return false, false
+	case 0x0f: // MISC-MEM: FENCE (atomics' fences, PAUSE), FENCE.I, CBO: rs1 and rd only
+		return rs1, rd
 	}
 	return true, true
 }

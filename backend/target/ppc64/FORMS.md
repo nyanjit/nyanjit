@@ -515,6 +515,18 @@ the instruction set or also on host configuration.
 | `OpBarrier` | `Barrier=Instruction` | 4 | `isync`. |
 | `OpBarrier` | — | rejected | Barrier must name a guarantee. |
 
+## Hints
+
+`OpHint` emits the target's instruction for the `op.HintKind` in Imm. It
+reads and writes no register, flag or memory.
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpHint` | `Imm=1` | 4 | `or r27, r27, r27` (`7f7bdb78`), the yield hint (glibc's `__ppc_yield`), for HintSpinPause. It leaves r27 and the Program Priority Register unchanged. |
+| `OpHint` | `Imm=2` | 4 | `nop` (`ori r0, r0, 0`, `60000000`). |
+| `OpHint` | `Imm=0` | rejected | Imm must be an `op.HintKind`. |
+| `OpHint` | `Imm=3` | rejected | Imm must be an `op.HintKind`. |
+
 ## Stack areas
 
 `OpSlotAddress` writes to GP register A the address of spill slot Slot, as
