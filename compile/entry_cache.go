@@ -72,13 +72,7 @@ func memoEntryLayoutKeyed(memo *tableMemo, t machineTarget, words []int) (abiEnt
 	}
 	v, err := entryLayout(t, words)
 	if err == nil {
-		v.arguments = v.arguments[:len(v.arguments):len(v.arguments)]
-		for i := range v.arguments {
-			w := v.arguments[i].Words
-			v.arguments[i].Words = w[:len(w):len(w)]
-		}
-		w := v.result.Words
-		v.result.Words = w[:len(w):len(w)]
+		v = v.sealed()
 		entryPlans.Lock()
 		if len(entryPlans.values) < 512 {
 			entryPlans.values[key] = v
@@ -86,4 +80,62 @@ func memoEntryLayoutKeyed(memo *tableMemo, t machineTarget, words []int) (abiEnt
 		entryPlans.Unlock()
 	}
 	return v, err
+}
+
+// baselineEntryKey identifies an entry layout by the architecture's and
+// flavor's convention and the native words of up to eight parameters.
+type baselineEntryKey struct {
+	architecture string
+	flavor       abi.Flavor
+	count        uint8
+	words        [8]uint8
+}
+
+var baselineEntries = struct {
+	sync.RWMutex
+	values map[baselineEntryKey]abiEntryLayout
+}{values: make(map[baselineEntryKey]abiEntryLayout)}
+
+// cachedEntryLayoutFor is entryLayoutFor through a cache: the layout of the
+// architecture's and flavor's entry of words is the same for every function,
+// and the baseline tier reports it for each.
+func cachedEntryLayoutFor(architecture string, flavor abi.Flavor, words []int) (abiEntryLayout, error) {
+	key := baselineEntryKey{architecture: architecture, flavor: flavor, count: uint8(len(words))}
+	if len(words) > len(key.words) {
+		return entryLayoutFor(architecture, flavor, words)
+	}
+	for i, w := range words {
+		if w < 0 || w > 255 {
+			return entryLayoutFor(architecture, flavor, words)
+		}
+		key.words[i] = uint8(w)
+	}
+	baselineEntries.RLock()
+	v, ok := baselineEntries.values[key]
+	baselineEntries.RUnlock()
+	if ok {
+		return v, nil
+	}
+	v, err := entryLayoutFor(architecture, flavor, words)
+	if err == nil {
+		v = v.sealed()
+		baselineEntries.Lock()
+		if len(baselineEntries.values) < 512 {
+			baselineEntries.values[key] = v
+		}
+		baselineEntries.Unlock()
+	}
+	return v, err
+}
+
+// sealed caps the layout's slices so no holder appends into shared storage.
+func (v abiEntryLayout) sealed() abiEntryLayout {
+	v.arguments = v.arguments[:len(v.arguments):len(v.arguments)]
+	for i := range v.arguments {
+		w := v.arguments[i].Words
+		v.arguments[i].Words = w[:len(w):len(w)]
+	}
+	w := v.result.Words
+	v.result.Words = w[:len(w):len(w)]
+	return v
 }

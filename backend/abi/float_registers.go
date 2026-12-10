@@ -116,13 +116,22 @@ func goResultsFit(architecture string, results []Word) bool {
 // Go results take the Go integer and FP sequences from their first
 // registers, each word the next register of its class.
 func resultLocations(architecture string, flavor Flavor, results []Word) ([]string, []ValueLocation) {
+	return resultLocationsNamed(architecture, flavor, results, true)
+}
+
+// resultLocationsNamed is resultLocations; without wantNames it returns no
+// names.
+func resultLocationsNamed(architecture string, flavor Flavor, results []Word, wantNames bool) ([]string, []ValueLocation) {
 	if len(results) == 0 {
 		return nil, nil
 	}
 	fpArguments, fp, _ := floatConvention(architecture, flavor)
 	integer := integerResults(architecture)
 	goIntegers := goIntegerResults(architecture)
-	names := make([]string, len(results))
+	var names []string
+	if wantNames {
+		names = make([]string, len(results))
+	}
 	locations := make([]ValueLocation, len(results))
 	words := make([]WordLocation, len(results))
 	nextGP, nextFP := 0, 0
@@ -140,7 +149,9 @@ func resultLocations(architecture string, flavor Flavor, results []Word) ([]stri
 				nextGP++
 			}
 		}
-		names[i] = name
+		if wantNames {
+			names[i] = name
+		}
 		words[i] = WordLocation{Storage: Register, Register: name}
 		locations[i] = ValueLocation{Words: words[i : i+1 : i+1]}
 	}

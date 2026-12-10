@@ -118,7 +118,7 @@ func classifyEntry(architecture string, flavor Flavor, sig Signature, maxArgs in
 		data[i] = WordLocation{Storage: Register, Register: name}
 		layout.Arguments[i] = ValueLocation{Words: data[i : i+1 : i+1]}
 	}
-	_, layout.Results = resultLocations(architecture, flavor, sig.Results)
+	_, layout.Results = resultLocationsNamed(architecture, flavor, sig.Results, false)
 	return layout, nil
 }
 

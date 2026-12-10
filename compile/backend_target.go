@@ -22,6 +22,11 @@ func targetArchitecture(options compileOptions) string {
 }
 
 func validateEmissionTarget(options compileOptions, kind emissionKind) error {
+	// A native emission of the target's own CPU profile was validated
+	// against the host when the target resolved.
+	if t := options.target; t != nil && t.native && kind.native() && (options.cpuBound || t.resolvedFor(options)) {
+		return nil
+	}
 	_, err := emissionCPU(options, kind)
 	return err
 }

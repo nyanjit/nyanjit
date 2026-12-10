@@ -231,16 +231,13 @@ func (e *baselineEngine) splitSequence(t sequence.Target, instructions []machine
 
 // entryLayoutNow is the entry layout finish reports, with float passing.
 func (e *baselineEngine) entryLayoutNow() (abiEntryLayout, error) {
-	target := newMachineTarget(e.options)
-	if target == nil {
-		return abiEntryLayout{}, ErrUnsupported
+	var wordBuffer [8]int
+	words := wordBuffer[:0]
+	regBits := int(architecturePointerBits(e.target.architecture))
+	for _, p := range e.params {
+		words = append(words, (int(e.recs[p].bits)+regBits-1)/regBits)
 	}
-	words := make([]int, len(e.params))
-	regBits := int(target.RegisterBits())
-	for k := range words {
-		words[k] = (int(e.recs[e.params[k]].bits) + regBits - 1) / regBits
-	}
-	entry, err := entryLayout(target, words)
+	entry, err := cachedEntryLayoutFor(e.target.architecture, e.options.ABI, words)
 	if err != nil {
 		return abiEntryLayout{}, err
 	}

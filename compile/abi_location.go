@@ -36,8 +36,13 @@ func rootEntryLayout(layout abi.EntryLayout, err error) (abiEntryLayout, error) 
 // result. The body is lowered for this layout; a float passing rewrites the
 // reported one (applyFloatReport).
 func entryLayout(target machineTarget, argumentWords []int) (abiEntryLayout, error) {
-	spec := callSpec(target.Architecture(), abi.FunctionCall, target.ABIFlavor(), len(argumentWords), argumentWords, 0)
-	layout, err := abi.ClassifyEntry(target.Architecture(), target.ABIFlavor(), spec.Signature)
+	return entryLayoutFor(target.Architecture(), target.ABIFlavor(), argumentWords)
+}
+
+// entryLayoutFor is entryLayout from the architecture and flavor alone.
+func entryLayoutFor(architecture string, flavor abi.Flavor, argumentWords []int) (abiEntryLayout, error) {
+	spec := callSpec(architecture, abi.FunctionCall, flavor, len(argumentWords), argumentWords, 0)
+	layout, err := abi.ClassifyEntry(architecture, flavor, spec.Signature)
 	return rootEntryLayout(layout, err)
 }
 
