@@ -427,6 +427,15 @@ func (loong64BaselineArch) memoryFold(r *bRec, disp uint64, indexed bool) bool {
 	return indexed || int64(disp) >= -2048 && int64(disp) <= 2047
 }
 
+// slotBase: R3 (SP) above RA and the Go call homes on a platform stack,
+// R23 (the workspace) otherwise (the assembler's spillAddress).
+func (loong64BaselineArch) slotBase(e *baselineEngine) (int8, uint64) {
+	if e.options.Stack == abi.StackPlatform {
+		return 3, 8 * uint64(1+e.m.goHomes)
+	}
+	return 23, 0
+}
+
 func (loong64BaselineArch) longBranch(p *bPhys, pc, target int) bool {
 	d := target - pc
 	if p.d != 0 {

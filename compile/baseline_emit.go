@@ -208,6 +208,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		s.sizeErr = false
 		return nil, fmt.Errorf("baseline: an operation does not encode: %w", ErrBackendLimit)
 	}
+	e.resolveDeclarationStores()
 	// The register asyncPreempt clobbers counts as written: a C entry
 	// saves and restores it (async_safe.go).
 	a.used |= e.asyncClobbers()

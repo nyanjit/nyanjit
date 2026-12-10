@@ -141,18 +141,8 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 	shape := &baselineShapes[r.op]
 	k := 3 * int(i-e.blocks[a.block].first)
 	if shape.pure && a.vs[i].next == noValue {
-		if r.fl&rfFlagOnly != 0 {
-			// Its operands' uses were never linked (nextUses).
-			return nil
-		}
-		// Dead pure value: no code, only its operands advance.
-		ops := [3]uint32{r.a, r.b, r.c}
-		for j := 0; j < int(shape.operands); j++ {
-			if j > 0 && ops[j] == ops[0] || j > 1 && ops[j] == ops[1] {
-				continue
-			}
-			e.advance(ops[j], a.nu[k+j])
-		}
+		// Dead pure value: no code, and its operands' uses were never
+		// linked (nextUses).
 		return nil
 	}
 	switch r.op {
@@ -222,6 +212,10 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 		// (lowerExtendedLoad).
 		a.extended = i
 		return nil
+	}
+	if r.fl&rfDisplaced != 0 && displaceable(r.op) {
+		// Its address is its base plus imm (displaceAddresses).
+		return e.lowerDisplacedMemory(i, r, k, i)
 	}
 	if r.fl&rfAddress != 0 && !e.m.wide && e.foldsIntoNext(i, r) {
 		// The next record absorbs this address (lowerFoldedMemory).
@@ -426,7 +420,7 @@ func (e *baselineEngine) setVar(i uint32, r *bRec, k int) {
 	}
 	if !e.skipInit && e.fixedValue(v) && int32(i) == e.vars[r.x].decl+int32(r.imm) {
 		// A constant initial value is in no register: store it now.
-		e.writeBack(p)
+		e.declareHome(p)
 	}
 	e.advance(v, next)
 }
@@ -819,7 +813,7 @@ func (e *baselineEngine) lowBitsOnly(i uint32) bool {
 		}
 		u := &e.recs[p]
 		k := 3 * int(p-blk.first)
-		if u.fl&(rfAddress|rfFlagOnly|rfDeferred) != 0 {
+		if u.fl&(rfFlagOnly|rfDeferred) != 0 || u.fl&rfAddress != 0 && !displaceable(u.op) {
 			return false
 		}
 		switch u.op {
@@ -1508,6 +1502,10 @@ func (e *baselineEngine) foldable(r *bRec, k int, imm uint64) bool {
 // indexed.
 type baselineAddressFolder interface {
 	memoryFold(r *bRec, disp uint64, indexed bool) bool
+	// slotBase returns the register that spill slots are addressed from
+	// and slot 0's displacement from it, as the assembler's Spill and
+	// SlotAddress compute them, for StackPlatform and StackNoUse.
+	slotBase(e *baselineEngine) (int8, uint64)
 }
 
 // foldsIntoNext reports whether record i, an OpAdd or an OpAddScaled by 1,
@@ -1723,7 +1721,12 @@ func (e *baselineEngine) lowerExtendedLoad(c uint32, r *bRec, k int) error {
 	kl := 3 * int(l-e.blocks[a.block].first)
 	a.signLoad = true
 	var dst int8
-	if a.folded != noValue && lr.a == a.folded {
+	if lr.fl&rfDisplaced != 0 {
+		if err := e.lowerDisplacedMemory(l, lr, kl, c); err != nil {
+			return err
+		}
+		dst = a.vs[c].reg
+	} else if a.folded != noValue && lr.a == a.folded {
 		if err := e.lowerFoldedMemory(l, lr, kl, c); err != nil {
 			return err
 		}
@@ -1791,7 +1794,7 @@ func (e *baselineEngine) lowerFoldedMemory(i uint32, r *bRec, k int, def uint32)
 	} else {
 		index = e.use(ar.b, bankGP, &lock)
 	}
-	store := r.op == ir.OpStore8 || r.op == ir.OpStore16 || r.op == ir.OpStore32 || r.op == ir.OpStore64 || r.op == bOpVStore
+	store := isStoreRecord(r.op)
 	data := noReg
 	if store {
 		bank := bankGP
@@ -1815,20 +1818,7 @@ func (e *baselineEngine) lowerFoldedMemory(i uint32, r *bRec, k int, def uint32)
 		}
 		data = e.def(def, bank, 0)
 	}
-	p := e.slot()
-	switch r.op {
-	case bOpVLoad:
-		// LDR Q, [base, index] (memoryFold folds no displacement).
-		p.k, p.sub, p.w, p.a, p.b, p.c, p.imm = pkVector, uint8(ir.OpVLoad), r.lane, data, base, index, 0
-	case bOpVStore:
-		p.k, p.sub, p.w, p.a, p.b, p.c, p.imm = pkVector, uint8(ir.OpVStore), r.lane, base, data, index, 0
-	default:
-		p.k, p.sub, p.w, p.a, p.b, p.c, p.imm = pkMemory, uint8(r.op), r.bits, data, base, index, disp
-		if !store {
-			p.d = e.loadSign()
-		}
-	}
-	p.sz = uint8(e.arch.size(e, p))
+	e.putMemory(r, data, base, index, disp)
 	if !store {
 		e.defined(def)
 	}

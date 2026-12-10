@@ -229,6 +229,10 @@ func (x riscv64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 	switch p.k {
 	case pkSequence, pkJumpTable, pkData:
 		return int(p.sz)
+	case pkMemory:
+		// One load or store: memoryFold keeps the displacement in the
+		// signed 12-bit field.
+		return 4
 	case pkLabel, pkCmp:
 		return 0
 	case pkMove:
@@ -349,6 +353,35 @@ func rvFastOpSize(p *bPhys) int {
 
 // rvJalFits reports whether a JAL reaches distance bytes.
 func rvJalFits(distance int) bool { return distance >= -(1<<20) && distance < 1<<20 }
+
+// memoryFold: loads and stores take a signed 12-bit displacement and no
+// index register. A 16- or 32-bit access not marked aligned goes byte by
+// byte (strictAlign), and a big-endian one is reassembled: neither folds.
+func (riscv64BaselineArch) memoryFold(r *bRec, disp uint64, indexed bool) bool {
+	switch r.op {
+	case ir.OpLoad8, ir.OpStore8:
+	case ir.OpLoad16, ir.OpLoad32, ir.OpStore16, ir.OpStore32:
+		if r.fl&rfAligned == 0 || op.ByteOrder(r.ord) == op.ByteOrderBigEndian {
+			return false
+		}
+	case ir.OpLoad64, ir.OpStore64:
+		if op.ByteOrder(r.ord) == op.ByteOrderBigEndian {
+			return false
+		}
+	default:
+		return false
+	}
+	return !indexed && int64(disp) >= -2048 && int64(disp) <= 2047
+}
+
+// slotBase: X2 (SP) above RA and the Go call homes on a platform stack, X9
+// (the workspace) otherwise (Spill).
+func (riscv64BaselineArch) slotBase(e *baselineEngine) (int8, uint64) {
+	if e.options.Stack == abi.StackPlatform {
+		return 2, 8 * uint64(1+e.m.goHomes)
+	}
+	return 9, 0
+}
 
 func (riscv64BaselineArch) longBranch(p *bPhys, pc, target int) bool {
 	d := target - pc
@@ -589,6 +622,8 @@ func rvEncodeOne(e *baselineEngine, st *riscv64EmitState, a *targetriscv64.ByteA
 		}
 	case pkSlotAddress:
 		a.SlotAddress(breg(p.a), int(p.imm))
+	case pkMemory:
+		return baselineEncodeMemory(a, p)
 	case pkReload:
 		switch {
 		case p.a < fpBase:

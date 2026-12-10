@@ -119,6 +119,14 @@ func validInstructionRegisters(i *machine.Instruction) bool {
 	}
 	return validGeneralRegisters(i.A, i.B, i.C, i.D, i.E)
 }
+
+// validVectorDisp reports whether a vector load or store's Disp has a form:
+// zero, or without an index a multiple of 16 up to 65520 (the scaled
+// unsigned offset of LDR and STR Q).
+func validVectorDisp(i *machine.Instruction) bool {
+	return i.Disp == 0 || !i.Indexed && i.Disp%16 == 0 && i.Disp <= 4095*16
+}
+
 func validVectorOperands(i *machine.Instruction) bool {
 	gp, vec := validGeneralRegisters, validVectorRegister
 	switch i.Op {
@@ -132,12 +140,12 @@ func validVectorOperands(i *machine.Instruction) bool {
 	}
 	switch i.Arithmetic {
 	case op.OpVLoad:
-		if i.Disp != 0 {
+		if !validVectorDisp(i) {
 			return false
 		}
 		return vec(i.A) && gp(i.B) && (!i.Indexed || gp(i.C))
 	case op.OpVStore:
-		if i.Disp != 0 {
+		if !validVectorDisp(i) {
 			return false
 		}
 		return gp(i.A) && vec(i.B) && (!i.Indexed || gp(i.C))

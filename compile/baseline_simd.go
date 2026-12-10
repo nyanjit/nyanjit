@@ -538,6 +538,10 @@ func (e *baselineEngine) vectorInstruction(p *bPhys) machine.Instruction {
 	if p.b != noReg {
 		ins.B = breg(p.b)
 	}
+	if ins.Arithmetic == op.OpVLoad || ins.Arithmetic == op.OpVStore {
+		// A folded address's displacement (putMemory).
+		ins.Imm, ins.Disp = 0, p.imm
+	}
 	if p.c != noReg {
 		ins.C = breg(p.c)
 		// A folded address's index (lowerFoldedMemory).

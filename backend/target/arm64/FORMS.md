@@ -400,9 +400,15 @@ encoder.
 | --- | --- | --- | --- |
 | `OpVector` | `V=A:0 B=1 Arith=OpVLoad` | 4 | LDR Q(A), [B]. B is GP. Any alignment. |
 | `OpVector` | `V=A:0 B=1 C=2 Arith=OpVLoad Indexed` | 4 | LDR Q(A), [B, C]: B plus the unscaled GP index C. |
-| `OpVector` | `V=A:0 B=1 Disp=16 Arith=OpVLoad` | rejected | Disp must be 0: no displaced vector memory forms. |
+| `OpVector` | `V=A:0 B=1 Disp=16 Arith=OpVLoad` | 4 | LDR Q(A), [B, #Disp]: the scaled unsigned offset, a multiple of 16. |
+| `OpVector` | `V=A:0 B=1 Disp=65520 Arith=OpVLoad` | 4 | The largest offset, 4095*16. |
+| `OpVector` | `V=A:0 B=1 Disp=8 Arith=OpVLoad` | rejected | Disp must be a multiple of 16: no unscaled vector memory form. |
+| `OpVector` | `V=A:0 B=1 Disp=65536 Arith=OpVLoad` | rejected | Disp above 65520. |
+| `OpVector` | `V=A:0 B=1 C=2 Disp=16 Arith=OpVLoad Indexed` | rejected | An index takes no Disp. |
 | `OpVector` | `A=1 V=B:0 Arith=OpVStore` | 4 | STR Q(B), [A]. A is GP. |
 | `OpVector` | `A=1 V=B:0 C=2 Arith=OpVStore Indexed` | 4 | STR Q(B), [A, C]: A plus the unscaled GP index C. |
+| `OpVector` | `A=1 V=B:0 Disp=32 Arith=OpVStore` | 4 | STR Q(B), [A, #Disp]: Disp as for OpVLoad. |
+| `OpVector` | `A=1 V=B:0 Disp=18446744073709551600 Arith=OpVStore` | rejected | The offset is unsigned: -16 has no form. |
 | `OpVector` | `V=A:0 Arith=OpVZero` | 4 | MOVI A.16B, #0. |
 | `OpVector` | `V=A:0 B=1 Bits=32 Arith=OpVSplat` | 4 | DUP A.<lanes>, B (GP). |
 | `OpVector` | `V=A:0 B=1 Arith=OpVSplat` | rejected | Lane-wise operations need Bits of 8, 16, 32 or 64. |

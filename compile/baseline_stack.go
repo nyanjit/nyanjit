@@ -112,6 +112,10 @@ func (s *baselineStack) zero(e *baselineEngine, add func(bPhys)) {
 // by adding the address's bit 3, otherwise by adding the slack and masking.
 func (e *baselineEngine) lowerStackAddress(i uint32, r *bRec) {
 	a := &e.alloc
+	if e.stackAddressUnused(i) {
+		// Its accesses address the frame's base (displaceAddresses).
+		return
+	}
 	dst := e.def(i, bankGP, 0)
 	e.put(bPhys{k: pkSlotAddress, a: dst, w: r.bits, imm: uint64(e.stack.base[r.imm])})
 	frameAlign := stackSlotBytes(e.target.architecture)

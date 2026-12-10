@@ -1124,8 +1124,8 @@ func (arm64BaselineArch) memoryFold(r *bRec, disp uint64, indexed bool) bool {
 	size := uint64(8)
 	switch r.op {
 	case bOpVLoad, bOpVStore:
-		// LDR/STR Q take an index register, but no displacement.
-		return indexed
+		// LDR/STR Q take an index register or a scaled unsigned offset.
+		return indexed || disp%16 == 0 && disp <= 4095*16
 	case ir.OpLoad8, ir.OpStore8:
 		size = 1
 	case ir.OpLoad16, ir.OpStore16:
@@ -1140,6 +1140,15 @@ func (arm64BaselineArch) memoryFold(r *bRec, disp uint64, indexed bool) bool {
 		return true
 	}
 	return int64(disp) >= -256 && int64(disp) <= 255 || disp <= 4095*size && disp%size == 0
+}
+
+// slotBase: SP above the link register and the Go call homes on a
+// platform stack, X8 (the workspace) otherwise (Spill).
+func (arm64BaselineArch) slotBase(e *baselineEngine) (int8, uint64) {
+	if e.options.Stack == abi.StackPlatform {
+		return 31, 8 * uint64(1+e.m.goHomes)
+	}
+	return 8, 0
 }
 
 // jumpTableRegisters: OpJumpTable leaves its index unchanged, so the

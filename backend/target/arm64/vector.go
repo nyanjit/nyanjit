@@ -73,8 +73,8 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, homes int, tex
 	size, suffix, _ := vectorLanes(ins.Bits)
 	switch ins.Arithmetic {
 	case op.OpVLoad, op.OpVStore:
-		// LDR/STR Q: base plus an unsigned offset of zero, or plus an
-		// unscaled index register (LSL #0).
+		// LDR/STR Q: base plus an unsigned offset (Disp, a multiple of
+		// 16), or plus an unscaled index register (LSL #0).
 		word, mnemonic, data, base := uint32(0x3dc00000), "ldr", a, uint32(ins.B)
 		if ins.Arithmetic == op.OpVStore {
 			word, mnemonic, data, base = 0x3d800000, "str", b, uint32(ins.A)
@@ -89,8 +89,11 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, homes int, tex
 				address += ", " + registerName(xnOrZR, uint32(ins.C), 64)
 			}
 		}
-		emit(word | base<<5 | data)
+		emit(word | uint32(ins.Disp/16)<<10 | base<<5 | data)
 		if text {
+			if ins.Disp != 0 {
+				address += format(", #%d", ins.Disp)
+			}
 			plan.parts[plan.n-1].text = format("%s %s, [%s]", mnemonic, registerName(vq, data, 128), address)
 		}
 	case op.OpVZero:

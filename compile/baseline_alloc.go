@@ -189,6 +189,10 @@ type baselineAllocState struct {
 
 	paramVal []uint32 // current block's OpLabelParam values
 
+	// declStores are the Var parts whose declaration stores wait for a
+	// home (declareHome), in the order of their pkSpill records in main.
+	declStores []int32
+
 	states   []bEntry
 	moves    []bMove
 	nslots   int32
@@ -359,7 +363,7 @@ func (e *baselineEngine) allocate() error {
 		a.used |= e.m.saved
 	}
 	a.hasCall, a.flags = false, false
-	a.main, a.stubs = a.main[:0], a.stubs[:0]
+	a.main, a.stubs, a.declStores = a.main[:0], a.stubs[:0], a.declStores[:0]
 	// The prologue goes in front of the body without moving it: finish
 	// writes it at the end of this reserve.
 	a.reserve = 1 + bits.OnesCount64(e.m.saved) + e.stack.zeroRecords()
@@ -2181,6 +2185,12 @@ func (e *baselineEngine) nextUses(b int32) {
 				continue
 			}
 			r.fl &^= rfFlagOnly
+		}
+		if shape.pure && vs[i].next == noValue {
+			// A dead pure record emits nothing, and its operands get no
+			// use here (lowerRecord skips it): a chain of adds that
+			// displaced accesses no longer read dies whole.
+			continue
 		}
 		// A repeated operand shares its first occurrence's next use.
 		if n := shape.operands; n != 0 {

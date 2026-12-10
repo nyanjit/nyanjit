@@ -13,8 +13,9 @@ import (
 // vectorIndexedBuild builds a loop over count vectors: dst[i] = src[i] +
 // src[2] + src[i+1], and dst[count+i] += src[2]. The load of src[i] and the
 // store to dst[i], each at a base plus a computed offset, fold into LDR or
-// STR Q with an index register on arm64. The accesses at a constant offset
-// and the address that a load and a store share do not.
+// STR Q with an index register on arm64, and the accesses at a constant
+// offset into its scaled offset form. The address that a load and a store
+// share does not fold.
 func vectorIndexedBuild(b *n.Builder) {
 	src, dst, count := b.Param(), b.Param(), b.Param()
 	typ := ir.Vec(4, 32)
@@ -36,8 +37,9 @@ func vectorIndexedBuild(b *n.Builder) {
 }
 
 // TestBaselineVectorIndexedListing checks that arm64 vector accesses at
-// base plus a computed offset take the index register form, and that the
-// others keep their address in a register.
+// base plus a computed offset take the index register form, those at a
+// constant offset the displaced form, and that the others keep their
+// address in a register.
 func TestBaselineVectorIndexedListing(t *testing.T) {
 	if compile.AllocationCheckEnabled {
 		t.Skip("the allocation checker lowers vectors as lanes")
@@ -62,10 +64,14 @@ func TestBaselineVectorIndexedListing(t *testing.T) {
 	}
 	indexed := regexp.MustCompile(`(?m)^\s*[0-9a-f]+:?\s+(?:ldr|str) Q\d+, \[X\d+, X\d+\]$`)
 	plain := regexp.MustCompile(`(?m)^\s*[0-9a-f]+:?\s+(?:ldr|str) Q\d+, \[X\d+\]$`)
+	displaced := regexp.MustCompile(`(?m)^\s*[0-9a-f]+:?\s+(?:ldr|str) Q\d+, \[X\d+, #\d+\]$`)
 	if got := len(indexed.FindAllString(listing, -1)); got != 2 {
 		t.Errorf("%d indexed vector accesses, want 2:\n%s", got, listing)
 	}
-	if got := len(plain.FindAllString(listing, -1)); got != 4 {
-		t.Errorf("%d vector accesses through an address register, want 4:\n%s", got, listing)
+	if got := len(displaced.FindAllString(listing, -1)); got != 2 {
+		t.Errorf("%d displaced vector accesses, want 2:\n%s", got, listing)
+	}
+	if got := len(plain.FindAllString(listing, -1)); got != 2 {
+		t.Errorf("%d vector accesses through an address register, want 2:\n%s", got, listing)
 	}
 }

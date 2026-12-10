@@ -375,6 +375,9 @@ func (e *baselineEngine) analyzeUses() error {
 	}
 	a.cross = a.cross[:0]
 	a.crossUses = a.crossUses[:0]
+	if e.folder != nil && (e.loads || e.stores) && !e.options.Harden && !e.m.wide {
+		e.displaceAddresses()
+	}
 	use := func(v uint32, u int32, at int) error {
 		if v >= uint32(nrec) {
 			return baselineInvalid(at, 0, "uses value %d beyond the function", v)

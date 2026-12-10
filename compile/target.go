@@ -407,8 +407,10 @@ type Func struct {
 	// SkipDeadVarInitializers lets the baseline engine skip a Var's initial
 	// value where nothing reads it before the Var is set: no move into its
 	// pinned register and no store to its home. Off by default, so every
-	// Var's initial value is written and a frame holds no stale data from
-	// earlier code in a Var's register or home. Ignored when Harden is set.
+	// Var's initial value is written, to its pinned register or, at the
+	// declaration, to its home, and a frame holds no stale data from
+	// earlier code in a Var's register or home; a Var that lives in
+	// registers alone gets no home. Ignored when Harden is set.
 	SkipDeadVarInitializers bool
 	// Harden enables constant blinding, random executable-entry placement, and
 	// checked-index speculation protection. See

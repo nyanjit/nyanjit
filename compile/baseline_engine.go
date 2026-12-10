@@ -332,6 +332,10 @@ func newBaselineEngine(t *resolvedTarget, f Func) (*baselineEngine, error) {
 		e.archID, e.folder = archAMD64, amd64BaselineArch{}
 	case loong64BaselineArch:
 		e.folder = loong64BaselineArch{}
+	case riscv64BaselineArch:
+		e.folder = riscv64BaselineArch{}
+	case ppc64BaselineArch:
+		e.folder = ppc64BaselineArch{}
 	}
 	_, e.literals = arch.(baselineLiteralArch)
 	e.options = t.options(f)

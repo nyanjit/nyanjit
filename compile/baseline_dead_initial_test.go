@@ -2,6 +2,7 @@ package compile_test
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -225,17 +226,79 @@ func deadInitialWrites(l string) int {
 	return writes
 }
 
-// TestBaselineDeadInitialDefault checks on arm64 that by default every one
-// of deadInitialWideBuild's Vars gets its zero before the first branch, in
-// its pinned register or its home, though nothing reads it, and that with
-// SkipDeadVarInitializers none does.
+// TestBaselineDeadInitialDefault checks on arm64 that by default every home
+// that deadInitialWideBuild's Vars use holds its zero from before the first
+// branch on, though nothing reads it, that the Vars without a home (those
+// the join receives in registers) build none, and that with
+// SkipDeadVarInitializers no zero is written.
 func TestBaselineDeadInitialDefault(t *testing.T) {
 	l := deadInitialLower(t, deadInitialWideBuild, false, false)
-	if w := deadInitialWrites(l); w < deadInitialWideVars {
-		t.Errorf("default: %d zeros written before the first branch, want %d:\n%s", w, deadInitialWideVars, l)
+	homes := deadInitialHomes(l)
+	zeroed := deadInitialZeroedHomes(l)
+	for off := range homes {
+		if !zeroed[off] {
+			t.Errorf("default: home [SP, #%d] holds no zero before the first branch:\n%s", off, l)
+		}
+	}
+	if len(homes) == 0 || len(homes) >= deadInitialWideVars {
+		t.Errorf("default: %d homes, want some but fewer than the %d Vars:\n%s", len(homes), deadInitialWideVars, l)
+	}
+	if w := deadInitialWrites(l); w < len(homes) {
+		t.Errorf("default: %d zeros written before the first branch, want %d:\n%s", w, len(homes), l)
 	}
 	l = deadInitialLower(t, deadInitialWideBuild, true, false)
 	if w := deadInitialWrites(l); w != 0 {
 		t.Errorf("skipping: %d zeros written before the first branch, want 0:\n%s", w, l)
 	}
+}
+
+// deadInitialHomes returns the stack offsets that listing l accesses after
+// its first branch, other than those its prologue saves registers to.
+func deadInitialHomes(l string) map[int]bool {
+	branch := regexp.MustCompile(`^\s*[0-9a-f]+  (b\.|b |cbn?z |tbn?z |ret)`)
+	access := regexp.MustCompile(`^\s*[0-9a-f]+  (?:str|ldr) X(\d+), \[SP, #(\d+)\]$`)
+	saved, homes := map[int]bool{}, map[int]bool{}
+	body := false
+	for _, s := range strings.Split(l, "\n") {
+		body = body || branch.MatchString(s)
+		m := access.FindStringSubmatch(s)
+		if m == nil {
+			continue
+		}
+		off, _ := strconv.Atoi(m[2])
+		if r, _ := strconv.Atoi(m[1]); !body && r >= 19 {
+			saved[off] = true
+		} else if body && !saved[off] {
+			homes[off] = true
+		}
+	}
+	return homes
+}
+
+// deadInitialZeroedHomes returns the stack offsets that listing l stores a
+// zero to before its first branch.
+func deadInitialZeroedHomes(l string) map[int]bool {
+	branch := regexp.MustCompile(`^\s*[0-9a-f]+  (b\.|b |cbn?z |tbn?z |ret)`)
+	zero := regexp.MustCompile(`^\s*[0-9a-f]+  movz X(\d+), #0x0$`)
+	store := regexp.MustCompile(`^\s*[0-9a-f]+  str X(\d+), \[SP, #(\d+)\]$`)
+	write := regexp.MustCompile(`^\s*[0-9a-f]+  [a-z]+ X(\d+),`)
+	zeros, out := map[string]bool{}, map[int]bool{}
+	for _, s := range strings.Split(l, "\n") {
+		if branch.MatchString(s) {
+			break
+		}
+		switch {
+		case zero.MatchString(s):
+			zeros[zero.FindStringSubmatch(s)[1]] = true
+		case store.MatchString(s):
+			m := store.FindStringSubmatch(s)
+			if zeros[m[1]] {
+				off, _ := strconv.Atoi(m[2])
+				out[off] = true
+			}
+		case write.MatchString(s):
+			delete(zeros, write.FindStringSubmatch(s)[1])
+		}
+	}
+	return out
 }

@@ -746,6 +746,9 @@ func amd64FastOpSize(p *bPhys) int {
 // Only native byte order folds.
 func (amd64BaselineArch) memoryFold(r *bRec, disp uint64, indexed bool) bool {
 	switch r.op {
+	case bOpVLoad, bOpVStore:
+		// MOVDQU takes neither an index nor a displacement.
+		return false
 	case ir.OpLoad8, ir.OpStore8:
 	default:
 		if op.ByteOrder(r.ord) == op.ByteOrderBigEndian {
@@ -753,6 +756,15 @@ func (amd64BaselineArch) memoryFold(r *bRec, disp uint64, indexed bool) bool {
 		}
 	}
 	return indexed || int64(disp) >= -1<<31 && int64(disp) <= 1<<31-1
+}
+
+// slotBase: RSP above the Go call homes on a platform stack, R10 (the
+// workspace) otherwise (Spill).
+func (amd64BaselineArch) slotBase(e *baselineEngine) (int8, uint64) {
+	if e.options.Stack == abi.StackPlatform {
+		return 4, 8 * uint64(e.m.goHomes)
+	}
+	return 10, 0
 }
 
 // longBranch is never true: every amd64 branch uses its rel32 form.

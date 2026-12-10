@@ -359,6 +359,33 @@ func (x ppc64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 	return o.pc
 }
 
+// memoryFold: general loads and stores take a signed 16-bit displacement,
+// a multiple of 4 for the DS-form LD and STD, and no index register here;
+// byte-reversed and vector accesses do not fold.
+func (ppc64BaselineArch) memoryFold(r *bRec, disp uint64, indexed bool) bool {
+	if indexed || int64(disp) < -32768 || int64(disp) > 32767 {
+		return false
+	}
+	switch r.op {
+	case ir.OpLoad8, ir.OpStore8:
+		return true
+	case ir.OpLoad16, ir.OpLoad32, ir.OpStore16, ir.OpStore32:
+		return op.ByteOrder(r.ord) != op.ByteOrderBigEndian
+	case ir.OpLoad64, ir.OpStore64:
+		return op.ByteOrder(r.ord) != op.ByteOrderBigEndian && disp%4 == 0
+	}
+	return false
+}
+
+// slotBase: R1 above the frame's fixed area on a platform stack, R29 (the
+// workspace) otherwise (ppcSlot).
+func (ppc64BaselineArch) slotBase(e *baselineEngine) (int8, uint64) {
+	if e.options.Stack == abi.StackPlatform {
+		return 1, ppc64SpillOffset
+	}
+	return 29, 0
+}
+
 // longBranch reports whether bc at pc cannot reach target: its displacement
 // is a signed 16-bit byte offset.
 func (ppc64BaselineArch) longBranch(p *bPhys, pc, target int) bool {
@@ -1004,6 +1031,27 @@ func ppc64EncodeOne(e *baselineEngine, o *ppcOut, ps []bPhys, i int, pc int, lab
 		ppc64TableAddress(e, o, p.a)
 	case pkSlotAddress:
 		o.expand(e, machine.Instruction{Op: machine.OpSlotAddress, A: gr(p.a), Slot: int(p.imm)})
+	case pkMemory:
+		// A D-form or DS-form access at base plus displacement
+		// (memoryFold), through the Emitter's folded forms.
+		// The access's width is its opcode's, not the value's (p.w).
+		ins := machine.Instruction{Op: machine.OpLoadOffset, Bits: 64, A: gr(p.a), B: gr(p.b), Disp: p.imm, ByteOrder: op.ByteOrderNative}
+		switch ir.Opcode(p.sub) {
+		case ir.OpLoad8, ir.OpStore8:
+			ins.Bits = 8
+		case ir.OpLoad16, ir.OpStore16:
+			ins.Bits = 16
+		case ir.OpLoad32, ir.OpStore32:
+			ins.Bits = 32
+		}
+		switch ir.Opcode(p.sub) {
+		case ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpStore64:
+			ins.Op, ins.A, ins.B = machine.OpStoreOffset, gr(p.b), gr(p.a)
+		}
+		if p.d == bSignedLoad {
+			ins.Arithmetic = op.OpSignExtend
+		}
+		o.expand(e, ins)
 	case pkVector:
 		o.vector(e, e.vectorInstruction(p))
 	case pkSpill, pkReload:
