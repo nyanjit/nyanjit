@@ -2623,12 +2623,12 @@ Stages 1-2 are in (JOURNAL 2026-12-08 "Width-neutral native IR type, stages
   emit native values"); compile.SelectProgram does not resolve native
   widths, so its callers must Resolve first (document or resolve there);
 - stage 4: done (JOURNAL 2026-12-10 "Native IR type, stage 4: 386 code
-  from native programs"), except: 386 functions with a frame push and pop
-  all four callee-saved registers; saving only the used ones needs new
-  i386 frame API (FrameEnter/FrameLeave/FrameBytes with a saved set, FORMS
-  rows, frame tables, checkpoints, Go-managed frames, async-safe ranges,
-  and an OpFrameEnter field for the SSA pipeline): a design round when 386
-  speed matters (the user, 2026-12-10);
+  from native programs"); 386 saved-register frames done for the engine's
+  C frames (JOURNAL 2026-12-10 "386 frames push only the callee-saved
+  registers they use"). Open: stage 2, the SSA pipeline (still four pushes,
+  leaves included) and optionally Go-managed/Go-ABI frames
+  (GoFrameSaved); the host optimized tier's +1-2% compile time on small
+  kernels with equal instruction counts (re-measure on a quiet host);
 - stage 5: the remaining docs.
 
 ## nyancc: spill-storage cap (2026-12-08)

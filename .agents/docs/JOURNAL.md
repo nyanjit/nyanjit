@@ -12566,3 +12566,66 @@ on amd64, 386, riscv64, loong64 and ppc64le: all pass, except the loong64
 compile suite's TestBaselineDeadInitialListing, a known flake (its hardened
 listings depend on random blinding keys; about 1% of runs on main too).
 Compile time within noise; instruction counts within 1%.
+
+## 2026-12-10 — 386 frames push only the callee-saved registers they use
+
+Stage 4 of the native IR type left 386's FrameEnterArea pushing EBX, ESI,
+EDI and EBP whenever a platform-stack frame exists; the baseline engine
+keeps general values only in those four, so every function holding a value
+in a register paid four pushes and pops (wl/tiny: 10 frame instructions,
+14 bytes). A design round (f386-20261210/proposal.md) chose the form; the
+user approved it and its recommendations.
+
+**API:** seven new identifiers in backend/target/i386, nothing changed:
+FrameBytesSaved, and FrameEnterSaved, FrameLeaveSaved and TailCallSaved on
+ByteAssembler and TextAssembler, taking a backend.RegisterSet of EBX, ESI,
+EDI and EBP, pushed in that fixed order. They sit beside OpFrameEnter, as
+arm64's frame-record forms do; FORMS documents them with 14 example rows
+and a dedicated test, since TestDocumentedForms assembles only opcode rows.
+Rejected: a RegisterSet in machine.Instruction (80 bytes on every
+instruction of every target), the amd64 spill pattern (each save grows from
+1 to 4 bytes, +156 KB over the corpus), saved sets as assembler state (every
+measuring encoder would carry it). Go-managed code, Go-ABI code and code with
+Go calls keep the four pushes (GoFrame, pcsp, async-safe ranges untouched);
+the SSA pipeline (2,108 corpus rows still push four registers, leaves
+included) is stage 2; the generic OpFrameEnter keeps its sub ESP, 0.
+
+**Bug the four pushes hid:** 386's 64-bit shift-by and division expansions
+borrow EBX, ESI and EDI and restore them from a slot around the use; with
+saved-set frames the frame-table oracle failed 26 units, because nothing
+saved them for the caller. Those expansions now mark the registers used.
+
+**Listings:** the five other targets unchanged; 386 changed 9,686 rows of
+41,406 against main 85a9b98 (9,662 against the base without hints, plus 24
+hint programs): every one a frame-only difference after normalising ESP
+displacements and labels, none grows, 3 stack-budget messages name a
+smaller frame; -200,566 instructions and -229,994 code bytes over the
+corpus, median -10 bytes per row; wl/tiny's frame is push EBX; push EBP;
+... pop EBP; pop EBX (4 bytes). Only plain C platform-stack configurations
+change.
+
+**Tests:** the frame-table oracle for 386 at both tiers (FRAMEORACLE_FULL=1,
+12,224 units per tier) and the SSA run; libgcc unwinding through all five
+frame shapes at both tiers (Docker bao-ci-cross); TestCrossBuild; QEMU 386
+compile, root (managed code, checkpoints, async preemption with one
+instruction per block), irconform, varfuzz and a 512-seed Var sweep. A new
+host test (TestBaseline386FramePushes) decodes every frame record and
+checks pops mirror pushes, ESP adds match subs, and pushes equal the saved
+set: the design round's pops-disagree fault was caught only by the oracle
+and QEMU crashes before. Planted faults (an unsaved ESI, pops disagreeing,
+a frame-table offset one word off) all caught.
+
+**Compile time:** instruction counts within 0.5% on the host modes and the
+386 modes (the prototype's +1.1% on the 386 baseline loop was cut to
++0.3-0.4% by table-driven encoding and arithmetic sizing); timings within
+1.3% except the host optimized tier, +1-2% on tiny, chain and loop with
+equal instruction counts, where two builds running identical arm64 code
+already differ by up to 0.9%: attributed to code layout, not confirmed.
+
+**Verification:** vet on six targets (root and backend), host and backend
+suites by default, with nyanjit_no_split_prologue and with
+nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
+sweep, the six-target listing differential (386 classified above), QEMU
+root, compile and irconform on amd64, 386, riscv64, loong64 and ppc64le: all
+pass; after rebasing onto the spin hints, the host suites and the QEMU 386
+root and compile suites again.
