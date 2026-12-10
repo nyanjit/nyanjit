@@ -445,7 +445,7 @@ func (c *Code) call(pair bool, args []uintptr) (uintptr, uintptr, error) {
 	if !pair && c != nil && c.entry != 0 && c.fixed.words >= 0 && len(args) <= MaxArgumentWords {
 		var words ArgumentWords
 		copy(words[:], args)
-		lo, err := c.enterFixed(&words, len(args))
+		lo, err := c.enterFixed(&words, len(args), false)
 		// A Words result owns the Go memory its words address.
 		runtime.KeepAlive(args)
 		lo, _ = c.result.apply(lo, 0)
@@ -466,8 +466,14 @@ func (c *Code) callWords(pair bool, args []uintptr) (uintptr, uintptr, error) {
 	if !c.beginCall() {
 		return 0, 0, ErrClosed
 	}
-	entry := c.entry
 	defer c.endCall()
+	return c.callAdmitted(pair, args)
+}
+
+// callAdmitted is callWords for a caller that already holds an admission of
+// c: a call's own or a Lease's.
+func (c *Code) callAdmitted(pair bool, args []uintptr) (uintptr, uintptr, error) {
+	entry := c.entry
 	if len(args) != c.argumentWords() {
 		return 0, 0, ErrArity
 	}
