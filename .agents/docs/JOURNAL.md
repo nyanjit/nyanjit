@@ -12931,3 +12931,40 @@ sweep, the six-target listing differential (unchanged), and QEMU root,
 compile and irconform on amd64, 386, riscv64, loong64 and ppc64le, plus the
 execution package under QEMU on all five (ppc64le power10 and power8): all
 pass.
+
+## 2026-12-11 — Builder: lazy expressions reused across OnFault continuations
+
+nyanvm (F2) saw cheap address expressions recomputed after every guarded
+access: an LDP Q pair built h = mem + (addr & mask), and the second guarded
+VLoad(h+16) recomputed addr+80 and the mask. Cause: Builder.reusable reused a
+lazy expression's materialization only from the entry block or the current
+block; every bind starts a new block key, and OnFault (and IndexedAddress)
+bind their continuation, so the continuation counted as a different block
+although its only predecessor is the access block, which dominates it.
+
+Fix: the Builder records chainStart, the block key of the first block of the
+run of single-predecessor continuations that ends with the open block. An
+ordinary Bind starts a new run; the two continuation binds (OnFault's, and
+IndexedAddress's in-bounds block, both on private labels with one incoming
+edge) keep it. A materialization from a key at or after chainStart is
+reused. Handlers and branch arms still re-materialize. The field sits in
+padding (TestBuilderSizeClass).
+
+Rejected: a dominator query per reuse (the Builder has no CFG while it
+builds; the run is exact for the only constructs that create such edges).
+
+Tests: TestOnFaultContinuationReusesExpression (sealed and streaming: 4 to 2
+OpMul, one in the access block, one in the handler). A planted fault (reuse
+from any block) fails it and TestDeferredExpressionSharedAcrossDiamondArms,
+whose program ir.Validate rejects ("defined in a block that does not
+dominate"). The raw-IR listing corpus does not go through the Builder:
+unchanged on six targets.
+
+Compile time (jitbench, core 5, 9 alternating rounds x 3 modes x 7 kernels):
+no cell outside 1% beyond its spread; allocations identical; instructions
+retired equal within 0.2%; tiny +0.8-1.2% in two modes with equal
+instruction counts (layout). Verification: vet on six targets, host and
+backend suites by default and with nyanjit_no_split_prologue and
+nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
+sweep, the six-target listing differential (unchanged), QEMU root, compile
+and irconform on amd64, 386, riscv64, loong64 and ppc64le: all pass.
