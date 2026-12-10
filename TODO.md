@@ -2742,3 +2742,12 @@ atomics, folding a following extension into the access, destination hints
 (nyanvm's memcpy keeps 4 vector moves on the back edge), the SSA pipeline;
 nyanvm's F2 (cheap address expressions recomputed in a TermAccess
 successor, and ldp q pairing) and F3 (vector offset folding, with B6).
+
+## Call effects and Wrap (2026-12-10)
+
+Done (JOURNAL 2026-12-10 "Call effects: callee-saved registers restored,
+reserved ones rejected, foreign.Wrap"). Open: ppc64le VRSAVE in an effect is
+refused (Wrap cannot save it without a machine operation); the listing
+corpus has no program with a widened effect, so only the dedicated tests
+cover these paths; vet for linux/ppc64 (big-endian) fails on some test files
+(undefined Emit, scenarioTraceBuffer, bfCode, scenarioWidths), on main too.

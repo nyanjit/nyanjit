@@ -12804,3 +12804,65 @@ nyanjit_no_split_prologue and with nyanjit_go_write_barrier, alloc-check and
 poison builds, the 2,000-seed Var sweep, the six-target listing
 differential (unchanged), QEMU root, compile and irconform on five targets:
 all pass.
+
+## 2026-12-10 — Call effects: callee-saved registers restored, reserved ones rejected, foreign.Wrap
+
+The fast-call round's C-gateway thunk keeps state in loong64 R23, as any C
+caller may, and crashed TestCallEffectClobbersRun/ssa: a C-ABI entry the
+SSA pipeline lowers did not restore R23 when a CallWithEffect callee
+declared it clobbered. A probe confirmed it on main before any change.
+
+**The bug was wider** (found with an assembly C caller, compile/testdata/
+savedprobe, that seeds every C-preserved register and checks it after the
+call): the SSA path saved only written registers of its allocation banks, so
+general registers outside them (loong64 R23, R29, R30; amd64 R14) were never
+saved, and it ignored custom effects' FP clobbers entirely. Lost to a C
+caller, SSA pipeline only: loong64 R23, R29, R30, F24-F31; amd64 R14; arm64
+V8-V15; riscv64 F8, F9, F18-F27; ppc64le F14-F31; 386 nothing. Fixed for the
+FP registers (TestCallEffectSavedRegisters fails on five targets without it;
+three planted neighbouring faults caught).
+
+**Reserved registers rejected by default, in every context.** For the
+registers a function relies on (stack, thread and global pointers, g, the
+frame pointer, the workspace register, ppc64le R31: amd64 RSP, RBP, R14;
+386 ESP, EBP; arm64 SP, X28, X29; riscv64 X2-X4, X8, X9, X27; loong64 R2,
+R3, R22, R23, R29, R30; ppc64le R1, R13, R29-R31), a call whose effect
+clobbers one is ErrInvalidFunction at every tier, Streams, the SSA pipeline
+and the Emitter. The user's decision ("reject it by default, and come up
+with a wrapper"). My first brief let the agent decide per context, and it
+saved instead of rejecting in plain C functions, where nothing relies on
+those registers; I presented that as a choice and the user had to repeat
+the decision. I then kept a compiled-wrapper design that needed a compiler
+exemption, which made Wrap look as if it needed new API: the user's model was
+a wrapper outside the compiler, and then saving only what the effect
+declares. Recorded so the rule (reject, no bypass in Lower) is not reopened.
+
+**foreign.Wrap(fn ForeignFunc) (ForeignFunc, *execution.Code, error)**
+(approved): a wrapper generated per fn from public machine instructions and
+the target assemblers, saving exactly the declared registers the C
+convention preserves (frame pointer, g and workspace register included),
+calling fn with arguments untouched (386: the cdecl words copied to the
+outgoing area), restoring, returning fn's results; 386 uses the new
+saved-register frames to push only the declared ones; an fn that needs no
+saves gets a two-instruction jump. Stack, thread and global pointers, and
+ppc64le VRSAVE (no machine operation saves it), are refused. Rejected: a
+fixed full-save trampoline (saves registers fn promises to keep), a
+compile.Func field or a linkname exemption (a bypass of Lower's rule).
+Tests: every wrappable register on six targets from the assembly caller,
+from Go-managed and C generated code at three tiers and from Go; maximum
+integer, float and stack arguments; refusals; Close; planted faults (a
+missing save, a disturbed argument register).
+
+**Also:** TestSignedCEntries handed StackNoUse entries to C stubs through
+CallForeign; on 386 such an entry keeps EBX at [EBP], its workspace, and EBP
+is arbitrary when C calls it: it passed by luck. The test now uses a platform
+stack, and README, abi.StackNoUse and Code.EntryAddress say such an entry is
+not a C function (approved text).
+
+**Byte identity:** generated code unchanged on six targets (no corpus program
+declares such effects). Verification: vet on six targets (root and backend),
+host and backend suites by default, with nyanjit_no_split_prologue and with
+nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
+sweep, the six-target listing differential (unchanged), QEMU root, compile
+and irconform on amd64, 386, riscv64, loong64 and ppc64le, and the foreign
+suite under QEMU 386 and amd64: all pass.
