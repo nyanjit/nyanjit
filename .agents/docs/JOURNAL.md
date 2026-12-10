@@ -13038,3 +13038,57 @@ host and backend suites by default and with nyanjit_no_split_prologue and
 nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
 sweep, QEMU root, compile and irconform on amd64, 386, riscv64, loong64 and
 ppc64le: all pass.
+
+## 2026-12-11 — execution.Batch: incremental binding with one write-to-execute transition
+
+nyanvm (X1) binds ~4,500 small Codes per run, each costing ~6 us, ~4 us of it
+the mprotect to RX (9,010 mprotects). The design round (x1-20261210) measured
+the options on arm64: Arena.BindAll in batches of 16 cuts the binding of
+4,500 x 290-byte Codes from 29 ms to 6.2 ms (574 mprotects) and RSS from ~20
+to ~6 MB. Rejected: a dual-mapped or write-through-fd arena (appending code
+into a page another core executes from gave SIGILL on correct code on this
+host, ~30/30 runs, with cache maintenance on writer and executor and
+membarrier SYNC_CORE; only non-architectural delays or madvise cured it;
+F_SEAL_FUTURE_WRITE also blocks pwrite), re-protecting a partly filled RX page
+(neighbours fault on fetch), copy-forward via mremap (10.4 us per append),
+a memfd whole-page arena (1.3x), /proc/self/mem writes. The user approved
+execution.Batch (NewBatch, Add, Len, Size, Flush, Discard) with the
+recommended decisions: Flush takes the arena; Codes exist only after Flush;
+Add ignores unused bindings; Go-managed templates register at Flush; no
+memfd arena. Queued code is a private heap image, never a writable
+executable page.
+
+**Implementation:** Add links and prepares the template; Flush runs
+BindAll's machinery (Arena.bindList, one write-to-execute transition); after
+ErrArenaFull the queue is intact, after any other failure it is empty and
+the Finalizers shares are returned. Prepared mappings (296 bytes each) are
+kept in chunks: the first of 16, then 512.
+
+**Matching BindAll's cost:** the first version was 7-15% slower at a single
+4,500 batch. Two causes, found with gctrace and perf stat: many 38 KB chunk
+allocations did not trigger the mutator assist that BindAll's one 1.3 MB
+slice does, so a long GC cycle overlapped the window (bimodal 3.5/4.1 ms,
++1.2 MB RSS); and reset cleared all 4,500 slots (1.3 MB memclr, ~0.15 ms).
+Also found: batches of 17-528 reallocated a 150 KB chunk on every flush.
+Fixed by the 16/512 chunking and a reset that keeps and clears two chunks.
+Rejected: one growing slice (the prototype, 15-25% slower), slice doubling
+(+30% at 4,500).
+
+**Results** (core 5, medians of 7, bind ms for 4,500 x 290 B): BindAll and
+Bind unchanged versus main; Batch 27.3 (batch of 1, BindIn 26.8), 8.50 (4),
+4.28 (16), 3.12 (64), 3.49 (4,500; 15-run medians 3.46 for both BindAll and
+Batch); mprotects at 16/64/4,500: 574/152/12.
+
+**Tests:** never W+X, 40 Codes on at most 3 pages, Add touches no arena page,
+Codes closed in a shared page, Len/Size with padding, Add errors, bindings
+per slot, ErrArenaFull intact then flushed into a larger arena, Discard and
+failed flushes returning Finalizers shares, Go-managed templates, reuse
+after Flush and Discard, many chunks, concurrent callers against
+fill/flush/close (-race, -count=30); planted faults (a page left RWX, a
+batch reset on ErrArenaFull, Size without padding, a mapping created at Add)
+caught. Verification: vet on six targets, host and backend suites by
+default and with nyanjit_no_split_prologue and nyanjit_go_write_barrier,
+alloc-check and poison builds, the 2,000-seed Var sweep, the six-target
+listing differential (unchanged), QEMU root, compile and irconform on
+amd64, 386, riscv64, loong64 and ppc64le, and the batch tests under QEMU on
+all five (ppc64le power10 and power8): all pass.
