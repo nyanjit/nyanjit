@@ -12505,3 +12505,64 @@ nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
 sweep, the six-target listing differential against main (unchanged), and
 QEMU root, compile and irconform on amd64, 386, riscv64, loong64 and
 ppc64le (power10 and power8): all pass.
+
+## 2026-12-10 — Spin hints (Builder.Hint, OpHint)
+
+nyancc compiles PostgreSQL, whose spinlocks' spin_delay (s_lock.h) is inline
+assembly: arm64 `isb`, x86 `rep; nop`; 847 files failed with "inline
+assembly is not supported". nyancc maps a closed list of no-operand
+templates to one IR operation; nyanjit had only Fence, a full memory fence
+far heavier than a spin hint. A design round (hint-20261210/proposal.md)
+measured and chose the encodings; the user approved its API and
+recommendations.
+
+**API:** op.HintKind (HintSpinPause, HintNop; zero invalid) with Valid, op.OpHint
+(no value; Imm is the kind) and ir aliases; builder.(*Builder).Hint(kind
+ir.HintKind) error and the root Builder's Hint(kind ir.HintKind);
+machine.OpHint and SelectedHint; Hint(machine.Instruction) error on the
+amd64, arm64 and i386 assemblers and the riscv64 and loong64 byte
+assemblers (ppc64 uses unexported opcodes). FORMS rows in a "Hints" section
+on six targets. Rejected: Yield (on arm64 `yield` measured the same as a
+nop; cheap to add later), wfe/sev and x86 wait instructions (event
+semantics, not hints), new Barrier kinds (a hint guarantees nothing),
+Policy capabilities or CPU-profile gates.
+
+**Encodings:** SpinPause is `pause` on amd64 and 386, `isb` on arm64 (as
+PostgreSQL, which found it better than yield, and Rust use; about 25 cycles
+here, yield about 0), riscv64 `pause` (Zihintpause, a nop on older cores),
+loong64 `ibar 0` (as Rust and Go), ppc64le `or 27,27,27` (glibc's yield
+hint: the Linux pair leaves a different priority, POWER10's wait faults on
+older cores); Nop is each target's canonical nop.
+
+**Semantics:** ordered like Prefetch: never removed, in order with memory
+operations, atomics, fences and calls, while pure values may move across it;
+not a call (no clobbers, flags or frame); an ordinary safe PC in async-safe
+scopes; an irinterp no-op; both tiers and the SSA pipeline.
+
+**Found on the way:** riscv64 `pause` is a FENCE encoding, and the
+async-safe X31 decoder treated every MISC-MEM instruction as reading and
+writing X31, so a marked spin loop lost all its safe ranges and never
+yielded (QEMU gmp1/hint hung). The same rule left every riscv64 async-safe
+loop containing an atomic (whose fences are MISC-MEM) with no safe range,
+since stage 1 of async-safe scopes: exactly a spin-wait's shape. MISC-MEM
+(FENCE, FENCE.I, CBO) now reads rs1 and writes rd only, as encoded;
+TestAtomicLoopAsyncSafe fails on riscv64 at three tiers without it.
+
+**Tests:** encodings against FORMS and x/arch disassemblers, runs on six
+targets (ppc64le power10, power9, power8; riscv64 with and without
+Zihintpause); a hint stays between two stores and once per spin-loop
+iteration at both tiers and the SSA pipeline (a spin loop polls about 40
+times less often with isb than with nop on this host), contexts, validation,
+the stream checker, async-safe ranges; planted faults (dropped or moved by
+either pipeline, a wrong loong64 encoding, Imm 0 accepted) all caught.
+
+**Byte identity:** generated code unchanged on six targets (41,334 rows
+each; 72 new rows are the new irconform hint cases). Verification: vet on six
+targets (root and backend), host and backend suites by default, with
+nyanjit_no_split_prologue and with nyanjit_go_write_barrier, alloc-check
+and poison builds, the 2,000-seed Var sweep, the six-target listing
+differential against main (unchanged), and QEMU root, compile and irconform
+on amd64, 386, riscv64, loong64 and ppc64le: all pass, except the loong64
+compile suite's TestBaselineDeadInitialListing, a known flake (its hardened
+listings depend on random blinding keys; about 1% of runs on main too).
+Compile time within noise; instruction counts within 1%.

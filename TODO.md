@@ -2698,3 +2698,12 @@ SIMD, but the loads are not native"): the allocation checker lowers vectors
 as lanes. The landing gate's alloc-check run covers only ./compile, so it
 did not see it. Skip the native-load assertion under the checker, or run
 the examples in the alloc-check gate.
+
+## Spin hints and test flakes (2026-12-10)
+
+- Hints (JOURNAL 2026-12-10 "Spin hints"): Yield was left out (arm64 yield
+  measured as a nop); add it if a front end needs an SMT yield distinct
+  from SpinPause.
+- TestBaselineDeadInitialListing compares hardened listing lengths, which
+  depend on random blinding keys: it fails about 1% of runs (19 of 1,500 on
+  main). Compare the listings with the keys masked, or fix the key.
