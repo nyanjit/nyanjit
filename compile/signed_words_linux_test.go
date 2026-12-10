@@ -311,6 +311,13 @@ func entryResultRegister(arch string, kind abi.WordKind, w uint8, x uint64, prom
 	return zext(x, w)
 }
 
+// signedCStack is the stack of the C entries TestSignedCEntries passes to
+// C callers: an abi.StackNoUse entry is no C function, since it may keep
+// state in its workspace register (on 386 it saves EBX at [EBP]), which a C
+// caller does not supply. 240 bytes is what execution grants a non-foreign
+// entry on a 32-bit host.
+var signedCStack = compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 240}
+
 // TestSignedCEntries checks generated C entries with narrow parameters and
 // results. A WordSigned parameter arrives with whatever upper bits the
 // caller leaves (Code.Call passes garbage; Clang's C callers extend only as
@@ -325,7 +332,7 @@ func TestSignedCEntries(t *testing.T) {
 		for _, w := range []uint8{8, 16, 32} {
 			name := map[uint8]string{8: "sc", 16: "ss", 32: "si"}[w]
 			word := abi.Word{Kind: abi.WordSigned, Bits: w}
-			params := signedCompile(t, tier, compile.Func{ABI: abi.C}, func(b *n.Builder) {
+			params := signedCompile(t, tier, compile.Func{ABI: abi.C, Stack: signedCStack}, func(b *n.Builder) {
 				b.Return(b.SignExtend(b.ParamWord(word), w))
 			})
 			caller := signedCaller(t, "call_"+name)
@@ -357,7 +364,7 @@ func TestSignedCEntries(t *testing.T) {
 				}
 				user := signedCaller(t, "use_"+name)
 				for _, promised := range []bool{false, true} {
-					results := signedCompile(t, tier, compile.Func{ABI: abi.C, ZeroExtendedNarrow: promised}, func(b *n.Builder) {
+					results := signedCompile(t, tier, compile.Func{ABI: abi.C, ZeroExtendedNarrow: promised, Stack: signedCStack}, func(b *n.Builder) {
 						b.Results(word)
 						b.Return(b.CastUnsigned(b.Param(), w))
 					})

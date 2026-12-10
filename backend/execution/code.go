@@ -338,7 +338,9 @@ func freeMapping(mem []byte, arena *Arena) error {
 // Code open for the generated caller's entire lifetime. The package-level
 // Call helpers refuse the entry of a Go-managed Code with a split prologue:
 // call it through Call, CallPair or Func, whose trampolines hold its spill
-// area. It returns ErrClosed after Close.
+// area. An entry whose report lists WorkspaceBytes expects its workspace in
+// the report's WorkspaceRegister and is not a C function a C caller can
+// enter. It returns ErrClosed after Close.
 func (c *Code) EntryAddress() (uintptr, error) {
 	if c == nil {
 		return 0, ErrClosed

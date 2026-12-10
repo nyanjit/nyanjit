@@ -277,6 +277,20 @@ func (e *Emitter) emitterOptions(t Target, f Func) (compileOptions, error) {
 	if err := e.resolveFragments(targetPointerBits(options)); err != nil {
 		return compileOptions{}, err
 	}
+	for i := range e.steps {
+		var ops []instruction
+		base := 0
+		if step := &e.steps[i]; step.fragment != nil {
+			ops = step.fragment.Instructions
+		} else if step.segment != nil {
+			ops, base = step.segment.ops, step.segment.start
+		}
+		for k := range ops {
+			if err := checkCallEffectClobbers(options, base+k, &ops[k]); err != nil {
+				return compileOptions{}, err
+			}
+		}
+	}
 	options.setEntry(e.entrySignature())
 	return options, validateEntrySignature(options.signature, options)
 }

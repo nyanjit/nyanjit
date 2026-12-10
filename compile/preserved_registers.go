@@ -59,7 +59,11 @@ func buildPreservedAllocatable(t machineTarget) []physReg {
 func planAllocatedPreservation(t machineTarget, e machineEmitter, written *registerWrites) {
 	physical := e.(*physicalEmitter)
 	for _, r := range preservedWrites(t, written) {
-		if !slices.Contains(physical.allocatedSaves, r) {
+		if backend.IsVectorRegister(r) {
+			if n := physReg(backend.VectorNumber(r)); !slices.Contains(physical.entryFloatSaves, n) {
+				physical.entryFloatSaves = append(physical.entryFloatSaves, n)
+			}
+		} else if !slices.Contains(physical.allocatedSaves, r) {
 			physical.allocatedSaves = append(physical.allocatedSaves, r)
 		}
 	}
@@ -71,15 +75,22 @@ func unsavedPreservedWrites(t machineTarget, e machineEmitter, written *register
 	physical := e.(*physicalEmitter)
 	var missing []physReg
 	for _, r := range preservedWrites(t, written) {
-		if !slices.Contains(physical.allocatedSaves, r) {
+		saved := slices.Contains(physical.allocatedSaves, r)
+		if backend.IsVectorRegister(r) {
+			saved = slices.Contains(physical.entryFloatSaves, physReg(backend.VectorNumber(r)))
+		}
+		if !saved {
 			missing = append(missing, r)
 		}
 	}
 	return missing
 }
 
-// preservedWrites returns the allocatable registers in written that a C
-// callee must preserve.
+// preservedWrites returns the registers in written that a C callee must
+// preserve and that its frame saves: the allocatable ones, and the
+// floating-point registers of the C convention's preserved set, which only
+// a call whose effect clobbers them marks written. A call's effect may not
+// clobber the general registers outside these banks (reservedClobbers).
 func preservedWrites(t machineTarget, written *registerWrites) []physReg {
 	if t.ABIFlavor() != abi.C {
 		return nil
@@ -101,6 +112,12 @@ func preservedWrites(t machineTarget, written *registerWrites) []physReg {
 			if written[r] && !slices.Contains(effect.ClobberedRegisters, t.RegisterName(r)) {
 				out = append(out, r)
 			}
+		}
+	}
+	for n := range uint8(32) {
+		r := backend.VectorRegister(n)
+		if written[r] && !slices.Contains(effect.ClobberedFPRegisters, t.RegisterName(r)) {
+			out = append(out, r)
 		}
 	}
 	return out

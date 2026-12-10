@@ -21,6 +21,11 @@ const (
 type StackPractice uint8
 
 const (
+	// StackNoUse leaves the stack pointer unchanged: spills, stack areas and
+	// saved callee-saved registers live in a caller-supplied workspace whose
+	// address arrives in the report's WorkspaceRegister. Code.Call supplies
+	// it; a C caller does not, so an entry that reports WorkspaceBytes is not
+	// callable as a C function.
 	StackNoUse StackPractice = iota
 	StackPlatform
 )

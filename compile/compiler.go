@@ -1823,6 +1823,15 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 					written[reg] = true
 				}
 			}
+			if ins.Effect != nil {
+				// FP registers the C convention preserves are written only
+				// by a call whose effect clobbers them; the entry saves them.
+				for _, name := range effect.ClobberedFPRegisters {
+					if reg, ok := floatRegisterNamed(target.Architecture(), name); ok {
+						written[reg] = true
+					}
+				}
+			}
 			if linkSlot >= 0 {
 				emitter.restoreLink(linkSlot)
 				alloc.FreeSlots(linkSlot, 1)

@@ -90,6 +90,11 @@ func makeLoweringInput(program ir.Input, deferHomes, promote bool, options ...co
 		if err := checkCallPointerWidths(selectedOptions, &input.view.Instructions[i]); err != nil {
 			return nil, err
 		}
+		if len(options) != 0 {
+			if err := checkCallEffectClobbers(selectedOptions, i, &input.view.Instructions[i]); err != nil {
+				return nil, err
+			}
+		}
 	}
 	pointerLive := false
 	if selectedOptions.ManagedCalls {

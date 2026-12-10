@@ -442,6 +442,15 @@ func emitOnlineCall(s *onlineSetup, a onlineWalk, c *onlineCall, homes *onlineHo
 	for _, reg := range c.writes {
 		written[reg] = true
 	}
+	if ins.Effect != nil {
+		// As in the direct walk: the entry saves the preserved FP
+		// registers the effect clobbers.
+		for _, name := range c.effect.ClobberedFPRegisters {
+			if reg, ok := floatRegisterNamed(s.target.Architecture(), name); ok {
+				written[reg] = true
+			}
+		}
+	}
 	if c.moved && ins.Dst >= 0 {
 		dst := a.Operand(c.position, operand).Registers[0]
 		emitter.move(dst, c.result)

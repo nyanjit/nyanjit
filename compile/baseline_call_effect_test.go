@@ -16,7 +16,7 @@ import (
 // and reloads it.
 func TestBaselineCallEffectSavesCalleeSaved(t *testing.T) {
 	for _, c := range []struct{ arch, reg string }{
-		{"arm64", "X19"}, {"amd64", "RBX"}, {"riscv64", "X18"}, {"loong64", "R23"}, {"ppc64le", "R14"},
+		{"arm64", "X19"}, {"amd64", "RBX"}, {"riscv64", "X18"}, {"loong64", "R24"}, {"ppc64le", "R14"},
 	} {
 		base, err := abi.PreflightCall(callSpec(c.arch, abi.FunctionCall, abi.C, 1, nil, 0))
 		if err != nil {

@@ -966,6 +966,9 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		if err := checkCallPointerWidths(e.options, ins); err != nil {
 			return err
 		}
+		if err := checkCallEffectClobbers(e.options, id, ins); err != nil {
+			return err
+		}
 		if ins.Signature != nil {
 			sig := ins.Signature.Clone()
 			resolveSignatureWords(&sig, e.ptrBits)

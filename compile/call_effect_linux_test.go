@@ -58,8 +58,9 @@ var clobberingIncrement = map[string]struct {
 	"arm64": {[]string{"X19"}, le32(0xd28b4b53, 0x91000400, 0xd65f03c0)},
 	// lui x18, 0x5a5a5; addi a0, a0, 1; ret
 	"riscv64": {[]string{"X18"}, le32(0x5a5a5937, 0x00150513, 0x00008067)},
-	// lu12i.w r23, 0x5a5a5; addi.d a0, a0, 1; jirl zero, ra, 0
-	"loong64": {[]string{"R23"}, le32(0x14b4b4b7, 0x02c00484, 0x4c000020)},
+	// lu12i.w r24, 0x5a5a5; addi.d a0, a0, 1; jirl zero, ra, 0 (R23, the
+	// workspace register, is one an effect may not clobber)
+	"loong64": {[]string{"R24"}, le32(0x14b4b4b8, 0x02c00484, 0x4c000020)},
 	// lis r14, 0x5a5a; addi r3, r3, 1; blr
 	"ppc64le": {[]string{"R14"}, le32(0x3dc05a5a, 0x38630001, 0x4e800020)},
 }
