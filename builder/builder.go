@@ -102,7 +102,11 @@ type Builder struct {
 	// the result words Results declares (nil until it is called).
 	sig abi.Signature
 	// returnSeen records a Return, after which Results is refused.
-	returnSeen        bool
+	returnSeen bool
+	// chainStart is the blockSerial of the first block of the run of
+	// single-predecessor continuations that ends with the open block. It sits
+	// beside returnSeen to fill padding; see TestBuilderSizeClass.
+	chainStart        int32
 	checkedAddresses  map[int]checkedAddress
 	code              []instruction
 	codeBlocks        [][]storedInstruction

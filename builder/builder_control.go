@@ -231,6 +231,7 @@ func (b *Builder) bind(id ir.Label, falseEdge bool) error {
 	b.control.start = b.codeLen()
 	b.validationEpoch++
 	b.blockSerial++
+	b.chainStart = int32(b.blockSerial)
 	b.control.leaveStart = b.leaveCount()
 	return err
 }
@@ -242,7 +243,10 @@ func (b *Builder) bindParamsBits(id ir.Label, widths []uint8) ([]Value, error) {
 	if b == nil || b.control == nil || b.control.active {
 		return nil, fmt.Errorf("IndexedAddress: current block must be terminated before binding its continuation: %w", ErrInvalidFunction)
 	}
-	if err := b.bind(id, false); err != nil {
+	chain := b.chainStart
+	err := b.bind(id, false)
+	b.chainStart = chain
+	if err != nil {
 		return nil, err
 	}
 	if b.seg == nil {

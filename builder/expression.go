@@ -444,22 +444,27 @@ func (b *Builder) materializeOne(value Value) (Value, error) {
 // blockKey identifies the builder block that is open now. Every Bind starts
 // a block with a new key, and Enter keeps the block: the edge a scope-entry
 // split adds leaves the entry dominated by its predecessor. The entry block,
-// before and after NewLabel creates the control record, is 0.
+// before and after NewLabel creates the control record, is 0. A continuation
+// that only one edge reaches, which OnFault and IndexedAddress bind, has a
+// new key too; see chainStart.
 func (b *Builder) blockKey() int { return b.blockSerial }
 
 // reusable reports whether node's materialization can stand for node here.
 // A materialization from the current block or the entry block, which
-// dominates every block, is reused. One from another block may not dominate
-// this one, as with a value shared by both arms of a branch, so node is
-// materialized again. When that is impossible because inputs have left
-// scope (node was exported by Leave), the materialization is used, and
-// Finish checks that its block dominates this one.
+// dominates every block, is reused, as is one from a block that the current
+// block continues through single-predecessor edges only (the keys from
+// chainStart on): the access block of OnFault dominates its continuation.
+// One from another block may not dominate this one, as with a value shared
+// by both arms of a branch, so node is materialized again. When that is
+// impossible because inputs have left scope (node was exported by Leave),
+// the materialization is used, and Finish checks that its block dominates
+// this one.
 func (b *Builder) reusable(node *valueExpression) bool {
 	c := node.materialized
 	if c.builder == nil || !b.valid(c) && !b.validComposite(c) {
 		return false
 	}
-	if node.materializedIn == 0 || node.materializedIn == b.blockKey() {
+	if node.materializedIn == 0 || node.materializedIn >= int(b.chainStart) {
 		return true
 	}
 	expression := Value{builder: b, id: -1, expression: node}

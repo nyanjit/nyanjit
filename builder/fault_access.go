@@ -50,7 +50,10 @@ func (b *Builder) OnFault(handler Label) error {
 	if _, err := b.endControl(controlEnd{term: builderAccess, result: -1, to: next, other: to}); err != nil {
 		return err
 	}
-	return b.bind(next, false)
+	chain := b.chainStart
+	err := b.bind(next, false)
+	b.chainStart = chain
+	return err
 }
 
 // FaultAddress returns the fault address (ir.OpFaultAddress), a native

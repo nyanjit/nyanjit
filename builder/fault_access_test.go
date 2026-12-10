@@ -265,3 +265,43 @@ func TestOnFaultErrors(t *testing.T) {
 		}
 	}
 }
+
+// TestOnFaultContinuationReusesExpression: a lazy expression materialized for
+// the access is reused in the continuation, which the access block dominates,
+// and materialized again in the handler, which it may not dominate.
+func TestOnFaultContinuationReusesExpression(t *testing.T) {
+	gen := func(b *Builder) error {
+		var c e
+		address, x := c.v(b.ParamNative()), c.v(b.Param())
+		l := b.NewLabel()
+		c.do(b.Jump(l))
+		c.do(b.Bind(l))
+		z := x.Add(x).Mul(x)
+		h := b.NewLabel()
+		c.do(b.Store64(address, z))
+		c.do(b.OnFault(h))
+		// A second guarded access: its continuation still sees z.
+		c.do(b.Store64(address, z.Add(x)))
+		c.do(b.OnFault(h))
+		c.do(b.Return(z.Add(x)))
+		c.do(b.Bind(h))
+		c.do(b.Return(z.Add(x)))
+		return c.err
+	}
+	if !checkBothModes(t, "reuse", gen) {
+		return
+	}
+	r := runRecording(gen)
+	if r.callErr != nil {
+		t.Fatal(r.callErr)
+	}
+	muls := 0
+	for _, in := range r.program.Instructions() {
+		if in.Op == ir.OpMul {
+			muls++
+		}
+	}
+	if muls != 2 {
+		t.Errorf("OpMul count %d, want 2 (access block and handler)", muls)
+	}
+}
