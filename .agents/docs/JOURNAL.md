@@ -12689,3 +12689,43 @@ suites by default, with nyanjit_no_split_prologue and with
 nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
 sweep, the six-target listing differential (classified above), QEMU root,
 compile and irconform on amd64, 386, riscv64, loong64 and ppc64le: all pass.
+
+## 2026-12-10 — Go 1.26 for Go-managed code
+
+Go-managed code (goregister registration, split prologues, Go calls,
+BindGroup, the write barrier, async-safe scopes) was gated to Go 1.27 since
+R2, because only 1.27 was installed then. The user asked for Go 1.26 too. A
+design round (go126-20261210/proposal.md) compared Go 1.26.11 with 1.27.4,
+using the 1.26.11 toolchain already in the module cache, on everything
+nyanjit relies on: only moduledata differs, and goregister already mirrors
+both layouts; pcHeader, _func, FuncFlag, PCDATA, findfunctab, the
+linknames, stackguard0 and the stack constants, morestack on six targets,
+ABIInternal registers, writeBarrier, gcWriteBarrier2 and wbBufFlush's frame,
+and asyncPreempt's saved state are the same (1.27 also saves loong64 FCSR0,
+which nyanjit never writes, and scans saved vector registers, which hold no
+pointers here). So 1.26 was shut out only by the gates.
+
+**Change** (no exported API; approved with the recommendations): the
+version build constraints widen from go1.27 && !go1.28 to go1.26 &&
+!go1.28 in 26 files, the five *_go127.go gate files become *_on.go, goregister
+gains an unexported verifiedLayout used for splittable frames and async
+preemption, the async-preemption release check accepts 1.26.x and 1.27.x, and
+error texts say "need Go 1.26 or 1.27". TestVerifiedGoReleaseGates checks
+that every build line naming a Go release names the same range, so a future
+widening cannot miss a file. Two compile test files lacked
+!nyanjit_no_goregister, so the compile tests did not build with that tag
+(a TODO item since 2026-12-08); fixed here. Every 1.26.x patch release is
+accepted, as every 1.27.x is: 1.26.0 to 1.26.5 lack two runtime fixes (an
+arm64 frame-pointer adjustment on stack copy above an injected call, and
+issue 80188, the GC scanning the pushCall slot), neither on a path nyanjit's
+pointer-free frames use.
+
+**Verification:** the usual gate under 1.27.4 (vet on six targets, host and
+backend suites by default, with nyanjit_no_split_prologue and with
+nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
+sweep, the six-target listing differential against main: unchanged, QEMU
+root, compile and irconform on five targets); and a 1.26.11 lane: root and
+backend suites, with nyanjit_go_write_barrier, vet on six targets, and
+listings on arm64, amd64 and 386 byte-identical to 1.27.4's. The design
+round also ran the managed-code tests under QEMU with 1.26.11 on all five
+other targets: test outcomes identical to 1.27.4's.

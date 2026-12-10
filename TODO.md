@@ -2722,3 +2722,13 @@ findings (its TestCodeQuality yardstick), scheduled by the user:
 - peepholes: B4 subs flag reuse, B8 ubfx, B9 tbz, Add(x, 0);
 - B3 loop-invariant values spilled on back edges;
 - H1 direct calls and adrp+add for same-object symbols (a design round).
+
+## Go releases (2026-12-10)
+
+Go-managed code supports Go 1.26 and 1.27 (JOURNAL 2026-12-10 "Go 1.26 for
+Go-managed code"); the nyanjit_no_goregister test build is fixed. Open: the
+landing gate should run a Go 1.26.11 lane (host suites, the write-barrier
+build, vet, a 1.26/1.27 listing comparison), with GOROOT set explicitly
+(mise exports 1.27's); the e2e image still carries 1.26.9 and 1.27.2; for
+Go 1.28 follow the per-release checklist in ARCHITECTURE.md ("Verified Go
+releases").
