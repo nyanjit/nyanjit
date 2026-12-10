@@ -13092,3 +13092,44 @@ alloc-check and poison builds, the 2,000-seed Var sweep, the six-target
 listing differential (unchanged), QEMU root, compile and irconform on
 amd64, 386, riscv64, loong64 and ppc64le, and the batch tests under QEMU on
 all five (ppc64le power10 and power8): all pass.
+
+## 2026-12-11 — Small-function fixed compile cost (nyanvm translations)
+
+nyanvm compiles ~150 functions per five-command busybox script (mostly single
+guest blocks of ~10 instructions, raw IR through compile.NewStream at
+TierBaseline; vector code through SealOwned and Lower), ~24 us each in
+nyanjit and ~25% of the run. A replay corpus of 166 captured translations
+(148 blocks, 10 regions, 8 vector) replays byte-identically before and after.
+
+**Changes (no API change, generated code unchanged):** (1) the baseline
+report's entry layout no longer builds a machine target per function: a
+small cache keyed by (arch, flavor, words) holds sealed layouts (the
+per-function ClassifyEntry plus newMachineTarget was ~12% of a tiny
+function); backend/abi skips an unused register-name slice per classify.
+(2) The template-time CPU check is skipped when the options carry the
+target's own CPU, already validated as native in NewTarget. (3) Loop padding
+is one pass with direct loop-header detection and a memmove insertion
+(zero-size jumps and jump tables keep the old per-record logic); a test
+compares it with the old implementation on 20,000 random record streams.
+Rejected: passing compileOptions by pointer to model() (~1.5%, broke test
+call sites). Already in main: loop-free functions skip loop padding, and
+dominators are built lazily.
+
+**Results** (core 5, medians of 7, alternating): corpus replay tiny (<25 IR)
+-13.5% ns/op and -38% allocs, mid -6.5%, big -2.3%, all 148 blocks -5.0%
+(allocs -35%), regions -5.4%, vector Lower -1.3%; jitbench compile, all 21
+cells faster (tiny -11 to -13%, the rest -0.6 to -4.7%), allocs -7 to -32%,
+bytes never up; nyanvm busybox script end to end 25.58 to 24.53 ms (-4.1%),
+compileUnit share 27.2% to 25.9%. Fixed cost of a tiny function is ~13k
+instructions on top of ~1,300 per IR instruction; regions (10 of 166
+translations) are about half of nyanvm's compile time, mostly edge state
+transfer (forEachEndPart), untouched here.
+
+**Verification** on the combined tree (main 1149d49 plus F2, H4 and Batch):
+vet on six targets, host and backend suites by default and with
+nyanjit_no_split_prologue and nyanjit_go_write_barrier, alloc-check and
+poison builds, the 2,000-seed Var sweep, QEMU root, compile and irconform on
+amd64, 386, riscv64, loong64 and ppc64le: all pass; the six-target listings
+are identical to H4's alone. Under NYANJIT_INTERNAL_OPTIMIZED=ssa five arm64
+rows (gm/Go/Plat scenario/7/*/arity6) differ between two runs of unchanged
+main: a runtime address in a movz/movk pair (see TODO).

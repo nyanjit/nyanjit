@@ -2760,3 +2760,13 @@ and B (own cgo hooks, the nyanjit_no_fakecgo tag; nopg-20261210); a
 callback round trip is still ~235 ns, mostly purego's reflect dispatch
 (stage A of the purego work targets it); _cgo_topofstack verified on Go
 1.27.4 only: check under 1.26 in the gate's 1.26 lane.
+
+## Compile cost of nyanvm translations (2026-12-11)
+
+Done: small-function fixed cost (JOURNAL 2026-12-11). Open: regions (10 of
+166 nyanvm translations) are about half of its compile time, mostly edge
+state transfer (forEachEndPart); the replay corpus is in
+.agents-workspace/tmp/smallfn-20261211/corpus. The listing harness is not
+deterministic under NYANJIT_INTERNAL_OPTIMIZED=ssa: five arm64 rows
+(gm/Go/Plat scenario/7/*/arity6) embed a runtime address in a movz/movk pair
+that changes per process; find where it comes from and make the rows stable.
