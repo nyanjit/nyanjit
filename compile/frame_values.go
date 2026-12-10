@@ -26,7 +26,7 @@ import (
 //     prologue saved, at [SP+8] in the AAPCS64 frame record and at [SP] in
 //     Go's layout; the CFA is SP+frame.
 //   - amd64 and 386: the return address is the word at [SP+frame], below the
-//     CFA, SP+frame+8 (4 on 386); the 386 frame includes its four pushes.
+//     CFA, SP+frame+8 (4 on 386); the 386 frame includes its pushes.
 //   - riscv64 and loong64: the return address is X1 (R1) without a frame, and
 //     in a loong64 frame that keeps R1 (no calls, not Go-managed), else the
 //     RA the prologue saved at [SP]; the CFA is SP+frame.

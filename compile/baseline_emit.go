@@ -235,6 +235,10 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	if e.frameRecord && frame >= 16 && frame <= 1<<20 {
 		form = 1
 	}
+	if e.target.architecture == "386" && frame > 0 {
+		// The frame's pushes (i386SavedForm), 0 for the four-register frame.
+		form = i386State(e).form
+	}
 	if e.checkpoints && e.archID == archARM64 && form == 0 {
 		// A landing sets X29 to SP, as the frame record keeps it.
 		return nil, &LimitError{Kind: LimitFrameBytes, Needed: frame, Limit: 1 << 20, Arch: e.target.architecture, Detail: "checkpoint frame"}

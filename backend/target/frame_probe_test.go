@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nyanjit/nyanjit/backend"
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/backend/goregister"
 	"github.com/nyanjit/nyanjit/backend/machine"
@@ -37,9 +38,9 @@ type frameEntryForm struct {
 	// given the stores the sequence makes at once (the 386 pushes).
 	first int64
 	// unprobed is the largest frame whose bytes must match those captured
-	// at 8ee0cdc, before stack probes, and golden their SHA-256 (one line
-	// "name frame hex" per frame from 16 bytes, or 0 where the form takes
-	// it, in steps of 16).
+	// at 8ee0cdc, before stack probes (for the 386 saved-set forms, when
+	// they were added), and golden their SHA-256 (one line "name frame hex"
+	// per frame from min, in steps of 16).
 	unprobed int
 	golden   string
 	// clobbers are the registers the sequence may write besides SP.
@@ -355,6 +356,19 @@ func ppc64Entry(flavor abi.Flavor) func(int) ([]byte, error) {
 	}
 }
 
+// i386Saved is the 386 saved-set entry (FrameEnterSaved) of the registers
+// regs, whose pushes touch the 4·len(regs) bytes below the entry ESP.
+func i386Saved(name, golden string, regs []backend.Register) frameEntryForm {
+	saved := backend.NewRegisterSet(regs...)
+	n := len(regs)
+	return frameEntryForm{name: name, first: int64(probeInterval + 4*n), unprobed: probeInterval + 4*n, golden: golden, min: 4 * n,
+		encode: func(frame int) ([]byte, error) {
+			a := i386.NewByteAssembler(abi.StackPlatform)
+			a.FrameEnterSaved(frame, 0, saved)
+			return a.Bytes(), a.Err()
+		}, decode: x86Lines(32)}
+}
+
 func frameEntryForms() []frameEntryForm {
 	arm64Decode := wordLines(func(b []byte) (string, error) {
 		inst, err := arm64asm.Decode(b)
@@ -373,6 +387,9 @@ func frameEntryForms() []frameEntryForm {
 				a.FrameEnterArea(frame, 0)
 				return a.Bytes(), a.Err()
 			}, decode: x86Lines(32), goFrame: i386.GoFrame},
+		i386Saved("386s0", "56c15f4f5a064ed2aaee686459a34a1800bcb3801ab7fc239ca9620b64ea606e", nil),
+		i386Saved("386s1", "ad1f7cb69802029d8e271a2bea5fb09e7c85b389affd3c58969cd84e9577c339", []backend.Register{3}),
+		i386Saved("386s3", "9d64e90c989b150b3d223f0b82421e9405fe2548b5106b249b91ac23e1adc892", []backend.Register{7, 3, 6}),
 		{name: "arm64", first: 4080, unprobed: 4096, golden: "4745acd01df73628de742961348b11633bd7435f90b1cabfab66f2a4ed90fd08", clobbers: []string{"x17", "x29"},
 			encode: func(frame int) ([]byte, error) {
 				a := arm64.NewByteAssembler(abi.StackPlatform, 0)
@@ -416,19 +433,20 @@ func frameEntryForms() []frameEntryForm {
 	}
 }
 
-// TestFrameEntryProbes checks every frame-entry sequence, on six targets
-// and in both arm64 and ppc64 layouts, for every frame from 16 bytes (0
-// where the form takes it) to 1 MiB in steps of 16: decoded with
-// golang.org/x/arch and simulated, no store and no SP value lands more than
-// 4096 bytes below the lowest address touched so far, and above 4096 bytes
-// the first store is within S1 of the entry SP, SP moves once and the
-// frame's bottom is touched (probeCheck). Frames up to 4096 bytes (4112 on
-// 386, whose pushes touch the first 16) keep their bytes from before stack
-// probes.
+// TestFrameEntryProbes checks every frame-entry sequence, on six targets,
+// in both arm64 and ppc64 layouts and in 386's saved-set forms, for every
+// frame from 16 bytes (0, or the saved-set pushes, where the form takes it)
+// to 1 MiB in steps of 16: decoded with golang.org/x/arch and simulated, no
+// store and no SP value lands more than 4096 bytes below the lowest address
+// touched so far, and above 4096 bytes the first store is within S1 of the
+// entry SP, SP moves once and the frame's bottom is touched (probeCheck).
+// Frames up to 4096 bytes (4112 on 386, whose pushes touch the first 16;
+// 4096 plus the pushes in the saved-set forms) keep their bytes from before
+// stack probes.
 func TestFrameEntryProbes(t *testing.T) {
 	for _, form := range frameEntryForms() {
 		t.Run(form.name, func(t *testing.T) {
-			sp := map[string]string{"amd64": "rsp", "386": "esp", "arm64": "sp", "arm64rec": "sp", "riscv64": "x2", "loong64": "$sp", "ppc64c": "r1", "ppc64go": "r1"}[form.name]
+			sp := map[string]string{"amd64": "rsp", "386": "esp", "386s0": "esp", "386s1": "esp", "386s3": "esp", "arm64": "sp", "arm64rec": "sp", "riscv64": "x2", "loong64": "$sp", "ppc64c": "r1", "ppc64go": "r1"}[form.name]
 			golden := sha256.New()
 			cache := map[string][]probeStep{}
 			for frame := form.min; frame <= 1<<20; frame += 16 {

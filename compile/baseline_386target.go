@@ -101,8 +101,9 @@ func (i386BaselineArch) model(o compileOptions) baselineModel {
 		m.allocatable |= regBit(fpBase + r)
 	}
 	if o.Stack == abi.StackPlatform {
-		// The frame pushes EBX, ESI, EDI and EBP. One Var may be pinned
-		// to ESI: three general registers stay for the operands.
+		// The frame pushes those of EBX, ESI, EDI and EBP the function
+		// saves (all four in code the Go runtime unwinds). One Var may be
+		// pinned to ESI: three general registers stay for the operands.
 		m.allocatable |= regBit(x86EBP)
 		m.calleeSavedGP = i386PinGP
 		m.saved = regBit(x86EBX) | regBit(x86ESI) | regBit(x86EDI) | regBit(x86EBP)
@@ -136,6 +137,19 @@ func i386Words(e *baselineEngine, v uint32) int {
 func (x i386BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]int8) error {
 	a := &e.alloc
 	a.used |= i386Temps | regBit(x86X0) | regBit(x86X1) | regBit(x86X2)
+	switch r.op {
+	case ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy:
+		// The expansion borrows EBX (x.op saves it to a slot around the
+		// use). A saved-set frame pushes it, so that the frame table
+		// describes its caller's value throughout.
+		if i386SavedFrame(e) {
+			a.used |= regBit(x86EBX)
+		}
+	case ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned:
+		if r.bits == 64 && i386SavedFrame(e) {
+			a.used |= regBit(x86EBX) | regBit(x86ESI) | regBit(x86EDI)
+		}
+	}
 	if r.op >= ir.OpAtomicLoad && r.op <= ir.OpFence {
 		i386LowerAtomic(e, r, dst, src)
 		return nil
@@ -690,9 +704,94 @@ func i386LoadResults(e *baselineEngine, i uint32, sig *abi.Signature, offs []int
 
 func (i386BaselineArch) longBranch(*bPhys, int, int) bool { return false }
 
+// i386SavedForm marks a 386 frame record (pkFrameEnter, pkFrameLeave and
+// pkTailCall sub) whose frame pushes only the registers in its low four bits
+// (i386SavedRegs order: EBX, ESI, EDI, EBP), with
+// target386.FrameEnterSaved, FrameLeaveSaved and TailCallSaved. Sub 0 is
+// the four-register frame of OpFrameEnter, which Go-managed code keeps
+// (target386.GoFrame describes its four pushes).
+const i386SavedForm uint8 = 0x80
+
+var i386SavedRegs = [4]int8{x86EBX, x86ESI, x86EDI, x86EBP}
+
+// i386SavedSets holds the register set of each form's low four bits.
+var i386SavedSets = func() (sets [16]backend.RegisterSet) {
+	for f := range sets {
+		var regs []backend.Register
+		for k, r := range i386SavedRegs {
+			if f&(1<<k) != 0 {
+				regs = append(regs, backend.Register(r))
+			}
+		}
+		sets[f] = backend.NewRegisterSet(regs...)
+	}
+	return sets
+}()
+
+// i386SavedLegacy reports whether e keeps the four-register frame: code
+// the Go runtime unwinds (target386.GoFrame expects the four pushes).
+func i386SavedLegacy(e *baselineEngine) bool {
+	return e.f.Context.boundary() == boundaryManaged || e.options.ABI == abi.Go || e.options.ManagedCalls
+}
+
+// i386SavedFrame reports whether e's frame, if it has one, is a saved-set
+// frame.
+func i386SavedFrame(e *baselineEngine) bool {
+	return e.options.Stack == abi.StackPlatform && !i386SavedLegacy(e)
+}
+
+// i386FormOf returns the saved-set frame form of engine register mask m.
+func i386FormOf(m uint64) uint8 {
+	form := i386SavedForm
+	for k, r := range i386SavedRegs {
+		if m&regBit(r) != 0 {
+			form |= 1 << k
+		}
+	}
+	return form
+}
+
+// i386SavedPushes is the number of registers frame form f pushes.
+func i386SavedPushes(f uint8) int {
+	if f&i386SavedForm == 0 {
+		return 4
+	}
+	return bits.OnesCount8(f & 15)
+}
+
+// i386SavedFrameSize is the size of a saved-set frame's FrameEnterSaved or
+// FrameLeaveSaved (pkFrameEnter or pkFrameLeave p): a byte per push or pop,
+// the ESP adjustment (none when the pushes are the frame), and an enter's
+// 7-byte stack probes when it moves ESP by more than 4096 bytes.
+func i386SavedFrameSize(p *bPhys) int {
+	n := i386SavedPushes(p.sub)
+	size := n + i386AdjustSize(int(p.imm), p.sub)
+	if rest := int(p.imm) - 4*n; p.k == pkFrameEnter && rest > 4096 {
+		size += 7 * ((rest + 4095) / 4096)
+	}
+	return size
+}
+
 func (i386BaselineArch) frame(e *baselineEngine, slots int, hasCall bool) (int, error) {
 	if e.options.Stack != abi.StackPlatform {
 		return 0, nil
+	}
+	s := i386State(e)
+	s.form = 0
+	if i386SavedFrame(e) {
+		// The pushes save the callee-saved registers finish saves (the
+		// marked stores), and only those.
+		mask := (e.alloc.used | e.alloc.callers) & e.m.saved
+		n := bits.OnesCount64(mask)
+		if slots -= n; slots == 0 && !hasCall && n == 0 {
+			return 0, nil
+		}
+		s.form = i386FormOf(mask)
+		frame := target386.FrameBytesSaved(2*slots, hasCall, i386CallArea(e), i386SavedSets[s.form&15])
+		if frame > e.options.StackBytesAvailable {
+			return 0, stackBudgetError(frame, e.options.StackBytesAvailable)
+		}
+		return frame, nil
 	}
 	// The pushes save the callee-saved registers, not the engine's slots.
 	saved := bits.OnesCount64(e.alloc.used & e.m.saved)
@@ -711,6 +810,9 @@ func (i386BaselineArch) frame(e *baselineEngine, slots int, hasCall bool) (int, 
 type i386EmitState struct {
 	enc   *i386Enc
 	sizer *i386Enc
+	// form is the frame form frame chose (i386SavedForm), 0 for the
+	// four-register frame.
+	form uint8
 }
 
 func i386State(e *baselineEngine) *i386EmitState {
@@ -816,6 +918,13 @@ func (i386BaselineArch) size(e *baselineEngine, p *bPhys) int {
 		return 2
 	case pkFrameEnter:
 		p.w = uint8(i386CallArea(e) / 4)
+		if p.sub&i386SavedForm != 0 {
+			return i386SavedFrameSize(p)
+		}
+	case pkFrameLeave:
+		if p.sub&i386SavedForm != 0 {
+			return i386SavedFrameSize(p)
+		}
 	case pkRet:
 		if e.options.ABI != abi.Go {
 			return 1
@@ -988,6 +1097,9 @@ type i386Asm interface {
 	IncomingWord(backend.Register, int)
 	FrameEnterArea(int, int)
 	FrameLeave(int)
+	FrameEnterSaved(int, int, backend.RegisterSet)
+	FrameLeaveSaved(int, backend.RegisterSet)
+	TailCallSaved(machine.Instruction, backend.RegisterSet) error
 	Ret()
 	CompareImmediate(backend.Register, int64)
 	CompareRegister(backend.Register, backend.Register)
@@ -1270,10 +1382,21 @@ func (x *i386Enc) one(e *baselineEngine, p *bPhys, pc int, labels []int32) error
 		a.Syscall()
 	case pkFrameEnter:
 		x.frame, x.callArea = int(p.imm), 4*int(p.w)
+		if p.sub&i386SavedForm != 0 {
+			a.FrameEnterSaved(x.frame, x.callArea, i386SavedSets[p.sub&15])
+			break
+		}
 		a.FrameEnterArea(x.frame, x.callArea)
 	case pkFrameLeave:
+		if p.sub&i386SavedForm != 0 {
+			a.FrameLeaveSaved(int(p.imm), i386SavedSets[p.sub&15])
+			break
+		}
 		a.FrameLeave(int(p.imm))
 	case pkTailCall:
+		if p.sub&i386SavedForm != 0 {
+			return a.TailCallSaved(machine.Instruction{Op: machine.OpTailCall, Imm: p.imm, Disp: uint64(p.w)}, i386SavedSets[p.sub&15])
+		}
 		return baselineTailCall(a, p.imm, p.w)
 	case pkRet:
 		if x.flavor == abi.Go && p.sub == 0 {

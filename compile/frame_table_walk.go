@@ -283,11 +283,17 @@ func (w *frameWalk) enter(s *frameStep) {
 		w.setCFA(f + 8)
 		w.row(end)
 	case "386":
-		// PUSH EBX, ESI, EDI, EBP, the probes, then SUB ESP.
-		for k, r := range [4]uint16{3, 6, 7, 5} {
+		// PUSH EBX, ESI, EDI, EBP (those of a saved-set form), the probes,
+		// then SUB ESP (none when the pushes are the frame).
+		k := 0
+		for i, r := range [4]uint16{3, 6, 7, 5} {
+			if s.form&i386SavedForm != 0 && s.form&(1<<i) == 0 {
+				continue
+			}
+			k++
 			w.setCFA(w.cfa + 4)
 			w.save(r, -w.cfa)
-			w.row(start + k + 1)
+			w.row(start + k)
 		}
 		w.setCFA(f + 4)
 		w.row(end)
@@ -386,10 +392,11 @@ func (w *frameWalk) leave(start, end, f int, form uint8) {
 		w.setCFA(8)
 		w.row(start + 7)
 	case "386":
-		pc := start + i386AdjustSize(f)
-		w.setCFA(20)
+		n := i386SavedPushes(form)
+		pc := start + i386AdjustSize(f, form)
+		w.setCFA(4 + 4*n)
 		w.row(pc)
-		for range 4 {
+		for range n {
 			pc++
 			w.setCFA(w.cfa - 4)
 			w.row(pc)
@@ -448,7 +455,7 @@ func (w *frameWalk) tail(s *frameStep) {
 		w.leave(start, end, f, 0)
 	case "386":
 		// The argument copies, the leave, then JMP EAX.
-		w.leave(end-2-i386AdjustSize(f)-4, end-2, f, 0)
+		w.leave(end-2-i386AdjustSize(f, s.form)-i386SavedPushes(s.form), end-2, f, s.form)
 	case "arm64", "riscv64", "loong64":
 		w.leave(start, end-4, f, s.form)
 	case "ppc64le":
@@ -458,8 +465,12 @@ func (w *frameWalk) tail(s *frameStep) {
 }
 
 // i386AdjustSize is the size of the 386 frame's ESP adjustment.
-func i386AdjustSize(f int) int {
-	if v := int32(f - 16); v >= -128 && v <= 127 {
+func i386AdjustSize(f int, form uint8) int {
+	rest := f - 4*i386SavedPushes(form)
+	if rest == 0 && form&i386SavedForm != 0 {
+		return 0
+	}
+	if v := int32(rest); v >= -128 && v <= 127 {
 		return 3
 	}
 	return 6

@@ -199,7 +199,7 @@ func TestFrameValueListings(t *testing.T) {
 		{arch: "amd64", o: ir.OpReturnAddress, f: tailForeign, want: []string{"mov RAX, qword ptr [RSP]"}},
 		{arch: "amd64", o: ir.OpReturnAddress, f: tailForeign, call: true, want: []string{"sub RSP, 8", "qword ptr [RSP + 8]"}},
 		{arch: "amd64", o: ir.OpFrameAddress, f: tailForeign, call: true, want: []string{"sub RSP, 8", ", RSP\n", ", [R", " + 16]"}},
-		{arch: "386", o: ir.OpFrameAddress, f: tailForeign, call: true, want: []string{"sub ESP, 12", ", ESP\n", " + 32]"}},
+		{arch: "386", o: ir.OpFrameAddress, f: tailForeign, call: true, want: []string{"push EBX; push EBP; sub ESP, 4", ", ESP\n", " + 16]"}},
 		{arch: "riscv64", o: ir.OpReturnAddress, f: tailForeign, want: []string{"addi x10, x1, 0"}},
 		{arch: "riscv64", o: ir.OpReturnAddress, f: tailForeign, call: true, want: []string{"ld x5, 0(x2)"}},
 		{arch: "loong64", o: ir.OpReturnAddress, f: tailForeign, want: []string{"or r4, r1, r0"}},

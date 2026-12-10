@@ -346,6 +346,31 @@ size does not depend on the frame.
 | `OpSaveCondition` | `Slot=0` | unsupported | |
 | `OpRestoreCondition` | `Slot=0` | unsupported | |
 
+`FrameEnterSaved`, `FrameLeaveSaved` and `TailCallSaved` on the byte and
+text assemblers, which no machine operation selects, open and close a frame
+that saves only a set of EBX, ESI, EDI and EBP (compile's frames, except
+Go-managed code, which keeps `OpFrameEnter`'s four pushes for the Go
+unwinder). The set's registers are pushed in the order EBX, ESI, EDI, EBP;
+F counts them, and `F - 4n` is the ESP adjustment, which is omitted when 0.
+`FrameBytesSaved` gives F.
+
+| Method | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `FrameEnterSaved` | `F=4 {EBX}` | 1 | `push EBX`. |
+| `FrameEnterSaved` | `F=12 {EBX EBP}` | 5 | `push EBX; push EBP; sub ESP, 4`. |
+| `FrameEnterSaved` | `F=16 {}` | 3 | `sub ESP, 16`: no pushes. |
+| `FrameEnterSaved` | `F=144 {ESI}` | 7 | `push ESI; sub ESP, imm32` (140 > 127). |
+| `FrameEnterSaved` | `F=4100 {EBX}` | 7 | The largest one-push frame without probes: 4096 below the push. |
+| `FrameEnterSaved` | `F=4104 {EBX}` | 21 | Above 4096 below the pushes: probes at d = 4096 and 4100, then `sub ESP, 4100`. |
+| `FrameEnterSaved` | `F=8 {EBX ESI EDI}` | rejected | F is below the 12 bytes of pushes. |
+| `FrameEnterSaved` | `F=8 {EAX}` | rejected | Only EBX, ESI, EDI and EBP. |
+| `FrameEnterSaved` | `F=8 {EBX EBX}` | rejected | Each register at most once. |
+| `FrameLeaveSaved` | `F=12 {EBX EBP}` | 5 | `add ESP, 4; pop EBP; pop EBX`; F and the set must match `FrameEnterSaved`. |
+| `FrameLeaveSaved` | `F=4 {EBX}` | 1 | `pop EBX`. |
+| `TailCallSaved` | `Imm=12 {EBX EBP}` | 7 | `add ESP, 4; pop EBP; pop EBX; jmp EAX`. |
+| `TailCallSaved` | `Imm=28 Disp=2 {ESI}` | 21 | Copies as `OpTailCall` does, then `add ESP, 24; pop ESI; jmp EAX`. |
+| `TailCallSaved` | `Imm=0 {EBX}` | rejected | Without a frame nothing is saved. |
+
 ## Branches
 
 | Opcode | Example | Bytes | Constraints |
