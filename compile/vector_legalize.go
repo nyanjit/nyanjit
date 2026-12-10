@@ -243,15 +243,21 @@ func legalizeVectorsFor(source *ir.Program, options compileOptions, byteMemory, 
 			if step.IsLabel {
 				continue
 			}
-			start := step.Start
+			start, end := step.Start, step.End
 			step.Start, step.End = l.boundary[step.Start], l.boundary[step.End]
+			if step.Term == ir.TermAccess && end > start {
+				// The access stays one instruction, the segment's last.
+				if at := l.boundary[end-1]; step.End != at+1 || l.out.Instructions[at].Op != source.Instructions[end-1].Op {
+					return nil, nil, splitAccessError(source.Instructions[end-1].Op)
+				}
+			}
 			if start == 0 {
 				// The entry block begins with the stack zeroing.
 				step.Start = 0
 			}
 			if step.Term == ir.TermSwitch {
 				step.Selector = scalar(step.Selector)
-			} else if step.Term != ir.TermJump && step.Term != ir.TermResume {
+			} else if step.Term != ir.TermJump && step.Term != ir.TermResume && step.Term != ir.TermAccess {
 				step.Result = scalar(step.Result)
 			}
 			for j, id := range step.ResultParts {

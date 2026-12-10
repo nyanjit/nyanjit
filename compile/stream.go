@@ -579,6 +579,11 @@ func (r *segmentRecorder) program() (*ir.Program, error) {
 			for _, l := range step.Cases {
 				edge(l, step.Args)
 			}
+		default:
+			if step.Term == ir.TermAccess {
+				edge(step.To, step.Args)
+				edge(step.Other, step.OtherArgs)
+			}
 		}
 	}
 	total := 0

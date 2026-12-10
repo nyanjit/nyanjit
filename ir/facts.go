@@ -416,10 +416,10 @@ func sourceHasLoop(p *Program) bool {
 		}
 	}
 	for pos, s := range p.Control.Steps {
-		if !s.IsLabel && (s.Term == TermJump || s.Term == TermBranch) && positions[s.To] <= pos {
+		if !s.IsLabel && (s.Term == TermJump || s.Term == TermBranch || s.Term == TermAccess) && positions[s.To] <= pos {
 			return true
 		}
-		if !s.IsLabel && s.Term == TermBranch && positions[s.Other] <= pos {
+		if !s.IsLabel && (s.Term == TermBranch || s.Term == TermAccess) && positions[s.Other] <= pos {
 			return true
 		}
 		if !s.IsLabel && s.Term == TermSwitch {

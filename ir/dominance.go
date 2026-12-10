@@ -57,7 +57,7 @@ func newBlockGraph(c *Control) *blockGraph {
 		switch step.Term {
 		case TermJump:
 			visit(step.To)
-		case TermBranch:
+		case TermBranch, TermAccess:
 			visit(step.To)
 			visit(step.Other)
 		case TermSwitch:

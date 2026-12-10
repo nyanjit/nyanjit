@@ -635,7 +635,7 @@ func (e *baselineEngine) pinVars() {
 		// Without a shortage every part a loop weighs is pinned already.
 		e.loopPins(pinGP, len(pinGP)-reserve)
 	}
-	if len(a.vpins) != 0 {
+	if len(a.vpins) != 0 && !e.fault.any {
 		e.pinVectors()
 	}
 	if live {
@@ -1699,11 +1699,20 @@ func (e *baselineEngine) allocBlock(b int32) error {
 		e.deadPinnedSets(b)
 	}
 	e.enterBlock(b)
-	for i := blk.first; i < blk.end; i++ {
+	end := blk.end
+	if blk.term == ir.TermAccess {
+		end--
+	}
+	for i := blk.first; i < end; i++ {
 		if allocationCheckEnabled {
 			e.allocationRecord(i)
 		}
 		if err := e.lowerRecord(i); err != nil {
+			return err
+		}
+	}
+	if blk.term == ir.TermAccess {
+		if err := e.lowerAccess(b); err != nil {
 			return err
 		}
 	}
@@ -1825,6 +1834,15 @@ func (e *baselineEngine) resolveVars(b int32) {
 		parts := e.returnParts(blk)
 		for k, v := range parts {
 			parts[k] = fwd(v)
+		}
+	default:
+		// An access step: both edges' arguments (fault_access.go).
+		if blk.term == ir.TermAccess {
+			for _, args := range [2][]uint32{e.args[blk.argStart : blk.argStart+blk.nArgs], e.args[blk.argOther : blk.argOther+blk.nOther]} {
+				for k, x := range args {
+					args[k] = fwd(x)
+				}
+			}
 		}
 	}
 	if blk.term == ir.TermSwitch {
@@ -2118,6 +2136,16 @@ func (e *baselineEngine) nextUses(b int32) {
 			e.touch(v, T)
 		}
 		e.touch(blk.result, T)
+	default:
+		// An access step: both edges' arguments (fault_access.go).
+		if blk.term == ir.TermAccess {
+			for _, v := range e.args[blk.argStart : blk.argStart+blk.nArgs] {
+				e.touch(v, T)
+			}
+			for _, v := range e.args[blk.argOther : blk.argOther+blk.nOther] {
+				e.touch(v, T)
+			}
+		}
 	}
 	if blk.term != ir.TermReturn && blk.term != ir.TermTailCall && blk.term != ir.TermResume {
 		e.forEachEndPart(b, func(p int32) {

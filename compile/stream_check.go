@@ -92,6 +92,12 @@ type streamChecker struct {
 	// err is the first error next or end returned: one the engine passes
 	// on, which a TierOptimized Stream must not take for the engine's.
 	err error
+
+	// accesses are the TermAccess steps; faultReads the blocks with an
+	// OpFaultAddress. They come last, so that the fields before them keep
+	// their offsets.
+	accesses   []checkAccess
+	faultReads []int32
 }
 
 type checkValue struct {
@@ -158,6 +164,12 @@ type checkEdge struct {
 	label, block, args, n int32
 }
 
+// checkAccess is the TermAccess step of block, whose access is value: its
+// continuation label to and its fault label other.
+type checkAccess struct {
+	block, value, to, other int32
+}
+
 // checkLabelParam is an OpLabelParam of block: parameter imm of type typ.
 type checkLabelParam struct {
 	block int32
@@ -207,6 +219,7 @@ func putStreamChecker(c *streamChecker) {
 	}
 	c.vals, c.blocks, c.edges, c.lparams, c.ints, c.uses = c.vals[:0], c.blocks[:0], c.edges[:0], c.lparams[:0], c.ints[:0], c.uses[:0]
 	c.noResult = c.noResult[:0]
+	c.accesses, c.faultReads = c.accesses[:0], c.faultReads[:0]
 	c.binding, c.bindScope, c.pending, c.left, c.waiting = c.binding[:0], c.bindScope[:0], c.pending[:0], c.left[:0], c.waiting[:0]
 	clear(c.vars)
 	c.vars = c.vars[:0]
@@ -256,9 +269,10 @@ const (
 	cfVarAccess
 	cfLabelParam
 	cfParam
+	cfFaultAddress
 )
 
-const checkOpcodeEnd = ir.OpHint + 1
+const checkOpcodeEnd = ir.OpFaultAddress + 1
 
 // checkSimple marks the integer operations of two same-width operands and
 // no other rule, which instruction checks inline.
@@ -274,7 +288,7 @@ var checkFieldRules = func() (rules [256]checkFields) {
 		flags := cfA
 		switch o {
 		case ir.OpParam, ir.OpLabelParam, ir.OpConst, ir.OpGet, ir.OpScopeEnter, ir.OpScopeLeave, ir.OpVConst, ir.OpVZero, ir.OpSyscall, ir.OpCallC, ir.OpCallGo, ir.OpFence, ir.OpCheckpointStart,
-			ir.OpReturnAddress, ir.OpFrameAddress:
+			ir.OpReturnAddress, ir.OpFrameAddress, ir.OpFaultAddress:
 			flags &^= cfA
 		case ir.OpStackAddress, ir.OpHint:
 			flags = cfImm
@@ -339,6 +353,8 @@ var checkFieldRules = func() (rules [256]checkFields) {
 			flags |= cfLabelParam
 		case ir.OpParam:
 			flags |= cfParam
+		case ir.OpFaultAddress:
+			flags |= cfFaultAddress
 		}
 		rules[o] = flags
 	}
@@ -541,6 +557,15 @@ func (c *streamChecker) segmentEnd(seg *ir.Segment) error {
 	}
 	c.firstTerm(b, step)
 	c.segments++
+	if step.Term == ir.TermAccess {
+		// ir's validateAccessStep.
+		if len(seg.Code) == 0 || !checkFaultingAccess(seg.Code[len(seg.Code)-1].Op) {
+			return checkInvalid(-1, 0, "segment %d: an access step's segment must end with a load or store", b)
+		}
+		if slices.Contains(step.OtherArgs, step.End-1) {
+			return checkInvalid(-1, 0, "segment %d: the access's value is not defined on its fault edge", b)
+		}
+	}
 	err := c.step(step, b, segmentParameters)
 	if b == 0 && !c.firstLabels && step.Term == ir.TermReturn {
 		// A second segment makes these errors its.
@@ -778,7 +803,10 @@ func (c *streamChecker) instruction(index int, ins *ir.Instruction, b int32) err
 		}
 	}
 	switch {
-	case fields&cfLabelParam != 0:
+	case fields&(cfLabelParam|cfFaultAddress) != 0:
+		if o == ir.OpFaultAddress {
+			return c.faultAddress(index, ins, width, b)
+		}
 		if b == 0 {
 			// Outside control flow, or a parameter of the entry label.
 			return checkInvalid(index, o, "label parameter in the entry block")
@@ -1302,7 +1330,7 @@ var checkNative = func() (t [256]bool) {
 		ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned,
 		ir.OpMinSigned, ir.OpMinUnsigned, ir.OpMaxSigned, ir.OpMaxUnsigned,
 		ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap,
-		ir.OpStackAddress, ir.OpReturnAddress, ir.OpFrameAddress, ir.OpCheckpoint,
+		ir.OpStackAddress, ir.OpReturnAddress, ir.OpFrameAddress, ir.OpFaultAddress, ir.OpCheckpoint,
 		ir.OpSyscall, ir.OpCallC, ir.OpCallGo, ir.OpCallResult,
 	} {
 		t[o] = true
@@ -1454,7 +1482,7 @@ func stepRule(step *ir.ControlStep) string {
 		return "switch-only fields on non-switch terminator"
 	case step.Term == ir.TermSwitch && !unset(step.Result):
 		return "Result on switch"
-	case step.Term != ir.TermBranch && (step.Predicate != nil || len(step.Values) != 0 || len(step.OtherArgs) != 0 || !unset(step.Other)):
+	case step.Term != ir.TermBranch && step.Term != ir.TermAccess && (step.Predicate != nil || len(step.Values) != 0 || len(step.OtherArgs) != 0 || !unset(step.Other)):
 		return "branch-only fields on non-branch terminator"
 	case step.Term == ir.TermReturn && (len(step.Args) != 0 || !unset(step.To)):
 		return "edge fields on return"
@@ -1464,14 +1492,16 @@ func stepRule(step *ir.ControlStep) string {
 		return "resume without exactly a record, a value and a key, or with an edge or a Result"
 	case step.Term != ir.TermReturn && len(step.ResultParts) != 0:
 		return "ResultParts on non-return terminator"
+	case step.Term == ir.TermAccess && (step.Predicate != nil || len(step.Values) != 0 || !unset(step.Result)):
+		return "predicate or Result on an access step"
 	}
 	return ""
 }
 
 // step checks the step of block b, whose code has parameters OpParams.
 func (c *streamChecker) step(step *ir.ControlStep, b int32, parameters int) error {
-	if step.Term > ir.TermReturn && step.Term != ir.TermTailCall && step.Term != ir.TermSwitch && step.Term != ir.TermResume {
-		return checkInvalid(-1, 0, "segment %d does not end with a jump, branch, return, switch, tail call or resume", b)
+	if step.Term > ir.TermAccess {
+		return checkInvalid(-1, 0, "segment %d does not end with a jump, branch, return, switch, tail call, resume or access", b)
 	}
 	if rule := stepRule(step); rule != "" {
 		return checkInvalid(-1, 0, "segment %d: %s", b, rule)
@@ -1514,7 +1544,7 @@ func (c *streamChecker) step(step *ir.ControlStep, b int32, parameters int) erro
 			return checkInvalid(step.Selector, 0, "segment %d: switch selector must be a scalar of at most 64 bits or native", b)
 		}
 	}
-	if step.Term != ir.TermJump && step.Term != ir.TermTailCall && step.Term != ir.TermSwitch && step.Term != ir.TermResume {
+	if step.Term == ir.TermBranch || step.Term == ir.TermReturn {
 		if err := value(step.Result, "Result"); err != nil {
 			return err
 		}
@@ -1602,6 +1632,12 @@ func (c *streamChecker) step(step *ir.ControlStep, b int32, parameters int) erro
 		edge(step.To, step.Args)
 		for _, l := range step.Cases {
 			edge(l, step.Args)
+		}
+	default:
+		if step.Term == ir.TermAccess {
+			edge(step.To, step.Args)
+			edge(step.Other, step.OtherArgs)
+			c.accesses = append(c.accesses, checkAccess{block: b, value: int32(step.End - 1), to: int32(step.To), other: int32(step.Other)})
 		}
 	}
 	return nil
@@ -1850,7 +1886,45 @@ func (c *streamChecker) finish() error {
 	if c.params > 0 && incoming[0] != 0 {
 		return checkInvalid(-1, 0, "an edge enters the entry block, which reads the %d entry parameters", c.params)
 	}
+	if err := c.faultEdges(block, incoming); err != nil {
+		return err
+	}
 	return c.dominance(labels)
+}
+
+// checkFaultingAccess is ir's faultingAccess: o may end a TermAccess
+// segment.
+func checkFaultingAccess(o ir.Opcode) bool {
+	switch o {
+	case ir.OpLoad8, ir.OpLoad16, ir.OpLoad32, ir.OpLoad64, ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpStore64, ir.OpVLoad, ir.OpVStore:
+		return true
+	}
+	return false
+}
+
+// faultEdges checks, as ir's Validate, that each access step's
+// continuation is entered by that step alone and is not the entry, and
+// that only fault edges enter a block that reads OpFaultAddress; incoming
+// counts the edges into each block.
+func (c *streamChecker) faultEdges(block func(int32) int32, incoming []int) error {
+	for _, a := range c.accesses {
+		if to := block(a.to); incoming[to] != 1 || to == block(a.other) || to == 0 {
+			return checkInvalid(-1, 0, "segment %d: an access step's continuation label %d must have no other incoming edge and not be the entry", a.block, a.to)
+		}
+	}
+	if len(c.faultReads) == 0 {
+		return nil
+	}
+	faults := make([]int, len(incoming))
+	for _, a := range c.accesses {
+		faults[block(a.other)]++
+	}
+	for _, b := range c.faultReads {
+		if incoming[b] != faults[b] {
+			return checkInvalid(-1, 0, "block %d reads OpFaultAddress but an edge other than a fault edge enters it", b)
+		}
+	}
+	return nil
 }
 
 // finishSingle checks a function of one returning segment, which has no
@@ -2062,8 +2136,23 @@ func (c *streamChecker) dominance(labels int) error {
 		}
 		return b == a
 	}
+	// An access's value is defined on its normal edge, at the start of
+	// its continuation's block.
+	var accessTo map[int32]int32
+	for _, a := range c.accesses {
+		if accessTo == nil {
+			accessTo = make(map[int32]int32, len(c.accesses))
+		}
+		accessTo[a.value] = c.binding[a.to] - 1
+	}
 	for _, u := range c.uses {
-		if dominates(int32(c.blockOf(int(u.value))), u.block) {
+		def := int32(c.blockOf(int(u.value)))
+		if accessTo != nil {
+			if to, ok := accessTo[u.value]; ok {
+				def = to
+			}
+		}
+		if dominates(def, u.block) {
 			continue
 		}
 		if u.at >= 0 {
@@ -2224,4 +2313,26 @@ func (c *streamChecker) callResult(index int, ins *ir.Instruction, width uint8) 
 // halves of a 128-bit integer.
 func integerPairWords(words []abi.Word) bool {
 	return len(words) == 2 && words[0] == abi.Word{Bits: 64} && words[1] == abi.Word{Bits: 64}
+}
+
+// faultAddress is ir's validateFaultAddress for OpFaultAddress ins at index
+// of block b; finish checks the edges into b.
+func (c *streamChecker) faultAddress(index int, ins *ir.Instruction, width uint8, b int32) error {
+	o := ins.Op
+	if ins.Type != (ir.Type{}) && ins.Type != (ir.Type{Kind: ir.ScalarKind, Lanes: 1, LaneBits: width}) {
+		return checkInvalid(index, o, "Type disagrees with the scalar width")
+	}
+	if !checkAddressWidth(width) {
+		return checkInvalid(index, o, "OpFaultAddress needs the pointer width, native, 32 or 64 bits, not %d", width)
+	}
+	if b == 0 {
+		return checkInvalid(index, o, "OpFaultAddress outside a block that fault edges enter")
+	}
+	for k := int(c.blocks[b].start); k < index; k++ {
+		if c.val(k).op != ir.OpLabelParam {
+			return checkInvalid(index, o, "OpFaultAddress must be its block's first instruction after its label parameters")
+		}
+	}
+	c.faultReads = append(c.faultReads, b)
+	return nil
 }

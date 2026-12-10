@@ -196,6 +196,18 @@ const (
 	// delivering the value Args[1], when the key Args[2] matches the one the
 	// record was filled with, and traps otherwise. It never falls through.
 	TermResume
+	// Faulting accesses (§4.13).
+	//
+	// TermAccess ends a segment with its last instruction, a load or store
+	// (OpLoad8 to OpLoad64, OpStore8 to OpStore64, OpVLoad or OpVStore).
+	// Control continues at To with Args when the access completes, and at
+	// Other with OtherArgs when it faults and the program's signal handler
+	// resumes the function at the access's fault target
+	// (compile.Unit.FaultTable). The fault edge leaves before the access:
+	// the access's value is not defined on it, so OtherArgs cannot pass it,
+	// and it may be used only in To's block, which no other edge enters, and
+	// in the blocks To's block dominates.
+	TermAccess
 )
 
 // ControlStep names a label or a terminated instruction segment.
@@ -215,6 +227,8 @@ const (
 // or -1.
 // TermResume uses Args only: the record, the value and the key. Its Result
 // is 0 or -1.
+// TermAccess uses To/Args and Other/OtherArgs for its continuation and its
+// fault edge; its Result is 0 or -1.
 //
 // Edge destinations not used by the terminator must be 0 or -1, and unused
 // argument lists, Predicate, Values and ResultParts must be empty. Validation
@@ -269,7 +283,10 @@ func controlStepFieldRule(step *ControlStep) string {
 	if step.Term == TermResume && (len(step.Args) != 3 || !unset(step.To) || !unset(step.Result)) {
 		return "resume without exactly a record, a value and a key, or with an edge or a Result"
 	}
-	if step.Term != TermBranch && (step.Predicate != nil || len(step.Values) != 0 || len(step.OtherArgs) != 0 || !unset(step.Other)) {
+	if step.Term == TermAccess && (step.Predicate != nil || len(step.Values) != 0 || !unset(step.Result)) {
+		return "predicate or Result on an access step"
+	}
+	if step.Term != TermBranch && step.Term != TermAccess && (step.Predicate != nil || len(step.Values) != 0 || len(step.OtherArgs) != 0 || !unset(step.Other)) {
 		return "branch-only fields on non-branch terminator"
 	}
 	if step.Term == TermReturn && (len(step.Args) != 0 || !unset(step.To)) {

@@ -484,6 +484,31 @@ The frame address is the CFA that `Unit.FrameTable` describes ([frame tables](fr
 - A hint is ordered (§8). It is never removed, runs once each time control reaches it, and keeps its place among the other ordered instructions. Pure instructions may be evaluated on either side of it. It is not a call: it clobbers no register and expires no Data view.
 - Other values of `Imm` are invalid.
 
+### 4.13 Faulting accesses
+
+A *faulting access* is a load or store whose fault the program handles itself: when it faults, the program's own signal handler resumes the function at a handler block instead of letting the fault kill the process. The access ends its segment with a `TermAccess` (§5.1), whose `To` edge is taken when the access completes and whose `Other` edge, the *fault edge*, is taken when it faults. Lowering records where each access lies and where its fault edge starts in the unit's fault table (`compile.Unit.FaultTable`); nyanjit installs no signal handler. [Fault tables](fault-tables.md) gives the table, the handler's contract and the reference handler.
+
+| Opcode | Operands | Result | Semantics |
+|---|---|---|---|
+| `OpFaultAddress` | none | scalar `w`, the native width | The native word the signal handler that resumed the function placed in the fault table's `AddressRegister`: by contract the fault address, `siginfo`'s `si_addr`. |
+
+**The access.** The last instruction of a `TermAccess` segment is `OpLoad8`, `OpLoad16`, `OpLoad32`, `OpLoad64`, `OpStore8`, `OpStore16`, `OpStore32`, `OpStore64`, `OpVLoad` or `OpVStore`, with any byte order and alignment its opcode accepts. Atomics and `OpStorePointer` cannot end one. The Builders spell it `OnFault(handler)` right after the access, which ends the block there and continues in a fresh block; `ProgramBuilder.Access(from, next, nextArgs, onFault, faultArgs)` ends a block with one.
+
+**The fault edge leaves before the access.** On the fault edge the access's value does not exist, so `OtherArgs` cannot pass it and only `To`'s block and the blocks it dominates may use it (§6). Several accesses may share a handler; values defined before an access are usable in the handler where the access's block dominates it, as for any edge.
+
+**What the handler sees.**
+
+- Every value live into the handler block (used there or passed in `OtherArgs`) and every Var has its value at the access: Sets before the access happened, Sets after it did not.
+- A faulting load wrote nothing the program can see.
+- A faulting store wrote nothing when the access lies in one page. A store that crosses into an inaccessible page, a vector store, and a store a target splits (an unaligned 16- or 32-bit store on riscv64 without `Aligned`, a 64-bit store on 386) may have written any of its bytes that lie in accessible memory; all other memory is unchanged. This is what the architectures permit for such stores in hardware.
+- `OpFaultAddress` returns what the resuming handler wrote into `AddressRegister`; the contract asks for `si_addr` unchanged, at the kernel's precision.
+
+`OpFaultAddress` must be the first instruction of its block after any `OpLabelParam`, in a block that only fault edges enter. Its width is native, 32 or 64 bits, and lowering requires the target's pointer width (`ErrBackendLimit` otherwise), as for frame values (§4.10).
+
+**Ordering.** The access is an ordered instruction like any load or store (§8): nothing after it in program order executes before it faults, and lowering never moves, merges or drops it, even when its value is unused.
+
+**Where they are supported.** The baseline engine lowers faulting accesses on every target, at both tiers, in every context but `ContextGoManaged`, hardened or not; a Go-managed function returns an error wrapping `ErrUnsupported`. As with checkpoints (§4.9), a program with one never takes the SSA pipeline and `compile.Emitter` refuses it. A vector access is supported where lowering keeps it one native 128-bit instruction (arm64, amd64, loong64, ppc64le); an access that lowering would split into several (no native vectors on 386 and riscv64, a `TierBaseline` Stream, which scalarizes vectors lane by lane, or the allocation-check build) returns an error wrapping `ErrUnsupported`. No access lies in an async-safe range (§7.1), which only `ContextGoManaged` functions have. The IR interpreter (`instrument/irinterp`) asks `Options.Fault` before each such access whether it faults.
+
 ## 5. Blocks and control flow
 
 ### 5.1 Structure
@@ -518,6 +543,7 @@ Each `ControlStep` is either a label or a segment.
 | `TermTailCall` | `Args` | Call the native address `Args[0]` with `Args[1:]` through the C ABI, as `OpCallC` does, and return the callee's integer result as the function's own; the callee reuses the caller's frame. `Args[0]` is a 32- or 64-bit scalar and each argument a scalar of at most 64 bits. `Result` is ignored. A program with a tail call returns scalars, never `ResultParts`. |
 | `TermSwitch` | `Selector`, `Cases`, `To`, `Args` | Continue at `Cases[Selector]` when `Selector` is below `len(Cases)`, and at `To` otherwise; every edge passes `Args`. |
 | `TermResume` | `Args` | Resume the record at `Args[0]` with the value `Args[1]` and the key `Args[2]` (§4.9): its `OpCheckpoint` returns again, or its `OpCheckpointStart` entry is called. It never falls through. `Args` holds exactly these three native-width scalars, the key is not an `OpConst`, and `Result` is 0 or -1. |
+| `TermAccess` | `To`/`Args`, `Other`/`OtherArgs` | The segment's last instruction is a load or store (§4.13). Continue at `To` with `Args` when it completes, and at `Other` with `OtherArgs` when it faults and the program's signal handler resumes the function at its fault target. The fault edge leaves before the access. `To`'s block has no other incoming edge and is not the entry, `To` differs from `Other`, `Predicate` and `Values` are empty, and `Result` is 0 or -1. |
 
 Fields a terminator doesn't use must be empty. Unused label fields must be 0 or -1. `Result` is ignored on jumps. Every return of a program returns as many values.
 
@@ -527,7 +553,7 @@ Fields a terminator doesn't use must be empty. Unused label fields must be 0 or 
 
 ### 5.2 Blocks and label parameters
 
-**Blocks.** A block is a segment together with the label steps that precede it. The entry block is the first segment, and the first step's label is the entry label. Edges come from `TermJump` (`To`), `TermBranch` (`To` and `Other`) and `TermSwitch` (`To` and each of `Cases`); `TermReturn`, `TermTailCall` and `TermResume` have none.
+**Blocks.** A block is a segment together with the label steps that precede it. The entry block is the first segment, and the first step's label is the entry label. Edges come from `TermJump` (`To`), `TermBranch` and `TermAccess` (`To` and `Other`) and `TermSwitch` (`To` and each of `Cases`); `TermReturn`, `TermTailCall` and `TermResume` have none.
 
 **Label parameters** are SSA block parameters. A label with `Params[l] > 0` receives, along every incoming edge, exactly `Params[l]` arguments. Each argument's type must equal the parameter's type: `ParamTypes[l][i]`, or `Scalar(ParamBits[l][i])`. Inside the block, `OpLabelParam` with `Imm == i` reads parameter `i`. Its type must equal the parameter's type, and for a mask parameter `Bits` is 64. Phis map directly onto label parameters.
 
@@ -584,6 +610,7 @@ Values cross blocks by dominance.
   - a step's `Values`, `Args`, `OtherArgs`, `Result`, `ResultParts` and `Selector`;
   - predicate operands;
   - scope `Exports`.
+- **Faulting accesses.** The value of the access that ends a `TermAccess` segment (§4.13) is defined on its normal edge only, as if at the start of `To`'s block, which that edge alone enters. It may be used in `To`'s block and in the blocks `To`'s block dominates, never on the fault edge or in the handler, even where the access's block dominates the handler. The access's other values follow the ordinary rule.
 - **Merges.** A value defined in one arm of a branch doesn't dominate the merge block. Keep it in a Var, or, in raw IR, pass it as a label argument.
 - **Allowed shapes.** Irreducible control flow (loops with several entries) is supported, and so are critical edges: a `TermBranch` whose edges both pass arguments. Block parameters and dominance-scoped values mix freely: a label parameter is itself a value defined in its block.
 - **Lowering.** Lowering passes cross-block values through internal label parameters: it computes where each such value is live and appends a parameter for it to every block that needs it. Programs without cross-block uses lower exactly as they did before this rule. In an unreachable block, references to values from other blocks, and the arguments it would pass along its edges, become zero values of the right type; that code never runs. `Unit.RegisterScopes` still reports source value IDs.
@@ -606,7 +633,7 @@ A `ScopeExit{ID, Parent, Enter, Position, Hidden, Exports, AsyncSafe}` describes
 | `Position` | One past the scope's `OpScopeLeave`, whose `Imm` is `ID`. `Enter < Position <= len(Instructions)`. Exits are listed in nondecreasing `Position`. |
 | `Hidden` | Values that cease to be visible at the exit. Metadata only; see §6. |
 | `Exports` | Values that stay usable after the exit. Lowering materializes them at the leave boundary. |
-| `AsyncSafe` | In a `ContextGoManaged` function, lets the Go runtime preempt the scope's code asynchronously; nested scopes inherit it. Lowering makes safe the code of each block that lies wholly inside the scope, except frame entry and exit, write-barrier fast paths and out-of-line paths, and may leave the rest unsafe (see README, Go runtime contract). Ignored in other contexts. A marked scope's `Enter` and `Position - 1` must hold its `OpScopeEnter` and `OpScopeLeave`. |
+| `AsyncSafe` | In a `ContextGoManaged` function, lets the Go runtime preempt the scope's code asynchronously; nested scopes inherit it. Lowering makes safe the code of each block that lies wholly inside the scope, except frame entry and exit, write-barrier fast paths and out-of-line paths, and may leave the rest unsafe (see README, Go runtime contract). Ignored in other contexts, so no faulting access (§4.13), which `ContextGoManaged` refuses, is in an async-safe range. A marked scope's `Enter` and `Position - 1` must hold its `OpScopeEnter` and `OpScopeLeave`. |
 
 **Nesting.** `OpScopeEnter`/`OpScopeLeave` pairs must nest properly in instruction order: an enter's scope has the current innermost scope as its parent, a leave closes the innermost scope, and every scope is closed by the end. Leaving a scope belongs to the segment whose `[LeaveStart, LeaveEnd)` covers its `ScopeExit`.
 
@@ -674,6 +701,7 @@ For defined inputs, these transformations are unobservable except for floating-p
 - atomic memory orders, and the address and operand widths of atomics;
 - checkpoints: operand counts, one pointer width (native, 32 or 64 bits), and a key that is not an `OpConst` (§4.9).
 - frame values: no operands and a native, 32-bit or 64-bit width (§4.10).
+- faulting accesses (§4.13): a `TermAccess` segment is nonempty and ends with a plain load or store (not an atomic or `OpStorePointer`); its `OtherArgs` do not pass the access's value; `To`'s block has exactly one incoming edge, differs from `Other`'s and is not the entry; the access's value is used only in blocks `To`'s block dominates; `OpFaultAddress` has a native, 32-bit or 64-bit width, comes first in its block after any `OpLabelParam`, needs `Control`, and only fault edges enter its block, which is not the entry.
 - native values (§3.1): where they are accepted, native only with native, shift counts below 32, and `HostPointerBits` of 0, 32 or 64.
 
 **Errors.**
@@ -690,7 +718,8 @@ For defined inputs, these transformations are unobservable except for floating-p
 - call and syscall argument limits;
 - immediate ranges;
 - stack area alignment and address width, and the Go-managed rules on returns and calls (§4.5);
-- native widths (§3.1): resolution checks native immediates against 32 bits and `HostPointerBits` against the target; fixed checkpoint and frame-value widths must be the target's pointer width (`ErrBackendLimit`).
+- native widths (§3.1): resolution checks native immediates against 32 bits and `HostPointerBits` against the target; fixed checkpoint, frame-value and `OpFaultAddress` widths must be the target's pointer width (`ErrBackendLimit`);
+- faulting accesses (§4.13): `ContextGoManaged` and accesses lowering would split return `ErrUnsupported`.
 
 ## 10. Backend limits
 

@@ -287,6 +287,10 @@ type baselineEngine struct {
 	// order, with it; OpCallResult projections follow those of several
 	// result words (multiCall).
 	multiCalls []bMultiCall
+
+	// fault holds the faulting accesses (fault_access.go). It comes last,
+	// so that the fields before it keep their offsets.
+	fault baselineFaults
 }
 
 // archID values: targets whose hot paths the engine calls directly.
@@ -391,6 +395,7 @@ func (e *baselineEngine) reset() {
 	e.seqs = e.seqs[:0]
 	e.seqTarget = sequence.Target{}
 	e.frameValues, e.frameAddress = false, false
+	e.fault.reset()
 }
 
 // baselineDecayRecords is the record capacity (256 KiB of records) above
@@ -479,6 +484,8 @@ var baselineShapes = func() (s [256]opShape) {
 	set(0, 0, false, true, ir.OpStackAddress)
 	// Frame values (frame_values.go).
 	set(0, 0, false, true, ir.OpReturnAddress, ir.OpFrameAddress)
+	// The fault address (fault_access.go).
+	set(0, 0, false, true, ir.OpFaultAddress)
 	// Prefetch (§10).
 	set(1, 0, false, false, ir.OpPrefetch)
 	set(2, 0, false, true, ir.OpCompare) // w7 cmp
@@ -558,7 +565,7 @@ func (e *baselineEngine) segment(seg *ir.Segment) error {
 		return baselineInvalid(-1, 0, "segment base %d does not continue at %d", seg.Base, base)
 	}
 	step := &seg.Step
-	if step.IsLabel || step.Term > ir.TermReturn && step.Term != ir.TermTailCall && step.Term != ir.TermSwitch && step.Term != ir.TermResume {
+	if step.IsLabel || step.Term > ir.TermAccess {
 		return baselineInvalid(-1, 0, "segment %d does not end with a jump, branch, return, switch, tail call or resume", len(e.blocks))
 	}
 	if step.Start != base || step.End != base+len(seg.Code) {
@@ -657,6 +664,14 @@ func (e *baselineEngine) segment(seg *ir.Segment) error {
 			}
 			e.args = append(e.args, e.alias(uint32(v)))
 		}
+	}
+	if step.Term == ir.TermAccess {
+		// The access as it arrived, before any scalarization.
+		access := ir.Opcode(0)
+		if len(source.Code) != 0 {
+			access = source.Code[len(source.Code)-1].Op
+		}
+		return e.accessTerminator(b, step, access)
 	}
 	return e.terminator(b, step)
 }
@@ -860,6 +875,10 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		}
 	case ir.OpReturnAddress, ir.OpFrameAddress:
 		if err := e.frameValue(id, ins); err != nil {
+			return err
+		}
+	case ir.OpFaultAddress:
+		if err := e.faultAddress(id, ins); err != nil {
 			return err
 		}
 	case ir.OpPrefetch:

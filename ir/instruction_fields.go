@@ -31,7 +31,7 @@ const (
 	checkLoad64
 	checkLoad8
 	checkVariable
-	checkLabelParameter
+	checkBlock // OpLabelParam, OpFaultAddress: needs Control
 	checkParameter
 )
 
@@ -41,7 +41,7 @@ var instructionFieldRules = func() [opcodeEnd]instructionFields {
 		flags := fieldA
 		switch op {
 		case OpParam, OpLabelParam, OpConst, OpGet, OpScopeEnter, OpScopeLeave, OpVConst, OpVZero, OpSyscall, OpCallC, OpCallGo, OpFence, OpCheckpointStart,
-			OpReturnAddress, OpFrameAddress:
+			OpReturnAddress, OpFrameAddress, OpFaultAddress:
 			flags &^= fieldA
 		case OpStackAddress, OpHint:
 			flags = fieldImm
@@ -105,9 +105,11 @@ var instructionFieldRules = func() [opcodeEnd]instructionFields {
 		case OpGet, OpSet, OpScopeEnter, OpScopeLeave:
 			flags |= checkVariable
 		case OpLabelParam:
-			flags |= checkLabelParameter
+			flags |= checkBlock
 		case OpParam:
 			flags |= checkParameter
+		case OpFaultAddress:
+			flags |= checkBlock
 		}
 		rules[op] = flags
 	}

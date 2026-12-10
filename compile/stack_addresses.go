@@ -1199,6 +1199,9 @@ func (s *baselineStackSource) stackBlock(b int, c *stackAddressCheck) (int, int)
 	switch blk.term {
 	case ir.TermJump:
 		edge(blk.to, blk.argStart, blk.nArgs)
+	case ir.TermAccess:
+		edge(blk.to, blk.argStart, blk.nArgs)
+		edge(blk.other, blk.argOther, blk.nOther)
 	case ir.TermBranch:
 		edge(blk.to, blk.argStart, blk.nArgs)
 		edge(blk.other, blk.argOther, blk.nOther)

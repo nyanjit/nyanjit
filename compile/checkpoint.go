@@ -50,20 +50,32 @@ func checkpointUnsupported(what string) error {
 	return unsupportedf("%s is lowered only by the baseline engine", what)
 }
 
-// checkpointCode returns checkpointUnsupported for the first checkpoint or
-// frame value (frame_values.go) in code or the steps, or nil.
+// checkpointCode returns checkpointUnsupported for the first checkpoint,
+// frame value (frame_values.go) or faulting access (fault_access.go) in
+// code or the steps, or nil.
 func checkpointCode(code []ir.Instruction, steps []ir.ControlStep) error {
 	for i := range code {
-		if isCheckpoint(code[i].Op) || isFrameValue(code[i].Op) {
-			return checkpointUnsupported(code[i].Op.String())
+		// OpCheckpoint, OpCheckpointStart, OpReturnAddress and
+		// OpFrameAddress are consecutive.
+		if o := code[i].Op; o >= ir.OpCheckpoint && o <= ir.OpFrameAddress || o == ir.OpFaultAddress {
+			return checkpointUnsupported(o.String())
 		}
 	}
 	for i := range steps {
-		if !steps[i].IsLabel && steps[i].Term == ir.TermResume {
-			return checkpointUnsupported("TermResume")
+		if s := &steps[i]; !s.IsLabel && s.Term >= ir.TermResume {
+			return checkpointStepUnsupported(s.Term)
 		}
 	}
 	return nil
+}
+
+// checkpointStepUnsupported is checkpointUnsupported for a TermResume or a
+// TermAccess.
+func checkpointStepUnsupported(term ir.ControlTerm) error {
+	if term == ir.TermAccess {
+		return checkpointUnsupported("TermAccess")
+	}
+	return checkpointUnsupported("TermResume")
 }
 
 // programCheckpoints is checkpointCode for a whole program.
@@ -421,7 +433,8 @@ func encodeSequence(seqs []bSequence, a machine.Assembler, p *bPhys, pc int) err
 }
 
 // programHasCheckpoints reports whether p has a checkpoint operation, a
-// TermResume or a frame value, which only the engine lowers.
+// TermResume, a frame value or a faulting access, which only the engine
+// lowers.
 func programHasCheckpoints(p *ir.Program) bool { return programCheckpoints(p) != nil }
 
 // programInputCheckpoints is programHasCheckpoints for a program not yet

@@ -226,7 +226,7 @@ func (pb *ProgramBuilder) terminate(from Block, term ControlTerm, edges [2]Block
 	switch term {
 	case TermJump, TermSwitch:
 		targets = 1
-	case TermBranch:
+	case TermBranch, TermAccess:
 		targets = 2
 	}
 	if term == TermTailCall && !pb.checkValues("tail call operand", args[0]) ||
@@ -370,6 +370,13 @@ func (pb *ProgramBuilder) Resume(block Block, record, value, key int) {
 	pb.terminate(block, TermResume, [2]Block{}, [2][]int{{record, value, key}}, nil, nil)
 }
 
+// Access ends from, whose last instruction must be a load or store, with a
+// TermAccess: next (with nextArgs) when the access completes, onFault (with
+// faultArgs) when it faults. next must have no other incoming edge.
+func (pb *ProgramBuilder) Access(from, next Block, nextArgs []int, onFault Block, faultArgs []int) {
+	pb.terminate(from, TermAccess, [2]Block{next, onFault}, [2][]int{nextArgs, faultArgs}, nil, nil)
+}
+
 // predicateValues returns the operands of predicate in first-use order,
 // without duplicates.
 func predicateValues(root *PredicateExpr) ([]int, error) {
@@ -437,7 +444,7 @@ func (pb *ProgramBuilder) Seal() (*SealedProgram, error) {
 		switch block.term {
 		case TermJump:
 			targets = 1
-		case TermBranch:
+		case TermBranch, TermAccess:
 			targets = 2
 		case TermSwitch:
 			targets = 1 + len(block.cases)
@@ -563,6 +570,9 @@ func (pb *ProgramBuilder) Seal() (*SealedProgram, error) {
 			step.Values = remapAll(values)
 			step.Result = step.Values[0]
 			step.Predicate = copyPredicateWith(block.pred, remap)
+		case TermAccess:
+			step.To, step.Args = label[block.to[0]], remapAll(block.args[0])
+			step.Other, step.OtherArgs = label[block.to[1]], remapAll(block.args[1])
 		case TermSwitch:
 			step.To, step.Args, step.Result = label[block.to[0]], remapAll(block.args[0]), 0
 			step.Selector = remap(block.selector)

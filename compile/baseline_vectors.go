@@ -225,7 +225,13 @@ func (v *baselineVectors) segment(e *baselineEngine, seg *ir.Segment, from int) 
 		if step.Args, err = v.scalars(step.Args, end, "resume operand", false); err != nil {
 			return nil, err
 		}
-	case ir.TermJump, ir.TermBranch, ir.TermSwitch:
+	case ir.TermJump, ir.TermBranch, ir.TermSwitch, ir.TermAccess:
+		if step.Term == ir.TermAccess && len(seg.Code) != 0 {
+			// The access stays one instruction, the segment's last.
+			if at := l.boundary[end-1]; step.End != at+1 || v.out.Instructions[at].Op != seg.Code[len(seg.Code)-1].Op {
+				return nil, splitAccessError(seg.Code[len(seg.Code)-1].Op)
+			}
+		}
 		if step.Term == ir.TermSwitch {
 			var ok bool
 			if step.Selector, ok = v.scalar(step.Selector, end); !ok {

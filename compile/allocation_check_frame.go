@@ -33,7 +33,16 @@ type allocationFrameOp struct {
 	// managedCall a call of a Go-managed function, which may move the
 	// goroutine stack.
 	slotAddress, managedCall bool
+	// faultEntry marks a fault target, where the resuming signal handler
+	// leaves the fault address in the carrier register, and faultRead a
+	// reload of the fault slot (fault_access.go), which must hold it.
+	faultEntry, faultRead bool
 }
+
+// faultToken is the token of the fault address a resuming signal handler
+// passes.
+const faultToken int16 = 30000
+
 type allocationFrameState struct {
 	regs  [256]int16
 	highs [256]int16
@@ -181,6 +190,7 @@ func checkBaselineAllocationFrame(e *baselineEngine, code []bPhys, slots int) er
 				o.words = 1
 			}
 		case pkReload:
+			o.faultRead = e.fault.slot >= 0 && p.imm == uint64(e.fault.slot)
 			o.rawStorage = e.target.architecture == "386" && p.w == 0 && p.a >= fpBase
 			o.ins.Op = machine.OpReload
 			o.ins.Slot = int(p.imm) * 2
@@ -238,6 +248,19 @@ func checkBaselineAllocationFrame(e *baselineEngine, code []bPhys, slots int) er
 		case pkData:
 			o.ins.Op = machine.OpLiteralData
 		}
+	}
+	// Each faulting access's fault edge leaves from its start label, with
+	// the state before the access, to its fault target.
+	carrier := reg(e.faultCarrier())
+	for _, f := range e.fault.entries {
+		start, ok := labels[uint64(f.start)]
+		to, found := labels[uint64(f.target)]
+		if !ok || !found {
+			return fmt.Errorf("%w: %s: fault entry %+v has no labels", errAllocationCheck, e.target.architecture, f)
+		}
+		ops[start].targets = append(ops[start].targets, to)
+		ops[to].faultEntry = true
+		ops[to].ins.A = carrier
 	}
 	allocationCheckTotals.baselineFrames.Add(1)
 	allocationCheckTotals.baselinePhysical.Add(uint64(len(code)))
@@ -373,6 +396,9 @@ func checkAllocationFrame(target machineTarget, ops []allocationFrameOp, slots i
 			default:
 				address = o.slotAddress
 			}
+			if o.faultEntry {
+				st.regs[p.A], st.highs[p.A] = faultToken, 0
+			}
 			if o.managedCall {
 				for j, a := range st.addressSlots {
 					if a == frameAddress {
@@ -417,6 +443,9 @@ func checkAllocationFrame(target machineTarget, ops []allocationFrameOp, slots i
 					} else if st.slots[j] != tok {
 						tok = 0
 					}
+				}
+				if o.faultRead && tok != faultToken {
+					return fail(i, fmt.Sprintf("slot %d", p.Slot), "the fault address the resuming handler passed")
 				}
 				st.regs[p.A] = tok
 				st.highs[p.A] = 0

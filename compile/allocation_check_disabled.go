@@ -76,8 +76,9 @@ func allocationCallOp(physicalInsn) bool                            { return fal
 
 type allocationBaselineCheck struct{}
 
-func (*baselineEngine) resetAllocationContracts()      {}
-func (*baselineEngine) allocationRecord(uint32)        {}
-func (*baselineEngine) recordAllocationContract(bPhys) {}
+func (*baselineEngine) resetAllocationContracts()           {}
+func (*baselineEngine) allocationRecord(uint32)             {}
+func (*baselineEngine) recordAllocationContract(bPhys)      {}
+func (*baselineEngine) checkFaultEdge(int32, []bPhys) error { return nil }
 
 func (*allocationEdgeChecker) checkEntry(*allocationSnapshot) {}

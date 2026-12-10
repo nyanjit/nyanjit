@@ -38,7 +38,7 @@ var nativeOperations = func() (t [256]bool) {
 		OpDiv, OpDivSigned, OpRem, OpRemSigned,
 		OpMinSigned, OpMinUnsigned, OpMaxSigned, OpMaxUnsigned,
 		OpAtomicLoad, OpAtomicStore, OpAtomicAdd, OpAtomicAnd, OpAtomicOr, OpAtomicXor, OpAtomicSwap, OpAtomicCompareSwap,
-		OpStackAddress, OpReturnAddress, OpFrameAddress, OpCheckpoint,
+		OpStackAddress, OpReturnAddress, OpFrameAddress, OpFaultAddress, OpCheckpoint,
 		OpSyscall, OpCallC, OpCallGo, OpCallResult,
 	} {
 		t[o] = true

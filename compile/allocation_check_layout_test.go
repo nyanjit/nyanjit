@@ -141,6 +141,9 @@ type originalBaselineEngine struct {
 
 	resultWords int
 	multiCalls  []bMultiCall
+
+	// Faulting accesses (fault_access.go).
+	fault baselineFaults
 }
 
 func TestAllocationCheckerDisabledProgramLayout(t *testing.T) {

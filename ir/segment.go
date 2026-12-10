@@ -36,7 +36,8 @@ type Segment struct {
 	// ScopeExits whose Leave lies in this segment, in order.
 	ScopeExits []ScopeExit
 	// Step ends the segment with TermJump, TermBranch, TermReturn,
-	// TermTailCall, TermSwitch or TermResume. It is never a label step.
+	// TermTailCall, TermSwitch, TermResume or TermAccess. It is never a
+	// label step.
 	Step ControlStep
 	// ParameterTypes is set on the first segment only, as for
 	// Program.ParameterTypes.

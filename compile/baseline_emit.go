@@ -71,6 +71,10 @@ type baselineUnit struct {
 	// sequences are the engine's checkpoint sequences (pkSequence) and jump
 	// tables (pkJumpTable).
 	sequences []bSequence
+	// faults are the fault table's entries (fault_access.go), or nil. A
+	// pointer keeps the unit's storage in its size class
+	// (TestBaselineUnitSizeClass).
+	faults *[]bFault
 	// splitSlow is the label of a Go-managed function's split prologue
 	// slow path (split_prologue.go), or -1.
 	splitSlow  int32
@@ -83,6 +87,10 @@ type baselineUnit struct {
 	paramTypes []reflect.Type
 	finalizers backend.Finalizers
 	boundary   callableBoundary
+	native     bool
+	// pointerLive: a WordPointer entry parameter is live across a call
+	// (pointer_words.go), which Bind's CallGo targets refuse.
+	pointerLive bool
 	// architecture, entry and facts are what the report is built from:
 	// the frame part a Template needs with the unit, the rest on first use.
 	architecture     string
@@ -91,7 +99,6 @@ type baselineUnit struct {
 	vectorOperations []abi.VectorOperation
 	reportOnce       sync.Once
 	report           abi.Report
-	native           bool
 	// program is the source a TierOptimized unit was lowered from, for
 	// RegisterScopes, nil at TierBaseline, which does not report register
 	// scopes. A Stream's is its recording, unsealed but checked, whose
@@ -106,10 +113,6 @@ type baselineUnit struct {
 	template     *execution.Template
 	templateErr  error
 	managed      baselineGoTargets
-
-	// pointerLive: a WordPointer entry parameter is live across a call
-	// (pointer_words.go), which Bind's CallGo targets refuse.
-	pointerLive bool
 }
 
 // unit runs analysis, allocation and emission and returns the Unit.
@@ -485,7 +488,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	*u = baselineUnit{
 		options: e.options, arch: e.arch, m: e.m, architecture: e.target.architecture,
 		phys: slices.Clone(pro), labels: slices.Clone(s.labels), symbols: slices.Clone(e.symbols),
-		pool: slices.Clone(s.pool), poolBase: s.poolBase, tableBase: s.tableBase, vshuffles: slices.Clone(e.vshuffles), sequences: slices.Clone(e.seqs),
+		pool: slices.Clone(s.pool), poolBase: s.poolBase, tableBase: s.tableBase, vshuffles: slices.Clone(e.vshuffles), sequences: slices.Clone(e.seqs), faults: e.fault.table(),
 		code: out.Bytes(), relocs: slices.Clone(out.Relocations()),
 		arity: len(e.params), paramTypes: e.paramTypes, finalizers: e.finalizers, boundary: e.f.Context.boundary(), native: e.target.native,
 		entry: entry, splitSlow: -1, pointerLive: e.pointerLive,

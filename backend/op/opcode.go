@@ -334,6 +334,11 @@ const (
 	// instruction that reads and writes no register, flag or memory the
 	// program can observe. It is ordered and defines no value.
 	OpHint
+	// OpFaultAddress, the first instruction of a block that only fault edges
+	// (ir.TermAccess Other edges) enter, returns the native word the signal
+	// handler that resumed the function placed in the fault table's
+	// AddressRegister: by contract the fault address, siginfo's si_addr.
+	OpFaultAddress
 
 	opcodeEnd // Keep last: the exclusive upper bound of valid opcodes.
 )
@@ -462,6 +467,7 @@ func (op Opcode) String() string {
 		OpStorePointer:           "OpStorePointer",
 		OpCallResult:             "OpCallResult",
 		OpHint:                   "OpHint",
+		OpFaultAddress:           "OpFaultAddress",
 	}
 	if int(op) < len(names) && names[op] != "" {
 		return names[op]

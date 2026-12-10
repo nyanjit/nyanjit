@@ -89,6 +89,11 @@ type Options struct {
 	// than the process's, stack areas, memory operations, atomics and pointer
 	// stores return ErrUnsupported.
 	PointerBits uint8
+	// Fault, when set, is asked before each access that ends an
+	// ir.TermAccess segment whether it faults: when it reports so, the
+	// access does not happen, control takes the fault edge, and
+	// OpFaultAddress returns faultAddress. Without it no access faults.
+	Fault func(address uint64, bytes int, write bool) (faultAddress uint64, faulted bool)
 }
 
 // Result is a program's return value.
@@ -183,6 +188,9 @@ type machine struct {
 	// its OpCallResults read.
 	results     []uint64
 	resultTaint taint
+	// faultAddress is what Options.Fault returned for the last access
+	// that faulted, which OpFaultAddress reads.
+	faultAddress uint64
 }
 
 // Run executes program with the given entry arguments, one per OpParam in
@@ -362,11 +370,22 @@ func (m *machine) run() error {
 	current := segment[control.Steps[0].Label]
 	for {
 		step := &control.Steps[current]
-		if err := m.execute(step.Start, step.End); err != nil {
+		end := step.End
+		if step.Term == ir.TermAccess {
+			// The access runs after the fault check.
+			end--
+		}
+		if err := m.execute(step.Start, end); err != nil {
 			return err
 		}
 		to, args := step.To, step.Args
 		switch step.Term {
+		case ir.TermAccess:
+			if m.faults(end) {
+				to, args = step.Other, step.OtherArgs
+			} else if err := m.execute(end, step.End); err != nil {
+				return err
+			}
 		case ir.TermReturn:
 			return m.finish(step.Result, step.ResultParts)
 		case ir.TermTailCall:
@@ -392,6 +411,37 @@ func (m *machine) run() error {
 		m.incoming = incoming
 		current = segment[to]
 	}
+}
+
+// faults asks Options.Fault whether the access at value i, which ends a
+// TermAccess segment, faults, and records the fault address if it does.
+func (m *machine) faults(i int) bool {
+	if m.opts.Fault == nil {
+		return false
+	}
+	ins := &m.ops[i]
+	bytes, write := 0, false
+	switch ins.Op {
+	case ir.OpLoad8, ir.OpStore8:
+		bytes = 1
+	case ir.OpLoad16, ir.OpStore16:
+		bytes = 2
+	case ir.OpLoad32, ir.OpStore32:
+		bytes = 4
+	case ir.OpLoad64, ir.OpStore64:
+		bytes = 8
+	case ir.OpVLoad, ir.OpVStore:
+		bytes = int(ins.Type.Bits() / 8)
+	}
+	switch ins.Op {
+	case ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpStore64, ir.OpVStore:
+		write = true
+	}
+	address, faulted := m.opts.Fault(m.vals[ins.A].x, bytes, write)
+	if faulted {
+		m.faultAddress = address
+	}
+	return faulted
 }
 
 func (m *machine) finish(result int, parts []int) error {
@@ -689,6 +739,8 @@ func (m *machine) scalar(i int, ins *ir.Instruction) error {
 			m.memory = true
 		}
 		storePointer(a().x, b().x)
+	case ir.OpFaultAddress:
+		set(m.faultAddress, exact)
 	case ir.OpCallResult:
 		if int(ins.Imm) >= len(m.results) {
 			return fmt.Errorf("call result %d at value %d: the call returned %d words: %w", ins.Imm, i, len(m.results), ErrUnsupported)

@@ -5,6 +5,7 @@ import (
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"math"
 	"reflect"
+	"slices"
 	"sort"
 	"sync"
 
@@ -71,6 +72,11 @@ type segmentState struct {
 	wideReturn     bool
 	narrowReturn   bool
 
+	// accessValues lists, in increasing order, the values of the accesses
+	// that end OnFault blocks: each is defined at the start of the block
+	// after its own.
+	accessValues []int32
+
 	// spareValues is the Builder's value records, kept with the other
 	// buffers between Builders. payloads means some instruction in code
 	// referred to memory, which recycle then clears.
@@ -110,7 +116,7 @@ func (s *segmentState) recycle(values []valueRecord, labels []bool, labelScopes 
 	*s = segmentState{
 		code: s.code[:0], labels: s.labels[:0], leaves: s.leaves[:0], ints: s.ints[:0], preds: s.preds,
 		freezeWork: s.freezeWork[:0], enterVars: s.enterVars[:0], blockStarts: s.blockStarts[:0],
-		blockSucc: s.blockSucc[:0], labelBlock: s.labelBlock[:0], uses: s.uses[:0], spareValues: values[:0],
+		blockSucc: s.blockSucc[:0], labelBlock: s.labelBlock[:0], uses: s.uses[:0], accessValues: s.accessValues[:0], spareValues: values[:0],
 		spareLabels: labels[:0], spareScopes: labelScopes[:0], spareFrame: frame.empty(),
 	}
 	segmentPool.Put(s)
@@ -396,6 +402,15 @@ func (b *Builder) emitSegment(end, varEnd, leaveEnd int, step ir.ControlStep, fi
 			cases[i] = int32(label)
 		}
 		s.switchSucc[int32(index)] = cases
+	default:
+		if step.Term == ir.TermAccess {
+			successors = [2]int32{int32(step.To), int32(step.Other)}
+			s.accessValues = append(s.accessValues, int32(end-1))
+			if index == 0 {
+				// The access's value does not dominate the fault edge.
+				s.entryEnd = end - 1
+			}
+		}
 	}
 	s.blockSucc = append(s.blockSucc, successors)
 	for _, label := range s.labels {
@@ -538,6 +553,11 @@ func (b *Builder) checkSegments() error {
 			continue
 		}
 		def := sort.Search(len(s.blockStarts), func(i int) bool { return s.blockStarts[i] > use.def }) - 1
+		if len(s.accessValues) != 0 && accessValue(s.accessValues, use.def) {
+			// Defined on the access's normal edge, which enters the
+			// continuation, the next block, alone.
+			def++
+		}
 		for block != def && block != 0 {
 			block = int(idom[block])
 		}
@@ -712,4 +732,11 @@ func (b *Builder) appendPlain(operation op, typ ir.Type, bits uint8, variable, x
 		b.ownedStack = append(b.ownedStack, id)
 	}
 	return Value{builder: b, id: id}
+}
+
+// accessValue reports whether value id is in values, the sorted values of
+// the accesses that end OnFault blocks.
+func accessValue(values []int32, id int32) bool {
+	_, found := slices.BinarySearch(values, id)
+	return found
 }

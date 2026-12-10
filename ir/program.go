@@ -267,8 +267,10 @@ func validateProgram(spec *Program, regionsOut *[]int, nativeOut *bool) error {
 			ins.C != 0 && fields&fieldC == 0 || ins.Imm != 0 && fields&fieldImm == 0 {
 			return atInstruction(invalidInstructionField(ins.Op, "operand/immediate"), spec.Instructions, index)
 		}
-		if fields&checkLabelParameter != 0 && spec.Control == nil {
-			return invalidAt(spec.Instructions, index, "label parameter outside control flow")
+		// OpLabelParam and OpFaultAddress read a block's entry; OpFaultAddress
+		// needs one that only fault edges enter (validateFaultEdges).
+		if fields&checkBlock != 0 && spec.Control == nil {
+			return invalidAt(spec.Instructions, index, "%v outside control flow", ins.Op)
 		}
 		if fields&checkParameter != 0 {
 			parameters++
@@ -633,6 +635,10 @@ func validateProgram(spec *Program, regionsOut *[]int, nativeOut *bool) error {
 		// Uses of values from earlier blocks are checked against dominance
 		// once the whole graph is known.
 		var outer []outerUse
+		// accesses: some step ends with a faulting access, or some
+		// instruction is an OpFaultAddress, whose rules need the whole
+		// graph (validateFaultEdges).
+		accesses := false
 		block := -1
 		for stepIndex, step := range control.Steps {
 			if step.IsLabel {
@@ -654,7 +660,7 @@ func validateProgram(spec *Program, regionsOut *[]int, nativeOut *bool) error {
 				active = true
 				continue
 			}
-			if !active || step.Term > TermReturn && step.Term != TermTailCall && step.Term != TermSwitch && step.Term != TermResume || step.Start != position || step.Start > step.End || step.End > len(spec.Instructions) ||
+			if !active || step.Term > TermAccess || step.Start != position || step.Start > step.End || step.End > len(spec.Instructions) ||
 				step.LeaveStart != leavePosition || step.LeaveStart > step.LeaveEnd || step.LeaveEnd > len(spec.ScopeExits) {
 				return invalidRule("step %d: segment does not follow a label, or its terminator, instruction range or leave range is out of order", stepIndex)
 			}
@@ -678,6 +684,9 @@ func validateProgram(spec *Program, regionsOut *[]int, nativeOut *bool) error {
 			segmentParameters := 0
 			for index := step.Start; index < step.End; index++ {
 				ins := &spec.Instructions[index]
+				if ins.Op == OpFaultAddress {
+					accesses = true
+				}
 				if ins.Op == OpParam {
 					if !entrySegment {
 						return invalidAt(spec.Instructions, index, "step %d: OpParam outside entry segment", stepIndex)
@@ -737,6 +746,12 @@ func validateProgram(spec *Program, regionsOut *[]int, nativeOut *bool) error {
 					return invalidRule("step %d: false branch target %d out of range", stepIndex, step.Other)
 				}
 			}
+			if step.Term == TermAccess {
+				if err := validateAccessStep(spec, stepIndex, &control.Steps[stepIndex]); err != nil {
+					return err
+				}
+				accesses = true
+			}
 			if step.Term == TermSwitch {
 				if len(step.Cases) == 0 {
 					return invalidRule("step %d: switch has no cases", stepIndex)
@@ -753,7 +768,7 @@ func validateProgram(spec *Program, regionsOut *[]int, nativeOut *bool) error {
 					return invalidAt(spec.Instructions, step.Selector, "step %d: switch selector must be a scalar of at most 64 bits or native", stepIndex)
 				}
 			}
-			if step.Term != TermJump && step.Term != TermTailCall && step.Term != TermSwitch && step.Term != TermResume {
+			if step.Term == TermBranch || step.Term == TermReturn {
 				if !stepOperand(step.Result) || !variableValue(spec.Instructions[step.Result]) {
 					return invalidRule("step %d: Result %d must be a value defined before the segment's end", stepIndex, step.Result)
 				}
@@ -848,7 +863,7 @@ func validateProgram(spec *Program, regionsOut *[]int, nativeOut *bool) error {
 			}
 			var edgeBuffer [2]edge
 			edges := append(edgeBuffer[:0], edge{step.To, step.Args})
-			if step.Term == TermBranch {
+			if step.Term == TermBranch || step.Term == TermAccess {
 				edges = append(edges, edge{step.Other, step.OtherArgs})
 			}
 			for _, label := range step.Cases {
@@ -878,7 +893,7 @@ func validateProgram(spec *Program, regionsOut *[]int, nativeOut *bool) error {
 				continue
 			}
 			incoming[blockOf[step.To]]++
-			if step.Term == TermBranch {
+			if step.Term == TermBranch || step.Term == TermAccess {
 				incoming[blockOf[step.Other]]++
 			}
 			for _, label := range step.Cases {
@@ -901,12 +916,33 @@ func validateProgram(spec *Program, regionsOut *[]int, nativeOut *bool) error {
 		if parameters > 0 && incoming[0] != 0 {
 			return invalidRule("an edge enters the entry block, which reads the %d entry parameters", parameters)
 		}
+		// The access's value and OpFaultAddress rules.
+		var accessTo map[int]int
+		if accesses {
+			var err error
+			if accessTo, err = validateFaultEdges(spec, blockOf, incoming); err != nil {
+				return err
+			}
+		}
 		if len(outer) != 0 {
 			graph := newBlockGraph(control)
 			dom := newDominance(graph)
 			for _, use := range outer {
-				if dom.blockDominates(graph.blockOf(use.value), use.block) {
+				def := graph.blockOf(use.value)
+				access := false
+				if accessTo != nil {
+					if to, ok := accessTo[use.value]; ok {
+						def, access = to, true
+					}
+				}
+				if dom.blockDominates(def, use.block) {
 					continue
+				}
+				if access && use.at >= 0 {
+					return invalidAt(spec.Instructions, use.at, "input %d is an access's value, defined only on its normal edge", use.value)
+				}
+				if access {
+					return invalidRule("step %d: operand %d is an access's value, defined only on its normal edge", use.step, use.value)
 				}
 				if use.at >= 0 {
 					return invalidAt(spec.Instructions, use.at, "input %d is defined in a block that does not dominate this one", use.value)

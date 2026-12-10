@@ -202,6 +202,9 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 	case ir.OpReturnAddress, ir.OpFrameAddress:
 		e.lowerFrameValue(i, r)
 		return nil
+	case ir.OpFaultAddress:
+		e.lowerFaultAddress(i, r)
+		return nil
 	}
 	if r.op == ir.OpShiftLeft && e.shiftFoldsIntoNext(i, r) {
 		// The next record, an OpAdd, absorbs the shift (lowerShiftedAdd).

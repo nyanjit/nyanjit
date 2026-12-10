@@ -54,6 +54,15 @@ func (e *baselineEngine) analyze() error {
 			for i := 0; i < len(cases) && err == nil; i++ {
 				cases[i], err = resolve(b, cases[i], blk.nArgs)
 			}
+		default:
+			// An access step's edges are a branch's (fault_access.go);
+			// outside the switch, which keeps the common terminators'
+			// dispatch as it is.
+			if blk.term == ir.TermAccess {
+				if blk.to, err = resolve(b, blk.to, blk.nArgs); err == nil {
+					blk.other, err = resolve(b, blk.other, blk.nOther)
+				}
+			}
 		}
 		if err != nil {
 			return err
@@ -136,6 +145,11 @@ func (e *baselineEngine) analyze() error {
 	// it: values passed between blocks through Vars, or defined in the
 	// entry block, need none.
 	a.dominators = false
+	if e.fault.any || len(e.fault.reads) != 0 {
+		if err := e.checkFaults(); err != nil {
+			return err
+		}
+	}
 	return e.analyzeUses()
 }
 
@@ -180,6 +194,15 @@ func (e *baselineEngine) threadJumps() {
 					cases[i] = through(cases[i])
 				}
 			}
+		default:
+			if blk.term == ir.TermAccess {
+				if blk.nArgs == 0 {
+					blk.to = through(blk.to)
+				}
+				if blk.nOther == 0 {
+					blk.other = through(blk.other)
+				}
+			}
 		}
 	}
 }
@@ -193,6 +216,12 @@ func (e *baselineEngine) switchSuccessors() {
 	for b := range e.blocks {
 		blk := &e.blocks[b]
 		if blk.term != ir.TermSwitch {
+			if blk.term == ir.TermAccess {
+				// Its two edges, which checkFaults keeps distinct
+				// (fault_access.go).
+				blk.succStart, blk.nSucc = uint32(len(e.cases)), 2
+				e.cases = append(e.cases, blk.to, blk.other)
+			}
 			continue
 		}
 		if !marked {
@@ -214,8 +243,13 @@ func (e *baselineEngine) switchSuccessors() {
 	}
 }
 
+// twoWayTerms are the terminators with a To and an Other edge, as a mask
+// of 1 << ControlTerm.
+const twoWayTerms = 1<<ir.TermBranch | 1<<ir.TermAccess
+
 // successors returns block b's distinct successors, in buf for a jump or a
-// branch.
+// branch. A switch's and an access step's are listed in cases
+// (switchSuccessors); other blocks list none there.
 func (e *baselineEngine) successors(b int, buf *[2]int32) []int32 {
 	blk := &e.blocks[b]
 	switch blk.term {
@@ -228,10 +262,8 @@ func (e *baselineEngine) successors(b int, buf *[2]int32) []int32 {
 			return buf[:1]
 		}
 		return buf[:2]
-	case ir.TermSwitch:
-		return e.cases[blk.succStart : blk.succStart+blk.nSucc]
 	}
-	return nil
+	return e.cases[blk.succStart : blk.succStart+blk.nSucc]
 }
 
 // dominates reports whether block d dominates block u, which is reachable.
@@ -411,12 +443,14 @@ func (e *baselineEngine) analyzeUses() error {
 				return err
 			}
 		}
-		if blk.term == ir.TermBranch {
+		if 1<<blk.term&twoWayTerms != 0 {
 			for _, v := range e.args[blk.argOther : blk.argOther+blk.nOther] {
 				if err := use(v, u, end); err != nil {
 					return err
 				}
 			}
+		}
+		if blk.term == ir.TermBranch {
 			if err := e.predicateUses(blk.pred, func(v uint32) error { return use(v, u, end) }); err != nil {
 				return err
 			}
@@ -430,6 +464,12 @@ func (e *baselineEngine) analyzeUses() error {
 					return err
 				}
 			}
+		}
+	}
+	if e.fault.any {
+		// An access's value is defined on its normal edge only.
+		if err := e.checkAccessValues(); err != nil {
+			return err
 		}
 	}
 	for _, s := range e.scopes[1:] {
