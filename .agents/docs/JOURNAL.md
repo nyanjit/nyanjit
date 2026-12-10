@@ -12729,3 +12729,78 @@ backend suites, with nyanjit_go_write_barrier, vet on six targets, and
 listings on arm64, amd64 and 386 byte-identical to 1.27.4's. The design
 round also ran the managed-code tests under QEMU with 1.26.11 on all five
 other targets: test outcomes identical to 1.27.4's.
+
+## 2026-12-10 — Fault maps: loads and stores that resume at a handler (stage 1)
+
+nyanvm (an arm64 binary translator on nyanjit) must hand its guest kernel
+precise guest state on every guest memory fault, so it guarded every guest
+load and store with a software permission-table lookup: about 5 host
+instructions per page, 10 around each 32-byte ldp/stp q. It asked for
+LLVM-style implicit checks: an access that names a handler, and a table
+from the access's PC to the handler, so its own SIGSEGV/SIGBUS handler can
+resume there. A design round (fmap-20261210/proposal.md) prototyped it on
+arm64; the user approved its API and recommendations. ekumakuma's JIT does
+not benefit: it is Go-managed code, whose faults belong to Go's runtime, and
+its checks are JavaScript semantics, not memory guards.
+
+**API:** ir.TermAccess, a terminator whose segment ends with a plain or
+native vector load or store: To when it completes, Other when it faults and
+the program's handler resumes there (the fault edge leaves before the
+access, so its value exists only on the normal edge, whose block no other
+edge enters); ProgramBuilder.Access; op/ir.OpFaultAddress, read first in a
+handler block; builder and root Builder OnFault(handler Label) called right
+after the access and FaultAddress(); compile.FaultTable{AddressRegister,
+Entries []FaultEntry{Start, End, Target}} from Unit.FaultTable(), code
+offsets like FrameTable's; irinterp.Options.Fault. The signal handler passes
+si_addr in AddressRegister (arm64 X16, amd64 R11, 386 ECX, riscv64 T3,
+loong64 and ppc64le R12). Rejected: a handler field on memory instructions
+(every CFG walker assumes edges leave at a block's end), per-method
+variants, a registry or signal helper in nyanjit (the consumer installs a
+raw rt_sigaction handler after Go starts and chains to Go's). A faulting
+single-page store wrote nothing; a page-crossing, pair or vector store may
+have written its accessible part, as the hardware does.
+
+**Stage 1:** baseline engine at both tiers, Streams included, six targets;
+the SSA pipeline, Emitter, ContextGoManaged, accesses lowering would split
+and atomics are refused. Values live into the handler stay in place across
+the access, so the usual code is the plain instruction with the handler as
+the direct target. A test (fault_access_forms_test.go) disassembles every
+access range with the x/arch disassemblers over every access form on six
+targets: only the destination and scratch registers are written.
+
+**Compile-time bug, which the user did not accept as GC pacing:** the first
+build made sealed chain1000 compile 13-14% slower at the harness's default
+200 ms rounds (854 vs 1,323 GCs per run). The cause: a new faults slice grew
+baselineUnitStorage, allocated on every engine lowering, from 1,272 to
+1,296 bytes; with the 8-byte header pointer-carrying objects over 512 bytes
+get, it crossed from the 1,280- into the 1,408-byte class, 128 more bytes
+per compile (the same failure as builder.Builder's in stage 3). A pointer
+field instead of a slice still crossed it; moving fields into padding
+brought it to 1,264 bytes, guarded by TestBaselineUnitSizeClass. ir.Validate
+was also 5-10% slower on control-flow programs (a ControlStep stack copy
+per step), now matched by moving the access rules into a pass that runs
+only for programs with accesses. Every jitbench row is now within 1% at
+defaults; bytes and allocations per compile equal main's; instructions
+within 0.25% on large kernels and 0.1-0.8% on small ones (about a dozen
+per-block compares).
+
+**Results:** a reference handler (generated C code installed for SIGSEGV and
+SIGBUS, chaining to Go's) resumes correctly natively and under QEMU on all
+six targets, with si_addr the first inaccessible byte; 8 goroutines x 2,000
+concurrent faults; an unrelated Go fault still reaches Go. Fault injection
+in both fuzzers against irinterp: 22,400 arm64 programs (85,332 faulting
+runs) and 1,520 per other target, no mismatch. Planted faults (handler
+values not kept, the access taking a handler-live register, a range one
+instruction short, a stub moving before saving the fault address,
+StorePointer or Go-managed accepted) all caught. nyanvm, integrated against
+the round's tree: memcpy 16.6 to 8.7 ms, qsort -15%; fnv +8% with 23% fewer
+instructions (latency-bound, layout).
+
+**Byte identity:** generated code unchanged on six targets (41,406 rows
+each). Verification after rebasing onto the spin hints (OpFaultAddress now
+follows OpHint; the ir.md section is §4.13): vet on six targets (root and
+backend), host and backend suites by default, with
+nyanjit_no_split_prologue and with nyanjit_go_write_barrier, alloc-check and
+poison builds, the 2,000-seed Var sweep, the six-target listing
+differential (unchanged), QEMU root, compile and irconform on five targets:
+all pass.

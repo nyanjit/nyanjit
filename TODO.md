@@ -2732,3 +2732,13 @@ build, vet, a 1.26/1.27 listing comparison), with GOROOT set explicitly
 (mise exports 1.27's); the e2e image still carries 1.26.9 and 1.27.2; for
 Go 1.28 follow the per-release checklist in ARCHITECTURE.md ("Verified Go
 releases").
+
+## Fault maps: stage 2 and follow-ups (2026-12-10)
+
+Stage 1 is in (JOURNAL 2026-12-10 "Fault maps: loads and stores that resume
+at a handler"). Open: split vector accesses (a TierBaseline Stream
+scalarizes vectors, so nyanvm's streamed SIMD functions are refused),
+atomics, folding a following extension into the access, destination hints
+(nyanvm's memcpy keeps 4 vector moves on the back edge), the SSA pipeline;
+nyanvm's F2 (cheap address expressions recomputed in a TermAccess
+successor, and ldp q pairing) and F3 (vector offset folding, with B6).
