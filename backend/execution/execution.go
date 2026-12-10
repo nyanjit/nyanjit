@@ -1,5 +1,11 @@
 // Package execution owns executable mappings and the platform call boundary.
 // It does not interpret IR or choose machine instructions.
+//
+// Calls into C (CallForeign, the gateway of Go-managed code, entries of
+// ContextForeign) are one runtime.cgocall of a small per-target assembly
+// thunk, with the argument frame on the calling goroutine's stack; a Go
+// callback during the call may move that stack. Code.Call enters the
+// integer entry kinds without allocating, apart from its variadic slice.
 package execution
 
 import (

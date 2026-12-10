@@ -24,7 +24,11 @@ func entry(mem []byte) uintptr { return uintptr(unsafe.Pointer(&mem[0])) }
 // executable-mapping transition and coherent Inner Shareable caches for other
 // threads; it does not provide a process-wide membarrier or support live patching.
 func flushICache(start, end uintptr)
+
+//go:noescape
 func call(address uintptr, args *ArgumentWords, workspace uintptr) uintptr
+
+//go:noescape
 func callPair(address uintptr, args *ArgumentWords, workspace uintptr) (uintptr, uintptr)
 func callWithABI(_ abi.Flavor, address uintptr, args *ArgumentWords, workspace uintptr) (uintptr, uintptr) {
 	return call(address, args, workspace), 0
@@ -32,10 +36,17 @@ func callWithABI(_ abi.Flavor, address uintptr, args *ArgumentWords, workspace u
 func callWithABIArity(flavor abi.Flavor, address uintptr, args *ArgumentWords, workspace uintptr, _ int) (uintptr, uintptr) {
 	return callWithABI(flavor, address, args, workspace)
 }
+
+//go:noescape
 func callManaged(address uintptr, args *ArgumentWords, workspace uintptr) uintptr
+
+//go:noescape
 func callPairManaged(address uintptr, args *ArgumentWords, workspace uintptr) (uintptr, uintptr)
 
+//go:noescape
 func callManagedSplit(address uintptr, args *ArgumentWords, workspace uintptr) uintptr
+
+//go:noescape
 func callPairManagedSplit(address uintptr, args *ArgumentWords, workspace uintptr) (uintptr, uintptr)
 
 // callManagedEntry enters Go-managed code without the gap unmanaged code

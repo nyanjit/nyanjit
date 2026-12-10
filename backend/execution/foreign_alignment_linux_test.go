@@ -71,11 +71,11 @@ func TestForeignGatewayBothStackParities(t *testing.T) {
 	entry := mapWords(t, words)
 	thunk := mapWords(t, parityThunk[runtime.GOARCH])
 	for _, parity := range []uintptr{0, 8} {
-		block := &alignedForeignCall{target: entry, args: ArgumentWords{101, 102, 103, 104, 105, 106, 107, 108}}
-		purego.SyscallN(thunk, alignedForeignAddress, uintptr(unsafe.Pointer(block)), parity)
+		block := &foreignFrame{target: entry, args: ArgumentWords{101, 102, 103, 104, 105, 106, 107, 108}}
+		purego.SyscallN(thunk, foreignThunkABI0, uintptr(unsafe.Pointer(block)), parity)
 		runtime.KeepAlive(block)
-		if block.low != 0 || block.high != 108 {
-			t.Errorf("incoming SP%%16=%d: outgoing SP%%16=%d eighth arg=%d", parity, block.low, block.high)
+		if block.lo != 0 || block.hi != 108 {
+			t.Errorf("incoming SP%%16=%d: outgoing SP%%16=%d eighth arg=%d", parity, block.lo, block.hi)
 		}
 	}
 }

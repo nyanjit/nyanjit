@@ -102,6 +102,7 @@ type Code struct {
 	options     CodeOptions
 	floats      *floatPlan // routes WordFloat words; nil when integer-only
 	result      resultExtension
+	fixed       fixedPlan // the fixed-arity calls' view of options
 	state       atomic.Uint64
 	funcExposed bool
 	// owner counts options.Finalizers' Codes; nil once c's share ended.
@@ -320,7 +321,7 @@ func (m *mapping) body(mem []byte) []byte { return mem[m.offset : m.offset+m.siz
 
 // code returns the Code owning mem, a placed copy of the image.
 func (m *mapping) code(mem []byte, arena *Arena, shared *sharedRun) *Code {
-	return &Code{mem: mem, arena: arena, shared: shared, entry: Entry(mem[m.offset:]), options: m.options, floats: m.floats, result: resultExtensionOf(m.options), owner: m.owner, retained: m.retained}
+	return &Code{mem: mem, arena: arena, shared: shared, entry: Entry(mem[m.offset:]), options: m.options, floats: m.floats, result: resultExtensionOf(m.options), fixed: fixedPlanOf(m.options, m.floats), owner: m.owner, retained: m.retained}
 }
 
 func freeMapping(mem []byte, arena *Arena) error {
@@ -441,6 +442,15 @@ func (r resultExtension) apply(lo, hi uintptr) (uintptr, uintptr) {
 }
 
 func (c *Code) call(pair bool, args []uintptr) (uintptr, uintptr, error) {
+	if !pair && c != nil && c.entry != 0 && c.fixed.words >= 0 && len(args) <= MaxArgumentWords {
+		var words ArgumentWords
+		copy(words[:], args)
+		lo, err := c.enterFixed(&words, len(args))
+		// A Words result owns the Go memory its words address.
+		runtime.KeepAlive(args)
+		lo, _ = c.result.apply(lo, 0)
+		return lo, 0, err
+	}
 	lo, hi, err := c.callWords(pair, args)
 	if err != nil {
 		return lo, hi, err

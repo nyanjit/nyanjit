@@ -100,7 +100,7 @@ func main() {
 
 Related projects outside the table: [frugal](https://github.com/cloudwego/frugal) had a Thrift codec JIT, disabled by default in v0.2.4 and removed in v0.3.0. [goloader](https://github.com/eh-steve/goloader) compiles Go source with a patched compiler and links the objects into the running process; this is runtime loading, not instruction-level code generation. [wasmtime-go](https://github.com/bytecodealliance/wasmtime-go) and [wasmer-go](https://github.com/wasmerio/wasmer-go) reach Rust JIT backends (Cranelift; Singlepass, Cranelift, or LLVM) through cgo.
 
-[purego](https://github.com/ebitengine/purego) is an FFI library that NyanJIT uses for its optional foreign-call path. The pinned revision contains PPC64 FFI fixes needed by the target matrix; it will move to a tagged release once those fixes are included.
+[purego](https://github.com/ebitengine/purego) is an FFI library that NyanJIT uses for callbacks from C and, in `CGO_ENABLED=0` builds, for the runtime's C-call support (`internal/fakecgo`); calls into C go through the runtime's `cgocall` directly (see [Calling generated code from Go](#calling-generated-code-from-go)). The pinned revision contains PPC64 FFI fixes needed by the target matrix; it will move to a tagged release once those fixes are included.
 
 ## JIT concepts
 

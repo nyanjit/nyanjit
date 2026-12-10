@@ -16,8 +16,14 @@ func makeExecutable(mem []byte, _ int) error {
 }
 
 func entry(mem []byte) uintptr { return uintptr(unsafe.Pointer(&mem[0])) }
+
+//go:noescape
 func call(address uintptr, args *ArgumentWords, workspace uintptr) uintptr
+
+//go:noescape
 func callPair(address uintptr, args *ArgumentWords, workspace uintptr) (uintptr, uintptr)
+
+//go:noescape
 func callGo(address uintptr, args *ArgumentWords, workspace uintptr) uintptr
 func callWithABI(flavor abi.Flavor, address uintptr, args *ArgumentWords, workspace uintptr) (uintptr, uintptr) {
 	if flavor == abi.Go {
@@ -29,7 +35,10 @@ func callWithABIArity(flavor abi.Flavor, address uintptr, args *ArgumentWords, w
 	return callWithABI(flavor, address, args, workspace)
 }
 
+//go:noescape
 func callGoManaged(address uintptr, args *ArgumentWords, workspace uintptr) uintptr
+
+//go:noescape
 func callManaged(address uintptr, args *ArgumentWords, workspace uintptr) (uintptr, uintptr)
 
 // callManagedEntry enters Go-managed code through the trampolines with a

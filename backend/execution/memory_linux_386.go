@@ -16,7 +16,11 @@ func makeExecutable(mem []byte, _ int) error {
 }
 
 func entry(mem []byte) uintptr { return uintptr(unsafe.Pointer(&mem[0])) }
+
+//go:noescape
 func call386(address uintptr, args *ArgumentWords, workspace uintptr) (lo, hi uintptr)
+
+//go:noescape
 func callGo386(address uintptr, args *ArgumentWords, workspace uintptr, words int) (lo, hi uintptr)
 
 // The 386 C ABI already returns two words in EAX:EDX.

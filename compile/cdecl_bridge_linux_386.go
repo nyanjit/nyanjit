@@ -13,14 +13,17 @@ import (
 // boundary without losing EDX. Bit i of the encoded address's high word says
 // logical argument i occupies two cdecl words. All Go helper slots are uint64.
 func cdeclForeignCall(encoded uint64, args ...uint64) uint64 {
-	words := make([]uintptr, 0, len(args)*2)
+	var words [execution.MaxArgumentWords]uintptr
+	n := 0
 	for i, arg := range args {
-		words = append(words, uintptr(arg))
+		words[n] = uintptr(arg)
+		n++
 		if (encoded>>32)&(1<<i) != 0 {
-			words = append(words, uintptr(arg>>32))
+			words[n] = uintptr(arg >> 32)
+			n++
 		}
 	}
-	lo, hi := execution.CallForeignPair(uintptr(encoded), words)
+	lo, hi := execution.CallForeignPair(uintptr(encoded), words[:n])
 	return execution.Wide(lo, hi)
 }
 func cdeclCallBridgeAddress(arity int) uintptr {

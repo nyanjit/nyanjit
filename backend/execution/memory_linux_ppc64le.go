@@ -27,7 +27,11 @@ func entry(mem []byte) uintptr { return uintptr(unsafe.Pointer(&mem[0])) }
 // it is rewritten. This is publication of immutable code, not a process-wide
 // membarrier or a live-patching protocol.
 func flushICache(start, end uintptr)
+
+//go:noescape
 func call(address uintptr, args *ArgumentWords, workspace uintptr) uintptr
+
+//go:noescape
 func callPair(address uintptr, args *ArgumentWords, workspace uintptr) (uintptr, uintptr)
 
 // The first eight uintptr registers coincide for C and ABIInternal.

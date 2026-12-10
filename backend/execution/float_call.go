@@ -4,7 +4,6 @@ import (
 	"runtime"
 	"strconv"
 	"sync"
-	"unsafe"
 
 	"github.com/nyanjit/nyanjit/backend/abi"
 )
@@ -218,7 +217,7 @@ func callForeignFloats(address uintptr, plan *floatPlan, args []uintptr) (lo, hi
 	block := floatCallBlocks.Get().(*floatCall)
 	block.target = address
 	plan.fill(block, args)
-	enterForeignFloat(uintptr(unsafe.Pointer(block)))
+	enterForeignFloat(block)
 	runtime.KeepAlive(block)
 	lo, hi = plan.results(block)
 	*block = floatCall{}

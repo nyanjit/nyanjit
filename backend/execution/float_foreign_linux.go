@@ -2,8 +2,11 @@
 
 package execution
 
-import "github.com/ebitengine/purego"
+import "unsafe"
 
-// enterForeignFloat runs the float-passing shim for block on the system
-// stack through purego's runtime-aware C call.
-func enterForeignFloat(block uintptr) { purego.SyscallN(floatForeignAddress, block) }
+// enterForeignFloat runs the float-passing shim for block, a pooled heap
+// block that does not move, on the system stack through the runtime's C
+// call transition.
+func enterForeignFloat(block *floatCall) {
+	runtimeCgocall(floatForeignAddress, unsafe.Pointer(block))
+}
