@@ -12968,3 +12968,73 @@ backend suites by default and with nyanjit_no_split_prologue and
 nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
 sweep, the six-target listing differential (unchanged), QEMU root, compile
 and irconform on amd64, 386, riscv64, loong64 and ppc64le: all pass.
+
+## 2026-12-11 — Dead Var homes, frame-slot and address-chain folding, vector offsets (H4, B6, F3)
+
+nyancc (H4) found a leaf get_varint building a 48-byte frame to store zero
+initial values of Vars never read from it, and address-taken locals reached
+through `add x2, sp, #16; ldr x2, [x2]`. nyanvm (B6) found base+constant
+folded into an access only when the add immediately preceded it, and (F3)
+vector loads at Add(base, Literal(off)) materializing the add.
+
+**Changes (baseline engine and the TierOptimized fallback that uses it):**
+(1) The declaration store of a Var's initial value goes through a
+placeholder slot pointed at the home a later write or read gives the Var,
+or is removed with its constant when the Var never gets a home; a leaf whose
+Vars live in registers builds no frame. SkipDeadVarInitializers semantics
+unchanged (doc comments clarified). (2) An OpStackAddress of an area that
+needs no run-time alignment folds into SP-relative (or workspace-relative)
+accesses on all six targets; the address is built only for its other
+readers; off under Harden and on 386. (3) displaceAddresses follows chains of
+up to four OpAdd/OpAddScaled(1) with constant offsets wherever the adds are
+(same block or dominating) and takes the deepest root the access can encode;
+a dead pure record's operands get no use (most of the shrinkage). riscv64,
+ppc64le and loong64 gained memoryFold/slotBase. (4) arm64 LDR/STR Q take the
+scaled unsigned imm12 offset (multiple of 16 up to 65520); FORMS rows
+approved by the user 2026-12-11; amd64 MOVDQU and the other targets do not
+fold vector offsets.
+
+**The h4 regression and its fix:** the fold made nyancc's h4 kernel (a local
+passed by address to a C call, then read back) 4-8% slower at both tiers
+despite 9% fewer instructions. The user required it eliminated. Cause,
+measured with hand-written assembly and the PMU on the Cortex-X925: the fold
+left `str x0,[sp,#16]` immediately followed by `ldr x0,[sp,#16]`, a reload
+into the same register, which adds layout-phase-dependent back-end stalls
+(a 16-phase NOP sweep: base flat 2.06-2.10 ns, folded 2.08-2.28; without the
+reload 2.01-2.06). Rejected hypotheses: [sp,#imm] versus [reg] forwarding
+(minimal loops: no penalty by form, with or without a call between), loop
+alignment (the phase is inside a loop-free function), and refusing the fold
+after the slot escapes to a call (h4 2.33 ns, varint lost its gain). Fix: a
+64-bit displaced load is dropped when the last emitted instruction is a
+64-bit store of the same register to the same base and displacement, the
+records between are only address arithmetic in the same block, and the load
+is not a fault-map access. Labels, barriers, fences, write-barrier
+sequences, stack checks and spills all leave another element last; 32-bit
+loads are left alone (extension state). Six planted faults (across a label,
+the OnFault load, displacement, width, register, base) each caught.
+
+**Results** (core 5, medians of 12 alternating rounds): varint 1.36-1.49 to
+0.909 ns at both tiers; h4 baseline tier 2.122 (main) / 2.207 (before the
+fix) / 2.055 (after), optimized tier 2.141 / 2.206 / 2.158 (the two tiers
+emit identical code for h4; each splits between ~2.05 and ~2.16 by code
+placement, as main does); jitbench run times: no kernel slower than main,
+loop/tiny/chain100 faster; nyanvm TestCodeQuality 6285 to 6003 host
+instructions (-4.5%); compile time within 1% (two cells 3% faster).
+
+**Listing differential** (six targets, 41,406 rows each): 3,871 (amd64) to
+10,075 (riscv64) rows changed, no OK/ERR transition; per target fewer
+instructions in most rows (instruction totals -195k to -816k), a hundred or
+two rows longer by 2-9 instructions from shifted register choices.
+
+**Tests:** TestDisplacedAccessDifferential (eight address shapes at each
+target's immediate limits, vectors, unaligned scaled offsets, both tiers vs
+irinterp on six targets), the reload listing and differential tests, ten
+planted faults for the folds (scaled range +1, unaligned offsets, a dropped
+read home, a folded add with another use, slotBase off by a word, the
+alignment check dropped, riscv64 range, ppc64le width) caught; a ppc64le
+DS-form offset not divisible by 4 cannot miscompile (the emitter expands
+it). Verification on the tree rebased onto main 1149d49: vet on six targets,
+host and backend suites by default and with nyanjit_no_split_prologue and
+nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
+sweep, QEMU root, compile and irconform on amd64, 386, riscv64, loong64 and
+ppc64le: all pass.
