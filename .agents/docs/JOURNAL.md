@@ -13563,3 +13563,71 @@ lukewarm qsort regions (~3% of samples): pinVars weights static accesses by
 recursion-entry regions put it at depth 0 below the pin threshold (w >= 8).
 A weight change moved nothing measurable (qsort 59.8 vs 59.8 ms) and would
 alter pin sets in every function with a loop; not kept.
+
+## 2026-12-11 — One call contract: Callee; reflection-free CallResults
+
+nyancc's user asked NyanJIT to own one contract for calling compiled code
+repeatedly from Go, with no parallel API. A design round (callapi-20261211)
+inventoried every call API (Code.Call, CallPair, CallResults, Call1..Call4,
+Lease, LeafFunc, Func, CallWithArity, CallPairWithArity, CallForeign) and
+measured them; a first proposal with a Holder over a set of Codes was
+dropped for a per-Code type (Close never blocks, so a set-wide admission
+only saves a Release loop); a pooled constructor was rejected (a released
+handle reused by the pool would come back to life for a stale holder).
+
+**The user's decisions:** type Callee with Code.Callee() (*Callee, error);
+Callee.Call(args ...uintptr) (uintptr, error) as its single word-result
+call, the fixed-arity path chosen once at creation and cached, variadic but
+not uintptrescapes and allocation-free (a pointer word is not a root and
+does not make its object escape: keep pointees reachable until the call
+returns); Callee.CallResults(results []uintptr, args ...uintptr) error for
+every result width (two-word C results, 64-bit results on 386, Go entries
+with several results); Arity(); Release() with the landed Lease's lifetime
+contract (one admission until Release or collection; Close never blocks;
+ErrClosed after Close or Release; Release idempotent and concurrency-safe,
+never waiting, and required to follow every call through the Callee).
+Callee() accepts every entry. Code.Call1..Call4 are kept; Code.Lease and
+Lease are deleted (replaced), and so are CallWithArity and
+CallPairWithArity (their only caller was a refusal test); execution.Call
+stays as the raw-address path. A program's Close calls Code.Close on each
+Code and drops its Callees; a Release loop that lock-free callers can race
+is unsafe.
+
+**Reflection-free multi-result path:** Code.CallResults called a Go entry
+with several results through reflection. A per-target trampoline (eleven:
+amd64, riscv64 and loong64 unmanaged and split-prologue, three on arm64,
+one each on ppc64le and 386) stores every Go result register (386: its ABI0
+result area) into a pooled block, and a plan computed once per Code reads
+each word (narrow results extended, binary32 narrowed; ppc64le keeps
+double format). Code.CallResults and Callee.CallResults share it; workspace
+entries now work (a Scratch per call), lifting the old restriction.
+
+**Results** (arm64 core 5, medians of 7 alternating): Callee.Call 1 arg
+5.56 ns (Lease.Call1 5.94), 4 args 6.67 (Lease.Call4 6.00: the caller's
+variadic array adds one store-to-load hop over register parameters; bulk
+reads and copies did not close it; the user accepted it); Code.CallResults
+for a 3-result Go entry 490.7 ns with 12 allocations to 59.1 with one (its
+uintptrescapes slice), Callee.CallResults 23.8 ns with none; 8 goroutines
+on one entry: Callee.Call 2.2-2.6 ns aggregate against Code.Call1 81. A
+4-argument Code.Call reading 39.6 against 51.3 ns between builds was binary
+layout: instructions, allocations and GC counts equal, cycles 38% apart,
+flipping with unrelated rebuilds.
+
+**Tests:** the Lease tests ported (equality with Code.Call over four entry
+kinds and arities 0-4, ErrArity, Close races, Release once, panics, GC
+keep-alive, workspaces, a race-detector demonstration); Callee lifetime
+(Close never blocks, Finalizers wait for Release and run once, 8
+concurrent Releases, dropping Callees while calls are in flight with forced
+GC, allocation counts); CallResults over mixed int/float/narrow/pointer
+shapes with 2 to 16 results on managed and unmanaged entries in three
+pipelines against a Go oracle, workspaces, panics through the trampoline,
+two-word C results, 386 64-bit results. Planted faults caught: Call
+without KeepAlive, a cached plan of the wrong arity, Release without its
+CAS, and one missing integer and one floating-point result store in the
+trampoline of every target. Verification: vet on six targets (both
+modules), host, backend, e2e and examples suites by default and with
+nyanjit_no_split_prologue and nyanjit_go_write_barrier, alloc-check and
+poison builds, -race on execution and the call tests, the 2,000-seed Var
+sweep, the six-target listing differential (unchanged), QEMU root, compile,
+irconform and backend/execution on amd64, 386, riscv64, loong64 and
+ppc64le (power8 and power10).
