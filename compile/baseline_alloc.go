@@ -205,6 +205,7 @@ type baselineAllocState struct {
 	last        int32
 	lastAlloc   int32
 	reordered   bool
+	backEdge    bool // a reachable block has a successor at or before it (analyzeUses)
 	// readyMark and readyGen mark the blocks a readyBlock search has tried,
 	// with the depth remaining plus one, in the low 9 bits.
 	readyMark []uint32

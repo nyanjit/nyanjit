@@ -50,8 +50,23 @@ var loopNopData = func() map[string]*[64][]byte {
 
 func isCold(cold []bool, id int) bool { return id < len(cold) && cold[id] }
 
+// loopNopTable returns the patterns of arch, or nil. The switch avoids a map
+// lookup for each pad.
+func loopNopTable(arch string) *[64][]byte {
+	switch arch {
+	case "arm64":
+		return loopNopARM64
+	case "amd64":
+		return loopNopAMD64
+	}
+	return loopNopData[arch]
+}
+
+var loopNopARM64, loopNopAMD64 = loopNopData["arm64"], loopNopData["amd64"]
+
 func loopNops(arch string, n int) []byte {
-	patterns, ok := loopNopData[arch]
+	patterns := loopNopTable(arch)
+	ok := patterns != nil
 	if !ok || n < 0 || n >= len(patterns) || (n != 0 && patterns[n] == nil) {
 		panic("invalid loop padding")
 	}
@@ -216,11 +231,18 @@ func baselineReserveLoopPaddingScratch(records []bPhys, nlabels int, arch string
 	// greater PC, so it goes back exactly when its label is bound. A
 	// zero-size jump may meet its label at its own PC, and a jump table's
 	// entries are in the sequences: baselineLoopHeaders settles those.
-	labelPC := growInt32(scratch, nlabels)
+	both := growInt32(scratch, 3*nlabels)
+	labelPC, marks, labelAt := both[:nlabels], both[nlabels:2*nlabels], both[2*nlabels:]
 	for i := range labelPC {
 		labelPC[i] = -1
 	}
-	var headers []bool
+	// A group of zero-sized records occupies one PC. Insert before the whole
+	// group so aliases and hardened labels remain after the same pad: find
+	// the start of each group that holds a header, then shift the records
+	// between the insertion points, last first, so existing backing storage
+	// can be reused. at holds the starts in order.
+	var buffer [16]int
+	at := buffer[:0]
 	pc := 0
 	settle := false
 	for i := range records {
@@ -228,15 +250,27 @@ func baselineReserveLoopPaddingScratch(records []bPhys, nlabels int, arch string
 		switch p.k {
 		case pkLabel:
 			labelPC[p.imm] = int32(pc)
+			labelAt[p.imm] = int32(i)
 		case pkJump, pkJumpIf, pkJumpIfLong:
 			if p.k == pkJump && p.d == bColdRejoin {
 				break
 			}
 			if labelPC[p.imm] >= 0 {
-				if headers == nil {
-					headers = make([]bool, nlabels)
+				start := int(labelAt[p.imm])
+				if records[start].sz == 0 {
+					for start > 0 && records[start-1].sz == 0 {
+						start--
+					}
 				}
-				headers[p.imm] = true
+				j := len(at)
+				for j > 0 && at[j-1] > start {
+					j--
+				}
+				if j == 0 || at[j-1] != start {
+					at = append(at, 0)
+					copy(at[j+1:], at[j:])
+					at[j] = start
+				}
 			} else if p.sz == 0 {
 				settle = true
 			}
@@ -246,36 +280,34 @@ func baselineReserveLoopPaddingScratch(records []bPhys, nlabels int, arch string
 		pc += int(p.sz)
 	}
 	if settle {
-		headers = baselineLoopHeaders(records, labelPC, nlabels, seqs)
+		// Zero-size jumps and jump tables: every header, from the
+		// complete label PCs.
+		at = at[:0]
+		if !baselineLoopHeaders(records, labelPC, marks, seqs, false) {
+			return records, false
+		}
+		for i := range records {
+			p := &records[i]
+			if p.k != pkLabel || marks[p.imm] == 0 {
+				continue
+			}
+			start := i
+			if p.sz == 0 {
+				for start > 0 && records[start-1].sz == 0 {
+					start--
+				}
+			}
+			if len(at) == 0 || at[len(at)-1] != start {
+				at = append(at, start)
+			}
+		}
 	}
-	if headers == nil {
+	if len(at) == 0 {
 		return records, false
 	}
 	unit := 4
 	if arch == "amd64" || arch == "386" {
 		unit = 1
-	}
-	// A group of zero-sized records occupies one PC. Insert before the whole
-	// group so aliases and hardened labels remain after the same pad: find
-	// the start of each group that holds a header, then shift the records
-	// between the insertion points, last first, so existing backing storage
-	// can be reused.
-	var buffer [16]int
-	at := buffer[:0]
-	for i := range records {
-		p := &records[i]
-		if p.k != pkLabel || !headers[p.imm] {
-			continue
-		}
-		start := i
-		if p.sz == 0 {
-			for start > 0 && records[start-1].sz == 0 {
-				start--
-			}
-		}
-		if len(at) == 0 || at[len(at)-1] != start {
-			at = append(at, start)
-		}
 	}
 	end := len(records)
 	records = append(records, make([]bPhys, len(at))...)
@@ -288,35 +320,36 @@ func baselineReserveLoopPaddingScratch(records []bPhys, nlabels int, arch string
 	return records, true
 }
 
-// baselineLoopHeaders returns the labels that a jump (or an entry of a jump
-// table) at or after them branches back to, or nil for none. labelPC holds
-// every label's PC.
-func baselineLoopHeaders(records []bPhys, labelPC []int32, nlabels int, seqs []bSequence) []bool {
-	var headers []bool
+// baselineLoopHeaders sets marks (one entry per label, valid when found is
+// true) for the labels that a jump (or an entry of a jump table) at or after
+// them branches back to, and returns whether any is set. labelPC holds every
+// label's PC.
+func baselineLoopHeaders(records []bPhys, labelPC, marks []int32, seqs []bSequence, found bool) bool {
+	set := func(label uint64) {
+		if !found {
+			clear(marks)
+			found = true
+		}
+		marks[label] = 1
+	}
 	pc := 0
 	for i := range records {
 		p := &records[i]
 		switch p.k {
 		case pkJump, pkJumpIf, pkJumpIfLong:
 			if !(p.k == pkJump && p.d == bColdRejoin) && int(labelPC[p.imm]) <= pc {
-				if headers == nil {
-					headers = make([]bool, nlabels)
-				}
-				headers[p.imm] = true
+				set(p.imm)
 			}
 		case pkJumpTable:
 			for _, l := range jumpTableLabels(seqs, p) {
 				if int(labelPC[l]) <= pc {
-					if headers == nil {
-						headers = make([]bool, nlabels)
-					}
-					headers[l] = true
+					set(uint64(l))
 				}
 			}
 		}
 		pc += int(p.sz)
 	}
-	return headers
+	return found
 }
 
 func baselineTrimLoopPadding(records []bPhys, labels []int32, alignment int) int {

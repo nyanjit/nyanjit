@@ -545,12 +545,14 @@ func (e *baselineEngine) analyzeUses() error {
 	a.depth = growInt32(a.depth, n+1)
 	clear(a.depth)
 	var buf [2]int32
+	a.backEdge = false
 	for b := range e.blocks {
 		if !e.blocks[b].reach {
 			continue
 		}
 		for _, s := range e.successors(b, &buf) {
 			if int(s) <= b {
+				a.backEdge = true
 				a.depth[s]++
 				a.depth[b+1]--
 			}
