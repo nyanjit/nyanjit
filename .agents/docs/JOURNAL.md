@@ -13293,3 +13293,43 @@ async-safe cost count). Planted faults caught: forward stubs not marked,
 every stub marked (a loop through a stub then never pads), the barrier
 marker removed in either pipeline. nyancc maps -fno-align-loops to 0, which
 now means 16: it must map it to 1.
+
+## 2026-12-11 — Late blocks: allocation order in the baseline engine
+
+B3 left blocks entered only by back edges in layout order (nyanvm's loop
+blocks whose budget block is laid out after them) with fixDefault's
+all-homes entry state. The design round (backedge-20261211) found that after
+T and N the cost was small (one store per budget edge); predicting entry
+states made code worse and was dropped. The user approved landing candidate
+(b) with its guard, and a configurable search depth defaulting to 0, as a
+new field (doc text approved):
+
+    LateBlockSearchDepth int  // in compile.Func
+
+**Mechanism:** when the next block in layout order has not been reached by
+an edge, the engine first allocates one of its predecessors an edge has
+reached (searching further back through unreached predecessors up to the
+depth), so that predecessor's edge fixes the block's entry state from the
+registers it really ends with; only otherwise does fixDefault run. The
+generated code and declaration stores are spliced back into layout order
+(a record-count mismatch returns ErrBackendLimit). Guard: a block first
+entered from a later block caches only the parts it reads first (without
+it qsort lost 3%: one more live register spilled in the hot block).
+Output is byte-identical when no block is late. Landing fixes to the
+prototype: the guard read partReadFirst, which in a function without calls
+held the parts a block sets (now filled when the function has a call or a
+late block); readyBlock was exponential on a lattice of unreached blocks
+(a per-search memo; a 60-layer lattice test timed out at 60 s without it).
+The depth travels as a uint8 clamped at 255 (an int pushed
+baselineUnitStorage past its 1,280-byte size class).
+
+**Results:** nyanvm 5ca96bc (budget counted at loop headers since its own
+change): /bench unchanged (qsort 59.8 ms both), TestCodeQuality 5,620 to
+5,605; the captured region corpus 23,107 to 22,944 instructions at depths 0,
+1 and 4 (255 saves 9 more); jitbench within 3% in every cell, compile total
+0.982. Tests: region-late workload (six guest blocks entered through chains
+of budget blocks laid out after them), depths 0-5 on six targets, the
+guard, declaration-store order, Stream equals Lower, the lattice, execution
+vs irinterp at both tiers; planted faults caught (no guard, a splice off by
+one, a late block allocated before its dominator, depth ignored,
+declaration stores in allocation order, the memo removed).
