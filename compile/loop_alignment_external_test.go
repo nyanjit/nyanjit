@@ -17,7 +17,7 @@ func TestLoopAlignmentRealPrograms(t *testing.T) {
 	}{{"loops", workload.Loops(12)}, {"nested", workload.NestedLoops(8)}}
 	for _, arch := range []string{"arm64", "amd64", "386", "riscv64", "loong64", "ppc64le"} {
 		for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
-			for _, alignment := range []int{0, 16, 32, 64} {
+			for _, alignment := range []int{1, 16, 32, 64} {
 				for _, program := range programs {
 					target, err := compile.NewTarget(compile.TargetSpec{Architecture: arch, Tier: tier, LoopAlignment: alignment})
 					if err != nil {
@@ -53,7 +53,7 @@ func TestLoopAlignmentExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
-		for _, alignment := range []int{0, 16, 32, 64} {
+		for _, alignment := range []int{1, 16, 32, 64} {
 			target, err := compile.NewTarget(compile.TargetSpec{Tier: tier, LoopAlignment: alignment})
 			if err != nil {
 				t.Fatal(err)

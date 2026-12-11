@@ -2338,7 +2338,15 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	}
 	var loopPads map[*byte]bool
 	if options.LoopAlignment != 0 {
-		loopPads, layoutErr = reserveLoopPadding(stream.machineStream(), labels, bound, target.Architecture(), int(options.LoopAlignment))
+		// A write-barrier slow path jumps back to its store: not a loop.
+		var cold []bool
+		if len(pendingStubs) != 0 {
+			cold = make([]bool, len(labels))
+			for _, p := range pendingStubs {
+				cold[p.join] = true
+			}
+		}
+		loopPads, layoutErr = reserveLoopPadding(stream.machineStream(), labels, bound, cold, target.Architecture(), int(options.LoopAlignment))
 		if layoutErr != nil {
 			return emissionArtifact{}, abi.EmissionReport{}, layoutErr
 		}

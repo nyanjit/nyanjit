@@ -433,7 +433,8 @@ func TestAsyncSafePPC64Cost(t *testing.T) {
 				continue // the allocation checker lowers vectors as lanes
 			}
 			name := fmt.Sprintf("%s/%s", cpu, c.kernel)
-			spec := compile.TargetSpec{Architecture: "ppc64le", Tier: compile.TierBaseline, CPU: abi.CPUProfile{Level: cpu}, Vectors: compile.VectorsRequire("vsx")}
+			// LoopAlignment 1: padding would obscure the instruction count per iteration.
+			spec := compile.TargetSpec{Architecture: "ppc64le", Tier: compile.TierBaseline, CPU: abi.CPUProfile{Level: cpu}, Vectors: compile.VectorsRequire("vsx"), LoopAlignment: 1}
 			f := asyncManaged(abi.Go)
 			f.PreferCompactLoops = c.compact
 			var loops, sizes [2]int

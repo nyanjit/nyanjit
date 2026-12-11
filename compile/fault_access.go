@@ -346,7 +346,7 @@ func (e *baselineEngine) lowerAccess(b int32) error {
 			e.put(bPhys{k: pkSpill, w: e.ptrBits, a: e.faultCarrier(), imm: uint64(e.faultSlot())})
 		}
 		e.resolveMoves()
-		e.put(bPhys{k: pkJump, imm: uint64(target)})
+		e.put(bPhys{k: pkJump, d: forwardStub(b, blk.other), imm: uint64(target)})
 		a.out = main
 		target = stub
 	}

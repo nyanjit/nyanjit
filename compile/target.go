@@ -27,10 +27,11 @@ type TargetSpec struct {
 	// LoopAlignment pads the code before each loop header (a label that a
 	// later branch in layout order targets) with nops, so the header starts
 	// at a multiple of LoopAlignment bytes from the body start. Zero, the
-	// default, adds no padding. Valid values are 0, 16, 32 and 64. Bind,
-	// BindIn and BindAll place bodies at least 64-byte aligned; Harden places
-	// entries only 16-byte aligned. Callers that place Bytes or LinkAt output
-	// must start each body at a multiple of LoopAlignment.
+	// default, aligns loop headers to 16 bytes; 1 adds no padding. Valid
+	// values are 0, 1, 16, 32 and 64. Bind, BindIn and BindAll place bodies at
+	// least 64-byte aligned; Harden places entries only 16-byte aligned.
+	// Callers that place Bytes or LinkAt output must start each body at a
+	// multiple of the alignment in effect.
 	LoopAlignment int
 }
 
@@ -234,13 +235,14 @@ func cpuNamesNormalized(names []string) bool {
 
 // resolveTarget resolves spec without consulting or filling the cache.
 func resolveTarget(spec TargetSpec) (*resolvedTarget, error) {
-	if spec.LoopAlignment != 0 && spec.LoopAlignment != 16 && spec.LoopAlignment != 32 && spec.LoopAlignment != 64 {
+	if spec.LoopAlignment != 0 && spec.LoopAlignment != 1 && spec.LoopAlignment != 16 && spec.LoopAlignment != 32 && spec.LoopAlignment != 64 {
 		return nil, fmt.Errorf("invalid loop alignment %d: %w: %w", spec.LoopAlignment, abi.ErrInvalidSpec, ErrInvalidFunction)
 	}
 	if spec.Tier != TierOptimized && spec.Tier != TierBaseline {
 		return nil, fmt.Errorf("unknown tier %d: %w: %w", spec.Tier, abi.ErrInvalidSpec, ErrInvalidFunction)
 	}
 	spec.CPU = spec.CPU.Clone()
+	spec.LoopAlignment = effectiveLoopAlignment(spec.LoopAlignment)
 	t := &resolvedTarget{spec: spec, features: spec.Vectors.features()}
 	options := compileOptions{Architecture: spec.Architecture, CPU: spec.CPU, Features: t.features}
 	t.architecture = targetArchitecture(options)
@@ -271,14 +273,32 @@ func rememberTarget(t *resolvedTarget) {
 	recentTargets[recentNext.Add(1)%uint32(len(recentTargets))].Store(t)
 }
 
+// effectiveLoopAlignment maps the default 0 to 16, so that a Target's
+// identity, key and Spec carry the alignment in effect: 0 and 16 name the
+// same Target.
+func effectiveLoopAlignment(n int) int {
+	if n == 0 {
+		return 16
+	}
+	return n
+}
+
+// loopPadding is the lowering option for an effective alignment: 0 for none.
+func loopPadding(n int) uint8 {
+	if n == 1 {
+		return 0
+	}
+	return uint8(n)
+}
+
 func (s TargetSpec) equal(o TargetSpec) bool {
-	return s.Architecture == o.Architecture && s.Vectors == o.Vectors && s.Tier == o.Tier && s.LoopAlignment == o.LoopAlignment &&
+	return s.Architecture == o.Architecture && s.Vectors == o.Vectors && s.Tier == o.Tier && effectiveLoopAlignment(s.LoopAlignment) == effectiveLoopAlignment(o.LoopAlignment) &&
 		s.CPU.Level == o.CPU.Level && slices.Equal(s.CPU.Extensions, o.CPU.Extensions)
 }
 
 func targetKey(spec TargetSpec) string {
 	extensions := slices.Clone(spec.CPU.Extensions)
-	return fmt.Sprintf("%s|%s|%q|%d|%s|%d|%d", spec.Architecture, spec.CPU.Level, extensions, spec.Vectors.mode, spec.Vectors.extensions, spec.Tier, spec.LoopAlignment)
+	return fmt.Sprintf("%s|%s|%q|%d|%s|%d|%d", spec.Architecture, spec.CPU.Level, extensions, spec.Vectors.mode, spec.Vectors.extensions, spec.Tier, effectiveLoopAlignment(spec.LoopAlignment))
 }
 
 func (t *resolvedTarget) Spec() TargetSpec {
@@ -330,7 +350,7 @@ func (t *resolvedTarget) options(f Func) compileOptions {
 		Architecture: t.spec.Architecture, CPU: t.spec.CPU, Features: t.features, target: t,
 		ABI: f.ABI, ManagedCalls: f.Context == ContextGoManaged,
 		Stack: f.Stack.Practice, StackPointer: f.Stack.Pointer, StackBytesAvailable: f.Stack.BytesAvailable,
-		AssumePointerFree: f.AssumePointerFree, PreferCompactLoops: f.PreferCompactLoops, Harden: f.Harden, LoopAlignment: uint8(t.spec.LoopAlignment),
+		AssumePointerFree: f.AssumePointerFree, PreferCompactLoops: f.PreferCompactLoops, Harden: f.Harden, LoopAlignment: loopPadding(t.spec.LoopAlignment),
 		external: f.Context == ContextExternal, ZeroExtendedNarrow: f.ZeroExtendedNarrow,
 		SkipDeadVarInitializers: f.SkipDeadVarInitializers,
 	}

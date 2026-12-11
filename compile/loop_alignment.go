@@ -48,6 +48,8 @@ var loopNopData = func() map[string]*[64][]byte {
 	return out
 }()
 
+func isCold(cold []bool, id int) bool { return id < len(cold) && cold[id] }
+
 func loopNops(arch string, n int) []byte {
 	patterns, ok := loopNopData[arch]
 	if !ok || n < 0 || n >= len(patterns) || (n != 0 && patterns[n] == nil) {
@@ -59,14 +61,17 @@ func loopNops(arch string, n int) []byte {
 // reserveLoopPadding inserts maximum-sized padding before any label targeted
 // by a backwards branch or table entry. Label operands remain indices until
 // branch resolution. Pad slices identify these instructions after relaxation.
-func reserveLoopPadding(stream *machine.Stream, labels []int, bound []bool, arch string, alignment int) (map[*byte]bool, error) {
+// A label with cold[id] set, the rejoin point of a compiler generated
+// out-of-line path that only that path branches to, is never a header; cold
+// may be nil.
+func reserveLoopPadding(stream *machine.Stream, labels []int, bound []bool, cold []bool, arch string, alignment int) (map[*byte]bool, error) {
 	code := stream.Instructions()
 	// Most functions have no backward targets. Avoid all layout buffers for them.
 	hasHeader, pc := false, 0
 	for i, ins := range code {
 		switch ins.Op {
 		case machine.OpJump, machine.OpJumpIf, machine.OpBranchZero, machine.OpBranchBit, machine.OpLoop:
-			if ins.Imm < uint64(len(labels)) && bound[ins.Imm] && labels[ins.Imm] <= pc {
+			if ins.Imm < uint64(len(labels)) && bound[ins.Imm] && labels[ins.Imm] <= pc && !isCold(cold, int(ins.Imm)) {
 				hasHeader = true
 			}
 		case machine.OpJumpTable:
@@ -98,7 +103,7 @@ func reserveLoopPadding(stream *machine.Stream, labels []int, bound []bool, arch
 		if id < 0 || id >= len(labels) || !bound[id] {
 			return machine.ErrInvalidBranch
 		}
-		if labels[id] <= pc {
+		if labels[id] <= pc && !isCold(cold, id) {
 			headers[indices[id]] = true
 		}
 		return nil
@@ -224,6 +229,9 @@ func baselineReserveLoopPaddingScratch(records []bPhys, nlabels int, arch string
 		case pkLabel:
 			labelPC[p.imm] = int32(pc)
 		case pkJump, pkJumpIf, pkJumpIfLong:
+			if p.k == pkJump && p.d == bColdRejoin {
+				break
+			}
 			if labelPC[p.imm] >= 0 {
 				if headers == nil {
 					headers = make([]bool, nlabels)
@@ -290,7 +298,7 @@ func baselineLoopHeaders(records []bPhys, labelPC []int32, nlabels int, seqs []b
 		p := &records[i]
 		switch p.k {
 		case pkJump, pkJumpIf, pkJumpIfLong:
-			if int(labelPC[p.imm]) <= pc {
+			if !(p.k == pkJump && p.d == bColdRejoin) && int(labelPC[p.imm]) <= pc {
 				if headers == nil {
 					headers = make([]bool, nlabels)
 				}

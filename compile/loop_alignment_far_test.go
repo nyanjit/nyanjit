@@ -26,7 +26,7 @@ func TestLoopAlignmentFarLiteralAddress(t *testing.T) {
 		s.Append(machine.Instruction{Op: machine.OpReturn})
 		original := append([]machine.Instruction(nil), s.Instructions()...)
 		labels, bound := []int{head}, []bool{true}
-		pads, err := reserveLoopPadding(s, labels, bound, "arm64", 64)
+		pads, err := reserveLoopPadding(s, labels, bound, nil, "arm64", 64)
 		if err != nil {
 			t.Fatal(err)
 		}

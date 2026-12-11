@@ -251,7 +251,7 @@ func (e *baselineEngine) lowerStorePointer(i uint32, r *bRec, k int) error {
 	e.put(bPhys{k: pkMemory, sub: uint8(ir.OpLoad64), w: 64, a: c, b: address, c: noReg})
 	e.put(bPhys{k: pkMemory, sub: uint8(ir.OpStore64), w: 64, a: c, b: buf, c: noReg, imm: 8})
 	e.writeBarrierSaves(save, &slot, pkReload)
-	e.put(bPhys{k: pkJump, imm: uint64(join)})
+	e.put(bPhys{k: pkJump, d: bColdRejoin, imm: uint64(join)})
 	a.out = main
 
 	// The flags change on both paths; the call needs a frame (on arm64 one

@@ -82,7 +82,7 @@ func TestLoopAlignmentLiteralTrimIR(t *testing.T) {
 		t.Skip("large literal-reach program")
 	}
 	p := loopLiteralProgram(t, 87406, 0, 3, 1)
-	for _, align := range []int{0, 16, 32, 64} {
+	for _, align := range []int{1, 16, 32, 64} {
 		if _, err := loopLiteralLower("arm64", compile.TierOptimized, align, p); err != nil {
 			t.Errorf("alignment %d: %v", align, err)
 		}

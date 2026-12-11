@@ -97,6 +97,24 @@ type bPhys struct {
 	sz   uint8
 }
 
+// bColdRejoin in the d of a pkJump marks the jump that ends code placed after
+// the body and goes on to code placed before it: the write barrier's slow
+// path, which rejoins the hot path, and an edge stub to a later block. Its
+// target is not a loop header for loop padding. A loop's back edge, whatever
+// block holds it, never has it.
+const bColdRejoin int8 = 1
+
+// forwardStub is the d of the jump that ends an edge stub (code after the
+// body that holds an edge's moves) from block from to block to: bColdRejoin
+// for an edge to a later block, which the stub only reaches by being placed
+// after the body, and 0 for a loop's back edge.
+func forwardStub(from, to int32) int8 {
+	if to > from {
+		return bColdRejoin
+	}
+	return 0
+}
+
 // bSignedLoad in the d of a narrow load (pkOp or pkMemory of OpLoad8, 16 or
 // 32) makes it sign-extend to the register: 64 bits, or 32 on 386.
 const bSignedLoad int8 = 1
@@ -926,7 +944,7 @@ func (e *baselineEngine) terminate(b int32) error {
 			if clamp && !negate {
 				e.clampIndex(to, blk)
 			}
-			e.put(bPhys{k: pkJump, imm: uint64(taken)})
+			e.put(bPhys{k: pkJump, d: forwardStub(b, to), imm: uint64(taken)})
 			a.out = main
 			taken = stub
 		}

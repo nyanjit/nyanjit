@@ -11,19 +11,37 @@ import (
 )
 
 func TestLoopAlignmentTargetSpec(t *testing.T) {
-	for _, n := range []int{-1, 1, 8, 15, 17, 48, 128} {
+	for _, n := range []int{-1, 2, 8, 15, 17, 48, 128} {
 		_, err := NewTarget(TargetSpec{Architecture: "arm64", LoopAlignment: n})
 		if !errors.Is(err, ErrInvalidFunction) || !errors.Is(err, abi.ErrInvalidSpec) {
 			t.Errorf("alignment %d: %v", n, err)
 		}
 	}
-	for _, n := range []int{0, 16, 32, 64} {
+	for _, n := range []int{0, 1, 16, 32, 64} {
+		want := n
+		if n == 0 {
+			want = 16
+		}
 		for _, tier := range []Tier{TierOptimized, TierBaseline} {
 			tg, err := NewTarget(TargetSpec{Architecture: "arm64", LoopAlignment: n, Tier: tier})
-			if err != nil || tg.Spec().LoopAlignment != n {
+			if err != nil || tg.Spec().LoopAlignment != want {
 				t.Fatalf("alignment %d tier %d: target %v, error %v", n, tier, tg, err)
 			}
 		}
+	}
+}
+
+// TestLoopAlignmentDefaultIdentity checks that 0 and 16 name one Target and 1
+// a different one.
+func TestLoopAlignmentDefaultIdentity(t *testing.T) {
+	zero, err0 := NewTarget(TargetSpec{Architecture: "arm64"})
+	sixteen, err16 := NewTarget(TargetSpec{Architecture: "arm64", LoopAlignment: 16})
+	one, err1 := NewTarget(TargetSpec{Architecture: "arm64", LoopAlignment: 1})
+	if err0 != nil || err16 != nil || err1 != nil {
+		t.Fatal(err0, err16, err1)
+	}
+	if zero != sixteen || zero == one {
+		t.Errorf("identity: zero %p sixteen %p one %p", zero, sixteen, one)
 	}
 }
 
@@ -44,7 +62,7 @@ func TestLoopAlignmentLayoutPrototype(t *testing.T) {
 			}
 			labels := []int{4, 8, 0}
 			bound := []bool{true, true, true}
-			pads, err := reserveLoopPadding(s, labels, bound, arch, alignment)
+			pads, err := reserveLoopPadding(s, labels, bound, nil, arch, alignment)
 			if err != nil {
 				t.Fatalf("%s/%d reserve: %v", arch, alignment, err)
 			}
@@ -173,7 +191,7 @@ func TestLoopAlignmentBranchReach(t *testing.T) {
 			s.Append(machine.Instruction{Op: machine.OpJump, Imm: 0})
 			s.Append(machine.Instruction{Op: machine.OpReturn})
 			labels, bound := []int{head, end}, []bool{true, true}
-			pads, err := reserveLoopPadding(s, labels, bound, tc.arch, 64)
+			pads, err := reserveLoopPadding(s, labels, bound, nil, tc.arch, 64)
 			if err == nil {
 				labels, err = relaxControlLayout(s, labels, bound, target)
 			}

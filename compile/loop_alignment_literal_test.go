@@ -23,7 +23,7 @@ func TestLoopAlignmentLiteralTrimReach(t *testing.T) {
 			end := s.PC()
 			s.Append(machine.Instruction{Op: machine.OpReturn})
 			labels, bound := []int{head, end}, []bool{true, true}
-			pads, err := reserveLoopPadding(s, labels, bound, "arm64", 64)
+			pads, err := reserveLoopPadding(s, labels, bound, nil, "arm64", 64)
 			if err != nil {
 				t.Fatal(err)
 			}

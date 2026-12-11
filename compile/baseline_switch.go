@@ -34,7 +34,7 @@ func (e *baselineEngine) terminateSwitch(b int32) {
 			a.out = &a.stubs
 			e.put(bPhys{k: pkLabel, imm: uint64(stub)})
 			e.resolveMoves()
-			e.put(bPhys{k: pkJump, imm: uint64(dest[t])})
+			e.put(bPhys{k: pkJump, d: forwardStub(b, t), imm: uint64(dest[t])})
 			a.out = main
 			dest[t] = stub
 		}
