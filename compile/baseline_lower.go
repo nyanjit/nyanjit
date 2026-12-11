@@ -1068,6 +1068,11 @@ func (e *baselineEngine) branchCompare(n *bPred, t, f, next int32) {
 		e.zeroJumpIf(cond, n.signBits, left, bNarrowSignBranch, t, f, next)
 		return
 	}
+	if n.bit != 0 {
+		left := e.predicateOperand(n.value, e.m.transit)
+		e.bitJumpIf(cond, n.bit-1, left, t, f, next)
+		return
+	}
 	if n.flagOnly {
 		e.overflowBranch(n, t, f, next)
 		return
@@ -1199,6 +1204,9 @@ const (
 	bZeroBranch int8 = 1 + iota
 	bSignBranch
 	bNarrowSignBranch
+	// bBitBranch tests bit a of the register (a bit leaf, bitTests): TBZ
+	// for BranchEqual, TBNZ for BranchNotEqual.
+	bBitBranch
 )
 
 // zeroTestBranch returns the d with which comparison leaf n, a test of a
@@ -1252,6 +1260,20 @@ func (e *baselineEngine) zeroJumpIf(cond ir.BranchCondition, w uint8, v, d int8,
 		e.put(bPhys{k: pkJumpIf, sub: uint8(cond ^ 1), w: w, b: v, d: d, imm: uint64(f)})
 	default:
 		e.put(bPhys{k: pkJumpIf, sub: uint8(cond), w: w, b: v, d: d, imm: uint64(t)})
+		e.put(bPhys{k: pkJump, imm: uint64(f)})
+	}
+}
+
+// bitJumpIf is jumpIf for a test of bit bit of register v, whose records
+// carry d bBitBranch and the bit in a.
+func (e *baselineEngine) bitJumpIf(cond ir.BranchCondition, bit uint8, v int8, t, f, next int32) {
+	switch next {
+	case f:
+		e.put(bPhys{k: pkJumpIf, sub: uint8(cond), a: int8(bit), b: v, d: bBitBranch, imm: uint64(t)})
+	case t:
+		e.put(bPhys{k: pkJumpIf, sub: uint8(cond ^ 1), a: int8(bit), b: v, d: bBitBranch, imm: uint64(f)})
+	default:
+		e.put(bPhys{k: pkJumpIf, sub: uint8(cond), a: int8(bit), b: v, d: bBitBranch, imm: uint64(t)})
 		e.put(bPhys{k: pkJump, imm: uint64(f)})
 	}
 }
@@ -1459,6 +1481,13 @@ func (e *baselineEngine) lowerSimple(i uint32, r *bRec, shape *opShape, k int) e
 		}
 	}
 	dst := e.def(i, bankGP, 0)
+	if two && dst == src[0] && r.bits == 64 && (r.op == ir.OpAdd || r.op == ir.OpSub || r.op == ir.OpOr || r.op == ir.OpXor) &&
+		vb < a.nrec && e.recs[vb].op == ir.OpConst && e.recs[vb].fl&rfSymbol == 0 && e.recs[vb].imm == 0 {
+		// x+0, x-0, x|0 and x^0 in x's own register: nothing to emit, and
+		// no flags to reuse.
+		a.flags = true
+		return nil
+	}
 	switch e.archID {
 	case archARM64, archAMD64:
 		// The hot operations, written in place with their size.

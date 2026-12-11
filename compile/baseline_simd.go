@@ -231,6 +231,10 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 			return baselineInvalid(id, ins.Op, "vector constant of %d bytes", len(ins.Data))
 		}
 		o = bOpVConst
+		if [2]uint64{binary.LittleEndian.Uint64(ins.Data), binary.LittleEndian.Uint64(ins.Data[8:])} == ([2]uint64{}) {
+			// All zeros: the zeroing instruction beats a pool load.
+			o = bOpVZero
+		}
 	case ir.OpVCompare, ir.OpVFCompare:
 		// A mask of all-ones or zero lanes, at its inputs' lane width.
 		o, lane, vector = bOpVBinary, ins.Bits, t.Kind == ir.MaskKind && uint(t.Lanes)*uint(ins.Bits) == 128
@@ -490,6 +494,11 @@ func (e *baselineEngine) lowerVector(r *bRec, dst int8, src [3]int8) {
 		p.sub, p.c, p.d = uint8(ir.OpSelect), src[1], src[2]
 	case bOpVInsert:
 		p.sub, p.c = uint8(r.x), src[1]
+		if src[1] == noReg {
+			// A folded zero scalar (arm64 foldable): register 31 is XZR
+			// in INS.
+			p.c = 31
+		}
 	case bOpVScalar:
 		if dst != src[0] {
 			e.put(bPhys{k: pkMove, w: 128, a: dst, b: src[0]})

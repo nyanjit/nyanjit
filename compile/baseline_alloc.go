@@ -1925,7 +1925,7 @@ func (e *baselineEngine) forwardCasts(b int32) {
 // or TBZ on its register, which needs no extension. The extension then
 // dies when nothing else reads it. Leaves that mirror an operation's flags
 // (hasAnchor, overflow tests) keep their form, and so do 32-bit tests of an
-// operation whose flags hold the sign.
+// operation whose flags hold the sign. It also applies bitTest to each leaf.
 func (e *baselineEngine) signTests(b int32) {
 	blk := &e.blocks[b]
 	a := &e.alloc
@@ -1935,6 +1935,9 @@ func (e *baselineEngine) signTests(b int32) {
 		work = work[:len(work)-1]
 		switch p.kind {
 		case ir.PredicateCompare:
+			if e.bitTest(p, blk) {
+				continue
+			}
 			v := p.value
 			if p.hasAnchor || p.signBits != 0 || p.cond != ir.BranchLess && p.cond != ir.BranchGreaterEqual || v < blk.first || v >= blk.end {
 				continue
@@ -1963,6 +1966,42 @@ func (e *baselineEngine) signTests(b int32) {
 	a.stack = work[:0]
 }
 
+// bitTest makes leaf p of block blk's branch, if it compares an OpAnd of a
+// value and a constant with a single bit set, in the block, with zero for
+// equality or inequality, test that bit of the value instead (bit): TBZ or
+// TBNZ on its register. The AND then dies when nothing else reads it. It
+// reports whether it did. Leaves that mirror an operation's flags
+// (hasAnchor, overflow tests) keep their form.
+func (e *baselineEngine) bitTest(p *bPred, blk *bBlock) bool {
+	v := p.value
+	if p.hasAnchor || p.flagOnly || p.signBits != 0 || p.bit != 0 || p.word || p.cond != ir.BranchEqual && p.cond != ir.BranchNotEqual || v < blk.first || v >= blk.end {
+		return false
+	}
+	if p.withValue && (!e.isConst(p.other) || e.recs[p.other].fl&rfSymbol != 0 || e.recs[p.other].imm != 0) || !p.withValue && p.imm != 0 {
+		return false
+	}
+	r := &e.recs[v]
+	if r.op != ir.OpAnd || r.bits != 32 && r.bits != 64 {
+		return false
+	}
+	x, c := r.a, r.b
+	if !e.isConst(c) || e.recs[c].fl&rfSymbol != 0 {
+		x, c = r.b, r.a
+	}
+	if !e.isConst(c) || e.recs[c].fl&rfSymbol != 0 || e.isConst(x) || e.valueBits(x) != r.bits {
+		return false
+	}
+	mask := e.recs[c].imm
+	if r.bits == 32 {
+		mask &= 1<<32 - 1
+	}
+	if bits.OnesCount64(mask) != 1 {
+		return false
+	}
+	p.value, p.bit, p.withValue, p.imm = x, uint8(bits.TrailingZeros64(mask))+1, false, 0
+	return true
+}
+
 // wordCompares makes each leaf of block b's branch that compares a 64-bit
 // sign extension of a 32-bit value in the block with another one, or with a
 // constant in the signed 32-bit range, compare the 32-bit values instead:
@@ -1984,7 +2023,7 @@ func (e *baselineEngine) wordCompares(b int32) {
 		work = work[:len(work)-1]
 		switch p.kind {
 		case ir.PredicateCompare:
-			if p.hasAnchor || p.flagOnly || p.signBits != 0 || p.word {
+			if p.hasAnchor || p.flagOnly || p.signBits != 0 || p.bit != 0 || p.word {
 				continue
 			}
 			x, ok := e.wordSource(blk, p.value)

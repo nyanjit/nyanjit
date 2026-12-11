@@ -119,6 +119,10 @@ type bPred struct {
 	// value, the sign of a narrower value that a 64-bit sign extension
 	// compared with zero read (signTests): BranchLess when it is set.
 	signBits uint8
+	// bit, when nonzero, makes the leaf a test of bit bit-1 of value, which
+	// an AND of value with that single bit and zero compared for equality
+	// read (bitTests): TBZ when BranchEqual, TBNZ otherwise.
+	bit uint8
 	// word makes the leaf compare the low 32 bits of value and other (or
 	// imm) as 32-bit values (wordCompares).
 	word     bool

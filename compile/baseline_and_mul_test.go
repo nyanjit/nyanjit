@@ -1,6 +1,7 @@
 package compile_test
 
 import (
+	"math/bits"
 	"regexp"
 	"strings"
 	"testing"
@@ -148,10 +149,21 @@ func TestBaselineAndMulListing(t *testing.T) {
 	ands := regexp.MustCompile(`\sands [XW]\d+, [XW]\d+, (?:#0x[0-9a-f]+|[XW]\d+)\n`)
 	// A zero test that reads no flags branches on the register (CBZ, CBNZ).
 	zeroTest := regexp.MustCompile(`\s(?:cmp [XW]\d+, #0|cbn?z [XW]\d+,[^\n]*)\n`)
+	tbit := regexp.MustCompile(`\stbn?z [XW]\d+, #\d+, `)
 	for _, c := range andTests() {
 		l := listing(c.build(t), false)
 		// clobber's ADD sets no flags but ends the fusion; nothing else does.
 		want := !c.clobber
+		if !c.sel && bits.OnesCount64(c.mask) == 1 {
+			// A single bit tests with TBZ or TBNZ on the register.
+			if ands.MatchString(l) || !tbit.MatchString(l) {
+				t.Errorf("%+v: want TBZ or TBNZ and no ANDS:\n%s", c, l)
+			}
+			if l := listing(c.build(t), true); strings.Contains(l, "ands ") {
+				t.Errorf("%+v hardened: ands:\n%s", c, l)
+			}
+			continue
+		}
 		if got := ands.MatchString(l); got != want || zeroTest.MatchString(l) == want {
 			t.Errorf("%+v: ands %v, want %v:\n%s", c, got, want, l)
 		}
