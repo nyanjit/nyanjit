@@ -13455,3 +13455,57 @@ backend suites by default and with nyanjit_no_split_prologue and
 nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
 sweep, the six-target listing differential (unchanged), QEMU root, compile
 and irconform on amd64, 386, riscv64, loong64 and ppc64le.
+
+## 2026-12-11 — Own foreign callbacks (purego removal, stage A)
+
+The purego plan (nopg-20261210/proposal.md, approved as recommended
+2026-12-10) replaces purego in two stages; this is stage A, callbacks. The
+prototype of that round was lost (deleted with its round directory during a
+scratch cleanup) and the stage was reimplemented from the proposal.
+
+**Design:** RegisterForeignCallback checks fn by reflection once and computes
+where each parameter arrives under the target's C convention (AAPCS64, SysV
+AMD64, LP64D with float overflow into integer registers, cdecl with 64-bit
+values in two slots, ELFv2 with the parameter save area and float32 in
+double format). Each callback gets a 32-byte stub, pageSize/32 per
+read-execute page, that loads its index into a scratch register and jumps to
+a per-target callbackEntry: it saves the C callee-saved registers (ppc64le
+R14-R31, F14-F31, V20-V31, CR; TOC at 24(R1)), spills the argument
+registers into a frame on the C stack, records the stack-argument address
+and calls runtime.cgocallback(callbackDispatch, frame, 0); results are
+loaded by kind (386 FMOVF/FMOVD to ST0, riscv64 NaN-boxed float32,
+riscv64/loong64 sign-extended 32-bit results). callbackDispatch calls
+func(uintptr x0..x4) uintptr shapes directly and decodes others by reflect.
+Cap 65,536 callbacks (D4); kinds bool, integers, uintptr, pointers,
+unsafe.Pointer, float32, float64, at most one result, not variadic (D6:
+purego's struct arguments and CDecl marker are now ErrInvalidCallback);
+needm/dropm per callback, so C-created threads work with and without cgo
+(D8). The riscv64 and ppc64le frames are opened without an SP-tracked
+instruction so the nosplit checker does not charge them to a goroutine
+stack. execution keeps `import _ "github.com/ebitengine/purego"` for its
+fakecgo hooks until stage B. Tests no longer use purego: a dl helper finds
+dlopen/dlsym through debug/elf and calls them with CallForeign.
+
+**Results** (arm64 core 5, 7 alternating rounds, CGO_ENABLED=0): Go to C to
+Go round trip 235.4 ns with 2 allocations to 75.3 ns with none (3.1x);
+registration ~53 to ~189 ns (4 allocations; not a hot path).
+
+**Tests:** every parameter and result kind at every position, 1,500 random
+shapes with 0-16 parameters, register and stack overflow on six ABIs
+(assembled C-ABI callers, sources in backend/execution/testdata/stackcaller),
+ErrInvalidCallback cases, the cap, concurrent registration (-race), panics
+unwinding through C, stack growth and GC during callbacks, re-entrancy, C-
+created threads, callee-saved preservation. 21 planted faults caught
+(callee-saved registers not restored on every target incl. ppc64le V20 and
+CR, float32 result formats on riscv64, 386 and ppc64le, stack-argument
+offsets off by a slot on six targets); two equivalent mutants (a missing
+load_g: cgocallback reloads g when iscgo is set; ppc64le F28-F31: Go
+preserves them). Not run: the e2e ppc64.star and ppc64cgo C-fixture suites
+(Docker image builds and a ppc64le cross gcc are not available on the host;
+see TODO). Verification: callbacks on arm64 natively (CGO 0 and 1, -race)
+and under QEMU on amd64, 386, riscv64, loong64 and ppc64le power8, power9,
+power10, PIE builds on power8 and power10; vet on six targets, host and
+backend suites by default and with nyanjit_no_split_prologue and
+nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
+sweep, the six-target listing differential (unchanged), QEMU root, compile
+and irconform on five targets.
