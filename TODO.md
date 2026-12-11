@@ -2850,3 +2850,14 @@ round), and an unnamed failure with an arm64 listing dump hit the same tag
 under load in the Callee round; neither reproduced in hundreds of isolated
 runs on either tree. Possibly a signal, preemption or write-barrier path
 that does not preserve allocated registers: investigate under load.
+
+## Signed 32-bit values: open items (2026-12-12)
+
+From JOURNAL 2026-12-12 "Signed 32-bit values": the SSA pipeline still
+extends both operands of a value compare of two sign-extended 32-bit values
+and keeps parameter entry extensions; amd64 keeps `movsx r64,[m]; mov
+r32,r32` for a sign-extended byte load feeding a word compare (a movsx r32
+load form would need a FORMS row); an array index's sign extension could
+fold into the addressing mode (`add x,x,w,sxtw #2`). nyancc's
+signed_compare.c is bound by branch mispredicts where gcc if-converts to
+csel: a lead for if-conversion in the baseline engine.

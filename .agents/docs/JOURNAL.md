@@ -13631,3 +13631,62 @@ poison builds, -race on execution and the call tests, the 2,000-seed Var
 sweep, the six-target listing differential (unchanged), QEMU root, compile,
 irconform and backend/execution on amd64, 386, riscv64, loong64 and
 ppc64le (power8 and power10).
+
+## 2026-12-12 — Signed 32-bit values: value compares, entry and return extensions
+
+nyancc's round 3 (quiet host) found H3 half closed: `hi` compared against a
+constant without extension, but its `sgn` shape still sign-extended both
+compare operands, extended the parameter on entry (`ubfx`) and the result on
+return (`sxtw`). Reproduced with nyancc's actual IR: nyancc compiles at the
+baseline engine (its functions have Vars), Sets every parameter into a Var
+at entry, and `sgn` is a value-form OpCompare (cset) of SignExtend32 of a
+narrowed SignExtend8 load and SignExtend32 of a Get; H3 had rewritten only
+branch-leaf compares and constants.
+
+**Rules:** (1) a 64-bit OpCompare of two SignExtend(64<-32) values, or of
+one against an int32 constant, becomes a 32-bit compare of the words at
+record time (wordValueCompare; riscv64 and loong64 keep signed compares);
+(2) a 32-bit parameter needs no entry extension when everything that reads
+it, through a Var Set included, reads only the low word: a Var qualifies
+when every Get feeds only low-word readers (wide readers, calls, edge
+arguments, results, branch leaves, exports and Set-of-Get disqualify it),
+on arm64 and amd64, gated to functions whose block 0 Sets a 32-bit
+parameter early (without the gate 32-bit chain kernels cost up to +5%
+compile); (3) a 32-bit WordSigned C entry result is no longer sign-extended
+on arm64 and amd64, where AAPCS64 and the SysV psABI leave the upper half
+unspecified. Rule 3 changes the documented contract (docs/ir.md §1.1,
+README): the table previously extended it on every target to keep the
+result rule uniform; the user accepted the change (2026-12-12). 8- and
+16-bit results are still extended; riscv64, loong64 and ppc64le unchanged;
+ZeroExtendedNarrow unaffected. Every caller inside nyanjit extends a C
+call's narrow result itself (both tiers) and Code.Call extends by kind.
+
+**Results:** arm64 `sgn` from `ubfx; ldrsb; sxtw; sxtw; cmp x,x; cset;
+sxtw; ret` to `ldrsb x0,[x0]; cmp w0,w1; cset w0,lt; ret`; `hi` loses its
+return sxtw; a sgn/hi micro-loop built by nyancc -7.4% time (instructions
+-9.3%, cycles -9.6%; gcc -O2 is still 2x faster). signed_compare.c is
+unchanged: its compares were already 32-bit branch leaves, its gap is the
+GOT slot per access (H1), the index sign extension and branch mispredicts
+where gcc uses csel. Listing differential: 60 rows shorter each on arm64,
+amd64 and ppc64le (the conformance value-compare and value-overflow 32-bit
+programs), none elsewhere, no OK/ERR change. jitbench compile +0.2% over all
+cells with instruction counts equal to main after the gate.
+
+**Tests:** TestSignedResultCaller (a JIT caller uses an int32 result with
+garbage above bit 31 as an address addend, a 64-bit compare, store and
+argument, at both tiers), TestSignedParameterUpperBits (Var-routed
+parameters reaching wide and narrow readers, directly and through a JIT
+caller forwarding garbage upper bits), TestSignedResultRegister (riscv64,
+loong64 and ppc64le must see the sign-extended register),
+TestBaselineSignedValueCompareListing, and TestNarrowFuzz with
+Var-routed parameters and value compares (100,000 seeds). Planted faults
+caught: caller-side extension removed, every Var taken as low-only, a cast
+counted as a low reader, the result extension dropped on riscv64, loong64
+and ppc64le. Left open (TODO): the SSA pipeline's value compares and
+parameter extension; amd64 `sgn` keeps `movsx RAX,byte; mov EAX,EAX` (the
+movsx r32 load form is not approved); the array-index sign extension could
+fold into the addressing mode. Verification: vet on six targets, host and
+backend suites by default and with nyanjit_no_split_prologue and
+nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
+sweep, QEMU root, compile and irconform on amd64, 386, riscv64, loong64 and
+ppc64le.
