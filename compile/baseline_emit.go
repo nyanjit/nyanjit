@@ -621,6 +621,13 @@ func baselineEncodeError(err error) error {
 	if errors.Is(err, ErrInvalidFunction) || errors.Is(err, ErrUnsupported) || errors.Is(err, ErrBackendLimit) {
 		return err
 	}
+	if errors.Is(err, machine.ErrInvalidInstruction) {
+		// The engine handed the encoder an operand it cannot encode for a
+		// validated program: a compiler bug, not a limit of the function.
+		// Real limits (branch reach, frames, spill words) are reported
+		// before encoding or as a LimitError.
+		return fmt.Errorf("baseline encoding: internal error: %w", err)
+	}
 	return fmt.Errorf("baseline encoding: %w: %w", ErrBackendLimit, err)
 }
 

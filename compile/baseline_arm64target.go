@@ -187,7 +187,10 @@ func (arm64BaselineArch) foldable(r *bRec, k int, imm uint64) bool {
 			return false
 		}
 		if v < 0 {
-			v = -v
+			// -MinInt64 is MinInt64: no CMN immediate.
+			if v = -v; v < 0 {
+				return false
+			}
 		}
 		return v <= 4095 || v&4095 == 0 && v <= 4095<<12
 	}
