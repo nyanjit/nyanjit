@@ -13242,3 +13242,54 @@ onto main 8db0cb9: vet on six targets, host and backend suites by default
 and with nyanjit_no_split_prologue and nyanjit_go_write_barrier, alloc-check
 and poison builds, the 2,000-seed Var sweep, QEMU root, compile and
 irconform on amd64, 386, riscv64, loong64 and ppc64le.
+
+## 2026-12-11 — Loop alignment by default; cold rejoins unpadded
+
+nyancc measured a layout-only effect (signed_compare.c x1.91 to x2.12 with
+the same instruction count after its hot loop moved 12 bytes) and that
+TargetSpec.LoopAlignment=16 recovers it. The user decided (2026-12-11) that
+loop alignment becomes the default on both tiers with an opt-out, and
+approved the doc text: 0, the default, aligns loop headers to 16 bytes; 1
+adds no padding; valid values 0, 1, 16, 32, 64. 0 and 16 are one Target
+(Spec reports 16 for a default spec, as CPU profiles are normalized), so a
+cached Target's Spec does not depend on which caller built it first.
+
+**Cold rejoins:** with padding on by default, any out-of-line stub ending
+in a jump to a block laid out earlier counted as a loop header, so hot paths
+were padded: the write-barrier slow path's rejoin (every barriered pointer
+store on amd64 and arm64, both pipelines; TestStorePointerFastPath caught
+it under nyanjit_go_write_barrier), OnFault edge stubs (baseline engine, six
+targets) and branch/switch edge stubs to a later block (seen on 386). The
+baseline engine marks such jumps (bColdRejoin on pkJump: the barrier's
+rejoin and edge-stub jumps to a block of higher index; a stub jump to a block
+at or before its source stays a back edge and still pads); the SSA control
+emitter passes the barrier join labels to reserveLoopPadding as a cold set.
+Audited and unaffected: split-prologue slow paths (appended after layout),
+async-safe scopes, division and narrow stubs, long-branch relaxation.
+
+**Measurements** (16 vs no padding; core 5, alternating): nyancc
+signed_compare -12.2% cycles, SQLite speedtest1 -0.35% cycles (+0.9% text),
+switch_dense -0.4%, varint_parse 0.0%; jitbench run: 64-bit loop -1.3 to
+-4.8%, 32-bit collatz -5 to -7%, fp 0%, pressure (64-bit) +1.0 to +1.3%
+with equal instructions (its header moves from 12 to 0 mod 16); nested
+loops are neutral at 16 (32 and 64 are up to +35% on the one-instruction
+loop kernel: placement); nyanvm /bench with its own setting removed:
+memcpy +2% (equal instructions), the rest within noise (nyanvm ships 64,
+unchanged); compile time: jitbench loop kernels +2 to +5.4%, the nyanvm
+small-function corpus +1.7% (blocks +4.5%); code size +0.9% (SQLite) to
++3% (nyanvm). The user accepted these costs and asked for them to be worked
+on (round laperf-20261211, see TODO). Listing differential (six targets,
+default and ssa): no OK/ERR change; the rest identical or padding-only
+except address shifts (jump-table words, literal placement) and branch
+relaxation in wl/nested-loops/800 on ppc64le and riscv64.
+
+**Tests:** TestLoopAlignmentColdRejoinConstructs (each construct, six
+targets, three pipelines, header offsets 0-5: a loop-free function has no
+padding and equals LoopAlignment 1; a real loop pads exactly once),
+TestLoopAlignmentEdgeStubs, a tagged write-barrier test,
+TestLoopAlignmentDefaultIdentity; tests about other things that padding
+would obscure set LoopAlignment 1 (arm64 float literal pools, the ppc64le
+async-safe cost count). Planted faults caught: forward stubs not marked,
+every stub marked (a loop through a stub then never pads), the barrier
+marker removed in either pipeline. nyancc maps -fno-align-loops to 0, which
+now means 16: it must map it to 1.

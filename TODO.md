@@ -2793,3 +2793,12 @@ pipeline and on targets without a single-bit branch form; `mov vd.8b, vn.8b`
 for clearing the upper half when source and destination differ (a FORMS
 row). nyanvm's S1 (pairwise min as uminp) awaits the user's choice between
 a lowering pattern and new Builder operations.
+
+## Loop alignment default: costs (2026-12-11)
+
+The 16-byte default (JOURNAL 2026-12-11) costs compile time (jitbench loop
+kernels +2 to +5.4%, the nyanvm small-function corpus +1.7%), code size
+(+0.9 to +3%) and two placement-sensitive run cells (jitbench pressure
+64-bit +1%, nyanvm memcpy +2% against no padding). The user accepted them
+and asked for them to be worked on: round laperf-20261211 in progress.
+nyancc must map -fno-align-loops to LoopAlignment 1.
