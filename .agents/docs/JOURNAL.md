@@ -13192,3 +13192,53 @@ Verification: vet on six targets, host and backend suites by default and
 with nyanjit_no_split_prologue and nyanjit_go_write_barrier, alloc-check
 and poison builds, the 2,000-seed Var sweep, QEMU root, compile and
 irconform on amd64, 386, riscv64, loong64 and ppc64le.
+
+## 2026-12-11 — Peepholes: Add(x, 0), single-bit branches, zero vectors
+
+nyanvm reported B4 (flag reuse after an arithmetic op), B8 (shift then
+low-bit mask as one ubfx), B9 (a branch on one bit as tbz/tbnz), Add(x, 0)
+emitting `add X, X, #0`, S2 (comparing against a zero vector loads a
+literal) and S3 (clearing a vector's upper 64 bits takes movz + ins).
+
+**Landed (baseline engine, both tiers for scalar code):** Add, Sub, Or and
+Xor with constant 0 emit nothing when the destination is the source register
+(arm64, riscv64, loong64, ppc64le; an identity alias instead was rejected:
+one value naming two Var parts added write-backs, nyanvm's sieve 158 to 165
+instructions; Sub(0, x) is not elided). arm64: a leaf testing And(x, 1<<k)
+against zero for == or != in the same block becomes tbz/tbnz (the And dies
+when nothing else reads it; beyond +-32 KiB the long-branch form), inside
+signTests. An all-zero ConstVector lowers as OpVZero (movi, no pool entry)
+on every baseline-engine vector target. arm64 `movz X1,#0; ins V0.D[1],X1`
+becomes `ins V0.D[1], XZR` (FORMS' general rule that register 31 is XZR in
+that field; no new row).
+
+**Not landed:** B4 is not exact: after `subs x, #1`, V differs from
+`cmp v, #0` at x = MIN, so b.le would be taken wrongly; only eq/ne/mi/pl are
+exact, and the baseline engine already uses them across intervening stores
+(the SSA pipeline already emits subs; str; b.mi; b.eq). B8 (UBFX through
+OpNarrow with Disp) and S2's CMEQ/CMGT/.. #0 need new arm64 FORMS rows
+(proposed, awaiting the user); B9 in the SSA pipeline (its And is emitted
+earlier as a flag writer and the stream cannot remove it afterwards) and on
+targets without a single-bit branch form (OpBranchBit unsupported in their
+FORMS) are open. See TODO.
+
+**Results:** listing differential (six targets): only fewer or equal
+instructions, none more, no OK/ERR change (arm64 2,071 rows changed, amd64
+1,023, loong64 1,231, ppc64le 1,221, riscv64 61, 386 0); nyanvm
+TestCodeQuality 5,785 to 5,769 with no function larger; /bench qsort
+35.2 to 34.7, strlen 9.1 to 8.8, fib 3.8 to 3.7 ms, the rest unchanged;
+jitbench collatz run time -3% (64-bit) and -8 to -10% (32-bit), other cells
+within noise, compile time within noise.
+
+**Tests:** an execution differential against irinterp at both tiers on six
+targets (QEMU) and under NYANJIT_INTERNAL_OPTIMIZED=ssa: every bit 0..63 and
+0..31 with both polarities, the And kept or dead, far targets beyond tbz
+range, multi-bit masks; Add/Sub/Or/Xor with 0 at every width and use;
+inserts of 0 and 1 into every lane; compares against a zero vector with all
+conditions. Planted faults caught: tbz on the wrong bit, without the long
+form, inverted polarity, Sub(0, x) elided, a two-bit mask taken as one, a
+constant 1 folded into the XZR insert. Verification on the tree rebased
+onto main 8db0cb9: vet on six targets, host and backend suites by default
+and with nyanjit_no_split_prologue and nyanjit_go_write_barrier, alloc-check
+and poison builds, the 2,000-seed Var sweep, QEMU root, compile and
+irconform on amd64, 386, riscv64, loong64 and ppc64le.

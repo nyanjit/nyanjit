@@ -2782,3 +2782,14 @@ forward edge reaches, or emitting a loop header before its back edges),
 building on the block-entry ledger. OpParam values (nyanvm's cpu, mem) are
 never pinned and are reloaded inside loops; the variants tried gained
 nothing.
+
+## Peepholes: open items (2026-12-11)
+
+From JOURNAL 2026-12-11 "Peepholes": B8 (shift then low-bit mask as one
+UBFX through OpNarrow with Disp; loong64 bstrpick.d and ppc64le rldicl
+equivalents) and S2's arm64 CMEQ/CMGT/CMGE/CMLT/CMLE #0 forms need new
+FORMS rows (proposed to the user, unanswered); B9 (tbz/tbnz) in the SSA
+pipeline and on targets without a single-bit branch form; `mov vd.8b, vn.8b`
+for clearing the upper half when source and destination differ (a FORMS
+row). nyanvm's S1 (pairwise min as uminp) awaits the user's choice between
+a lowering pattern and new Builder operations.
