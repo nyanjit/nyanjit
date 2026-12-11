@@ -2785,13 +2785,11 @@ nothing.
 
 ## Peepholes: open items (2026-12-11)
 
-From JOURNAL 2026-12-11 "Peepholes": B8 (shift then low-bit mask as one
-UBFX through OpNarrow with Disp; loong64 bstrpick.d and ppc64le rldicl
-equivalents) and S2's arm64 CMEQ/CMGT/CMGE/CMLT/CMLE #0 forms need new
-FORMS rows (proposed to the user, unanswered); B9 (tbz/tbnz) in the SSA
+From JOURNAL 2026-12-11 "Peepholes": B8 and S2's compare-with-zero landed
+with their FORMS rows (JOURNAL "Bit-field extract, vector compare with
+zero"); B9 (tbz/tbnz) in the SSA
 pipeline and on targets without a single-bit branch form; `mov vd.8b, vn.8b`
-for clearing the upper half when source and destination differ (a FORMS
-row). nyanvm's S1 (pairwise min as uminp) awaits the user's choice between
+for clearing the upper half landed too. nyanvm's S1 (pairwise min as uminp) awaits the user's choice between
 a lowering pattern and new Builder operations.
 
 ## Loop alignment default: costs (2026-12-11)
@@ -2842,3 +2840,13 @@ TestStackAddressManagedCalls (GOGC=1); no callback or C frame was on any
 stack involved, and 13 full runs of the stage A tree and 10 of the previous
 main then passed. A full 386 compile run takes ~13 minutes: give run.sh
 NYANJIT_TIMEOUT=3600 or more.
+
+## Register preservation under nyanjit_go_write_barrier (2026-12-11)
+
+TestManagedLeafPreservesAllocatedRegisters/tier1/managed (arm64) failed
+once with "callee-preserved register changed [X20 X21 X22 X25 X26 X27]"
+under nyanjit_go_write_barrier while the host was loaded (loop-alignment
+round), and an unnamed failure with an arm64 listing dump hit the same tag
+under load in the Callee round; neither reproduced in hundreds of isolated
+runs on either tree. Possibly a signal, preemption or write-barrier path
+that does not preserve allocated registers: investigate under load.

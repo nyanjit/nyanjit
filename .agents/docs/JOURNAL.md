@@ -13509,3 +13509,57 @@ backend suites by default and with nyanjit_no_split_prologue and
 nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
 sweep, the six-target listing differential (unchanged), QEMU root, compile
 and irconform on five targets.
+
+## 2026-12-11 — Bit-field extract, vector compare with zero, mov v.8b, movsx r32
+
+The user approved four encoding forms with their uses (2026-12-11) and the
+assembler methods they need: NarrowInstruction on the arm64 ByteAssembler
+and TextAssembler and on the loong64 ByteAssembler (its TextAssembler
+embeds it), SignExtendInstruction on both amd64 assemblers; machine.Visit
+reaches NarrowInstruction through an unexported interface, as
+SignExtendInstruction and ScaledInstruction. ppc64 needs no method: its
+emitter expands OpNarrow itself. A Disp an assembler cannot encode returns
+ErrUnsupportedOperation; amd64, 386 and riscv64 FORMS document a nonzero
+OpNarrow Disp as rejected so it is never silently ignored.
+
+**Forms and uses:** (1) OpNarrow with Disp is a bit-field extract: arm64
+UBFX, loong64 bstrpick.d (not .w, which would sign-extend bit 31), ppc64
+rldicl; the baseline engine (both tiers) folds And(ShiftRight(x, s),
+low-bit-run mask) into one extract when the shift is read only by the And
+(guarded so the common shift pays one opcode compare); nyanvm's
+`(x >> 12) & 0x7ffffff` becomes `ubfx X0,X0,#12,#27`, 28 TLB-index sites
+in its quality corpus `lsr; and` to one ubfx. (2) arm64 CMEQ/CMGT/CMGE/
+CMLT/CMLE #0 for a vector compare against a zero vector (the condition
+swapped when the zero is on the left; unsigned BelowEqual/Above map to
+Equal/NotEqual; Below/AboveEqual keep the register form, exact and no
+longer); the zero vector's movi then disappears. (3) arm64 `mov A.8B,
+B.8B` clears the upper half when A differs from B (4 bytes instead of 8).
+(4) amd64 `movsx r32` from 8/16-bit registers: a 32-bit SignExtend is one
+instruction, and a SignExtend(64<-32) merged with an inner 8/16-bit one
+feeds a 32-bit compare (`movsx ECX,DIL; cmp ECX,ESI`); the load shape
+would need a movsx r32 load form, not approved. Vector items 2 and 3 apply
+where the baseline engine lowers vectors natively (TierBaseline); at
+TierOptimized vector programs still take the SSA pipeline.
+
+**Results:** listing differential (six targets): arm64 110 rows changed
+(3,860 instruction lines fewer), loong64 110 (3,860), ppc64le 150 (7,640),
+amd64 49 (128), riscv64 and 386 none; no row longer, no OK/ERR change.
+nyanvm TestCodeQuality 5,459 to 5,422, /bench qsort 32.7 to 31.7 ms (-3%),
+strlen 8.9 to 8.7, the rest unchanged. Compile time: an extract check on
+every shift cost +0.5% instructions on loop kernels; guarded to run only
+when the shift's next use is an And, after which instructions retired are
+within +-0.3% of main in every cell. Tests: extract execution over every
+shift and width, both operand orders, fields past the register, non-run
+masks and other-use shapes; merged sign extensions with boundary values and
+all conditions; upper-half clears; hand-computed encodings of UBFX,
+bstrpick, rldicl and movsx r32; 19 planted faults caught.
+
+**Counter pinning (negative, no change):** nyanvm's request to keep its
+loop budget Var in a register: it already is in every hot region (`subs
+X8,X8,#1; b.eq` per loop header); the remaining gap to running without a
+budget (qsort -2.5%, fib -7%) is that check. The budget spills only in four
+lukewarm qsort regions (~3% of samples): pinVars weights static accesses by
+8^depth, so three fault Vars written in ~86 cold stubs outweigh it, and
+recursion-entry regions put it at depth 0 below the pin threshold (w >= 8).
+A weight change moved nothing measurable (qsort 59.8 vs 59.8 ms) and would
+alter pin sets in every function with a loop; not kept.
