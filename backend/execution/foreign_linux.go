@@ -2,17 +2,10 @@
 
 package execution
 
-import (
-	"github.com/ebitengine/purego"
-)
+// purego is linked for its internal/fakecgo, which sets runtime.iscgo and
+// provides the runtime's cgo hooks in CGO_ENABLED=0 builds (with cgo,
+// runtime/cgo does); runtime.cgocall, which every C call and callback needs,
+// throws without them.
+import _ "github.com/ebitengine/purego"
 
 func foreignSupported() bool { return true }
-
-func registerForeignCallback(fn any) (address uintptr, err error) {
-	defer func() {
-		if recover() != nil {
-			address, err = 0, ErrInvalidCallback
-		}
-	}()
-	return purego.NewCallback(fn), nil
-}

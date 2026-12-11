@@ -7,7 +7,6 @@ import (
 	"math"
 	"testing"
 
-	"github.com/ebitengine/purego"
 	"github.com/nyanjit/nyanjit"
 	"github.com/nyanjit/nyanjit/backend"
 	"github.com/nyanjit/nyanjit/backend/abi"
@@ -42,12 +41,12 @@ func TestNewRejectsInvalidSignatures(t *testing.T) {
 // TestCallFloatLibm calls libm ldexp(double, int) through a ForeignFunc
 // with float passing.
 func TestCallFloatLibm(t *testing.T) {
-	handle, err := purego.Dlopen("libm.so.6", purego.RTLD_NOW|purego.RTLD_LOCAL)
+	handle, err := dlOpen("libm.so.6")
 	if err != nil {
 		t.Skipf("libm: %v", err)
 	}
-	defer purego.Dlclose(handle)
-	address, err := purego.Dlsym(handle, "ldexp")
+	defer dlClose(handle)
+	address, err := dlSym(handle, "ldexp")
 	if err != nil {
 		t.Skip(err)
 	}

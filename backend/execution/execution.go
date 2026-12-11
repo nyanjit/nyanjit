@@ -29,7 +29,7 @@ import (
 // ErrUnsupported indicates that this platform has no executable call boundary.
 var ErrUnsupported = errors.New("nyanjit: native execution is unsupported on this platform")
 
-// ErrInvalidCallback indicates that purego could not wrap the supplied value.
+// ErrInvalidCallback indicates that RegisterForeignCallback could not wrap the supplied value.
 var ErrInvalidCallback = errors.New("execution: invalid callback")
 
 // ErrEmptyCode indicates that Map was given no instructions.
@@ -163,11 +163,13 @@ func CallForeignPair(address uintptr, args []uintptr) (lo, hi uintptr) {
 	return lo, hi
 }
 
-// RegisterForeignCallback creates a C ABI callback to a Go function.
-// In a pure-Go binary, callbacks require
-// an active runtime-originating C call via CallForeign or a compiled
-// foreign/managed-C gateway. With real cgo linked, the runtime also attaches
-// C-created threads. Callback mappings have process lifetime. It returns
-// ErrUnsupported without a foreign-call gateway and ErrInvalidCallback when fn
-// cannot be wrapped.
+// RegisterForeignCallback creates a C ABI callback to a Go function and returns its
+// C function pointer. fn takes parameters of boolean, integer, pointer,
+// unsafe.Pointer, float32 or float64 type and returns at most one result of such a
+// type; it must not be variadic. C may call it during a C call made through
+// CallForeign or a compiled foreign/managed-C gateway, or from a thread C created:
+// the runtime binds that thread to an M for the duration of the callback. A Go panic
+// in fn unwinds through the C frames to the Go caller of the C call. Callbacks have
+// process lifetime; at most 65536 exist. It returns ErrUnsupported without a foreign-call
+// gateway and ErrInvalidCallback when fn cannot be wrapped or the limit is reached.
 func RegisterForeignCallback(fn any) (uintptr, error) { return registerForeignCallback(fn) }

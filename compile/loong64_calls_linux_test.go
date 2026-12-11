@@ -14,7 +14,6 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/ebitengine/purego"
 	n "github.com/nyanjit/nyanjit"
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/backend/execution"
@@ -160,12 +159,12 @@ func TestLoong64CWordExtensionAndCallbacks(t *testing.T) {
 	}
 }
 func TestLoong64LibcCall(t *testing.T) {
-	h, err := purego.Dlopen("libc.so.6", purego.RTLD_NOW|purego.RTLD_LOCAL)
+	h, err := dlOpen("libc.so.6")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer purego.Dlclose(h)
-	address, err := purego.Dlsym(h, "labs")
+	defer dlClose(h)
+	address, err := dlSym(h, "labs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,16 +234,16 @@ func TestLoong64CallPairBoundaryAndStackPolicy(t *testing.T) {
 func loongGrowTarget(v uint64) uint64 { loongGrow(6); return v + 7 }
 
 func TestLoong64ForeignThreadReentersRegisteredCode(t *testing.T) {
-	h, err := purego.Dlopen("libc.so.6", purego.RTLD_NOW|purego.RTLD_LOCAL)
+	h, err := dlOpen("libc.so.6")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer purego.Dlclose(h)
-	create, err := purego.Dlsym(h, "pthread_create")
+	defer dlClose(h)
+	create, err := dlSym(h, "pthread_create")
 	if err != nil {
 		t.Fatal(err)
 	}
-	join, err := purego.Dlsym(h, "pthread_join")
+	join, err := dlSym(h, "pthread_join")
 	if err != nil {
 		t.Fatal(err)
 	}

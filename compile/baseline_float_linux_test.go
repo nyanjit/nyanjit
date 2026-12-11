@@ -12,7 +12,6 @@ import (
 	"testing"
 	"unsafe"
 
-	"github.com/ebitengine/purego"
 	n "github.com/nyanjit/nyanjit"
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/backend/execution"
@@ -314,11 +313,11 @@ func TestBaselineFloatGoCalls(t *testing.T) {
 // libm returns the address of a libm function, or skips.
 func bfLibm(t *testing.T, name string) uintptr {
 	t.Helper()
-	h, err := purego.Dlopen("libm.so.6", purego.RTLD_NOW|purego.RTLD_LOCAL)
+	h, err := dlOpen("libm.so.6")
 	if err != nil {
 		t.Skipf("libm: %v", err)
 	}
-	address, err := purego.Dlsym(h, name)
+	address, err := dlSym(h, name)
 	if err != nil {
 		t.Skipf("%s: %v", name, err)
 	}
@@ -327,11 +326,11 @@ func bfLibm(t *testing.T, name string) uintptr {
 
 func bfLibc(t *testing.T, name string) uintptr {
 	t.Helper()
-	h, err := purego.Dlopen("libc.so.6", purego.RTLD_NOW|purego.RTLD_LOCAL)
+	h, err := dlOpen("libc.so.6")
 	if err != nil {
 		t.Skipf("libc: %v", err)
 	}
-	address, err := purego.Dlsym(h, name)
+	address, err := dlSym(h, name)
 	if err != nil {
 		t.Skipf("%s: %v", name, err)
 	}

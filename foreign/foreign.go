@@ -12,7 +12,7 @@ import (
 )
 
 // ForeignFunc is a C ABI scalar function target. A callback created with
-// RegisterCallback is retained by purego for the process lifetime.
+// RegisterCallback has process lifetime.
 type ForeignFunc struct {
 	address  uintptr
 	sig      abi.Signature
@@ -88,7 +88,7 @@ func hasFloat(sig abi.Signature) bool {
 
 // RegisterCallback registers a Go function as a C ABI callback. Arguments
 // and the single result must be uintptr; the function must not be variadic.
-// Registration is process-long because purego has no unregister API.
+// Registration is process-long: callbacks cannot be unregistered, and at most 65536 exist.
 func RegisterCallback(fn any) (ForeignFunc, error) {
 	if fn == nil {
 		return ForeignFunc{}, backend.ErrInvalidFunction

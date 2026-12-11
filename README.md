@@ -100,7 +100,7 @@ func main() {
 
 Related projects outside the table: [frugal](https://github.com/cloudwego/frugal) had a Thrift codec JIT, disabled by default in v0.2.4 and removed in v0.3.0. [goloader](https://github.com/eh-steve/goloader) compiles Go source with a patched compiler and links the objects into the running process; this is runtime loading, not instruction-level code generation. [wasmtime-go](https://github.com/bytecodealliance/wasmtime-go) and [wasmer-go](https://github.com/wasmerio/wasmer-go) reach Rust JIT backends (Cranelift; Singlepass, Cranelift, or LLVM) through cgo.
 
-[purego](https://github.com/ebitengine/purego) is an FFI library that NyanJIT uses for callbacks from C and, in `CGO_ENABLED=0` builds, for the runtime's C-call support (`internal/fakecgo`); calls into C go through the runtime's `cgocall` directly (see [Calling generated code from Go](#calling-generated-code-from-go)). The pinned revision contains PPC64 FFI fixes needed by the target matrix; it will move to a tagged release once those fixes are included.
+[purego](https://github.com/ebitengine/purego) is an FFI library that NyanJIT links, in `CGO_ENABLED=0` builds, for the runtime's C-call support (`internal/fakecgo`); calls into C go through the runtime's `cgocall` directly (see [Calling generated code from Go](#calling-generated-code-from-go)). The pinned revision contains PPC64 FFI fixes needed by the target matrix; it will move to a tagged release once those fixes are included.
 
 ## JIT concepts
 
@@ -370,7 +370,7 @@ How `Code.Call` and its variants pass words:
 - **Wide arithmetic.** Native register-count shifts and rotations, carry chains for wide addition and subtraction, and high-product instructions for wide multiplication.
 - **Flag reuse.** Arithmetic predicates reuse CR0 sign/zero and XER carry/borrow when their value and width still match, so a decrement followed by a nonzero branch can emit `addic.` and `bne`. POWER9/10 can also reuse 32-bit carry through XER.CA32.
 - **Compact loops.** `PreferCompactLoops` selects `mtctr` / `bdnz` for eligible countdown loops. Counter uses in the body, live decrement flags, calls, side entries and competing CTR loops keep ordinary arithmetic branches. `Unit.RegisterScopes()` reports the opportunities, and emitted reports list actual CTR clobbers.
-- **Callbacks.** When real cgo is linked, C-created threads can enter through the callback trampoline; the runtime attaches them through its TLS path. Registered callback mappings stay alive for the process lifetime.
+- **Callbacks.** Callbacks are NyanJIT's own stubs, entered through `runtime.cgocallback`; C-created threads can enter through them with or without cgo, the runtime lending each an M for the duration of a callback. Registered callback mappings stay alive for the process lifetime.
 - **Managed frames.** They reserve all twelve Go argument homes and preserve the C nonvolatile GPR, FP, vector and condition resources for C entries; their split prologue lets them exceed the nosplit allowance (see [Calling Go code from within](#calling-go-code-from-within)). Supply at least 640 bytes of stack budget for a managed C entry.
 
 ### SIMD
@@ -724,7 +724,7 @@ Managed `Bind` permanently retains code and metadata even after `Close`. Reuse b
 | `nyanjit/builder` | main | The Builder's implementation, returning an error from each operation instead of deferring it to `Finish`. |
 | `nyanjit/ir` | main | The IR, its specification and validation. Also `SealedProgram` and `Analysis`, plus `ProgramBuilder` for front ends that emit IR directly. |
 | `nyanjit/compile` | main | `NewTarget`, `Target`, `Func`, `Lower`, `Unit` and `Emitter`: lowering NyanJIT IR to native code. |
-| `nyanjit/foreign` | main | Calls through [purego](https://github.com/ebitengine/purego) foreign functions and callbacks. |
+| `nyanjit/foreign` | main | C ABI foreign functions and Go callbacks as call targets. |
 | `nyanjit/instrument/...` | main | Instrumentation only: `workload` (benchmark programs), `abicheck` (checks that callee-saved registers survive), `irinterp` (reference interpreter) and `irconform` (conformance suite). Production code must not import these packages. |
 | `nyanjit/backend/op` | backend | Operation vocabulary: opcodes, conditions, byte orders. |
 | `nyanjit/backend/abi` | backend | Calling conventions, call effects, CPU profiles, stack policies, emission reports. |

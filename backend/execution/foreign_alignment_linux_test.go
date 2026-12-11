@@ -8,7 +8,6 @@ import (
 	"testing"
 	"unsafe"
 
-	"github.com/ebitengine/purego"
 	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
@@ -72,7 +71,7 @@ func TestForeignGatewayBothStackParities(t *testing.T) {
 	thunk := mapWords(t, parityThunk[runtime.GOARCH])
 	for _, parity := range []uintptr{0, 8} {
 		block := &foreignFrame{target: entry, args: ArgumentWords{101, 102, 103, 104, 105, 106, 107, 108}}
-		purego.SyscallN(thunk, foreignThunkABI0, uintptr(unsafe.Pointer(block)), parity)
+		callForeign(thunk, []uintptr{foreignThunkABI0, uintptr(unsafe.Pointer(block)), parity})
 		runtime.KeepAlive(block)
 		if block.lo != 0 || block.hi != 108 {
 			t.Errorf("incoming SP%%16=%d: outgoing SP%%16=%d eighth arg=%d", parity, block.lo, block.hi)

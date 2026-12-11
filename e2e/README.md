@@ -111,8 +111,8 @@ aliased operands, and truncation of 8/16/32-bit arithmetic. `GOPPC64`
 selects the Go compiler baseline; generated code independently defaults to POWER8. Outbound C calls, Linux
 syscalls and registered pointer-free Go calls are covered, including twelve Go arguments, GC, stack copying, reentry and panic
 unwinding. C entries preserve nonvolatile GPRs, FPRs, vectors and CR2-CR4.
-C-created threads are supported when real cgo supplies runtime TLS and
-thread attachment; the separate C integration module tests that path.
+C-created threads can enter callbacks with or without cgo (the runtime lends
+each an M for the callback); the separate C integration module tests that path.
 Variable-count shift tests cover all scalar value/count widths, oversized counts, register aliasing, forced spills and scope/label transfers; GNU assembler independently verifies the native POWER8 encodings. Wide arithmetic tests cover carry chains, native high products, shared carries, XER clobbers, identity-cast flag aliases, random operands and scope/label transfers. CR/XER tests cover every scalar width, composed predicates,
 call/shift invalidation and truncating-extension aliases. CTR tests exercise
 zero-count guards, observable counter restoration, long branches, nested-loop
@@ -132,7 +132,7 @@ compiler runs in a PPC VM.
 
 The library pins purego commit
 [`eafd1cca3a52`](https://github.com/ebitengine/purego/commit/eafd1cca3a52a3b6fb17f36baf96a46a0e33c53d)
-for its PPC64LE PIE trampoline and callback entry fixes.
+for its PPC64LE PIE trampoline fixes (callbacks no longer go through purego).
 
 
 To add a target, add its supported `GOOS/GOARCH` pair and variants in

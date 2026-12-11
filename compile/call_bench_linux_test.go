@@ -256,8 +256,8 @@ var callIdentityCallback struct {
 	address uintptr
 }
 
-// BenchmarkCallForeignCallback is a C call from Go whose callee is a purego
-// callback into Go: the transition plus purego's callback dispatch.
+// BenchmarkCallForeignCallback is a C call from Go whose callee is a
+// callback into Go: the transition plus the callback dispatch.
 func BenchmarkCallForeignCallback(b *testing.B) {
 	callSkip(b)
 	callIdentityCallback.once.Do(func() {
@@ -271,4 +271,17 @@ func BenchmarkCallForeignCallback(b *testing.B) {
 		r = execution.CallForeign(callIdentityCallback.address, args)
 	}
 	callSink = r
+}
+
+// BenchmarkRegisterForeignCallback is the cost of one registration. Run it
+// with a small -benchtime=Nx: a process holds at most 65536 callbacks.
+func BenchmarkRegisterForeignCallback(b *testing.B) {
+	callSkip(b)
+	b.ReportAllocs()
+	for i := range b.N {
+		tag := uintptr(i)
+		if _, err := execution.RegisterForeignCallback(func(x uintptr) uintptr { return x + tag }); err != nil {
+			b.Fatal(err)
+		}
+	}
 }

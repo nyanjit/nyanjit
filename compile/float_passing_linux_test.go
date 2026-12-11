@@ -12,7 +12,6 @@ import (
 	"testing"
 	"unsafe"
 
-	"github.com/ebitengine/purego"
 	"github.com/nyanjit/nyanjit"
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/backend/execution"
@@ -272,14 +271,14 @@ func TestFloatEntryValidation(t *testing.T) {
 // libm opens the C math library, or skips.
 func libm(t *testing.T, names ...string) []uintptr {
 	t.Helper()
-	handle, err := purego.Dlopen("libm.so.6", purego.RTLD_NOW|purego.RTLD_LOCAL)
+	handle, err := dlOpen("libm.so.6")
 	if err != nil {
 		t.Skipf("libm: %v", err)
 	}
-	t.Cleanup(func() { purego.Dlclose(handle) })
+	t.Cleanup(func() { dlClose(handle) })
 	addresses := make([]uintptr, len(names))
 	for i, name := range names {
-		if addresses[i], err = purego.Dlsym(handle, name); err != nil {
+		if addresses[i], err = dlSym(handle, name); err != nil {
 			t.Skipf("%s: %v", name, err)
 		}
 	}
@@ -327,12 +326,12 @@ func TestFloatCallVariadic(t *testing.T) {
 		// loong64, and in both register files on ppc64le.
 		t.Skip("variadic float arguments follow a different rule")
 	}
-	handle, err := purego.Dlopen("libc.so.6", purego.RTLD_NOW|purego.RTLD_LOCAL)
+	handle, err := dlOpen("libc.so.6")
 	if err != nil {
 		t.Skipf("libc: %v", err)
 	}
-	defer purego.Dlclose(handle)
-	snprintf, err := purego.Dlsym(handle, "snprintf")
+	defer dlClose(handle)
+	snprintf, err := dlSym(handle, "snprintf")
 	if err != nil {
 		t.Skip(err)
 	}
