@@ -85,6 +85,7 @@ type bBlock struct {
 	reach              bool
 	depth              uint8
 	fixed              bool
+	done               bool // allocated
 	deflt              bool // entry state fixed before any edge arrived
 	vars               bool // the block reads or writes Vars or label parameters
 	calls              bool // the block contains a call

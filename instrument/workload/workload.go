@@ -60,6 +60,7 @@ func All() []Workload {
 		{Name: "many-vars", Build: ManyVars, Size: 2000 / vars, ScalingSize: 500 / vars},
 		{Name: "many-vars-loop", Build: ManyVarsLoop, Size: 2000 / vars, ScalingSize: 500 / vars},
 		{Name: "region-tail", Build: regionTail, Size: 24, ScalingSize: 8, Foreign: true},
+		{Name: "region-late", Build: regionLate, Size: 24, ScalingSize: 8},
 		{Name: "deep-scopes", Build: DeepScopes, Size: 2000 / vars, ScalingSize: 500 / vars},
 		{Name: "deep-scope-loops", Build: DeepScopeLoops, Size: 800, ScalingSize: 400},
 		{Name: "nested-loops", Build: NestedLoops, Size: 800, ScalingSize: 400},

@@ -352,7 +352,7 @@ func (t *resolvedTarget) options(f Func) compileOptions {
 		Stack: f.Stack.Practice, StackPointer: f.Stack.Pointer, StackBytesAvailable: f.Stack.BytesAvailable,
 		AssumePointerFree: f.AssumePointerFree, PreferCompactLoops: f.PreferCompactLoops, Harden: f.Harden, LoopAlignment: loopPadding(t.spec.LoopAlignment),
 		external: f.Context == ContextExternal, ZeroExtendedNarrow: f.ZeroExtendedNarrow,
-		SkipDeadVarInitializers: f.SkipDeadVarInitializers,
+		SkipDeadVarInitializers: f.SkipDeadVarInitializers, LateBlockSearchDepth: uint8(min(f.LateBlockSearchDepth, 255)),
 	}
 }
 
@@ -370,6 +370,9 @@ type compileOptions struct {
 	PreferCompactLoops  bool
 	Harden              bool
 	LoopAlignment       uint8
+	// LateBlockSearchDepth is Func.LateBlockSearchDepth, at most 255 (the
+	// search ends at the first block no predecessor path reaches).
+	LateBlockSearchDepth uint8
 	// ZeroExtendedNarrow is Func.ZeroExtendedNarrow.
 	ZeroExtendedNarrow bool
 	// SkipDeadVarInitializers is Func.SkipDeadVarInitializers.
@@ -432,6 +435,17 @@ type Func struct {
 	// earlier code in a Var's register or home; a Var that lives in
 	// registers alone gets no home. Ignored when Harden is set.
 	SkipDeadVarInitializers bool
+	// LateBlockSearchDepth bounds how far the baseline engine searches back
+	// through predecessors when the next block in layout order has not yet
+	// been reached by any edge (for example a loop block entered only from a
+	// block later in the layout). The engine then allocates a predecessor
+	// first, so that its edge sets the block's entry registers instead of
+	// every value starting in memory. Zero, the default, considers only the
+	// block's immediate predecessors that an edge has already reached; each
+	// further level also tries predecessors of unreached predecessors.
+	// Negative values are invalid (ErrInvalidFunction). Generated code is
+	// unchanged when every block is reached before it is allocated.
+	LateBlockSearchDepth int
 	// Harden enables constant blinding, random executable-entry placement, and
 	// checked-index speculation protection. See
 	// docs/optional-hardening-design.md for target support and limitations.

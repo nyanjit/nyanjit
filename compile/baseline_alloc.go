@@ -195,6 +195,19 @@ type baselineAllocState struct {
 	// home (declareHome), in the order of their pkSpill records in main.
 	declStores []int32
 
+	// spans, spliced and declSpliced place the blocks' code in layout
+	// order when they were allocated in another (allocate).
+	spans       []bSpan
+	spliced     []bPhys
+	declSpliced []int32
+	last        int32
+	lastAlloc   int32
+	reordered   bool
+	// readyMark and readyGen mark the blocks a readyBlock search has tried,
+	// with the depth remaining plus one, in the low 9 bits.
+	readyMark []uint32
+	readyGen  uint32
+
 	states   []bEntry
 	moves    []bMove
 	nslots   int32
@@ -384,28 +397,141 @@ func (e *baselineEngine) allocate() error {
 	a.cmp, a.cmpBlock = -1, -1
 	e.pinVars()
 	a.out = &a.main
-	// Layout order is segment order; unreachable blocks are dropped.
+	// Layout order is segment order; unreachable blocks are dropped. The
+	// blocks are allocated in layout order, except that a block no edge has
+	// reached yet waits for a predecessor to be allocated first (readyBlock),
+	// so that it starts from an edge's state instead of the all-homes default.
 	last := int32(-1)
 	for b := range e.blocks {
+		e.blocks[b].done = false
 		if e.blocks[b].reach {
 			last = int32(b)
 		}
 	}
+	a.last, a.lastAlloc, a.reordered = last, -1, false
+	a.spans = growSpans(a.spans, len(e.blocks))
+	a.readyMark, a.readyGen = growUint32(a.readyMark, len(e.blocks)), 0
+	clear(a.readyMark)
 	for b := int32(0); b <= last; b++ {
-		if !e.blocks[b].reach {
+		if !e.blocks[b].reach || e.blocks[b].done {
 			continue
 		}
-		a.next = -1
-		for n := b + 1; n <= last; n++ {
-			if e.blocks[n].reach {
-				a.next = n
-				break
+		if !e.blocks[b].fixed && (b != 0 || e.entryLoops()) {
+			if err := e.readyBlock(b, int(e.options.LateBlockSearchDepth), true); err != nil {
+				return err
+			}
+			if e.blocks[b].done {
+				continue
 			}
 		}
-		if err := e.allocBlock(b); err != nil {
+		if err := e.allocateBlock(b); err != nil {
 			return err
 		}
 	}
+	if a.reordered {
+		return e.spliceBlocks()
+	}
+	return nil
+}
+
+// bSpan is the part of main and declStores that one block's allocation
+// appended.
+type bSpan struct{ start, end, dstart, dend int32 }
+
+func growSpans(s []bSpan, n int) []bSpan {
+	if cap(s) < n {
+		return make([]bSpan, n, n+n/4)
+	}
+	return s[:n]
+}
+
+// readyBlock allocates the predecessors of block u, which no edge has
+// reached, that an edge has: each one's edge to u then fixes u's entry state
+// from the registers the predecessor ends with. A predecessor that no edge
+// has reached either is tried first, up to depth blocks back. It returns
+// when u is fixed or no predecessor can be allocated yet. A search from one
+// block (top) tries each block once for each depth it is reached with, so a
+// function whose unreached blocks form a lattice costs the search depth times
+// its edges, not a power of the depth.
+func (e *baselineEngine) readyBlock(u int32, depth int, top bool) error {
+	a := &e.alloc
+	if top {
+		a.readyGen++
+		if a.readyGen<<9 == 0 {
+			clear(a.readyMark)
+			a.readyGen = 1
+		}
+	}
+	if m := a.readyMark[u]; m>>9 == a.readyGen && int(m&511) > depth {
+		return nil
+	}
+	a.readyMark[u] = a.readyGen<<9 | uint32(depth+1)
+	for _, q := range a.preds[a.predStart[u]:a.predStart[u+1]] {
+		qb := &e.blocks[q]
+		if q == u || !qb.reach || qb.done {
+			continue
+		}
+		if !qb.fixed {
+			if depth == 0 {
+				continue
+			}
+			if err := e.readyBlock(q, depth-1, false); err != nil {
+				return err
+			}
+		}
+		if qb.fixed && !qb.done {
+			if err := e.allocateBlock(q); err != nil {
+				return err
+			}
+		}
+		if e.blocks[u].fixed {
+			return nil
+		}
+	}
+	return nil
+}
+
+// allocateBlock allocates block b and records the code it appended.
+func (e *baselineEngine) allocateBlock(b int32) error {
+	a := &e.alloc
+	a.next = -1
+	for n := b + 1; n <= a.last; n++ {
+		if e.blocks[n].reach {
+			a.next = n
+			break
+		}
+	}
+	if a.lastAlloc > b {
+		a.reordered = true
+	}
+	a.lastAlloc = b
+	e.blocks[b].done = true
+	s := bSpan{start: int32(len(a.main)), dstart: int32(len(a.declStores))}
+	err := e.allocBlock(b)
+	s.end, s.dend = int32(len(a.main)), int32(len(a.declStores))
+	a.spans[b] = s
+	return err
+}
+
+// spliceBlocks puts the code of the blocks, allocated out of layout order,
+// in layout order.
+func (e *baselineEngine) spliceBlocks() error {
+	a := &e.alloc
+	out := append(a.spliced[:0], a.main[:a.reserve]...)
+	decls := a.declSpliced[:0]
+	for b := range e.blocks {
+		if !e.blocks[b].reach {
+			continue
+		}
+		s := a.spans[b]
+		out = append(out, a.main[s.start:s.end]...)
+		decls = append(decls, a.declStores[s.dstart:s.dend]...)
+	}
+	if len(out) != len(a.main) || len(decls) != len(a.declStores) {
+		return fmt.Errorf("baseline: %d of %d records placed in block order: %w", len(out), len(a.main), ErrBackendLimit)
+	}
+	a.spliced, a.main = a.main, out
+	a.declSpliced, a.declStores = a.declStores, decls
 	return nil
 }
 
@@ -1488,14 +1614,15 @@ func (e *baselineEngine) deadSet(i uint32) bool {
 	return a.deadSets[k/64]&(1<<(k%64)) != 0
 }
 
-// partFirstReads ends partLiveness's use of partExposed: with a call, the
-// second half of partIn then holds the parts each block reads first.
+// partFirstReads ends partLiveness's use of partExposed: with a call, or a
+// block that only later blocks reach (lateEntry), the second half of partIn
+// then holds the parts each block reads first.
 func (e *baselineEngine) partFirstReads() {
 	a := &e.alloc
 	pw, n := a.pwords, len(e.blocks)
 	kill := a.partIn[n*pw:]
 	exposed := a.partExposed
-	if e.hasCall {
+	if e.hasCall || e.lateEntry() {
 		// The parts each block reads first, for callJoin's entry states.
 		clear(kill)
 		for x := 0; x < len(exposed); x += 2 {
@@ -1504,6 +1631,34 @@ func (e *baselineEngine) partFirstReads() {
 		}
 	}
 	a.partExposed = exposed[:0]
+}
+
+// lateEntry reports whether a reachable block other than the entry has
+// predecessors, all of them later in layout order: no block allocated before
+// it has an edge to it, so the first edge to fix its entry state comes from a
+// later block (fixState).
+func (e *baselineEngine) lateEntry() bool {
+	a := &e.alloc
+	for b := 1; b < len(e.blocks); b++ {
+		if !e.blocks[b].reach {
+			continue
+		}
+		later := false
+		for _, q := range a.preds[a.predStart[b]:a.predStart[b+1]] {
+			if !e.blocks[q].reach {
+				continue
+			}
+			if int(q) < b {
+				later = false
+				break
+			}
+			later = true
+		}
+		if later {
+			return true
+		}
+	}
+	return false
 }
 
 // partReadFirst reports whether block t itself may read Var part p before
@@ -2596,6 +2751,7 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 	// across a call, so a vector part the block's loop reads stays in its
 	// register: the calling paths store and reload it, the others do not.
 	join := e.callJoin(t)
+	late := a.block > t
 	reads := uint64(0)
 	if len(a.lparts) != 0 {
 		if !a.lloops {
@@ -2615,6 +2771,9 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 		}
 		s := &a.vs[c]
 		if s.reg >= 0 && taken&regBit(s.reg) == 0 && a.pinned&regBit(s.reg) == 0 {
+			if late && !e.partReadFirst(t, p) {
+				return
+			}
 			if join && e.m.saved&regBit(s.reg) == 0 && !e.partReadFirst(t, p) && (reads&a.lbit[p] == 0 || e.vars[e.partVar[p]].bits != 128) {
 				return
 			}

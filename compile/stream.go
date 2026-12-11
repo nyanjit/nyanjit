@@ -55,6 +55,9 @@ func NewStream(t Target, f Func) (*Stream, error) {
 	if f.Context > ContextExternal {
 		return nil, fmt.Errorf("unknown call context %d: %w: %w", f.Context, abi.ErrInvalidSpec, ErrInvalidFunction)
 	}
+	if f.LateBlockSearchDepth < 0 {
+		return nil, fmt.Errorf("negative late block search depth %d: %w", f.LateBlockSearchDepth, ErrInvalidFunction)
+	}
 	if t.resolved().spec.Tier == TierBaseline {
 		s, err := newBaselineStream(t, f)
 		if err == nil && f.CheckSegments {

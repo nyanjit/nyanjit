@@ -95,6 +95,9 @@ func Lower(t Target, program ir.Input, f Func) (*Unit, error) {
 	if f.Context > ContextExternal {
 		return nil, fmt.Errorf("unknown call context %d: %w: %w", f.Context, abi.ErrInvalidSpec, ErrInvalidFunction)
 	}
+	if f.LateBlockSearchDepth < 0 {
+		return nil, fmt.Errorf("negative late block search depth %d: %w", f.LateBlockSearchDepth, ErrInvalidFunction)
+	}
 	if program == nil {
 		return nil, ErrInvalidFunction
 	}
