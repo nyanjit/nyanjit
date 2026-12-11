@@ -13333,3 +13333,52 @@ guard, declaration-store order, Stream equals Lower, the lattice, execution
 vs irinterp at both tiers; planted faults caught (no guard, a splice off by
 one, a late block allocated before its dominator, depth ignored,
 declaration stores in allocation order, the memo removed).
+
+## 2026-12-11 — 32-bit compares and truncations (H3, B2, B7)
+
+nyancc (H3): 32-bit signed compares sign-extended both operands, constants
+included. nyanvm (B2): CastUnsigned(x, 32) on both operands of a 32-bit
+Compare gave `and; ubfm; movz; ubfm; cmp X` for `cmp w9, #1`; (B7) a
+narrowing cast feeding a 32-bit Mul/Add emitted ubfm although the W form
+reads only the low bits.
+
+**Rules found (baseline engine, which also lowers TierOptimized programs):**
+wordCompares missed a SignExtend(64<-32) of an operand forwardCasts had
+narrowed to a zero-extended value, a SignExtend of a constant (movz; sxtw),
+and one merged with an inner SignExtend(32<-8) (ldrsb X; sxtw; cmp X); a
+narrowing CastUnsigned(x64, 32) was never forwarded (forwardCasts handled
+widening casts only); casts of constants were not folded.
+
+**Fix:** constants are folded through narrowing casts and sign extensions
+at record time (foldConstExtension; the Go-target proof still treats a
+folded record as dynamic); a sign extension of a narrower zero-extended
+value becomes a widening cast; markLowCasts/lowReader forward a narrowing
+cast only when every reader reads the low word and the cast dies (32-bit
+add, sub, mul, shl, narrowing casts, sign extensions up to 32 bits, stores
+of at most 32 bits; and/or/xor without an immediate on arm64 and amd64;
+32-bit Compare where the target compares by word, signed conditions on
+riscv64 and loong64); entry extension of 32-bit parameters is skipped on
+arm64 and amd64 when all they feed reads the low bits. Excluded: dropping a
+narrowing before a 64-bit consumer, logic ops with an immediate (arm64 `eor
+X, #0xffffffff`, caught by the fuzz). The SSA pipeline folds constants and
+covers narrowing casts in its lowCall mechanism; its branch-predicate
+leaves are not rewritten (see TODO).
+
+**Results:** arm64 `hi` (`int c=p[0]; c>=0x80`) `ldrb; sxtw; movz; sxtw;
+cmp X` to `ldrb; cmp X0,#128`; `cmp W0,#1`, `mul W; add W` without ubfm;
+amd64 `cmp EDI, 1`, ppc64le cmpw without rldicl. Listing differential: on
+the tree rebased onto main 1664a70, 1,924 (ppc64le) to 3,918 (arm64) rows
+changed, 386 none, no OK/ERR change; the round's classification showed only
+fewer instructions except 6 amd64 rows in one generated program (an
+allocator reshuffle). nyanvm 0f71501: fnv 18.2 to 14.7 ms (-19%), fib
+-2.6%, qsort -1.1%, the rest flat; TestCodeQuality 5,785 to 5,752. jitbench
+compile -1.1% total; three run cells that looked slower have byte-identical
+code and equal minima (placement).
+
+**Tests:** TestNarrowFuzz (random programs with Vars across blocks, narrow
+parameters, selects and 8/16/32-bit stores against irinterp with garbage
+upper bits, both tiers: 100,000 seeds on arm64, 6,000 per target under QEMU,
+15,000 in SSA mode), TestBaselineLowWordRun and TestBaselineLowWordListing
+(fails 27 times on the previous main). Planted faults caught: a 64-bit
+widening cast forwarded, a signed word leaf on zero-extended values, a sign
+extension folded with a zero extension.

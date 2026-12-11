@@ -2802,3 +2802,14 @@ kernels +2 to +5.4%, the nyanvm small-function corpus +1.7%), code size
 64-bit +1%, nyanvm memcpy +2% against no padding). The user accepted them
 and asked for them to be worked on: round laperf-20261211 in progress.
 nyancc must map -fno-align-loops to LoopAlignment 1.
+
+## 32-bit compares: open items (2026-12-11)
+
+From JOURNAL 2026-12-11 "32-bit compares and truncations": the SSA
+pipeline's branch-predicate compare leaves (emitter_control.go
+emitComparison) still compare sign-extended or cast operands at 64 bits
+(needs a word-width leaf in the emitter; vector programs take that pipeline
+today); amd64 and ppc64le keep 64-bit compares for a SignExtend(64<-32)
+merged with an inner SignExtend(32<-8) (amd64 would need a movsx r32 FORMS
+row); one generated program's amd64 listing grew by an allocator reshuffle
+(gen/calls+sys+vars+wide+fp+narrow+switch/1).
