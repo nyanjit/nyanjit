@@ -430,6 +430,14 @@ func Visit(ins Instruction, assembler Assembler) error {
 		}
 		assembler.Decrement(ins.A, ins.B)
 	case OpNarrow:
+		if ins.Disp != 0 {
+			// A bit-field extract: Imm bits from bit Disp.
+			if v, ok := assembler.(interface{ NarrowInstruction(Instruction) }); ok {
+				v.NarrowInstruction(ins)
+				break
+			}
+			return ErrUnsupportedOperation
+		}
 		assembler.Narrow(ins.A, ins.B, uint8(ins.Imm))
 	case OpSignExtend:
 		if v, ok := assembler.(interface{ SignExtendInstruction(Instruction) }); ok {

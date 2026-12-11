@@ -2307,9 +2307,10 @@ func (e *baselineEngine) wordSource(blk *bBlock, v uint32) (uint32, bool, bool) 
 	}
 	if r.imm != 32 {
 		// Merged with a 32-bit extension of the same block (instruction):
-		// that one is the 32-bit value, in a W register (SBFM on arm64, which
-		// zeroes the upper half; the other targets save nothing).
-		if s := r.x - 1; r.x != 0 && s < v && s >= blk.first && e.archID == archARM64 {
+		// that one is the 32-bit value, in a W register (SBFM on arm64 and
+		// MOVSX r32 on amd64, which zero the upper half; the other targets
+		// save nothing).
+		if s := r.x - 1; r.x != 0 && s < v && s >= blk.first && (e.archID == archARM64 || e.archID == archAMD64) {
 			if q := &e.recs[s]; q.op == ir.OpSignExtend && q.bits == 32 && q.a == r.a {
 				return s, true, true
 			}

@@ -269,6 +269,20 @@ func (e *ByteAssembler) Narrow(d, a backend.Register, w uint8) {
 		e.describe("bstrpick.d %s, %s, %d, 0", registerSpelling(d), registerSpelling(a), w-1)
 	}
 }
+
+// NarrowInstruction encodes OpNarrow i: d is the Imm bits of a starting at
+// bit Disp, zero-extended (bstrpick.d). Imm is 1..64 and Disp+Imm at most
+// 64; Disp 0 is Narrow.
+func (e *ByteAssembler) NarrowInstruction(i machine.Instruction) {
+	if !e.require(validGeneralRegisters(i.A, i.B) && i.Imm >= 1 && i.Imm <= 64 && i.Disp <= 64-i.Imm) {
+		return
+	}
+
+	e.emit(0x00c00000 | uint32(i.Disp+i.Imm-1)<<16 | uint32(i.Disp)<<10 | uint32(i.B)<<5 | uint32(i.A))
+	if !e.sizeOnly {
+		e.describe("bstrpick.d %s, %s, %d, %d", registerSpelling(i.A), registerSpelling(i.B), i.Disp+i.Imm-1, i.Disp)
+	}
+}
 func (e *ByteAssembler) SignExtend(d, a backend.Register, w uint8) {
 	if !e.require((validGeneralRegisters(d, a)) && (w >= 1 && w <= 64)) {
 		return

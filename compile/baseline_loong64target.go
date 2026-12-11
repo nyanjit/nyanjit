@@ -612,6 +612,10 @@ func loong64EncodeFast(e *baselineEngine, a *targetloong64.ByteAssembler, p *bPh
 				a.Binary(o, 64, breg(p.a), breg(p.b), breg(p.c))
 				return nil
 			case ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic:
+				if o == ir.OpShiftRight && p.d != 0 {
+					// A shift and a low-bit mask (lowerExtract).
+					break
+				}
 				a.Shift(o, 64, breg(p.a), breg(p.b), uint8(p.imm))
 				return nil
 			}
@@ -806,7 +810,14 @@ func loong64EncodeOp(a *targetloong64.ByteAssembler, p *bPhys) error {
 		if w < 64 {
 			a.Narrow(d, d, w)
 		}
-	case ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic:
+	case ir.OpShiftRight:
+		if p.d != 0 {
+			// A shift and a low-bit mask (lowerExtract): bstrpick.d of d bits.
+			a.NarrowInstruction(machine.Instruction{Op: machine.OpNarrow, A: d, B: s0, Imm: uint64(p.d), Disp: p.imm})
+			return nil
+		}
+		a.Shift(o, w, d, s0, uint8(p.imm))
+	case ir.OpShiftLeft, ir.OpShiftRightArithmetic:
 		a.Shift(o, w, d, s0, uint8(p.imm))
 		if w < 64 && o != ir.OpShiftRight {
 			a.Narrow(d, d, w)

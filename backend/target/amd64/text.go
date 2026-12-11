@@ -204,6 +204,23 @@ func (e *TextAssembler) SignExtend(dst, src backend.Register, width uint8) {
 		e.line(3, "movsxd %s, %s", amd64Name(dst), amd64RegisterNames32[src])
 	}
 }
+
+// SignExtendInstruction encodes OpSignExtend i: Bits 32 is the 32-bit MOVSX
+// of the low 8 or 16 bits of B; Bits 0 or 64 is SignExtend.
+func (e *TextAssembler) SignExtendInstruction(i machine.Instruction) {
+	if !e.valid(func(enc *ByteAssembler) { enc.SignExtendInstruction(i) }) {
+		return
+	}
+	if i.Bits != 32 {
+		e.SignExtend(i.A, i.B, uint8(i.Imm))
+		return
+	}
+	if i.Imm == 8 {
+		e.line(4, "movsx %s, %s", amd64RegisterNames32[i.A], amd64RegisterNames8[i.B])
+	} else {
+		e.line(4, "movsx %s, %s", amd64RegisterNames32[i.A], amd64RegisterNames16[i.B])
+	}
+}
 func (e *TextAssembler) Shift(operation op.Opcode, width uint8, dst, src backend.Register, count uint8) {
 	if !e.valid(func(enc *ByteAssembler) { enc.Shift(operation, width, dst, src, count) }) {
 		return

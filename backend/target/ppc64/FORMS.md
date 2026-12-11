@@ -153,6 +153,8 @@ arithmetic with an r0 source continues to use `addic` instead of `addi`.
 | `OpNarrow` | `A=3 B=4 Imm=12` | rejected | The width must be 8, 16, 32 or 64. |
 | `OpNarrow` | `A=3 B=4 Imm=32 Flags=3` | 4 | A FlagRequest selects the record form, `clrldi.`, which sets CR0 from the result. |
 | `OpNarrow` | `A=3 B=4 Imm=32 Flags=8` | rejected | FlagOther is a writer bit, not an arithmetic fact request. |
+| `OpNarrow` | `A=3 B=4 Imm=27 Disp=12` | 4 | The Imm bits of B starting at bit Disp, zero-extended: `rldicl A,B,64-Disp,64-Imm`. Imm is 1..64 and Disp+Imm at most 64. Imm need not be 8, 16 or 32 here. A FlagRequest selects the record form as above. |
+| `OpNarrow` | `A=3 B=4 Imm=60 Disp=5` | rejected | Disp+Imm is above 64. |
 | `OpSignExtend` | `A=3 B=4 Imm=8` | 4 | `extsb`/`extsh`/`extsw` for Imm 8/16/32. |
 | `OpSignExtend` | `A=3 B=4 Imm=64` | 4 | Width 64 is a move (0 bytes when A=B). |
 | `OpSignExtend` | `A=3 B=4 Imm=24` | rejected | The width must be 8, 16, 32 or 64. |

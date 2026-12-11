@@ -125,6 +125,30 @@ func (e *ByteAssembler) SignExtend(dst, src backend.Register, width uint8) {
 	e.code = appendSignExtend(e.code, dst, src, width)
 }
 
+// SignExtendInstruction encodes OpSignExtend i: Bits 32 is the 32-bit
+// MOVSX of the low 8 or 16 bits of B, which zeroes bits 32-63 of A; Bits 0 or
+// 64 is SignExtend.
+func (e *ByteAssembler) SignExtendInstruction(i machine.Instruction) {
+	if i.Bits != 32 {
+		if !e.require(i.Bits == 0 || i.Bits == 64) {
+			return
+		}
+		e.SignExtend(i.A, i.B, uint8(i.Imm))
+		return
+	}
+	if !e.require(validGeneralRegisters(i.A, i.B) && (i.Imm == 8 || i.Imm == 16)) {
+		return
+	}
+
+	rex := byte(0x40) | byte(i.A>>3)<<2 | byte(i.B>>3)
+	registers := byte(0xC0) | byte(i.A&7)<<3 | byte(i.B&7)
+	if i.Imm == 8 {
+		e.code = append(e.code, rex, 0x0F, 0xBE, registers)
+	} else {
+		e.code = append(e.code, rex, 0x0F, 0xBF, registers)
+	}
+}
+
 func appendSignExtend(code []byte, dst, src backend.Register, width uint8) []byte {
 	rex := byte(0x48) | byte(dst>>3)<<2 | byte(src>>3)
 	registers := byte(0xC0) | byte(dst&7)<<3 | byte(src&7)

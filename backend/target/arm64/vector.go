@@ -124,6 +124,15 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, homes int, tex
 			plan.parts[plan.n-1].text = format("umov %s, %s.%s[%d]", registerNameFor(gpr, uint32(ins.A)), registerName(vq, uint32(b), 0), lane, ins.Imm)
 		}
 	case op.OpVInsert, op.OpVInsertZero:
+		if ins.Bits == 64 && ins.Imm == 1 && ins.C == 31 && a != b {
+			// Zeroing the upper half of a copy: MOV Va.8B, Vb.8B (ORR) does
+			// both.
+			emit(0x0ea01c00 | b<<16 | b<<5 | a)
+			if text {
+				plan.parts[plan.n-1].text = format("mov %s.8B, %s.8B", registerName(vq, uint32(a), 0), registerName(vq, uint32(b), 0))
+			}
+			break
+		}
 		copyVector(a, b)
 		imm5 := (uint32(ins.Imm) << (size + 1)) | 1<<size
 		gpr := "W"
@@ -375,7 +384,7 @@ func VectorSize(ins machine.Instruction, stack abi.StackPractice, homes int) int
 		op.OpFFromSigned, op.OpFFromUnsigned, op.OpFToSigned, op.OpFToUnsigned:
 		return 4
 	case op.OpVInsert, op.OpVInsertZero:
-		if ins.A == ins.B {
+		if ins.A == ins.B || ins.Bits == 64 && ins.Imm == 1 && ins.C == 31 {
 			return 4
 		}
 		return 8

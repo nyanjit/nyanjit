@@ -35,6 +35,14 @@ func lowWordShape(shape string) (*ir.SealedProgram, error) {
 		p, x := pb.Param(e, abi.Word{Bits: 64}), pb.Param(e, abi.Word{Bits: 32})
 		c := add(ir.Instruction{Op: ir.OpSignExtend, Bits: 32, A: add(ir.Instruction{Op: ir.OpLoad8, Bits: 8, A: p}), Imm: 8})
 		branch(leaf(ir.BranchLess, add(ir.Instruction{Op: ir.OpSignExtend, Bits: 64, A: c, Imm: 32}), add(ir.Instruction{Op: ir.OpSignExtend, Bits: 64, A: x, Imm: 32})))
+	case "sreg": // a signed char held in a register against an int
+		c0, x := pb.Param(e, abi.Word{Bits: 32}), pb.Param(e, abi.Word{Bits: 32})
+		c := add(ir.Instruction{Op: ir.OpSignExtend, Bits: 32, A: c0, Imm: 8})
+		branch(leaf(ir.BranchLess, add(ir.Instruction{Op: ir.OpSignExtend, Bits: 64, A: c, Imm: 32}), add(ir.Instruction{Op: ir.OpSignExtend, Bits: 64, A: x, Imm: 32})))
+	case "shreg": // a short held in a register against an int
+		c0, x := pb.Param(e, abi.Word{Bits: 32}), pb.Param(e, abi.Word{Bits: 32})
+		c := add(ir.Instruction{Op: ir.OpSignExtend, Bits: 32, A: c0, Imm: 16})
+		branch(leaf(ir.BranchGreater, add(ir.Instruction{Op: ir.OpSignExtend, Bits: 64, A: c, Imm: 32}), add(ir.Instruction{Op: ir.OpSignExtend, Bits: 64, A: x, Imm: 32})))
 	case "lowcmp": // a Compare at 32 bits of casts of 64-bit values and of a 64-bit constant
 		x := pb.Param(e, abi.Word{Bits: 64})
 		k := add(ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: 1})
@@ -71,6 +79,8 @@ func TestBaselineLowWordListing(t *testing.T) {
 		{"loong64", "byte", []string{`slli\.w`}, nil},
 		{"ppc64le", "byte", []string{`extsw`, `li r\d+, 128`}, []string{`cmpd? r\d+, r\d+|cmpdi`}},
 		{"arm64", "sbyte", []string{ext("arm64")}, []string{`ldrsb W\d+`, `cmp W\d+, W\d+`}},
+		{"amd64", "sreg", []string{`movsxd`, `movsx R[A-Z0-9]+, `}, []string{`movsx E[A-Z0-9]+, DIL`, `cmp E[A-Z0-9]+, E[A-Z0-9]+`}},
+		{"amd64", "shreg", []string{`movsxd`, `movsx R[A-Z0-9]+, `}, []string{`movsx E[A-Z0-9]+, DI\b`, `cmp E[A-Z0-9]+, E[A-Z0-9]+`}},
 		{"arm64", "lowcmp", []string{ext("arm64"), `movz`}, []string{`cmp W\d+, #1`}},
 		{"amd64", "lowcmp", []string{`mov E[A-Z]+, E[A-Z]+`}, []string{`cmp E[A-Z]+, 1`}},
 		{"ppc64le", "lowcmp", []string{`rldicl`}, []string{`cmpw `}},

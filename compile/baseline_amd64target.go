@@ -54,6 +54,7 @@ type amd64Encoder interface {
 	Increment(backend.Register, backend.Register)
 	Narrow(backend.Register, backend.Register, uint8)
 	SignExtend(backend.Register, backend.Register, uint8)
+	SignExtendInstruction(machine.Instruction)
 	Shift(op.Opcode, uint8, backend.Register, backend.Register, uint8)
 	Scaled(backend.Register, backend.Register, backend.Register, uint64, uint64)
 	SelectValue(backend.Register, backend.Register, backend.Register, backend.Register)
@@ -1211,6 +1212,11 @@ func amd64EncodeOp(e *baselineEngine, a amd64Encoder, p *bPhys) error {
 			a.Narrow(d, s0, w)
 		}
 	case ir.OpSignExtend:
+		if w == 32 && p.imm < 32 {
+			// MOVSX r32 zeroes the upper half.
+			a.SignExtendInstruction(machine.Instruction{Op: machine.OpSignExtend, Bits: 32, A: d, B: s0, Imm: p.imm})
+			break
+		}
 		a.SignExtend(d, s0, uint8(p.imm))
 		if w < 64 {
 			a.Narrow(d, d, w)

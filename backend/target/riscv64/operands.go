@@ -252,7 +252,7 @@ func validVisitFields(i *machine.Instruction) bool {
 			return false
 		}
 	case machine.OpNarrow, machine.OpSignExtend, machine.OpShift:
-		if i.Imm > 255 {
+		if i.Imm > 255 || i.Op == machine.OpNarrow && i.Disp != 0 {
 			return false
 		}
 	case machine.OpBranchBit:

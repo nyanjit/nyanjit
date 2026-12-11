@@ -154,11 +154,16 @@ without constructing names.
 | `OpNarrow` | `A=0 B=0 Imm=64` | 0 | Emits nothing. |
 | `OpNarrow` | `A=0 B=1 Imm=12` | rejected | Imm must be 8, 16, 32 or 64. |
 | `OpNarrow` | `A=0 B=1 Imm=256` | rejected | Imm above 255 is rejected by `machine.Visit`. |
+| `OpNarrow` | `A=0 B=1 Imm=8 Disp=4` | rejected | No bit-field extract: Disp must be 0. |
 | `OpSignExtend` | `A=0 B=1 Imm=8` | 4 | `MOVSX r64, r8`. Imm is the source width. |
 | `OpSignExtend` | `A=8 B=9 Imm=16` | 4 | `MOVSX r64, r16`. |
 | `OpSignExtend` | `A=0 B=1 Imm=32` | 3 | `MOVSXD r64, r32`. |
 | `OpSignExtend` | `A=0 B=1 Imm=64` | 3 | A plain move. A self-move is 0 bytes. |
 | `OpSignExtend` | `A=0 B=1 Imm=0` | rejected | Imm must be 8, 16, 32 or 64. |
+| `OpSignExtend` | `A=0 B=1 Bits=32 Imm=8` | 4 | `MOVSX r32, r8`: Bits 32 sign-extends to 32 bits and zeroes bits 32-63 of A. Imm is 8 or 16. |
+| `OpSignExtend` | `A=8 B=9 Bits=32 Imm=16` | 4 | `MOVSX r32, r16`. |
+| `OpSignExtend` | `A=0 B=1 Bits=32 Imm=32` | rejected | Bits 32 takes an Imm of 8 or 16. |
+| `OpSignExtend` | `A=0 B=1 Bits=16 Imm=8` | rejected | Bits is 0, 32 or 64. |
 | `OpShift` | `A=0 B=0 Bits=64 Imm=3 Arith=OpShiftLeft` | 4 | Immediate shift (C1 /n ib). Imm is the count and must be below Bits. Arith is OpShiftLeft, OpShiftRight, OpShiftRightArithmetic, OpRotateLeft or OpRotateRight. |
 | `OpShift` | `A=0 B=1 Bits=64 Imm=3 Arith=OpShiftRight` | 7 | When A differs from B, a 3-byte `MOV A, B` comes first. |
 | `OpShift` | `A=0 B=0 Bits=16 Imm=3 Arith=OpShiftRightArithmetic` | 5 | The 16-bit form adds a 0x66 prefix. Bits 8 and 16 act on the low register part only. |

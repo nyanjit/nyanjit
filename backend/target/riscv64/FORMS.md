@@ -129,6 +129,7 @@ view or native vector register class.
 | `OpNarrow` | `A=10 B=11 Imm=32` | 8 | zero-extend low Imm bits (`slli` + `srli`); Imm is 1..64 |
 | `OpNarrow` | `A=10 B=11 Imm=64` | 8 | still two shifts by 0 |
 | `OpNarrow` | `A=10 B=11 Imm=0` | rejected | |
+| `OpNarrow` | `A=10 B=11 Imm=8 Disp=4` | rejected | No bit-field extract: Disp must be 0. |
 | `OpSignExtend` | `A=10 B=11 Imm=32` | 4 | `addiw A, B, 0` |
 | `OpSignExtend` | `A=10 B=11 Imm=8` | 8 | other widths: `slli` + `srai`; Imm is 1..64 |
 | `OpSignExtend` | `A=10 B=11 Imm=65` | rejected | |

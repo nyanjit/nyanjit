@@ -299,6 +299,9 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 		if ins.Imm < 1 || ins.Imm > 64 {
 			return 0
 		}
+		if ins.Op == machine.OpNarrow && ins.Disp > 64-ins.Imm {
+			return 0
+		}
 		if ins.Op == machine.OpSignExtend && ins.Bits != 0 && ins.Bits != 64 && (ins.Bits != 32 || ins.Imm >= 32) {
 			return 0
 		}

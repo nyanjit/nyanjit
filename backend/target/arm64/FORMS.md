@@ -98,6 +98,10 @@ reject 31 with an `overlaid register` error naming the `xn` field.
 | `OpDec` | `A=0 B=32` | rejected | GP registers only. |
 | `OpNarrow` | `A=0 B=1 Imm=8` | 4 | A = zero-extended low Imm bits of B (UBFM). Imm is 1..64. |
 | `OpNarrow` | `A=0 B=1 Imm=0` | rejected | Imm must be 1..64. |
+| `OpNarrow` | `A=0 B=1 Imm=27 Disp=12` | 4 | A = the Imm bits of B starting at bit Disp, zero-extended (UBFX, a UBFM alias). Imm 1..64, Disp+Imm <= 64. Disp 0 is the existing form. |
+| `OpNarrow` | `A=0 B=1 Imm=1 Disp=63` | 4 | The top bit alone. |
+| `OpNarrow` | `A=0 B=1 Imm=60 Disp=5` | rejected | Disp+Imm is above 64. |
+| `OpNarrow` | `A=0 B=1 Imm=0 Disp=5` | rejected | Imm must be 1..64. |
 | `OpSignExtend` | `A=0 B=1 Imm=32` | 4 | A = sign-extended low Imm bits of B (SBFM). Imm is 1..64. |
 | `OpSignExtend` | `A=0 B=1 Imm=65` | rejected | Imm must be 1..64. |
 | `OpSignExtend` | `A=0 B=1 Imm=8 Bits=32` | 4 | Bits 32: SBFM of the W registers (`sxtb w`), which zeroes bits 32-63. Imm is 1..31. |
@@ -416,6 +420,9 @@ encoder.
 | `OpVector` | `A=0 V=B:1 Bits=32 Imm=4 Arith=OpVExtract` | rejected | The lane index is out of range. |
 | `OpVector` | `V=A:0,B:0 C=1 Bits=16 Imm=7 Arith=OpVInsert` | 4 | A = B with lane Imm replaced by GP C (INS). Imm < 128/Bits. |
 | `OpVector` | `V=A:0,B:1 C=2 Bits=8 Imm=15 Arith=OpVInsertZero` | 8 | When A differs from B, a MOV A.16B, B.16B comes first. OpVInsertZero is encoded like OpVInsert. |
+| `OpVector` | `V=A:0,B:1 C=31 Bits=64 Imm=1 Arith=OpVInsert` | 4 | Register 31 is XZR here, so A = B with the upper 64 bits cleared. When A differs from B the copy and the clear are one `MOV A.8B, B.8B` (ORR, which writes a D view and so zeroes bits 64-127). In place (A is B) it is `INS A.D[1], XZR`, also 4 bytes. |
+| `OpVector` | `V=A:0,B:0 C=31 Bits=64 Imm=1 Arith=OpVInsert` | 4 | `INS A.D[1], XZR`. |
+| `OpVector` | `V=A:0,B:1 C=31 Bits=64 Imm=0 Arith=OpVInsert` | 8 | Only lane 1 of 64-bit lanes takes the `MOV A.8B` form; lane 0 keeps the upper half, so it is a full copy and `INS A.D[0], XZR`. |
 | `OpVector` | `V=A:0,B:1 Bits=32 Imm=3 Arith=OpShiftLeft` | 4 | A constant shift of Bits-wide lanes (SHL, USHR or SSHR). Arith is OpShiftLeft, OpShiftRight, OpShiftRightArithmetic, OpRotateLeft or OpRotateRight; Bits is 8, 16, 32 or 64. |
 | `OpVector` | `V=A:0,B:1 Bits=32 Imm=32 Arith=OpShiftRight` | 4 | A logical shift count of Bits or more gives zero (MOVI). |
 | `OpVector` | `V=A:0,B:0 Bits=32 Imm=0 Arith=OpShiftLeft` | 0 | A zero shift in place emits nothing. A zero shift into another register is one MOV. |
@@ -431,6 +438,14 @@ encoder.
 | `OpVector` | `V=A:0,B:1,C:2 Bits=16 Imm=2 Arith=OpVCompare` | 4 | Less is CMGT with B and C swapped; LessEqual CMGE swapped, Greater CMGT, GreaterEqual CMGE. |
 | `OpVector` | `V=A:0,B:1,C:2 Bits=64 Imm=6 Arith=OpVCompare` | 4 | Unsigned: Below is CMHI swapped; BelowEqual CMHS swapped, Above CMHI, AboveEqual CMHS. Every width. |
 | `OpVector` | `V=A:0,B:1,C:2 Bits=8 Imm=10 Arith=OpVCompare` | rejected | Not a BranchCondition. |
+| `OpVector` | `V=A:0,B:1 Bits=32 Imm=0 Disp=1 Arith=OpVCompare` | 4 | Compare against zero (Disp 1 marks it, C unused): CMEQ A.4S, B.4S, #0. Imm Equal, Greater, GreaterEqual, Less or LessEqual gives CMEQ/CMGT/CMGE/CMLT/CMLE #0, signed. NotEqual is 8 bytes (CMEQ, MVN). Unsigned conditions are rejected, and the compiler maps them to eq/ne. |
+| `OpVector` | `V=A:0,B:1 Bits=8 Imm=2 Disp=1 Arith=OpVCompare` | 4 | CMLT A.16B, B.16B, #0. The lane width is Bits, as for the register form: 8, 16, 32 or 64. |
+| `OpVector` | `V=A:0,B:1 Bits=64 Imm=4 Disp=1 Arith=OpVCompare` | 4 | CMLE A.2D, B.2D, #0. |
+| `OpVector` | `V=A:0,B:1 Bits=16 Imm=5 Disp=1 Arith=OpVCompare` | 4 | CMGT A.8H, B.8H, #0. |
+| `OpVector` | `V=A:0,B:1 Bits=32 Imm=3 Disp=1 Arith=OpVCompare` | 4 | CMGE A.4S, B.4S, #0. |
+| `OpVector` | `V=A:0,B:0 Bits=32 Imm=1 Disp=1 Arith=OpVCompare` | 8 | CMEQ then MVN, in place. |
+| `OpVector` | `V=A:0,B:1 Bits=32 Imm=6 Disp=1 Arith=OpVCompare` | rejected | Unsigned condition (Below, AboveEqual, BelowEqual, Above). |
+| `OpVector` | `V=A:0,B:1 Bits=32 Imm=0 Disp=2 Arith=OpVCompare` | rejected | Disp is 0 or 1. |
 | `OpVector` | `V=A:0,B:1,C:2 Bits=32 Imm=0 Arith=OpVFCompare` | 4 | Float lanes (Bits 32 or 64) by the FloatCondition in Imm: FCMEQ. Less and LessEqual swap FCMGT and FCMGE; Greater and GreaterEqual take them as is. |
 | `OpVector` | `V=A:0,B:1,C:2 Bits=64 Imm=3 Arith=OpVFCompare` | 8 | Each odd condition negates its even partner with MVN (UnorderedGreaterEqual = not Less). |
 | `OpVector` | `V=A:1,B:1,C:2 Bits=32 Imm=10 Arith=OpVFCompare` | 12 | Ordered: FCMGT V31 (C > B), FCMGE A (B >= C), ORR. A may alias B or C. Clobbers V31. |

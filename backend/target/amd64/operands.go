@@ -60,7 +60,7 @@ var operandFields = [...]operandField{
 	machine.OpInc:              fieldsAB | fieldPreserveFlags,
 	machine.OpDec:              fieldsAB | fieldPreserveFlags,
 	machine.OpNarrow:           fieldsAB | fieldImm,
-	machine.OpSignExtend:       fieldsAB | fieldImm,
+	machine.OpSignExtend:       fieldsAB | fieldImm | fieldBits,
 	machine.OpShift:            fieldsAB | fieldBits | fieldImm | fieldArithmetic,
 	machine.OpScaled:           fieldsABC | fieldImm | fieldDisp,
 	machine.OpMulAdd:           fieldsABCD,
@@ -255,7 +255,7 @@ func validVisitFields(i *machine.Instruction) bool {
 			return false
 		}
 	case machine.OpNarrow, machine.OpSignExtend, machine.OpShift:
-		if i.Imm > 255 {
+		if i.Imm > 255 || i.Op == machine.OpNarrow && i.Disp != 0 {
 			return false
 		}
 	case machine.OpBranchBit:

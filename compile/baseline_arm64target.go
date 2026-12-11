@@ -34,6 +34,7 @@ type arm64Encoder interface {
 	Narrow(backend.Register, backend.Register, uint8)
 	SignExtend(backend.Register, backend.Register, uint8)
 	SignExtendInstruction(machine.Instruction)
+	NarrowInstruction(machine.Instruction)
 	Shift(op.Opcode, uint8, backend.Register, backend.Register, uint8)
 	Scaled(backend.Register, backend.Register, backend.Register, uint64, uint64)
 	ScaledInstruction(machine.Instruction)
@@ -577,6 +578,10 @@ func arm64EncodeFast(e *baselineEngine, a *targetarm64.ByteAssembler, p *bPhys, 
 				}
 				return nil
 			case ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic:
+				if o == ir.OpShiftRight && p.d != 0 {
+					// A shift and a low-bit mask (lowerExtract).
+					break
+				}
 				a.Shift(o, w, breg(p.a), breg(p.b), uint8(p.imm))
 				return nil
 			}
@@ -810,6 +815,9 @@ func arm64EncodeOp(a arm64Encoder, p *bPhys) error {
 	case ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic:
 		count := uint8(p.imm)
 		switch {
+		case o == ir.OpShiftRight && p.d != 0:
+			// A shift and a low-bit mask (lowerExtract): UBFX of d bits.
+			a.NarrowInstruction(machine.Instruction{Op: machine.OpNarrow, A: d, B: s0, Imm: uint64(p.d), Disp: p.imm})
 		case w >= 32:
 			a.Shift(o, w, d, s0, count)
 		case o == ir.OpShiftRight:

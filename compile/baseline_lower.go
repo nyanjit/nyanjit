@@ -219,7 +219,16 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 		a.shifted = i
 		return nil
 	}
+	if r.op == ir.OpShiftRight && a.vs[i].next < uint32(len(e.recs)) && e.recs[a.vs[i].next].op == ir.OpAnd && e.extractFoldsIntoNext(i, r) {
+		// The next record, an OpAnd with a low-bit mask, absorbs the shift
+		// (lowerExtract).
+		a.shifted = i
+		return nil
+	}
 	if a.shifted != noValue && (r.a == a.shifted || r.b == a.shifted) {
+		if e.recs[a.shifted].op == ir.OpShiftRight {
+			return e.lowerExtract(i, r, k)
+		}
 		return e.lowerShiftedAdd(i, r, k)
 	}
 	if a.extended != noValue && r.a == a.extended {
@@ -1626,6 +1635,97 @@ func (e *baselineEngine) shiftFoldsIntoNext(i uint32, r *bRec) bool {
 		j, other = 1, m.a
 	}
 	return !e.isConst(other) && a.nu[3*int(c-blk.first)+j] == noValue
+}
+
+// extractMask returns the width of the bit field that And record m (m.op is
+// OpAnd) takes from the logical right shift sh of the same width: the
+// shift's operand's bits from sh.imm up, as many as the mask's low-bit run
+// (a mask of 1, 3, 7, ...), at most the bits the shift leaves. It is 0 when
+// the mask is no low-bit run or is not a constant, and j is the operand of
+// m that is not the constant.
+func (e *baselineEngine) extractMask(sh, m *bRec, i uint32) (n uint8, j int) {
+	c, j := m.b, 0
+	if m.b == i {
+		c, j = m.a, 1
+	}
+	if m.a == m.b || c >= uint32(len(e.recs)) || e.recs[c].op != ir.OpConst || e.recs[c].fl&rfSymbol != 0 {
+		return 0, 0
+	}
+	mask := e.recs[c].imm
+	if m.bits < 64 {
+		mask &= 1<<m.bits - 1
+	}
+	if mask == 0 || mask&(mask+1) != 0 {
+		return 0, 0
+	}
+	n = uint8(bits.Len64(mask))
+	if left := m.bits - uint8(sh.imm); n > left {
+		n = left
+	}
+	return n, j
+}
+
+// extractFoldsIntoNext reports whether record i (r), a logical right shift
+// of 32 or 64 bits by a constant, is read only by the next record, a live
+// OpAnd of its width with a low-bit mask that reads it once (and the mask,
+// a constant), with only constants between them: the pair is one bit-field extract (lowerExtract) on arm64,
+// loong64 and ppc64le.
+func (e *baselineEngine) extractFoldsIntoNext(i uint32, r *bRec) bool {
+	a := &e.alloc
+	blk := &e.blocks[a.block]
+	c := a.vs[i].next
+	if !e.extractTarget() || r.bits != 32 && r.bits != 64 || r.imm == 0 || r.imm >= uint64(r.bits) ||
+		c <= i || c >= blk.end || e.options.Harden || e.m.wide {
+		return false
+	}
+	// Only constants, which emit no code, lie between the shift and the And.
+	for q := i + 1; q < c; q++ {
+		if e.recs[q].op != ir.OpConst {
+			return false
+		}
+	}
+	m := &e.recs[c]
+	if m.op != ir.OpAnd || m.bits != r.bits || (m.a == i) == (m.b == i) || a.vs[c].next == noValue || m.fl&rfAddress != 0 && e.foldsIntoNext(c, m) {
+		return false
+	}
+	n, j := e.extractMask(r, m, i)
+	return n != 0 && a.nu[3*int(c-blk.first)+j] == noValue
+}
+
+// extractTarget reports whether the target encodes a bit-field extract: an
+// OpNarrow with a displacement on arm64 and loong64, rldicl on ppc64le.
+func (e *baselineEngine) extractTarget() bool {
+	if e.archID == archARM64 {
+		return true
+	}
+	return e.target != nil && (e.target.architecture == "loong64" || e.target.architecture == "ppc64le")
+}
+
+// lowerExtract lowers record i (r), an OpAnd that reads the deferred shift
+// e.alloc.shifted, as the bit-field extract of the shift's operand.
+func (e *baselineEngine) lowerExtract(i uint32, r *bRec, k int) error {
+	a := &e.alloc
+	sh := a.shifted
+	a.shifted = noValue
+	sr := &e.recs[sh]
+	ks := 3 * int(sh-e.blocks[a.block].first)
+	n, js := e.extractMask(sr, r, sh)
+	other, jo := r.a, 0
+	if js == 0 {
+		other, jo = r.b, 1
+	}
+	lock := uint64(0)
+	src := e.use(sr.a, bankGP, &lock)
+	// The shift's operand advances first: the And may read it too.
+	e.advance(sr.a, a.nu[ks])
+	e.advance(other, a.nu[k+jo])
+	e.advance(sh, a.nu[k+js])
+	dst := e.def(i, bankGP, 0)
+	p := e.slot()
+	p.k, p.sub, p.w, p.a, p.b, p.c, p.d, p.imm = pkOp, uint8(ir.OpShiftRight), r.bits, dst, src, noReg, int8(n), sr.imm
+	p.sz = 4
+	e.defined(i)
+	return nil
 }
 
 // lowerShiftedAdd lowers record i (r), an OpAdd, OpOr, OpXor or OpAnd that

@@ -132,6 +132,8 @@ and size queries use the table without formatting or allocating names.
 | `OpNarrow` | `A=4 B=5 Imm=64` | 4 | Imm=64 is a move (0 bytes when A == B) |
 | `OpNarrow` | `A=4 B=5 Imm=0` | rejected | |
 | `OpNarrow` | `A=4 B=5 Imm=65` | rejected | |
+| `OpNarrow` | `A=4 B=5 Imm=27 Disp=12` | 4 | The Imm bits of B starting at bit Disp, zero-extended (`bstrpick.d`). Imm is 1..64 and Disp+Imm at most 64. Disp 0 is the existing form. |
+| `OpNarrow` | `A=4 B=5 Imm=60 Disp=5` | rejected | Disp+Imm is above 64. |
 | `OpSignExtend` | `A=4 B=5 Imm=8` | 4 | 8/16: `ext.w.b`/`ext.w.h`; 32: `slli.w 0` |
 | `OpSignExtend` | `A=4 B=5 Imm=32` | 4 | |
 | `OpSignExtend` | `A=4 B=5 Imm=12` | 8 | Other widths 1..63: `slli.d` + `srai.d` |

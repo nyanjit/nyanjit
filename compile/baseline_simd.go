@@ -186,6 +186,7 @@ func ppc64VectorLowering(o ir.Opcode, t ir.Type) abi.VectorLowering {
 func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) error {
 	t := ins.ValueType()
 	o, lane, bits := ir.Opcode(0), t.LaneBits, uint8(128)
+	zeroVector, zeroCond := -1, ir.BranchCondition(0)
 	vector := t.Kind == ir.VectorKind && t.Bits() == 128
 	switch ins.Op {
 	case ir.OpVLoad:
@@ -238,6 +239,13 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 	case ir.OpVCompare, ir.OpVFCompare:
 		// A mask of all-ones or zero lanes, at its inputs' lane width.
 		o, lane, vector = bOpVBinary, ins.Bits, t.Kind == ir.MaskKind && uint(t.Lanes)*uint(ins.Bits) == 128
+		if ins.Op == ir.OpVCompare {
+			if v, c, ok := e.zeroCompare(id, ins); ok {
+				// A compare against a zero vector: a one-operand record
+				// (CMEQ, CMGT, ... #0), whose zero vector then has no reader.
+				o, zeroVector, zeroCond = bOpVShift, v, c
+			}
+		}
 	case ir.OpVMaskBits:
 		if uint(ins.A) >= uint(id) {
 			return baselineInvalid(id, ins.Op, "uses value %d, which does not precede it", ins.A)
@@ -260,6 +268,9 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 	e.recs, e.vblock = e.recs[:n+1], e.vblock[:n+1]
 	r := &e.recs[n]
 	*r = bRec{imm: ins.Imm, a: noValue, b: noValue, c: noValue, op: o, bits: bits, fpu: shape.fpUse, lane: lane}
+	if zeroVector >= 0 {
+		r.imm = uint64(zeroCond)
+	}
 	e.vblock[n] = uint32(b)
 	if shape.defFP || o == bOpCopy {
 		r.fl |= rfDefFP
@@ -290,6 +301,9 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 	ops := [3]int{ins.A, ins.B, ins.C}
 	if o == bOpVScalar {
 		ops[0] = ins.B
+	}
+	if zeroVector >= 0 {
+		ops[0] = zeroVector
 	}
 	for j := 0; j < int(shape.operands); j++ {
 		x := ops[j]
@@ -333,6 +347,54 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 // isVectorRecord reports whether o is a vector record's opcode.
 func isVectorRecord(o ir.Opcode) bool {
 	return o >= bOpVLoad && o <= bOpVShuffle || o == bOpVSelect || o == bOpVScalar
+}
+
+// zeroCompare reports whether vector compare id (ins) on arm64 has a zero
+// vector (bOpVZero) as exactly one of its operands, and returns the other
+// operand with the condition as it reads against zero on the right: the
+// condition swapped when the zero is on the left, and an unsigned one
+// replaced by the signed-neutral one that holds the same lanes (Below zero
+// is never true and AboveEqual always, which keep the register form;
+// BelowEqual is Equal and Above is NotEqual).
+func (e *baselineEngine) zeroCompare(id int, ins *ir.Instruction) (int, ir.BranchCondition, bool) {
+	if e.archID != archARM64 || uint(ins.A) >= uint(id) || uint(ins.B) >= uint(id) {
+		return 0, 0, false
+	}
+	za, zb := e.recs[ins.A].op == bOpVZero, e.recs[ins.B].op == bOpVZero
+	if za == zb {
+		return 0, 0, false
+	}
+	v, c := ins.A, ir.BranchCondition(ins.Imm)
+	if za {
+		v = ins.B
+		switch c {
+		case ir.BranchLess:
+			c = ir.BranchGreater
+		case ir.BranchGreater:
+			c = ir.BranchLess
+		case ir.BranchLessEqual:
+			c = ir.BranchGreaterEqual
+		case ir.BranchGreaterEqual:
+			c = ir.BranchLessEqual
+		case ir.BranchBelow:
+			c = ir.BranchAbove
+		case ir.BranchAbove:
+			c = ir.BranchBelow
+		case ir.BranchBelowEqual:
+			c = ir.BranchAboveEqual
+		case ir.BranchAboveEqual:
+			c = ir.BranchBelowEqual
+		}
+	}
+	switch c {
+	case ir.BranchBelowEqual:
+		c = ir.BranchEqual
+	case ir.BranchAbove:
+		c = ir.BranchNotEqual
+	case ir.BranchBelow, ir.BranchAboveEqual:
+		return 0, 0, false
+	}
+	return v, c, true
 }
 
 // bOpVScalar is a vector whose lane 0 is scalar a, read in the FP bank, and
@@ -558,6 +620,10 @@ func (e *baselineEngine) vectorInstruction(p *bPhys) machine.Instruction {
 	}
 	if p.sub == uint8(ir.OpSelect) {
 		ins.D = breg(p.d)
+	}
+	if p.sub == uint8(ir.OpVCompare) && p.c == noReg {
+		// A compare against zero (zeroCompare); C is unused.
+		ins.Disp = 1
 	}
 	return ins
 }

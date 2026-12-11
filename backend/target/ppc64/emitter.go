@@ -568,7 +568,14 @@ func (p *expansion) operation(ins machine.Instruction, pc int) error {
 		if ins.Imm > 64 {
 			return machine.ErrUnsupportedOperation
 		}
-		if err := p.narrow(ins.A, ins.B, uint8(ins.Imm)); err != nil {
+		if ins.Disp != 0 {
+			// A bit-field extract (rldicl): rotate the field to the low
+			// bits and clear the rest.
+			if ins.Imm < 1 || ins.Disp > 64-ins.Imm {
+				return machine.ErrUnsupportedOperation
+			}
+			p.emit(Instruction{Op: Rldicl, A: ins.A, B: ins.B, Shift: uint8((64 - ins.Disp) % 64), Mask: uint8(64 - ins.Imm)})
+		} else if err := p.narrow(ins.A, ins.B, uint8(ins.Imm)); err != nil {
 			return err
 		}
 		if ins.FlagRequest != 0 && len(p.instructions) != 0 && ins.Imm < 64 {

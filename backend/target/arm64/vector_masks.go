@@ -48,6 +48,31 @@ func maskPlan(plan *concretePlan, ins machine.Instruction, text bool) error {
 			return "cmhs"
 		}
 		cmp := func(base uint32, x, y uint32) { three(base, name(base), a, x, y) }
+		if ins.Disp == 1 {
+			// A compare against zero (CMEQ, CMGT, CMGE, CMLT and CMLE #0), signed
+			// conditions only; C is unused.
+			zero := func(base uint32, mnemonic string) {
+				emit(base|size<<22|b<<5|a, "%s %s.%s, %s.%s, #0", mnemonic, v(a), suffix, v(b), suffix)
+			}
+			switch op.BranchCondition(ins.Imm) {
+			case op.BranchEqual:
+				zero(0x4e209800, "cmeq")
+			case op.BranchNotEqual:
+				zero(0x4e209800, "cmeq")
+				not()
+			case op.BranchLess:
+				zero(0x4e20a800, "cmlt")
+			case op.BranchLessEqual:
+				zero(0x6e209800, "cmle")
+			case op.BranchGreater:
+				zero(0x4e208800, "cmgt")
+			case op.BranchGreaterEqual:
+				zero(0x6e208800, "cmge")
+			default:
+				return machine.ErrUnsupportedOperation
+			}
+			break
+		}
 		switch op.BranchCondition(ins.Imm) {
 		case op.BranchEqual:
 			cmp(cmeq, b, c)

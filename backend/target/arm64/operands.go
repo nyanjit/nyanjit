@@ -59,7 +59,7 @@ var operandFields = [...]operandField{
 	machine.OpBinaryCarry:      fieldsABC | fieldArithmetic,
 	machine.OpInc:              fieldsAB | fieldPreserveFlags,
 	machine.OpDec:              fieldsAB | fieldPreserveFlags,
-	machine.OpNarrow:           fieldsAB | fieldImm,
+	machine.OpNarrow:           fieldsAB | fieldImm | fieldDisp,
 	machine.OpSignExtend:       fieldsAB | fieldImm | fieldBits,
 	machine.OpShift:            fieldsAB | fieldBits | fieldImm | fieldArithmetic,
 	machine.OpScaled:           fieldsABC | fieldBits | fieldImm | fieldDisp | fieldArithmetic,

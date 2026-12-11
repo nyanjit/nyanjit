@@ -104,6 +104,7 @@ This does not introduce an allocatable x87 or MMX register class.
 | `OpNarrow` | `A=7 B=7 Imm=16` | 6 | `and EDI, 0xffff`. |
 | `OpNarrow` | `A=0 B=0 Imm=32` | 0 | Other widths emit only the move. |
 | `OpNarrow` | `A=0 B=0 Imm=256` | rejected | Imm must be at most 255. |
+| `OpNarrow` | `A=0 B=1 Imm=8 Disp=4` | rejected | No bit-field extract: Disp must be 0. |
 | `OpSignExtend` | `A=0 B=0 Imm=8` | 6 | Imm 8 or 16: `shl A, 32-Imm; sar A, 32-Imm`. |
 | `OpSignExtend` | `A=0 B=1 Imm=16` | 8 | A≠B adds a 2-byte move. |
 | `OpSignExtend` | `A=0 B=1 Imm=32` | 2 | Other widths emit only the move. |

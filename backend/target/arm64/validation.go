@@ -173,7 +173,13 @@ func validVectorOperands(i *machine.Instruction) bool {
 		return vec(i.A) && vec(i.B) && (vec(i.C) || gp(i.C))
 	case op.OpVCarrylessMul:
 		return i.Bits == 64 && i.Imm < 4 && vec(i.A) && vec(i.B) && vec(i.C)
-	case op.OpAdd, op.OpSub, op.OpMul, op.OpAnd, op.OpOr, op.OpXor, op.OpVCompare:
+	case op.OpVCompare:
+		if i.Disp == 1 {
+			// Against zero: signed conditions, no C.
+			return vec(i.A) && vec(i.B) && i.Imm <= uint64(op.BranchGreater)
+		}
+		return i.Disp == 0 && vec(i.A) && vec(i.B) && vec(i.C)
+	case op.OpAdd, op.OpSub, op.OpMul, op.OpAnd, op.OpOr, op.OpXor:
 		return vec(i.A) && vec(i.B) && vec(i.C)
 	case op.OpVFCompare:
 		return (i.Bits == 32 || i.Bits == 64) && vec(i.A) && vec(i.B) && vec(i.C)

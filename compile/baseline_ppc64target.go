@@ -1277,6 +1277,9 @@ func ppc64EncodeOp(e *baselineEngine, o *ppcOut, p *bPhys) error {
 			return nil
 		}
 		switch {
+		case opc == ir.OpShiftRight && p.d != 0:
+			// A shift and a low-bit mask (lowerExtract): the p.d bits from bit k.
+			emit(ppcI{Op: targetppc64.Rldicl, A: d, B: s0, Shift: 64 - k, Mask: 64 - uint8(p.d)})
 		case opc == ir.OpShiftLeft && w == 64:
 			emit(ppcI{Op: targetppc64.Rldicr, A: d, B: s0, Shift: k, Mask: 63 - k})
 		case opc == ir.OpShiftLeft:

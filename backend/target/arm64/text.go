@@ -214,6 +214,15 @@ func (e *TextAssembler) Narrow(dst, src backend.Register, width uint8) {
 	}
 	e.line("ubfm %s, %s, #0, #%d", registerName(xnOrZR, uint32(dst), 64), registerName(xnOrZR, uint32(src), 64), width-1)
 }
+
+// NarrowInstruction encodes OpNarrow i: the Imm bits of B from bit Disp,
+// zero-extended (UBFX, the UBFM alias).
+func (e *TextAssembler) NarrowInstruction(i machine.Instruction) {
+	if !e.valid(func(enc *ByteAssembler) { enc.NarrowInstruction(i) }) {
+		return
+	}
+	e.line("ubfx %s, %s, #%d, #%d", registerName(xnOrZR, uint32(i.A), 64), registerName(xnOrZR, uint32(i.B), 64), i.Disp, i.Imm)
+}
 func (e *TextAssembler) SignExtend(dst, src backend.Register, width uint8) {
 	if !e.valid(func(enc *ByteAssembler) { enc.SignExtend(dst, src, width) }) {
 		return

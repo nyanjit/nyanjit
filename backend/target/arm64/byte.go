@@ -168,6 +168,17 @@ func (e *ByteAssembler) Narrow(dst, src backend.Register, width uint8) {
 
 	e.words = append(e.words, 0xD3400000|uint32(width-1)<<10|uint32(src)<<5|uint32(dst))
 }
+
+// NarrowInstruction encodes OpNarrow i: A is the Imm bits of B starting at
+// bit Disp, zero-extended (UBFX, the UBFM alias). Imm is 1..64 and
+// Disp+Imm at most 64; Disp 0 is Narrow.
+func (e *ByteAssembler) NarrowInstruction(i machine.Instruction) {
+	if !e.require(validGeneralRegisters(i.A, i.B) && i.Imm >= 1 && i.Imm <= 64 && i.Disp <= 64-i.Imm) {
+		return
+	}
+
+	e.words = append(e.words, 0xD3400000|uint32(i.Disp)<<16|uint32(i.Disp+i.Imm-1)<<10|uint32(i.B)<<5|uint32(i.A))
+}
 func (e *ByteAssembler) SignExtend(dst, src backend.Register, width uint8) {
 	if !e.require((validGeneralRegisters(dst, src)) && (width >= 1 && width <= 64)) {
 		return
