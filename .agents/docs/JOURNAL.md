@@ -13382,3 +13382,39 @@ upper bits, both tiers: 100,000 seeds on arm64, 6,000 per target under QEMU,
 (fails 27 times on the previous main). Planted faults caught: a 64-bit
 widening cast forwarded, a signed word leaf on zero-extended values, a sign
 extension folded with a zero extension.
+
+## 2026-12-11 — Loop alignment: compile cost and the placement effects
+
+The 16-byte default (same day) cost compile time and two run cells; the user
+asked for them to be worked on (round laperf-20261211).
+
+**Compile time (no change to output: listings byte-identical on six targets
+in both modes; the replay corpus hashes equal at alignments 0, 1 and 64):**
+baselineReserveLoopPaddingScratch allocated a []bool per function with a
+back edge (now the existing int32 scratch, and the scan records insertion
+points in the same pass); the header scan is skipped when analyzeUses saw
+no back edge, no jump table and no split prologue (the split prologue's slow
+path jumps back to the entry label, whose pad trims to 0 bytes but affects
+branch relaxation until trimmed; a nyanjit_alloc_check build runs the scan
+anyway and fails if it finds a header after a skip); loopNops is a switch on
+arm64 and amd64. Result (core 5): the nyanvm small-function corpus is within
+noise of LoopAlignment 1 (it was +0.8 to +2.9%); jitbench loop kernels are
++1 to 2% over no padding at the baseline tier and +0.4 to 1% at the
+optimized one, and never slower than before the change. What remains is
+inherent: finding the headers (~0.8% of cycles), emitting (0.3%) and
+trimming (0.3%) the pads.
+
+**Run time:** both slower cells are header placement, not padding cost.
+jitbench pressure (64-bit) is strictly periodic in 8 bytes of header phase
+on the Cortex-X925: 4 mod 8 runs 1.286 ms, 0 mod 8 1.303 ms (+1.3%), with
+equal instructions (stall_frontend +1.5%, l1i refills +2%); the unpadded
+header sat at 12 mod 16, and every multiple of 16 is 0 mod 8. collatz also
+prefers 4 mod 8; the one-instruction loop kernel is bad at 0, 32 and 52. A
+"16 plus 4" policy would favour this core but changes the approved
+semantics, is unvalidated elsewhere and hurts the loop kernel at one phase;
+not done (recommendation: keep the rule). nyanvm memcpy's +1 to 2% is
+placement luck (a phase sweep at 64 is non-periodic, 0 to +10%).
+Verification: vet on six targets, host and backend suites by default and
+with nyanjit_no_split_prologue and nyanjit_go_write_barrier, alloc-check
+and poison builds, the 2,000-seed Var sweep, QEMU root, compile and
+irconform on amd64, 386, riscv64, loong64 and ppc64le.

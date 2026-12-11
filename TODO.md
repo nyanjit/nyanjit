@@ -2800,7 +2800,10 @@ The 16-byte default (JOURNAL 2026-12-11) costs compile time (jitbench loop
 kernels +2 to +5.4%, the nyanvm small-function corpus +1.7%), code size
 (+0.9 to +3%) and two placement-sensitive run cells (jitbench pressure
 64-bit +1%, nyanvm memcpy +2% against no padding). The user accepted them
-and asked for them to be worked on: round laperf-20261211 in progress.
+and asked for them to be worked on: the compile cost of small functions is
+gone (JOURNAL 2026-12-11 "Loop alignment: compile cost"); loop kernels keep
++1 to 2%; the run cells are X925 header placement (4 mod 8 fastest), which
+no 16-byte multiple reaches without changing the approved rule.
 nyancc must map -fno-align-loops to LoopAlignment 1.
 
 ## 32-bit compares: open items (2026-12-11)
@@ -2813,3 +2816,12 @@ today); amd64 and ppc64le keep 64-bit compares for a SignExtend(64<-32)
 merged with an inner SignExtend(32<-8) (amd64 would need a movsx r32 FORMS
 row); one generated program's amd64 listing grew by an allocator reshuffle
 (gen/calls+sys+vars+wide+fp+narrow+switch/1).
+
+## Flaky tests (2026-12-11)
+
+TestBaselineDeadInitialListing (hardened variant: 321 vs 319 lines) fails
+under -count=300 on main as well: random hardening keys change the line
+count. Five arm64 listing rows under NYANJIT_INTERNAL_OPTIMIZED=ssa
+(gm/Go/Plat scenario/7/*/arity6) differ between two runs of the same tree,
+and gm/Go/Plat rows differ between binaries: a Go function's absolute
+address appears in the listing.
