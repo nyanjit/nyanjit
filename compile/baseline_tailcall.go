@@ -52,7 +52,7 @@ func (e *baselineEngine) tailCallTerminator(blk *bBlock, step *ir.ControlStep, v
 	if err := checkTailCall(e.f, e.target.architecture, widths[:n], incoming); err != nil {
 		return err
 	}
-	e.hasCall, e.hasFunctionCall = true, true
+	e.hasTailCall, e.hasFunctionCall = true, true
 	e.memRead, e.memWrite = true, true
 	// A tail call returns the callee's scalar result.
 	e.returns++

@@ -207,8 +207,10 @@ type baselineEngine struct {
 	hasVector    bool
 	hasGoCall    bool
 	hasCall      bool
-	hasSyscall   bool
-	hasTable     bool // a pkTable was emitted
+	// hasTailCall is set by a tail call, which no value lives across.
+	hasTailCall bool
+	hasSyscall  bool
+	hasTable    bool // a pkTable was emitted
 	// frameRecord: the function may open its frame with the AAPCS64 frame
 	// record (stack slot 0 reserved for its LR); finish decides.
 	frameRecord     bool
@@ -383,7 +385,7 @@ func (e *baselineEngine) reset() {
 	clear(e.predMemo)
 	e.usedSymbols = nil
 	e.returns, e.partsReturns = 0, 0
-	e.hasVector, e.hasGoCall, e.hasCall, e.hasSyscall, e.hasTable = false, false, false, false, false
+	e.hasVector, e.hasGoCall, e.hasCall, e.hasTailCall, e.hasSyscall, e.hasTable = false, false, false, false, false, false
 	e.async = false
 	e.frameRecord = false
 	e.memRead, e.memWrite, e.fpArith = false, false, false

@@ -134,3 +134,44 @@ func NestedLoops(n int) *ir.SealedProgram {
 	b.Return(b.Get(acc))
 	return finish(b)
 }
+
+// regionTail is the shape of a translated region: n guest registers held in
+// Vars, loaded from and stored to a context block, a loop with two paths and
+// a back edge that passes a budget check, and an exit, laid out inside the
+// loop, that stores every Var and ends in a tail call of the next entry with
+// the context.
+func regionTail(n int) *ir.SealedProgram {
+	b := nyanjit.NewBuilder()
+	cpu, next := b.Param(), b.Param()
+	m := max(n, 4)
+	vars := make([]nyanjit.Var, m)
+	for i := range vars {
+		vars[i] = b.Var(b.Load64(b.Add(cpu, b.Const(uint64(8*i)))))
+	}
+	budget := b.Var(b.Const(1 << 14))
+	head, odd, even, back, exit := b.NewLabel(), b.NewLabel(), b.NewLabel(), b.NewLabel(), b.NewLabel()
+	b.Jump(head)
+	b.Bind(head)
+	b.Branch(b.CompareImmediate(b.Get(vars[0]), ir.BranchEqual, 0), exit)
+	b.Branch(b.CompareImmediate(b.And(b.Get(vars[1]), b.Const(1)), ir.BranchEqual, 0), even)
+	b.Jump(odd)
+	b.Bind(odd)
+	b.Set(vars[1], b.Add(b.Get(vars[1]), b.Get(vars[2])))
+	b.Set(vars[0], b.Sub(b.Get(vars[0]), b.Const(1)))
+	b.Jump(back)
+	b.Bind(exit)
+	for i := range vars {
+		b.Store64(b.Add(cpu, b.Const(uint64(8*i))), b.Get(vars[i]))
+	}
+	b.TailCallC(next, cpu)
+	b.Bind(even)
+	b.Set(vars[2], b.Xor(b.Get(vars[2]), b.Get(vars[3])))
+	b.Set(vars[0], b.Sub(b.Get(vars[0]), b.Const(1)))
+	b.Set(vars[1], b.Add(b.Get(vars[1]), b.Const(1)))
+	b.Jump(back)
+	b.Bind(back)
+	b.Set(budget, b.Sub(b.Get(budget), b.Const(1)))
+	b.Branch(b.CompareImmediate(b.Get(budget), ir.BranchEqual, 0), exit)
+	b.Jump(head)
+	return finish(b)
+}

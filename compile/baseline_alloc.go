@@ -161,6 +161,8 @@ type baselineAllocState struct {
 	lloops                     bool
 	loopHead, loopEnd, loopTop []int32
 	loopCalls                  []bool
+	loopMark, loopWork         []int32 // findLoops's natural-loop flood
+	loopStamp                  int32
 	// Loop pins (loopPins): pinSet holds, per block, the index in swaps of
 	// its innermost loop's swaps, or -1; nswaps counts the sets in use.
 	// Swaps come only with span sharing, whose liveness (partLiveness)
@@ -2628,7 +2630,9 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 // loop the parts it reads and writes and whether it calls (loopHead,
 // loopReads, loopSets, loopCalls). Loops are those
 // block depth sees: an edge back in layout order closes one, which spans
-// from its target, the header, to the latest such edge's source.
+// from its target, the header, to the latest such edge's source. The
+// parts a loop reads and writes, and whether it calls, are those of its
+// natural loop (naturalLoops), not of that whole span.
 func (e *baselineEngine) findLoops() {
 	a := &e.alloc
 	n := len(e.blocks)
@@ -2669,6 +2673,53 @@ func (e *baselineEngine) findLoops() {
 		}
 	}
 	a.loopTop = open[:0]
+	e.naturalLoops()
+}
+
+// naturalLoops recomputes loopReads, loopSets and loopCalls of every header
+// over its natural loop: the header and the blocks that reach one of its back
+// edges' sources without passing it. The layout span findLoops starts from
+// also holds the blocks laid out between the loop's blocks that no path
+// returns from, such as a region's exit blocks.
+func (e *baselineEngine) naturalLoops() {
+	a := &e.alloc
+	n := len(e.blocks)
+	a.loopMark = growInt32(a.loopMark, n)
+	if a.loopStamp > 1<<30 {
+		clear(a.loopMark)
+		a.loopStamp = 0
+	}
+	for h := range int32(n) {
+		if a.loopEnd[h] < 0 || !e.blocks[h].reach {
+			continue
+		}
+		a.loopStamp++
+		st := a.loopStamp
+		a.loopMark[h] = st
+		reads, sets, calls := a.lread[h], a.lset[h], e.blocks[h].calls
+		work := a.loopWork[:0]
+		for _, q := range a.preds[a.predStart[h]:a.predStart[h+1]] {
+			if q >= h && e.blocks[q].reach && a.loopMark[q] != st {
+				a.loopMark[q] = st
+				work = append(work, q)
+			}
+		}
+		for len(work) != 0 {
+			b := work[len(work)-1]
+			work = work[:len(work)-1]
+			reads |= a.lread[b]
+			sets |= a.lset[b]
+			calls = calls || e.blocks[b].calls
+			for _, q := range a.preds[a.predStart[b]:a.predStart[b+1]] {
+				if q >= h && e.blocks[q].reach && a.loopMark[q] != st {
+					a.loopMark[q] = st
+					work = append(work, q)
+				}
+			}
+		}
+		a.loopWork = work[:0]
+		a.loopReads[h], a.loopSets[h], a.loopCalls[h] = reads, sets, calls
+	}
 }
 
 // callJoin reports whether a predecessor of block t other than the current

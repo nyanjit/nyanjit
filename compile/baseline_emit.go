@@ -184,11 +184,11 @@ func (e *baselineEngine) checkCallable() error {
 		}
 	}
 	if boundary != boundaryExternal {
-		if e.hasSyscall || boundary == boundaryLeaf && e.hasCall || boundary == boundaryForeign && e.hasGoCall {
+		if e.hasSyscall || boundary == boundaryLeaf && (e.hasCall || e.hasTailCall) || boundary == boundaryForeign && e.hasGoCall {
 			return ErrExternalCallOnly
 		}
 	}
-	if e.hasCall && o.Stack != abi.StackPlatform {
+	if (e.hasCall || e.hasTailCall) && o.Stack != abi.StackPlatform {
 		return ErrStackRequired
 	}
 	if e.hasGoCall && o.ABI != abi.Go && !o.ManagedCalls {
@@ -496,7 +496,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		facts: baselineFacts{
 			blocks: len(e.blocks), frame: frame, slots: slots,
 			used: a.used, callers: a.callers, flags: a.flags, framedCall: a.hasCall,
-			hasCall: e.hasCall, hasGoCall: e.hasGoCall,
+			hasCall: e.hasCall || e.hasTailCall, hasGoCall: e.hasGoCall,
 			hasSyscall: e.hasSyscall, hasFunctionCall: e.hasFunctionCall, fpArith: e.fpArith,
 			memRead: e.memRead, memWrite: e.memWrite, loads: e.loads, stores: e.stores,
 			storePointers: e.storePointers, asyncSafe: asyncSafe,
