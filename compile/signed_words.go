@@ -18,12 +18,13 @@ import (
 //     every 32-bit argument, of either kind, from bit 31, which lowering
 //     already did); arm64 (AAPCS64: the callee extends) adds nothing.
 //   - C entry results (the callee extends): a narrow WordSigned result is
-//     sign-extended to the register on every target, and so is a 32-bit
-//     WordUnsigned one on riscv64 and loong64, whose psABIs extend unsigned
-//     int from bit 31. riscv64, loong64 and ppc64le callers rely on it;
-//     elsewhere the upper bits are unspecified and it keeps the register the
-//     same on every target. Code.Call and CallPair return narrow results
-//     extended by kind whatever the register holds.
+//     sign-extended to the register, and so is a 32-bit WordUnsigned one on
+//     riscv64 and loong64, whose psABIs extend unsigned int from bit 31.
+//     riscv64, loong64 and ppc64le callers rely on it. A 32-bit result on
+//     arm64 and amd64 is left as the body has it (the psABIs leave the upper
+//     half unspecified); the 8- and 16-bit ones are extended on every target.
+//     Code.Call and CallPair return narrow results extended by kind whatever
+//     the register holds.
 //   - C entry parameters and C call results are zero-extended at their
 //     width as before, whatever the caller or callee left above them.
 //
@@ -66,7 +67,7 @@ func signedCallArguments(architecture string, ins *ir.Instruction) uint32 {
 // entryResultExtension returns the width from which a C entry on
 // architecture sign-extends its narrow integer result to the register of
 // registerBits bits before returning, as the callee's psABI rule: a narrow
-// WordSigned result on every target, and a 32-bit WordUnsigned one on
+// WordSigned result (except a 32-bit one on arm64 and amd64), and a 32-bit WordUnsigned one on
 // riscv64 and loong64, whose psABIs return unsigned int sign-extended from
 // bit 31 too. It returns 0 when the entry returns its result as it is,
 // zero-extended: a Go entry, a Func.ZeroExtendedNarrow one, and any other
@@ -77,6 +78,12 @@ func entryResultExtension(options compileOptions, architecture string, registerB
 	}
 	switch w := options.signature.Results[0]; {
 	case w.Kind == abi.WordSigned && w.Bits < registerBits:
+		if w.Bits == 32 && (architecture == "arm64" || architecture == "amd64") {
+			// AAPCS64 and the System V psABI leave the upper half of a
+			// 32-bit result unspecified, and their callers extend it
+			// themselves, as Code.Call does by the word's kind.
+			return 0
+		}
 		return w.Bits
 	case w.Kind == abi.WordUnsigned && w.Bits == 32 && (architecture == "riscv64" || architecture == "loong64"):
 		return 32

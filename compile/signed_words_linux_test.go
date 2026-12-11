@@ -298,12 +298,16 @@ func rawResult(t *testing.T, code *execution.Code, args ...any) uint64 {
 }
 
 // entryResultRegister is the register in which a C entry on arch leaves a
-// narrow result x of w bits and kind: sign-extended for WordSigned, and for
-// a 32-bit WordUnsigned one on riscv64 and loong64, else zero-extended; with
+// narrow result x of w bits and kind: sign-extended for WordSigned (not a
+// 32-bit one on arm64 and amd64, whose psABIs leave the upper half
+// unspecified: the body's zero extension stays), and for a 32-bit
+// WordUnsigned one on riscv64 and loong64, else zero-extended; with
 // Func.ZeroExtendedNarrow (promised) always zero-extended.
 func entryResultRegister(arch string, kind abi.WordKind, w uint8, x uint64, promised bool) uint64 {
 	switch {
 	case promised:
+		return zext(x, w)
+	case kind == abi.WordSigned && w == 32 && (arch == "arm64" || arch == "amd64"):
 		return zext(x, w)
 	case kind == abi.WordSigned, w == 32 && (arch == "riscv64" || arch == "loong64"):
 		return nativeWord(sext(x, w))

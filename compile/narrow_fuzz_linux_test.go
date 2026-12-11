@@ -47,12 +47,22 @@ func narrowFuzzProgram(seed int64) (*ir.SealedProgram, error) {
 	pool := []narrowVal{{pb.Param(e, abi.Word{Bits: 64}), 64}, {pb.Param(e, abi.Word{Bits: 64}), 64}, {pb.Param(e, abi.Word{Bits: 32}), 32}, {pb.Param(e, abi.Word{Bits: 32}), 32}}
 	ptr := pb.Param(e, abi.Word{Bits: 64})
 	if rng.Intn(2) == 0 {
-		// The program runs in a second block that reads two Vars.
+		// The program runs in a second block that reads two Vars, and
+		// often the two 32-bit parameters through Vars as well.
 		vx, vy := pb.Var(e, ir.Scalar(64), pool[0].id), pb.Var(e, ir.Scalar(64), pool[1].id)
+		var narrow [2]int
+		viaVars := rng.Intn(3) != 0
+		if viaVars {
+			narrow = [2]int{pb.Var(e, ir.Scalar(32), pool[2].id), pb.Var(e, ir.Scalar(32), pool[3].id)}
+		}
 		cur = pb.NewBlock()
 		pb.Jump(e, cur)
 		pool[0].id = add(ir.Instruction{Op: ir.OpGet, Bits: 64, Type: ir.Scalar(64), Variable: vx})
 		pool[1].id = add(ir.Instruction{Op: ir.OpGet, Bits: 64, Type: ir.Scalar(64), Variable: vy})
+		if viaVars {
+			pool[2].id = add(ir.Instruction{Op: ir.OpGet, Bits: 32, Type: ir.Scalar(32), Variable: narrow[0]})
+			pool[3].id = add(ir.Instruction{Op: ir.OpGet, Bits: 32, Type: ir.Scalar(32), Variable: narrow[1]})
+		}
 	}
 	pick := func(bits uint8) narrowVal {
 		var c []narrowVal
@@ -118,6 +128,14 @@ func narrowFuzzProgram(seed int64) (*ir.SealedProgram, error) {
 			x, y := of(w2), of(w2)
 			pool = append(pool, narrowVal{add(ir.Instruction{Op: ir.OpSelect, Bits: w2, A: c, B: x.id, C: y.id}), w2})
 		case 7:
+			if rng.Intn(2) == 0 {
+				// A 64-bit compare of two sign-extended 32-bit values.
+				a, b := of(32), of(32)
+				sa := add(ir.Instruction{Op: ir.OpSignExtend, Bits: 64, A: a.id, Imm: 32})
+				sb := add(ir.Instruction{Op: ir.OpSignExtend, Bits: 64, A: b.id, Imm: 32})
+				pool = append(pool, narrowVal{add(ir.Instruction{Op: ir.OpCompare, Bits: 64, A: sa, B: sb, Imm: uint64(rng.Intn(10))}), 64})
+				break
+			}
 			a, b := of(w), of(w)
 			c := ir.BranchCondition(rng.Intn(10))
 			pool = append(pool, narrowVal{add(ir.Instruction{Op: ir.OpCompare, Bits: w, A: a.id, B: b.id, Imm: uint64(c)}), w})

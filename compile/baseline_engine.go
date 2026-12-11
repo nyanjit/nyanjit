@@ -1019,6 +1019,10 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		if !e.options.Harden {
 			e.maskedExtension(r, b)
 		}
+	case ir.OpCompare:
+		if r.bits == 64 && !e.options.Harden {
+			e.wordValueCompare(r, b)
+		}
 	case ir.OpCastUnsigned:
 		if e.foldConstExtension(r) {
 			break
@@ -1395,6 +1399,62 @@ func (e *baselineEngine) maskedExtension(r *bRec, b int32) {
 		}
 		return
 	}
+}
+
+// wordValueCompare makes r, a 64-bit OpCompare in block b of a 64-bit sign
+// extension of a 32-bit value with another one, or with a constant in the
+// signed 32-bit range, a 32-bit compare of the values: sign extension keeps
+// equality and both orders. (The branch leaves do the same in wordCompares.)
+// The extensions die when nothing else reads them. riscv64 and loong64 keep
+// the signed conditions, which they would compare through shifted copies.
+func (e *baselineEngine) wordValueCompare(r *bRec, b int32) {
+	if e.m.wide || r.a >= uint32(len(e.recs)) || r.b >= uint32(len(e.recs)) {
+		return
+	}
+	if c := ir.BranchCondition(r.imm); !e.hasWordCompare() && c >= ir.BranchLess && c <= ir.BranchGreater {
+		return
+	}
+	x, ok := e.wordOperand(r.a, b)
+	y, oky := e.wordOperand(r.b, b)
+	switch {
+	case ok && oky:
+		r.a, r.b = x, y
+	case ok && e.int32Const(r.b):
+		r.a = x
+	case oky && e.int32Const(r.a):
+		r.b = y
+	default:
+		return
+	}
+	r.bits = 32
+}
+
+// wordOperand returns the 32-bit value that v, a 64-bit sign extension in
+// block b, extends (wordSource at record time).
+func (e *baselineEngine) wordOperand(v uint32, b int32) (uint32, bool) {
+	r := &e.recs[v]
+	if r.op != ir.OpSignExtend || r.bits != 64 || e.vblock[v] != uint32(b) {
+		return 0, false
+	}
+	if r.imm != 32 {
+		if s := r.x - 1; r.x != 0 && s < v && e.vblock[s] == uint32(b) && (e.archID == archARM64 || e.archID == archAMD64) {
+			if q := &e.recs[s]; q.op == ir.OpSignExtend && q.bits == 32 && q.a == r.a {
+				return s, true
+			}
+		}
+		return 0, false
+	}
+	if e.recs[r.a].bits != 32 {
+		return 0, false
+	}
+	return r.a, true
+}
+
+// int32Const reports whether v is a constant, not a symbol, that is the
+// sign extension of its low 32 bits.
+func (e *baselineEngine) int32Const(v uint32) bool {
+	c := &e.recs[v]
+	return c.op == ir.OpConst && c.fl&(rfSymbol|rfDefFP) == 0 && int64(int32(c.imm)) == int64(c.imm)
 }
 
 // foldConstExtension turns r, a narrowing OpCastUnsigned or an OpSignExtend

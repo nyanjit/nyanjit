@@ -835,12 +835,23 @@ func (e *baselineEngine) lowBitsOnly(i uint32) bool {
 	a := &e.alloc
 	blk := &e.blocks[a.block]
 	for p := a.vs[i].next; p != noValue; {
-		if p == blk.end && blk.term == ir.TermBranch && !a.liveOutHas(i) {
-			// Only word leaves read the value, with a 32-bit compare.
-			return e.leavesLowOnly(blk, i)
-		}
 		if p >= blk.end {
-			return false // a later block or live out
+			// The value ends the block as an operand of word leaves, with a
+			// 32-bit compare, or as the content of Vars that markLowVars
+			// found low-only. A later block or a live out value, an edge
+			// argument or a result keeps it.
+			if p != blk.end || a.liveOutHas(i) || blk.term != ir.TermBranch && blk.term != ir.TermJump {
+				return false
+			}
+			if blk.term == ir.TermBranch {
+				return e.leavesLowOnly(blk, i) && e.endPartsLow(a.block, i)
+			}
+			for _, v := range e.args[blk.argStart : blk.argStart+blk.nArgs] {
+				if v == i {
+					return false
+				}
+			}
+			return e.endPartsLow(a.block, i)
 		}
 		u := &e.recs[p]
 		k := 3 * int(p-blk.first)
@@ -848,18 +859,8 @@ func (e *baselineEngine) lowBitsOnly(i uint32) bool {
 			return false
 		}
 		switch u.op {
-		case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor:
-			if u.bits != 32 || e.isConst(u.a) || e.isConst(u.b) {
-				return false
-			}
-			if u.a == i {
-				p = a.nu[k]
-			} else {
-				p = a.nu[k+1]
-			}
-		case ir.OpCompare:
-			// CMP W reads the low 32 bits of its operands.
-			if u.bits != 32 {
+		case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpCompare:
+			if !e.lowUser(u, 0) {
 				return false
 			}
 			if u.a == i {
@@ -868,20 +869,159 @@ func (e *baselineEngine) lowBitsOnly(i uint32) bool {
 				p = a.nu[k+1]
 			}
 		case ir.OpSignExtend, ir.OpCastUnsigned, ir.OpShiftLeft:
-			if u.a != i || u.op == ir.OpSignExtend && u.imm > 32 || u.op != ir.OpSignExtend && u.bits > 32 {
+			if u.a != i || !e.lowUser(u, 0) {
 				return false
 			}
 			p = a.nu[k]
 		case ir.OpStore8, ir.OpStore16, ir.OpStore32:
-			if u.a == i || u.b != i || u.ord != uint8(ir.ByteOrderNative) {
+			if u.a == i || u.b != i || !e.lowUser(u, 1) {
 				return false
 			}
 			p = a.nu[k+1]
+		case ir.OpSet:
+			// The Var's content is read only through its low bits
+			// (markLowVars).
+			if u.a != i || int(u.x) >= len(e.alloc.lowVar) || !e.alloc.lowVar[u.x] {
+				return false
+			}
+			p = a.nu[k]
 		default:
 			return false
 		}
 	}
 	return true
+}
+
+// endPartsLow reports whether every Var part that leaves block b holding
+// value i belongs to a Var that markLowVars found low-only.
+func (e *baselineEngine) endPartsLow(b int32, i uint32) bool {
+	a := &e.alloc
+	ok := true
+	e.forEachEndPart(b, func(p int32) {
+		if a.pstamp[p] == a.stamp && a.endCur[p] == i && e.partLiveOut(b, p) {
+			if v := e.partVar[p]; int(v) >= len(a.lowVar) || !a.lowVar[v] {
+				ok = false
+			}
+		}
+	})
+	return ok
+}
+
+// lowUser reports whether record u, on arm64 or amd64, reads operand slot
+// of a 32-bit value only through its low 32 bits, and handles any value in
+// the upper half: 32-bit register-form arithmetic and logic with no
+// constant operand, a 32-bit compare, a left shift, narrowings and sign
+// extensions of at most 32 bits, and a native-order store of at most 32 bits.
+func (e *baselineEngine) lowUser(u *bRec, slot int) bool {
+	if u.fl&(rfFlagOnly|rfDeferred) != 0 || u.fl&rfAddress != 0 && !displaceable(u.op) {
+		return false
+	}
+	isConst := func(v uint32) bool { return v < uint32(len(e.recs)) && e.recs[v].op == ir.OpConst }
+	switch u.op {
+	case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor:
+		return u.bits == 32 && !isConst(u.a) && !isConst(u.b)
+	case ir.OpCompare:
+		return u.bits == 32
+	case ir.OpSignExtend:
+		return slot == 0 && u.imm <= 32
+	case ir.OpCastUnsigned, ir.OpShiftLeft:
+		return slot == 0 && u.bits <= 32
+	case ir.OpStore8, ir.OpStore16, ir.OpStore32:
+		return slot == 1 && u.ord == uint8(ir.ByteOrderNative)
+	}
+	return false
+}
+
+// markLowVars sets a.lowVar for each Var: true when every Get of it feeds
+// only lowUser readers, so that a 32-bit value Set into it needs no upper
+// half (entry parameters, lowBitsOnly). Any other use of a Get, as a call
+// argument, an edge argument, a result, an exported value, a branch leaf or
+// the value of another Set, clears it. It reports whether any Var is set.
+func (e *baselineEngine) markLowVars() bool {
+	a := &e.alloc
+	a.lowVar = slices.Grow(a.lowVar[:0], len(e.vars))[:len(e.vars)]
+	for v := range e.vars {
+		a.lowVar[v] = e.vars[v].bits == 32 && !e.vars[v].immutable
+	}
+	nrec := uint32(len(e.recs))
+	bad := func(v uint32) {
+		if v < nrec && e.recs[v].op == ir.OpGet {
+			a.lowVar[e.recs[v].x] = false
+		}
+	}
+	for b := range e.blocks {
+		blk := &e.blocks[b]
+		for i := blk.first; i < blk.end; i++ {
+			r := &e.recs[i]
+			shape := &baselineShapes[r.op]
+			ops := [3]uint32{r.a, r.b, r.c}
+			for k := 0; k < int(shape.operands) && k < 3; k++ {
+				if v := ops[k]; v < nrec && e.recs[v].op == ir.OpGet && !e.lowUser(r, k) {
+					bad(v)
+				}
+			}
+			if shape.call {
+				for _, v := range e.args[r.x : r.x+uint32(r.n)] {
+					bad(v)
+				}
+			}
+		}
+		for _, v := range e.args[blk.argStart : blk.argStart+blk.nArgs] {
+			bad(v)
+		}
+		for _, v := range e.args[blk.argOther : blk.argOther+blk.nOther] {
+			bad(v)
+		}
+		if blk.term != ir.TermBranch && blk.term != ir.TermJump {
+			bad(blk.result)
+			for _, v := range e.args[blk.resStart : blk.resStart+uint32(blk.nRes)] {
+				bad(v)
+			}
+		}
+		if blk.term == ir.TermBranch {
+			work := append(a.stack[:0], blk.pred)
+			for len(work) != 0 {
+				p := &e.preds[work[len(work)-1]]
+				work = work[:len(work)-1]
+				switch p.kind {
+				case ir.PredicateCompare:
+					bad(p.value)
+					bad(p.other)
+					bad(p.anchor)
+				case ir.PredicateNot:
+					work = append(work, p.left)
+				default:
+					work = append(work, p.right, p.left)
+				}
+			}
+			a.stack = work[:0]
+		}
+	}
+	for i := range e.scopes {
+		s := &e.scopes[i]
+		for _, v := range e.args[s.exportsStart : s.exportsStart+s.nx] {
+			bad(v)
+		}
+	}
+	return slices.Contains(a.lowVar, true)
+}
+
+// narrowParam reports whether one of the first records of the entry block
+// Sets a 32-bit entry parameter into a Var: a front end that routes its
+// parameters through Vars does it first, and the search stops there so that
+// other functions pay for a few records only.
+func (e *baselineEngine) narrowParam() bool {
+	if len(e.params) == 0 || len(e.blocks) == 0 {
+		return false
+	}
+	blk := &e.blocks[0]
+	end := min(blk.end, blk.first+uint32(4*len(e.params)+16))
+	for i := blk.first; i < end; i++ {
+		if r := &e.recs[i]; r.op == ir.OpSet && r.a < uint32(len(e.recs)) && e.recs[r.a].op == ir.OpParam && e.recs[r.a].bits == 32 {
+			return true
+		}
+	}
+	return false
 }
 
 // terminate lowers the block's terminator and its edges.

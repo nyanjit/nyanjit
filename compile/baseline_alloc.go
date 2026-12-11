@@ -72,6 +72,9 @@ type baselineAllocState struct {
 	liveOut []uint64
 	nu      []uint32 // three per record of the current block
 	castOK  []uint8  // markLowCasts: per record of the block starting at castFor
+	// lowVar, when not empty, is markLowVars' result: per Var, whether it
+	// is read only through its low 32 bits.
+	lowVar  []bool
 	castFor uint32
 	argNu   []uint32 // parallel to engine args
 
@@ -398,6 +401,10 @@ func (e *baselineEngine) allocate() error {
 	a.tails = a.tails[:0]
 	a.fcmp, a.fcmpBlock = -1, -1
 	a.cmp, a.cmpBlock = -1, -1
+	a.lowVar = a.lowVar[:0]
+	if !e.options.Harden && (e.archID == archARM64 || e.archID == archAMD64) && !e.entryExtended() && e.narrowParam() {
+		e.markLowVars()
+	}
 	e.pinVars()
 	a.out = &a.main
 	// Layout order is segment order; unreachable blocks are dropped. The
