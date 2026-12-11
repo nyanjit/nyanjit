@@ -13418,3 +13418,40 @@ Verification: vet on six targets, host and backend suites by default and
 with nyanjit_no_split_prologue and nyanjit_go_write_barrier, alloc-check
 and poison builds, the 2,000-seed Var sweep, QEMU root, compile and
 irconform on amd64, 386, riscv64, loong64 and ppc64le.
+
+## 2026-12-11 — Compare against MinInt64; encoder errors are not limits
+
+nyanvm (from glibc malloc: `mov x1, #1<<63; cmp x0, x1; b.hi`) found a
+64-bit Compare against Const(0x8000000000000000) failing at the baseline
+tier with "function exceeds backend limits: machine: invalid instruction
+operand". Cause: arm64BaselineArch.foldable (OpCompare) negated a negative
+immediate to test whether CMN could take it; -MinInt64 is MinInt64, so the
+test passed and the engine emitted CompareImmediate(reg, MinInt64), which
+the encoder rejects. Only the value form (compareImmediate, pkSetCond)
+trusted foldable; the branch paths have their own range checks (nyanvm's
+"branch" failure was a CompareValue feeding a branch). Fix: an immediate
+whose negation is still negative stays in a register. Audited and correct:
+arm64 addSubImmediate and shifted compares, amd64 LEA displacements, 386
+immediates, the asymmetric Sub ranges of loong64, riscv64 and ppc64le, and
+the SSA pipeline's immediate checks.
+
+Classification: baselineEncodeError wrapped every encoder error in
+ErrBackendLimit, so a compiler-produced invalid operand read as a limit. An
+error matching machine.ErrInvalidInstruction now returns "baseline
+encoding: internal error: ...", matching none of ErrBackendLimit,
+ErrInvalidFunction or ErrUnsupported and keeping its cause (the SSA path
+already returned it raw). Real range limits return LimitError before
+encoding, unchanged; the size pass and checkpoint-sequence errors still
+wrap ErrBackendLimit because they can fire for genuine limits.
+
+Tests: TestImmediateEdgeDifferential (six targets, 19,760 cases per target
+and tier: widths 64 and 32, 38 edge immediates, ten conditions, branch,
+value, constant on either side, and/or predicates, CompareValue,
+value-then-branch, select, shared predicates, Add/Sub/And/Or/Xor; 60
+failures on the previous main, all arm64 baseline value-form 64-bit
+MinInt64; 0 after) and TestBaselineEncodeErrorClassification (fails with
+the classification reverted). Verification: vet on six targets, host and
+backend suites by default and with nyanjit_no_split_prologue and
+nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
+sweep, the six-target listing differential (unchanged), QEMU root, compile
+and irconform on amd64, 386, riscv64, loong64 and ppc64le.
