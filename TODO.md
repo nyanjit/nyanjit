@@ -2770,3 +2770,15 @@ state transfer (forEachEndPart); the replay corpus is in
 deterministic under NYANJIT_INTERNAL_OPTIMIZED=ssa: five arm64 rows
 (gm/Go/Plat scenario/7/*/arity6) embed a runtime address in a movz/movk pair
 that changes per process; find where it comes from and make the rows stable.
+
+## Baseline loops: back-edge stubs (2026-12-11)
+
+Open (JOURNAL 2026-12-11 "B3: tail calls and natural loops"): blocks entered
+only by back edges in layout order get fixDefault's all-homes entry state,
+so every edge into them stores each dirty part and the loop reloads them
+(nyanvm qsort 0x401de0: a 10-store stub and ~13 reloads per iteration, up to
+10% of qsort). Needs a design round (predicted entry states for blocks no
+forward edge reaches, or emitting a loop header before its back edges),
+building on the block-entry ledger. OpParam values (nyanvm's cpu, mem) are
+never pinned and are reloaded inside loops; the variants tried gained
+nothing.

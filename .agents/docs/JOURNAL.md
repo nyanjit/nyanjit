@@ -13133,3 +13133,62 @@ amd64, 386, riscv64, loong64 and ppc64le: all pass; the six-target listings
 are identical to H4's alone. Under NYANJIT_INTERNAL_OPTIMIZED=ssa five arm64
 rows (gm/Go/Plat scenario/7/*/arity6) differ between two runs of unchanged
 main: a runtime address in a movz/movk pair (see TODO).
+
+## 2026-12-11 — B3: tail calls and natural loops in the baseline allocator
+
+nyanvm (B3) found loop-invariant values re-stored by back-edge stubs every
+iteration and reloaded on the loop's critical path; qsort ran 3.1x native,
+80% of it in one region (0x401de0). Its regions are Streams at TierBaseline
+with ~24 Vars and 2 OpParam values (cpu, mem); every guest back edge goes
+through a budget block, and every exit block reads all Vars.
+
+**Rules found:** (1) regions end in TermTailCall, and recording a tail call
+set e.hasCall, so pinVars treated the function as calling: it reserved
+callee-saved registers and pinned 6 of 24 Vars, all callee-saved, although
+no value lives across a tail call; (2) findLoops measured a loop's reads,
+writes and calls over its layout span (header to the last back-edge
+source), which in a region includes every exit block, so every part looked
+read and written in the loop; (3) blocks entered only by back edges in
+layout order get fixDefault's all-homes entry state, so every edge into
+them stores each dirty part and the loop reloads them (qsort's hot path:
+a 10-store stub and ~13 reloads per iteration); (4) OpParam values are
+cross-block values with only a home and are never pinned.
+
+**Kept:** T: a tail call sets hasTailCall; the emission side (leaf
+boundary, the StackPlatform requirement, the facts behind
+FPStatusModified) reads hasCall||hasTailCall, the allocator (pinVars,
+callJoin, liveAcrossCall, partFirstReads, vector reloads) reads hasCall
+only, so pins may use caller-saved registers; a function with an ordinary
+call keeps hasCall. N: loopReads, loopSets and loopCalls are computed over
+the natural loop (header plus the blocks that reach its back edges without
+passing it); cost decisions only, the edge stores' correctness unchanged.
+qsort's region 1,314 to 1,142 instructions (N alone 1,214).
+
+**Measured and dropped:** parameter homes at entry, a clean entry for
+vector parts, pinning the budget Var (60.3 vs 60.8 ms), pinning cpu/mem as
+Vars nyanvm-side (+1%), a default register state for back-edge-only blocks.
+**Open:** rule (3), worth up to 10% of qsort (deleting the budget block in
+nyanvm removes the stubs), needs a new mechanism (predicted entry states for
+blocks no forward edge reaches, or emitting a loop header before its back
+edges); see TODO.
+
+**Results** (nyanvm 0f71501, core 5 quiet, 17 alternating rounds, REPEAT=5):
+fib 4.70 to 4.40 ms (-6%), qsort 61.8 to 61.1 (-1.1%; instructions -8.8%),
+memcpy, sieve, strlen and fnv within noise (fnv median +1.3% inside both
+IQRs with cycles -0.4% and equal instructions); TestCodeQuality 5,785 to
+5,677 host instructions (memcpy's region +10 and strlen's +3 from
+callee-saved saves, no time effect). jitbench compile and run within noise.
+
+**Tests:** TestTailCallPinnedVars (12-30 Vars, with and without an ordinary
+call in the loop, permuted, repeated and windowed tail-call arguments up to
+8 words, both tiers, against a Go oracle and irinterp); a region-shaped
+workload (region-tail: 24 Vars, a budget back edge, an exit that stores all
+Vars and tail-calls) so listing differentials cover T and N. Planted
+faults caught: FPStatusModified facts without the tail call, CallC not
+setting hasCall, sequential tail-call argument moves (amd64, riscv64),
+loopSets forced empty with the dirty edge store skipped. Listing
+differential: unchanged on six targets except the new region-tail rows.
+Verification: vet on six targets, host and backend suites by default and
+with nyanjit_no_split_prologue and nyanjit_go_write_barrier, alloc-check
+and poison builds, the 2,000-seed Var sweep, QEMU root, compile and
+irconform on amd64, 386, riscv64, loong64 and ppc64le.
