@@ -1024,9 +1024,7 @@ func TestSplitRawCallRefused(t *testing.T) {
 		}
 		var words execution.ArgumentWords
 		for name, call := range map[string]func(){
-			"Call":              func() { execution.Call(flavor, entry, &words, 0) },
-			"CallWithArity":     func() { execution.CallWithArity(flavor, entry, &words, 0, 1) },
-			"CallPairWithArity": func() { execution.CallPairWithArity(flavor, entry, &words, 0, 1) },
+			"Call": func() { execution.Call(flavor, entry, &words, 0) },
 		} {
 			func() {
 				defer func() {

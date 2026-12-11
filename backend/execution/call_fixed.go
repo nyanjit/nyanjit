@@ -80,27 +80,27 @@ func (c *Code) callFixed(n int, a0, a1, a2, a3 uintptr) (uintptr, error) {
 	}
 	var words ArgumentWords
 	words[0], words[1], words[2], words[3] = a0, a1, a2, a3
-	lo, err := c.enterFixed(&words, n, false)
+	lo, err := c.enterFixed(&words, n, int(c.fixed.words), false)
 	lo, _ = c.result.apply(lo, 0)
 	return lo, err
 }
 
-// enterFixed enters c, whose fixed plan has words, with the first n of
-// words, and returns the result word unextended. Code.Call and Call1 …
-// Call4 take it for such entries: it holds no pooled block and, unlike callWords, keeps its
-// defers open-coded. leased reports that the caller holds a Lease's
+// enterFixed enters c, whose fixed plan takes want argument words, with the
+// first n of words, and returns the result word unextended (ErrArity when n
+// is not want). Code.Call and Call1 … Call4 take it for such entries: it
+// holds no pooled block and, unlike callWords, keeps its defers open-coded. leased reports that the caller holds a Callee's
 // admission of c; otherwise the call takes its own. The workspace stays per
-// call either way, since one Lease may cover concurrent and nested calls.
+// call either way, since one Callee may cover concurrent and nested calls.
 // This is one function with a conditional defer: a separate admitted body
 // costs 1-3 ns on every Code call, as one more call level.
-func (c *Code) enterFixed(words *ArgumentWords, n int, leased bool) (uintptr, error) {
+func (c *Code) enterFixed(words *ArgumentWords, n, want int, leased bool) (uintptr, error) {
 	if !leased {
 		if !c.beginCall() {
 			return 0, ErrClosed
 		}
 		defer c.endCall()
 	}
-	if n != int(c.fixed.words) {
+	if n != want {
 		return 0, ErrArity
 	}
 	var workspace uintptr

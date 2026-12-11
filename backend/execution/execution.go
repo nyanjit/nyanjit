@@ -106,8 +106,8 @@ func Wide(lo, hi uintptr) uint64 {
 }
 
 // Call invokes the entry with the selected ABI and returns its first result
-// word. Use CallWithArity for a 386 Go ABI entry, whose return slot follows
-// its arguments.
+// word. It panics for a 386 Go ABI entry, whose return slot follows its
+// arguments: call that through a Code.
 // This is a trusted raw entry-address path: it bypasses stack, managed-entry,
 // aggregate-type and lifetime checks. Prefer Code.Call(Words(values...)...) to retain argument roots.
 // It panics for the entry of a bound Go-managed Code: its trampoline has no
@@ -117,27 +117,6 @@ func Call(flavor abi.Flavor, address uintptr, args *ArgumentWords, workspace uin
 	refuseSplitEntry(address)
 	lo, _ := callWithABI(flavor, address, args, workspace)
 	return lo
-}
-
-// CallWithArity supplies the number of argument words for stack-result ABIs
-// such as 386 Go. Other platforms use the same call path as Call.
-// This trusted raw path bypasses Code stack, managed-entry and type checks,
-// and panics for the entry of a bound Go-managed Code, as Call does.
-func CallWithArity(flavor abi.Flavor, address uintptr, args *ArgumentWords, workspace uintptr, words int) uintptr {
-	lo, _ := CallPairWithArity(flavor, address, args, workspace, words)
-	return lo
-}
-
-// CallPairWithArity is CallWithArity returning both result words, low first.
-// On 64-bit hosts only scalar results are supported and hi is zero.
-// This trusted raw path bypasses Code stack, managed-entry and type checks,
-// and panics for the entry of a bound Go-managed Code, as Call does.
-func CallPairWithArity(flavor abi.Flavor, address uintptr, args *ArgumentWords, workspace uintptr, words int) (lo, hi uintptr) {
-	refuseSplitEntry(address)
-	if words < 0 || words > MaxArgumentWords {
-		panic(ErrArity)
-	}
-	return callWithABIArity(flavor, address, args, workspace, words)
 }
 
 // CallForeign invokes a C ABI function pointer through a runtime-aware

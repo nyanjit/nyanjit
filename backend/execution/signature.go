@@ -259,13 +259,12 @@ func SignatureOf(t reflect.Type) (abi.Signature, error) {
 	return sig, nil
 }
 
-// packGo386 rewrites slots, one native word per 32-bit or narrower parameter
+// packGo386At rewrites slots, one native word per 32-bit or narrower parameter
 // word of params and two per 64-bit one, into the 386 Go ABI0 frame those
 // words make (go386Offsets): narrow words packed at their offsets, each
 // zero-extended from its width. It returns the frame's argument words. The
 // layout only differs from one word per slot when narrow words are adjacent.
-func packGo386(params []abi.Word, slots *ArgumentWords) int {
-	offsets, _ := go386Offsets(params, nil)
+func packGo386At(params []abi.Word, offsets []int, slots *ArgumentWords) int {
 	words := 0
 	packed := false
 	for k, w := range params {

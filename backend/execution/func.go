@@ -46,6 +46,9 @@ type funcval struct {
 //
 // Func retains c and permanently quarantines its executable mapping. Existing
 // function values remain callable after Close; new calls through Code fail.
+// Use it where the mapping may live for the process; LeafFunc is the
+// reclaimable alternative for a trusted leaf, and Code.Callee serves calls
+// that need neither a function value nor that restriction.
 // Signatures with pointer words use a checked Go wrapper: nil PointerParam
 // aggregates panic with ErrArgumentType before native entry, and the
 // arguments remain reachable throughout the native call, including Go

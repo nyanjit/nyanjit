@@ -23,7 +23,8 @@ type leasedFuncval struct {
 // LeafFunc exports a trusted, no-reflection Go-ABI entry and acquires one
 // mapping reference for its returned lease. Unlike Func, it does not quarantine
 // the mapping permanently. The mapping can be reclaimed after Code.Close and
-// collection of all leases. The function value also retains its lease.
+// collection of all leases. The function value also retains its lease. Func
+// is the permanent alternative without the leaf and lifetime obligations below.
 //
 // Only unmanaged Go-ABI entries with no workspace are accepted. The code must
 // be a leaf: no Go callbacks, stack growth or blocking foreign calls. Raw byte

@@ -54,9 +54,9 @@ func TestGoCallTrampolinesRejected(t *testing.T) {
 // CallGo target must not name them (security audit 2026-10-25, L24).
 func TestGoCallTargetRejectsExecutionHelpers(t *testing.T) {
 	helpers := map[string]any{
-		"Call": Call, "CallWithArity": CallWithArity, "CallPairWithArity": CallPairWithArity,
+		"Call":        Call,
 		"CallForeign": CallForeign, "CallForeignPair": CallForeignPair,
-		"(*Code).Call": (*Code).Call, "(*Code).CallPair": (*Code).CallPair, "Map": Map, "Unmap": Unmap,
+		"(*Code).Call": (*Code).Call, "(*Callee).Call": (*Callee).Call, "(*Callee).CallResults": (*Callee).CallResults, "(*Code).CallPair": (*Code).CallPair, "Map": Map, "Unmap": Unmap,
 	}
 	for name, fn := range helpers {
 		if _, _, err := validateGoCallTarget(uint64(reflect.ValueOf(fn).Pointer()), nil, nil); !errors.Is(err, backend.ErrInvalidFunction) {

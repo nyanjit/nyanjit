@@ -45,7 +45,7 @@ type CodeOptions struct {
 	// Results is one 64-bit WordUnsigned result word. Results holds at most
 	// one word, the two 64-bit WordUnsigned words of a 128-bit C result on
 	// 64-bit hosts, or a Go entry's several results (which Call and
-	// CallPair refuse with ErrResultWidth; Func returns them).
+	// CallPair refuse with ErrResultWidth; CallResults and Func return them).
 	Signature      abi.Signature
 	WorkspaceBytes int
 	ABI            abi.Flavor
@@ -94,15 +94,19 @@ var ErrExternalCallOnly = errors.New("nyanjit: outbound calls require an externa
 // Registered Go-call mappings remain allocated because
 // the Go runtime cannot remove their function metadata.
 type Code struct {
-	mu          sync.Mutex
-	mem         []byte
-	arena       *Arena     // owns mem when non-nil
-	shared      *sharedRun // pages mem shares with other Codes from one BindAll
-	entry       uintptr    // immutable after publication; state controls entry admission
-	options     CodeOptions
-	floats      *floatPlan // routes WordFloat words; nil when integer-only
-	result      resultExtension
-	fixed       fixedPlan // the fixed-arity calls' view of options
+	mu      sync.Mutex
+	mem     []byte
+	arena   *Arena     // owns mem when non-nil
+	shared  *sharedRun // pages mem shares with other Codes from one BindAll
+	entry   uintptr    // immutable after publication; state controls entry admission
+	options CodeOptions
+	floats  *floatPlan // routes WordFloat words; nil when integer-only
+	result  resultExtension
+	fixed   fixedPlan  // the fixed-arity calls' view of options
+	multi   *multiPlan // the result words of a Go entry of several; else nil
+	// args386 are the ABI0 frame offsets of a 386 Go entry's parameter words
+	// (packGo386At); nil elsewhere.
+	args386     []int
 	state       atomic.Uint64
 	funcExposed bool
 	// owner counts options.Finalizers' Codes; nil once c's share ended.
@@ -321,7 +325,7 @@ func (m *mapping) body(mem []byte) []byte { return mem[m.offset : m.offset+m.siz
 
 // code returns the Code owning mem, a placed copy of the image.
 func (m *mapping) code(mem []byte, arena *Arena, shared *sharedRun) *Code {
-	return &Code{mem: mem, arena: arena, shared: shared, entry: Entry(mem[m.offset:]), options: m.options, floats: m.floats, result: resultExtensionOf(m.options), fixed: fixedPlanOf(m.options, m.floats), owner: m.owner, retained: m.retained}
+	return &Code{mem: mem, arena: arena, shared: shared, entry: Entry(mem[m.offset:]), options: m.options, floats: m.floats, result: resultExtensionOf(m.options), fixed: fixedPlanOf(m.options, m.floats), multi: multiPlanOf(m.options), args386: go386ArgOffsets(m.options), owner: m.owner, retained: m.retained}
 }
 
 func freeMapping(mem []byte, arena *Arena) error {
@@ -374,6 +378,10 @@ func (c *Code) argumentWords() int { return c.options.argumentWords() }
 // stack addresses must not reach generated code that can call back into Go.
 // The uintptrescapes directive applies to direct calls, not interface method
 // signatures. Use Words for pointer arguments through either kind of call.
+//
+// Call admits the call (two atomic read-modify-writes) and allocates its
+// variadic slice; Code.Callee serves repeated or concurrent calls without
+// either, and CallResults several result words.
 //
 //go:uintptrescapes
 func (c *Code) Call(args ...uintptr) (uintptr, error) {
@@ -445,7 +453,7 @@ func (c *Code) call(pair bool, args []uintptr) (uintptr, uintptr, error) {
 	if !pair && c != nil && c.entry != 0 && c.fixed.words >= 0 && len(args) <= MaxArgumentWords {
 		var words ArgumentWords
 		copy(words[:], args)
-		lo, err := c.enterFixed(&words, len(args), false)
+		lo, err := c.enterFixed(&words, len(args), int(c.fixed.words), false)
 		// A Words result owns the Go memory its words address.
 		runtime.KeepAlive(args)
 		lo, _ = c.result.apply(lo, 0)
@@ -471,7 +479,7 @@ func (c *Code) callWords(pair bool, args []uintptr) (uintptr, uintptr, error) {
 }
 
 // callAdmitted is callWords for a caller that already holds an admission of
-// c: a call's own or a Lease's.
+// c: a call's own or a Callee's.
 func (c *Code) callAdmitted(pair bool, args []uintptr) (uintptr, uintptr, error) {
 	entry := c.entry
 	if len(args) != c.argumentWords() {
@@ -522,7 +530,7 @@ func (c *Code) callAdmitted(pair bool, args []uintptr) (uintptr, uintptr, error)
 	words := len(args)
 	if strconv.IntSize == 32 && c.options.ABI == abi.Go {
 		// Go's ABI0 frame packs narrow words (go386Offsets).
-		words = packGo386(c.options.Signature.Params, slots)
+		words = packGo386At(c.options.Signature.Params, c.args386, slots)
 	}
 	var lo, hi uintptr
 	switch {
@@ -542,8 +550,9 @@ func (c *Code) callAdmitted(pair bool, args []uintptr) (uintptr, uintptr, error)
 
 // Close releases unregistered executable mappings. Registered Go-call code
 // and code exposed through Func remain mapped for the process lifetime. A call
-// already in progress keeps its mapping until it returns. Close never waits
-// for callbacks and is safe to call more than once. The Code's share of its
+// already in progress, and every Callee not yet released, keeps its mapping
+// until it returns or is released. Close never waits for callbacks or Callees
+// and is safe to call more than once. The Code's share of its
 // Finalizers ends with its last call, and the last share runs them (see
 // CodeOptions.Finalizers).
 func (c *Code) Close() error {
