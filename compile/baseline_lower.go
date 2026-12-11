@@ -826,8 +826,12 @@ func (e *baselineEngine) lowBitsOnly(i uint32) bool {
 	a := &e.alloc
 	blk := &e.blocks[a.block]
 	for p := a.vs[i].next; p != noValue; {
+		if p == blk.end && blk.term == ir.TermBranch && !a.liveOutHas(i) {
+			// Only word leaves read the value, with a 32-bit compare.
+			return e.leavesLowOnly(blk, i)
+		}
 		if p >= blk.end {
-			return false // the terminator, a later block or live out
+			return false // a later block or live out
 		}
 		u := &e.recs[p]
 		k := 3 * int(p-blk.first)
@@ -844,6 +848,21 @@ func (e *baselineEngine) lowBitsOnly(i uint32) bool {
 			} else {
 				p = a.nu[k+1]
 			}
+		case ir.OpCompare:
+			// CMP W reads the low 32 bits of its operands.
+			if u.bits != 32 {
+				return false
+			}
+			if u.a == i {
+				p = a.nu[k]
+			} else {
+				p = a.nu[k+1]
+			}
+		case ir.OpSignExtend, ir.OpCastUnsigned, ir.OpShiftLeft:
+			if u.a != i || u.op == ir.OpSignExtend && u.imm > 32 || u.op != ir.OpSignExtend && u.bits > 32 {
+				return false
+			}
+			p = a.nu[k]
 		case ir.OpStore8, ir.OpStore16, ir.OpStore32:
 			if u.a == i || u.b != i || u.ord != uint8(ir.ByteOrderNative) {
 				return false
@@ -1921,4 +1940,38 @@ func (e *baselineEngine) homeStore(m bMove) bool {
 		}
 	}
 	return false
+}
+
+// leavesLowOnly reports whether value i, in block blk, reaches the branch
+// only as an operand of word leaves (wordCompares), and no edge argument.
+func (e *baselineEngine) leavesLowOnly(blk *bBlock, i uint32) bool {
+	for _, v := range e.args[blk.argStart : blk.argStart+blk.nArgs] {
+		if v == i {
+			return false
+		}
+	}
+	for _, v := range e.args[blk.argOther : blk.argOther+blk.nOther] {
+		if v == i {
+			return false
+		}
+	}
+	a := &e.alloc
+	work := append(a.stack[:0], blk.pred)
+	ok := true
+	for len(work) != 0 && ok {
+		p := &e.preds[work[len(work)-1]]
+		work = work[:len(work)-1]
+		switch p.kind {
+		case ir.PredicateCompare:
+			if p.value == i || p.withValue && p.other == i || p.hasAnchor && p.anchor == i {
+				ok = p.word && !p.hasAnchor && !p.flagOnly && p.signBits == 0
+			}
+		case ir.PredicateNot:
+			work = append(work, p.left)
+		default:
+			work = append(work, p.right, p.left)
+		}
+	}
+	a.stack = work[:0]
+	return ok
 }

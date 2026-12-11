@@ -140,3 +140,78 @@ func forwardIdentityCasts(p *ir.SealedProgram) *ir.SealedProgram {
 	}
 	return sealed
 }
+
+// foldConstExtensions returns p with every OpSignExtend of a zero-extended
+// narrower value a widening cast, and every narrowing OpCastUnsigned and
+// every OpSignExtend of an unbound constant replaced by the constant it
+// computes, so a comparison reads an immediate and no extension is emitted.
+// A widening cast of a constant stays (as in the baseline engine). It
+// returns p itself when nothing folds, when p calls a Go function (a folded
+// target would pass the Go-target proof as a constant), or when the
+// rewritten program does not validate.
+func foldConstExtensions(p *ir.SealedProgram) *ir.SealedProgram {
+	code := p.Instructions()
+	fold := func(i int) (uint64, bool) {
+		ins := &code[i]
+		if ins.Op != ir.OpCastUnsigned && ins.Op != ir.OpSignExtend || ins.A < 0 || ins.A >= i {
+			return 0, false
+		}
+		src := &code[ins.A]
+		t := ins.ValueType()
+		if src.Op != ir.OpConst || src.Symbol != "" || t.Kind != ir.ScalarKind || t.Lanes != 1 || t.LaneBits > 64 || src.ValueType().Kind != ir.ScalarKind {
+			return 0, false
+		}
+		sb, rb := src.ValueType().LaneBits, t.LaneBits
+		v := src.Imm
+		if sb < 64 {
+			v &= 1<<sb - 1
+		}
+		if ins.Op == ir.OpCastUnsigned {
+			if rb >= sb {
+				return 0, false
+			}
+		} else {
+			k := uint(ins.Imm)
+			if k < 1 || k > 32 || k > uint(sb) {
+				return 0, false
+			}
+			v = uint64(int64(v<<(64-k)) >> (64 - k))
+		}
+		if rb < 64 {
+			v &= 1<<rb - 1
+		}
+		return v, true
+	}
+	var q *ir.Program
+	for i := range code {
+		if code[i].Op == ir.OpCallGo {
+			return p
+		}
+		if ins := &code[i]; ins.Op == ir.OpSignExtend && ins.A >= 0 && ins.A < i && code[ins.A].Op == ir.OpCastUnsigned && code[ins.A].A >= 0 && code[ins.A].A < i &&
+			ins.Imm >= 1 && ins.Imm <= 32 {
+			// The operand is the zero extension of a narrower value: its sign bit is clear and the
+			// extension is a widening cast.
+			if t := code[code[ins.A].A].ValueType(); t.Kind == ir.ScalarKind && t.Lanes == 1 && uint64(t.LaneBits) < ins.Imm && code[ins.A].ValueType().LaneBits >= t.LaneBits {
+				if q == nil {
+					q = p.Clone()
+				}
+				q.Instructions[i] = ir.Instruction{Op: ir.OpCastUnsigned, Bits: ins.Bits, A: ins.A}
+				continue
+			}
+		}
+		if v, ok := fold(i); ok {
+			if q == nil {
+				q = p.Clone()
+			}
+			q.Instructions[i] = ir.Instruction{Op: ir.OpConst, Bits: code[i].Bits, Imm: v}
+		}
+	}
+	if q == nil {
+		return p
+	}
+	sealed, err := ir.SealOwned(q)
+	if err != nil {
+		return p
+	}
+	return sealed
+}

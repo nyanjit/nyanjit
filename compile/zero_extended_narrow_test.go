@@ -100,7 +100,11 @@ func TestZeroExtendedNarrowListing(t *testing.T) {
 		// riscv64 and loong64 keep extending the parameters, and only the
 		// plain callee sign-extends its 32-bit result (their psABIs').
 		keeps := arch == "riscv64" || arch == "loong64"
-		if arch == "386" && promised != plain || keeps && promised != plain-1 || !keeps && arch != "386" && promised >= plain {
+		// On arm64 and amd64 a parameter whose only readers are 32-bit
+		// Mul and Add reads its low word (lowBitsOnly): there is nothing
+		// to extend, promised or not.
+		lowOnly := arch == "arm64" || arch == "amd64"
+		if arch == "386" && promised != plain || keeps && promised != plain-1 || lowOnly && promised != plain || !keeps && !lowOnly && arch != "386" && promised >= plain {
 			t.Errorf("%s callee: %d lines promised, %d plain", arch, promised, plain)
 		}
 		if arch == "386" {

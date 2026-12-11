@@ -372,6 +372,19 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 			lowCall[id] = id != result
 		}
 	}
+	// A narrowing cast to 32 bits of a 64-bit integer is a move when every
+	// consumer ignores the upper half.
+	if target.RegisterBits() == 64 {
+		for id, ins := range ops {
+			if ins.Op != ir.OpCastUnsigned || selectedInstructionBits(ins) != 32 || ins.A < 0 || ins.A >= id || selectedInstructionBits(ops[ins.A]) != 64 {
+				continue
+			}
+			switch ops[ins.A].Op {
+			case ir.OpParam, ir.OpLoad64, ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpSignExtend, ir.OpCastUnsigned:
+				lowCall[id] = id != result
+			}
+		}
+	}
 	for _, id := range exports {
 		lowCall[id] = false
 	}
@@ -415,6 +428,15 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 				}
 				safe = selectedInstructionBits(ins) == width &&
 					!(ins.Op != ir.OpMul && ops[other].Op == ir.OpConst && ops[other].Symbol == "" && ops[other].Imm == 0)
+			case ir.OpAnd, ir.OpOr, ir.OpXor:
+				// Their 32-bit register forms write a zero-extended result on
+				// these targets; an immediate form is encoded at register width.
+				safe = ops[id].Op == ir.OpCastUnsigned && (target.Architecture() == "arm64" || target.Architecture() == "amd64") && selectedInstructionBits(ins) == width && width == 32 &&
+					ops[ins.A].Op != ir.OpConst && ops[ins.B].Op != ir.OpConst
+			case ir.OpShiftLeft:
+				safe = ops[id].Op == ir.OpCastUnsigned && selectedInstructionBits(ins) == width
+			case ir.OpSignExtend:
+				safe = ops[id].Op == ir.OpCastUnsigned && ins.Imm <= uint64(width)
 			case ir.OpCompare:
 				// Signed narrow CompareSet forms discard high bits; the 32-bit
 				// arm64/amd64/ppc64 forms also compare unsigned/equality as words.
@@ -1196,7 +1218,10 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 			if !scheduled[ins.A] {
 				return ins.A
 			}
-			if selectedInstructionBits(ins) < selectedInstructionBits(ops[ins.A]) {
+			if lowCall[id] && selectedInstructionBits(ins) < selectedInstructionBits(ops[ins.A]) {
+				// Every consumer ignores the upper half.
+				program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedMove, Bits: selectedInstructionBits(ins), Dst: id, A: ins.A})
+			} else if selectedInstructionBits(ins) < selectedInstructionBits(ops[ins.A]) {
 				program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedNarrow, Dst: id, A: ins.A, Imm: uint64(selectedInstructionBits(ins))})
 			} else {
 				program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedMove, Bits: selectedInstructionBits(ins), Dst: id, A: ins.A})

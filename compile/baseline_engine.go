@@ -40,6 +40,10 @@ const (
 // Var's content is known.
 const bOpCopy ir.Opcode = 250
 
+// bFoldedConst is the ord of an OpConst that foldConstExtension made of a
+// cast or an extension.
+const bFoldedConst = 255
+
 // Record flags.
 const (
 	rfAligned  uint8 = 1 << iota
@@ -1016,8 +1020,11 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 			e.maskedExtension(r, b)
 		}
 	case ir.OpCastUnsigned:
+		if e.foldConstExtension(r) {
+			break
+		}
 		e.identityCast(r)
-		if e.castWidens(r) {
+		if e.castWidens(r) || e.castNarrows(r) {
 			e.blocks[b].casts = true
 		}
 	case ir.OpSignExtend:
@@ -1034,10 +1041,14 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 			}
 			r.imm = uint64(e.ptrBits)
 		}
+		if e.foldConstExtension(r) {
+			break
+		}
 		// A 64-bit extension of a 32-bit one in the same block extends
 		// from that one's width instead: it reads that one's operand.
 		if s := &e.recs[r.a]; bits == 64 && r.imm == 32 && s.op == ir.OpSignExtend && s.bits == 32 && e.vblock[r.a] == uint32(b) {
-			r.a, r.imm = s.a, s.imm
+			// x keeps 1 + the inner extension for wordSource.
+			r.a, r.imm, r.x = s.a, s.imm, uint32(r.a)+1
 		}
 		// An extension from at least its width of a value of its width
 		// (SignExtend(x32, 32) to a native result on 386, which
@@ -1384,4 +1395,39 @@ func (e *baselineEngine) maskedExtension(r *bRec, b int32) {
 		}
 		return
 	}
+}
+
+// foldConstExtension turns r, a narrowing OpCastUnsigned or an OpSignExtend
+// of a constant that is not a symbol, into the constant it computes, so a
+// comparison reads an immediate and no extension is emitted. A widening
+// cast of a constant stays (castWidens, foldsIntoNext).
+func (e *baselineEngine) foldConstExtension(r *bRec) bool {
+	if r.a >= uint32(len(e.recs)) || e.m.wide && r.bits == 64 {
+		return false
+	}
+	s := &e.recs[r.a]
+	if s.op != ir.OpConst || s.fl&rfSymbol != 0 || s.fl&rfDefFP != 0 {
+		return false
+	}
+	v := s.imm
+	switch r.op {
+	case ir.OpCastUnsigned:
+		if r.bits >= s.bits {
+			return false
+		}
+	case ir.OpSignExtend:
+		if r.imm < 1 || r.imm > 32 && r.imm != 64 || r.imm > uint64(s.bits) {
+			return false
+		}
+		if k := uint(r.imm); k < 64 {
+			v = uint64(int64(v<<(64-k)) >> (64 - k))
+		}
+	default:
+		return false
+	}
+	if r.bits < 64 {
+		v &= 1<<r.bits - 1
+	}
+	r.op, r.imm, r.a, r.fpu, r.ord = ir.OpConst, v, noValue, 0, bFoldedConst
+	return true
 }

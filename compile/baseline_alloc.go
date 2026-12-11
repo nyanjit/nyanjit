@@ -71,6 +71,8 @@ type baselineAllocState struct {
 	kill    []uint64
 	liveOut []uint64
 	nu      []uint32 // three per record of the current block
+	castOK  []uint8  // markLowCasts: per record of the block starting at castFor
+	castFor uint32
 	argNu   []uint32 // parallel to engine args
 
 	rpo, order, predStart, preds, children, cursor, depth, stack []int32
@@ -1844,6 +1846,7 @@ func (e *baselineEngine) allocBlock(b int32) error {
 		e.fixDefault(b)
 	}
 	e.resolveVars(b)
+	a.castFor = noValue
 	if blk.casts && !e.options.Harden {
 		// Hardened bounds checks find their clamp by the compared value's
 		// identity (clampsIndex).
@@ -2042,12 +2045,51 @@ func (e *baselineEngine) forwardCasts(b int32) {
 		}
 		return v
 	}
+	// low reads the operand of a narrowing cast (castNarrows) in place of
+	// the cast, for a reader that reads only the low 32 bits of it, when
+	// the cast then dies (markLowCasts).
+	narrow := !e.options.Harden && !e.m.wide && e.markLowCasts(blk, src)
+	low := func(r *bRec, slot int, v uint32) uint32 {
+		if narrow && v >= blk.first && v < blk.end && e.alloc.castOK[v-blk.first] == 1 && e.lowReader(r, slot) {
+			return e.recs[v].a
+		}
+		return v
+	}
 	for i := blk.first; i < blk.end; i++ {
 		switch r := &e.recs[i]; r.op {
 		case ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpMul, ir.OpAddScaled, ir.OpCompare:
 			r.a, r.b = src(r.a), src(r.b)
-		case ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpCastUnsigned, ir.OpSignExtend,
-			ir.OpLoad8, ir.OpLoad16, ir.OpLoad32, ir.OpLoad64, ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpStore64:
+			if narrow {
+				r.a, r.b = low(r, 0, r.a), low(r, 1, r.b)
+			}
+		case ir.OpSignExtend:
+			r.a = src(r.a)
+			if narrow {
+				r.a = low(r, 0, r.a)
+			}
+			if r.bits >= e.valueBits(r.a) && r.imm > uint64(e.valueBits(r.a)) && r.imm < 64 {
+				// The operand, narrower than the extension's source
+				// width, is zero-extended: its sign bit is clear, and
+				// the extension is a widening cast.
+				r.op, r.imm = ir.OpCastUnsigned, 0
+			}
+		case ir.OpShiftLeft:
+			r.a = src(r.a)
+			if narrow {
+				r.a = low(r, 0, r.a)
+			}
+		case ir.OpCastUnsigned:
+			r.a = src(r.a)
+			if narrow {
+				r.a = low(r, 0, r.a)
+			}
+		case ir.OpStore8, ir.OpStore16, ir.OpStore32:
+			r.a = src(r.a)
+			if narrow {
+				r.b = low(r, 1, r.b)
+			}
+		case ir.OpShiftRight, ir.OpShiftRightArithmetic,
+			ir.OpLoad8, ir.OpLoad16, ir.OpLoad32, ir.OpLoad64, ir.OpStore64:
 			r.a = src(r.a)
 		}
 	}
@@ -2107,7 +2149,7 @@ func (e *baselineEngine) signTests(b int32) {
 			if x := r.a; r.imm == 32 && x >= blk.first && x < blk.end {
 				// A 32-bit ADDS, SUBS or ANDS sets N from bit 31, which
 				// flag reuse (arithmeticFlagBranch) branches on.
-				if o := e.recs[x].op; o == ir.OpAdd || o == ir.OpSub || o == ir.OpAnd {
+				if o := e.recs[x].op; (o == ir.OpAdd || o == ir.OpSub || o == ir.OpAnd) && e.recs[x].bits == 32 {
 					continue
 				}
 			}
@@ -2170,7 +2212,7 @@ func (e *baselineEngine) bitTest(p *bPred, blk *bBlock) bool {
 func (e *baselineEngine) wordCompares(b int32) {
 	blk := &e.blocks[b]
 	a := &e.alloc
-	words := e.archID == archARM64 || e.archID == archAMD64 || e.target.architecture == "ppc64le"
+	words := e.hasWordCompare()
 	native := e.target.architecture == "386"
 	work := append(a.stack[:0], blk.pred)
 	for len(work) != 0 {
@@ -2181,12 +2223,19 @@ func (e *baselineEngine) wordCompares(b int32) {
 			if p.hasAnchor || p.flagOnly || p.signBits != 0 || p.bit != 0 || p.word {
 				continue
 			}
-			x, ok := e.wordSource(blk, p.value)
+			x, signKind, ok := e.wordSource(blk, p.value)
+			if !ok && words {
+				x, signKind, ok = e.lowSource(blk, p.value)
+			}
 			if !ok {
 				continue
 			}
 			signed := p.cond == ir.BranchLess || p.cond == ir.BranchLessEqual || p.cond == ir.BranchGreater || p.cond == ir.BranchGreaterEqual
 			if signed && !words && !native {
+				continue
+			}
+			if !signKind && signed {
+				// A signed order of zero-extended images is unsigned.
 				continue
 			}
 			var y uint32
@@ -2198,18 +2247,27 @@ func (e *baselineEngine) wordCompares(b int32) {
 			case e.isConst(p.other) && e.recs[p.other].fl&rfSymbol == 0:
 				c = int64(e.recs[p.other].imm)
 			default:
-				if y, pair = e.wordSource(blk, p.other); !pair {
-					continue
+				var ky bool
+				if y, ky, pair = e.wordSource(blk, p.other); !pair && words {
+					y, ky, pair = e.lowSource(blk, p.other)
+				}
+				if !pair || ky != signKind {
+					if pair || signKind || !words || p.other >= uint32(len(e.recs)) || !e.zeroImage(p.other) {
+						continue
+					}
+					// A zero-extended operand of at most 32 bits pairs
+					// with a narrowing cast.
+					y, pair = p.other, true
 				}
 			}
-			if !pair && int64(int32(c)) != c {
+			if !pair && (signKind && int64(int32(c)) != c || !signKind && uint64(c) > 0xffffffff) {
 				continue
 			}
 			if !pair && c == 0 && x >= blk.first && x < blk.end {
 				// A 32-bit ADDS, SUBS or ANDS sets the flags of x, which
 				// flag reuse (arithmeticFlagBranch) branches on, as
 				// signTests leaves it.
-				if o := e.recs[x].op; o == ir.OpAdd || o == ir.OpSub || o == ir.OpAnd {
+				if o := e.recs[x].op; (o == ir.OpAdd || o == ir.OpSub || o == ir.OpAnd) && e.recs[x].bits == 32 {
 					continue
 				}
 			}
@@ -2226,7 +2284,7 @@ func (e *baselineEngine) wordCompares(b int32) {
 				}
 			}
 			zeroTest := !pair && c == 0 && (p.cond == ir.BranchEqual || p.cond == ir.BranchNotEqual)
-			p.word = words && !(e.archID == archARM64 && zeroTest)
+			p.word = words && !(e.archID == archARM64 && zeroTest && signKind)
 		case ir.PredicateNot:
 			work = append(work, p.left)
 		default:
@@ -2238,15 +2296,29 @@ func (e *baselineEngine) wordCompares(b int32) {
 
 // wordSource returns the 32-bit value that v, a 64-bit sign extension of it
 // in block blk, extends.
-func (e *baselineEngine) wordSource(blk *bBlock, v uint32) (uint32, bool) {
+func (e *baselineEngine) wordSource(blk *bBlock, v uint32) (uint32, bool, bool) {
 	if v < blk.first || v >= blk.end {
-		return 0, false
+		return 0, false, false
 	}
 	r := &e.recs[v]
-	if r.op != ir.OpSignExtend || r.bits != 64 || r.imm != 32 || e.valueBits(r.a) != 32 {
-		return 0, false
+	if r.op != ir.OpSignExtend || r.bits != 64 {
+		return 0, false, false
 	}
-	return r.a, true
+	if r.imm != 32 {
+		// Merged with a 32-bit extension of the same block (instruction):
+		// that one is the 32-bit value, in a W register (SBFM on arm64, which
+		// zeroes the upper half; the other targets save nothing).
+		if s := r.x - 1; r.x != 0 && s < v && s >= blk.first && e.archID == archARM64 {
+			if q := &e.recs[s]; q.op == ir.OpSignExtend && q.bits == 32 && q.a == r.a {
+				return s, true, true
+			}
+		}
+		return 0, false, false
+	}
+	if e.valueBits(r.a) != 32 {
+		return 0, false, false
+	}
+	return r.a, true, true
 }
 
 func (e *baselineEngine) touchPart(p int32) {
@@ -2510,7 +2582,7 @@ func (e *baselineEngine) enterBlock(b int32) {
 				continue
 			}
 			e.bind(v, r)
-			if bits := e.recs[v].bits; bits < 64 && !e.entryExtended() {
+			if bits := e.recs[v].bits; bits < 64 && !e.entryExtended() && !e.lowBitsOnly(v) {
 				// Callers need not extend narrow arguments.
 				e.put(bPhys{k: pkOp, sub: uint8(ir.OpCastUnsigned), w: bits, a: r, b: r, d: 64})
 			}
@@ -3896,4 +3968,167 @@ func (e *baselineEngine) swapsReg(k int32, r int8) bool {
 		}
 	}
 	return false
+}
+
+// hasWordCompare reports whether the target compares the low 32 bits of
+// 64-bit registers (arm64, amd64, ppc64le).
+func (e *baselineEngine) hasWordCompare() bool {
+	return e.archID == archARM64 || e.archID == archAMD64 || e.target.architecture == "ppc64le"
+}
+
+// castNarrows reports whether r is an OpCastUnsigned to 32 bits of a
+// 64-bit value in a general register: its readers that look only at the low
+// 32 bits read the operand (forwardCasts, wordCompares).
+func (e *baselineEngine) castNarrows(r *bRec) bool {
+	if r.op != ir.OpCastUnsigned || e.m.wide || r.bits != 32 {
+		return false
+	}
+	if r.a >= uint32(len(e.recs)) {
+		// A Var part's content.
+		return e.valueBits(r.a) == 64 && !e.defFP(r.a)
+	}
+	s := &e.recs[r.a]
+	return s.bits == 64 && s.op != ir.OpCompare && s.op != ir.OpFCompare && s.op != ir.OpConst && s.fl&rfDefFP == 0 && !isVectorRecord(s.op)
+}
+
+// lowSource returns the 64-bit value that v, a narrowing cast to 32 bits
+// (castNarrows) in block blk, reads: a word compare of it reads the same
+// low 32 bits. The sign flag is false: v's register image is zero-extended.
+func (e *baselineEngine) lowSource(blk *bBlock, v uint32) (uint32, bool, bool) {
+	if v < blk.first || v >= blk.end || !e.castNarrows(&e.recs[v]) || e.alloc.castFor != blk.first || e.alloc.castOK[v-blk.first] != 1 {
+		return 0, false, false
+	}
+	return e.recs[v].a, false, true
+}
+
+// zeroImage reports whether v is a value of at most 32 bits in a general
+// register, whose image is its zero extension.
+func (e *baselineEngine) zeroImage(v uint32) bool {
+	r := &e.recs[v]
+	return r.bits <= 32 && r.fl&rfDefFP == 0 && !isVectorRecord(r.op) && r.op != ir.OpCompare && r.op != ir.OpFCompare
+}
+
+// lowReader reports whether record r reads operand slot only through its
+// low 32 bits, and handles any value in them: 32-bit Add, Sub and Mul,
+// their logic counterparts where the 32-bit register form zero-extends its
+// result and no operand is an immediate (arm64 and amd64), a 32-bit Compare
+// that the target compares by word (every condition on arm64, amd64 and
+// ppc64le, the signed ones on riscv64 and loong64, which shift them to the
+// top of a register), a left shift, narrowings to at most 32 bits, sign
+// extensions of at most 32 bits and stores of at most 32 bits in native
+// order.
+func (e *baselineEngine) lowReader(r *bRec, slot int) bool {
+	switch r.op {
+	case ir.OpAdd, ir.OpSub, ir.OpMul:
+		return r.bits == 32
+	case ir.OpAnd, ir.OpOr, ir.OpXor:
+		return r.bits == 32 && (e.archID == archARM64 || e.archID == archAMD64) && !e.isConst(r.a) && !e.isConst(r.b)
+	case ir.OpCompare:
+		c := ir.BranchCondition(r.imm)
+		return r.bits == 32 && (e.hasWordCompare() || c >= ir.BranchLess && c <= ir.BranchGreater)
+	case ir.OpShiftLeft:
+		return r.bits == 32 && slot == 0
+	case ir.OpCastUnsigned:
+		return r.bits <= 32 && slot == 0
+	case ir.OpSignExtend:
+		return r.imm <= 32 && slot == 0
+	case ir.OpStore8, ir.OpStore16, ir.OpStore32:
+		return slot == 1 && r.ord == uint8(ir.ByteOrderNative)
+	}
+	return false
+}
+
+// markLowCasts sets a.castOK for block blk: 1 for each narrowing cast
+// (castNarrows) whose every reader reads only its low 32 bits (lowReader),
+// so that forwarding them lets the cast die, and 0 for the others. The
+// readers' operands are read through src, as forwardCasts forwards them.
+// It reports whether any cast qualifies. A use by the terminator, a call or
+// a later block keeps the cast, except a word leaf of an equality or
+// unsigned comparison against a constant or another value of at most 32
+// bits (wordCompares).
+func (e *baselineEngine) markLowCasts(blk *bBlock, src func(uint32) uint32) bool {
+	a := &e.alloc
+	n := int(blk.end - blk.first)
+	any := false
+	a.castFor = blk.first
+	for i := blk.first; i < blk.end; i++ {
+		if e.castNarrows(&e.recs[i]) {
+			if cap(a.castOK) < n {
+				a.castOK = make([]uint8, n, n+n/2)
+			}
+			if !any {
+				a.castOK = a.castOK[:n]
+				clear(a.castOK)
+				any = true
+			}
+			a.castOK[i-blk.first] = 1
+		}
+	}
+	if !any {
+		return false
+	}
+	block := func(v uint32) {
+		if v >= blk.first && v < blk.end {
+			a.castOK[v-blk.first] = 0
+		}
+	}
+	ok := func(v uint32) bool { return v >= blk.first && v < blk.end && a.castOK[v-blk.first] == 1 }
+	for i := blk.first; i < blk.end; i++ {
+		r := &e.recs[i]
+		shape := &baselineShapes[r.op]
+		ops := [3]uint32{r.a, r.b, r.c}
+		for k := 0; k < int(shape.operands) && k < 3; k++ {
+			v := src(ops[k])
+			if ok(v) && !e.lowReader(r, k) {
+				block(v)
+			}
+		}
+		if shape.call {
+			for _, v := range e.args[r.x : r.x+uint32(r.n)] {
+				block(src(v))
+			}
+		}
+	}
+	for _, v := range e.args[blk.argStart : blk.argStart+blk.nArgs] {
+		block(v)
+	}
+	for _, v := range e.args[blk.argOther : blk.argOther+blk.nOther] {
+		block(v)
+	}
+	if blk.term != ir.TermBranch && blk.term != ir.TermJump {
+		block(blk.result)
+		for _, v := range e.args[blk.resStart : blk.resStart+uint32(blk.nRes)] {
+			block(v)
+		}
+	}
+	if blk.term == ir.TermBranch {
+		work := append(a.stack[:0], blk.pred)
+		for len(work) != 0 {
+			p := &e.preds[work[len(work)-1]]
+			work = work[:len(work)-1]
+			switch p.kind {
+			case ir.PredicateCompare:
+				for k, v := range [3]uint32{p.value, p.other, p.anchor} {
+					v = src(v)
+					if !ok(v) || k == 1 && !p.withValue || k == 2 && !p.hasAnchor {
+						continue
+					}
+					if k == 2 || p.hasAnchor || p.flagOnly || p.signBits != 0 || p.cond != ir.BranchEqual && p.cond != ir.BranchNotEqual && p.cond < ir.BranchBelow {
+						block(v)
+					}
+				}
+			case ir.PredicateNot:
+				work = append(work, p.left)
+			default:
+				work = append(work, p.right, p.left)
+			}
+		}
+		a.stack = work[:0]
+	}
+	for i := blk.first; i < blk.end; i++ {
+		if a.castOK[i-blk.first] == 1 && a.words != 0 && a.liveOutHas(i) {
+			a.castOK[i-blk.first] = 0
+		}
+	}
+	return true
 }

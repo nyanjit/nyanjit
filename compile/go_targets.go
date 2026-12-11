@@ -328,6 +328,10 @@ func (s *baselineGoTargetSource) targetValue(id int) goTargetValue {
 	v := goTargetValue{op: r.op, bits: r.bits, a: int(r.a), b: int(r.b)}
 	switch r.op {
 	case ir.OpConst:
+		if r.ord == bFoldedConst {
+			// The result of a cast or extension, not a bound constant.
+			return goTargetValue{op: ir.OpParam}
+		}
 		v.target = execution.GoCallTarget{Address: r.imm}
 		if r.fl&rfSymbol != 0 {
 			v.target = execution.GoCallTarget{Symbol: e.symbols[r.imm]}
