@@ -4,10 +4,25 @@ import (
 	"encoding/binary"
 	"fmt"
 	"runtime"
+	"sync"
 
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/ir"
 )
+
+// Only lowerBaselineSource borrows instruction storage. SSA programs can
+// outlive lowering, so they always get their own backing array.
+var engineVectorRows sync.Pool
+
+func releaseEngineVectorRows(rows []ir.Instruction) {
+	// Bound retained storage even after heavy scalar expansion.
+	if cap(rows) > 4096 || bufferBytes(rows) > scratchPointerLimit {
+		return
+	}
+	clear(rows)
+	rows = rows[:0]
+	engineVectorRows.Put(&rows)
+}
 
 type vectorPiece struct {
 	id     int
@@ -121,7 +136,14 @@ func legalizeVectorsFor(source *ir.Program, options compileOptions, byteMemory, 
 	if len(source.StackAreas) != 0 {
 		l.prepareStack()
 	}
-	l.out.Instructions = make([]ir.Instruction, 0, l.instructionCapacity())
+	if engine {
+		if rows, ok := engineVectorRows.Get().(*[]ir.Instruction); ok {
+			l.out.Instructions = *rows
+		}
+	}
+	if n := l.instructionCapacity(); cap(l.out.Instructions) < n {
+		l.out.Instructions = make([]ir.Instruction, 0, n)
+	}
 	budget := legalizedBudget(len(source.Instructions))
 	if c := source.Control; c != nil && native {
 		l.blockStarts = make([]bool, len(source.Instructions)+1)
@@ -155,10 +177,11 @@ func legalizeVectorsFor(source *ir.Program, options compileOptions, byteMemory, 
 	}
 	l.boundary[len(source.Instructions)] = len(l.out.Instructions)
 	l.finishVariables()
+	// Engine rows are temporary. Compact only storage retained by SSA.
 	// Common native plans fit the estimate closely and transfer their storage
 	// directly. Conservative scalar/permutation bounds must not inflate the
 	// legalized program: compact them when the unused tail is large.
-	if cap(l.out.Instructions)-len(l.out.Instructions) > max(64, len(l.out.Instructions)/4) {
+	if !engine && cap(l.out.Instructions)-len(l.out.Instructions) > max(64, len(l.out.Instructions)/4) {
 		l.out.Instructions = append(make([]ir.Instruction, 0, len(l.out.Instructions)), l.out.Instructions...)
 	}
 	scalar := func(id int) int {

@@ -13785,3 +13785,55 @@ the unsupported call. The i386 flag oracle now accounts for the callee's
 clobbers. Direct linking and execution passed on arm64 and under QEMU
 on amd64 and 386. The original comparison with the option off matched
 248,724 listing and report rows at 98e71c1.
+
+## 2026-12-12 — Second compile speed experiments on the nyanvm replay
+
+Exploratory Go overlays against c39c66b, linux/arm64, Go 1.27.4, core 5,
+GOMAXPROCS=1. The 166-function replay includes Template and FaultTable,
+and clones and seals the eight vector inputs. Figures are median paired
+time reductions over eight alternating observations (mirrored order,
+125-180 ms per cell). Each group has a fresh comparison with base.
+
+- Vector legalization accounted for 35% of sampled allocated bytes across
+  the replay. Reusing the shared engine's temporary instruction rows
+  (sync.Pool, clear on release, 4,096-row cap), skipping capacity estimation
+  when capacity covers source length and omitting final compaction together
+  saved 11.82% on vectors and 1.73% overall. Only the shared engine consumes
+  these rows immediately. SSA output keeps its existing ownership.
+- Unrolling three operand checks and directly appending uses of entry values
+  already assigned a cross ID saved 2.45% on scalar blocks, 2.14% on regions
+  and 1.78% overall. This keeps multiplicity, order and fault checks.
+- Skipping arm64 branch relaxation when the whole untrimmed body is under
+  32 KiB (the shortest branch reach) saved 0.55% overall, a tentative gain.
+- Together, eight of eight full replays faster, 4.70% paired improvement
+  (separate medians 2.807 to 2.677 ms), allocated bytes 1,587,328 to
+  1,185,481 per pass. Blocks 2.26%, regions 2.84%, vectors 13.29%.
+  The 68,160-byte replay hash matched and 44 focused compile tests passed.
+- Independently, building with Go PGO trained on all.cpu saved 1.45% on
+  that replay. On held-out baseline Builder through Lower (six alternating
+  observations, 130 ms per cell), tiny saved 2.11%, pressure 1.63% and
+  loop 1.54%. No combined PGO and overlay measurement.
+
+Scratch only in .agents-workspace/tmp/levers.Un6f166m (vec.diff, use.diff,
+jump.diff, three.diff, overlays, profiles, pairs.py and test.log).
+
+## 2026-12-12 — Second compile-speed round against c39c66b
+
+Rebuilt the isolated changes on linux/arm64 with Go 1.27.4. See
+[the measurements](second-compile-speed.md) for methodology, regressions,
+six-target parity and scaling. Core 5, one P, alternating binaries.
+Full nyanvm replay saved 4.27% in eight of eight pairs (separate medians
+2.801 and 2.685 ms), with 25.32% fewer bytes and 3.69% fewer retired
+instructions. Scalar blocks saved 2.11%, regions 2.82% and vectors 9.86%.
+Go PGO alone on HEAD saved 1.42% on the training workload and 1.39% to
+1.73% on three held-out kernels. Kept it an optional experiment.
+
+Reuse bounded shared-engine instruction storage and skip temporary
+compaction together. Alone, reuse lost 0.40% on vectors because compacting
+the output can discard useful capacity. Keep the expansion estimate.
+Skipping it cost 7.77 vs 1.52 MB per alternating expansion pair. SSA keeps
+owned compacted output. Unroll the three record operands, with a shortcut
+only after entry values receive a cross ID. Entry alone lost 2.46% on
+single-use fan-out. Both saved 2.99% there. Skip arm64 relaxation below
+32 KiB including padding. The longer counter run retired 0.62% fewer
+instructions across six pairs. Full output parity included forced SSA.

@@ -2877,3 +2877,17 @@ csel: a lead for if-conversion in the baseline engine.
 - [x] Reduce repeated work in nested-loops. Reuse single-entry loop
   summaries, propagate long live ranges by word and collect out-of-order
   alignment sites in layout order. See [nested loops](README.md#nested-loop-compilation).
+
+## Second compile speed experiments (2026-12-12)
+
+- [x] Validate the three scratch trials from JOURNAL "Second compile speed
+  experiments" before adoption. Separate vector scratch reuse from skipping
+  capacity estimation and compaction. Check high expansion, retention after
+  alternating sizes, fallback and concurrent ownership. Split operand
+  unrolling from the entry-value shortcut and retest single-use fan-out.
+  Verify arm64 branch boundaries with padding and compare retired instructions
+  to control for placement. Run six-target output and scaling comparisons.
+  Validated on arm64. Keep engine-only bounded
+  reuse without compaction, both operand changes and the arm64 scan guard.
+  Keep capacity estimation and leave PGO optional. Measurements and
+  regressions are in [.agents/docs/second-compile-speed.md](.agents/docs/second-compile-speed.md).

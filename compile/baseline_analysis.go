@@ -400,6 +400,17 @@ func (e *baselineEngine) analyzeUses() error {
 		a.crossUses = append(a.crossUses, uint64(u)<<32|uint64(a.xid[v]))
 		return nil
 	}
+	// Entry values dominate all reachable blocks. After use assigns the
+	// first ID, record subsequent operands directly. Keep every occurrence
+	// in operand order, including duplicates. Access checks still run below.
+	entryUse := func(v uint32, u int32) bool {
+		id := a.xid[v]
+		if id < 0 || e.vblock[v] != 0 {
+			return false
+		}
+		a.crossUses = append(a.crossUses, uint64(u)<<32|uint64(id))
+		return true
+	}
 	for _, ub := range a.rpo {
 		u := ub
 		blk := &e.blocks[u]
@@ -414,11 +425,19 @@ func (e *baselineEngine) analyzeUses() error {
 		}
 		for i := start; i < blk.end; i++ {
 			r := &e.recs[i]
-			for _, v := range [3]uint32{r.a, r.b, r.c} {
-				if v < first {
-					if err := use(v, u, int(i)); err != nil {
-						return err
-					}
+			if v := r.a; v < first && !entryUse(v, u) {
+				if err := use(v, u, int(i)); err != nil {
+					return err
+				}
+			}
+			if v := r.b; v < first && !entryUse(v, u) {
+				if err := use(v, u, int(i)); err != nil {
+					return err
+				}
+			}
+			if v := r.c; v < first && !entryUse(v, u) {
+				if err := use(v, u, int(i)); err != nil {
+					return err
 				}
 			}
 			switch r.op {

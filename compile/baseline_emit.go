@@ -200,6 +200,12 @@ func (e *baselineEngine) checkCallable() error {
 	return e.checkFloats()
 }
 
+// Even the shortest arm64 branch (TBZ/TBNZ) spans a body smaller
+// than 32 KiB. Loop padding is still maximal and can only shrink.
+func (e *baselineEngine) shortBranchBody(size int) bool {
+	return e.archID == archARM64 && size < 1<<15
+}
+
 // finish lays out and encodes the function and builds its Unit.
 func (e *baselineEngine) finish() (*Unit, error) {
 	a := &e.alloc
@@ -415,7 +421,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		}
 	}
 	relax, _ := e.arch.(baselineRelaxer)
-	for changed := e.branches || relax != nil; changed; {
+	for changed := (e.branches || relax != nil) && !e.shortBranchBody(size); changed; {
 		changed = false
 		pc := 0
 		for i := range pro {
@@ -911,6 +917,11 @@ func lowerBaselineSource(t Target, program ir.Input, source *ir.Program, f Func,
 		scalar, ops, err := legalizeVectorsFor(resolved, options, false, true)
 		if err != nil {
 			return nil, err
+		}
+		// programSegments consumes the rows synchronously. Release them
+		// even on early fallback, but never release caller-owned input.
+		if scalar != resolved {
+			defer releaseEngineVectorRows(scalar.Instructions)
 		}
 		if !scalarize && !slices.ContainsFunc(ops, func(o abi.VectorOperation) bool { return o.Lowering != abi.Scalarized }) {
 			return nil, errBaselineVectors
