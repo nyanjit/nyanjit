@@ -83,6 +83,7 @@ func partLivenessLoop(t *testing.T, vars int) *ir.SealedProgram {
 // without part liveness the edge after the call reloads every Var the call
 // spilled.
 func TestBaselineDeadPartsOnEdges(t *testing.T) {
+	t.Run("cross-block live sets", checkCrossLiveness)
 	f := Func{ABI: abi.C, Context: ContextExternal, Stack: StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 8192}}
 	trapCall := regexp.MustCompile(`^([0-9a-f]+)\s+movz X16, #0x1000$`)
 	jump := regexp.MustCompile(`\sb 0x([0-9a-f]+)$`)
@@ -104,6 +105,41 @@ func TestBaselineDeadPartsOnEdges(t *testing.T) {
 		for _, line := range lines {
 			if m := jump.FindStringSubmatch(line); m != nil && m[1] == trap {
 				t.Errorf("vars=%d: a stub moves Vars into the trap block, which reads none: %q\n%s", vars, line, l)
+			}
+		}
+	}
+}
+
+// checkCrossLiveness puts definitions in block zero and all uses in the
+// last block. The middle block gets its live set solely from its successor.
+func checkCrossLiveness(t *testing.T) {
+	for _, n := range []int{1, 63, 64, 65, 127, 128, 129} {
+		end := uint32(n)
+		e := baselineEngine{
+			scopes: make([]bScope, 1), recs: make([]bRec, n), vblock: make([]uint32, n),
+			blocks: []bBlock{
+				{reach: true, end: end, term: ir.TermJump, to: 1},
+				{reach: true, first: end, end: end, term: ir.TermJump, to: 2},
+				{reach: true, first: end, end: end, term: ir.TermReturn, nArgs: 2 * end},
+			},
+		}
+		e.alloc.rpo = []int32{0, 1, 2}
+		for i := range n {
+			e.args = append(e.args, uint32(i), uint32(i))
+		}
+		if err := e.analyzeUses(); err != nil {
+			t.Fatal(err)
+		}
+		a := &e.alloc
+		if len(a.cross) != n || a.words != (n+63)/64 {
+			t.Fatalf("%d values: got %d cross IDs and %d words", n, len(a.cross), a.words)
+		}
+		for b := range e.blocks {
+			for id := range a.words * 64 {
+				live := a.liveIn[b*a.words+id/64]&(1<<(id%64)) != 0
+				if live != (b != 0 && id < n) {
+					t.Fatalf("%d values: block %d ID %d live=%t", n, b, id, live)
+				}
 			}
 		}
 	}

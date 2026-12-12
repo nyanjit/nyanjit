@@ -522,6 +522,16 @@ func (e *baselineEngine) analyzeUses() error {
 			changed = false
 			for i := len(a.rpo) - 1; i >= 0; i-- {
 				b := int(a.rpo[i])
+				if a.words == 1 {
+					var out uint64
+					for _, s := range e.successors(b, &buf) {
+						out |= a.liveIn[s]
+					}
+					if next := a.gen[b] | out&^a.kill[b]; next != a.liveIn[b] {
+						a.liveIn[b], changed = next, true
+					}
+					continue
+				}
 				out := a.liveOut
 				clear(out)
 				for _, s := range e.successors(b, &buf) {
