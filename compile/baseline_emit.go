@@ -893,6 +893,10 @@ func lowerBaselineSource(t Target, program ir.Input, source *ir.Program, f Func,
 	// ppc64le. In the remaining programs compare the legalizations only
 	// when the engine could keep an additional operation native.
 	arch := t.resolved().architecture
+	// An engine-native CRC is an improvement even when both vector
+	// plans scalarize the same SHA operations.
+	preferCRC := cryptoEnabled && hasCRC(source) && !allocationCheckEnabled && !f.Harden && nativeCRC(t.resolved().cpu)
+	scalarize = scalarize || preferCRC
 	ssaScalar := source.Control != nil || len(source.Variables) != 0 || arch == "ppc64le"
 	compareVectors := false
 	if !scalarize && !ssaScalar && programHasVectors(source) {
@@ -954,7 +958,7 @@ func lowerBaselineSource(t Target, program ir.Input, source *ir.Program, f Func,
 	}
 	s.baseline.wholeProgram = true
 	err = programSegments(source, s.Segment)
-	if err != nil && errors.Is(err, ErrUnsupported) && programHasVectors(source) {
+	if err != nil && errors.Is(err, ErrUnsupported) && (programHasVectors(source) || hasCRC(source) || slices.ContainsFunc(source.Instructions, func(i ir.Instruction) bool { return scalarMath(&i) })) {
 		// Vectors are scalarized lane by lane before the baseline sees
 		// them, as the optimized tier does in control programs. A Stream
 		// scalarizes them segment by segment instead.
@@ -964,9 +968,12 @@ func lowerBaselineSource(t Target, program ir.Input, source *ir.Program, f Func,
 		if rerr != nil {
 			return nil, rerr
 		}
-		scalar, ops, lerr := legalizeVectors(resolved, options)
+		scalar, ops, lerr := legalizeVectorsWithStorage(resolved, options, false, preferCRC, true)
 		if lerr != nil {
 			return nil, lerr
+		}
+		if scalar != resolved {
+			defer releaseEngineVectorRows(scalar.Instructions)
 		}
 		source, vectorOperations = scalar, ops
 		if s, err = newBaselineStream(t, f); err != nil {
@@ -994,7 +1001,7 @@ var errBaselineVectors = unsupportedf("vector program")
 func programHasVectors(p *ir.Program) bool {
 	for i := range p.Instructions {
 		ins := &p.Instructions[i]
-		if ins.Type.Kind == ir.VectorKind || ins.Type.Kind == ir.MaskKind || ins.Op >= ir.OpVLoad && ins.Op <= ir.OpVInsertZero || ins.Op == ir.OpVCarrylessMul || batchAScalar(ins.Op) {
+		if ins.Type.Kind == ir.VectorKind || ins.Type.Kind == ir.MaskKind || ins.Op >= ir.OpVLoad && ins.Op <= ir.OpVInsertZero || batchAScalar(ins.Op) || mathMinMax(ins) {
 			return true
 		}
 	}

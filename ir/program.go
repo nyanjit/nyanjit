@@ -251,7 +251,7 @@ func validateProgram(spec *Program, regionsOut *[]int, nativeOut *bool) error {
 	native := false
 	for index := range spec.Instructions {
 		ins := &spec.Instructions[index]
-		if ins.Op >= opcodeEnd {
+		if ins.Op >= opcodeEnd || ins.Op == op.OpVCarrylessMul {
 			return atInstruction(invalidInstructionField(ins.Op, "opcode"), spec.Instructions, index)
 		}
 		fields := instructionFieldRules[ins.Op]
@@ -301,6 +301,12 @@ func validateProgram(spec *Program, regionsOut *[]int, nativeOut *bool) error {
 			if !vector && id >= 0 && id < index && spec.Instructions[id].Type.Kind != InvalidKind && spec.Instructions[id].Type.Kind != ScalarKind {
 				return invalidAt(spec.Instructions, index, "scalar operation cannot consume vector/mask value %d", id)
 			}
+		}
+		if isIntrinsic(ins.Op) {
+			if !validIntrinsic(ins, func(id int) Type { return spec.Instructions[id].ValueType() }) {
+				return invalidAt(spec.Instructions, index, "invalid intrinsic ID, arguments or result")
+			}
+			continue
 		}
 		if vector {
 			if err := validateVectorInstruction(*ins, index, spec.Instructions); err != nil {

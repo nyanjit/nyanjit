@@ -45,7 +45,7 @@ func TestCarrylessMulFeatures(t *testing.T) {
 			if test.native && (!slices.Contains(info.Features, extension) || !slices.Contains(info.Features, registers)) {
 				t.Fatalf("%s did not enable %s: %+v", extension, registers, info)
 			}
-			for _, lanes := range []uint16{2, 4, 8} {
+			for _, lanes := range []uint16{2, 4, 6, 8} {
 				want := abi.Scalarized
 				if test.native {
 					want = abi.Native
@@ -53,11 +53,11 @@ func TestCarrylessMulFeatures(t *testing.T) {
 						want = abi.Split
 					}
 				}
-				if got := info.Lowering(ir.OpVCarrylessMul, ir.Vec(lanes, 64)); got != want {
+				if got := info.Lowering(carrylessOp, ir.Vec(lanes, 64)); got != want {
 					t.Fatalf("lanes=%d lowering=%v want %v", lanes, got, want)
 				}
 			}
-			if info.Lowering(ir.OpVCarrylessMul, ir.Vec(4, 32)) != abi.Scalarized {
+			if info.Lowering(carrylessOp, ir.Vec(4, 32)) != abi.Scalarized {
 				t.Fatal("non-64-bit lanes reported native")
 			}
 		})
@@ -74,7 +74,7 @@ func TestCarrylessMulFeatures(t *testing.T) {
 		if _, err := NewTarget(spec); !errors.Is(err, ErrBackendLimit) {
 			t.Fatalf("%s target accepted %s: %v", arch, test.extension, err)
 		}
-		if info := vectorInfo(uncheckedTarget(spec).options(Func{})); info.PreferredBits != 0 || info.Lowering(ir.OpVCarrylessMul, ir.Vec(2, 64)) != abi.Scalarized {
+		if info := vectorInfo(uncheckedTarget(spec).options(Func{})); info.PreferredBits != 0 || info.Lowering(carrylessOp, ir.Vec(2, 64)) != abi.Scalarized {
 			t.Fatalf("invalid features advertised SIMD: %+v", info)
 		}
 	}

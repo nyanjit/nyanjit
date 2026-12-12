@@ -421,7 +421,8 @@ func (b *Builder) appendOp(operation *instruction) Value {
 	if b.seg != nil {
 		b.seg.appendInstruction(operation, id)
 	} else {
-		if operation.Args != nil || operation.Data != nil || operation.Effect != nil {
+		// Intrinsic argument lists are already exact-sized and owned.
+		if operation.Args != nil && operation.Op != ir.OpIntrinsic || operation.Data != nil || operation.Effect != nil {
 			b.instructionSlices = append(b.instructionSlices, id)
 		}
 		if b.codeBlocks == nil && len(b.code) < instructionPrefixSize {

@@ -852,3 +852,9 @@ zero-extending loads above.
 | `OpStoreOffset` | `A=19 V=B:1 Bits=64 Disp=0xfffffffffffff7ff` | 16 | Alternate scratch R20. |
 | `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=64 Imm=4` | 8 | Indexed address via R19. |
 | `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=64 Imm=4` | 8 | Indexed address via R19. |
+
+## Optional inline intrinsics (nyanjit_crypto)
+
+| Op | Operands | Bytes | Meaning |
+|---|---|---|---|
+| `OpIntrinsic` | `Tag=nyanjit_crypto A=0 B=1 C=2 Bits=32 Imm=1` | unsupported | Use the portable expansion. |

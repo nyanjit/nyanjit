@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 // Block identifies a block of a ProgramBuilder.
@@ -206,7 +207,7 @@ func (pb *ProgramBuilder) Append(b Block, ins Instruction) int {
 			return -1
 		}
 	}
-	if ins.Op >= opcodeEnd {
+	if ins.Op >= opcodeEnd || ins.Op == op.OpVCarrylessMul {
 		pb.fail("unknown opcode %d", ins.Op)
 		return -1
 	}
@@ -542,8 +543,8 @@ func (pb *ProgramBuilder) Seal() (*SealedProgram, error) {
 			if ins.Op == OpParam {
 				arity++
 			}
-			switch ins.Op {
-			case OpSyscall, OpCallC, OpCallGo, OpCheckpointStart:
+			switch {
+			case instructionFieldRules[ins.Op]&fieldArgs != 0:
 				ins.Args = remapAll(ins.Args)
 			default:
 				switch len(ins.InputsInto(buffer[:0])) {

@@ -64,126 +64,134 @@ func extensionBit(name string) (uint, bool) {
 		return 10, true
 	case "ca32":
 		return 11, true
+	case "crc32":
+		return 12, cryptoEnabled
 	case "cx16":
-		return 12, true
-	case "d":
 		return 13, true
-	case "f":
+	case "d":
 		return 14, true
-	case "f16c":
+	case "f":
 		return 15, true
-	case "fma":
+	case "f16c":
 		return 16, true
-	case "fp":
+	case "fma":
 		return 17, true
-	case "i":
+	case "fp":
 		return 18, true
-	case "lahf":
+	case "i":
 		return 19, true
-	case "lasx":
+	case "lahf":
 		return 20, true
-	case "lse":
+	case "lasx":
 		return 21, true
-	case "lsx":
+	case "lse":
 		return 22, true
-	case "lzcnt":
+	case "lsx":
 		return 23, true
-	case "m":
+	case "lzcnt":
 		return 24, true
-	case "maddld":
+	case "m":
 		return 25, true
-	case "movbe":
+	case "maddld":
 		return 26, true
-	case "neon":
+	case "movbe":
 		return 27, true
-	case "pclmulqdq":
+	case "neon":
 		return 28, true
-	case "pmull":
+	case "pclmulqdq":
 		return 29, true
-	case "popcnt":
+	case "pmull":
 		return 30, true
-	case "sse2":
+	case "popcnt":
 		return 31, true
-	case "sse3":
-		return 32, true
-	case "sse4.1":
-		return 33, true
-	case "sse4.2":
-		return 34, true
-	case "ssse3":
+	case "sha":
+		return 32, cryptoEnabled
+	case "sha1":
+		return 33, cryptoEnabled
+	case "sha2":
+		return 34, cryptoEnabled
+	case "sse2":
 		return 35, true
-	case "supm":
+	case "sse3":
 		return 36, true
-	case "sve":
+	case "sse4.1":
 		return 37, true
-	case "sve2":
+	case "sse4.2":
 		return 38, true
-	case "v":
+	case "ssse3":
 		return 39, true
-	case "vsx":
+	case "supm":
 		return 40, true
-	case "xsave":
+	case "sve":
 		return 41, true
-	case "za128rs":
+	case "sve2":
 		return 42, true
-	case "za64rs":
+	case "v":
 		return 43, true
-	case "zawrs":
+	case "vsx":
 		return 44, true
-	case "zba":
+	case "xsave":
 		return 45, true
-	case "zbb":
+	case "za128rs":
 		return 46, true
-	case "zbs":
+	case "za64rs":
 		return 47, true
-	case "zcb":
+	case "zawrs":
 		return 48, true
-	case "zcmop":
+	case "zba":
 		return 49, true
-	case "zfa":
+	case "zbb":
 		return 50, true
-	case "zfhmin":
+	case "zbs":
 		return 51, true
-	case "zic64b":
+	case "zcb":
 		return 52, true
-	case "zicbom":
+	case "zcmop":
 		return 53, true
-	case "zicbop":
+	case "zfa":
 		return 54, true
-	case "zicboz":
+	case "zfhmin":
 		return 55, true
-	case "ziccamoa":
+	case "zic64b":
 		return 56, true
-	case "ziccif":
+	case "zicbom":
 		return 57, true
-	case "zicclsm":
+	case "zicbop":
 		return 58, true
-	case "ziccrse":
+	case "zicboz":
 		return 59, true
-	case "zicntr":
+	case "ziccamoa":
 		return 60, true
-	case "zicond":
+	case "ziccif":
 		return 61, true
-	case "zicsr":
+	case "zicclsm":
 		return 62, true
-	case "zifencei":
+	case "ziccrse":
 		return 63, true
-	case "zihintntl":
+	case "zicntr":
 		return 64, true
-	case "zihintpause":
+	case "zicond":
 		return 65, true
-	case "zihpm":
+	case "zicsr":
 		return 66, true
-	case "zimop":
+	case "zifencei":
 		return 67, true
-	case "zkt":
+	case "zihintntl":
 		return 68, true
-	case "zvbb":
+	case "zihintpause":
 		return 69, true
-	case "zvfhmin":
+	case "zihpm":
 		return 70, true
-	case "zvkt":
+	case "zimop":
 		return 71, true
+	case "zkt":
+		return 72, true
+	case "zvbb":
+		return 73, true
+	case "zvfhmin":
+		return 74, true
+	case "zvkt":
+		return 75, true
 	}
 	return 0, false
 }
@@ -260,6 +268,9 @@ func (p CPUProfile) resolve(architecture string) (CPUProfile, error) {
 			level = "x86-64-v1"
 		}
 		allowed = []string{"pclmulqdq", "sse2", "sse3", "ssse3", "sse4.1", "sse4.2", "cx16", "lahf", "popcnt", "avx", "avx2", "bmi1", "bmi2", "lzcnt", "f16c", "fma", "movbe", "xsave", "avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl"}
+		if cryptoEnabled {
+			allowed = append(allowed, "sha")
+		}
 		if level != "x86-64-v1" && level != "x86-64-v2" && level != "x86-64-v3" && level != "x86-64-v4" {
 			return CPUProfile{}, ErrInvalidSpec
 		}
@@ -291,6 +302,9 @@ func (p CPUProfile) resolve(architecture string) (CPUProfile, error) {
 		}
 		base = []string{"fp", "neon"}
 		allowed = []string{"fp", "neon", "lse", "pmull", "sve", "sve2"}
+		if cryptoEnabled {
+			allowed = append(allowed, "crc32", "sha1", "sha2")
+		}
 	case "loong64":
 		if level == "" {
 			level = "la64v1.0"

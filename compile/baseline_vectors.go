@@ -49,17 +49,17 @@ func (e *baselineEngine) scalarSegment(seg *ir.Segment, declared int) error {
 		e.partVar = e.partVar[:e.vars[k].part]
 		e.vars = e.vars[:k]
 	}
-	e.startVectors()
+	e.startVectors(false)
 	return e.segment(seg)
 }
 
 // scalarRest returns the rest of seg, from instruction k, scalarized, after
 // the engine met a vector there; block b records it.
 func (e *baselineEngine) scalarRest(seg *ir.Segment, k int, b int32) (*ir.Segment, error) {
-	if e.vectors != nil || e.wholeProgram {
+	if e.vectors != nil || e.wholeProgram && (e.check == nil || !scalarMath(&seg.Code[k]) || mathMinMax(&seg.Code[k])) {
 		return nil, baselineUnsupported("vector operation %v", seg.Code[k].Op)
 	}
-	e.startVectors()
+	e.startVectors(scalarMath(&seg.Code[k]))
 	rest, err := e.vectors.segment(e, seg, k)
 	if err != nil {
 		return nil, err
@@ -70,7 +70,7 @@ func (e *baselineEngine) scalarRest(seg *ir.Segment, k int, b int32) (*ir.Segmen
 
 // startVectors starts the scalarizer after the records so far, which stand
 // for themselves.
-func (e *baselineEngine) startVectors() {
+func (e *baselineEngine) startVectors(mathFirst bool) {
 	if e.check != nil {
 		e.check.own()
 	}
@@ -83,10 +83,25 @@ func (e *baselineEngine) startVectors() {
 	}
 	n := len(e.recs)
 	v := &baselineVectors{}
-	v.source.Instructions = make([]ir.Instruction, n, 2*n+64)
-	v.out.Instructions = make([]ir.Instruction, n, 4*n+256)
-	v.l = vectorLegalizer{source: &v.source, out: &v.out, values: make([]legalizedValue, n, 2*n+64), boundary: make([]int, n+1, 2*n+65),
+	size := 2*n + 64
+	if mathFirst {
+		// A single source value can yield hundreds of rows. Size the input
+		// independently and let appendMath reserve the precise output length.
+		size = n + 8
+		if rows, ok := engineVectorRows.Get().(*[]ir.Instruction); ok && cap(*rows) >= n {
+			v.out.Instructions = (*rows)[:n]
+		} else {
+			v.out.Instructions = make([]ir.Instruction, n)
+		}
+	} else {
+		v.out.Instructions = make([]ir.Instruction, n, 4*n+256)
+	}
+	v.source.Instructions = make([]ir.Instruction, n, size)
+	v.l = vectorLegalizer{source: &v.source, out: &v.out, values: make([]legalizedValue, n, size), boundary: make([]int, n+1, size+1),
 		arch: arch, bits: bits, info: vectorInfo(options)}
+	if cryptoEnabled {
+		v.l.streamCrypto(e)
+	}
 	for id := range e.recs {
 		// Only the type of an earlier value is read: as an address, or
 		// as a scalar operand of a vector operation.
@@ -129,6 +144,9 @@ func (v *baselineVectors) segment(e *baselineEngine, seg *ir.Segment, from int) 
 	if from == 0 {
 		for i := range seg.Variables {
 			x := &seg.Variables[i]
+			if e.wholeProgram && x.Type.Kind != ir.ScalarKind {
+				return nil, baselineUnsupported("vector Var after math")
+			}
 			if !x.Type.Valid() {
 				return nil, baselineInvalid(-1, 0, "Var %d has an invalid type", v.vars+i)
 			}
@@ -158,6 +176,11 @@ func (v *baselineVectors) segment(e *baselineEngine, seg *ir.Segment, from int) 
 	budget := legalizedBudget(end)
 	for i := from; i < len(seg.Code); i++ {
 		id, ins := base+i, &seg.Code[i]
+		// The optimized recorder must still choose vector and CPU-specific
+		// lowering on the whole function, including segments after math.
+		if e.wholeProgram && (ins.IsVector() || batchAScalar(ins.Op) || mathMinMax(ins) || isIntrinsic(ins.Op) && !scalarMath(ins)) {
+			return nil, baselineUnsupported("vector or target intrinsic after math")
+		}
 		l.boundary[id] = len(v.out.Instructions)
 		if err := v.check(id, ins); err != nil {
 			return nil, err
@@ -171,8 +194,8 @@ func (v *baselineVectors) segment(e *baselineEngine, seg *ir.Segment, from int) 
 		if ins.Op.ProducesValue() && len(l.values[id].lanes) != laneCount(ins.ValueType()) {
 			return nil, baselineInvalid(id, ins.Op, "value does not have type %+v", ins.ValueType())
 		}
-		if len(v.out.Instructions) > budget {
-			return nil, fmt.Errorf("SIMD value %d: scalar lowering exceeds %d instructions for a %d-instruction program: %w", id, budget, end, ErrBackendLimit)
+		if len(v.out.Instructions) > budget+l.mathExtra {
+			return nil, fmt.Errorf("SIMD value %d: scalar lowering exceeds %d instructions for a %d-instruction program: %w", id, budget+l.mathExtra, end, ErrBackendLimit)
 		}
 	}
 	l.boundary[end] = len(v.out.Instructions)
@@ -267,6 +290,9 @@ func (v *baselineVectors) check(id int, ins *ir.Instruction) error {
 			return baselineInvalid(id, ins.Op, "uses value %d, which does not precede it", x)
 		}
 	}
+	if isIntrinsic(ins.Op) && !validIntrinsic(ins, func(x int) ir.Type { return l.source.Instructions[x].ValueType() }) {
+		return baselineInvalid(id, ins.Op, "invalid intrinsic operands")
+	}
 	switch ins.Op {
 	case ir.OpGet, ir.OpSet:
 		if ins.Variable < 0 || ins.Variable >= len(l.variableIDs) {
@@ -298,7 +324,7 @@ func (v *baselineVectors) check(id int, ins *ir.Instruction) error {
 			return baselineInvalid(id, ins.Op, "uses non-value %d", x)
 		}
 	}
-	if !v.vectorShape(ins) {
+	if !isIntrinsic(ins.Op) && !v.vectorShape(ins) {
 		return baselineInvalid(id, ins.Op, "vector operation has invalid shape or operands")
 	}
 	return nil
@@ -341,8 +367,6 @@ func (v *baselineVectors) vectorShape(ins *ir.Instruction) bool {
 	case ir.OpVMaskBits:
 		a := input(ins.A)
 		return a.Kind == ir.MaskKind && t.Kind == ir.ScalarKind && t.LaneBits <= 64 && uint16(t.LaneBits) >= a.Lanes
-	case ir.OpVCarrylessMul:
-		return vector && t.LaneBits == 64 && t.Lanes%2 == 0 && input(ins.A) == t && input(ins.B) == t && ins.Imm <= 3
 	case ir.OpVShuffle:
 		if !vector || input(ins.A) != t || input(ins.B) != t || len(ins.Data) != int(t.Lanes) {
 			return false

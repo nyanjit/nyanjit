@@ -281,6 +281,10 @@ func amd64BMIShift(s *amd64BaselineEmit, operation op.Opcode, w uint8) bool {
 }
 
 func (x amd64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]int8) error {
+	if isIntrinsic(r.op) || vectorIntrinsic(r.op) {
+		e.lowerCrypto(r, dst, src)
+		return nil
+	}
 	if isVectorRecord(r.op) {
 		e.lowerVector(r, dst, src)
 		return nil
@@ -486,6 +490,9 @@ func (x amd64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 		}
 		return 12
 	case pkVector:
+		if isIntrinsic(ir.Opcode(p.sub)) {
+			return targetamd64.PhysicalSizeWithCPU(e.vectorInstruction(p), e.options.Stack, e.emit.amd64.features(e).cpu, e.m.goHomes)
+		}
 		return targetamd64.VectorSize(e.vectorInstruction(p), e.options.Stack, e.m.goHomes)
 	case pkSpill, pkReload:
 		if p.w == 128 {

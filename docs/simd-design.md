@@ -260,6 +260,8 @@ zero-register reservation is unchanged.
 
 ## 9. Carryless multiplication
 
+The typed methods emit the [carryless multiplication intrinsic](intrinsics.md#carryless-multiplication). Vector reports and capability queries use `op.OpVCarrylessMul` from `backend/op`.
+
 ```go
 shape := ir.Vec(2, 64)
 x := b.VLoad(shape, xAddress)

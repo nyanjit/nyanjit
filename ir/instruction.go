@@ -71,7 +71,6 @@ const (
 	OpSet                    = op.OpSet
 	OpScopeEnter             = op.OpScopeEnter
 	OpScopeLeave             = op.OpScopeLeave
-	OpVCarrylessMul          = op.OpVCarrylessMul
 	OpLoad16                 = op.OpLoad16
 	OpStore16                = op.OpStore16
 	OpLoad32                 = op.OpLoad32
@@ -136,9 +135,6 @@ const (
 	// OpCallResult is result Imm ≥ 1 of the call A, directly after it.
 	OpCallResult = op.OpCallResult
 )
-
-// opcodeEnd is the exclusive upper bound of valid opcodes.
-const opcodeEnd = OpFaultAddress + 1
 
 // Instruction is a semantic operation. A, B, C, and Args refer to preceding
 // instruction indices in the same Program: values defined earlier in the same

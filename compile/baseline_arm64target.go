@@ -218,6 +218,10 @@ func arm64OpWidth(w uint8) uint8 {
 }
 
 func (x arm64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]int8) error {
+	if isIntrinsic(r.op) || vectorIntrinsic(r.op) {
+		e.lowerCrypto(r, dst, src)
+		return nil
+	}
 	if isVectorRecord(r.op) {
 		e.lowerVector(r, dst, src)
 		return nil

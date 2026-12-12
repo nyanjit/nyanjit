@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/nyanjit/nyanjit/backend/intrinsic"
 	"github.com/nyanjit/nyanjit/ir"
 )
 
@@ -88,7 +89,7 @@ func (b *Builder) floatMath(name string, args ...Value) (Value, error) {
 	}
 	deferred := false
 	for _, x := range args {
-		if !b.validExpression(x) || x.Type().LaneBits != width {
+		if x.Type().Kind != ir.ScalarKind || x.composite != nil || !b.validExpression(x) || x.Type().LaneBits != width {
 			return Value{}, fmt.Errorf("F%s: operands must be in scope with matching floating widths: %w", name, ErrInvalidFunction)
 		}
 		deferred = deferred || x.expression != nil
@@ -96,17 +97,71 @@ func (b *Builder) floatMath(name string, args ...Value) (Value, error) {
 	if deferred {
 		return mathExpression(name, args...), nil
 	}
-	return b.expandMath(func(m *mathEmitter) Value {
-		wide := make([]Value, len(args))
-		for i, x := range args {
-			wide[i] = m.take(b.FConvert(x, 64))
-		}
-		result, ok := expandMathFunction(m, name, wide)
-		if !ok {
-			m.take(Value{}, fmt.Errorf("F%s: unknown math function: %w", name, ErrInvalidFunction))
-		}
-		return m.take(b.FConvert(result, uint8(width)))
-	})
+	switch name {
+	case "Neg":
+		return b.Intrinsic(intrinsic.FNeg, args...)
+	case "Abs":
+		return b.Intrinsic(intrinsic.FAbs, args...)
+	case "CopySign":
+		return b.Intrinsic(intrinsic.FCopySign, args...)
+	case "Sin":
+		return b.Intrinsic(intrinsic.FSin, args...)
+	case "Cos":
+		return b.Intrinsic(intrinsic.FCos, args...)
+	case "Log":
+		return b.Intrinsic(intrinsic.FLog, args...)
+	case "Log10":
+		return b.Intrinsic(intrinsic.FLog10, args...)
+	case "Exp":
+		return b.Intrinsic(intrinsic.FExp, args...)
+	case "Sinh":
+		return b.Intrinsic(intrinsic.FSinh, args...)
+	case "Cosh":
+		return b.Intrinsic(intrinsic.FCosh, args...)
+	case "Tanh":
+		return b.Intrinsic(intrinsic.FTanh, args...)
+	case "Atan":
+		return b.Intrinsic(intrinsic.FAtan, args...)
+	case "Atan2":
+		return b.Intrinsic(intrinsic.FAtan2, args...)
+	case "Tan":
+		return b.Intrinsic(intrinsic.FTan, args...)
+	case "Asin":
+		return b.Intrinsic(intrinsic.FAsin, args...)
+	case "Acos":
+		return b.Intrinsic(intrinsic.FAcos, args...)
+	case "Asinh":
+		return b.Intrinsic(intrinsic.FAsinh, args...)
+	case "Acosh":
+		return b.Intrinsic(intrinsic.FAcosh, args...)
+	case "Atanh":
+		return b.Intrinsic(intrinsic.FAtanh, args...)
+	case "Exp2":
+		return b.Intrinsic(intrinsic.FExp2, args...)
+	case "Expm1":
+		return b.Intrinsic(intrinsic.FExpm1, args...)
+	case "Log2":
+		return b.Intrinsic(intrinsic.FLog2, args...)
+	case "Log1p":
+		return b.Intrinsic(intrinsic.FLog1p, args...)
+	case "Cbrt":
+		return b.Intrinsic(intrinsic.FCbrt, args...)
+	case "Floor":
+		return b.Intrinsic(intrinsic.FFloor, args...)
+	case "Ceil":
+		return b.Intrinsic(intrinsic.FCeil, args...)
+	case "Trunc":
+		return b.Intrinsic(intrinsic.FTrunc, args...)
+	case "Round":
+		return b.Intrinsic(intrinsic.FRound, args...)
+	case "RoundToEven":
+		return b.Intrinsic(intrinsic.FRoundToEven, args...)
+	case "Pow":
+		return b.Intrinsic(intrinsic.FPow, args...)
+	case "Hypot":
+		return b.Intrinsic(intrinsic.FHypot, args...)
+	}
+	return Value{}, ErrInvalidFunction
 }
 
 type mathFailure struct{ err error }
@@ -173,12 +228,14 @@ func (m *mathEmitter) mulHigh(x, y Value) Value {
 }
 func (m *mathEmitter) load(address Value) Value { return m.take(m.b.Load64(address)) }
 
-func (m *mathEmitter) fadd(x, y Value) Value { return m.take(m.b.FAdd(x, y)) }
-func (m *mathEmitter) fsub(x, y Value) Value { return m.take(m.b.FSub(x, y)) }
-func (m *mathEmitter) fmul(x, y Value) Value { return m.take(m.b.FMul(x, y)) }
-func (m *mathEmitter) fdiv(x, y Value) Value { return m.take(m.b.FDiv(x, y)) }
-func (m *mathEmitter) fsqrt(x Value) Value   { return m.take(m.b.FSqrt(x)) }
-func (m *mathEmitter) fneg(x Value) Value    { return m.xor(x, m.c(signBit)) }
+func (m *mathEmitter) fadd(x, y Value) Value { return m.take(m.b.floatBinary(ir.OpFAdd, x, y, 0)) }
+func (m *mathEmitter) fsub(x, y Value) Value { return m.take(m.b.floatBinary(ir.OpFSub, x, y, 0)) }
+func (m *mathEmitter) fmul(x, y Value) Value { return m.take(m.b.floatBinary(ir.OpFMul, x, y, 0)) }
+func (m *mathEmitter) fdiv(x, y Value) Value { return m.take(m.b.floatBinary(ir.OpFDiv, x, y, 0)) }
+func (m *mathEmitter) fsqrt(x Value) Value {
+	return m.b.append(instruction{Op: ir.OpFSqrt, A: x.id, Bits: 64})
+}
+func (m *mathEmitter) fneg(x Value) Value { return m.xor(x, m.c(signBit)) }
 
 // Predicates are 0 or 1.
 

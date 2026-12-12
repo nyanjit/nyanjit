@@ -322,6 +322,9 @@ func vectorPlan(ins machine.Instruction, stack abi.StackPractice, homes int, tex
 
 // Vector visits an allocated NEON integer operation.
 func (e *ByteAssembler) Vector(ins machine.Instruction) error {
+	if cryptoEnabled && cryptoInstruction(ins) {
+		return e.emitCrypto(ins)
+	}
 	if !e.require((validInstructionRegisters(&ins))) {
 		return machine.ErrUnsupportedOperation
 	}
@@ -340,6 +343,9 @@ func (e *ByteAssembler) Vector(ins machine.Instruction) error {
 func (e *TextAssembler) Vector(ins machine.Instruction) error {
 	if err := e.validErr(func(enc *ByteAssembler) error { return enc.Vector(ins) }); err != nil {
 		return err
+	}
+	if cryptoEnabled && cryptoInstruction(ins) {
+		return e.emitCrypto(ins)
 	}
 	plan, err := vectorPlan(ins, e.stack, e.goHomes, true)
 	if err != nil {

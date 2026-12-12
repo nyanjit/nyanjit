@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/nyanjit/nyanjit/backend/intrinsic"
 	"github.com/nyanjit/nyanjit/ir"
 )
 
@@ -20,16 +21,24 @@ func (b *Builder) Float64(value float64) (Value, error) {
 }
 
 // FAdd adds two IEEE 754 bit patterns of equal width (32 or 64 bits).
-func (b *Builder) FAdd(x, y Value) (Value, error) { return b.floatBinary(ir.OpFAdd, x, y) }
+func (b *Builder) FAdd(x, y Value) (Value, error) {
+	return b.floatBinary(ir.OpFAdd, x, y, intrinsic.FAdd)
+}
 
 // FSub subtracts two IEEE 754 bit patterns of equal width.
-func (b *Builder) FSub(x, y Value) (Value, error) { return b.floatBinary(ir.OpFSub, x, y) }
+func (b *Builder) FSub(x, y Value) (Value, error) {
+	return b.floatBinary(ir.OpFSub, x, y, intrinsic.FSub)
+}
 
 // FMul multiplies two IEEE 754 bit patterns of equal width.
-func (b *Builder) FMul(x, y Value) (Value, error) { return b.floatBinary(ir.OpFMul, x, y) }
+func (b *Builder) FMul(x, y Value) (Value, error) {
+	return b.floatBinary(ir.OpFMul, x, y, intrinsic.FMul)
+}
 
 // FDiv divides two IEEE 754 bit patterns of equal width.
-func (b *Builder) FDiv(x, y Value) (Value, error) { return b.floatBinary(ir.OpFDiv, x, y) }
+func (b *Builder) FDiv(x, y Value) (Value, error) {
+	return b.floatBinary(ir.OpFDiv, x, y, intrinsic.FDiv)
+}
 
 // FSqrt computes the square root of an IEEE 754 bit pattern (32 or 64 bits).
 // It preserves signed zero and returns NaN for negative nonzero inputs.
@@ -44,7 +53,7 @@ func (b *Builder) FSqrt(x Value) (Value, error) {
 	if x.expression != nil {
 		return x.FSqrt(), nil
 	}
-	return b.append(instruction{Op: ir.OpFSqrt, A: x.id, Bits: x.Type().LaneBits}), nil
+	return b.Intrinsic(intrinsic.FSqrt, x)
 }
 
 // FConvert converts between binary32 and binary64 floating point bit patterns.
@@ -59,7 +68,7 @@ func (b *Builder) FConvert(x Value, bits uint8) (Value, error) {
 	if x.expression != nil {
 		return x.FConvert(bits), nil
 	}
-	return b.append(instruction{Op: ir.OpFConvert, A: x.id, Bits: bits}), nil
+	return b.Intrinsic(intrinsic.FConvert, x)
 }
 
 // FMA computes x*y+addend with one rounding step. Compilation requires a
@@ -93,7 +102,9 @@ func floatOperationName(operation op) string {
 	return ""
 }
 
-func (b *Builder) floatBinary(operation op, x, y Value) (Value, error) {
+// Deferred arithmetic retains the FMul/FAdd structure needed by Contract.
+// Recipe construction also emits ordinary IR directly.
+func (b *Builder) floatBinary(operation op, x, y Value, id intrinsic.ID) (Value, error) {
 	if b != nil && x.Type().Kind == ir.VectorKind {
 		return b.vectorFloat(operation, x, y, false)
 	}
@@ -104,6 +115,9 @@ func (b *Builder) floatBinary(operation op, x, y Value) (Value, error) {
 	}
 	if x.expression != nil || y.expression != nil {
 		return expressionBinary(operation, x, y), nil
+	}
+	if id != 0 {
+		return b.Intrinsic(id, x, y)
 	}
 	return b.append(instruction{Op: operation, A: x.id, B: y.id, Bits: x.Type().LaneBits}), nil
 }
@@ -120,7 +134,7 @@ func (b *Builder) FCompare(x Value, condition ir.FloatCondition, y Value) (Value
 	if bits := x.Type().LaneBits; bits != 32 && bits != 64 || condition > ir.FloatUnorderedEqual {
 		return Value{}, fmt.Errorf("FCompare: operands must have 32 or 64 bits and condition %d must be defined: %w", condition, ErrInvalidFunction)
 	}
-	return b.append(instruction{Op: ir.OpFCompare, A: x.id, B: y.id, Imm: uint64(condition), Bits: x.Type().LaneBits}), nil
+	return b.Intrinsic(intrinsic.FCompare(condition), x, y)
 }
 
 // FComparePredicate is the branch predicate of FCompare(x, condition, y).

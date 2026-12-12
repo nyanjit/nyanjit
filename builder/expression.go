@@ -288,7 +288,7 @@ func (b *Builder) materializeInput(value Value, index int) (Value, bool) {
 			return node.third, true
 		}
 		fallthrough
-	case opAdd, opSub, opMul, opAnd, opOr, opXor, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpVCarrylessMul:
+	case opAdd, opSub, opMul, opAnd, opOr, opXor, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpIntrinsic:
 		if index == 1 {
 			return node.right, true
 		}
@@ -376,7 +376,7 @@ func (b *Builder) materializeOne(value Value) (Value, error) {
 				}
 				result, err = b.Select(left, right, third)
 			case ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv:
-				result, err = b.floatBinary(node.op, left, right)
+				result, err = b.floatBinary(node.op, left, right, 0)
 				if err == nil && node.op == ir.OpFAdd &&
 					(node.left.expression != nil && node.left.expression.op == ir.OpFMul ||
 						node.right.expression != nil && node.right.expression.op == ir.OpFMul) {
@@ -395,12 +395,12 @@ func (b *Builder) materializeOne(value Value) (Value, error) {
 				args = append(args, right)
 			}
 			result, err = b.floatMath(node.function, args...)
-		case ir.OpVCarrylessMul:
+		case ir.OpIntrinsic:
 			right, rightErr := b.materialize(node.right)
 			if rightErr != nil {
 				return Value{}, rightErr
 			}
-			result = b.append(instruction{Op: node.op, Type: node.typ, Bits: 64, A: left.id, B: right.id, Imm: node.imm})
+			result = b.append(instruction{Op: node.op, Type: node.typ, Bits: 64, Args: []int{left.id, right.id}, Imm: node.imm})
 		case ir.OpVSplat:
 			result, err = b.emitSplat(node.typ, left)
 		case ir.OpFSqrt:
@@ -552,7 +552,7 @@ func (b *Builder) validExpression(value Value) bool {
 			}
 			work = append(work, node.left)
 			switch node.op {
-			case opAdd, opSub, opMul, opAnd, opOr, opXor, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpVCarrylessMul:
+			case opAdd, opSub, opMul, opAnd, opOr, opXor, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpIntrinsic:
 				work = append(work, node.right)
 			case ir.OpFMA, opSelect:
 				work = append(work, node.right, node.third)

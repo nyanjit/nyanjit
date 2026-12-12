@@ -963,3 +963,20 @@ Displacements and scales are those of the zero-extending loads above.
 | `OpStoreOffset` | `A=2 V=B:1 Bits=64 BigEndian` | rejected | FP memory requires native byte order. |
 | `OpLoad32` | `V=A:1 V=B:2` | rejected | An FP base is invalid. |
 | `OpLoadOffset` | `V=A:1 V=B:2 Bits=32` | rejected | An FP base is invalid. |
+
+## Optional inline intrinsics (nyanjit_crypto)
+
+| Op | Operands | Bytes | Meaning |
+|---|---|---|---|
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sse4.2 A=0 B=0 C=1 Bits=8 Imm=1` | 5 | CRC32 EAX, CL. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sse4.2 A=0 B=0 C=1 Bits=16 Imm=1` | 6 | CRC32 EAX, CX. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sse4.2 A=0 B=0 C=1 Bits=32 Imm=1` | 5 | CRC32 EAX, ECX. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sse4.2 A=0 B=0 C=1 Bits=64 Imm=1` | 6 | CRC32 RAX, RCX. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto A=0 B=0 C=1 Bits=32 Imm=1` | rejected | Requires sse4.2. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sha V=A:3,B:3,C:4 Bits=32 Imm=18` | 5 | SHA1RNDS4. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sha V=A:3,B:3,C:4 Bits=32 Imm=2` | 4 | SHA1NEXTE. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sha V=A:3,B:3,C:4 Bits=32 Imm=3` | 4 | SHA1MSG1. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sha V=A:3,B:3,C:4 Bits=32 Imm=4` | 4 | SHA1MSG2. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sha V=A:3,B:3,C:4,D:5 Bits=32 Imm=5` | 8 | MOVDQA XMM0, XMM5 followed by SHA256RNDS2. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sha V=A:3,B:3,C:4 Bits=32 Imm=6` | 4 | SHA256MSG1. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sha V=A:3,B:3,C:4 Bits=32 Imm=7` | 4 | SHA256MSG2. |

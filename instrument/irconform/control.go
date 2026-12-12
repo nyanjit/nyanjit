@@ -222,6 +222,8 @@ func controlCases() []Case {
 		call func(b *nyanjit.Builder, x nyanjit.Value) nyanjit.Value
 	}{
 		{"sin", (*nyanjit.Builder).FSin}, {"cos", (*nyanjit.Builder).FCos}, {"exp", (*nyanjit.Builder).FExp},
+		{"sinh", (*nyanjit.Builder).FSinh}, {"cosh", (*nyanjit.Builder).FCosh}, {"tanh", (*nyanjit.Builder).FTanh},
+		{"acos", (*nyanjit.Builder).FAcos}, {"atanh", (*nyanjit.Builder).FAtanh}, {"ceil", (*nyanjit.Builder).FCeil},
 		{"log", (*nyanjit.Builder).FLog}, {"cbrt", (*nyanjit.Builder).FCbrt}, {"atan", (*nyanjit.Builder).FAtan},
 		{"floor", (*nyanjit.Builder).FFloor}, {"round-even", (*nyanjit.Builder).FRoundToEven},
 	} {
@@ -242,6 +244,7 @@ func controlCases() []Case {
 			})
 		}
 	}
+	add("math-atan2", [][]uint64{{0, 1 << 63}, {1 << 63, 0}, {math.Float64bits(3), math.Float64bits(-2)}, {math.Float64bits(-2), math.Float64bits(3)}}, func(b *nyanjit.Builder) { b.Return(b.FAtan2(b.Param(), b.Param())) })
 	add("math-pow", [][]uint64{
 		{math.Float64bits(2), math.Float64bits(10)}, {math.Float64bits(1.5), math.Float64bits(-2.25)},
 		{math.Float64bits(-8), math.Float64bits(3)}, {math.Float64bits(0), math.Float64bits(-1)},

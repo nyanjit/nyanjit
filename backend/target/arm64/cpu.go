@@ -17,6 +17,7 @@ func profileLSE(p abi.ResolvedCPU) bool {
 // architecture. Reset retains the selected contract.
 func (e *ByteAssembler) WithCPU(profile abi.ResolvedCPU) *ByteAssembler {
 	e.lse = profileLSE(profile)
+	e.crypto.set(profile)
 	return e
 }
 
@@ -26,6 +27,7 @@ func (e *ByteAssembler) WithCPU(profile abi.ResolvedCPU) *ByteAssembler {
 func (e *TextAssembler) WithCPU(profile abi.ResolvedCPU) *TextAssembler {
 	lse := profileLSE(profile)
 	e.lse = lse
+	e.crypto.set(profile)
 	if e.check != nil {
 		e.check.WithCPU(profile)
 	}
@@ -37,6 +39,12 @@ func (e *TextAssembler) WithCPU(profile abi.ResolvedCPU) *TextAssembler {
 // PhysicalSize. A profile resolved for another architecture panics.
 func PhysicalSizeWithCPU(ins machine.Instruction, stack abi.StackPractice, profile abi.ResolvedCPU, goHomes int) int {
 	lse := profileLSE(profile)
+	if cryptoEnabled && cryptoInstruction(ins) {
+		if goHomes < 0 || goHomes > 4094 || stack != abi.StackNoUse && stack != abi.StackPlatform {
+			return 0
+		}
+		return cryptoSize(ins, profile)
+	}
 	size := PhysicalSize(ins, stack, goHomes)
 	if lse && ins.Op == machine.OpAtomic && size != 0 {
 		return atomicSize(ins, true)

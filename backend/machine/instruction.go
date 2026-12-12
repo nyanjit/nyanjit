@@ -248,7 +248,6 @@ const (
 	OpHint
 	// OpCallSymbol emits a direct call to Symbol with a PC-relative relocation.
 	OpCallSymbol
-	opcodeEnd // Keep last: the exclusive upper bound of recognized opcodes.
 )
 
 // Valid reports whether op identifies a recognized allocated operation.

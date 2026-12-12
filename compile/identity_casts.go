@@ -54,16 +54,27 @@ func forwardIdentityCasts(p *ir.SealedProgram) *ir.SealedProgram {
 		}
 		return v
 	}
+	q := p.Clone()
+	remapUses(q, fwd, alias)
+	sealed, err := ir.SealOwned(q)
+	if err != nil {
+		return p
+	}
+	return sealed
+}
+
+// remapUses updates readers in an owned graph. A non-nil alias marks
+// identity casts to rewrite in place. Definition positions stay unchanged.
+func remapUses(q *ir.Program, fwd func(int) int, alias []int32) {
 	list := func(values []int) {
 		for k, v := range values {
 			values[k] = fwd(v)
 		}
 	}
-	q := p.Clone()
 	var buffer [4]int
 	for i := range q.Instructions {
 		ins := &q.Instructions[i]
-		if alias[i] >= 0 {
+		if alias != nil && alias[i] >= 0 {
 			// The cast stays, unread: a sign extension becomes the
 			// equivalent cast, which selection drops like any dead move.
 			ins.Op, ins.Imm, ins.A = ir.OpCastUnsigned, 0, int(alias[i])
@@ -134,11 +145,6 @@ func forwardIdentityCasts(p *ir.SealedProgram) *ir.SealedProgram {
 			}
 		}
 	}
-	sealed, err := ir.SealOwned(q)
-	if err != nil {
-		return p
-	}
-	return sealed
 }
 
 // foldConstExtensions returns p with every OpSignExtend of a zero-extended

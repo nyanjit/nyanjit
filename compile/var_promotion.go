@@ -1163,7 +1163,7 @@ func (pr *variablePromoter) emit() *ir.Program {
 					}
 				}
 				ins.Args = args
-			case ir.OpScopeLeave, ir.OpSyscall, ir.OpCallC, ir.OpCallGo:
+			case ir.OpScopeLeave, ir.OpSyscall, ir.OpCallC, ir.OpCallGo, ir.OpIntrinsic:
 				for i, id := range ins.Args {
 					ins.Args[i] = mapRef(id)
 				}

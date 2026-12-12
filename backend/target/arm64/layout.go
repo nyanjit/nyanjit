@@ -249,6 +249,9 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 	// general-purpose float/vector register validator on every scalar query.
 	// Each case reads only fields its opcode uses, so only the register check
 	// consults operandFields instead of clearing the instruction.
+	if int(ins.Op) >= len(operandFields) {
+		return 0
+	}
 	used := operandFields[ins.Op]
 	if ins.A&registerMask(used, fieldA)|ins.B&registerMask(used, fieldB)|ins.C&registerMask(used, fieldC)|
 		ins.D&registerMask(used, fieldD)|ins.E&registerMask(used, fieldE) >= backend.Register(len(registerViews[xnOrZR][0])) {

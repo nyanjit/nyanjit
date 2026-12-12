@@ -755,3 +755,9 @@ offsets, scales and scratch register as the zero-extending loads above.
 | `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=64 Imm=4` | 12 | Indexed address via X30. |
 | `OpLoadAddress` | `V=A:1 B=2 C=3 Bits=64 Imm=4 Disp=2048` | 24 | Index in X30 and far displacement via X31. |
 | `OpStoreAddress` | `A=2 B=3 V=C:1 Bits=64 Imm=4 Disp=2048` | 24 | Index in X30 and far displacement via X31. |
+
+## Optional inline intrinsics (nyanjit_crypto)
+
+| Op | Operands | Bytes | Meaning |
+|---|---|---|---|
+| `OpIntrinsic` | `Tag=nyanjit_crypto A=0 B=1 C=2 Bits=32 Imm=1` | unsupported | Use the portable expansion. |

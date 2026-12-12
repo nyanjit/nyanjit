@@ -255,6 +255,10 @@ Integer values carry a width of 8, 16, 32, 64 or 128 bits, or are native: `Param
 
 `Div` and `Rem` divide unsigned integers of 8, 16, 32 or 64 bits toward zero, and `DivSigned` and `RemSigned` signed ones; a signed remainder has the dividend's sign. No division traps by default: dividing by zero gives a quotient of 0 and a remainder equal to the dividend, and the signed `MIN / -1` gives `MIN` with remainder 0. `SetDivisionSemantics` changes that for later divisions, and `DivWith` and the other `...With` forms for one operation: `ir.DivisionAllOnes` gives an all-ones quotient for a zero divisor, as RISC-V does, and `ir.DivisionUnchecked` emits the bare instruction for front ends that have checked the divisor themselves; it may trap otherwise. 128-bit values have no division.
 
+#### Inline functions
+
+`Builder.Intrinsic` accepts a function ID from `backend/intrinsic` and its operands. Scalar math and carryless multiplication are available in every build. Build with `-tags nyanjit_crypto` to enable CRC32C and SHA-1/SHA-256 instructions. The [intrinsic reference](docs/intrinsics.md) describes operand types, CPU features and fallback behavior.
+
 #### Floating point arithmetic
 
 Floating point values are IEEE 754 bit patterns in ordinary `Value`s. `Float32` and `Float64` create constants. `FAdd`, `FSub`, `FMul` and `FDiv` operate on two matching 32- or 64-bit values. Use `ParamBits(32)` or `ParamBits(64)` for inputs, pass their bits to `Code.Call`, and reinterpret the returned bits with `math.Float32frombits` or `math.Float64frombits`. By default, ABI boundaries pass these bit patterns as integers. For native floating-point parameters and results, declare `abi.WordFloat` words: `ParamWord` and `Results` for an entry, and the `abi.Signature` of `Call` for an outgoing call (see [Call boundaries](#call-boundaries-signatures)).

@@ -707,6 +707,8 @@ func (m *machine) scalar(i int, ins *ir.Instruction) error {
 		vals[i] = fused(w, a(), b(), c(), false)
 	case ir.OpFProductError:
 		vals[i] = fused(w, a(), b(), c(), true)
+	case ir.OpIntrinsic:
+		return m.mathIntrinsic(i, ins)
 	case ir.OpFSqrt:
 		vals[i] = floatSqrt(w, a())
 	case ir.OpFMin, ir.OpFMax:

@@ -8,6 +8,7 @@ package builder
 // replaced with harmless values so no path can fault.
 
 import (
+	"github.com/nyanjit/nyanjit/backend/intrinsic"
 	"github.com/nyanjit/nyanjit/ir"
 	"math"
 )
@@ -22,12 +23,14 @@ func (m *mathEmitter) trunc(x Value) Value {
 }
 
 func (m *mathEmitter) floor(x Value) Value {
-	t := m.trunc(x)
+	t := m.take(m.b.Intrinsic(intrinsic.FTrunc, x))
 	down := m.and(m.sign(x), m.lt(m.abs(t), m.abs(x)))
 	return m.fsub(t, m.sel(down, m.f(1), m.f(0)))
 }
 
-func (m *mathEmitter) ceil(x Value) Value { return m.fneg(m.floor(m.fneg(x))) }
+func (m *mathEmitter) ceil(x Value) Value {
+	return m.fneg(m.take(m.b.Intrinsic(intrinsic.FFloor, m.fneg(x))))
+}
 
 func (m *mathEmitter) round(x Value) Value {
 	ax, s := m.abs(x), m.andc(x, signBit)
@@ -177,7 +180,7 @@ func (m *mathEmitter) logSpecial(x, r Value) Value {
 func (m *mathEmitter) log(x Value) Value { return m.logSpecial(x, m.logFinite(x)) }
 
 func (m *mathEmitter) log10(x Value) Value {
-	return m.fmul(m.log(x), m.f(1/math.Ln10))
+	return m.fmul(m.take(m.b.Intrinsic(intrinsic.FLog, x)), m.f(1/math.Ln10))
 }
 
 // log2 is exact for powers of two. Elsewhere it scales log(x), which avoids
@@ -247,7 +250,7 @@ func (m *mathEmitter) hypot(p, q Value) Value {
 
 func (m *mathEmitter) sinh(x Value) Value {
 	ax := m.abs(x)
-	e := m.exp(ax)
+	e := m.take(m.b.Intrinsic(intrinsic.FExp, ax))
 	big := m.fmul(e, m.f(0.5))
 	mid := m.fmul(m.fsub(e, m.fdiv(m.f(1), e)), m.f(0.5))
 	sq := m.fmul(ax, ax)
@@ -261,14 +264,14 @@ func (m *mathEmitter) sinh(x Value) Value {
 
 func (m *mathEmitter) cosh(x Value) Value {
 	ax := m.abs(x)
-	e := m.exp(ax)
+	e := m.take(m.b.Intrinsic(intrinsic.FExp, ax))
 	return m.sel(m.gtc(ax, math.Float64bits(21)), m.fmul(e, m.f(0.5)),
 		m.fmul(m.fadd(e, m.fdiv(m.f(1), e)), m.f(0.5)))
 }
 
 func (m *mathEmitter) tanh(x Value) Value {
 	ax := m.abs(x)
-	s := m.exp(m.fmul(m.f(2), ax))
+	s := m.take(m.b.Intrinsic(intrinsic.FExp, m.fmul(m.f(2), ax)))
 	big := m.or(m.fsub(m.f(1), m.fdiv(m.f(2), m.fadd(s, m.f(1)))), m.andc(x, signBit))
 	sq := m.fmul(x, x)
 	p := m.leading(sq, -9.64399179425052238628e-1, -9.92877231001918586564e1, -1.61468768441708447952e3)
@@ -315,7 +318,7 @@ func (m *mathEmitter) atanh(x Value) Value {
 	denominator := m.fsub(m.f(1), ax)
 	y := m.sel(m.ltc(ax, math.Float64bits(0.5)),
 		m.fadd(twice, m.fdiv(m.fmul(twice, ax), denominator)), m.fdiv(twice, denominator))
-	r := m.fmul(m.f(0.5), m.log1p(y))
+	r := m.fmul(m.f(0.5), m.take(m.b.Intrinsic(intrinsic.FLog1p, y)))
 	r = m.sel(m.ltc(ax, math.Float64bits(1.0/(1<<28))), ax, r)
 	r = m.or(r, m.andc(x, signBit))
 	return m.sel(m.gtc(ax, oneBits), m.c(nanBits), r)
@@ -480,7 +483,7 @@ func (m *mathEmitter) acos(x Value) Value {
 	ax := m.abs(x)
 	outer := m.gtc(ax, math.Float64bits(0.5))
 	h := m.fsqrt(m.fmul(m.fsub(m.f(1), ax), m.f(0.5)))
-	s := m.asin(m.sel(outer, h, x))
+	s := m.take(m.b.Intrinsic(intrinsic.FAsin, m.sel(outer, h, x)))
 	twice := m.fadd(s, s)
 	return m.sel(outer, m.sel(m.sign(x), m.fsub(m.f(math.Pi), twice), twice), m.fsub(m.f(math.Pi/2), s))
 }
@@ -488,7 +491,7 @@ func (m *mathEmitter) acos(x Value) Value {
 func (m *mathEmitter) atan2(y, x Value) Value {
 	ax, ay := m.abs(x), m.abs(y)
 	sx := m.sign(x)
-	q := m.atan(m.fdiv(y, x))
+	q := m.take(m.b.Intrinsic(intrinsic.FAtan, m.fdiv(y, x)))
 	nonPositive := m.or(m.sign(q), m.isZero(m.abs(q)))
 	r := m.sel(sx, m.sel(nonPositive, m.fadd(q, m.f(math.Pi)), m.fsub(q, m.f(math.Pi))), q)
 	yInf, xInf := m.eqc(ay, infBits), m.eqc(ax, infBits)

@@ -33,6 +33,11 @@ func bindSymbols(program ir.Input, bindings map[string]uint64, pointerBits uint8
 	} else if err := bound.Validate(); err != nil {
 		return nil, invalidSource(err)
 	}
+	if _, bindTable := bindings[ir.MathPi4Symbol]; bindTable && containsMath(bound.Instructions) {
+		if err := expandMathSource(bound); err != nil {
+			return nil, err
+		}
+	}
 	used := make(map[string]bool)
 	for i := range bound.Instructions {
 		name := bound.Instructions[i].Symbol

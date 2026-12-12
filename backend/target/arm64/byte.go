@@ -17,6 +17,7 @@ func NewByteAssembler(stack abi.StackPractice, goHomes int) *ByteAssembler {
 }
 
 type ByteAssembler struct {
+	crypto      cryptoCPU
 	words       []uint32
 	relocations []machine.Relocation
 	stack       abi.StackPractice

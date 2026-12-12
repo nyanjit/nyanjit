@@ -165,7 +165,7 @@ const (
 	OpScopeEnter
 	// OpScopeLeave leaves the innermost scope, Imm.
 	OpScopeLeave
-	// OpVCarrylessMul multiplies one selected 64-bit polynomial from each
+	// OpVCarrylessMul is a lowering selector, invalid in source IR. It multiplies one selected 64-bit polynomial from each
 	// 128-bit chunk of A and B, without carry or polynomial reduction. Type
 	// has an even number of 64-bit lanes. Each output chunk holds the low
 	// and high words of the 128-bit product. Imm bit 0 selects A's lane and
@@ -339,8 +339,6 @@ const (
 	// handler that resumed the function placed in the fault table's
 	// AddressRegister: by contract the fault address, siginfo's si_addr.
 	OpFaultAddress
-
-	opcodeEnd // Keep last: the exclusive upper bound of valid opcodes.
 )
 
 // ProducesValue reports whether an instruction with op defines an SSA value.
@@ -471,6 +469,9 @@ func (op Opcode) String() string {
 	}
 	if int(op) < len(names) && names[op] != "" {
 		return names[op]
+	}
+	if isIntrinsic(op) {
+		return "OpIntrinsic"
 	}
 	return "Opcode(" + strconv.Itoa(int(op)) + ")"
 }

@@ -905,3 +905,9 @@ already fills the register; a pair's high word is the caller's.
 | `OpStoreOffset` | `A=2 V=B:1 Bits=64 BigEndian` | rejected | FP memory requires native byte order. |
 | `OpLoad32` | `V=A:1 V=B:2` | rejected | An FP base is invalid. |
 | `OpLoadOffset` | `V=A:1 V=B:2 Bits=32` | rejected | An FP base is invalid. |
+
+## Optional inline intrinsics (nyanjit_crypto)
+
+| Op | Operands | Bytes | Meaning |
+|---|---|---|---|
+| `OpIntrinsic` | `Tag=nyanjit_crypto A=0 B=1 C=2 Bits=32 Imm=1` | unsupported | Use the portable expansion. |

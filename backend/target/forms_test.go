@@ -144,11 +144,18 @@ var opcodeNames = []string{
 	"OpHint", "OpCallSymbol",
 }
 
+var taggedCrypto = machine.Opcode(len(opcodeNames)).Valid()
+
+func init() {
+	if taggedCrypto {
+		opcodeNames = append(opcodeNames, "OpIntrinsic")
+	}
+}
 func TestOpcodeNamesCoverMachine(t *testing.T) {
 	if !machine.Opcode(len(opcodeNames)-1).Valid() || machine.Opcode(len(opcodeNames)).Valid() {
 		t.Fatalf("opcodeNames has %d entries; update it with machine.Opcode", len(opcodeNames))
 	}
-	if machine.OpCallSymbol != machine.Opcode(len(opcodeNames)-1) || machine.OpFrameEnter != 31 {
+	if opcodeNames[machine.OpCallSymbol] != "OpCallSymbol" || machine.OpFrameEnter != 31 {
 		t.Fatal("opcodeNames order differs from machine.Opcode")
 	}
 }
@@ -388,6 +395,9 @@ func readForms(path string) ([]formRow, error) {
 		if len(cells) < 5 {
 			return nil, fmt.Errorf("line %d: want | opcode | example | bytes | notes |", line)
 		}
+		if !taggedCrypto && strings.HasPrefix(strings.TrimSpace(cells[2]), "`Tag=nyanjit_crypto ") {
+			continue
+		}
 		name := strings.Trim(strings.TrimSpace(cells[1]), "`")
 		opcode, ok := byName[name]
 		if !ok {
@@ -398,6 +408,7 @@ func readForms(path string) ([]formRow, error) {
 			example = ""
 		}
 		example = strings.Trim(example, "`")
+		example = strings.TrimPrefix(example, "Tag=nyanjit_crypto ")
 		rest, lse := strings.CutPrefix(example, "CPU=lse ")
 		if lse {
 			example = rest
@@ -452,9 +463,9 @@ func TestDocumentedForms(t *testing.T) {
 					}
 				}
 				if row.cpu != nil {
-					arch := map[string]string{"amd64": "amd64", "i386": "386", "riscv64": "riscv64"}[target.dir]
+					arch := map[string]string{"arm64": "arm64", "amd64": "amd64", "i386": "386", "riscv64": "riscv64"}[target.dir]
 					if arch == "" {
-						t.Errorf("%s: CPU extensions need amd64, i386 or riscv64", where)
+						t.Errorf("%s: CPU extensions need amd64, arm64, i386 or riscv64", where)
 						continue
 					}
 					profile, err := (abi.CPUProfile{Extensions: row.cpu}).Resolved(arch)
@@ -467,6 +478,11 @@ func TestDocumentedForms(t *testing.T) {
 						Err() error
 					}
 					switch target.dir {
+					case "arm64":
+						configured.assemble = visitTarget(func() assembler { return arm64.NewByteAssembler(abi.StackPlatform, 0).WithCPU(profile) })
+						configured.size = func(ins machine.Instruction) int {
+							return arm64.PhysicalSizeWithCPU(ins, abi.StackPlatform, profile, 0)
+						}
 					case "amd64":
 						configured.assemble = visitTarget(func() assembler { return amd64.NewByteAssembler(abi.StackPlatform, 0).WithCPU(profile) })
 						configured.size = func(ins machine.Instruction) int {

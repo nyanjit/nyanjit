@@ -3,6 +3,7 @@ package builder
 import (
 	"fmt"
 
+	"github.com/nyanjit/nyanjit/backend/intrinsic"
 	"github.com/nyanjit/nyanjit/ir"
 )
 
@@ -168,5 +169,16 @@ func (b *Builder) convert(operation op, s ir.ConversionSemantics, x Value, bits 
 		x.Type().LaneBits != 32 && x.Type().LaneBits != 64 || bits != 32 && bits != 64 {
 		return Value{}, fmt.Errorf("%v: operand must be in scope and have 32 or 64 bits, and the result 32 or 64 bits: %w", operation, ErrInvalidFunction)
 	}
-	return b.append(instruction{Op: operation, A: x.id, Bits: bits, Imm: uint64(s)}), nil
+	var id intrinsic.ID
+	switch operation {
+	case ir.OpFFromSigned:
+		id = intrinsic.FFromSigned(bits)
+	case ir.OpFFromUnsigned:
+		id = intrinsic.FFromUnsigned(bits)
+	case ir.OpFToSigned:
+		id = intrinsic.FToSigned(s, bits)
+	case ir.OpFToUnsigned:
+		id = intrinsic.FToUnsigned(s, bits)
+	}
+	return b.Intrinsic(id, x)
 }

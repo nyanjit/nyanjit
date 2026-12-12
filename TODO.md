@@ -2891,3 +2891,19 @@ csel: a lead for if-conversion in the baseline engine.
   reuse without compaction, both operand changes and the arm64 scan guard.
   Keep capacity estimation and leave PGO optional. Measurements and
   regressions are in [.agents/docs/second-compile-speed.md](.agents/docs/second-compile-speed.md).
+
+## Inline intrinsics (2026-12-12)
+
+- [x] Prototype the tagged CRC32C and SHA-1/SHA-256 functions and evaluate SIMD and scalar FP candidates.
+- [x] Land scalar math, carryless multiplication and tagged crypto with [the intrinsic reference](docs/intrinsics.md).
+- [ ] Assess a separate SHA-512 design if needed. The amd64 instructions need 256-bit register handling beyond the 128-bit engine pieces.
+- [x] Migrate carryless multiplication in a review copy and compare output, reporting and compile cost. See [the pilot](.agents/docs/carryless-pilot.md).
+- [x] Evaluate a bounded math expansion experiment with shared dependencies. See [composed intrinsics](.agents/docs/composed-intrinsics.md).
+- [x] Evaluate FExp with FSinh, FCosh and FTanh and reuse bounded compiler storage for synchronous math expansion in the review copy.
+- [x] Reduce optimized bound math recording and replay overhead while preserving validation and mixed SIMD fallback.
+- [x] Evaluate binary recipe operands and expansion limits and migrate the scalar math batch including FPow in the review copy.
+- [x] Measure cold math compilation and avoid flattening unused recipes in the review copy.
+- [x] Measure generated recipe footprint and test direct decoding into ordinary IR in the review copy.
+- [x] Route strict scalar arithmetic, signs, conversions and comparisons through intrinsic IDs in the review copy. Preserve deferred contraction and explicit FMA.
+- [ ] Reduce operand allocations for strict arithmetic and expansion costs for small sign chains. See [compile cost](.agents/docs/composed-intrinsics.md#compile-cost).
+- [ ] Investigate TestBaselineManagedCorpus wide-pair result width mismatch in both managed and native calls, reproduced before the scalar selector migration.

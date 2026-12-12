@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nyanjit/nyanjit/backend/intrinsic"
+	"github.com/nyanjit/nyanjit/backend/op"
 	"github.com/nyanjit/nyanjit/ir"
 )
 
@@ -12,7 +14,7 @@ func clmulProgram(typ ir.Type) *ir.Program {
 	return &ir.Program{Result: 3, Instructions: []ir.Instruction{
 		{Op: ir.OpVZero, Type: typ, Bits: typ.LaneBits},
 		{Op: ir.OpVZero, Type: typ, Bits: typ.LaneBits},
-		{Op: ir.OpVCarrylessMul, Type: typ, Bits: typ.LaneBits, A: 0, B: 1},
+		{Op: ir.OpIntrinsic, Type: typ, Bits: typ.LaneBits, Args: []int{0, 1}, Imm: uint64(intrinsic.VCarrylessMul(0, 0))},
 		{Op: ir.OpConst, Bits: 32},
 	}}
 }
@@ -37,6 +39,13 @@ func TestCarrylessMulValidation(t *testing.T) {
 		{"input-A", func(p *ir.Program) { p.Instructions[0].Type = ir.Vec(4, 64) }},
 		{"input-B", func(p *ir.Program) { p.Instructions[1].Type = ir.Vec(4, 64) }},
 		{"equal-size-different-lanes", func(p *ir.Program) { p.Instructions[1].Type = ir.Vec(4, 32); p.Instructions[1].Bits = 32 }},
+		{"raw backend selector", func(p *ir.Program) {
+			p.Instructions[2] = ir.Instruction{Op: op.OpVCarrylessMul, Type: ir.Vec(2, 64), Bits: 64, A: 0, B: 1}
+		}},
+		{"high bits", func(p *ir.Program) { p.Instructions[2].Imm |= 1 << 63 }},
+		{"arity", func(p *ir.Program) { p.Instructions[2].Args = []int{0} }},
+		{"invalid input", func(p *ir.Program) { p.Instructions[2].Args = []int{0, 2} }},
+		{"unused field", func(p *ir.Program) { p.Instructions[2].B = 1 }},
 		{"selector", func(p *ir.Program) { p.Instructions[2].Imm = 4 }},
 		{"bits", func(p *ir.Program) { p.Instructions[2].Bits = 32 }},
 	} {
@@ -55,12 +64,12 @@ func TestCarrylessMulValidation(t *testing.T) {
 	}
 	for selector := uint64(0); selector < 4; selector++ {
 		p := clmulProgram(ir.Vec(8, 64))
-		p.Instructions[2].Imm = selector
+		p.Instructions[2].Imm = uint64(intrinsic.VCarrylessMul(uint16(selector&1), uint16(selector>>1)))
 		if err := p.Validate(); err != nil {
 			t.Fatal(err)
 		}
 	}
-	ins := ir.Instruction{Op: ir.OpVCarrylessMul, A: 7, B: 11}
+	ins := ir.Instruction{Op: ir.OpIntrinsic, Args: []int{7, 11}, Imm: uint64(intrinsic.VCarrylessMul(1, 1))}
 	if got := ins.Inputs(); !slices.Equal(got, []int{7, 11}) {
 		t.Fatalf("Inputs=%v", got)
 	}

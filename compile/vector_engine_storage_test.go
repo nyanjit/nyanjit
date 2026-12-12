@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/intrinsic"
 	"github.com/nyanjit/nyanjit/builder"
 	"github.com/nyanjit/nyanjit/ir"
 )
@@ -23,14 +24,15 @@ func TestEngineVectorStorage(t *testing.T) {
 	typ := ir.Vec(2, 64)
 	small := laneMoveProgram(typ, typ, ir.OpAdd, nil, 0)
 	small.Instructions[4].B = 3
-	large := laneMoveProgram(typ, typ, ir.OpVCarrylessMul, nil, 0)
-	large.Instructions[4].B = 3
+	large := laneMoveProgram(typ, typ, ir.OpIntrinsic, nil, uint64(intrinsic.VCarrylessMul(0, 0)))
+	large.Instructions[4].A = 0
+	large.Instructions[4].Args = []int{2, 3}
 	// Force expansion past the retention limit with nearly the same input size.
 	tail := large.Instructions[5:]
 	large.Instructions = large.Instructions[:5:5]
 	for range 16 {
 		ins := large.Instructions[4]
-		ins.A = len(large.Instructions) - 1
+		ins.Args = []int{len(large.Instructions) - 1, 3}
 		large.Instructions = append(large.Instructions, ins)
 	}
 	tail[0].B = len(large.Instructions) - 1

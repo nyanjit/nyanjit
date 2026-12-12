@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 
+	"github.com/nyanjit/nyanjit/backend/intrinsic"
 	"github.com/nyanjit/nyanjit/backend/op"
 	"github.com/nyanjit/nyanjit/ir"
 )
@@ -77,10 +78,14 @@ func (m *machine) vector(i int, ins *ir.Instruction) error {
 			x |= (lane & 1) << n
 		}
 		vals[i] = value{x: x & widthMask(ins.Bits), t: merge(a)}
-	case ir.OpVCarrylessMul:
-		a, b := vals[ins.A], vals[ins.B]
+	case ir.OpIntrinsic:
+		selector := ins.Imm - uint64(intrinsic.VCarrylessMul(0, 0))
+		if selector > 3 {
+			return fmt.Errorf("unsupported intrinsic %v", intrinsic.ID(ins.Imm))
+		}
+		a, b := vals[ins.Args[0]], vals[ins.Args[1]]
 		for chunk := 0; chunk < lanes; chunk += 2 {
-			x, y := a.lanes[chunk+int(ins.Imm&1)], b.lanes[chunk+int(ins.Imm>>1)]
+			x, y := a.lanes[chunk+int(selector&1)], b.lanes[chunk+int(selector>>1)]
 			var lo, hi uint64
 			for bit := range uint64(64) {
 				if y>>bit&1 == 0 {

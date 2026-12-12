@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/nyanjit/nyanjit/backend/intrinsic"
 	"github.com/nyanjit/nyanjit/ir"
 )
 
@@ -69,11 +70,11 @@ func TestCarrylessMulDeferredExpression(t *testing.T) {
 	}
 	selectors := []uint64{}
 	for _, ins := range p.Instructions {
-		if ins.Op == ir.OpVCarrylessMul {
+		if ins.Op == ir.OpIntrinsic {
 			selectors = append(selectors, ins.Imm)
 		}
 	}
-	if len(selectors) != 2 || selectors[0] != 1 || selectors[1] != 2 {
+	if len(selectors) != 2 || selectors[0] != uint64(intrinsic.VCarrylessMul(1, 0)) || selectors[1] != uint64(intrinsic.VCarrylessMul(0, 1)) {
 		t.Fatalf("materialized selectors=%v", selectors)
 	}
 }

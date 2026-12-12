@@ -2,6 +2,7 @@ package builder
 
 import (
 	"fmt"
+	"github.com/nyanjit/nyanjit/backend/intrinsic"
 	"github.com/nyanjit/nyanjit/ir"
 )
 
@@ -155,5 +156,5 @@ func (v Value) CarrylessMul(other Value, vLane, otherLane uint16) Value {
 	if v.builder == nil || v.builder != other.builder || !t.Valid() || t.Kind != ir.VectorKind || t.LaneBits != 64 || t.Lanes%2 != 0 || t != other.Type() || vLane > 1 || otherLane > 1 {
 		return Value{}
 	}
-	return Value{builder: v.builder, id: -1, expression: v.builder.newExpression(valueExpression{op: ir.OpVCarrylessMul, typ: t, bits: 64, left: v, right: other, imm: uint64(vLane) | uint64(otherLane)<<1})}
+	return Value{builder: v.builder, id: -1, expression: v.builder.newExpression(valueExpression{op: ir.OpIntrinsic, typ: t, bits: 64, left: v, right: other, imm: uint64(intrinsic.VCarrylessMul(vLane, otherLane))})}
 }

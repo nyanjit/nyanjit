@@ -70,6 +70,9 @@ func detectX86() abi.CPUProfile {
 		}
 	}
 	if architecture == "amd64" {
+		if cryptoEnabled {
+			features["sha"] = seven[1]&(1<<29) != 0
+		}
 		for name, enabled := range features {
 			if enabled {
 				p.Extensions = append(p.Extensions, name)

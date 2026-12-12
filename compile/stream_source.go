@@ -27,6 +27,8 @@ const (
 	sourceFull uint8 = 1 << iota
 	sourceAligned
 	sourceContract
+	sourcePair
+	sourceUnary
 )
 
 func (r *segmentRecorder) own(ins *ir.Instruction) {
@@ -45,8 +47,13 @@ func (r *segmentRecorder) own(ins *ir.Instruction) {
 }
 
 func (r *segmentRecorder) record(row *sourceRow, ins *ir.Instruction) {
+	// Unary and binary intrinsics fit in the ordinary operand slots. Keep any
+	// extra fields verbatim so validation can still reject malformed input.
+	unary := ins.Op == ir.OpIntrinsic && len(ins.Args) == 1 && ins.A == 0 && int(int32(ins.Args[0])) == ins.Args[0]
+	pair := ins.Op == ir.OpIntrinsic && len(ins.Args) == 2 && ins.A == 0 && ins.B == 0 &&
+		int(int32(ins.Args[0])) == ins.Args[0] && int(int32(ins.Args[1])) == ins.Args[1]
 	// Scope entries may acquire captures in later segments.
-	if ins.Args != nil || ins.Data != nil || ins.Symbol != "" || ins.Effect != nil || ins.Signature != nil ||
+	if ins.Args != nil && !pair && !unary || ins.Data != nil || ins.Symbol != "" || ins.Effect != nil || ins.Signature != nil ||
 		ins.Op == ir.OpScopeEnter || ins.EntryReg != 0 || int(int16(ins.Variable)) != ins.Variable ||
 		int(int32(ins.A)) != ins.A || int(int32(ins.B)) != ins.B || int(int32(ins.C)) != ins.C {
 		*row = sourceRow{op: ins.Op, imm: uint64(len(r.full)), flags: sourceFull}
@@ -57,6 +64,13 @@ func (r *segmentRecorder) record(row *sourceRow, ins *ir.Instruction) {
 	*row = sourceRow{
 		imm: ins.Imm, a: int32(ins.A), b: int32(ins.B), c: int32(ins.C), variable: int16(ins.Variable),
 		typ: ins.Type, op: ins.Op, bits: ins.Bits, order: ins.ByteOrder,
+	}
+	if unary {
+		row.flags |= sourceUnary
+		row.a = int32(ins.Args[0])
+	} else if pair {
+		row.flags |= sourcePair
+		row.a, row.b = int32(ins.Args[0]), int32(ins.Args[1])
 	}
 	if ins.Aligned {
 		row.flags |= sourceAligned
@@ -73,6 +87,13 @@ func (row *sourceRow) decodeInto(dst *ir.Instruction, full []ir.Instruction) {
 		return
 	}
 	dst.Imm, dst.A, dst.B, dst.C = row.imm, int(row.a), int(row.b), int(row.c)
+	if row.flags&sourceUnary != 0 {
+		dst.Args = []int{dst.A}
+		dst.A = 0
+	} else if row.flags&sourcePair != 0 {
+		dst.Args = []int{dst.A, dst.B}
+		dst.A, dst.B = 0, 0
+	}
 	dst.Variable, dst.Type, dst.Op = int(row.variable), row.typ, row.op
 	dst.Bits, dst.ByteOrder = row.bits, row.order
 	dst.Aligned, dst.Contract = row.flags&sourceAligned != 0, row.flags&sourceContract != 0

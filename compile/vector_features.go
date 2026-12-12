@@ -10,10 +10,14 @@ import (
 	"github.com/nyanjit/nyanjit/ir"
 )
 
+// carrylessOp identifies the lowered operation in CPU queries and reports.
+const carrylessOp = op.OpVCarrylessMul
+
 // VectorInfo describes the selected SIMD baseline and estimates operation lowering.
 type VectorInfo struct {
 	PreferredBits int
 	Features      []string
+	// Use op.OpVCarrylessMul for carryless multiplication, as in vector reports.
 	// Lowering requires an input vector shape and condition for OpVCompare.
 	// Omitting that condition gives a conservative Scalarized answer. For
 	// OpVShuffle and OpVExtend*, t is the result type and the answer holds
@@ -137,7 +141,7 @@ func nativeVectorOperation(arch string, op ir.Opcode, t ir.Type, features []stri
 		return true
 	case ir.OpShiftLeft, ir.OpShiftRight, ir.OpRotateLeft, ir.OpRotateRight:
 		return t.LaneBits == 32 && ((arch == "amd64" || arch == "386") || arch == "arm64")
-	case ir.OpVCarrylessMul:
+	case carrylessOp:
 		return t.LaneBits == 64 && t.Lanes%2 == 0 && ((arch == "amd64" || arch == "386") && slices.Contains(features, "pclmulqdq") ||
 			arch == "arm64" && slices.Contains(features, "pmull"))
 	case ir.OpMul:

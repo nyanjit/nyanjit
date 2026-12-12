@@ -5,6 +5,7 @@ import (
 	"testing"
 	"unsafe"
 
+	"github.com/nyanjit/nyanjit/backend/intrinsic"
 	"github.com/nyanjit/nyanjit/builder"
 	"github.com/nyanjit/nyanjit/ir"
 )
@@ -69,12 +70,15 @@ func TestVectorLegalizationCapacity(t *testing.T) {
 					if typ == (ir.Type{}) {
 						continue
 					}
-					for _, op := range []ir.Opcode{ir.OpAdd, ir.OpMul, ir.OpXor, ir.OpRotateLeft, ir.OpShiftRightArithmetic, ir.OpVCarrylessMul} {
-						if op == ir.OpVCarrylessMul && bits != 64 {
+					for _, op := range []ir.Opcode{ir.OpAdd, ir.OpMul, ir.OpXor, ir.OpRotateLeft, ir.OpShiftRightArithmetic, ir.OpIntrinsic} {
+						if op == ir.OpIntrinsic && bits != 64 {
 							continue
 						}
 						p := laneMoveProgram(typ, typ, op, nil, 0)
 						p.Instructions[4].B = 3
+						if op == ir.OpIntrinsic {
+							p.Instructions[4] = ir.Instruction{Op: op, Type: typ, Bits: 64, Args: []int{2, 3}, Imm: uint64(intrinsic.VCarrylessMul(0, 0))}
+						}
 						if op == ir.OpRotateLeft || op == ir.OpShiftRightArithmetic {
 							p.Instructions[4].B, p.Instructions[4].Imm = 0, 3
 						}

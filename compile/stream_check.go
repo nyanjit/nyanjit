@@ -272,8 +272,6 @@ const (
 	cfFaultAddress
 )
 
-const checkOpcodeEnd = ir.OpFaultAddress + 1
-
 // checkSimple marks the integer operations of two same-width operands and
 // no other rule, which instruction checks inline.
 var checkSimple = func() (t [256]bool) {
@@ -294,7 +292,7 @@ var checkFieldRules = func() (rules [256]checkFields) {
 			flags = cfImm
 		}
 		switch o {
-		case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpAddScaled, ir.OpSelect, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMA, ir.OpFProductError, ir.OpMulHigh, ir.OpMulHighSigned, ir.OpFCompare, ir.OpCarryAdd, ir.OpBorrowSub, ir.OpAddWithCarry, ir.OpSubWithBorrow, ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy, ir.OpStore64, ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpVStore, ir.OpVInsert, ir.OpVInsertZero, ir.OpVCompare, ir.OpVCarrylessMul,
+		case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpAddScaled, ir.OpSelect, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMA, ir.OpFProductError, ir.OpMulHigh, ir.OpMulHighSigned, ir.OpFCompare, ir.OpCarryAdd, ir.OpBorrowSub, ir.OpAddWithCarry, ir.OpSubWithBorrow, ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy, ir.OpStore64, ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpVStore, ir.OpVInsert, ir.OpVInsertZero, ir.OpVCompare,
 			ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned,
 			ir.OpVShuffle, ir.OpCompare, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap,
 			ir.OpFMin, ir.OpFMax, ir.OpVFCompare, ir.OpVNarrowSigned, ir.OpVNarrowUnsigned, ir.OpMinSigned, ir.OpMinUnsigned, ir.OpMaxSigned, ir.OpMaxUnsigned,
@@ -306,7 +304,7 @@ var checkFieldRules = func() (rules [256]checkFields) {
 			flags |= cfC
 		}
 		switch o {
-		case ir.OpConst, ir.OpLabelParam, ir.OpGet, ir.OpSet, ir.OpScopeEnter, ir.OpScopeLeave, ir.OpAddScaled, ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight, ir.OpSignExtend, ir.OpVExtract, ir.OpVInsert, ir.OpVInsertZero, ir.OpVCompare, ir.OpVCarrylessMul,
+		case ir.OpConst, ir.OpLabelParam, ir.OpGet, ir.OpSet, ir.OpScopeEnter, ir.OpScopeLeave, ir.OpAddScaled, ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight, ir.OpSignExtend, ir.OpVExtract, ir.OpVInsert, ir.OpVInsertZero, ir.OpVCompare,
 			ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned, ir.OpFToSigned, ir.OpFToUnsigned, ir.OpFCompare,
 			ir.OpVExtendUnsigned, ir.OpVExtendSigned, ir.OpCompare, ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap, ir.OpFence,
 			ir.OpPrefetch, ir.OpVFCompare, ir.OpCallResult:
@@ -355,6 +353,9 @@ var checkFieldRules = func() (rules [256]checkFields) {
 			flags |= cfParam
 		case ir.OpFaultAddress:
 			flags |= cfFaultAddress
+		}
+		if isIntrinsic(o) {
+			flags = cfArgs | cfImm
 		}
 		rules[o] = flags
 	}
@@ -743,7 +744,7 @@ func (c *streamChecker) input(id, at int, b int32) error {
 // instruction checks instruction index of block b.
 func (c *streamChecker) instruction(index int, ins *ir.Instruction, b int32) error {
 	o := ins.Op
-	if o >= checkOpcodeEnd {
+	if o >= checkOpcodeEnd || o == op.OpVCarrylessMul {
 		return checkInvalid(index, o, "unused or invalid opcode")
 	}
 	fields := checkFieldRules[o]
@@ -826,6 +827,12 @@ func (c *streamChecker) instruction(index int, ins *ir.Instruction, b int32) err
 	}
 	if o == ir.OpHint && (ins.Bits != 0 || ins.Type != (ir.Type{}) || ins.Imm > 0xff || !ir.HintKind(ins.Imm).Valid()) {
 		return checkInvalid(index, o, "Hint needs Bits 0 and a HintKind")
+	}
+	if isIntrinsic(o) {
+		if !validIntrinsic(ins, func(id int) ir.Type { return c.val(id).valueType() }) {
+			return checkInvalid(index, o, "invalid intrinsic ID, arguments or result")
+		}
+		return nil
 	}
 	vector := ins.IsVector()
 	if !vector && c.e == nil {
@@ -1427,8 +1434,6 @@ func (c *streamChecker) vector(index int, ins *ir.Instruction) error {
 	case ir.OpVMaskBits:
 		a := input(ins.A)
 		ok = a.Kind == ir.MaskKind && t.Kind == ir.ScalarKind && t.LaneBits <= 64 && uint16(t.LaneBits) >= a.Lanes
-	case ir.OpVCarrylessMul:
-		ok = t.Kind == ir.VectorKind && t.LaneBits == 64 && t.Lanes%2 == 0 && input(ins.A) == t && input(ins.B) == t && ins.Imm <= 3
 	case ir.OpVShuffle:
 		ok = t.Kind == ir.VectorKind && input(ins.A) == t && input(ins.B) == t && len(ins.Data) == int(t.Lanes)
 		for _, lane := range ins.Data {

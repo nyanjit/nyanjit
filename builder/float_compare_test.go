@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/nyanjit/nyanjit/backend/intrinsic"
 	"github.com/nyanjit/nyanjit/ir"
 )
 
@@ -28,15 +29,15 @@ func TestFCompareRecordsCondition(t *testing.T) {
 		}
 		found := false
 		for _, ins := range p.Instructions() {
-			if ins.Op == ir.OpFCompare {
+			if ins.Op == ir.OpIntrinsic {
 				found = true
-				if ins.Bits != width || ir.FloatCondition(ins.Imm) != ir.FloatUnorderedLess {
+				if ins.Bits != width || intrinsic.ID(ins.Imm) != intrinsic.FCompare(ir.FloatUnorderedLess) || len(ins.Args) != 2 {
 					t.Errorf("FCompare Bits %d Imm %d", ins.Bits, ins.Imm)
 				}
 			}
 		}
 		if !found {
-			t.Errorf("width %d: no OpFCompare", width)
+			t.Errorf("width %d: no FCompare intrinsic", width)
 		}
 	}
 }
@@ -66,5 +67,57 @@ func TestFCompareRejectsInvalidOperands(t *testing.T) {
 	wide, _ := b.ParamBits(128)
 	if _, err := b.FCompare(wide, ir.FloatEqual, wide); !errors.Is(err, ErrInvalidFunction) {
 		t.Errorf("128 bits: %v", err)
+	}
+}
+
+func TestScalarIntrinsicChain(t *testing.T) {
+	for _, w := range []uint8{32, 64} {
+		b := NewBuilder()
+		x, _ := b.ParamBits(w)
+		y, _ := b.ParamBits(w)
+		v, err := b.FNeg(x.FMul(y).FAdd(x))
+		if err != nil || v.expression == nil {
+			t.Fatalf("deferred negate: %v", err)
+		}
+		v, err = b.FAbs(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err = b.FCopySign(v, y)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err = b.FConvert(v, 96-w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err = b.FAdd(v, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = b.Return(v); err != nil {
+			t.Fatal(err)
+		}
+		p, err := b.Finish()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []intrinsic.ID{intrinsic.FNeg, intrinsic.FAbs, intrinsic.FCopySign, intrinsic.FConvert}
+		contracted := false
+		for _, i := range p.Instructions() {
+			if i.Op == ir.OpFAdd && i.Contract {
+				contracted = true
+			}
+			if i.Op != ir.OpIntrinsic {
+				continue
+			}
+			if len(want) == 0 || intrinsic.ID(i.Imm) != want[0] {
+				t.Fatalf("unexpected %s", intrinsic.ID(i.Imm))
+			}
+			want = want[1:]
+		}
+		if !contracted || len(want) != 0 {
+			t.Fatalf("contract %v missing %v", contracted, want)
+		}
 	}
 }

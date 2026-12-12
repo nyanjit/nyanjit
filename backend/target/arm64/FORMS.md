@@ -1020,3 +1020,23 @@ The baseline engine uses it for a narrow load sign-extended to 32 bits.
 | `OpStoreOffset` | `A=2 V=B:1 Bits=64 BigEndian` | rejected | FP memory requires native byte order. |
 | `OpLoad32` | `V=A:1 V=B:2` | rejected | An FP base is invalid. |
 | `OpLoadOffset` | `V=A:1 V=B:2 Bits=32` | rejected | An FP base is invalid. |
+
+## Optional inline intrinsics (nyanjit_crypto)
+
+| Op | Operands | Bytes | Meaning |
+|---|---|---|---|
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=crc32 A=0 B=1 C=2 Bits=8 Imm=1` | 4 | CRC32CB W0, W1, W2. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=crc32 A=0 B=1 C=2 Bits=16 Imm=1` | 4 | CRC32CH W0, W1, W2. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=crc32 A=0 B=1 C=2 Bits=32 Imm=1` | 4 | CRC32CW W0, W1, W2. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=crc32 A=0 B=1 C=2 Bits=64 Imm=1` | 4 | CRC32CX W0, W1, X2. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto A=0 B=1 C=2 Bits=32 Imm=1` | rejected | Requires crc32. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sha1 V=A:3,B:3,C:4,D:5 Bits=32 Imm=8` | 4 | SHA1C. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sha1 V=A:3,B:3,C:4,D:5 Bits=32 Imm=9` | 4 | SHA1P. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sha1 V=A:3,B:3,C:4,D:5 Bits=32 Imm=10` | 4 | SHA1M. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sha1 V=A:3,B:3 Bits=32 Imm=11` | 4 | SHA1H. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sha1 V=A:3,B:3,C:4,D:5 Bits=32 Imm=12` | 4 | SHA1SU0. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sha1 V=A:3,B:3,C:4 Bits=32 Imm=13` | 4 | SHA1SU1. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sha2 V=A:3,B:3,C:4,D:5 Bits=32 Imm=14` | 4 | SHA256H. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sha2 V=A:3,B:3,C:4,D:5 Bits=32 Imm=15` | 4 | SHA256H2. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sha2 V=A:3,B:3,C:4 Bits=32 Imm=16` | 4 | SHA256SU0. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sha2 V=A:3,B:3,C:4,D:5 Bits=32 Imm=17` | 4 | SHA256SU1. |

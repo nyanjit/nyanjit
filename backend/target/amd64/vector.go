@@ -393,6 +393,9 @@ func vectorPlan(code []byte, ins machine.Instruction, stack abi.StackPractice, h
 
 // Vector visits a 128-bit allocated integer SIMD operation.
 func (e *ByteAssembler) Vector(ins machine.Instruction) error {
+	if cryptoEnabled && cryptoInstruction(ins) {
+		return e.emitCrypto(ins)
+	}
 	if !e.require((validInstructionRegisters(&ins))) {
 		return machine.ErrUnsupportedOperation
 	}
@@ -409,6 +412,9 @@ func (e *ByteAssembler) Vector(ins machine.Instruction) error {
 func (e *TextAssembler) Vector(ins machine.Instruction) error {
 	if err := e.validErr(func(enc *ByteAssembler) error { return enc.Vector(ins) }); err != nil {
 		return err
+	}
+	if cryptoEnabled && cryptoInstruction(ins) {
+		return e.emitCrypto(ins)
 	}
 	var lines []vectorLine
 	if _, err := vectorPlan(nil, ins, e.stack, e.goHomes, &lines); err != nil {

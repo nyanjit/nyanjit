@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/nyanjit/nyanjit/backend/intrinsic"
 	"github.com/nyanjit/nyanjit/ir"
 )
 
@@ -93,17 +94,19 @@ func TestConversionSemanticsAndWidths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen := map[ir.Opcode]ir.Instruction{}
+	seen := map[intrinsic.ID]ir.Instruction{}
 	for _, ins := range p.Instructions() {
-		seen[ins.Op] = ins
+		if ins.Op == ir.OpIntrinsic && len(ins.Args) == 1 {
+			seen[intrinsic.ID(ins.Imm)] = ins
+		}
 	}
-	if ins := seen[ir.OpFFromSigned]; ins.Bits != 32 {
+	if ins := seen[intrinsic.FFromSigned(32)]; ins.Bits != 32 {
 		t.Errorf("FFromSigned Bits = %d, want 32", ins.Bits)
 	}
-	if ins := seen[ir.OpFToUnsigned]; ins.Bits != 64 || ir.ConversionSemantics(ins.Imm) != ir.ConversionNative {
+	if ins := seen[intrinsic.FToUnsigned(ir.ConversionNative, 64)]; ins.Bits != 64 {
 		t.Errorf("FToUnsigned = Bits %d Imm %d, want 64 native", ins.Bits, ins.Imm)
 	}
-	if ins := seen[ir.OpFToSigned]; ins.Bits != 32 || ir.ConversionSemantics(ins.Imm) != ir.ConversionSaturate {
+	if ins := seen[intrinsic.FToSigned(ir.ConversionSaturate, 32)]; ins.Bits != 32 {
 		t.Errorf("FToSigned = Bits %d Imm %d, want 32 saturate", ins.Bits, ins.Imm)
 	}
 	b = NewBuilder()

@@ -1,6 +1,9 @@
 package irconform
 
-import "github.com/nyanjit/nyanjit/ir"
+import (
+	"github.com/nyanjit/nyanjit/backend/intrinsic"
+	"github.com/nyanjit/nyanjit/ir"
+)
 
 // vectorSize holds two source vectors of up to 256 bits at offsets 0 and 32
 // and the destination at offset 64.
@@ -123,7 +126,7 @@ func vectorCases() []Case {
 		if bits == 64 {
 			for imm := uint64(0); imm < 4; imm++ {
 				add("OpVCarrylessMul", t, none, nil, func(next, x, y int) ([]ir.Instruction, int, int) {
-					return []ir.Instruction{{Op: ir.OpVCarrylessMul, Type: t, Bits: 64, A: x, B: y, Imm: imm}}, next, -1
+					return []ir.Instruction{{Op: ir.OpIntrinsic, Type: t, Bits: 64, Args: []int{x, y}, Imm: uint64(intrinsic.VCarrylessMul(uint16(imm&1), uint16(imm>>1)))}}, next, -1
 				}, imm)
 			}
 		}

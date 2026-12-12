@@ -119,7 +119,7 @@ func TestPredicateEveryOpcodeOperand(t *testing.T) {
 			break
 		}
 	}
-	for op := ir.OpParam; op <= ir.OpVCarrylessMul; op++ {
+	for op := ir.OpParam; op <= ir.OpIntrinsic; op++ {
 		p := base.Clone()
 		step := &p.Control.Steps[branch]
 		id := step.Predicate.Value

@@ -1,6 +1,9 @@
 package compile
 
-import "github.com/nyanjit/nyanjit/ir"
+import (
+	"github.com/nyanjit/nyanjit/backend/intrinsic"
+	"github.com/nyanjit/nyanjit/ir"
+)
 
 // instructionCapacity bounds successful legalization without building a
 // second program. Native operations cost one instruction per 128-bit piece;
@@ -24,6 +27,27 @@ func (l *vectorLegalizer) instructionCapacity() int {
 	}
 	var inputs [4]int
 	for _, ins := range l.source.Instructions {
+		if ins.Op == ir.OpIntrinsic {
+			ins = primitiveMath(ins)
+		}
+		operation := ins.Op
+		if _, ok := carrylessSelector(&ins); ok {
+			operation = carrylessOp
+		} else if isIntrinsic(ins.Op) {
+			// A CRC bit takes five integer operations. SHA-256 expands
+			// at most four rounds plus lane extraction and packing.
+			if isSign(&ins) {
+				add(5)
+			} else if isMath(&ins) {
+				rows, _ := mathPlans.get(intrinsic.ID(ins.Imm))
+				add(len(rows) + len(ins.Args) + 1)
+			} else if isCRC(&ins) {
+				add(8 + 5*int(l.source.Instructions[ins.Args[1]].ValueType().LaneBits))
+			} else {
+				add(160)
+			}
+			continue
+		}
 		t := ins.ValueType()
 		lanes := int(t.Lanes)
 		switch ins.Op {
@@ -48,7 +72,7 @@ func (l *vectorLegalizer) instructionCapacity() int {
 		}
 		pieces := int(t.Bits() / 128)
 		native := l.native && t.Kind == ir.VectorKind && t.Bits()%128 == 0 &&
-			nativeVectorOperation(l.arch, ins.Op, t, l.info.Features) &&
+			nativeVectorOperation(l.arch, operation, t, l.info.Features) &&
 			(ins.ByteOrder == ir.ByteOrderNative || ins.ByteOrder == ir.ByteOrderLittleEndian)
 		if native {
 			switch ins.Op {
@@ -73,7 +97,7 @@ func (l *vectorLegalizer) instructionCapacity() int {
 		if l.native && t.Kind == ir.VectorKind && t.Bits()%128 == 0 {
 			pack = lanes + pieces // zero vector followed by lane inserts
 		}
-		switch ins.Op {
+		switch operation {
 		case ir.OpVLoad, ir.OpVStore:
 			word := int(ins.Bits / 8)
 			perLane := 1
@@ -98,7 +122,7 @@ func (l *vectorLegalizer) instructionCapacity() int {
 			add(3*int(l.source.Instructions[ins.A].ValueType().Lanes) + 2)
 		case ir.OpVCompare:
 			add(7 * lanes)
-		case ir.OpVCarrylessMul:
+		case carrylessOp:
 			add(2 + 571*(lanes/2) + pack)
 		default:
 			add(lanes + pack)

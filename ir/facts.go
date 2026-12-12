@@ -1,6 +1,10 @@
 package ir
 
-import "sort"
+import (
+	"sort"
+
+	"github.com/nyanjit/nyanjit/backend/intrinsic"
+)
 
 // newFacts returns p's analyses for trusted callers: p is valid IR. Only
 // EntryParamBits is computed here; each other group on its first query (see
@@ -202,6 +206,13 @@ func valueUses(p *Program) [][]int {
 	return uses
 }
 
+// Floating register planning can inspect source IR before expansion.
+// Sign operations are bit manipulation. Integer results do not seed FP homes.
+func floatingIntrinsicResult(i *Instruction) bool {
+	id := intrinsic.ID(i.Imm)
+	return id >= intrinsic.FSin && id <= intrinsic.FProductError || id >= intrinsic.FConvert && id <= intrinsic.FFromUnsigned(64)
+}
+
 func sourceFloatingHomes(p *Program) []bool {
 	var inputBuffer [4]int
 	homes := make([]bool, len(p.Variables))
@@ -228,6 +239,10 @@ func sourceFloatingHomes(p *Program) []bool {
 	for id := range p.Instructions {
 		i := &p.Instructions[id]
 		switch i.Op {
+		case OpIntrinsic:
+			if floatingIntrinsicResult(i) {
+				markValue(id)
+			}
 		case OpFAdd, OpFSub, OpFMul, OpFDiv, OpFMA, OpFSqrt, OpFConvert, OpFProductError, OpFFromSigned, OpFFromUnsigned, OpFMin, OpFMax:
 			// Vector float lanes are not floating homes.
 			if i.ValueType().Kind == ScalarKind {
@@ -328,6 +343,8 @@ func sourceFloatingLabelParams(p *Program) [][]bool {
 	for id := range p.Instructions {
 		i := &p.Instructions[id]
 		switch i.Op {
+		case OpIntrinsic:
+			values[id] = floatingIntrinsicResult(i)
 		case OpFAdd, OpFSub, OpFMul, OpFDiv, OpFMA, OpFSqrt, OpFConvert, OpFProductError, OpFFromSigned, OpFFromUnsigned, OpFMin, OpFMax:
 			values[id] = i.ValueType().Kind == ScalarKind
 		}
@@ -440,6 +457,10 @@ func hasFloatingArithmetic(p *Program) bool {
 	for index := range p.Instructions {
 		i := &p.Instructions[index]
 		switch i.Op {
+		case OpIntrinsic:
+			if floatingIntrinsicResult(i) || intrinsic.ID(i.Imm) >= intrinsic.FToSigned(ConversionSaturate, 32) && intrinsic.ID(i.Imm) <= intrinsic.FCompare(FloatUnorderedEqual) {
+				return true
+			}
 		case OpFAdd, OpFSub, OpFMul, OpFDiv, OpFMA, OpFSqrt, OpFConvert, OpFProductError, OpFFromSigned, OpFFromUnsigned, OpFToSigned, OpFToUnsigned, OpFCompare, OpFMin, OpFMax:
 			return true
 		}

@@ -18,6 +18,7 @@ func NewTextAssembler(stack abi.StackPractice, goHomes int) *TextAssembler {
 // TextAssembler renders physical instructions as text. A private byte encoder
 // checks every operation first, and Err reports its rejection.
 type TextAssembler struct {
+	crypto  cryptoCPU
 	lines   []string
 	pc      int
 	stack   abi.StackPractice
@@ -42,6 +43,7 @@ func (e *TextAssembler) encoder() *ByteAssembler {
 	if e.check == nil {
 		e.check = NewByteAssembler(e.stack, e.goHomes)
 		e.check.lse = e.lse
+		e.check.crypto = e.crypto
 	}
 	return e.check
 }

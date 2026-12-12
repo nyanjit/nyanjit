@@ -25,12 +25,15 @@ func (i Instruction) InputsInto(dst []int) []int {
 // This small receiver wrapper can inline, so operand walkers read only the
 // required fields instead of copying the entire instruction record.
 func instructionInputsInto(opcode Opcode, a, b, c int, args, dst []int) []int {
+	if isIntrinsic(opcode) {
+		return args
+	}
 	switch opcode {
 	case OpScopeEnter, OpScopeLeave:
 		return args
 	case OpGet, OpParam, OpLabelParam, OpConst, OpVConst, OpVZero, OpStackAddress, OpFence, OpReturnAddress, OpFrameAddress, OpHint, OpFaultAddress:
 		return nil
-	case OpAdd, OpSub, OpMul, OpAnd, OpOr, OpXor, OpAddScaled, OpFAdd, OpFSub, OpFMul, OpFDiv, OpMulHigh, OpMulHighSigned, OpFCompare, OpCarryAdd, OpBorrowSub, OpShiftLeftBy, OpShiftRightBy, OpShiftRightArithmeticBy, OpRotateLeftBy, OpRotateRightBy, OpStore64, OpStore8, OpStore16, OpStore32, OpVStore, OpVInsert, OpVInsertZero, OpVCompare, OpVCarrylessMul,
+	case OpAdd, OpSub, OpMul, OpAnd, OpOr, OpXor, OpAddScaled, OpFAdd, OpFSub, OpFMul, OpFDiv, OpMulHigh, OpMulHighSigned, OpFCompare, OpCarryAdd, OpBorrowSub, OpShiftLeftBy, OpShiftRightBy, OpShiftRightArithmeticBy, OpRotateLeftBy, OpRotateRightBy, OpStore64, OpStore8, OpStore16, OpStore32, OpVStore, OpVInsert, OpVInsertZero, OpVCompare,
 		OpDiv, OpDivSigned, OpRem, OpRemSigned,
 		OpVShuffle, OpCompare, OpAtomicStore, OpAtomicAdd, OpAtomicAnd, OpAtomicOr, OpAtomicXor, OpAtomicSwap,
 		OpFMin, OpFMax, OpVFCompare, OpVNarrowSigned, OpVNarrowUnsigned, OpMinSigned, OpMinUnsigned, OpMaxSigned, OpMaxUnsigned,
@@ -48,7 +51,7 @@ func instructionInputsInto(opcode Opcode, a, b, c int, args, dst []int) []int {
 // IsVector reports a semantic vector operation, including scalar lane/mask results.
 func (i Instruction) IsVector() bool {
 	return i.Type.Kind == VectorKind || i.Type.Kind == MaskKind || i.Op >= OpVLoad && i.Op <= OpVInsertZero ||
-		i.Op == OpVCarrylessMul || i.Op == OpVShuffle || i.Op == OpVExtendUnsigned || i.Op == OpVExtendSigned
+		i.Op == OpVShuffle || i.Op == OpVExtendUnsigned || i.Op == OpVExtendSigned
 }
 
 func validateVectorInstruction(i Instruction, index int, ops []Instruction) error {
@@ -118,10 +121,6 @@ func validateVectorInstruction(i Instruction, index int, ops []Instruction) erro
 		}
 	case OpVMaskBits:
 		if input(i.A).Kind != MaskKind || t.Kind != ScalarKind || t.LaneBits > 64 || uint16(t.LaneBits) < input(i.A).Lanes {
-			return bad()
-		}
-	case OpVCarrylessMul:
-		if t.Kind != VectorKind || t.LaneBits != 64 || t.Lanes%2 != 0 || input(i.A) != t || input(i.B) != t || i.Imm > 3 {
 			return bad()
 		}
 	case OpVShuffle:

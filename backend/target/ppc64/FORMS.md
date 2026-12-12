@@ -903,3 +903,9 @@ register are those of the zero-extending loads above.
 | `OpStoreOffset` | `A=2 V=B:1 Bits=64 Disp=0xffffffffffff7fff` | 12 | Expanded displacement via R11. |
 | `OpLoadOffset` | `V=A:1 B=11 Bits=64 Disp=0xffffffffffff7fff` | 12 | Alternate scratch R12. |
 | `OpStoreOffset` | `A=11 V=B:1 Bits=64 Disp=0xffffffffffff7fff` | 12 | Alternate scratch R12. |
+
+## Optional inline intrinsics (nyanjit_crypto)
+
+| Op | Operands | Bytes | Meaning |
+|---|---|---|---|
+| `OpIntrinsic` | `Tag=nyanjit_crypto A=0 B=1 C=2 Bits=32 Imm=1` | unsupported | Use the portable expansion. |

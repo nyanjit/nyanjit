@@ -502,7 +502,7 @@ func threadCrossBlockValues(p *ir.Program, owned bool, storage *threadedStorage)
 				ins = ins.Clone()
 			}
 			switch ins.Op {
-			case ir.OpScopeEnter, ir.OpScopeLeave, ir.OpSyscall, ir.OpCallC, ir.OpCallGo:
+			case ir.OpScopeEnter, ir.OpScopeLeave, ir.OpSyscall, ir.OpCallC, ir.OpCallGo, ir.OpIntrinsic:
 				for i, id := range ins.Args {
 					ins.Args[i] = local(b, id)
 				}

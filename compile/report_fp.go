@@ -125,7 +125,7 @@ func fpClobbersFromPhysical(program physicalProgram, emitter machineEmitter, tar
 					registers = append(registers, backend.VectorRegister(2))
 				}
 				switch ins.Arithmetic {
-				case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpVCompare, ir.OpVCarrylessMul:
+				case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpVCompare, carrylessOp:
 					if ins.A == ins.C && ins.A != ins.B {
 						registers = append(registers, backend.VectorRegister(1))
 					}

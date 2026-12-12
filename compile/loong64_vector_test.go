@@ -50,9 +50,9 @@ func TestLoong64LSXFeatures(t *testing.T) {
 			}
 			for _, bits := range []uint8{8, 16, 32, 64} {
 				typ := ir.Vec(128/uint16(bits), bits)
-				for _, operation := range []ir.Opcode{ir.OpVLoad, ir.OpVStore, ir.OpVSplat, ir.OpVConst, ir.OpVExtract, ir.OpVInsert, ir.OpVInsertZero, ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpMul, ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight, ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy, ir.OpVCarrylessMul} {
+				for _, operation := range []ir.Opcode{ir.OpVLoad, ir.OpVStore, ir.OpVSplat, ir.OpVConst, ir.OpVExtract, ir.OpVInsert, ir.OpVInsertZero, ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpMul, ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight, ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy, carrylessOp} {
 					want := abi.Scalarized
-					if tc.enabled && operation != ir.OpVCarrylessMul {
+					if tc.enabled && operation != carrylessOp {
 						want = abi.Native
 						if _, by := op.ShiftByOperation(operation); by {
 							want = abi.Expanded

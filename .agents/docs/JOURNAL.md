@@ -13837,3 +13837,57 @@ only after entry values receive a cross ID. Entry alone lost 2.46% on
 single-use fan-out. Both saved 2.99% there. Skip arm64 relaxation below
 32 KiB including padding. The longer counter run retired 0.62% fewer
 instructions across six pairs. Full output parity included forced SSA.
+
+## 2026-12-12 — Inline crypto functions and arithmetic IR review
+
+Used one tagged OpIntrinsic with a full-width ID and ordered Args in place of separate public opcodes and methods. A single type check table covers both builders, sealed input and Streams. Hardware lowering keeps fixed register shapes and no call boundary. The scalar path expands before selection. The first allocator test exposed a non-value result when private vector records inherited public ProducesValue. Explicit private value shapes fixed the issue. The form tests alone could not catch it.
+
+The per-operation and intrinsic implementations emitted identical bytes in 24 cross-target comparisons. Execution covered arm64 and QEMU amd64, including baseline profiles, both tiers, bound and sealed input. See [intrinsic candidates](intrinsic-candidates.md) for the SIMD and scalar floating-point review. Preserve explicit single rounding separately from optional contraction.
+
+## 2026-12-12 — Broader intrinsic candidate review
+
+Ranked explicit FMA last. Integer min/max, bit counts and byte reversal have inferable result types and existing expansion paths. FConvert also has an inferable result because the widths must be opposite. Vector widening needs separate whole and half choices. Signed high multiplication and carry chains must remain recognizable for flag selection. The review separates VInsertZero as a possible private packing operation. See [the revised assessment](intrinsic-candidates.md).
+
+## 2026-12-12 — Arithmetic intrinsic proposal self-review
+
+Revision 2 would add 61 arithmetic constants and constructors while removing 37 IR re-exports. The mixed operand convention conflicts with opcode-only input walking. Mask results require input-width metadata and generic argument lists cannot carry shuffle indices. Recommended retaining core SIMD and evaluating carryless multiplication independently. See [the design review](arithmetic-intrinsic-review.md).
+
+## 2026-12-12 — Carryless multiplication and composed intrinsics
+
+The [carryless pilot](carryless-pilot.md) moved only the polynomial product to the common intrinsic API. Keep explicit FMA in IR. The backend selector preserves the capability and reporting contract. All 960 comparisons matched. Four alternating pairs on arm64 showed +0.90% and +1.21% optimized compile time for sealed and bound construction after reducing operand storage costs. Compact Stream recording retains noncanonical fields for validation.
+
+The [math review](composed-intrinsics.md) measured 225 and 209 sealed rows including the binary64 parameter for sine and cosine, versus two for square root. A nested expansion needs a shared budget, cycle detection on recipe dependencies and independent feature selection at each child.
+
+## 2026-12-12 — Portable math recipes before SSA
+
+In the scratch copy FSin, FCos, FLog and FLog10 expand into ordinary caller IR. FLog10 invokes FLog before narrowing. A bounded immutable recipe graph preserves the Builder algorithms without a new exported accessor or a compile-to-builder test cycle. The standard tier path matched 288 output comparisons. A separate SSA fallback check found an Args remapping bug across blocks missed by straight-line output comparisons. Threading and promotion now handle OpIntrinsic. Explicit table bindings expand before checking symbol usage.
+
+The arm64 FSin benchmark improved sealed compile time by 31.3% baseline and 31.6% optimized. Bound baseline improved 7.1% and optimized regressed 0.7%. Bound memory rose from 12,596 to 68,987 and 21,239 to 56,839 bytes respectively. See [composed intrinsics](composed-intrinsics.md) for data and coverage.
+
+## 2026-12-12 — FExp and hyperbolic callers
+
+The scratch copy expands the four approved IDs with ordinary IR. FSinh, FCosh and FTanh each apply FExp to a computed binary64 argument. Interpreter conformance and the recipe graph tests cover child precision. The first trial slowed bound baseline FExp by 17.4%. Sizing source separately and recycling bounded instruction storage for synchronous consumption made baseline bound FExp 9.1% faster than the old Builder. Sealed FExp and FTanh improved 29-32%. Optimized bound FExp regressed 6.6% and FTanh 1.1%. Allocation counts increased in every measured case. Kept the existing optimized replay and validation rules. See [measurements](composed-intrinsics.md#exponential-family-and-expansion-storage).
+
+## 2026-12-12 — Incremental optimized math expansion
+
+The checked optimized Stream now expands portable scalar math as segments arrive. It retains compact lossless unary rows and replays when mixed vector or CPU-dependent selection requires the whole source. Replaying every math function added avoidable work. Allowing all vector operations down the incremental route could change lowering policy. Race, mixed fallback, RegisterScopes, conformance and cross-target output checks passed in the review copy.
+
+Optimized bound FExp and FTanh improved by 20.0% and 17.8% over replay on arm64. Both used 424 more bytes and 23 fewer allocations. A direct rerun against the original inline Builder measured 13.6% and 16.6% gains with seven additional allocations each. See [incremental math](composed-intrinsics.md#incremental-optimized-math).
+
+## 2026-12-12 — Scalar math and primitive IDs
+
+The review copy adds binary math recipes with ordered arguments, a 512-row budget for power and 28 approved new IDs including FAtan and FAtan2. Typed arithmetic retains contraction-aware primitive IR. Explicit FMA stays in IR. A generic-versus-typed output matrix caught 40 optimized scalar min/max routing differences that the typed math tests missed. Applying the existing whole-program selection rule restored parity. Binary64 FAtan2 compile time fell 8-28% and FPow 15-39% on arm64, with 4-9 more allocations and about 3.5 KB more bound baseline memory per compile. See [scalar batch](composed-intrinsics.md#scalar-batch).
+
+## 2026-12-12 — Prepare portable math on demand
+
+The scratch implementation replaces eager flattening of every recipe with per-function initialization and shares immutable generated leaves. Recursive visits stay inside one budget without reentering sync.Once. Across 21 fresh process pairs, first optimized bound compilation of FSin, FAtan2, FPow or FCeil fell from 376-450 µs to 72-142 µs on arm64. Warm counts were unchanged. See [first-use measurements](composed-intrinsics.md#first-use-cost).
+
+## 2026-12-12 — Compact generated scalar recipes
+
+The review copy uses pointer-free 16-byte recipe rows with local operands and full-width immediates. Returning reconstructed IR by value slowed warm compilation about 5-6%. Decoding into reserved output recovered that regression. The arm64 benchmark executable shrank by 327,920 bytes. All 1,680 normal and 840 additional optimized SSA matrix cases matched. See [compact recipes](composed-intrinsics.md#compact-generated-recipes) for timings and allocation tradeoffs.
+
+## 2026-12-12 — Scalar arithmetic and selector migration
+
+Strict scalar Builder calls use intrinsic IDs with widths and conversion rules fixed at construction. Keeping contraction in deferred core operations avoids losing the single-use multiply pattern. A direct validated baseline path handles single-row calls. Signs expand into ordinary bit operations. The six-target comparison passed but Test386FPVarLoopStaysInXMM and TestFPVarAndLabelHomes exposed lost source FP facts. Source analysis now recognizes floating intrinsic results before expansion. Both tests passed after correction.
+
+The compact recipe reference compiled the strict multiply-add microbenchmark 0.2 to 0.3 microseconds faster and the sign chain 1.4 to 1.8 microseconds faster. See [measurements](composed-intrinsics.md#compile-cost). TestBaselineManagedCorpus reproduced its wide-pair result width failure on the compact reference.

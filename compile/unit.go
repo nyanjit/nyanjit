@@ -154,6 +154,17 @@ func lowerSSA(t Target, program ir.Input, f Func) (*Unit, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Expand portable math before any SSA rewrite or symbol binding.
+	if containsMath(resolved.Instructions()) {
+		q := resolved.Clone()
+		if err := expandMathSource(q); err != nil {
+			return nil, err
+		}
+		resolved, err = ir.SealOwned(q)
+		if err != nil {
+			return nil, invalidSource(err)
+		}
+	}
 	program = forwardIdentityCasts(foldConstExtensions(resolved))
 	if len(f.Constants) != 0 {
 		bound, err := bindSymbols(program, f.Constants, pointerBits)

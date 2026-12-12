@@ -41,7 +41,13 @@ const (
 )
 
 // The vector records stay clear of the IR's opcodes.
-var _ [bOpVLoad - checkOpcodeEnd]struct{}
+// Vector intrinsics use one allocator shape for each arity.
+const bOpIntrinsic1 ir.Opcode = bOpVLoad - 3
+
+var _ [bOpIntrinsic1 - checkOpcodeEnd]struct{}
+
+func vectorIntrinsic(o ir.Opcode) bool { return cryptoEnabled && o >= bOpIntrinsic1 && o < bOpVLoad }
+func isIntrinsic(o ir.Opcode) bool     { return o == intrinsicOpcode }
 
 // baselineNativeVectors reports whether the engine lowers p's vectors as
 // native pieces: on arm64, amd64, loong64 (with LSX) and ppc64le (with
@@ -77,6 +83,8 @@ func engineVectorCandidate(p *ir.Program, arch string) bool {
 		}
 		t := ins.ValueType()
 		switch {
+		case cryptoEnabled && isIntrinsic(ins.Op) && ins.Type.LaneBits == 32:
+			return true
 		case ins.Op == ir.OpVCompare:
 			if t.Lanes != 16 || ins.Bits != 8 || ins.Imm != uint64(ir.BranchEqual) || !(&vectorLegalizer{source: p}).onlyMaskBits(i) {
 				return true
@@ -302,6 +310,12 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 	case ir.OpSelect:
 		o = bOpVSelect
 	}
+	if isIntrinsic(ins.Op) {
+		o = bOpIntrinsic1 + ir.Opcode(len(ins.Args)-1)
+		if len(ins.Args) == 3 && e.archID == archAMD64 {
+			e.m.allocatable &^= regBit(fpBase + 14)
+		}
+	}
 	if o == 0 || !vector || lane != 8 && lane != 16 && lane != 32 && lane != 64 {
 		return baselineUnsupported("vector operation %v of %+v", ins.Op, t)
 	}
@@ -392,7 +406,7 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 
 // isVectorRecord reports whether o is a vector record's opcode.
 func isVectorRecord(o ir.Opcode) bool {
-	return o >= bOpVLoad && o <= bOpVShuffle || o == bOpVSelect || o == bOpVScalar
+	return vectorIntrinsic(o) || o >= bOpVLoad && o <= bOpVShuffle || o == bOpVSelect || o == bOpVScalar
 }
 
 // zeroCompare reports whether vector compare id (ins) on arm64 has a zero
@@ -646,6 +660,16 @@ func (e *baselineEngine) lowerVector(r *bRec, dst int8, src [3]int8) {
 // encoder takes it. A shuffle's imm indexes its lane indices in vshuffles.
 func (e *baselineEngine) vectorInstruction(p *bPhys) machine.Instruction {
 	ins := machine.Instruction{Op: machine.OpVector, Arithmetic: op.Opcode(p.sub), Bits: p.w, VectorType: ir.Vec(128/uint16(p.w), p.w), Imm: p.imm}
+	if isIntrinsic(ir.Opcode(p.sub)) {
+		x := machine.Instruction{Op: machineIntrinsic, Bits: p.w, A: breg(p.a), B: breg(p.b), Imm: p.imm}
+		if p.c != noReg {
+			x.C = breg(p.c)
+		}
+		if p.d != noReg {
+			x.D = breg(p.d)
+		}
+		return x
+	}
 	if ins.Arithmetic == op.OpVShuffle {
 		ins.Imm, ins.Disp = e.vshuffles[p.imm][0], e.vshuffles[p.imm][1]
 	}

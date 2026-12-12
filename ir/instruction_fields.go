@@ -47,7 +47,7 @@ var instructionFieldRules = func() [opcodeEnd]instructionFields {
 			flags = fieldImm
 		}
 		switch op {
-		case OpAdd, OpSub, OpMul, OpAnd, OpOr, OpXor, OpAddScaled, OpSelect, OpFAdd, OpFSub, OpFMul, OpFDiv, OpFMA, OpFProductError, OpMulHigh, OpMulHighSigned, OpFCompare, OpCarryAdd, OpBorrowSub, OpAddWithCarry, OpSubWithBorrow, OpShiftLeftBy, OpShiftRightBy, OpShiftRightArithmeticBy, OpRotateLeftBy, OpRotateRightBy, OpStore64, OpStore8, OpStore16, OpStore32, OpVStore, OpVInsert, OpVInsertZero, OpVCompare, OpVCarrylessMul,
+		case OpAdd, OpSub, OpMul, OpAnd, OpOr, OpXor, OpAddScaled, OpSelect, OpFAdd, OpFSub, OpFMul, OpFDiv, OpFMA, OpFProductError, OpMulHigh, OpMulHighSigned, OpFCompare, OpCarryAdd, OpBorrowSub, OpAddWithCarry, OpSubWithBorrow, OpShiftLeftBy, OpShiftRightBy, OpShiftRightArithmeticBy, OpRotateLeftBy, OpRotateRightBy, OpStore64, OpStore8, OpStore16, OpStore32, OpVStore, OpVInsert, OpVInsertZero, OpVCompare,
 			OpDiv, OpDivSigned, OpRem, OpRemSigned,
 			OpVShuffle, OpCompare, OpAtomicStore, OpAtomicAdd, OpAtomicAnd, OpAtomicOr, OpAtomicXor, OpAtomicSwap, OpAtomicCompareSwap,
 			OpFMin, OpFMax, OpVFCompare, OpVNarrowSigned, OpVNarrowUnsigned, OpMinSigned, OpMinUnsigned, OpMaxSigned, OpMaxUnsigned,
@@ -59,7 +59,7 @@ var instructionFieldRules = func() [opcodeEnd]instructionFields {
 			flags |= fieldC
 		}
 		switch op {
-		case OpConst, OpLabelParam, OpGet, OpSet, OpScopeEnter, OpScopeLeave, OpAddScaled, OpShiftLeft, OpShiftRight, OpShiftRightArithmetic, OpRotateLeft, OpRotateRight, OpSignExtend, OpVExtract, OpVInsert, OpVInsertZero, OpVCompare, OpVCarrylessMul,
+		case OpConst, OpLabelParam, OpGet, OpSet, OpScopeEnter, OpScopeLeave, OpAddScaled, OpShiftLeft, OpShiftRight, OpShiftRightArithmetic, OpRotateLeft, OpRotateRight, OpSignExtend, OpVExtract, OpVInsert, OpVInsertZero, OpVCompare,
 			OpDiv, OpDivSigned, OpRem, OpRemSigned, OpFToSigned, OpFToUnsigned, OpFCompare,
 			OpVExtendUnsigned, OpVExtendSigned, OpCompare, OpAtomicLoad, OpAtomicStore, OpAtomicAdd, OpAtomicAnd, OpAtomicOr, OpAtomicXor, OpAtomicSwap, OpAtomicCompareSwap, OpFence,
 			OpVFCompare, OpCallResult:
@@ -110,6 +110,9 @@ var instructionFieldRules = func() [opcodeEnd]instructionFields {
 			flags |= checkParameter
 		case OpFaultAddress:
 			flags |= checkBlock
+		}
+		if isIntrinsic(op) {
+			flags = fieldArgs | fieldImm
 		}
 		rules[op] = flags
 	}

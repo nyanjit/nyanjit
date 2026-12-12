@@ -10,7 +10,7 @@ import (
 	"github.com/nyanjit/nyanjit/ir"
 )
 
-// Only lowerBaselineSource borrows instruction storage. SSA programs can
+// Only synchronous baseline consumers borrow storage. SSA programs can
 // outlive lowering, so they always get their own backing array.
 var engineVectorRows sync.Pool
 
@@ -34,13 +34,15 @@ type legalizedValue struct {
 	lanes  []int
 }
 type vectorLegalizer struct {
-	source   *ir.Program
-	out      *ir.Program
-	values   []legalizedValue
-	boundary []int
-	arch     string
-	bits     uint8
-	native   bool
+	crypto    cryptoFeatures
+	mathExtra int
+	source    *ir.Program
+	out       *ir.Program
+	values    []legalizedValue
+	boundary  []int
+	arch      string
+	bits      uint8
+	native    bool
 	// engine restricts native pieces to the operations the baseline
 	// engine encodes (baselineNativeVector).
 	engine bool
@@ -104,12 +106,18 @@ func legalizerNative(info VectorInfo, engine bool) bool {
 // legalizeVectorsFor legalizes as legalizeVectorsWithMemoryFallback does;
 // for the baseline engine, native pieces are those it encodes.
 func legalizeVectorsFor(source *ir.Program, options compileOptions, byteMemory, engine bool) (*ir.Program, []abi.VectorOperation, error) {
+	return legalizeVectorsWithStorage(source, options, byteMemory, engine, engine)
+}
+
+// Storage lifetime is independent of native vector support. A scalarized
+// baseline fallback consumes its rows synchronously too.
+func legalizeVectorsWithStorage(source *ir.Program, options compileOptions, byteMemory, engine, borrow bool) (*ir.Program, []abi.VectorOperation, error) {
 	if err := validateVectorFeatures(options); err != nil {
 		return nil, nil, err
 	}
 	has := false
 	for _, ins := range source.Instructions {
-		has = has || ins.IsVector() || batchAScalar(ins.Op) || narrowMemoryFallback(ins, options.Architecture) || byteMemory && ins.NarrowMemoryBits() != 0
+		has = has || isIntrinsic(ins.Op) || ins.IsVector() || batchAScalar(ins.Op) || narrowMemoryFallback(ins, options.Architecture) || byteMemory && ins.NarrowMemoryBits() != 0
 	}
 	has = has || len(source.StackAreas) != 0
 	if !has {
@@ -130,13 +138,16 @@ func legalizeVectorsFor(source *ir.Program, options compileOptions, byteMemory, 
 	// and call ABI remain scalar.
 	native = native && (engine || source.Control == nil && len(source.Variables) == 0)
 	l := &vectorLegalizer{source: source, out: &ir.Program{Result: -1}, values: make([]legalizedValue, len(source.Instructions)), boundary: make([]int, len(source.Instructions)+1), arch: arch, bits: bits, native: native, engine: engine, byteMemory: byteMemory, info: info}
+	if cryptoEnabled && engine {
+		l.enableCrypto(options)
+	}
 	l.power10 = engine && arch == "ppc64le" && ppcLevel(options) == abi.PPC64Power10
 	l.initializeVariables()
 	l.out.ParameterTypes, l.out.Finalizers, l.out.Signature, l.out.HostPointerBits = source.ParameterTypes, source.Finalizers, source.Signature, source.HostPointerBits
 	if len(source.StackAreas) != 0 {
 		l.prepareStack()
 	}
-	if engine {
+	if borrow {
 		if rows, ok := engineVectorRows.Get().(*[]ir.Instruction); ok {
 			l.out.Instructions = *rows
 		}
@@ -167,9 +178,9 @@ func legalizeVectorsFor(source *ir.Program, options compileOptions, byteMemory, 
 		if err := l.operation(id, ins); err != nil {
 			return nil, nil, fmt.Errorf("SIMD value %d: %w", id, err)
 		}
-		if len(l.out.Instructions) > budget {
+		if len(l.out.Instructions) > budget+l.mathExtra {
 			return nil, nil, fmt.Errorf("SIMD value %d: scalar lowering exceeds %d instructions for a %d-instruction program: %w",
-				id, budget, len(source.Instructions), ErrBackendLimit)
+				id, budget+l.mathExtra, len(source.Instructions), ErrBackendLimit)
 		}
 	}
 	if l.stack != nil && l.stack.zeroAt == len(source.Instructions) {
@@ -337,15 +348,19 @@ func (l *vectorLegalizer) emit(ins ir.Instruction) int {
 	l.out.Instructions = append(l.out.Instructions, ins)
 	return id
 }
+
 func (l *vectorLegalizer) constant(bits uint8, x uint64) int {
 	return l.emit(ir.Instruction{Op: ir.OpConst, Bits: bits, Imm: x & (^uint64(0) >> (64 - bits))})
 }
+
 func (l *vectorLegalizer) cast(id int, bits uint8) int {
 	return l.emit(ir.Instruction{Op: ir.OpCastUnsigned, Bits: bits, A: id})
 }
+
 func (l *vectorLegalizer) binary(op ir.Opcode, bits uint8, a, b int) int {
 	return l.emit(ir.Instruction{Op: op, Bits: bits, A: a, B: b})
 }
+
 func (l *vectorLegalizer) address(base int, offset int) int {
 	if l.out.Instructions[base].ValueType() != ir.Scalar(l.bits) {
 		base = l.cast(base, l.bits)
@@ -355,6 +370,7 @@ func (l *vectorLegalizer) address(base int, offset int) int {
 	}
 	return l.binary(ir.OpAdd, l.bits, base, l.constant(l.bits, uint64(offset)))
 }
+
 func (l *vectorLegalizer) unpack(id int) []int {
 	value := &l.values[id]
 	if len(value.lanes) != 0 {
@@ -370,6 +386,7 @@ func (l *vectorLegalizer) unpack(id int) []int {
 	}
 	return value.lanes
 }
+
 func (l *vectorLegalizer) pack(t ir.Type, lanes []int) legalizedValue {
 	if !l.native || t.Kind != ir.VectorKind || t.Bits()%128 != 0 {
 		return legalizedValue{lanes: lanes}
@@ -386,6 +403,7 @@ func (l *vectorLegalizer) pack(t ir.Type, lanes []int) legalizedValue {
 	}
 	return out
 }
+
 func (l *vectorLegalizer) scalarLoad(bits uint8, address int, order ir.ByteOrder) int {
 	if bits == 64 {
 		return l.emit(ir.Instruction{Op: ir.OpLoad64, Bits: 64, A: address, ByteOrder: order})
@@ -406,6 +424,7 @@ func (l *vectorLegalizer) scalarLoad(bits uint8, address int, order ir.ByteOrder
 	}
 	return result
 }
+
 func (l *vectorLegalizer) scalarStore(bits uint8, address, value int, order ir.ByteOrder) {
 	if bits == 64 {
 		l.emit(ir.Instruction{Op: ir.OpStore64, Bits: 64, A: address, B: value, ByteOrder: order})
@@ -424,6 +443,7 @@ func (l *vectorLegalizer) scalarStore(bits uint8, address, value int, order ir.B
 		l.emit(ir.Instruction{Op: ir.OpStore8, Bits: bits, A: l.address(address, n), B: byteValue})
 	}
 }
+
 func (l *vectorLegalizer) compare(bits uint8, condition ir.BranchCondition, a, b int) int {
 	one := l.constant(bits, 1)
 	switch condition {
@@ -450,8 +470,25 @@ func (l *vectorLegalizer) compare(bits uint8, condition ir.BranchCondition, a, b
 	}
 	return result
 }
+
 func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 	var inputBuffer [4]int
+	if ins.Op == ir.OpIntrinsic {
+		ins = primitiveMath(ins)
+	}
+	operation := ins.Op
+	selector, carryless := carrylessSelector(&ins)
+	if carryless {
+		operation = carrylessOp
+	} else if isIntrinsic(ins.Op) {
+		if isSign(&ins) {
+			return l.signOperation(id, ins)
+		}
+		if isMath(&ins) {
+			return l.mathOperation(id, ins)
+		}
+		return l.cryptoOperation(id, ins)
+	}
 	if handled, err := l.variableOperation(id, ins); handled {
 		return err
 	}
@@ -522,7 +559,7 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 	if ins.Op == ir.OpVCompare {
 		classification = info.Lowering(ins.Op, l.source.Instructions[ins.A].ValueType(), ir.BranchCondition(ins.Imm))
 	} else {
-		classification = info.Lowering(ins.Op, reportType)
+		classification = info.Lowering(operation, reportType)
 	}
 	if !l.native {
 		classification = abi.Scalarized
@@ -532,7 +569,7 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 	if l.native && l.arch == "loong64" && ins.Op == ir.OpRotateRightBy && t.Bits() == 128 && l.source.Instructions[ins.B].ValueType().Kind == ir.VectorKind {
 		classification = abi.Native
 	}
-	native := l.native && t.Kind == ir.VectorKind && t.Bits()%128 == 0 && (l.arch == "ppc64le" || nativeVectorOperation(l.arch, ins.Op, t, info.Features))
+	native := l.native && t.Kind == ir.VectorKind && t.Bits()%128 == 0 && (l.arch == "ppc64le" || nativeVectorOperation(l.arch, operation, t, info.Features))
 	if ins.Op == ir.OpVCompare {
 		native = l.native && ins.Bits == 8 && ins.Imm == uint64(ir.BranchEqual) && t.Lanes == 16 && l.onlyMaskBits(id)
 	}
@@ -561,7 +598,7 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 		// narrowing: as the engine encodes them (baselineNativeVector).
 		native = l.native && t.Bits()%128 == 0
 	}
-	if native && l.engine && !baselineNativeVector(l.arch, ins.Op, t, l.power10) {
+	if native && l.engine && !baselineNativeVector(l.arch, operation, t, l.power10) {
 		native = false
 	}
 	if native && ins.Op == ir.OpVReinterpret || native && l.engine && (isMaskOperation(ins) || isFloatLaneOperation(ins.Op) || engineLaneOperation(ins.Op)) {
@@ -576,7 +613,7 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 	if native && reportType.Bits() > 128 {
 		classification = abi.Split
 	}
-	l.reports = append(l.reports, abi.VectorOperation{Position: id, Operation: uint8(ins.Op), Type: reportType, Lowering: classification})
+	l.reports = append(l.reports, abi.VectorOperation{Position: id, Operation: uint8(operation), Type: reportType, Lowering: classification})
 	if ins.Op == ir.OpLabelParam && l.pieceType(t) {
 		// One 128-bit parameter per piece (the Control rewrite types them).
 		piece := ir.Vec(128/uint16(t.LaneBits), t.LaneBits)
@@ -671,6 +708,8 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 			shape := ir.Vec(uint16(chunk), ins.Bits)
 			copy.Type = shape
 			switch ins.Op {
+			case ir.OpIntrinsic:
+				copy.Args[0], copy.Args[1] = l.values[ins.Args[0]].pieces[n].id, l.values[ins.Args[1]].pieces[n].id
 			case ir.OpVZero: // no input values
 			case ir.OpVLoad:
 				copy.A = l.address(l.values[ins.A].lanes[0], n*16)
@@ -772,11 +811,11 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 	case ir.OpVInsert, ir.OpVInsertZero:
 		lanes = append(lanes, l.unpack(ins.A)...)
 		lanes[ins.Imm] = l.values[ins.B].lanes[0]
-	case ir.OpVCarrylessMul:
-		a, b := l.unpack(ins.A), l.unpack(ins.B)
+	case ir.OpIntrinsic:
+		a, b := l.unpack(ins.Args[0]), l.unpack(ins.Args[1])
 		zero, one := l.constant(64, 0), l.constant(64, 1)
 		for chunk := 0; chunk < len(a); chunk += 2 {
-			x, y := a[chunk+int(ins.Imm&1)], b[chunk+int(ins.Imm>>1)]
+			x, y := a[chunk+int(selector&1)], b[chunk+int(selector>>1)]
 			low, high := zero, zero
 			for bit := uint64(0); bit < 64; bit++ {
 				selectBit := y

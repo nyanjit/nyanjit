@@ -245,7 +245,8 @@ type baselineEngine struct {
 	managed baselineGoTargets
 	// vectors scalarizes the segments from the first vector on, unless
 	// wholeProgram: lowerBaseline then scalarizes the program instead, and
-	// a TierOptimized Stream lowers its recording.
+	// a TierOptimized Stream lowers its recording for vectors. Portable
+	// math in a checked Stream can expand immediately in either tier.
 	vectors      *baselineVectors
 	wholeProgram bool
 	// nativeVectors: the program's vectors are 128-bit pieces the engine
@@ -443,6 +444,9 @@ func (e *baselineEngine) recycle() {
 		e.alloc.predStack = nil
 	}
 	e.target = nil
+	if v := e.vectors; v != nil && v.l.mathExtra != 0 {
+		releaseEngineVectorRows(v.out.Instructions)
+	}
 	e.vectors, e.check, e.resolver = nil, nil, nil
 	if pool, ok := baselinePools.Load(t); ok {
 		pool.(*sync.Pool).Put(e)
@@ -501,6 +505,12 @@ var baselineShapes = func() (s [256]opShape) {
 	set(0, 0, false, true, ir.OpReturnAddress, ir.OpFrameAddress)
 	// The fault address (fault_access.go).
 	set(0, 0, false, true, ir.OpFaultAddress)
+	if cryptoEnabled {
+		set(2, 0, false, true, intrinsicOpcode)
+		for n := uint8(1); n <= 3; n++ {
+			s[bOpIntrinsic1+ir.Opcode(n-1)] = opShape{operands: n, fpUse: 1<<n - 1, defFP: true, pure: true, value: true, ok: true}
+		}
+	}
 	// Prefetch (§10).
 	set(1, 0, false, false, ir.OpPrefetch)
 	set(2, 0, false, true, ir.OpCompare) // w7 cmp
@@ -644,7 +654,7 @@ func (e *baselineEngine) segment(seg *ir.Segment) error {
 				}
 				seg, step, code = resolved, &resolved.Step, resolved.Code
 			}
-			if check != nil && !e.wholeProgram {
+			if check != nil && (!e.wholeProgram || scalarMath(&code[i])) {
 				check.own()
 				if err := check.code(src, i); err != nil {
 					return err
@@ -764,7 +774,47 @@ func (e *baselineEngine) operand(id, x int, ins *ir.Instruction) (uint32, error)
 }
 
 func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error {
-	if ins.Type != (ir.Type{}) && (ins.Type.Kind != ir.ScalarKind || ins.Type.Lanes != 1) || ins.Op >= ir.OpVLoad && ins.Op <= ir.OpVInsertZero || ins.Op == ir.OpVCarrylessMul || batchAScalar(ins.Op) {
+	// Single-row scalar intrinsics need no scalarizer or source remapping.
+	// Validate before decoding since a Stream can supply unsealed input.
+	if ins.Op == ir.OpIntrinsic && scalarMath(ins) && !isMath(ins) && !isSign(ins) && !mathMinMax(ins) {
+		c := streamChecker{e: e}
+		if !validIntrinsic(ins, func(x int) ir.Type {
+			if x < 0 || x >= id || x >= len(e.recs) || e.recs[x].lane != 0 {
+				return ir.Type{}
+			}
+			return c.val(x).valueType()
+		}) {
+			return baselineInvalid(id, ins.Op, "invalid scalar intrinsic")
+		}
+		row := primitiveMath(*ins)
+		ins = &row
+	}
+	if isIntrinsic(ins.Op) {
+		if _, ok := carrylessSelector(ins); ok || scalarMath(ins) {
+			return errBaselineVector
+		}
+		if len(ins.Args) < 1 || len(ins.Args) > 3 {
+			return baselineInvalid(id, ins.Op, "invalid intrinsic arity")
+		}
+		if isCRC(ins) {
+			if !nativeCRC(resolvedFeatures(e.options)) || allocationCheckEnabled || e.options.Harden {
+				return errBaselineVector
+			}
+		} else if !e.nativeVectors {
+			return errBaselineVector
+		}
+		// Keep the source and its Args immutable. The allocator uses fixed operand slots.
+		local := *ins
+		local.A = ins.Args[0]
+		if len(ins.Args) > 1 {
+			local.B = ins.Args[1]
+		}
+		if len(ins.Args) > 2 {
+			local.C = ins.Args[2]
+		}
+		ins = &local
+	}
+	if ins.Type != (ir.Type{}) && (ins.Type.Kind != ir.ScalarKind || ins.Type.Lanes != 1) || ins.Op >= ir.OpVLoad && ins.Op <= ir.OpVInsertZero || batchAScalar(ins.Op) {
 		e.hasVector = true
 		if e.nativeVectors {
 			if ins.Op == ir.OpLabelParam || ins.Op == ir.OpGet || ins.Op == ir.OpSet {
@@ -774,6 +824,7 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		}
 		return errBaselineVector
 	}
+
 	shape := baselineShapes[ins.Op]
 	if !shape.ok || ins.Op == bOpCopy {
 		return baselineInvalid(id, ins.Op, "unknown opcode %d", ins.Op)

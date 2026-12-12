@@ -881,6 +881,10 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 		ins := ops[id]
 		if nativeVectorInstruction(ins) {
 			selected := machine.SelectedInstruction{Op: machine.SelectedVector, Data: append([]byte(nil), ins.Data...), Type: ins.Type, Arithmetic: ins.Op, Bits: ins.Bits, Dst: id, A: ins.A, B: ins.B, Imm: ins.Imm, ByteOrder: ins.ByteOrder}
+			if selector, ok := carrylessSelector(&ins); ok {
+				selected.Arithmetic, selected.Imm = carrylessOp, selector
+				selected.A, selected.B = ins.Args[0], ins.Args[1]
+			}
 			if ins.Op == ir.OpVStore {
 				selected.Dst = -1
 			}

@@ -13,6 +13,7 @@ import (
 	"github.com/nyanjit/nyanjit"
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/backend/cpuprofile"
+	"github.com/nyanjit/nyanjit/backend/op"
 	"github.com/nyanjit/nyanjit/compile"
 	"github.com/nyanjit/nyanjit/ir"
 )
@@ -46,7 +47,7 @@ func TestCarrylessMulDifferential(t *testing.T) {
 				if mode == "native" && !hasNative {
 					t.Skip("host has no verified " + extension)
 				}
-				for _, lanes := range []uint16{2, 4, 8} {
+				for _, lanes := range []uint16{2, 4, 6, 8} {
 					for selector := uint16(0); selector < 4; selector++ {
 						t.Run(fmt.Sprintf("lanes=%d/selector=%d", lanes, selector), func(t *testing.T) {
 							xLane, yLane := selector&1, selector>>1
@@ -96,7 +97,7 @@ func TestCarrylessMulDifferential(t *testing.T) {
 							}
 							products := 0
 							for _, operation := range template.Report().VectorOperations() {
-								if ir.Opcode(operation.Operation) == ir.OpVCarrylessMul {
+								if ir.Opcode(operation.Operation) == op.OpVCarrylessMul {
 									products++
 									if operation.Lowering != want {
 										t.Fatalf("reported lowering %v want %v", operation.Lowering, want)
