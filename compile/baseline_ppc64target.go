@@ -675,7 +675,7 @@ func (ppc64BaselineArch) register(name string) (int8, bool) {
 // the POWER level it was encoded for.
 func (ppc64BaselineArch) adjustReport(u *baselineUnit, r *abi.EmissionReport) {
 	f := &u.facts
-	r.PPC64CPU = ppcLevel(u.options)
+	r.PPC64CPU = ppcLevel(*u.options)
 	r.ClobberedRegisters = r.ClobberedRegisters[:0]
 	for m := (f.used | f.callers) &^ u.m.saved & bankMaskGP; m != 0; m &= m - 1 {
 		r.ClobberedRegisters = append(r.ClobberedRegisters, "R"+strconv.Itoa(bits.TrailingZeros64(m)))

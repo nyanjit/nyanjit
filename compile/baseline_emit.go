@@ -58,7 +58,7 @@ type baselineEmitState struct {
 
 // baselineUnit is the output of a baseline lowering.
 type baselineUnit struct {
-	options compileOptions
+	options *compileOptions // immutable, owned by the enclosing Unit
 	arch    baselineArch
 	m       baselineModel
 	phys    []bPhys
@@ -497,7 +497,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	storage := &baselineUnitStorage{}
 	u := &storage.base
 	*u = baselineUnit{
-		options: e.options, arch: e.arch, m: e.m, architecture: e.target.architecture,
+		options: &storage.unit.options, arch: e.arch, m: e.m, architecture: e.target.architecture,
 		phys: slices.Clone(pro), labels: slices.Clone(s.labels), symbols: slices.Clone(e.symbols),
 		pool: slices.Clone(s.pool), poolBase: s.poolBase, tableBase: s.tableBase, vshuffles: slices.Clone(e.vshuffles), sequences: slices.Clone(e.seqs), faults: e.fault.table(),
 		code: out.Bytes(), relocs: slices.Clone(out.Relocations()),
@@ -677,7 +677,7 @@ func (u *baselineUnit) frameReport() abi.EmissionReport {
 // buildReport builds the unit's resource and effect report.
 func (u *baselineUnit) buildReport() abi.EmissionReport {
 	f := &u.facts
-	o := &u.options
+	o := u.options
 	r := u.frameReport()
 	r.LoweringStats = abi.LoweringStats{Blocks: f.blocks, Allocations: 1}
 	r.CPU, r.ABI, r.GoManaged = reportCPU(*o), o.ABI, o.ManagedCalls
@@ -783,7 +783,7 @@ func (e *baselineEngine) collectLiterals(ps []bPhys) {
 
 // renderListing replays the physical records into the text assembler.
 func (u *baselineUnit) renderListing() {
-	e := &baselineEngine{options: u.options, m: u.m, symbols: u.symbols, arch: u.arch, vshuffles: u.vshuffles, seqs: u.sequences}
+	e := &baselineEngine{options: *u.options, m: u.m, symbols: u.symbols, arch: u.arch, vshuffles: u.vshuffles, seqs: u.sequences}
 	e.emit.poolBase, e.emit.tableBase, e.emit.framed = u.poolBase, u.tableBase, u.facts.frame > 0
 	enc := u.arch.encoder(e, true)
 	pc, err := u.arch.encode(e, enc, u.phys, 0, u.labels)
@@ -823,7 +823,7 @@ func (u *baselineUnit) templateFor(view abi.Report) (*execution.Template, error)
 		}
 		// As in Unit.encoded, only external code skips the host checks.
 		if u.boundary != boundaryExternal {
-			if err := validateEmissionTarget(u.options, emitNative); err != nil {
+			if err := validateEmissionTarget(*u.options, emitNative); err != nil {
 				u.templateErr = err
 				return
 			}

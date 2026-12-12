@@ -377,7 +377,7 @@ func (u *Unit) RegisterScopes() ([]ScopeRegisterUsage, error) {
 			}
 			program = bound
 		}
-		return registerScopes(program, u.baseline.options)
+		return registerScopes(program, u.options)
 	}
 	if u == nil || u.optimizedUnit == nil || u.input == nil {
 		return nil, ErrInvalidFunction

@@ -542,7 +542,7 @@ func (w *frameWalk) saved(reg uint16) bool {
 
 // frameTable builds a baseline unit's frame table.
 func (u *baselineUnit) frameTable() (FrameTable, error) {
-	o := &u.options
+	o := u.options
 	f := &u.facts
 	if o.Stack != abi.StackPlatform && f.saved != 0 {
 		// The callee-saved registers wait in the workspace, which no CFA

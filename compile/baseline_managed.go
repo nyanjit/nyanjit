@@ -581,7 +581,7 @@ func ppc64ManagedReport(u *baselineUnit, r *abi.EmissionReport) {
 // managedFrameError checks a Go-managed unit's frame against the target's
 // managed-frame rules, as Unit.Template does before it checks the host.
 func (u *baselineUnit) managedFrameError() error {
-	target := newMachineTarget(u.options)
+	target := newMachineTarget(*u.options)
 	if target == nil {
 		return ErrUnsupported
 	}
@@ -643,7 +643,7 @@ func (u *baselineUnit) goUnwind() (goUnwindInfo, error) {
 			at := pc
 			if u.architecture == "ppc64le" && p.sub != 0 {
 				// The C entry's restores precede the frame's own leave.
-				at = pc + sz - ppc64EmitterFor(&u.options).Size(machine.Instruction{Op: machine.OpFrameLeave, Imm: p.imm})
+				at = pc + sz - ppc64EmitterFor(u.options).Size(machine.Instruction{Op: machine.OpFrameLeave, Imm: p.imm})
 			}
 			add(machine.OpFrameLeave, at, p.imm)
 		case pkRet:
