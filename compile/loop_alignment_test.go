@@ -80,6 +80,14 @@ func TestLoopAlignmentLayoutPrototype(t *testing.T) {
 }
 
 func TestBaselineLoopAlignmentLayoutPrototype(t *testing.T) {
+	// Close inner loops first, then repeat an earlier target. Each
+	// distinct header must still receive exactly one pad in layout order.
+	records := []bPhys{{k: pkLabel}, {k: pkOp, sz: 4}, {k: pkLabel, imm: 1}, {k: pkOp, sz: 4}, {k: pkJumpIf, imm: 1, sz: 4}, {k: pkJumpIf, sz: 4}, {k: pkJumpIf, imm: 1, sz: 4}}
+	records = baselineReserveLoopPadding(records, 2, "arm64", 16)
+	if len(records) != 9 || records[0].k != pkAlign || records[3].k != pkAlign {
+		t.Fatalf("nested header padding: %v", records)
+	}
+
 	for _, arch := range []string{"arm64", "amd64", "386", "riscv64", "loong64", "ppc64le"} {
 		for _, alignment := range []int{16, 32, 64} {
 			// Two labels at the same PC must both land after the same pad.

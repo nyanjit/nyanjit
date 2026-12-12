@@ -84,6 +84,8 @@ func partLivenessLoop(t *testing.T, vars int) *ir.SealedProgram {
 // spilled.
 func TestBaselineDeadPartsOnEdges(t *testing.T) {
 	t.Run("cross-block live sets", checkCrossLiveness)
+	t.Run("loop summaries", checkLoopSummaries)
+	t.Run("part words", checkPartWords)
 	f := Func{ABI: abi.C, Context: ContextExternal, Stack: StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 8192}}
 	trapCall := regexp.MustCompile(`^([0-9a-f]+)\s+movz X16, #0x1000$`)
 	jump := regexp.MustCompile(`\sb 0x([0-9a-f]+)$`)
@@ -140,6 +142,73 @@ func checkCrossLiveness(t *testing.T) {
 				if live != (b != 0 && id < n) {
 					t.Fatalf("%d values: block %d ID %d live=%t", n, b, id, live)
 				}
+			}
+		}
+	}
+}
+
+// Compare each summary with an independent reverse walk. Header 2's
+// loop has a second entry through block 1 when the extra edge is present.
+// That block's call and write must then reach the outer summary via 3.
+func checkLoopSummaries(t *testing.T) {
+	for _, extra := range []bool{false, true} {
+		e := baselineEngine{blocks: make([]bBlock, 6)}
+		a := &e.alloc
+		preds := [][]int32{{4}, {0}, {0, 3}, {2}, {2}, {3}}
+		if extra {
+			preds[3] = append(preds[3], 1)
+		}
+		for b, ps := range preds {
+			e.blocks[b].reach = true
+			a.predStart = append(a.predStart, int32(len(a.preds)))
+			a.preds = append(a.preds, ps...)
+			a.lread = append(a.lread, 1<<b)
+			a.lset = append(a.lset, 1<<(b+8))
+		}
+		a.predStart = append(a.predStart, int32(len(a.preds)))
+		e.blocks[1].calls = true
+		e.findLoops()
+		for _, h := range []int{0, 2} {
+			var want uint64
+			var visit func(int32)
+			visit = func(b int32) {
+				if int(b) < h || want&(1<<b) != 0 {
+					return
+				}
+				want |= 1 << b
+				for _, p := range preds[b] {
+					visit(p)
+				}
+			}
+			visit(int32(h))
+			if a.loopReads[h] != want || a.loopSets[h] != want<<8 || a.loopCalls[h] != (want&2 != 0) {
+				t.Fatalf("second entry %t, header %d: reads %x sets %x calls %t, want blocks %x", extra, h, a.loopReads[h], a.loopSets[h], a.loopCalls[h], want)
+			}
+		}
+	}
+}
+
+// Block 1 propagates into the later block 3, which must then propagate
+// through 2. Kill different parts on either side of the back edge.
+func checkPartWords(t *testing.T) {
+	e := baselineEngine{blocks: make([]bBlock, 4)}
+	a := &e.alloc
+	a.predStart = []int32{0, 0, 2, 3, 4}
+	a.preds = []int32{0, 3, 1, 2}
+	a.pwords = 3
+	a.partIn = make([]uint64, 24)
+	for p := range 129 {
+		a.partExposed = append(a.partExposed, 1, int32(p))
+		a.partIn[3+p/64] |= 1 << (p % 64)
+	}
+	a.partIn[12+9] = 1 << 63
+	a.partIn[12+6+1] = 1
+	e.partLiveness()
+	for b := range 4 {
+		for p := range 129 {
+			want := !(b >= 2 && p == 63 || b == 2 && p == 64)
+			if e.partLiveIn(int32(b), int32(p)) != want {
+				t.Fatalf("block %d part %d: want live %t", b, p, want)
 			}
 		}
 	}

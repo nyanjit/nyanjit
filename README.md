@@ -806,6 +806,16 @@ engine, repeated queries took 23.8% less time. Each query on that path
 expands the compact recording. These are paired medians from eight short
 runs on one Linux arm64 core.
 
+#### Nested loop compilation
+
+On one Linux arm64 core, compiling the `nested-loops` workload at depth
+1,600 took 3.66–3.67 ms after the loop analysis and alignment changes,
+down from 49.48–49.69 ms at 1510633. In two runs of `TestPrepareScaling`,
+fitted growth per doubling fell from 3.67× to 2.20–2.21× across depths
+200, 400, 800 and 1,600. The test uses prebuilt IR and excludes executable
+mapping. These results apply to the tested depths. Liveness storage still
+grows with both the block count and the number of variable parts.
+
 #### Comparison with other JIT compilers
 
 The harnesses in [instrument/jitbench](instrument/jitbench/README.md) build the same kernels with each engine's own API and check that they return the same results; `instrument/jitbench/run.sh` runs them all and prints tables like these. The measurements were taken on one Arm Cortex-X925 core under Linux, with one kernel per process, using sljit 39c508d, TPDE-LLVM 9779acf with LLVM 19 IR, and Cranelift 0.137. **Compile** is the time from IR construction through finished machine code. For TPDE and Cranelift it includes building their IR, and for NyanJIT it ends at `Lower` (building the Template adds 0.3–0.4 µs at the baseline tier). It excludes mapping the code executable, which costs about 5 µs per small function for NyanJIT, 7 µs for TPDE and 8 µs for Cranelift. sljit's figure includes allocation from its own reused executable pool.

@@ -253,6 +253,25 @@ Keep that upper bound even when a move retires and raise it when breaking
 a cycle introduces a scratch register or spill slot. Moves within the bound
 still use the original dependency check and emission order.
 
+For nested loops, `findLoops` records the innermost layout header of
+each block. Only `naturalLoops` computes the read, write and call sets.
+It visits later headers first. A reverse walk can reuse an inner header's
+summary and skip its back edges when every incoming edge from an earlier
+block enters through that header. A separate entry invalidates this
+shortcut. Predecessor lists contain only reachable sources.
+
+Part liveness starts with a sparse walk per exposed read. At four visits
+per block on average it switches to propagating whole words. All exposed
+reads were seeded before the walk. The reverse layout pass preserves those
+bits and filters incoming bits by the predecessor's kills. Changes to
+already processed words go on a worklist until no more bits change.
+
+Loop alignment appends padding sites while branch targets arrive in layout
+order. If an outer loop closes after an inner loop, the first out-of-order
+target triggers a scan of the completed label PCs. This avoids shifting
+an increasingly long list of padding sites. Labels sharing a PC still
+share a single pad.
+
 Optimized Stream expansion decodes compact rows into fresh zeroed
 instructions. Scalar rows write only the represented fields. Reusing a
 nonzero destination would leave stale payloads. Escaped rows copy the

@@ -1553,11 +1553,20 @@ func (e *baselineEngine) partLiveness() {
 	live, kill := a.partIn[:n*pw], a.partIn[n*pw:]
 	exposed := a.partExposed
 	work := a.stack[:0]
+	// Sparse walks are cheap for short ranges. Switch to word propagation
+	// once repeated visits cost more than a few passes over the blocks.
+	budget := 4 * n
 	for x := 0; x < len(exposed); x += 2 {
 		p := exposed[x+1]
 		w, bit := int(p/64), uint64(1)<<(p%64)
 		work = append(work[:0], exposed[x])
 		for len(work) != 0 {
+			budget--
+			if budget == 0 {
+				a.stack = work[:0]
+				e.propagatePartWords()
+				return
+			}
 			b := work[len(work)-1]
 			work = work[:len(work)-1]
 			for _, q := range a.preds[a.predStart[b]:a.predStart[b+1]] {
@@ -1567,6 +1576,50 @@ func (e *baselineEngine) partLiveness() {
 				}
 				live[at] |= bit
 				work = append(work, q)
+			}
+		}
+	}
+	a.stack = work[:0]
+}
+
+// propagatePartWords starts with all exposed reads and any bits already
+// propagated by partLiveness. In reverse layout order, a predecessor with
+// a lower index will still get its turn. Queue only the words that change
+// after their turn, then propagate those to a fixed point.
+func (e *baselineEngine) propagatePartWords() {
+	a := &e.alloc
+	pw, n := a.pwords, len(e.blocks)
+	live, kill := a.partIn[:n*pw], a.partIn[n*pw:]
+	work := a.stack[:0]
+	for b := n - 1; b >= 0; b-- {
+		src := live[b*pw : (b+1)*pw]
+		for _, q := range a.preds[a.predStart[b]:a.predStart[b+1]] {
+			start := int(q) * pw
+			dst := live[start : start+pw]
+			stop := kill[start : start+pw]
+			if int(q) < b {
+				for w, bits := range src {
+					dst[w] |= bits &^ stop[w]
+				}
+				continue
+			}
+			for w, bits := range src {
+				if add := bits &^ (stop[w] | dst[w]); add != 0 {
+					dst[w] |= add
+					work = append(work, q, int32(w))
+				}
+			}
+		}
+	}
+	for len(work) != 0 {
+		b, w := work[len(work)-2], int(work[len(work)-1])
+		work = work[:len(work)-2]
+		bits := live[int(b)*pw+w]
+		for _, q := range a.preds[a.predStart[b]:a.predStart[b+1]] {
+			at := int(q)*pw + w
+			if add := bits &^ (kill[at] | live[at]); add != 0 {
+				live[at] |= add
+				work = append(work, q, int32(w))
 			}
 		}
 	}
@@ -2943,23 +2996,15 @@ func (e *baselineEngine) findLoops() {
 		if len(open) != 0 {
 			a.loopHead[b] = open[len(open)-1]
 		}
-		if e.blocks[b].reach {
-			for _, h := range open {
-				a.loopReads[h] |= a.lread[b]
-				a.loopSets[h] |= a.lset[b]
-				a.loopCalls[h] = a.loopCalls[h] || e.blocks[b].calls
-			}
-		}
 	}
 	a.loopTop = open[:0]
 	e.naturalLoops()
 }
 
-// naturalLoops recomputes loopReads, loopSets and loopCalls of every header
-// over its natural loop: the header and the blocks that reach one of its back
-// edges' sources without passing it. The layout span findLoops starts from
-// also holds the blocks laid out between the loop's blocks that no path
-// returns from, such as a region's exit blocks.
+// naturalLoops computes each header's summary over the blocks that can
+// reach one of its back edges without passing the header. The layout span
+// can also contain exits. Predecessors are reachable sources only, so a
+// block with a back edge is always reachable.
 func (e *baselineEngine) naturalLoops() {
 	a := &e.alloc
 	n := len(e.blocks)
@@ -2968,7 +3013,10 @@ func (e *baselineEngine) naturalLoops() {
 		clear(a.loopMark)
 		a.loopStamp = 0
 	}
-	for h := range int32(n) {
+	// Process inner headers first. After a header is processed, its
+	// nonnegative loopEnd means the summary also covers every way to
+	// enter the loop from a lower index except through that header.
+	for h := int32(n) - 1; h >= 0; h-- {
 		if a.loopEnd[h] < 0 || !e.blocks[h].reach {
 			continue
 		}
@@ -2976,6 +3024,7 @@ func (e *baselineEngine) naturalLoops() {
 		st := a.loopStamp
 		a.loopMark[h] = st
 		reads, sets, calls := a.lread[h], a.lset[h], e.blocks[h].calls
+		singleEntry := true
 		work := a.loopWork[:0]
 		for _, q := range a.preds[a.predStart[h]:a.predStart[h+1]] {
 			if q >= h && e.blocks[q].reach && a.loopMark[q] != st {
@@ -2986,15 +3035,33 @@ func (e *baselineEngine) naturalLoops() {
 		for len(work) != 0 {
 			b := work[len(work)-1]
 			work = work[:len(work)-1]
-			reads |= a.lread[b]
-			sets |= a.lset[b]
-			calls = calls || e.blocks[b].calls
+			// A summarized inner header contributes the whole reverse
+			// walk from its back edges. Only its earlier predecessors remain.
+			summarized := a.loopEnd[b] >= 0
+			if summarized {
+				reads |= a.loopReads[b]
+				sets |= a.loopSets[b]
+				calls = calls || a.loopCalls[b]
+			} else {
+				reads |= a.lread[b]
+				sets |= a.lset[b]
+				calls = calls || e.blocks[b].calls
+			}
 			for _, q := range a.preds[a.predStart[b]:a.predStart[b+1]] {
+				if summarized && q >= b {
+					continue
+				}
+				if q < h && e.blocks[q].reach {
+					singleEntry = false
+				}
 				if q >= h && e.blocks[q].reach && a.loopMark[q] != st {
 					a.loopMark[q] = st
 					work = append(work, q)
 				}
 			}
+		}
+		if !singleEntry {
+			a.loopEnd[h] = -1
 		}
 		a.loopWork = work[:0]
 		a.loopReads[h], a.loopSets[h], a.loopCalls[h] = reads, sets, calls

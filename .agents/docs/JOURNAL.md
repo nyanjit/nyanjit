@@ -13732,3 +13732,23 @@ outer-values-threaded dependency checks from 2,496,401 to one. These
 instrumented counts establish work avoided. The timing gate needs a quiet
 host. Nested loop visits remained quadratic across sizes 200 to 1600 in
 the layout, natural-loop and part-liveness walks.
+
+## 2026-12-12 — Nested loop compilation and scaling retest
+
+At 1510633 deep-scope-loops passed at 2.148x and 2.131x per doubling,
+and outer-values-threaded at 1.970x and 1.974x. Both had failed at
+19d3e1a. The nested-loops trial reused natural-loop summaries when no
+earlier edge bypassed the header and switched long sparse liveness walks
+to whole words. This alone still measured 2.306x. Profiling at depth
+1600 exposed insertion and copying of reverse-ordered alignment sites.
+Using the existing label scan for out-of-order targets brought the fitted
+ratio below the unchanged 2.3x limit.
+
+On linux/arm64 core 5 with GOMAXPROCS=1, candidate/base/base/candidate
+runs gave 2.213x, 3.670x, 3.669x and 2.197x. At depth 1600, 1510633
+took 49.688 and 49.479 ms and the candidate took 3.663 and 3.668 ms.
+This does not establish linear growth beyond these sizes. The default
+and forced SSA comparisons matched 71,184 rows each across six targets.
+Independent checks covered 12,000 generated graphs and 10,000 alignment
+sequences. The root and compile suites and focused allocation-check and
+scratch-poison tests passed.

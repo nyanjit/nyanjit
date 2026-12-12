@@ -2870,8 +2870,8 @@ csel: a lead for if-conversion in the baseline engine.
   Decode compact rows directly into fresh instructions.
 - [x] Trace TestPrepareScaling growth. Skip owner scans when a loop has no
   swap candidates and dependency scans above the highest move source.
-- [ ] Repeat deep-scope-loops and outer-values-threaded on a quiet host
-  against the unchanged 2.3x gate. Operation counts improved in both.
-- [ ] Reduce quadratic work in nested-loops. At depth 1600, findLoops,
-  naturalLoops and partLiveness each visited over five million entries.
-  Preserve natural-loop membership and per-part kills.
+- [x] Repeat deep-scope-loops and outer-values-threaded on a quiet host.
+  Both passed twice at 1510633 with the unchanged 2.3x limit.
+- [x] Reduce repeated work in nested-loops. Reuse single-entry loop
+  summaries, propagate long live ranges by word and collect out-of-order
+  alignment sites in layout order. See [nested loops](README.md#nested-loop-compilation).

@@ -252,7 +252,7 @@ func baselineReserveLoopPaddingScratch(records []bPhys, nlabels int, arch string
 			labelPC[p.imm] = int32(pc)
 			labelAt[p.imm] = int32(i)
 		case pkJump, pkJumpIf, pkJumpIfLong:
-			if p.k == pkJump && p.d == bColdRejoin {
+			if settle || p.k == pkJump && p.d == bColdRejoin {
 				break
 			}
 			if labelPC[p.imm] >= 0 {
@@ -262,14 +262,12 @@ func baselineReserveLoopPaddingScratch(records []bPhys, nlabels int, arch string
 						start--
 					}
 				}
-				j := len(at)
-				for j > 0 && at[j-1] > start {
-					j--
-				}
-				if j == 0 || at[j-1] != start {
-					at = append(at, 0)
-					copy(at[j+1:], at[j:])
-					at[j] = start
+				// Nested loops can close in reverse order. Use the
+				// label scan below instead of shifting the list for each one.
+				if len(at) == 0 || at[len(at)-1] < start {
+					at = append(at, start)
+				} else if at[len(at)-1] > start {
+					settle = true
 				}
 			} else if p.sz == 0 {
 				settle = true
@@ -280,8 +278,7 @@ func baselineReserveLoopPaddingScratch(records []bPhys, nlabels int, arch string
 		pc += int(p.sz)
 	}
 	if settle {
-		// Zero-size jumps and jump tables: every header, from the
-		// complete label PCs.
+		// Collect headers in layout order from the complete label PCs.
 		at = at[:0]
 		if !baselineLoopHeaders(records, labelPC, marks, seqs, false) {
 			return records, false
