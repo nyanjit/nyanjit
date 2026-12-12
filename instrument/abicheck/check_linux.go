@@ -47,7 +47,7 @@ func checkPreserved(t *execution.Template, args []uintptr) (Result, error) {
 	r := t.Report()
 	flavor := r.ABI()
 	if r.Architecture() != runtime.GOARCH || (flavor != abi.C && flavor != abi.Go) ||
-		r.HasFunctionCalls() || r.HasSystemCalls() || r.StackBytes()+r.CallStackBytes() > stackLimit {
+		r.HasFunctionCalls() || r.HasSystemCalls() || (splitPrologues && r.GoManaged()) || r.StackBytes()+r.CallStackBytes() > stackLimit {
 		return Result{}, ErrUnsupported
 	}
 	words, err := entryWords(r)

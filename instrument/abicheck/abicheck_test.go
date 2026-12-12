@@ -9,7 +9,6 @@ import (
 	n "github.com/nyanjit/nyanjit"
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/backend/execution"
-	"github.com/nyanjit/nyanjit/backend/goregister"
 	"github.com/nyanjit/nyanjit/compile"
 	"github.com/nyanjit/nyanjit/instrument/abicheck"
 	"github.com/nyanjit/nyanjit/ir"
@@ -70,28 +69,17 @@ func TestCheckPreservedPressure(t *testing.T) {
 	cases := map[string]compile.Func{
 		"native/workspace": {Context: compile.ContextNative, Stack: compile.StackPolicy{Practice: abi.StackNoUse}},
 		"native/frame":     {Context: compile.ContextNative, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}},
-		// Go-managed entries need a platform frame.
-		"managed/frame": {Context: compile.ContextGoManaged, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}, AssumePointerFree: true},
 	}
 	for flavorName, flavor := range map[string]abi.Flavor{"C": abi.C, "Go": abi.Go} {
 		for name, fn := range cases {
 			fn.ABI = flavor
 			t.Run(flavorName+"/"+name, func(t *testing.T) {
 				tmpl, err := lower(p, fn)
-				if runtime.GOARCH == "386" && fn.Context == compile.ContextGoManaged && errors.Is(err, compile.ErrBackendLimit) {
-					t.Skip("the managed frame exceeds the 386 stack limit:", err)
-				}
 				if err != nil {
 					t.Fatal(err)
 				}
 				r := tmpl.Report()
 				res, err := abicheck.CheckPreserved(tmpl, execution.Words(uint64(11))...)
-				if fn.Context == compile.ContextGoManaged && !goregister.Supported() {
-					if !errors.Is(err, abicheck.ErrUnsupported) {
-						t.Fatalf("managed entry without goregister: got %v, want ErrUnsupported", err)
-					}
-					t.Skip("Go-managed entries need goregister")
-				}
 				if r.StackBytes()+r.CallStackBytes() > 240 && runtime.GOARCH == "386" {
 					// A 386 NOSPLIT caller cannot host this frame.
 					if !errors.Is(err, abicheck.ErrUnsupported) {

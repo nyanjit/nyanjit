@@ -267,8 +267,8 @@ func TestBaselineManagedReentry(t *testing.T) {
 }
 
 // TestBaselineManagedLeafPreserves checks with an independent caller that a
-// Go-managed baseline C leaf under register pressure restores every register
-// the C ABI preserves.
+// Go-managed baseline C leaf under register pressure returns correctly.
+// Without split prologues its body also preserves every C callee-saved register.
 func TestBaselineManagedLeafPreserves(t *testing.T) {
 	if !goregister.Supported() {
 		t.Skip("runtime module layout is unsupported")
@@ -309,14 +309,20 @@ func TestBaselineManagedLeafPreserves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := abicheck.CheckPreserved(tmpl, execution.Words(uintptr(11))...)
+	args := execution.Words(uintptr(11))
+	want := uintptr(4 * (count*11 + count*(count-1)/2))
+	if compile.SplitPrologues {
+		checkManagedLeafResult(t, tmpl, args, want)
+		return
+	}
+	res, err := abicheck.CheckPreserved(tmpl, args...)
 	if errors.Is(err, abicheck.ErrUnsupported) {
 		t.Skip(err)
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := uintptr(4 * (count*11 + count*(count-1)/2)); res.Return != want {
+	if res.Return != want {
 		t.Fatalf("got %d want %d", res.Return, want)
 	}
 	if len(res.Clobbered) != 0 {

@@ -98,7 +98,20 @@ func testManagedLeafPreservesAllocatedRegisters(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			res, err := abicheck.CheckPreserved(tmpl, execution.Words(uint64(11))...)
+			args := execution.Words(uint64(11))
+			want := uintptr(4 * (count*11 + count*(count-1)/2))
+			if cfn.Context == compile.ContextGoManaged && compile.SplitPrologues {
+				// The split slow path runs before the C saves and needs
+				// the spill area reserved by the managed trampoline.
+				if _, err := abicheck.CheckPreserved(tmpl, args...); !errors.Is(err, abicheck.ErrUnsupported) {
+					t.Fatalf("raw checker accepted a splittable entry: %v", err)
+				}
+				if goregister.Supported() {
+					checkManagedLeafResult(t, tmpl, args, want)
+				}
+				return
+			}
+			res, err := abicheck.CheckPreserved(tmpl, args...)
 			if cfn.Context == compile.ContextGoManaged && !goregister.Supported() {
 				if !errors.Is(err, abicheck.ErrUnsupported) {
 					t.Fatalf("managed entry without goregister: got %v, want ErrUnsupported", err)
@@ -115,7 +128,6 @@ func testManagedLeafPreservesAllocatedRegisters(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := uintptr(4 * (count*11 + count*(count-1)/2))
 			if res.Return != want {
 				t.Fatalf("got %d want %d", res.Return, want)
 			}
@@ -123,5 +135,21 @@ func testManagedLeafPreservesAllocatedRegisters(t *testing.T) {
 				t.Fatalf("callee-preserved register, g or SP changed: %v", res.Clobbered)
 			}
 		})
+	}
+}
+
+func checkManagedLeafResult(t *testing.T, tmpl *execution.Template, args []uintptr, want uintptr) {
+	t.Helper()
+	code, err := tmpl.Bind(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer code.Close()
+	got, err := code.Call(args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("got %d want %d", got, want)
 	}
 }

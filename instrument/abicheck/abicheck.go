@@ -43,7 +43,8 @@ type Result struct {
 // wrapping execution.ErrArity. CheckPreserved closes the code before
 // returning.
 //
-// Entries that call functions, need more stack than a NOSPLIT caller may use,
+// Entries with split prologues, entries that call functions or need more stack
+// than a NOSPLIT caller may use, entries that
 // take arguments outside the integer argument registers (on 386, the stack
 // words execution's trampoline passes), or target another architecture give
 // ErrUnsupported.
