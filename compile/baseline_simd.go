@@ -64,6 +64,52 @@ func baselineNativeVectors(t Target, f Func, p *ir.Program) bool {
 	return false
 }
 
+// engineVectorCandidate identifies programs that may gain native operations
+// in the engine. Shared operations alone do not require a second plan.
+func engineVectorCandidate(p *ir.Program, arch string) bool {
+	if arch != "arm64" && arch != "amd64" && arch != "loong64" {
+		return false
+	}
+	for i := range p.Instructions {
+		ins := &p.Instructions[i]
+		if !ins.IsVector() {
+			continue
+		}
+		t := ins.ValueType()
+		switch {
+		case ins.Op == ir.OpVCompare:
+			if t.Lanes != 16 || ins.Bits != 8 || ins.Imm != uint64(ir.BranchEqual) || !(&vectorLegalizer{source: p}).onlyMaskBits(i) {
+				return true
+			}
+		case ins.Op == ir.OpVFCompare || ins.Op == ir.OpVMaskVector || ins.Op == ir.OpSelect:
+			return true
+		case ins.Op == ir.OpVReinterpret || isFloatLaneOperation(ins.Op) || engineLaneOperation(ins.Op):
+			if t.Bits()%128 == 0 && baselineNativeVector(arch, ins.Op, t, false) &&
+				!nativeVectorOperation(arch, ins.Op, t, nil) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// engineAvoidsScalarization compares the same source positions, including
+// operations whose native lowering depends on their operands or consumers.
+func engineAvoidsScalarization(engine, ssa []abi.VectorOperation) bool {
+	if len(engine) != len(ssa) {
+		return false
+	}
+	improves := false
+	for i, other := range ssa {
+		op := engine[i]
+		if op.Position != other.Position || op.Lowering == abi.Scalarized && other.Lowering != abi.Scalarized {
+			return false
+		}
+		improves = improves || op.Lowering != abi.Scalarized && other.Lowering == abi.Scalarized
+	}
+	return improves
+}
+
 // engineVSX reports whether options target ppc64le with VSX: detected under
 // VectorsAuto, or required. The engine alone lowers ppc64le vectors
 // natively, at both tiers (lowerBaseline); the SSA pipeline scalarizes

@@ -876,13 +876,20 @@ func lowerBaseline(t Target, program ir.Input, f Func, scalarize bool) (u *Unit,
 
 // lowerBaselineSource is lowerBaseline for the validated source of program.
 func lowerBaselineSource(t Target, program ir.Input, source *ir.Program, f Func, scalarize bool) (*Unit, error) {
-	// At TierOptimized (scalarize false), vectors take the SSA pipeline,
-	// except where it scalarizes them: in programs with control flow or
-	// Vars, and on ppc64le. There the engine lowers the programs in which
-	// it has a native piece.
-	ssaScalar := source.Control != nil || len(source.Variables) != 0 || t.resolved().architecture == "ppc64le"
-	native := (scalarize || ssaScalar) && baselineNativeVectors(t, f, source)
-	if !scalarize && !native && programHasVectors(source) {
+	// SSA scalarizes vectors in control-flow programs, in Vars, and on
+	// ppc64le. In the remaining programs compare the legalizations only
+	// when the engine could keep an additional operation native.
+	arch := t.resolved().architecture
+	ssaScalar := source.Control != nil || len(source.Variables) != 0 || arch == "ppc64le"
+	compareVectors := false
+	if !scalarize && !ssaScalar && programHasVectors(source) {
+		compareVectors = engineVectorCandidate(source, arch)
+		if !compareVectors {
+			return nil, errBaselineVectors
+		}
+	}
+	native := (scalarize || ssaScalar || compareVectors) && baselineNativeVectors(t, f, source)
+	if !scalarize && !native && (compareVectors || ssaScalar && programHasVectors(source)) {
 		return nil, errBaselineVectors
 	}
 	var vectorOperations []abi.VectorOperation
@@ -893,12 +900,19 @@ func lowerBaselineSource(t Target, program ir.Input, source *ir.Program, f Func,
 		if err != nil {
 			return nil, err
 		}
-		scalar, ops, err := legalizeVectorsFor(resolved, t.resolved().options(f), false, true)
+		options := t.resolved().options(f)
+		scalar, ops, err := legalizeVectorsFor(resolved, options, false, true)
 		if err != nil {
 			return nil, err
 		}
 		if !scalarize && !slices.ContainsFunc(ops, func(o abi.VectorOperation) bool { return o.Lowering != abi.Scalarized }) {
 			return nil, errBaselineVectors
+		}
+		if compareVectors {
+			_, ssaOps, err := legalizeVectors(resolved, options)
+			if err == nil && !engineAvoidsScalarization(ops, ssaOps) {
+				return nil, errBaselineVectors
+			}
 		}
 		source, vectorOperations = scalar, ops
 		s, err := newBaselineStream(t, f)
@@ -956,8 +970,7 @@ func lowerBaselineSource(t Target, program ir.Input, source *ir.Program, f Func,
 	return u, nil
 }
 
-// errBaselineVectors is lowerBaseline's refusal of a program with vector
-// operations at TierOptimized, which lowers them natively.
+// errBaselineVectors hands TierOptimized vector programs to SSA.
 var errBaselineVectors = unsupportedf("vector program")
 
 func programHasVectors(p *ir.Program) bool {

@@ -5,7 +5,9 @@ package compile_test
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
+	"os"
 	"slices"
 	"testing"
 	"unsafe"
@@ -257,6 +259,129 @@ func TestBatchAFloatLaneEdges(t *testing.T) {
 				}
 				code.Close()
 			}
+		}
+	}
+}
+
+// TestBatchAStraightLine exercises vector legalization without a loop or Var
+// forcing the engine. Both tiers must match the interpreter.
+func TestBatchAStraightLine(t *testing.T) {
+	for _, width := range []uint8{8, 16, 32, 64} {
+		shape := ir.Vec(128/uint16(width), width)
+		type vectorCase struct {
+			name string
+			op   ir.Opcode
+			make func(*n.Builder, n.Value, n.Value) n.Value
+		}
+		cases := []vectorCase{
+			{"min-s", ir.OpMinSigned, (*n.Builder).MinSigned},
+			{"max-u", ir.OpMaxUnsigned, (*n.Builder).MaxUnsigned},
+			{"compare-select", ir.OpSelect, func(b *n.Builder, x, y n.Value) n.Value {
+				return b.SelectLanes(b.VCompare(x, ir.BranchLess, y), x, y)
+			}},
+			{"left", ir.OpShiftLeft, func(b *n.Builder, x, _ n.Value) n.Value { return b.ShiftLeft(x, 3) }},
+			{"arithmetic-right", ir.OpShiftRightArithmetic, func(b *n.Builder, x, _ n.Value) n.Value {
+				return b.ShiftRightArithmetic(x, 3)
+			}},
+			{"reinterpret", ir.OpVReinterpret, func(b *n.Builder, x, _ n.Value) n.Value {
+				to := uint8(8)
+				if width == to {
+					to = 32
+				}
+				return b.Reinterpret(ir.Vec(128/uint16(to), to), x)
+			}},
+		}
+		if width > 8 {
+			cases = append(cases, vectorCase{"narrow-s", ir.OpVNarrowSigned, (*n.Builder).NarrowLanesSigned})
+		}
+		if width >= 32 {
+			cases = append(cases,
+				vectorCase{"float-add", ir.OpFAdd, (*n.Builder).FAdd},
+				vectorCase{"from-signed", ir.OpFFromSigned, func(b *n.Builder, x, _ n.Value) n.Value { return b.FFromSigned(x, width) }},
+				vectorCase{"to-signed", ir.OpFToSigned, func(b *n.Builder, x, _ n.Value) n.Value {
+					return b.FToSignedWith(ir.ConversionSaturate, x, width)
+				}},
+			)
+		}
+		for _, tc := range cases {
+			t.Run(fmt.Sprintf("%s/%d", tc.name, width), func(t *testing.T) {
+				b := n.NewBuilder()
+				base := b.ParamNative()
+				at := func(k uint64) n.Value { return b.Add(base, b.ConstNative(k)) }
+				x, y := b.VLoad(shape, base), b.VLoad(shape, at(16))
+				b.VStore(at(32), tc.make(b, x, y))
+				b.Return(b.ConstNative(0))
+				p, err := b.Finish()
+				if err != nil {
+					t.Fatal(err)
+				}
+				fn := compile.Func{ABI: abi.C, Context: compile.ContextForeign, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 65536}}
+				buffer := func(seed byte) []byte {
+					data := onHeap(make([]byte, 48))
+					for k := range data {
+						data[k] = byte(k*91+7) ^ seed
+					}
+					if tc.op == ir.OpFAdd || tc.op == ir.OpFToSigned {
+						for k := 0; k < 32; k += int(width / 8) {
+							v := float64(int(seed)+k-128) * 0.125
+							if width == 32 {
+								binary.LittleEndian.PutUint32(data[k:], math.Float32bits(float32(v)))
+							} else {
+								binary.LittleEndian.PutUint64(data[k:], math.Float64bits(v))
+							}
+						}
+					}
+					return data
+				}
+				var baseline abi.VectorLowering
+				for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
+					target, err := compile.NewTarget(compile.TargetSpec{Tier: tier})
+					if err != nil {
+						t.Fatal(err)
+					}
+					unit, err := compile.Lower(target, p, fn)
+					if err != nil {
+						t.Fatal(err)
+					}
+					found := false
+					for _, op := range unit.Report().VectorOperations() {
+						if ir.Opcode(op.Operation) != tc.op {
+							continue
+						}
+						found = true
+						t.Logf("tier %d: %v", tier, op.Lowering)
+						if tier == compile.TierBaseline {
+							baseline = op.Lowering
+						} else if baseline != abi.Scalarized && op.Lowering == abi.Scalarized && os.Getenv("NYANJIT_INTERNAL_OPTIMIZED") != "ssa" {
+							t.Errorf("optimized tier scalarized a baseline native operation")
+						}
+					}
+					if !found {
+						t.Fatal("missing vector operation report")
+					}
+					tmpl, err := unit.Template()
+					if err != nil {
+						t.Fatal(err)
+					}
+					code, err := tmpl.Bind(nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, seed := range []byte{0, 1, 64, 127, 255} {
+						want, got := buffer(seed), buffer(seed)
+						if _, err := irinterp.Run(p, []uint64{uint64(uintptr(unsafe.Pointer(&want[0])))}, nil); err != nil {
+							t.Fatal(err)
+						}
+						if _, err := code.Call(uintptr(unsafe.Pointer(&got[0]))); err != nil {
+							t.Fatal(err)
+						}
+						if !slices.Equal(got, want) {
+							t.Errorf("tier %d seed %d: %x, want %x", tier, seed, got[32:], want[32:])
+						}
+					}
+					code.Close()
+				}
+			})
 		}
 	}
 }
