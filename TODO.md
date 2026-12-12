@@ -2861,3 +2861,13 @@ load form would need a FORMS row); an array index's sign extension could
 fold into the addressing mode (`add x,x,w,sxtw #2`). nyancc's
 signed_compare.c is bound by branch mispredicts where gcc if-converts to
 csel: a lead for if-conversion in the baseline engine.
+
+## Shared-engine performance follow-up (2026-12-12)
+
+- [x] Evaluate cross-block use deduplication, one-word liveness, Unit size
+  and optimized Stream recording. See [Performance](README.md#optimized-stream-compilation).
+- [ ] Investigate TestPrepareScaling growth for deep-scope-loops, nested-loops
+  and outer-values-threaded. All three exceeded 2.3x per doubling on both
+  ed83a42 and the combined speed build.
+- [ ] Profile late SSA fallback with compact recording. Include the first
+  RegisterScopes call and measure repeated queries separately.

@@ -13690,3 +13690,28 @@ backend suites by default and with nyanjit_no_split_prologue and
 nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
 sweep, QEMU root, compile and irconform on amd64, 386, riscv64, loong64 and
 ppc64le.
+
+## 2026-12-12 — Shared-engine compilation measurements
+
+Kept one-word liveness (1d52bbe), immutable Unit option sharing (8adc4c5)
+and compact optimized Stream recording (c31ccc4). The one-word solve saved
+0.73–1.05% on regions. Sharing options saved 128 B per tiny baseline compile.
+Compact recording alone cut optimized kernel time by 10.47%. Rejected the
+two-mask deduplication despite a 22.45% gain with four uses per ID because
+single-use analysis slowed 7.82%. Lazy Builder buffers saved 64 B but showed
+no repeatable tiny-function time gain.
+
+Compared the three changes together against ed83a42 on linux/arm64 with Go
+1.27.4, core 5, GOMAXPROCS=1 and four ABBA rounds. Optimized jitbench time
+fell 11.50% geometrically across 14 cells. Baseline tiny fell 2.84% at 64
+bits and 4.13% at 32 bits. Optimized scalar replay took 26.26% less time
+and 13.28 to 4.06 MB per pass. The full replay stayed at 2.842 ms. All
+three original time goals were missed. Late SSA fallback cost 1.88% more
+time, 3.53% including first RegisterScopes. Forced SSA pressure and checked
+64-bit chain1000 slowed 1.03% and 1.11%. Isolated baseline 64-bit chain1000
+Template cost 5.12% more on repeat, with no established cause.
+
+Six-target output comparisons matched in default and forced SSA modes
+(71,184 rows each after fixing the relocated math table address). The full
+replay produced identical 68,160 bytes. Builder scaling passed and Prepare
+exceeded the growth limit in the same three cases on both builds.

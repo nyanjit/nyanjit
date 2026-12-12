@@ -782,6 +782,21 @@ CI runs compile-time scaling gates (`NYANJIT_PERF_SCALING=1`) for the workloads 
 
 A shared `Target` reuses compilation buffers across lowerings and goroutines. Each lowering leases private scratch storage from its target's pool; lazy outputs own their storage. The pool drops pointer-bearing machine buffers over 1 MiB individually, then applies retention budgets of 32 MiB per entry and 4 MiB per remaining buffer. When an earlier lowering within the last 16 also needed machine or selection buffers over 1 MiB, the demand recurs: those buffers stay, bounded only by the 32 MiB entry budget, so a repeated large lowering reuses its instruction streams instead of regrowing them. Each buffer records its own demand, including demand whose buffer was dropped, so a regrown stream doubles straight toward it. While retained scratch exceeds 256 KiB, its recent high-water mark decays by one sixteenth per compile. Slice buffers over 4 KiB whose capacity exceeds four times that mark are discarded individually; scope maps follow the same policy using entry counts. When the total budget is exceeded, the largest releasable buffers and individual scope rows are discarded first until it is met; unrelated smaller buffers stay reusable. This preserves reuse across big/tiny alternations while shedding excess capacity after sustained smaller workloads. The Go garbage collector may discard pooled storage at any collection, so reuse is an optimization rather than a lifetime guarantee. Runtime unwind tables are generated only for managed templates.
 
+#### Optimized Stream compilation
+
+On one Linux arm64 core with Go 1.27.4, optimized Stream compilation took
+11.5% less time across the seven jitbench kernels at both integer widths
+(geometric mean, Builder creation through Lower). Baseline compilation took
+1.4% less time. These measurements compare the three shared-engine changes
+in 1d52bbe, 8adc4c5 and c31ccc4 against ed83a42 in isolation.
+
+The benefit depends on the workload. Replaying 158 scalar functions at the
+optimized tier took 26.3% less time and reduced allocations from 13.28 MB
+to 4.06 MB per pass. The full 166-function nyanvm replay with its usual
+tier choices took 2.84 ms in both builds. Both replays included Template
+and FaultTable. A test forcing [late SSA fallback](docs/dual-tier-design.md#segment-front-ends)
+took 1.9% longer to compile. These figures measure compiler work only.
+
 #### Comparison with other JIT compilers
 
 The harnesses in [instrument/jitbench](instrument/jitbench/README.md) build the same kernels with each engine's own API and check that they return the same results; `instrument/jitbench/run.sh` runs them all and prints tables like these. The measurements were taken on one Arm Cortex-X925 core under Linux, with one kernel per process, using sljit 39c508d, TPDE-LLVM 9779acf with LLVM 19 IR, and Cranelift 0.137. **Compile** is the time from IR construction through finished machine code. For TPDE and Cranelift it includes building their IR, and for NyanJIT it ends at `Lower` (building the Template adds 0.3–0.4 µs at the baseline tier). It excludes mapping the code executable, which costs about 5 µs per small function for NyanJIT, 7 µs for TPDE and 8 µs for Cranelift. sljit's figure includes allocation from its own reused executable pool.

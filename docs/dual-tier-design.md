@@ -49,6 +49,14 @@ Create `compile.NewStream(target, functionOptions)`, send `*ir.Segment` blocks t
 
 A TierOptimized Stream rejects what Seal rejects. A TierBaseline Stream checks what the baseline engine relies on; with Func.CheckSegments it checks every Program rule as the segments arrive, at 1.02 to 1.5 times its compile time, and rejects what Seal would. It may report ErrUnsupported or a backend limit for a gap it meets before a violation later in the function. Front ends whose segments may break the rules, such as raw-IR front ends fed by end users, set CheckSegments or seal the program and call Lower; Builders produce valid segments.
 
+While the shared engine lowers a `TierOptimized` Stream, it keeps a compact,
+lossless copy of the source. Instructions that do not fit the compact form
+are stored in full. Validation still runs as segments arrive. If the engine
+cannot finish, the compiler expands the recording before sealing and
+lowering it. A late fallback therefore pays for both recording and expansion.
+When the engine succeeds, `RegisterScopes` can reconstruct the source in
+private storage without changing the Unit or retaining a second copy.
+
 Segment storage may be reused after Segment returns. The compiler retains neither the Segment nor its borrowed buffers; the Finalizers list is shared with the resulting program's Codes. Errors are sticky. Unit consumes the Stream; a second call returns ErrInvalidFunction. Consult Godoc for the current Segment fields.
 
 ## Results and limits
