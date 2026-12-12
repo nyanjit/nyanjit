@@ -52,6 +52,7 @@ const (
 // every opcode, as machine.Visit does.
 var operandFields = [...]operandField{
 	machine.OpConst:            fieldA | fieldImm,
+	machine.OpCallSymbol:       fieldSymbol,
 	machine.OpSymbol:           fieldA | fieldSymbol,
 	machine.OpMove:             fieldsAB,
 	machine.OpBinary:           fieldsABC | fieldBits | fieldArithmetic | fieldPreserveFlags,

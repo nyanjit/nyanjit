@@ -303,7 +303,14 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		// the frame and jumps to the callee (§9).
 		add(bPhys{k: pkLabel, sub: outOfLine, imm: uint64(tail.label)})
 		e.calleeSaves(add, pkReload, saved, uint64(saveBase))
-		add(bPhys{k: pkTailCall, sub: form, imm: uint64(frame), w: tail.words})
+		if tail.symbol != 0 {
+			if frame > 0 {
+				add(bPhys{k: pkFrameLeave, sub: form, imm: uint64(frame)})
+			}
+			add(bPhys{k: pkTailCall, sub: arm64DirectTail, imm: tail.symbol})
+		} else {
+			add(bPhys{k: pkTailCall, sub: form, imm: uint64(frame), w: tail.words})
+		}
 	}
 	stubs := len(pro)
 	pro = append(pro, a.stubs...)

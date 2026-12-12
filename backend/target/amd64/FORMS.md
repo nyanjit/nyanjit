@@ -670,6 +670,7 @@ jumps to the target, so the callee returns to this function's caller.
 
 | Opcode | Example | Bytes | Constraints |
 | --- | --- | --- | --- |
+| `OpCallSymbol` | `Sym=callee` | 5 | CALL rel32 with a `RelocAMD64PCRel32` relocation at the displacement. The caller sets AL separately. |
 | `OpTailCall` | `Imm=0` | 5 | `xor EAX, EAX; jmp R11`: AL = 0, as `OpCallC` sets it for a variadic callee. |
 | `OpTailCall` | `Imm=32` | 12 | `add RSP, 32` first. Writes flags. |
 | `OpTailCall` | `Imm=2097152` | rejected | Frame adjustments are bounded to 1 MiB. |

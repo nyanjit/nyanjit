@@ -15,8 +15,9 @@ import (
 // bTailEpilogue is a tail-call epilogue: its label, and the 386 argument
 // words its pkTailCall copies to the incoming ones (zero elsewhere).
 type bTailEpilogue struct {
-	label int32
-	words uint8
+	label  int32
+	words  uint8
+	symbol uint64 // one-based index for a direct arm64 branch
 }
 
 // tailCallTerminator records block blk's TermTailCall step: its target and
@@ -60,15 +61,15 @@ func (e *baselineEngine) tailCallTerminator(blk *bBlock, step *ir.ControlStep, v
 }
 
 // tailLabel returns the label of the tail-call epilogue for words.
-func (e *baselineEngine) tailLabel(words uint8) int32 {
+func (e *baselineEngine) tailLabel(words uint8, symbol uint64) int32 {
 	a := &e.alloc
 	for _, t := range a.tails {
-		if t.words == words {
+		if t.words == words && t.symbol == symbol {
 			return t.label
 		}
 	}
 	label := e.newLabel()
-	a.tails = append(a.tails, bTailEpilogue{label: label, words: words})
+	a.tails = append(a.tails, bTailEpilogue{label: label, words: words, symbol: symbol})
 	return label
 }
 
@@ -93,6 +94,10 @@ func (e *baselineEngine) tailCall(b int32) error {
 		}
 	}
 	args := e.args[blk.argStart : blk.argStart+blk.nArgs]
+	var symbol uint64
+	if e.archID == archARM64 {
+		symbol = e.directSymbol(args[0])
+	}
 	words := uint8(0)
 	if _, ok := e.arch.(baselineStackArch); ok {
 		words = i386TailArguments(e, args)
@@ -110,6 +115,9 @@ func (e *baselineEngine) tailCall(b int32) error {
 			dsts[k+1] = reg
 		}
 		for k, v := range args {
+			if k == 0 && symbol != 0 {
+				continue
+			}
 			e.addMove(int16(dsts[k]), v)
 			a.used |= regBit(dsts[k])
 		}
@@ -119,7 +127,7 @@ func (e *baselineEngine) tailCall(b int32) error {
 		}
 	}
 	a.hasCall, a.flags = true, true
-	e.put(bPhys{k: pkJump, imm: uint64(e.tailLabel(words))})
+	e.put(bPhys{k: pkJump, imm: uint64(e.tailLabel(words, symbol))})
 	return nil
 }
 

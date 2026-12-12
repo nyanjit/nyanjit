@@ -127,7 +127,7 @@ func FlagFacts(ins machine.Instruction) (s machine.FlagState) {
 		}
 	case machine.OpMulWide, machine.OpMulHigh, machine.OpMulHighSigned, machine.OpDivide, machine.OpSelect, machine.OpOnesCount,
 		machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpFloatCompare, machine.OpCompareSet, machine.OpJumpTable,
-		machine.OpFrameEnter, machine.OpFrameLeave, machine.OpCallC, machine.OpCallGo, machine.OpSyscall, machine.OpTailCall,
+		machine.OpFrameEnter, machine.OpFrameLeave, machine.OpCallSymbol, machine.OpCallC, machine.OpCallGo, machine.OpSyscall, machine.OpTailCall,
 		machine.OpStackCheck, machine.OpMoreStack:
 		s.Modified = all
 	}
@@ -143,7 +143,7 @@ var flagForms = [256]bool{
 	machine.OpShiftBy: true, machine.OpAtomic: true, machine.OpReverseBytes: true,
 	machine.OpOnesCount: true, machine.OpMulWide: true, machine.OpMulHigh: true, machine.OpMulHighSigned: true, machine.OpDivide: true, machine.OpSelect: true,
 	machine.OpCompareImmediate: true, machine.OpCompareRegister: true, machine.OpFloatCompare: true, machine.OpCompareSet: true, machine.OpJumpTable: true,
-	machine.OpFrameEnter: true, machine.OpFrameLeave: true, machine.OpCallC: true, machine.OpCallGo: true, machine.OpSyscall: true, machine.OpTailCall: true,
+	machine.OpFrameEnter: true, machine.OpFrameLeave: true, machine.OpCallSymbol: true, machine.OpCallC: true, machine.OpCallGo: true, machine.OpSyscall: true, machine.OpTailCall: true,
 	machine.OpStackCheck: true, machine.OpMoreStack: true,
 }
 

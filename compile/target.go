@@ -415,6 +415,14 @@ type Func struct {
 	ABI abi.Flavor
 	// Context says how the function is entered and what it may call.
 	Context Context
+
+	// PCRelativeSymbols requests direct calls to bare C symbols on arm64,
+	// amd64 and 386, including direct tail branches on arm64. It requires
+	// ContextExternal. The default keeps absolute symbol loads. Bytes leaves
+	// direct displacements zero for a linker. LinkAt checks reach (+/-128 MiB
+	// on arm64, +/-2 GiB on x86) and returns backend.ErrInvalidFunction on
+	// failure. Bind rejects direct relocations with execution.ErrInvalidCodeOptions.
+	PCRelativeSymbols bool
 	// Stack says where spills and outbound calls may use the stack.
 	Stack StackPolicy
 	// AssumePointerFree explicitly permits Go frame registration with empty

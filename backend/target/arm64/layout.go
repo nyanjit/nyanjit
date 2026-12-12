@@ -394,6 +394,11 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 		return len(shiftByPlan(ins.Arithmetic, ins.Bits, ins.A, ins.B, ins.C, false)) * 4
 	case machine.OpConst:
 		return immediateCount(ins.Imm) * 4
+	case machine.OpCallSymbol:
+		if ins.Symbol == "" {
+			return 0
+		}
+		return 4
 	case machine.OpSymbol:
 		return 16
 	case machine.OpMove:

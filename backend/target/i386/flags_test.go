@@ -67,6 +67,7 @@ func TestFlagFacts(t *testing.T) {
 		{name: "compare", ins: machine.Instruction{Op: machine.OpCompareRegister}, modified: all},
 		// Calls and INT 0x80 clobber the flags, as abi reports.
 		{name: "call-c", ins: machine.Instruction{Op: machine.OpCallC}, modified: all},
+		{name: "call-symbol", ins: machine.Instruction{Op: machine.OpCallSymbol, Symbol: "callee"}, modified: all},
 		{name: "call-go", ins: machine.Instruction{Op: machine.OpCallGo}, modified: all},
 		{name: "syscall", ins: machine.Instruction{Op: machine.OpSyscall}, modified: all},
 		{name: "tail-call", ins: machine.Instruction{Op: machine.OpTailCall}, modified: all},

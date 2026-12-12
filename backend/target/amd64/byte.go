@@ -755,3 +755,12 @@ func (e *ByteAssembler) WithCPU(p abi.ResolvedCPU) *ByteAssembler {
 	e.profile = p
 	return e
 }
+
+// CallSymbol emits a direct call to symbol name with a PC-relative relocation.
+func (e *ByteAssembler) CallSymbol(name string) {
+	if !e.require(name != "") {
+		return
+	}
+	e.relocations = append(e.relocations, machine.Relocation{Symbol: name, Offset: len(e.code) + 1, Encoding: machine.RelocAMD64PCRel32})
+	e.code = append(e.code, 0xe8, 0, 0, 0, 0)
+}

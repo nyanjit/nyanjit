@@ -246,6 +246,8 @@ const (
 	// Imm. It reads and writes no register, flag or memory; each target's
 	// FORMS.md lists its instructions.
 	OpHint
+	// OpCallSymbol emits a direct call to Symbol with a PC-relative relocation.
+	OpCallSymbol
 	opcodeEnd // Keep last: the exclusive upper bound of recognized opcodes.
 )
 
@@ -316,6 +318,13 @@ const (
 	Reloc386Literal
 	// RelocLoong64Constant patches lu12i.w/ori/lu32i.d/lu52i.d.
 	RelocLoong64Constant
+	// RelocARM64Branch26 patches the imm26 of a BL or B at Offset to reach Symbol.
+	RelocARM64Branch26
+	// RelocAMD64PCRel32 patches the rel32 of a CALL or JMP. Offset is the
+	// first byte of the 4-byte field, relative to Offset+4.
+	RelocAMD64PCRel32
+	// Reloc386PCRel32 patches the rel32 of a CALL or JMP with the same convention.
+	Reloc386PCRel32
 )
 
 // Relocation marks a symbol or code-local address load in an assembled byte stream.

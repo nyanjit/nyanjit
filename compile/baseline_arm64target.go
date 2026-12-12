@@ -60,6 +60,7 @@ type arm64Encoder interface {
 	FrameRecordEnter(int)
 	FrameRecordLeave(int)
 	TailCallRecord(int)
+	TailCall(machine.Instruction) error
 	FloatMemory(machine.Instruction) error
 	Float(machine.Instruction)
 	FloatUnary(op.Opcode, uint8, backend.Register, backend.Register)
@@ -86,6 +87,7 @@ type arm64Encoder interface {
 	JumpIfForm(op.BranchCondition, int, bool)
 	BranchZero(backend.Register, uint8, bool, int, bool)
 	BranchBit(backend.Register, uint8, uint8, bool, int, bool)
+	CallSymbol(string)
 	CallC()
 	Syscall()
 	FrameEnter(int)
@@ -713,7 +715,11 @@ func arm64EncodeOne(e *baselineEngine, a arm64Encoder, p *bPhys, pc int, labels 
 		}
 		a.JumpIfForm(op.BranchCondition(p.sub), target, p.k == pkJumpIfLong)
 	case pkCall:
-		a.CallC()
+		if p.imm != 0 {
+			a.CallSymbol(e.symbols[p.imm-1])
+		} else {
+			a.CallC()
+		}
 	case pkSyscall:
 		a.Syscall()
 	case pkFrameEnter:
@@ -729,6 +735,9 @@ func arm64EncodeOne(e *baselineEngine, a arm64Encoder, p *bPhys, pc int, labels 
 			a.FrameLeave(int(p.imm))
 		}
 	case pkTailCall:
+		if p.sub == arm64DirectTail {
+			return a.TailCall(machine.Instruction{Op: machine.OpTailCall, Symbol: e.symbols[p.imm-1]})
+		}
 		if p.sub != 0 {
 			a.TailCallRecord(int(p.imm))
 			return nil
@@ -1182,3 +1191,5 @@ func (arm64BaselineArch) jumpTableRegisters(e *baselineEngine, sel int8) (int8, 
 	temporary := e.freeJumpTableRegister(regBit(index))
 	return index, temporary, temporary >= 0
 }
+
+const arm64DirectTail = 0xff // pkTailCall after a separate frame leave, imm is the symbol index + 1

@@ -868,3 +868,15 @@ func (e *ByteAssembler) DecrementNoFlags(d, s backend.Register) {
 
 	e.words = append(e.words, 0xd1000400|uint32(s)<<5|uint32(d))
 }
+
+// CallSymbol emits a direct call to symbol name with a PC-relative relocation.
+func (e *ByteAssembler) CallSymbol(name string) {
+	if !e.require(name != "") {
+		return
+	}
+	e.branchSymbol(name, 0x94000000)
+}
+func (e *ByteAssembler) branchSymbol(name string, opcode uint32) {
+	e.relocations = append(e.relocations, machine.Relocation{Symbol: name, Offset: len(e.words) * 4, Encoding: machine.RelocARM64Branch26})
+	e.words = append(e.words, opcode)
+}

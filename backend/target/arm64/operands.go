@@ -52,6 +52,7 @@ const (
 // every opcode, as machine.Visit does.
 var operandFields = [...]operandField{
 	machine.OpConst:            fieldA | fieldImm | fieldBits,
+	machine.OpCallSymbol:       fieldSymbol,
 	machine.OpSymbol:           fieldA | fieldSymbol,
 	machine.OpMove:             fieldsAB,
 	machine.OpBinary:           fieldsABC | fieldBits | fieldArithmetic | fieldPreserveFlags,
@@ -132,7 +133,7 @@ var operandFields = [...]operandField{
 	// Prefetch (§10).
 	machine.OpPrefetch: fieldA | fieldImm,
 	// Tail calls (§9).
-	machine.OpTailCall:  fieldImm,
+	machine.OpTailCall:  fieldImm | fieldSymbol,
 	machine.OpJumpTable: fieldsAB | fieldTable,
 	// w7 cmp
 	machine.OpCompareSet:   fieldsABC | fieldBits | fieldCondition,

@@ -21,6 +21,15 @@ func (e *ByteAssembler) CallCInstruction(i machine.Instruction) {
 	if !e.require(i.Imm <= 8) {
 		return
 	}
+	if i.Op == machine.OpCallSymbol {
+		if i.Imm == 0 {
+			e.code = append(e.code, 0x31, 0xc0)
+		} else {
+			e.code = append(e.code, 0xb8, byte(i.Imm), 0, 0, 0)
+		}
+		e.CallSymbol(i.Symbol)
+		return
+	}
 	if i.Imm == 0 {
 		e.CallC()
 		return
@@ -38,5 +47,9 @@ func (e *TextAssembler) CallCInstruction(i machine.Instruction) {
 	} else {
 		e.line(5, "mov EAX, %d", i.Imm)
 	}
-	e.line(3, "call R11")
+	if i.Op == machine.OpCallSymbol {
+		e.line(5, "call <%s>", i.Symbol)
+	} else {
+		e.line(3, "call R11")
+	}
 }

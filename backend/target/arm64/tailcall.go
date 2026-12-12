@@ -23,6 +23,10 @@ func (e *ByteAssembler) TailCall(i machine.Instruction) error {
 	if i.Imm != 0 {
 		e.FrameLeave(int(i.Imm))
 	}
+	if i.Symbol != "" {
+		e.branchSymbol(i.Symbol, 0x14000000)
+		return nil
+	}
 	e.words = append(e.words, 0xD61F0200) // BR X16
 	return nil
 }
@@ -34,6 +38,10 @@ func (e *TextAssembler) TailCall(i machine.Instruction) error {
 	if i.Imm != 0 {
 		e.FrameLeave(int(i.Imm))
 	}
-	e.line("br X16")
+	if i.Symbol != "" {
+		e.line("b <%s>", i.Symbol)
+	} else {
+		e.line("br X16")
+	}
 	return nil
 }

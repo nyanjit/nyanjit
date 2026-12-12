@@ -141,14 +141,14 @@ var opcodeNames = []string{
 	// Split prologue operations.
 	"OpStackCheck", "OpMoreStack",
 	// Hints.
-	"OpHint",
+	"OpHint", "OpCallSymbol",
 }
 
 func TestOpcodeNamesCoverMachine(t *testing.T) {
 	if !machine.Opcode(len(opcodeNames)-1).Valid() || machine.Opcode(len(opcodeNames)).Valid() {
 		t.Fatalf("opcodeNames has %d entries; update it with machine.Opcode", len(opcodeNames))
 	}
-	if machine.OpHint != machine.Opcode(len(opcodeNames)-1) || machine.OpFrameEnter != 31 {
+	if machine.OpCallSymbol != machine.Opcode(len(opcodeNames)-1) || machine.OpFrameEnter != 31 {
 		t.Fatal("opcodeNames order differs from machine.Opcode")
 	}
 }

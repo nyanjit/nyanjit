@@ -622,3 +622,11 @@ func memoryDataName(r backend.Register, width uint8) string {
 	}
 	return registerName(xnOrZR, uint32(r), width)
 }
+
+// CallSymbol emits a direct call to symbol name with a PC-relative relocation.
+func (e *TextAssembler) CallSymbol(name string) {
+	if !e.valid(func(enc *ByteAssembler) { enc.CallSymbol(name) }) {
+		return
+	}
+	e.line("bl <%s>", name)
+}

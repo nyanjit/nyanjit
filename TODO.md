@@ -2721,7 +2721,9 @@ findings (its TestCodeQuality yardstick), scheduled by the user:
   nyanvm's B2 and B7;
 - peepholes: B4 subs flag reuse, B8 ubfx, B9 tbz, Add(x, 0);
 - B3 loop-invariant values spilled on back edges;
-- H1 direct calls and adrp+add for same-object symbols (a design round).
+- H1 [direct symbol calls](README.md#direct-calls-in-object-code) are
+  implemented for external code on arm64, amd64 and 386. The separate
+  arm64 adrp+add data-address form remains open.
 
 ## Go releases (2026-12-10)
 

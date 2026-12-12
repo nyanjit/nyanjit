@@ -468,3 +468,11 @@ func (e *TextAssembler) WithCPU(p abi.ResolvedCPU) *TextAssembler {
 	}
 	return e
 }
+
+// CallSymbol emits a direct call to symbol name with a PC-relative relocation.
+func (e *TextAssembler) CallSymbol(name string) {
+	if !e.valid(func(enc *ByteAssembler) { enc.CallSymbol(name) }) {
+		return
+	}
+	e.line(5, "call <%s>", name)
+}

@@ -539,10 +539,14 @@ func (x amd64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 		if ir.Opcode(p.sub) == ir.OpCallGo {
 			return 3
 		}
+		n := 5
+		if p.w != 0 {
+			n += 3
+		} // MOV EAX, imm32 instead of XOR
 		if p.imm != 0 {
-			return 8 // MOV EAX, imm32 sets AL
-		}
-		return 5
+			n += 2
+		} // rel32 instead of R11
+		return n
 	case pkSyscall:
 		return 2
 	case pkRet:
@@ -1070,7 +1074,9 @@ func amd64EncodeOne(e *baselineEngine, a amd64Encoder, p *bPhys, pc int, labels 
 		if ir.Opcode(p.sub) == ir.OpCallGo {
 			a.CallGo()
 		} else if p.imm != 0 {
-			a.CallCInstruction(machine.Instruction{Op: machine.OpCallC, Imm: p.imm})
+			a.CallCInstruction(machine.Instruction{Op: machine.OpCallSymbol, Symbol: e.symbols[p.imm-1], Imm: uint64(p.w)})
+		} else if p.w != 0 {
+			a.CallCInstruction(machine.Instruction{Op: machine.OpCallC, Imm: uint64(p.w)})
 		} else {
 			a.CallC()
 		}

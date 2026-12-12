@@ -169,6 +169,11 @@ func PhysicalSizeWithCPU(ins machine.Instruction, stack abi.StackPractice, profi
 		return size
 	case machine.OpConst:
 		return ConstantSize(ins.A, ins.Imm)
+	case machine.OpCallSymbol:
+		if ins.Symbol == "" {
+			return 0
+		}
+		return 5
 	case machine.OpSymbol:
 		return 10
 	case machine.OpMove:

@@ -606,6 +606,7 @@ jumps to the target, so the callee returns to this function's caller.
 
 | Opcode | Example | Bytes | Constraints |
 | --- | --- | --- | --- |
+| `OpCallSymbol` | `Sym=callee` | 5 | CALL rel32 with a `Reloc386PCRel32` relocation at the displacement. |
 | `OpTailCall` | `Imm=0` | 2 | `jmp EAX`. |
 | `OpTailCall` | `Imm=32` | 9 | `add ESP, 16; pop EBP; pop EDI; pop ESI; pop EBX; jmp EAX`: the frame includes the callee-saved pushes. |
 | `OpTailCall` | `Imm=48 Disp=2` | 24 | C arguments are stack words: each of the Disp outgoing words at `[ESP + 4k]` is copied through ECX to the incoming word at `[ESP + Imm + 4 + 4k]` before the frame is left. |

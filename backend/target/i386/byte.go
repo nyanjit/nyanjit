@@ -563,3 +563,12 @@ func scaleField(scale uint64) byte {
 	}
 	return 0
 }
+
+// CallSymbol emits a direct call to symbol name with a PC-relative relocation.
+func (e *ByteAssembler) CallSymbol(name string) {
+	if !e.require(name != "") {
+		return
+	}
+	e.relocations = append(e.relocations, machine.Relocation{Symbol: name, Offset: len(e.code) + 1, Encoding: machine.Reloc386PCRel32})
+	e.code = append(e.code, 0xe8, 0, 0, 0, 0)
+}

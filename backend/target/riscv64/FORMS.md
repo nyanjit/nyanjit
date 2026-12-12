@@ -442,6 +442,7 @@ jumps to the target, so the callee returns to this function's caller.
 
 | Opcode | Example | Bytes | Constraints |
 | --- | --- | --- | --- |
+| `OpCallSymbol` | `Sym=callee` | unsupported | No direct symbol call encoding. |
 | `OpTailCall` | `Imm=0` | 4 | `jalr x0, 0(t6)`. |
 | `OpTailCall` | `Imm=32` | 12 | `ld ra, 0(sp); addi sp, sp, 32; jalr x0, 0(t6)`. |
 | `OpTailCall` | `Imm=2097152` | rejected | Frame adjustments are bounded to 1 MiB. |

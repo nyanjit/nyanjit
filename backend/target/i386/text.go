@@ -414,3 +414,12 @@ func (e *TextAssembler) JumpIf(condition op.BranchCondition, target int) {
 	e.record("%s 0x%x", mnemonic, target)
 	e.ByteAssembler.JumpIf(condition, target)
 }
+
+// CallSymbol emits a direct call to symbol name with a PC-relative relocation.
+func (e *TextAssembler) CallSymbol(name string) {
+	if !e.require(name != "") {
+		return
+	}
+	e.record("call <%s>", name)
+	e.ByteAssembler.CallSymbol(name)
+}

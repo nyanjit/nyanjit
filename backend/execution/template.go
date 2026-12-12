@@ -64,7 +64,8 @@ func (t *Template) Relocations() []machine.Relocation {
 // Bytes returns a linked copy of the code for use without a mapping address.
 // Code-relative references (386 floating-point literals, and the address of
 // a table embedded in 386 code) return machine.ErrCodeBaseRequired; use
-// LinkAt for those. A symbol without a
+// LinkAt for those. PC-relative calls and branches retain zero displacement
+// for an object writer and still require symbol bindings. A symbol without a
 // binding returns machine.ErrUnboundSymbol, and a zero binding or a nil
 // Template backend.ErrInvalidFunction. The bytes take no share of the
 // template's Finalizers: keep the program they came from, and so its
@@ -82,7 +83,8 @@ func (t *Template) Bytes(symbols Symbols) ([]byte, error) {
 
 // LinkAt returns a copy of the code linked to run at base. The caller must
 // place the bytes at base without moving them. Its errors are those of Bytes,
-// except machine.ErrCodeBaseRequired. Like Bytes, it takes no share of the
+// except machine.ErrCodeBaseRequired. An unaligned or out-of-range direct
+// branch returns backend.ErrInvalidFunction. Like Bytes, it takes no share of the
 // template's Finalizers.
 func (t *Template) LinkAt(symbols Symbols, base uint64) ([]byte, error) {
 	if t == nil {
@@ -108,7 +110,8 @@ func (t *Template) resolveSymbols(symbols Symbols) (map[string]uint64, error) {
 }
 
 // Bind links symbols, maps the code, and registers its Go frame if required.
-// Templates for external code return ErrExternalCallOnly. Bind returns the
+// PC-relative symbol relocations return ErrInvalidCodeOptions. Other
+// external templates return ErrExternalCallOnly. Bind returns the
 // linking errors of Bytes; backend.ErrInvalidFunction for a Go call target
 // symbol without a binding or a frame the Go runtime rejects; ErrUnsupported
 // when Go-managed code cannot be registered with this Go runtime or native
@@ -157,6 +160,12 @@ func (t *Template) prepare(bindings Symbols) (mapping, error) {
 func (t *Template) link(bindings Symbols) ([]byte, CodeOptions, FrameRegistrar, []machine.Relocation, error) {
 	if t == nil {
 		return nil, CodeOptions{}, nil, nil, backend.ErrInvalidFunction
+	}
+	for _, r := range t.relocations {
+		switch r.Encoding {
+		case machine.RelocARM64Branch26, machine.RelocAMD64PCRel32, machine.Reloc386PCRel32:
+			return nil, CodeOptions{}, nil, nil, ErrInvalidCodeOptions
+		}
 	}
 	if t.options.External {
 		return nil, CodeOptions{}, nil, nil, ErrExternalCallOnly

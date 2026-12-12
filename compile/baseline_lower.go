@@ -28,7 +28,7 @@ const (
 	pkJump                    // to label imm
 	pkJumpIf                  // to label imm if condition sub
 	pkJumpIfLong              // the long form of pkJumpIf
-	pkCall                    // indirect call through the call target register; sub: the IR call opcode
+	pkCall                    // sub: IR call opcode, w: FP argument count, imm: direct symbol index + 1 or zero for indirect
 	pkSyscall                 // system call
 	pkFrameEnter              // imm: frame bytes; sub 1: the AAPCS64 frame record (arm64)
 	pkFrameLeave              // imm: frame bytes; sub 1: the AAPCS64 frame record (arm64)
@@ -674,7 +674,14 @@ func (e *baselineEngine) call(i uint32, r *bRec) error {
 		pinned = a.pinned & over & bankMaskGP
 		e.pinnedAround(pkSpill, pinned)
 	}
+	direct := uint64(0)
+	if !bridge && r.op == ir.OpCallC {
+		direct = e.directSymbol(args[0])
+	}
 	for k, v := range args {
+		if k == 0 && direct != 0 {
+			continue
+		}
 		if floats != 0 {
 			e.addFloatMove(int16(dsts[k]), v, e.floatMoveFlags(dsts[k], v, true))
 		} else {
@@ -710,11 +717,8 @@ func (e *baselineEngine) call(i uint32, r *bRec) error {
 			return err
 		}
 		e.put(bPhys{k: pkCall, sub: uint8(ir.OpCallGo)})
-	} else if r.op == ir.OpCallC && floats != 0 {
-		// imm counts the FP argument registers (amd64 AL).
-		e.put(bPhys{k: pkCall, sub: uint8(r.op), imm: uint64(floats.arguments())})
 	} else {
-		e.put(bPhys{k: pkCall, sub: uint8(r.op)})
+		e.put(bPhys{k: pkCall, sub: uint8(r.op), w: uint8(floats.arguments()), imm: direct})
 	}
 	// A system call pushes nothing and keeps the link register, so it needs
 	// no call frame.
@@ -2214,4 +2218,17 @@ func (e *baselineEngine) leavesLowOnly(blk *bBlock, i uint32) bool {
 	}
 	a.stack = work[:0]
 	return ok
+}
+
+// directSymbol returns a one-based symbol index. A load from a slot
+// remains an indirect call, even when its address is a symbol.
+func (e *baselineEngine) directSymbol(v uint32) uint64 {
+	if !e.f.PCRelativeSymbols || (e.archID != archARM64 && e.archID != archAMD64 && e.target.architecture != "386") || !e.isConst(v) {
+		return 0
+	}
+	r := &e.recs[v]
+	if r.fl&rfSymbol == 0 || e.embedsTable(r.imm) {
+		return 0
+	}
+	return r.imm + 1
 }

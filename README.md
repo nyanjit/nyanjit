@@ -350,7 +350,7 @@ See [CPU profiles](docs/cpu-profiles.md) for ISA selection and [backend parity](
 | `compile.ContextNative` (default) | anywhere, through `Code.Call` | none |
 | `compile.ContextForeign` | a C call in a foreign (non-Go-managed) thread context | C functions |
 | `compile.ContextGoManaged` | a Go-managed call chain (a Go call, or a C entry reached through a Go runtime callback) | Go functions directly, C functions through the runtime gateway. The frame is registered with the Go runtime when bound; generated values must be pointer-free (`AssumePointerFree`). |
-| `compile.ContextExternal` | outside this process, for example from an executable file | system calls and C calls to symbols resolved when linking. `Bind` returns `ErrExternalCallOnly`; use `Bytes` or `LinkAt`. Its template encodes for any target and CPU profile, and carries the table inline math reads in its own code. |
+| `compile.ContextExternal` | outside this process, for example from an executable file | system calls and C calls to symbols resolved when linking. Use `Bytes` or `LinkAt`. `Bind` returns `ErrInvalidCodeOptions` for [direct branch relocations](#direct-calls-in-object-code) and `ErrExternalCallOnly` otherwise. Its template encodes for any target and CPU profile, and carries the table inline math reads in its own code. |
 
 #### Argument and result words
 
@@ -584,6 +584,31 @@ When the program calls C from Go-managed code, the listing has two forms:
 
 - **At bind or link time:** `template.Bind(execution.Symbols{"puts": addr})` patches the relocations, so one template can be bound to different addresses.
 - **At compile time:** `compile.Func{Constants: map[string]uint64{"k": 7}}` substitutes the value before lowering. The generated code can then specialise on it, for example by using an immediate operand or folding an address.
+
+#### Direct calls in object code
+
+For an external function, set `compile.Func.PCRelativeSymbols` to true
+and pass the bare symbol to the call, for example
+`b.CallC(b.Symbol("mix"), x)`. Both shared-engine tiers can emit a direct
+call on arm64, amd64 and 386. Arm64 also supports direct C tail branches.
+Loading a function pointer from a symbol slot still gives an indirect call.
+Other targets keep their usual call sequences. The option requires
+`compile.ContextExternal`. If lowering needs the SSA pipeline, it returns
+`compile.ErrUnsupported`.
+
+An object writer can use `Template.Bytes` with nonzero symbol bindings.
+The branch displacements stay zero for the linker. Use
+`Template.Relocations` to locate each field.
+
+| Encoding | Offset | Displacement |
+|---|---|---|
+| `machine.RelocARM64Branch26` | Start of BL or B | Signed 26-bit word displacement from the instruction |
+| `machine.RelocAMD64PCRel32`, `machine.Reloc386PCRel32` | Start of the four-byte field | Signed byte displacement from the end of the field |
+
+For a known load address, `Template.LinkAt` resolves the branches and
+rejects unreachable or misaligned targets with `backend.ErrInvalidFunction`.
+A template with direct branch relocations rejects `Bind` and `BindIn` with
+`execution.ErrInvalidCodeOptions`. Leave the option off for JIT binding.
 
 ### Errors
 

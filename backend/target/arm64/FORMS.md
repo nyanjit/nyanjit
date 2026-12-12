@@ -612,6 +612,8 @@ jumps to the target, so the callee returns to this function's caller.
 
 | Opcode | Example | Bytes | Constraints |
 | --- | --- | --- | --- |
+| `OpCallSymbol` | `Sym=callee` | 4 | BL with a `RelocARM64Branch26` relocation at the instruction. |
+| `OpTailCall` | `Imm=0 Sym=callee` | 4 | B with a `RelocARM64Branch26` relocation. A nonzero valid Imm leaves the frame first, as for BR X16. |
 | `OpTailCall` | `Imm=0` | 4 | `BR X16`. LR stays the caller's return address. |
 | `OpTailCall` | `Imm=32` | 12 | `LDUR X29, [SP, #-8]; LDR X30, [SP], #32; BR X16`: the frame restores FP and LR first. |
 | `OpTailCall` | `Imm=4096` | 20 | A frame above 240 bytes reloads LR, then adds to SP in steps. |

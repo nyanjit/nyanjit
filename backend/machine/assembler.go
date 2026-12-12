@@ -534,6 +534,12 @@ func Visit(ins Instruction, assembler Assembler) error {
 		assembler.StoreOffset(ins.A, ins.B, ins.Disp)
 	case OpSyscall:
 		assembler.Syscall()
+	case OpCallSymbol:
+		v, ok := assembler.(interface{ CallSymbol(string) })
+		if !ok {
+			return ErrUnsupportedOperation
+		}
+		v.CallSymbol(ins.Symbol)
 	case OpCallC:
 		// Imm counts the FP argument registers a call uses (amd64 AL).
 		if v, ok := assembler.(interface{ CallCInstruction(Instruction) }); ok {

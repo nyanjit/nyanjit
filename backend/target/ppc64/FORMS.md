@@ -574,6 +574,7 @@ jumps to the target, so the callee returns to this function's caller.
 
 | Opcode | Example | Bytes | Constraints |
 | --- | --- | --- | --- |
+| `OpCallSymbol` | `Sym=callee` | unsupported | No direct symbol call encoding. |
 | `OpTailCall` | `Imm=0` | 8 | `mtctr r12; bctr`: r12 holds the callee's global entry. The original caller restores its TOC after its indirect call returns. |
 | `OpTailCall` | `Imm=32` | 24 | The frame is left as `OpFrameLeave` leaves it, restoring LR and r2, first. |
 | `OpTailCall` | `Imm=24` | rejected | Frames are 16-byte multiples. |

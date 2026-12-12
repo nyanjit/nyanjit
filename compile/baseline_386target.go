@@ -462,8 +462,14 @@ func (i386BaselineArch) call(e *baselineEngine, i uint32, r *bRec) error {
 		}
 		off += 4 * uint64(i386Words(e, v))
 	}
-	e.load(x86EAX, args[0])
-	e.put(bPhys{k: pkCall})
+	var direct uint64
+	if r.op == ir.OpCallC {
+		direct = e.directSymbol(args[0])
+	}
+	if direct == 0 {
+		e.load(x86EAX, args[0])
+	}
+	e.put(bPhys{k: pkCall, imm: direct})
 	a.hasCall, a.flags = true, true
 	a.used |= clobber | i386Temps | regBit(x86X0) | regBit(x86X2)
 	for m := clobber & e.m.allocatable; m != 0; m &= m - 1 {
@@ -915,6 +921,9 @@ func (i386BaselineArch) size(e *baselineEngine, p *bPhys) int {
 	case pkJumpIf, pkJumpIfLong:
 		return 6
 	case pkCall, pkSyscall:
+		if p.k == pkCall && p.imm != 0 {
+			return 5
+		}
 		return 2
 	case pkFrameEnter:
 		p.w = uint8(i386CallArea(e) / 4)
@@ -1088,6 +1097,7 @@ type i386Asm interface {
 	NarrowMemory(machine.Instruction) error
 	Atomic(machine.Instruction) error
 	Barrier(machine.Barrier) error
+	CallSymbol(string)
 	CallC()
 	Syscall()
 	X87Result(machine.Instruction) error
@@ -1382,7 +1392,11 @@ func (x *i386Enc) one(e *baselineEngine, p *bPhys, pc int, labels []int32) error
 		}
 		a.JumpIf(c, target)
 	case pkCall:
-		a.CallC()
+		if p.imm != 0 {
+			a.CallSymbol(e.symbols[p.imm-1])
+		} else {
+			a.CallC()
+		}
 	case pkSyscall:
 		a.Syscall()
 	case pkFrameEnter:

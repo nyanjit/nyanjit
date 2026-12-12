@@ -13769,3 +13769,19 @@ allocation bound outside race builds. In five non-race runs the second
 large compile allocated 722,672 B after 15 small compiles and 14,759,776 B
 after 40. Changing the decay divisor to 8 or 128 in scratch copies caused
 the new test to detect premature eviction and excessive retention.
+
+## 2026-12-12 — H1 direct symbol calls in external code
+
+The shared engine can emit direct calls to unresolved C symbols on
+arm64, amd64 and 386 with Func.PCRelativeSymbols. Arm64 also restores
+the frame before a direct tail branch. Slot loads stay indirect. Keep
+the option off for JIT binding because the mapping address and branch
+reach are unknown. Bytes leaves zero displacements for object writers.
+LinkAt validates the instruction, displacement, alignment and address
+range. SSA refuses the option. Data-address relaxation remains separate.
+
+The encoding-size test caught a default four-byte size on riscv64 for
+the unsupported call. The i386 flag oracle now accounts for the callee's
+clobbers. Direct linking and execution passed on arm64 and under QEMU
+on amd64 and 386. The original comparison with the option off matched
+248,724 listing and report rows at 98e71c1.

@@ -15,6 +15,7 @@ var ErrCodeBaseRequired = errors.New("nyanjit: code base is required to link loc
 
 // LinkRelocations copies machine bytes and patches every symbol load.
 // External symbol bindings must be nonzero; zero returns backend.ErrInvalidFunction.
+// Direct branches retain their zero displacement for an object writer.
 // A code-base relocation returns ErrCodeBaseRequired; use LinkRelocationsAt.
 func LinkRelocations(code []byte, relocations []Relocation, bindings map[string]uint64) ([]byte, error) {
 	return linkRelocations(code, relocations, bindings, nil)
@@ -77,6 +78,10 @@ func linkRelocations(code []byte, relocations []Relocation, bindings map[string]
 		}
 		used[relocation.Symbol] = true
 		switch relocation.Encoding {
+		case RelocARM64Branch26, RelocAMD64PCRel32, Reloc386PCRel32:
+			if !linkBranch(linked, relocation, value, base) {
+				return nil, backend.ErrInvalidFunction
+			}
 		case Reloc386WideImmediate:
 			if relocation.Offset < 0 || relocation.Offset > len(linked)-10 ||
 				linked[relocation.Offset]&0xf8 != 0xb8 || linked[relocation.Offset+5]&0xf8 != 0xb8 {
@@ -202,4 +207,51 @@ func linkRelocations(code []byte, relocations []Relocation, bindings map[string]
 		}
 	}
 	return linked, nil
+}
+
+// linkBranch checks even unresolved object sites. Compute distance in
+// unsigned arithmetic before narrowing so wrapping across address zero
+// cannot turn an unreachable target into a nearby one.
+func linkBranch(code []byte, r Relocation, target uint64, base *uint64) bool {
+	off := r.Offset
+	if off < 0 || off > len(code)-4 || r.Symbol == "" {
+		return false
+	}
+	word := binary.LittleEndian.Uint32(code[off:])
+	pc, limit := uint64(off), uint64(1<<31)
+	arm := r.Encoding == RelocARM64Branch26
+	if arm {
+		if off%4 != 0 || word&^0x80000000 != 0x14000000 {
+			return false
+		}
+		limit = 1 << 27
+	} else {
+		if off == 0 || (code[off-1] != 0xe8 && code[off-1] != 0xe9) || word != 0 {
+			return false
+		}
+		pc += 4
+	}
+	if base == nil {
+		return true
+	}
+	maxAddress := ^uint64(0)
+	if r.Encoding == Reloc386PCRel32 {
+		maxAddress = 1<<32 - 1
+	}
+	if target > maxAddress || *base > maxAddress-uint64(len(code)-1) || pc > maxAddress-*base {
+		return false
+	}
+	pc += *base
+	if target >= pc && target-pc >= limit || target < pc && pc-target > limit {
+		return false
+	}
+	d := uint32(target - pc)
+	if arm {
+		if (target|pc)&3 != 0 {
+			return false
+		}
+		d = word | (d>>2)&0x3ffffff
+	}
+	binary.LittleEndian.PutUint32(code[off:], d)
+	return true
 }
