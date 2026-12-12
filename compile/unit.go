@@ -363,10 +363,18 @@ func (u *Unit) ListingSymbolic() (string, error) {
 // (LimitArguments) for too many entry parameters.
 func (u *Unit) RegisterScopes() ([]ScopeRegisterUsage, error) {
 	if u != nil && u.baseline != nil {
-		if u.baseline.program == nil {
+		input := u.baseline.program
+		if u.baseline.source != nil {
+			sealed, err := u.baseline.source.sealCopy()
+			if err != nil {
+				return nil, invalidSource(err)
+			}
+			input = sealed
+		}
+		if input == nil {
 			return nil, unsupportedf("RegisterScopes of a TierBaseline unit")
 		}
-		program, err := resolveInput(u.baseline.program, architecturePointerBits(u.baseline.architecture), u.baseline.constants)
+		program, err := resolveInput(input, architecturePointerBits(u.baseline.architecture), u.baseline.constants)
 		if err != nil {
 			return nil, err
 		}

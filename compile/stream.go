@@ -74,6 +74,7 @@ func NewStream(t Target, f Func) (*Stream, error) {
 		if engine, err := newBaselineEngine(t.resolved(), f); err == nil {
 			engine.wholeProgram = true
 			s.baseline = engine
+			s.recorder.compact = true
 			// While the engine lowers, its checker stands in for the
 			// recording's validation.
 			s.check = getStreamChecker()
@@ -230,9 +231,14 @@ func (s *Stream) optimizedUnit() (*Unit, error) {
 func (s *Stream) checkedUnit() (*Unit, error) {
 	err := s.check.finish()
 	s.releaseCheck()
-	var program *ir.Program
+	var source *streamSource
 	if err == nil {
-		program, err = s.recorder.program()
+		source = new(streamSource)
+		err = s.recorder.assemble(&source.program)
+		if err == nil {
+			source.rows = recorded(&s.recorder.rows)
+			source.full = recorded(&s.recorder.full)
+		}
 	}
 	putSegmentRecorder(s.recorder)
 	s.recorder = nil
@@ -245,10 +251,10 @@ func (s *Stream) checkedUnit() (*Unit, error) {
 	s.baseline.recycle()
 	s.baseline = nil
 	if err == nil && !u.baseline.exceedsGoroutineStack(s.f) {
-		u.baseline.program, u.baseline.constants = program, s.f.Constants
+		u.baseline.source, u.baseline.constants = source, s.f.Constants
 		return u, nil
 	}
-	sealed, err := ir.SealOwned(program)
+	sealed, err := ir.SealOwned(source.expand())
 	if err != nil {
 		return nil, invalidSource(err)
 	}
@@ -264,6 +270,11 @@ func (s *Stream) checkedUnit() (*Unit, error) {
 // the program owns, or takes the large ones, and putSegmentRecorder clears
 // them for the next Stream.
 type segmentRecorder struct {
+	// Forced SSA uses instructions directly. When the engine starts,
+	// keep rows even if it later refuses a segment.
+	compact      bool
+	rows         []sourceRow
+	full         []ir.Instruction
 	instructions []ir.Instruction
 	variables    []ir.Variable
 	exits        []ir.ScopeExit
@@ -296,10 +307,11 @@ func getSegmentRecorder() *segmentRecorder { return segmentRecorders.Get().(*seg
 // putSegmentRecorder clears r's references into the finished program and
 // pools its tables, unless one has grown past scratchBufferLimit.
 func putSegmentRecorder(r *segmentRecorder) {
-	if bufferBytes(r.instructions) > scratchBufferLimit || bufferBytes(r.steps) > scratchBufferLimit ||
+	if bufferBytes(r.rows) > scratchBufferLimit || bufferBytes(r.full) > scratchBufferLimit || bufferBytes(r.instructions) > scratchBufferLimit || bufferBytes(r.steps) > scratchBufferLimit ||
 		bufferBytes(r.variables) > scratchBufferLimit || bufferBytes(r.exits) > scratchBufferLimit {
 		return
 	}
+	clear(r.full)
 	clear(r.instructions)
 	clear(r.variables)
 	clear(r.exits)
@@ -311,7 +323,7 @@ func putSegmentRecorder(r *segmentRecorder) {
 		r.types[i] = r.types[i][:0]
 	}
 	*r = segmentRecorder{
-		instructions: r.instructions[:0], variables: r.variables[:0], exits: r.exits[:0], steps: r.steps[:0],
+		rows: r.rows[:0], full: r.full[:0], instructions: r.instructions[:0], variables: r.variables[:0], exits: r.exits[:0], steps: r.steps[:0],
 		bindings: r.bindings[:0], segmentStart: r.segmentStart[:0], labelScope: r.labelScope[:0],
 		scopes: r.scopes[:0], varSegment: r.varSegment[:0], stackAreas: r.stackAreas[:0], types: r.types, known: r.known,
 	}
@@ -343,8 +355,8 @@ func recorded[T any](table *[]T) []T {
 }
 
 func (r *segmentRecorder) segment(seg *ir.Segment) error {
-	if seg.Base != len(r.instructions) {
-		return segmentError(seg.Base, "segment base %d does not continue at %d", seg.Base, len(r.instructions))
+	if seg.Base != r.length() {
+		return segmentError(seg.Base, "segment base %d does not continue at %d", seg.Base, r.length())
 	}
 	if seg.Step.IsLabel {
 		return segmentError(-1, "segment step is a label step")
@@ -379,18 +391,18 @@ func (r *segmentRecorder) segment(seg *ir.Segment) error {
 		r.steps = append(r.steps, ir.ControlStep{IsLabel: true, Label: int(l)})
 	}
 	r.segmentStart = append(r.segmentStart, seg.Base)
-	start := len(r.instructions)
-	r.instructions = append(r.instructions, seg.Code...)
+	if r.compact {
+		r.rows = slices.Grow(r.rows, len(seg.Code))
+		r.rows = r.rows[:seg.Base+len(seg.Code)]
+	} else {
+		r.instructions = append(r.instructions, seg.Code...)
+	}
 	for i := range seg.Code {
-		ins := &r.instructions[start+i]
-		// Clone's copies: Args share the recorder's int chunks.
-		ins.Args = r.ownedInts(ins.Args)
-		if ins.Data != nil {
-			ins.Data = append([]byte(nil), ins.Data...)
-		}
-		if ins.Effect != nil {
-			effect := ins.Effect.Clone()
-			ins.Effect = &effect
+		ins := &seg.Code[i]
+		if r.compact {
+			r.record(&r.rows[seg.Base+i], ins)
+		} else {
+			r.own(&r.instructions[seg.Base+i])
 		}
 		switch ins.Op {
 		case ir.OpScopeEnter:
@@ -443,19 +455,26 @@ func (r *segmentRecorder) sealed() (*ir.SealedProgram, error) {
 // program builds the recorded program, with the recorder's instruction,
 // Var, scope-exit, stack-area and step tables taken or copied (recorded).
 func (r *segmentRecorder) program() (*ir.Program, error) {
+	p := new(ir.Program)
+	if err := r.assemble(p); err != nil {
+		return nil, err
+	}
+	if r.compact {
+		p.Instructions = expandRows(r.rows, r.full)
+	} else {
+		p.Instructions = recorded(&r.instructions)
+	}
+	return p, nil
+}
+
+// assemble runs every remaining check and builds the program metadata.
+// Only instruction materialization may be deferred beyond Unit.
+func (r *segmentRecorder) assemble(p *ir.Program) error {
 	if r.segments == 0 {
-		return nil, fmt.Errorf("function has no segments: %w", ErrInvalidFunction)
+		return fmt.Errorf("function has no segments: %w", ErrInvalidFunction)
 	}
-	arity := 0
-	for i := range r.instructions {
-		if r.instructions[i].Op == ir.OpParam {
-			arity++
-		}
-	}
-	p := &ir.Program{
-		Instructions: recorded(&r.instructions), Variables: recorded(&r.variables), ScopeExits: recorded(&r.exits),
-		Result: -1, StackAreas: recorded(&r.stackAreas),
-	}
+	p.Variables, p.ScopeExits = recorded(&r.variables), recorded(&r.exits)
+	p.Result, p.StackAreas = -1, recorded(&r.stackAreas)
 	if len(r.paramTypes) != 0 {
 		p.ParameterTypes = r.paramTypes
 		// Typed parameters embed this process's Go layouts (segments do not
@@ -470,11 +489,11 @@ func (r *segmentRecorder) program() (*ir.Program, error) {
 	// Captures declared after their scope's entry segment extend its Args.
 	for v := range p.Variables {
 		variable := &p.Variables[v]
-		if !variable.Immutable || variable.Declaration < 0 || variable.Declaration >= len(p.Instructions) {
+		if !variable.Immutable || variable.Declaration < 0 || variable.Declaration >= r.length() {
 			continue
 		}
-		enter := &p.Instructions[variable.Declaration]
-		if enter.Op != ir.OpScopeEnter || r.varSegment[v] <= r.segmentOf(variable.Declaration) {
+		enter := r.scopeEntry(variable.Declaration)
+		if enter == nil || enter.Op != ir.OpScopeEnter || r.varSegment[v] <= r.segmentOf(variable.Declaration) {
 			continue
 		}
 		enter.Args = append(enter.Args, variable.Initial...)
@@ -482,10 +501,10 @@ func (r *segmentRecorder) program() (*ir.Program, error) {
 	if term := r.steps[len(r.steps)-1].Term; r.segments == 1 && !r.firstLabels && term != ir.TermTailCall && term != ir.TermResume {
 		step := r.steps[len(r.steps)-1]
 		if step.Term != ir.TermReturn {
-			return nil, segmentError(-1, "a function of one segment must return")
+			return segmentError(-1, "a function of one segment must return")
 		}
 		p.Result, p.ResultParts = step.Result, step.ResultParts
-		return p, nil
+		return nil
 	}
 	n := len(r.bindings)
 	var steps []ir.ControlStep
@@ -502,7 +521,7 @@ func (r *segmentRecorder) program() (*ir.Program, error) {
 	}
 	for l := 0; l < n; l++ {
 		if r.bindings[l] == 0 {
-			return nil, fmt.Errorf("label %d is unbound: %w", l, ErrInvalidFunction)
+			return fmt.Errorf("label %d is unbound: %w", l, ErrInvalidFunction)
 		}
 	}
 	tables := make([]int, 2*n)
@@ -540,8 +559,11 @@ func (r *segmentRecorder) program() (*ir.Program, error) {
 			blockLabels = append(blockLabels, step.Label)
 			continue
 		}
-		for pos := step.Start; pos < step.End && pos < len(p.Instructions); pos++ {
-			ins := &p.Instructions[pos]
+		for pos := step.Start; pos < step.End && pos < r.length(); pos++ {
+			if r.compact && r.rows[pos].op != ir.OpLabelParam {
+				continue
+			}
+			ins := r.at(pos)
 			if ins.Op != ir.OpLabelParam || ins.Imm > 1<<20 {
 				continue
 			}
@@ -556,8 +578,8 @@ func (r *segmentRecorder) program() (*ir.Program, error) {
 			return
 		}
 		for i, a := range args {
-			if a >= 0 && a < len(p.Instructions) {
-				setType(l, i, p.Instructions[a].ValueType(), false)
+			if a >= 0 && a < r.length() {
+				setType(l, i, r.at(a).ValueType(), false)
 			}
 		}
 		if len(args) > len(types[l]) {
@@ -612,7 +634,7 @@ func (r *segmentRecorder) program() (*ir.Program, error) {
 		control.ParamBits[l] = bitArena[start:len(bitArena):len(bitArena)]
 	}
 	p.Control = control
-	return p, nil
+	return nil
 }
 
 // segmentOf returns the index of the segment holding instruction pos.

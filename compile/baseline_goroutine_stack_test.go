@@ -45,6 +45,15 @@ func TestOptimizedGoroutineStackFrameFallsBack(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if tier == compile.TierOptimized {
+			streamed, err := streamUnit(target, p, compile.Func{ABI: abi.C, Context: context, Stack: stack})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := streamed.Listing(); err != nil || got != listing {
+				t.Fatalf("Stream stack retry disagrees with Lower: %v", err)
+			}
+		}
 		r := u.Report()
 		return r.StackBytes() + r.CallStackBytes(), listing
 	}

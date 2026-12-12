@@ -1,0 +1,134 @@
+package compile
+
+import "github.com/nyanjit/nyanjit/ir"
+
+// streamSource owns the source of a checked Stream. Its program has all
+// metadata but no instructions. Each reader expands into private storage.
+type streamSource struct {
+	program ir.Program
+	rows    []sourceRow
+	full    []ir.Instruction
+}
+
+// sourceRow is pointer-free. Store uncommon instructions verbatim in full,
+// indexed by imm. Keep op even for escapes so label scans need no decoding.
+type sourceRow struct {
+	imm      uint64
+	a, b, c  int32
+	variable int16
+	typ      ir.Type
+	op       ir.Opcode
+	bits     uint8
+	order    ir.ByteOrder
+	flags    uint8
+}
+
+const (
+	sourceFull uint8 = 1 << iota
+	sourceAligned
+	sourceContract
+)
+
+func (r *segmentRecorder) own(ins *ir.Instruction) {
+	ins.Args = r.ownedInts(ins.Args)
+	if ins.Data != nil {
+		ins.Data = append([]byte(nil), ins.Data...)
+	}
+	if ins.Effect != nil {
+		effect := ins.Effect.Clone()
+		ins.Effect = &effect
+	}
+	if ins.Signature != nil {
+		sig := ins.Signature.Clone()
+		ins.Signature = &sig
+	}
+}
+
+func (r *segmentRecorder) record(row *sourceRow, ins *ir.Instruction) {
+	// Scope entries may acquire captures in later segments.
+	if ins.Args != nil || ins.Data != nil || ins.Symbol != "" || ins.Effect != nil || ins.Signature != nil ||
+		ins.Op == ir.OpScopeEnter || ins.EntryReg != 0 || int(int16(ins.Variable)) != ins.Variable ||
+		int(int32(ins.A)) != ins.A || int(int32(ins.B)) != ins.B || int(int32(ins.C)) != ins.C {
+		*row = sourceRow{op: ins.Op, imm: uint64(len(r.full)), flags: sourceFull}
+		r.full = append(r.full, *ins)
+		r.own(&r.full[len(r.full)-1])
+		return
+	}
+	*row = sourceRow{
+		imm: ins.Imm, a: int32(ins.A), b: int32(ins.B), c: int32(ins.C), variable: int16(ins.Variable),
+		typ: ins.Type, op: ins.Op, bits: ins.Bits, order: ins.ByteOrder,
+	}
+	if ins.Aligned {
+		row.flags |= sourceAligned
+	}
+	if ins.Contract {
+		row.flags |= sourceContract
+	}
+}
+
+func (row *sourceRow) decode(full []ir.Instruction) ir.Instruction {
+	if row.flags&sourceFull != 0 {
+		return full[row.imm]
+	}
+	return ir.Instruction{
+		Imm: row.imm, A: int(row.a), B: int(row.b), C: int(row.c), Variable: int(row.variable),
+		Type: row.typ, Op: row.op, Bits: row.bits, ByteOrder: row.order,
+		Aligned: row.flags&sourceAligned != 0, Contract: row.flags&sourceContract != 0,
+	}
+}
+
+func (r *segmentRecorder) length() int {
+	if r.compact {
+		return len(r.rows)
+	}
+	return len(r.instructions)
+}
+
+func (r *segmentRecorder) at(i int) ir.Instruction {
+	if r.compact {
+		return r.rows[i].decode(r.full)
+	}
+	return r.instructions[i]
+}
+
+func (r *segmentRecorder) scopeEntry(i int) *ir.Instruction {
+	if !r.compact {
+		return &r.instructions[i]
+	}
+	if r.rows[i].op != ir.OpScopeEnter {
+		return nil
+	}
+	return &r.full[r.rows[i].imm]
+}
+
+func expandRows(rows []sourceRow, full []ir.Instruction) []ir.Instruction {
+	if len(rows) == 0 {
+		return nil
+	}
+	out := make([]ir.Instruction, len(rows))
+	for i := range rows {
+		out[i] = rows[i].decode(full)
+	}
+	return out
+}
+
+func (s *streamSource) expand() *ir.Program {
+	p := s.program
+	p.Instructions = expandRows(s.rows, s.full)
+	return &p
+}
+
+// sealCopy gives SealOwned private metadata and payloads. Decoding the
+// scalars directly into that copy avoids cloning a second full table.
+func (s *streamSource) sealCopy() (*ir.SealedProgram, error) {
+	p := s.program.Clone()
+	p.Instructions = expandRows(s.rows, s.full)
+	if len(s.full) != 0 {
+		for i := range s.rows {
+			if s.rows[i].flags&sourceFull != 0 {
+				p.Instructions[i] = p.Instructions[i].Clone()
+			}
+		}
+	}
+	return ir.SealOwned(p)
+}

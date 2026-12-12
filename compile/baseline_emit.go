@@ -99,10 +99,10 @@ type baselineUnit struct {
 	vectorOperations []abi.VectorOperation
 	reportOnce       sync.Once
 	report           abi.Report
-	// program is the source a TierOptimized unit was lowered from, for
-	// RegisterScopes, nil at TierBaseline, which does not report register
-	// scopes. A Stream's is its recording, unsealed but checked, whose
-	// symbols constants binds when RegisterScopes seals it.
+	// RegisterScopes reads either a checked Stream recording or the
+	// original Lower input. TierBaseline keeps neither. For a recording
+	// it binds constants after sealing a private copy.
+	source    *streamSource
 	program   ir.Input
 	constants map[string]uint64
 

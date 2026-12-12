@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/nyanjit/nyanjit"
@@ -68,6 +69,63 @@ func streamCorpus(t *testing.T) []streamCase {
 // TestStreamOptimizedMatchesLower checks that a TierOptimized Stream fed
 // with a program's segments lowers it exactly as Lower does.
 func TestStreamOptimizedMatchesLower(t *testing.T) {
+	t.Run("late vector", func(t *testing.T) {
+		target, err := compile.NewTarget(compile.TargetSpec{Architecture: "arm64", Vectors: compile.VectorsOff()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := finished(t, func(b *nyanjit.Builder) {
+			ptr := b.ParamNative()
+			x := b.Param()
+			for i := range 300 {
+				x = b.Add(x, b.Const(uint64(i)))
+			}
+			next, alias := b.NewLabel(), b.NewLabel()
+			b.Jump(next)
+			b.Bind(next)
+			b.Bind(alias)
+			v := b.VLoad(ir.Vec(4, 32), ptr)
+			b.VStore(ptr, b.Xor(b.RotateRight(v, 7), b.Add(v, v)))
+			b.Return(x)
+		})
+		f := compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 65536}}
+		want, err := compile.Lower(target, p, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := compile.NewStream(target, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		segments := 0
+		if err := compile.ProgramSegments(sealedView(p), func(seg *ir.Segment) error {
+			segments++
+			owned := copySegment(seg)
+			err := s.Segment(&owned)
+			clear(owned.Code)
+			clear(owned.Labels)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if segments < 2 {
+			t.Fatal("missing late segment")
+		}
+		got, err := s.Unit()
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, ae := got.Listing()
+		b, be := want.Listing()
+		if ae != nil || be != nil || a != b {
+			t.Fatalf("late fallback listing differs: %v, %v", ae, be)
+		}
+		gs, ge := got.RegisterScopes()
+		ws, we := want.RegisterScopes()
+		if ge != nil || we != nil || !reflect.DeepEqual(gs, ws) {
+			t.Fatalf("late fallback scopes differ: %v, %v", ge, we)
+		}
+	})
 	cases := streamCorpus(t)
 	for _, arch := range []string{"arm64", "amd64", "386"} {
 		target, err := compile.NewTarget(compile.TargetSpec{Architecture: arch})
@@ -215,9 +273,18 @@ func TestStreamOptimizedRegisterScopesBindConstants(t *testing.T) {
 			t.Fatal(err)
 		}
 		ws, werr := want.RegisterScopes()
-		gs, gerr := got.RegisterScopes()
-		if werr != nil || gerr != nil || !reflect.DeepEqual(ws, gs) {
-			t.Errorf("%s: RegisterScopes %v (%v), want %v (%v)", arch, gs, gerr, ws, werr)
+		var group sync.WaitGroup
+		for range 4 {
+			group.Go(func() {
+				gs, gerr := got.RegisterScopes()
+				if werr != nil || gerr != nil || !reflect.DeepEqual(ws, gs) {
+					t.Errorf("%s: RegisterScopes %v (%v), want %v (%v)", arch, gs, gerr, ws, werr)
+				}
+				got.Report().Snapshot()
+				_, _ = got.Listing()
+				_, _ = got.Template()
+			})
 		}
+		group.Wait()
 	}
 }
