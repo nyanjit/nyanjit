@@ -199,6 +199,10 @@ func checkBaselineAllocationFrame(e *baselineEngine, code []bPhys, slots int) er
 				o.words = 1
 			}
 			o.incoming = e.target.architecture == "386" && p.imm >= i386Incoming
+		case pkVector:
+			if ir.Opcode(p.sub) == ir.OpVZeroAll {
+				o.ins.Op = machine.OpVZeroAll
+			}
 		case pkOp, pkOpImm, pkMemory:
 			if ir.Opcode(p.sub).ProducesValue() {
 				o.ins.Op = machine.OpBinary
@@ -279,7 +283,7 @@ func frameDefines(p machine.Instruction) bool {
 	case machine.OpSpill, machine.OpFloatSpill, machine.OpVectorSpill, machine.OpSaveCFloat, machine.OpSaveCVector,
 		machine.OpSaveLink, machine.OpRestoreLink, machine.OpFrameEnter, machine.OpFrameLeave,
 		machine.OpCallC, machine.OpCallGo, machine.OpSyscall, machine.OpReturn, machine.OpTailCall,
-		machine.OpBarrier, machine.OpLiteralData, machine.OpJump, machine.OpJumpIf, machine.OpBranchZero, machine.OpBranchBit, machine.OpLoop, machine.OpJumpTable, machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpStore64, machine.OpStore8, machine.OpStore16, machine.OpStore32, machine.OpStoreAddress, machine.OpStoreOffset, machine.OpPrefetch, machine.OpHint, machine.OpSaveCondition, machine.OpRestoreCondition, machine.OpSetCount:
+		machine.OpBarrier, machine.OpVZeroAll, machine.OpLiteralData, machine.OpJump, machine.OpJumpIf, machine.OpBranchZero, machine.OpBranchBit, machine.OpLoop, machine.OpJumpTable, machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpStore64, machine.OpStore8, machine.OpStore16, machine.OpStore32, machine.OpStoreAddress, machine.OpStoreOffset, machine.OpPrefetch, machine.OpHint, machine.OpSaveCondition, machine.OpRestoreCondition, machine.OpSetCount:
 		return false
 	}
 	return (p.Op != machine.OpVector || p.Arithmetic != ir.OpVStore) && (p.Op != machine.OpAtomic || p.Arithmetic != ir.OpAtomicStore)
@@ -464,6 +468,10 @@ func checkAllocationFrame(target machineTarget, ops []allocationFrameOp, slots i
 			case machine.OpFrameEnter:
 				if p.Imm > 0 {
 					st.regs[254] = st.regs[255]
+				}
+			case machine.OpVZeroAll:
+				for r := range uint8(16) {
+					st.regs[backend.VectorRegister(r)] = 0
 				}
 			case machine.OpFrameLeave:
 				st.regs[255] = st.regs[254]

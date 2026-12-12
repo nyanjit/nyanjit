@@ -170,7 +170,7 @@ func Visit(ins Instruction, assembler Assembler) error {
 			return ErrUnsupportedOperation
 		}
 		return checkedAssemblyError(v.X87Result(ins), checked)
-	case OpVector, OpVectorMove, OpVectorSpill, OpVectorReload, OpCallSymbol + 1:
+	case OpVector, OpVectorMove, OpVectorSpill, OpVectorReload, OpIntrinsic, OpVZeroUpper, OpVZeroAll:
 		// The optional intrinsic form shares the allocated-instruction visitor.
 		if !ins.Op.Valid() {
 			return ErrUnsupportedOperation

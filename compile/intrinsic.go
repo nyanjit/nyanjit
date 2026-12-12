@@ -7,7 +7,7 @@ import (
 
 const intrinsicOpcode = ir.OpIntrinsic
 
-const checkOpcodeEnd = ir.OpIntrinsic + 1
+const checkOpcodeEnd = ir.OpVZeroAll + 1
 
 func validIntrinsic(i *ir.Instruction, input func(int) ir.Type) bool {
 	if len(i.Args) > 3 {

@@ -74,7 +74,21 @@ func VCarrylessMul(left, right uint16) ID {
 	return carryless + ID(left) + 2*ID(right)
 }
 
+// RCPPS and RSQRTPS estimate reciprocals and reciprocal square roots
+// of four or eight packed binary32 lanes. The portable and hardware
+// implementations may differ within the estimate error bound.
+const (
+	RCPPS ID = 106 + iota
+	RSQRTPS
+)
+
 func (id ID) String() string {
+	if id == RCPPS {
+		return "RCPPS"
+	}
+	if id == RSQRTPS {
+		return "RSQRTPS"
+	}
 	if id >= FNeg && id < scalarEnd {
 		return id.scalarName()
 	}
@@ -92,6 +106,15 @@ func (id ID) String() string {
 
 // Result checks the input signature and returns its result type on success.
 func (id ID) Result(args ...abi.ValueType) (abi.ValueType, bool) {
+	if id == RCPPS || id == RSQRTPS {
+		if len(args) == 1 {
+			t := args[0]
+			if t.Kind == abi.VectorKind && t.LaneBits == 32 && (t.Lanes == 4 || t.Lanes == 8) {
+				return t, true
+			}
+		}
+		return abi.ValueType{}, false
+	}
 	if id >= FNeg && id < scalarEnd {
 		return id.scalarResult(args)
 	}
@@ -131,6 +154,9 @@ func (id ID) Result(args ...abi.ValueType) (abi.ValueType, bool) {
 
 // Native reports CPU support. Vector policy and lowering can still force expansion.
 func (id ID) Native(cpu abi.ResolvedCPU) bool {
+	if id == RCPPS || id == RSQRTPS {
+		return cpu.Architecture() == "amd64" && cpu.Has("sse2")
+	}
 	if id >= FAdd && id <= FSqrt || id == FProductError || id == FConvert {
 		switch cpu.Architecture() {
 		case "amd64":

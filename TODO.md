@@ -2907,3 +2907,8 @@ csel: a lead for if-conversion in the baseline engine.
 - [x] Route strict scalar arithmetic, signs, conversions and comparisons through intrinsic IDs in the review copy. Preserve deferred contraction and explicit FMA.
 - [ ] Reduce operand allocations for strict arithmetic and expansion costs for small sign chains. See [compile cost](.agents/docs/composed-intrinsics.md#compile-cost).
 - [ ] Investigate TestBaselineManagedCorpus wide-pair result width mismatch in both managed and native calls, reproduced before the scalar selector migration.
+
+## Packed estimates and AVX register effects (2026-12-12)
+
+- [x] Add RCPPS and RSQRTPS for four or eight binary32 lanes, with native amd64 halves and a portable integer expansion.
+- [x] Add ordered VZEROUPPER and VZEROALL with AVX guards, XMM clobber reporting and live-value preservation. See [the integration reference](docs/intrinsics.md#packed-estimates-and-register-clears).

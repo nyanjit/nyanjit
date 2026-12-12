@@ -141,16 +141,9 @@ var opcodeNames = []string{
 	// Split prologue operations.
 	"OpStackCheck", "OpMoreStack",
 	// Hints.
-	"OpHint", "OpCallSymbol",
+	"OpHint", "OpCallSymbol", "OpIntrinsic", "OpVZeroUpper", "OpVZeroAll",
 }
 
-var taggedCrypto = machine.Opcode(len(opcodeNames)).Valid()
-
-func init() {
-	if taggedCrypto {
-		opcodeNames = append(opcodeNames, "OpIntrinsic")
-	}
-}
 func TestOpcodeNamesCoverMachine(t *testing.T) {
 	if !machine.Opcode(len(opcodeNames)-1).Valid() || machine.Opcode(len(opcodeNames)).Valid() {
 		t.Fatalf("opcodeNames has %d entries; update it with machine.Opcode", len(opcodeNames))
@@ -404,7 +397,7 @@ func readForms(path string) ([]formRow, error) {
 			return nil, fmt.Errorf("line %d: unknown opcode %q", line, name)
 		}
 		example := strings.TrimSpace(cells[2])
-		if example == "—" {
+		if example == "—" || example == "`-`" {
 			example = ""
 		}
 		example = strings.Trim(example, "`")

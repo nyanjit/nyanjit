@@ -337,3 +337,10 @@ type Relocation struct {
 // NeedsCodeBase reports whether the relocation refers to this code object's
 // final mapping rather than an externally bound symbol.
 func (r Relocation) NeedsCodeBase() bool { return r.Encoding == Reloc386Literal }
+
+// Ordered amd64 AVX register clears have no value or operands.
+const (
+	OpVZeroUpper Opcode = OpIntrinsic + 1 + iota
+	OpVZeroAll
+)
+const opcodeEnd = OpVZeroAll + 1

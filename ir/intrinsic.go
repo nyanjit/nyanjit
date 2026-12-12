@@ -7,7 +7,13 @@ import (
 
 // OpIntrinsic applies the intrinsic ID in Imm to the ordered inputs in Args.
 const OpIntrinsic = op.OpIntrinsic
-const opcodeEnd = OpIntrinsic + 1
+
+// Ordered AVX register clears preserve logical values across the operation.
+const (
+	OpVZeroUpper = op.OpVZeroUpper
+	OpVZeroAll   = op.OpVZeroAll
+)
+const opcodeEnd = OpVZeroAll + 1
 
 func validIntrinsic(i *Instruction, input func(int) Type) bool {
 	if len(i.Args) > 3 {

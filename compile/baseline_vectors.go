@@ -185,7 +185,12 @@ func (v *baselineVectors) segment(e *baselineEngine, seg *ir.Segment, from int) 
 		if err := v.check(id, ins); err != nil {
 			return nil, err
 		}
-		if err := l.operation(id, *ins); err != nil {
+		if isEstimate(ins) && e.archID == archAMD64 && !e.options.Harden && !allocationCheckEnabled && vectorInfo(e.options).PreferredBits == 128 {
+			e.nativeVectors = true
+			if err := l.estimate(id, *ins, true); err != nil {
+				return nil, err
+			}
+		} else if err := l.operation(id, *ins); err != nil {
 			if errors.Is(err, ErrInvalidFunction) {
 				return nil, baselineInvalid(id, ins.Op, "vector operation has invalid operands")
 			}

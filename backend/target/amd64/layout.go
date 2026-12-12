@@ -90,12 +90,16 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 // PhysicalSizeWithCPU measures with an immutable ISA contract.
 // It panics if profile was resolved for another architecture.
 func PhysicalSizeWithCPU(ins machine.Instruction, stack abi.StackPractice, profile abi.ResolvedCPU, goHomes int) int {
-	if (!cryptoEnabled || !cryptoInstruction(ins)) && !validSizeFields(&ins) || goHomes < 0 || goHomes > 4094 || stack != abi.StackNoUse && stack != abi.StackPlatform {
+	if !simdSpecial(ins) && (!cryptoEnabled || !cryptoInstruction(ins)) && !validSizeFields(&ins) || goHomes < 0 || goHomes > 4094 || stack != abi.StackNoUse && stack != abi.StackPlatform {
 		return 0
 	}
 
 	if profile.Architecture() != "" && profile.Architecture() != "amd64" {
 		panic("amd64: foreign CPU architecture")
+	}
+	if simdSpecial(ins) {
+		_, n, _ := simdEncoding(ins, profile, false)
+		return n
 	}
 	if cryptoEnabled && cryptoInstruction(ins) {
 		return cryptoSize(ins, profile)

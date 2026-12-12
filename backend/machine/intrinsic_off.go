@@ -2,4 +2,5 @@
 
 package machine
 
-const opcodeEnd = OpCallSymbol + 1
+// OpIntrinsic identifies an inline intrinsic. Imm holds its intrinsic.ID.
+const OpIntrinsic Opcode = OpCallSymbol + 1

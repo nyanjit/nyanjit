@@ -33,3 +33,23 @@ func (b *Builder) Intrinsic(id intrinsic.ID, args ...Value) (Value, error) {
 	}
 	return b.append(instruction{Op: ir.OpIntrinsic, Imm: uint64(id), Args: ids, Type: result, Bits: result.LaneBits}), nil
 }
+
+// VZeroUpper clears the upper lanes of amd64 vector registers, preserving XMM values.
+// Requires AVX.
+func (b *Builder) VZeroUpper() error {
+	if b == nil || !b.canAppend() {
+		return ErrInvalidFunction
+	}
+	b.append(instruction{Op: ir.OpVZeroUpper})
+	return nil
+}
+
+// VZeroAll clears amd64 vector registers, spilling live values as needed.
+// Requires AVX.
+func (b *Builder) VZeroAll() error {
+	if b == nil || !b.canAppend() {
+		return ErrInvalidFunction
+	}
+	b.append(instruction{Op: ir.OpVZeroAll})
+	return nil
+}

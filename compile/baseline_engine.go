@@ -507,9 +507,9 @@ var baselineShapes = func() (s [256]opShape) {
 	set(0, 0, false, true, ir.OpFaultAddress)
 	if cryptoEnabled {
 		set(2, 0, false, true, intrinsicOpcode)
-		for n := uint8(1); n <= 3; n++ {
-			s[bOpIntrinsic1+ir.Opcode(n-1)] = opShape{operands: n, fpUse: 1<<n - 1, defFP: true, pure: true, value: true, ok: true}
-		}
+	}
+	for n := uint8(1); n <= 3; n++ {
+		s[bOpIntrinsic1+ir.Opcode(n-1)] = opShape{operands: n, fpUse: 1<<n - 1, defFP: true, pure: true, value: true, ok: true}
 	}
 	// Prefetch (§10).
 	set(1, 0, false, false, ir.OpPrefetch)
@@ -521,7 +521,7 @@ var baselineShapes = func() (s [256]opShape) {
 	set(3, 0, false, false, ir.OpAtomicCompareSwap)
 	set(0, 0, false, false, ir.OpFence)
 	// Hints are ordered and touch nothing (hint.go).
-	set(0, 0, false, false, ir.OpHint)
+	set(0, 0, false, false, ir.OpHint, ir.OpVZeroUpper, ir.OpVZeroAll)
 	s[bOpCopy] = opShape{operands: 1, pure: true, value: true, ok: true}
 	// Vector records (baseline_simd.go).
 	s[bOpVLoad] = opShape{operands: 1, defFP: true, value: true, ok: true}
@@ -950,6 +950,13 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 	case ir.OpPrefetch:
 		if ins.Bits != 0 || ins.Imm > uint64(ir.PrefetchWrite) {
 			return baselineInvalid(id, ins.Op, "Prefetch needs Bits 0 and a PrefetchKind")
+		}
+	case ir.OpVZeroUpper, ir.OpVZeroAll:
+		if ins.Bits != 0 || ins.Type != (ir.Type{}) || ins.Imm != 0 || len(ins.Args) != 0 {
+			return baselineInvalid(id, ins.Op, "register clear takes no operands")
+		}
+		if e.archID != archAMD64 || !resolvedFeatures(e.options).Has("avx") {
+			return baselineUnsupported("%v requires amd64 AVX", ins.Op)
 		}
 	case ir.OpHint:
 		if ins.Bits != 0 || ins.Imm > 0xff || !ir.HintKind(ins.Imm).Valid() {

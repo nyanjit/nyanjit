@@ -1021,10 +1021,13 @@ The baseline engine uses it for a narrow load sign-extended to 32 bits.
 | `OpLoad32` | `V=A:1 V=B:2` | rejected | An FP base is invalid. |
 | `OpLoadOffset` | `V=A:1 V=B:2 Bits=32` | rejected | An FP base is invalid. |
 
-## Optional inline intrinsics (nyanjit_crypto)
+## Packed estimates, AVX register clears and optional crypto intrinsics
 
 | Op | Operands | Bytes | Meaning |
 |---|---|---|---|
+| `OpIntrinsic` | `V=A:3,B:4 Bits=32 Imm=106` | unsupported | Packed x86 estimates require amd64. |
+| `OpVZeroUpper` | `-` | unsupported | Requires amd64 AVX. |
+| `OpVZeroAll` | `-` | unsupported | Requires amd64 AVX. |
 | `OpIntrinsic` | `Tag=nyanjit_crypto CPU=crc32 A=0 B=1 C=2 Bits=8 Imm=1` | 4 | CRC32CB W0, W1, W2. |
 | `OpIntrinsic` | `Tag=nyanjit_crypto CPU=crc32 A=0 B=1 C=2 Bits=16 Imm=1` | 4 | CRC32CH W0, W1, W2. |
 | `OpIntrinsic` | `Tag=nyanjit_crypto CPU=crc32 A=0 B=1 C=2 Bits=32 Imm=1` | 4 | CRC32CW W0, W1, W2. |

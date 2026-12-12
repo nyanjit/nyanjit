@@ -154,8 +154,18 @@ func lowerSSA(t Target, program ir.Input, f Func) (*Unit, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Register clears require the engine's physical register clobber handling.
+	rows := resolved.Instructions()
+	hasMath := false
+	for j := range rows {
+		if rows[j].Op == ir.OpVZeroUpper || rows[j].Op == ir.OpVZeroAll {
+			u, _, err := lowerBaseline(t, program, f, true)
+			return u, err
+		}
+		hasMath = hasMath || isMath(&rows[j])
+	}
 	// Expand portable math before any SSA rewrite or symbol binding.
-	if containsMath(resolved.Instructions()) {
+	if hasMath {
 		q := resolved.Clone()
 		if err := expandMathSource(q); err != nil {
 			return nil, err

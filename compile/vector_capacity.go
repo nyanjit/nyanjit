@@ -36,7 +36,14 @@ func (l *vectorLegalizer) instructionCapacity() int {
 		} else if isIntrinsic(ins.Op) {
 			// A CRC bit takes five integer operations. SHA-256 expands
 			// at most four rounds plus lane extraction and packing.
-			if isSign(&ins) {
+			if isEstimate(&ins) {
+				if l.arch == "amd64" && l.native && l.engine {
+					add(int(ins.Type.Lanes) / 4)
+				} else {
+					unpack(ins.Args[0])
+					add(80 * int(ins.Type.Lanes))
+				}
+			} else if isSign(&ins) {
 				add(5)
 			} else if isMath(&ins) {
 				rows, _ := mathPlans.get(intrinsic.ID(ins.Imm))

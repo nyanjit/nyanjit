@@ -285,7 +285,7 @@ var checkFieldRules = func() (rules [256]checkFields) {
 	for o := ir.Opcode(0); o < checkOpcodeEnd; o++ {
 		flags := cfA
 		switch o {
-		case ir.OpParam, ir.OpLabelParam, ir.OpConst, ir.OpGet, ir.OpScopeEnter, ir.OpScopeLeave, ir.OpVConst, ir.OpVZero, ir.OpSyscall, ir.OpCallC, ir.OpCallGo, ir.OpFence, ir.OpCheckpointStart,
+		case ir.OpParam, ir.OpLabelParam, ir.OpConst, ir.OpGet, ir.OpScopeEnter, ir.OpScopeLeave, ir.OpVConst, ir.OpVZero, ir.OpSyscall, ir.OpCallC, ir.OpCallGo, ir.OpFence, ir.OpVZeroUpper, ir.OpVZeroAll, ir.OpCheckpointStart,
 			ir.OpReturnAddress, ir.OpFrameAddress, ir.OpFaultAddress:
 			flags &^= cfA
 		case ir.OpStackAddress, ir.OpHint:
@@ -824,6 +824,9 @@ func (c *streamChecker) instruction(index int, ins *ir.Instruction, b int32) err
 		return checkInvalid(index, o, "inconsistent load width")
 	case fields&cfVarAccess != 0:
 		return c.access(index, ins)
+	}
+	if (o == ir.OpVZeroUpper || o == ir.OpVZeroAll) && (ins.Bits != 0 || ins.Type != (ir.Type{})) {
+		return checkInvalid(index, o, "register clear has no result")
 	}
 	if o == ir.OpHint && (ins.Bits != 0 || ins.Type != (ir.Type{}) || ins.Imm > 0xff || !ir.HintKind(ins.Imm).Valid()) {
 		return checkInvalid(index, o, "Hint needs Bits 0 and a HintKind")

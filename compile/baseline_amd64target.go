@@ -24,8 +24,8 @@ import (
 // is the cycle-breaking register with a platform stack and the workspace
 // pointer without one; there the cycle register is RAX (C) or R12 (Go). RSP
 // is never allocated, nor RBP, R14 (Go's g) or R15 (Go's GOT register).
-// XMM0 is the floating-point scratch and XMM15, Go's zero register, is never
-// written; XMM1-XMM14 are allocated.
+// XMM0 is the floating-point scratch and XMM15, Go's zero register, stays
+// zero even across VZEROALL; XMM1-XMM14 are allocated.
 //
 // Two-address forms copy and then operate; an operand that aliases the
 // destination in the wrong position is swapped when the operation commutes
@@ -281,6 +281,10 @@ func amd64BMIShift(s *amd64BaselineEmit, operation op.Opcode, w uint8) bool {
 }
 
 func (x amd64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]int8) error {
+	if r.op == bOpIntrinsic1 && estimateID(r.imm) {
+		e.put(bPhys{k: pkVector, sub: uint8(intrinsicOpcode), w: 32, a: dst, b: src[0], c: noReg, d: noReg, imm: r.imm})
+		return nil
+	}
 	if isIntrinsic(r.op) || vectorIntrinsic(r.op) {
 		e.lowerCrypto(r, dst, src)
 		return nil
@@ -490,7 +494,7 @@ func (x amd64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 		}
 		return 12
 	case pkVector:
-		if isIntrinsic(ir.Opcode(p.sub)) {
+		if isIntrinsic(ir.Opcode(p.sub)) || ir.Opcode(p.sub) == ir.OpVZeroUpper || ir.Opcode(p.sub) == ir.OpVZeroAll {
 			return targetamd64.PhysicalSizeWithCPU(e.vectorInstruction(p), e.options.Stack, e.emit.amd64.features(e).cpu, e.m.goHomes)
 		}
 		return targetamd64.VectorSize(e.vectorInstruction(p), e.options.Stack, e.m.goHomes)

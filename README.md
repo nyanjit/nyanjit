@@ -257,7 +257,7 @@ Integer values carry a width of 8, 16, 32, 64 or 128 bits, or are native: `Param
 
 #### Inline functions
 
-`Builder.Intrinsic` accepts a function ID from `backend/intrinsic` and its operands. Scalar math and carryless multiplication are available in every build. Build with `-tags nyanjit_crypto` to enable CRC32C and SHA-1/SHA-256 instructions. The [intrinsic reference](docs/intrinsics.md) describes operand types, CPU features and fallback behavior.
+`Builder.Intrinsic` accepts a function ID from `backend/intrinsic` and its operands. Scalar math, carryless multiplication and [packed reciprocal estimates](docs/intrinsics.md#packed-estimates-and-register-clears) are available in every build. For explicit amd64 AVX register clears, use `VZeroUpper` and `VZeroAll`. Build with `-tags nyanjit_crypto` to enable CRC32C and SHA-1/SHA-256 instructions. The [intrinsic reference](docs/intrinsics.md) describes operand types, CPU features and fallback behavior.
 
 #### Floating point arithmetic
 

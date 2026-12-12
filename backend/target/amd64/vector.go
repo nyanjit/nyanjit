@@ -393,6 +393,14 @@ func vectorPlan(code []byte, ins machine.Instruction, stack abi.StackPractice, h
 
 // Vector visits a 128-bit allocated integer SIMD operation.
 func (e *ByteAssembler) Vector(ins machine.Instruction) error {
+	if simdSpecial(ins) {
+		code, n, _ := simdEncoding(ins, e.profile, false)
+		if !e.require(n > 0) {
+			return machine.ErrUnsupportedOperation
+		}
+		e.code = append(e.code, code[:n]...)
+		return nil
+	}
 	if cryptoEnabled && cryptoInstruction(ins) {
 		return e.emitCrypto(ins)
 	}
@@ -413,6 +421,11 @@ func (e *TextAssembler) Vector(ins machine.Instruction) error {
 	if err := e.validErr(func(enc *ByteAssembler) error { return enc.Vector(ins) }); err != nil {
 		return err
 	}
+	if simdSpecial(ins) {
+		_, n, text := simdEncoding(ins, e.profile, true)
+		e.line(n, "%s", text)
+		return nil
+	}
 	if cryptoEnabled && cryptoInstruction(ins) {
 		return e.emitCrypto(ins)
 	}
@@ -428,6 +441,10 @@ func (e *TextAssembler) Vector(ins machine.Instruction) error {
 
 // VectorSize measures the expansion before physical PC assignment.
 func VectorSize(ins machine.Instruction, stack abi.StackPractice, homes int) int {
+	if simdSpecial(ins) {
+		_, n, _ := simdEncoding(ins, abi.ResolvedCPU{}, false)
+		return n
+	}
 	var buf [96]byte
 	code, err := vectorPlan(buf[:0], ins, stack, homes, nil)
 	if err != nil {

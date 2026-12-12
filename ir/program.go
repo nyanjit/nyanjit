@@ -287,6 +287,9 @@ func validateProgram(spec *Program, regionsOut *[]int, nativeOut *bool) error {
 			}
 			continue
 		}
+		if (ins.Op == OpVZeroUpper || ins.Op == OpVZeroAll) && (ins.Bits != 0 || ins.Type != (Type{})) {
+			return invalidAt(spec.Instructions, index, "register clear has no result")
+		}
 		if ins.Op == OpHint && (ins.Bits != 0 || ins.Type != (Type{}) || ins.Imm > 0xff || !HintKind(ins.Imm).Valid()) {
 			return invalidAt(spec.Instructions, index, "Hint needs Bits 0 and a HintKind")
 		}

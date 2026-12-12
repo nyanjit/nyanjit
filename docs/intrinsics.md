@@ -54,6 +54,34 @@ Both selectors must be 0 or 1. Invalid selectors give the invalid ID zero. The t
 
 Use `op.OpVCarrylessMul` from `backend/op` for `VectorInfo.Lowering` and when interpreting `VectorOperation.Operation`. This selector is invalid in source IR. For raw instructions set `Op` to `ir.OpIntrinsic`, `Bits` to 64, `Type` to the operand type, `Imm` to the full function ID and `Args` to the two operand IDs. Leave A, B and C zero.
 
+## Packed estimates and register clears
+
+These operations are available in the default build. For an eight-lane binary32 input `x` of type `ir.Vec(8, 32)`, use the following root Builder calls.
+
+| Source operation | Builder call | Effect |
+|---|---|---|
+| `_mm256_rcp_ps` | `b.Intrinsic(intrinsic.RCPPS, x)` | Lane-wise reciprocal estimate |
+| `_mm256_rsqrt_ps` | `b.Intrinsic(intrinsic.RSQRTPS, x)` | Lane-wise reciprocal square root estimate |
+| `_mm256_zeroupper` | `b.VZeroUpper()` | Clear bits above bit 127 of amd64 vector registers 0 through 15 |
+| `_mm256_zeroall` | `b.VZeroAll()` | Clear amd64 vector registers 0 through 15, including XMM contents |
+
+The estimates also accept `ir.Vec(4, 32)` and return the input shape. On amd64 the native path uses one SSE instruction per 128-bit piece. This needs no AVX or YMM allocation. `VectorOperations()` reports `Native` or `Split`. Other targets, disabled SIMD and scalar-only lowering paths use integer operations and report `Scalarized`. The interpreter models this portable result. Exact low bits can vary by implementation. Do not use these functions when correctly rounded division is required.
+
+For normal finite inputs with normal results, the relative error bound is 1.5 times 2^-12. Zero and subnormal inputs return signed infinity. NaNs are quieted. Positive infinity returns zero. Reciprocal preserves sign and flushes tiny results to signed zero. The portable reciprocal maps magnitude 2^126 to the smallest normal and larger magnitudes to zero. Hardware can differ near the underflow boundary. Reciprocal square root of a negative normal or negative infinity returns the x86 indefinite quiet NaN.
+
+### AVX register effects
+
+The two clears require an amd64 target with AVX enabled. For object output, specify the intended CPU explicitly, for example:
+
+```go
+spec := compile.TargetSpec{
+    Architecture: "amd64",
+    CPU: abi.CPUProfile{Extensions: []string{"avx"}},
+}
+```
+
+The clears execute in program order and carry no result. They are neither memory fences nor secure erasure of logical values. Live values survive, including through spills and reloads. `VZeroUpper` preserves all XMM allocations. The report has no separate upper-lane register class. `VZeroAll` reports XMM0 through XMM15 in `ClobberedFPRegisters()`. The amd64 C convention is System V. A Windows x64 wrapper must preserve the caller's nonvolatile XMM6 through XMM15 when they are clobbered. Targets without amd64 AVX reject either clear. The IR interpreter has no physical register file and preserves all values.
+
 ## Tagged crypto functions
 
 Build with `-tags nyanjit_crypto` and import `github.com/nyanjit/nyanjit/backend/intrinsic`. The tag makes the functions available. The selected target CPU profile controls which instructions may execute. A baseline target can use the same source.

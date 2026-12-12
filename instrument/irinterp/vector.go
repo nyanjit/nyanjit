@@ -79,6 +79,14 @@ func (m *machine) vector(i int, ins *ir.Instruction) error {
 		}
 		vals[i] = value{x: x & widthMask(ins.Bits), t: merge(a)}
 	case ir.OpIntrinsic:
+		if fn := intrinsic.ID(ins.Imm); fn == intrinsic.RCPPS || fn == intrinsic.RSQRTPS {
+			a := vals[ins.Args[0]]
+			for k, x := range a.lanes {
+				out[k] = uint64(estimateLane(uint32(x), fn == intrinsic.RSQRTPS))
+			}
+			set(a)
+			break
+		}
 		selector := ins.Imm - uint64(intrinsic.VCarrylessMul(0, 0))
 		if selector > 3 {
 			return fmt.Errorf("unsupported intrinsic %v", intrinsic.ID(ins.Imm))
@@ -256,4 +264,33 @@ func (m *machine) vector(i int, ins *ir.Instruction) error {
 		return fmt.Errorf("vector %s at value %d: %w", ins.Op, i, ErrUnsupported)
 	}
 	return nil
+}
+
+// estimateLane models the portable Q14 result. Hardware estimates may
+// differ in their low bits within the instruction's error bound.
+func estimateLane(x uint32, root bool) uint32 {
+	sign, mag := x&0x80000000, x&0x7fffffff
+	e := mag >> 23
+	switch {
+	case mag > 0x7f800000:
+		return x | 0x400000
+	case e == 0:
+		return sign | 0x7f800000
+	case root && sign != 0:
+		return 0xffc00000
+	case e == 255 || !root && mag > 0x7e800000:
+		return sign
+	}
+	m, y := (mag&0x7fffff)>>9|1<<14, uint32(1<<14)
+	if root {
+		m <<= (e + 1) & 1
+		for range 5 {
+			y = y * (3<<14 - ((m * y >> 14) * y >> 16)) >> 15
+		}
+		return (189-(e+1)/2)<<23 + y<<9
+	}
+	for range 5 {
+		y = y * (2<<14 - (m * y >> 15)) >> 14
+	}
+	return sign | ((252-e)<<23 + y<<9)
 }

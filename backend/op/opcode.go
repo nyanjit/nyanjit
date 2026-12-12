@@ -347,7 +347,7 @@ func (op Opcode) ProducesValue() bool {
 	switch op {
 	case OpSet, OpScopeEnter, OpScopeLeave, OpStore64, OpStore8, OpStore16, OpStore32, OpVStore, OpAtomicStore, OpFence:
 		return false
-	case OpPrefetch, OpCheckpointStart, OpStorePointer, OpHint:
+	case OpPrefetch, OpCheckpointStart, OpStorePointer, OpHint, OpVZeroUpper, OpVZeroAll:
 		return false
 	}
 	return op < opcodeEnd
@@ -356,6 +356,7 @@ func (op Opcode) ProducesValue() bool {
 // String returns the operation name, or a numeric name for an unknown opcode.
 func (op Opcode) String() string {
 	names := [...]string{
+		OpVZeroUpper: "OpVZeroUpper", OpVZeroAll: "OpVZeroAll",
 		OpParam:                  "OpParam",
 		OpConst:                  "OpConst",
 		OpAdd:                    "OpAdd",

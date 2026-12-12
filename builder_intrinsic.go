@@ -9,3 +9,19 @@ func (b *Builder) Intrinsic(id intrinsic.ID, args ...Value) Value {
 	}
 	return b.okValue(b.inner.Intrinsic(id, args...))
 }
+
+// VZeroUpper clears the upper lanes of amd64 vector registers, preserving XMM values.
+// Requires AVX.
+func (b *Builder) VZeroUpper() {
+	if b.ready() {
+		b.okDo(b.inner.VZeroUpper())
+	}
+}
+
+// VZeroAll clears amd64 vector registers, spilling live values as needed.
+// Requires AVX.
+func (b *Builder) VZeroAll() {
+	if b.ready() {
+		b.okDo(b.inner.VZeroAll())
+	}
+}

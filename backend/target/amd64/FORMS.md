@@ -964,10 +964,14 @@ Displacements and scales are those of the zero-extending loads above.
 | `OpLoad32` | `V=A:1 V=B:2` | rejected | An FP base is invalid. |
 | `OpLoadOffset` | `V=A:1 V=B:2 Bits=32` | rejected | An FP base is invalid. |
 
-## Optional inline intrinsics (nyanjit_crypto)
+## Packed estimates, AVX register clears and optional crypto intrinsics
 
 | Op | Operands | Bytes | Meaning |
 |---|---|---|---|
+| `OpIntrinsic` | `V=A:3,B:4 Bits=32 Imm=106` | 3 | RCPPS XMM3, XMM4. |
+| `OpIntrinsic` | `V=A:3,B:4 Bits=32 Imm=107` | 3 | RSQRTPS XMM3, XMM4. |
+| `OpVZeroUpper` | `CPU=avx` | 3 | VZEROUPPER. |
+| `OpVZeroAll` | `CPU=avx` | 3 | VZEROALL. |
 | `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sse4.2 A=0 B=0 C=1 Bits=8 Imm=1` | 5 | CRC32 EAX, CL. |
 | `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sse4.2 A=0 B=0 C=1 Bits=16 Imm=1` | 6 | CRC32 EAX, CX. |
 | `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sse4.2 A=0 B=0 C=1 Bits=32 Imm=1` | 5 | CRC32 EAX, ECX. |

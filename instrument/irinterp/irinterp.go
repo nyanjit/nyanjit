@@ -827,7 +827,7 @@ func (m *machine) scalar(i int, ins *ir.Instruction) error {
 			m.memory = true
 		}
 		set(old, t)
-	case ir.OpFence:
+	case ir.OpFence, ir.OpVZeroUpper, ir.OpVZeroAll:
 	case ir.OpGet:
 		vals[i] = m.vars[ins.Variable][ins.Imm]
 	case ir.OpSet:

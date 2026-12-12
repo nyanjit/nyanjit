@@ -46,7 +46,7 @@ const bOpIntrinsic1 ir.Opcode = bOpVLoad - 3
 
 var _ [bOpIntrinsic1 - checkOpcodeEnd]struct{}
 
-func vectorIntrinsic(o ir.Opcode) bool { return cryptoEnabled && o >= bOpIntrinsic1 && o < bOpVLoad }
+func vectorIntrinsic(o ir.Opcode) bool { return o >= bOpIntrinsic1 && o < bOpVLoad }
 func isIntrinsic(o ir.Opcode) bool     { return o == intrinsicOpcode }
 
 // baselineNativeVectors reports whether the engine lowers p's vectors as
@@ -83,7 +83,7 @@ func engineVectorCandidate(p *ir.Program, arch string) bool {
 		}
 		t := ins.ValueType()
 		switch {
-		case cryptoEnabled && isIntrinsic(ins.Op) && ins.Type.LaneBits == 32:
+		case isIntrinsic(ins.Op) && ins.Type.LaneBits == 32:
 			return true
 		case ins.Op == ir.OpVCompare:
 			if t.Lanes != 16 || ins.Bits != 8 || ins.Imm != uint64(ir.BranchEqual) || !(&vectorLegalizer{source: p}).onlyMaskBits(i) {
@@ -311,6 +311,9 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 		o = bOpVSelect
 	}
 	if isIntrinsic(ins.Op) {
+		if isEstimate(ins) && (e.archID != archAMD64 || len(ins.Args) != 1 || t != ir.Vec(4, 32)) {
+			return baselineUnsupported("estimate requires an amd64 XMM piece")
+		}
 		o = bOpIntrinsic1 + ir.Opcode(len(ins.Args)-1)
 		if len(ins.Args) == 3 && e.archID == archAMD64 {
 			e.m.allocatable &^= regBit(fpBase + 14)
@@ -659,6 +662,12 @@ func (e *baselineEngine) lowerVector(r *bRec, dst int8, src [3]int8) {
 // vectorInstruction is physical vector operation p as the target's vector
 // encoder takes it. A shuffle's imm indexes its lane indices in vshuffles.
 func (e *baselineEngine) vectorInstruction(p *bPhys) machine.Instruction {
+	switch ir.Opcode(p.sub) {
+	case ir.OpVZeroUpper:
+		return machine.Instruction{Op: machine.OpVZeroUpper}
+	case ir.OpVZeroAll:
+		return machine.Instruction{Op: machine.OpVZeroAll}
+	}
 	ins := machine.Instruction{Op: machine.OpVector, Arithmetic: op.Opcode(p.sub), Bits: p.w, VectorType: ir.Vec(128/uint16(p.w), p.w), Imm: p.imm}
 	if isIntrinsic(ir.Opcode(p.sub)) {
 		x := machine.Instruction{Op: machineIntrinsic, Bits: p.w, A: breg(p.a), B: breg(p.b), Imm: p.imm}

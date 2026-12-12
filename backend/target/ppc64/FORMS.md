@@ -904,8 +904,11 @@ register are those of the zero-extending loads above.
 | `OpLoadOffset` | `V=A:1 B=11 Bits=64 Disp=0xffffffffffff7fff` | 12 | Alternate scratch R12. |
 | `OpStoreOffset` | `A=11 V=B:1 Bits=64 Disp=0xffffffffffff7fff` | 12 | Alternate scratch R12. |
 
-## Optional inline intrinsics (nyanjit_crypto)
+## Packed estimates, AVX register clears and optional crypto intrinsics
 
 | Op | Operands | Bytes | Meaning |
 |---|---|---|---|
+| `OpIntrinsic` | `V=A:3,B:4 Bits=32 Imm=106` | unsupported | Packed x86 estimates require amd64. |
+| `OpVZeroUpper` | `-` | unsupported | Requires amd64 AVX. |
+| `OpVZeroAll` | `-` | unsupported | Requires amd64 AVX. |
 | `OpIntrinsic` | `Tag=nyanjit_crypto A=0 B=1 C=2 Bits=32 Imm=1` | unsupported | Use the portable expansion. |

@@ -481,6 +481,9 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 	if carryless {
 		operation = carrylessOp
 	} else if isIntrinsic(ins.Op) {
+		if isEstimate(&ins) {
+			return l.estimate(id, ins, false)
+		}
 		if isSign(&ins) {
 			return l.signOperation(id, ins)
 		}

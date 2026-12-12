@@ -906,8 +906,11 @@ already fills the register; a pair's high word is the caller's.
 | `OpLoad32` | `V=A:1 V=B:2` | rejected | An FP base is invalid. |
 | `OpLoadOffset` | `V=A:1 V=B:2 Bits=32` | rejected | An FP base is invalid. |
 
-## Optional inline intrinsics (nyanjit_crypto)
+## Packed estimates, AVX register clears and optional crypto intrinsics
 
 | Op | Operands | Bytes | Meaning |
 |---|---|---|---|
+| `OpIntrinsic` | `V=A:3,B:4 Bits=32 Imm=106` | unsupported | Packed x86 estimates require amd64. |
+| `OpVZeroUpper` | `-` | unsupported | Requires amd64 AVX. |
+| `OpVZeroAll` | `-` | unsupported | Requires amd64 AVX. |
 | `OpIntrinsic` | `Tag=nyanjit_crypto A=0 B=1 C=2 Bits=32 Imm=1` | unsupported | Use the portable expansion. |

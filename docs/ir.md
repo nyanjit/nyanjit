@@ -153,7 +153,9 @@ Floating-point operations and conversions, vector lanes, the access widths of `O
 
 The opcodes, branch conditions and byte orders are defined in package `op`, which the backend layers share. `ir` re-exports the source operations (`ir.OpAdd` is `op.OpAdd`), so IR code needs only `ir`.
 
-[Inline functions](intrinsics.md) use `OpIntrinsic`, with the full function ID in `Imm` and ordered inputs in `Args`. Carryless multiplication, scalar math, sign operations, floating-point arithmetic, conversions and comparisons are available in every build. Strict scalar Builder calls use this representation. Deferred contraction, explicit FMA and vector operations retain their ordinary IR forms. The `nyanjit_crypto` build adds CRC32C and SHA functions.
+`OpVZeroUpper` and `OpVZeroAll` are [ordered amd64 AVX register effects](intrinsics.md#avx-register-effects). They have no inputs, result or immediate. Leave all instruction fields except `Op` zero. They preserve logical values and cannot be discarded as unused expressions.
+
+[Inline functions](intrinsics.md) use `OpIntrinsic`, with the full function ID in `Imm` and ordered inputs in `Args`. Packed estimates, carryless multiplication, scalar math, sign operations, floating-point arithmetic, conversions and comparisons are available in every build. Strict scalar Builder calls use this representation. Deferred contraction, explicit FMA and vector operations retain their ordinary IR forms. The `nyanjit_crypto` build adds CRC32C and SHA functions.
 
 ### Conventions
 
@@ -393,6 +395,7 @@ Everything else is scalarized lane by lane with the same results: riscv64, vecto
 | `OpVMaskVector` | `A` = `Mask(Lanes)` | vector of `Lanes` lanes | All ones in lane i where mask lane i is true, else zero. |
 | `OpVReinterpret` | `A` a vector of `Type.Bits()` bits | `Type` | The same bytes in memory lane order, viewed as `Type`. |
 | `OpVNarrowSigned`, `OpVNarrowUnsigned` | `A`, `B` = `Vec(L, 2w)`, `w` 8, 16 or 32 | `Vec(2L, w)` | `A`'s lanes, then `B`'s, each read as a signed integer and saturated to the signed or unsigned `w`-bit range. |
+| `OpIntrinsic` with `intrinsic.RCPPS` or `intrinsic.RSQRTPS` | One entry in `Args`, type `Vec(4,32)` or `Vec(8,32)` | Same vector | [Packed reciprocal or reciprocal square root estimate](intrinsics.md#packed-estimates-and-register-clears). |
 | `OpIntrinsic` with `intrinsic.VCarrylessMul(left, right)` | Two `Args` of `Type` with 64-bit lanes and an even lane count | `Type` | For each 128-bit chunk, multiply the selected lanes as polynomials over GF(2), without reduction. Each selector is 0 or 1. Store the low word followed by the high word. |
 | `OpVShuffle` | `A`, `B` of `Type`; `Data` = one index byte per lane, each `< 2·Lanes` | `Type` | Lane i is lane `Data[i]` of the concatenation `A‖B`: indices from `Lanes` on select from `B`. A broadcast is a shuffle with every index equal (and `A` = `B`). |
 | `OpVExtendUnsigned`, `OpVExtendSigned` | `A` = `Vec(L, w)` with `w` ≤ 32 and `Imm` 0; or `A` = `Vec(2L, w)` with `Imm` 0 or 1 | `Vec(L, 2w)`, at most 512 bits; `Bits` = `2w` | Each lane of `A` (or of its low half, `Imm` 0, or high half, `Imm` 1) zero- or sign-extended to `2w` bits. |
