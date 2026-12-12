@@ -244,6 +244,20 @@ Use `NYANJIT_VAR_MINIMIZE` with raw decision bytes under `.agents-workspace/tmp/
 
 ### Scaling and adversarial coverage
 
+Two baseline allocator shortcuts avoid scanning long lists on every loop
+or move. In `loopPins`, collect the unpinned candidates first. If there
+are none, clear the touched weights before going to the next loop. Owners
+can only affect the choice of register for a candidate. In `resolveMoves`,
+a destination above the highest source cannot destroy a pending input.
+Keep that upper bound even when a move retires and raise it when breaking
+a cycle introduces a scratch register or spill slot. Moves within the bound
+still use the original dependency check and emission order.
+
+Optimized Stream expansion decodes compact rows into fresh zeroed
+instructions. Scalar rows write only the represented fields. Reusing a
+nonzero destination would leave stale payloads. Escaped rows copy the
+whole instruction, and `sealCopy` still clones their payloads for readers.
+
 Enable TestPrepareScaling/TestBuilderScaling with `NYANJIT_PERF_SCALING=1`. Scope/nested-loop sizes are 200, 400, 800 and 1,600; fit log-log slopes over medians of five interleaved runs against a 2.3x-per-doubling threshold. Run alone on a pinned core. Per-held-result retention, poison leases, race checks and alternating big/small demand cover different failures from B/op or allocation counts.
 
 Predicate validation/copying/rebasing and Builder value collection use worklists. Budget expanded DAG nodes, not only unique nodes, at `ir.MaxPredicateNodes` (16,384); no separate depth limit is needed. Distinguish structural invalidity from numeric LimitError reporting. Mutation tests must include every opcode and ignored field, plus vector programs and hardened/unhardened modes. Confirm -run selections actually executed tests.

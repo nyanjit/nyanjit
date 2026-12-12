@@ -13715,3 +13715,20 @@ Six-target output comparisons matched in default and forced SSA modes
 (71,184 rows each after fixing the relocated math table address). The full
 replay produced identical 68,160 bytes. Builder scaling passed and Prepare
 exceeded the growth limit in the same three cases on both builds.
+
+## 2026-12-12 — Direct Stream decoding and allocator scans
+
+Against 19d3e1a on linux/arm64, expandRows accounted for 4.95% of sampled
+CPU time on a 607-instruction late refusal. Decoding compact fields into
+fresh zeroed storage saved 1.56% on compilation and 2.80% through the
+first RegisterScopes call (eight paired wins each, four ABBA rounds on
+core 5, 120 ms per cell). Repeated SSA queries used the sealed program
+(+0.18%). Repeated scalar queries at 1125 instructions saved 23.82%.
+
+The allocator trial moved candidate selection ahead of owner lookup and
+tracked a conservative source bound through move cycles. At size 1600,
+deep-scope-loops owner comparisons fell from 2,561,600 to zero and
+outer-values-threaded dependency checks from 2,496,401 to one. These
+instrumented counts establish work avoided. The timing gate needs a quiet
+host. Nested loop visits remained quadratic across sizes 200 to 1600 in
+the layout, natural-loop and part-liveness walks.

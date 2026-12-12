@@ -3551,7 +3551,11 @@ func (e *baselineEngine) resolveMoves() {
 	// loong64 F2). A vector's cycle breaks through a 16-byte slot pair:
 	// ppc64le's FP scratch is an FPR, not a VMX register.
 	cycleDstFP, vectorSlot := false, int32(-1)
+	// A destination outside the source range cannot block. Keep the
+	// bound conservative as moves retire and cycles acquire scratch.
+	maxSource := int16(-1)
 	for i := range ms {
+		maxSource = max(maxSource, ms[i].src)
 		cycleDst = cycleDst || ms[i].dst == int16(e.m.cycle)
 		cycleDstFP = cycleDstFP || ms[i].dst == int16(e.m.scratchFP)
 	}
@@ -3563,10 +3567,12 @@ func (e *baselineEngine) resolveMoves() {
 				continue
 			}
 			blocked := false
-			for j := range ms {
-				if j != i && ms[j].dst >= 0 && ms[j].src == m.dst {
-					blocked = true
-					break
+			if m.dst <= maxSource {
+				for j := range ms {
+					if j != i && ms[j].dst >= 0 && ms[j].src == m.dst {
+						blocked = true
+						break
+					}
 				}
 			}
 			if blocked {
@@ -3608,6 +3614,7 @@ func (e *baselineEngine) resolveMoves() {
 						}
 						scratch = int16(bSlotLoc + cycleSlot)
 					}
+					maxSource = max(maxSource, scratch)
 					e.emitMove(scratch, d, w)
 					if scratch < bSlotLoc {
 						a.used |= regBit(int8(scratch))
@@ -3854,6 +3861,20 @@ func (e *baselineEngine) loopPins(regs []int8, limit int) {
 				}
 			}
 		}
+		cands = cands[:0]
+		for _, p := range touched {
+			if a.pinReg[p] < 0 && a.fpVotes[p] <= 0 {
+				cands = append(cands, p)
+			}
+		}
+		// Without a swap candidate no owner can be displaced. Avoid
+		// rescanning every owner for each of many disjoint loops.
+		if len(cands) == 0 {
+			for _, p := range touched {
+				weight[p] = 0
+			}
+			continue
+		}
 		// The registers, by the weight their parts have in the loop.
 		free = free[:0]
 		for j, r := range regs {
@@ -3877,12 +3898,6 @@ func (e *baselineEngine) loopPins(regs []int8, limit int) {
 			free = append(free, s)
 		}
 		slices.SortStableFunc(free, func(x, y pinSlot) int { return cmp.Compare(x.cost, y.cost) })
-		cands = cands[:0]
-		for _, p := range touched {
-			if a.pinReg[p] < 0 && a.fpVotes[p] <= 0 {
-				cands = append(cands, p)
-			}
-		}
 		slices.SortStableFunc(cands, func(x, y int32) int { return cmp.Compare(weight[y], weight[x]) })
 		// The loop's set reuses the slot's buffer from earlier functions.
 		k := len(sets)

@@ -797,6 +797,15 @@ tier choices took 2.84 ms in both builds. Both replays included Template
 and FaultTable. A test forcing [late SSA fallback](docs/dual-tier-design.md#segment-front-ends)
 took 1.9% longer to compile. These figures measure compiler work only.
 
+A separate follow-up measured the cost of expanding compact instructions
+directly into the destination array. Against 19d3e1a, the 607-instruction
+fallback case took 1.6% less time to compile and 2.8% less time including
+the first `RegisterScopes` call. Repeated queries on that SSA Unit were
+flat. On a 1,125-instruction scalar Stream that stayed on the shared
+engine, repeated queries took 23.8% less time. Each query on that path
+expands the compact recording. These are paired medians from eight short
+runs on one Linux arm64 core.
+
 #### Comparison with other JIT compilers
 
 The harnesses in [instrument/jitbench](instrument/jitbench/README.md) build the same kernels with each engine's own API and check that they return the same results; `instrument/jitbench/run.sh` runs them all and prints tables like these. The measurements were taken on one Arm Cortex-X925 core under Linux, with one kernel per process, using sljit 39c508d, TPDE-LLVM 9779acf with LLVM 19 IR, and Cranelift 0.137. **Compile** is the time from IR construction through finished machine code. For TPDE and Cranelift it includes building their IR, and for NyanJIT it ends at `Lower` (building the Template adds 0.3–0.4 µs at the baseline tier). It excludes mapping the code executable, which costs about 5 µs per small function for NyanJIT, 7 µs for TPDE and 8 µs for Cranelift. sljit's figure includes allocation from its own reused executable pool.

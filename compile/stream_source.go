@@ -66,15 +66,21 @@ func (r *segmentRecorder) record(row *sourceRow, ins *ir.Instruction) {
 	}
 }
 
-func (row *sourceRow) decode(full []ir.Instruction) ir.Instruction {
+// decodeInto fills a zeroed instruction. Scalar rows leave payloads nil.
+func (row *sourceRow) decodeInto(dst *ir.Instruction, full []ir.Instruction) {
 	if row.flags&sourceFull != 0 {
-		return full[row.imm]
+		*dst = full[row.imm]
+		return
 	}
-	return ir.Instruction{
-		Imm: row.imm, A: int(row.a), B: int(row.b), C: int(row.c), Variable: int(row.variable),
-		Type: row.typ, Op: row.op, Bits: row.bits, ByteOrder: row.order,
-		Aligned: row.flags&sourceAligned != 0, Contract: row.flags&sourceContract != 0,
-	}
+	dst.Imm, dst.A, dst.B, dst.C = row.imm, int(row.a), int(row.b), int(row.c)
+	dst.Variable, dst.Type, dst.Op = int(row.variable), row.typ, row.op
+	dst.Bits, dst.ByteOrder = row.bits, row.order
+	dst.Aligned, dst.Contract = row.flags&sourceAligned != 0, row.flags&sourceContract != 0
+}
+
+func (row *sourceRow) decode(full []ir.Instruction) (ins ir.Instruction) {
+	row.decodeInto(&ins, full)
+	return ins
 }
 
 func (r *segmentRecorder) length() int {
@@ -107,7 +113,7 @@ func expandRows(rows []sourceRow, full []ir.Instruction) []ir.Instruction {
 	}
 	out := make([]ir.Instruction, len(rows))
 	for i := range rows {
-		out[i] = rows[i].decode(full)
+		rows[i].decodeInto(&out[i], full)
 	}
 	return out
 }

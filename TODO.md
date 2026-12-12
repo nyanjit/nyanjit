@@ -2866,8 +2866,12 @@ csel: a lead for if-conversion in the baseline engine.
 
 - [x] Evaluate cross-block use deduplication, one-word liveness, Unit size
   and optimized Stream recording. See [Performance](README.md#optimized-stream-compilation).
-- [ ] Investigate TestPrepareScaling growth for deep-scope-loops, nested-loops
-  and outer-values-threaded. All three exceeded 2.3x per doubling on both
-  ed83a42 and the combined speed build.
-- [ ] Profile late SSA fallback with compact recording. Include the first
-  RegisterScopes call and measure repeated queries separately.
+- [x] Profile late SSA fallback and first and repeated RegisterScopes calls.
+  Decode compact rows directly into fresh instructions.
+- [x] Trace TestPrepareScaling growth. Skip owner scans when a loop has no
+  swap candidates and dependency scans above the highest move source.
+- [ ] Repeat deep-scope-loops and outer-values-threaded on a quiet host
+  against the unchanged 2.3x gate. Operation counts improved in both.
+- [ ] Reduce quadratic work in nested-loops. At depth 1600, findLoops,
+  naturalLoops and partLiveness each visited over five million entries.
+  Preserve natural-loop membership and per-part kills.
