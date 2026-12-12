@@ -244,6 +244,18 @@ Use `NYANJIT_VAR_MINIMIZE` with raw decision bytes under `.agents-workspace/tmp/
 
 ### Scaling and adversarial coverage
 
+The frame oracle constructs byte-array stack areas with native IR addresses
+so a 386 host can exercise the arm64 stack probe. The scenario Builder
+enforces the host C argument limit before cross-lowering. On amd64 it
+builds the six-argument scenarios and supplements them with a raw IR
+eight-argument call. Run the corpus on an eight-argument host for the
+full set of eight-argument scenarios.
+
+The recurring-demand allocation ratio is a non-race check. The Go race
+runtime may discard a sync.Pool put even with GC disabled. Both builds
+exercise the lowerings and test the engine's recycle decision directly
+using a private target without a pool.
+
 Two baseline allocator shortcuts avoid scanning long lists on every loop
 or move. In `loopPins`, collect the unpinned candidates first. If there
 are none, clear the touched weights before going to the next loop. Owners

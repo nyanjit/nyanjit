@@ -70,28 +70,36 @@ func frameEdgePrograms(t *testing.T) []frameProgram {
 		add(fmt.Sprintf("calls/%d", live), false, calls(live, false))
 		add(fmt.Sprintf("tail/%d", live), false, calls(live, true))
 	}
-	area := func(name string, build func(b *n.Builder, x n.Value, fail n.Label) n.Value) {
-		add("area/"+name, false, func(b *n.Builder) {
-			x, callee := b.Param(), b.ParamNative()
-			fail := b.NewLabel()
-			r := build(b, x, fail)
-			b.Return(b.Add(r, b.CallC(callee, r)))
-			b.Bind(fail)
-			b.Return(b.Const(0))
-		})
+	// StackData embeds the host pointer width. These byte arrays have
+	// target-independent layouts, so use a native stack address in IR.
+	for _, area := range []struct{ size, mask int }{{16, 15}, {5000, 1023}, {65536, 4095}} {
+		b := n.NewBuilder()
+		x, callee := b.Param(), b.ParamNative()
+		fail := b.NewLabel()
+		index := b.CastNative(b.And(x, b.Const(uint64(area.mask))))
+		address := b.IndexedAddress(b.Symbol("area"), index, b.ConstNative(uint64(area.size)), 1, fail)
+		r := b.Add(x, b.CastUnsigned(b.LoadBits(address, 8), 64))
+		b.Return(b.Add(r, b.CallC(callee, r)))
+		b.Bind(fail)
+		b.Return(b.Const(0))
+		p, err := b.Finish()
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := p.Clone()
+		raw.StackAreas = []ir.StackArea{{Bytes: area.size, Align: 1}}
+		for i := range raw.Instructions {
+			ins := &raw.Instructions[i]
+			if ins.Op == ir.OpConst && ins.Symbol == "area" {
+				ins.Op, ins.Symbol = ir.OpStackAddress, ""
+			}
+		}
+		p, err = ir.SealOwned(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, frameProgram{name: fmt.Sprintf("edge/area/%d", area.size), p: p})
 	}
-	area("16", func(b *n.Builder, x n.Value, fail n.Label) n.Value {
-		a := n.StackData[[16]uint8](b)
-		return b.Add(x, b.CastUnsigned(a.Index(b.And(x, b.Const(15)), fail).Load(), 64))
-	})
-	area("5000", func(b *n.Builder, x n.Value, fail n.Label) n.Value {
-		a := n.StackData[[5000]uint8](b)
-		return b.Add(x, b.CastUnsigned(a.Index(b.And(x, b.Const(1023)), fail).Load(), 64))
-	})
-	area("65536", func(b *n.Builder, x n.Value, fail n.Label) n.Value {
-		a := n.StackData[[65536]uint8](b)
-		return b.Add(x, b.CastUnsigned(a.Index(b.And(x, b.Const(4095)), fail).Load(), 64))
-	})
 	add("checkpoint", false, func(b *n.Builder) {
 		record, value, top, entry := b.ParamNative(), b.ParamNative(), b.ParamNative(), b.ParamNative()
 		k := b.CastNative(b.LoadBits(b.ConstNative(0x1000), 64))
@@ -258,9 +266,29 @@ func frameCorpus(t *testing.T) []frameProgram {
 			t.Fatalf("FRAMEORACLE_SEEDS %q: %v", v, err)
 		}
 	}
+	// Scenario builders enforce the host C ABI before cross-lowering.
+	// Keep an eight-word C call in the corpus even on a six-word host
+	// by constructing it directly in IR for targets that support it.
+	arities := []int{6, 8}
+	if abi.MaxArguments() < 8 {
+		arities = arities[:1]
+		raw := &ir.Program{Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: ir.NativeWidth}}}
+		args := []int{0}
+		for i := 1; i <= 8; i++ {
+			raw.Instructions = append(raw.Instructions, ir.Instruction{Op: ir.OpConst, Bits: 32, Imm: uint64(i)})
+			args = append(args, i)
+		}
+		raw.Result = len(raw.Instructions)
+		raw.Instructions = append(raw.Instructions, ir.Instruction{Op: ir.OpCallC, Args: args})
+		p, err := ir.SealOwned(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, frameProgram{name: "scenario/call/arity8", p: p})
+	}
 	for seed := int64(0); seed < int64(seeds); seed++ {
 		for _, shape := range []int{6, 7, 8, 15, 16, 17, 18, 19, 20, 21} {
-			for _, arity := range []int{6, 8} {
+			for _, arity := range arities {
 				widths := scenarioWidths(arity, shape == 7 && seed%2 == 0)
 				env := scenarioEnv{targets: [2]uint64{0x1000, 0x2000}, widths: [2][]uint8{scenarioWidths(6, false), widths}}
 				if shape == 16 {

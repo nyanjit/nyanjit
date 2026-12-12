@@ -13,6 +13,7 @@ import (
 )
 
 func TestScratchBufferDemandDecays(t *testing.T) {
+	t.Run("baseline engine", checkEngineDecay)
 	// Every big request must survive gaps of one, two, three or ten tiny requests.
 	// Then steady medium demand must evict only its oversized buffer.
 	for _, gap := range []int{1, 2, 3, 10} {
@@ -146,3 +147,27 @@ func TestScratchTotalBudgetTrimsIndividualRows(t *testing.T) {
 }
 
 func intSize() int { return int(unsafe.Sizeof(int(0))) }
+
+// recycle clears target only on the path that returns the engine to
+// its pool. Use a private target with no pool so the same engine can
+// be inspected after each decision, even under the race detector.
+func checkEngineDecay(t *testing.T) {
+	target := new(resolvedTarget)
+	e := &baselineEngine{target: target, recs: make([]bRec, 2*baselineDecayRecords)}
+	e.recycle()
+	if e.target != nil {
+		t.Fatal("large engine dropped on first use")
+	}
+	e.recs = e.recs[:1]
+	for gap := 1; gap <= 40; gap++ {
+		e.target = target
+		e.recycle()
+		if e.target != nil {
+			if gap <= 15 {
+				t.Fatalf("large engine dropped after %d tiny lowerings", gap)
+			}
+			return
+		}
+	}
+	t.Fatal("large engine retained after 40 tiny lowerings")
+}

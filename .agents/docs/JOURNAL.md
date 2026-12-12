@@ -13752,3 +13752,20 @@ and forced SSA comparisons matched 71,184 rows each across six targets.
 Independent checks covered 12,000 generated graphs and 10,000 alignment
 sequences. The root and compile suites and focused allocation-check and
 scratch-poison tests passed.
+
+## 2026-12-12 — Cross-host frame fixtures and engine retention
+
+The arm64 probe fault failed during lowering on a 386 host because
+StackData bound a byte array to the host pointer width. With native IR
+addresses both tiers caught the planted SP fault under QEMU. The amd64
+Builder refused eight C arguments before the oracle could run. The
+six-argument scenarios and a raw eight-word call passed the focused
+amd64 QEMU default and SSA runs. The unfiltered arm64 frame oracle,
+SSA and planted faults passed across six targets.
+
+At e08fd4b the race build failed the allocation ratio three times.
+Check the engine decision before pool eviction in all builds and keep the
+allocation bound outside race builds. In five non-race runs the second
+large compile allocated 722,672 B after 15 small compiles and 14,759,776 B
+after 40. Changing the decay divisor to 8 or 128 in scratch copies caused
+the new test to detect premature eviction and excessive retention.

@@ -82,7 +82,10 @@ func TestBaselineEngineKeepsRecurringDemand(t *testing.T) {
 	}
 	kept, dropped := allocated(15), allocated(40)
 	// The allocation checker adds its own allocations to both.
-	if 2*kept > dropped {
+	// Under -race sync.Pool randomly discards puts even with GC off.
+	// Still exercise the lowerings. TestScratchBufferDemandDecays checks
+	// the engine retention decision directly in both builds.
+	if !scratchRaceEnabled && 2*kept > dropped {
 		t.Errorf("a large lowering after 15 small ones allocated %d B, after 40 %d B; want the engine kept after 15 and rebuilt after 40", kept, dropped)
 	}
 	t.Logf("after 15: %d B, after 40: %d B", kept, dropped)
