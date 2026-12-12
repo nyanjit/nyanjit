@@ -20,9 +20,8 @@ import (
 // The rows describe the code in its order, as it runs:
 //   - the entry state (CFA at SP plus the call's push on amd64 and 386);
 //   - each SP move of the prologue, with the saves the frame operation made;
-//   - the callee-saved stores after it, declared together at the first
-//     instruction past them, as Clang does (the registers still hold the
-//     caller's values until then);
+//   - the callee-saved stores after it, declared after each store on
+//     amd64 and together after the last store elsewhere;
 //   - the body state, from the end of the prologue on;
 //   - in an epilogue, each SP rise, dropping the saves SP passes (a save
 //     stays in force through its reload: slot and register agree);
@@ -232,7 +231,14 @@ func (w *frameWalk) run(steps []frameStep, codeBytes int) (FrameTable, error) {
 		}
 		switch {
 		case s.kind == fsSave && w.prologue:
-			w.pending = append(w.pending, FrameSave{Register: s.reg, Offset: s.off - w.cfa})
+			if w.d.arch == "amd64" {
+				// Windows x64 unwind codes need the end of each store
+				// to unwind a partially executed prologue.
+				w.save(s.reg, s.off-w.cfa)
+				w.row(s.pc + s.size)
+			} else {
+				w.pending = append(w.pending, FrameSave{Register: s.reg, Offset: s.off - w.cfa})
+			}
 			continue
 		case s.kind == fsEnter && w.prologue:
 		default:

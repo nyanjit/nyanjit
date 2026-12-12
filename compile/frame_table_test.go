@@ -2,8 +2,10 @@ package compile_test
 
 import (
 	"errors"
+	"golang.org/x/arch/x86/x86asm"
 	"reflect"
 	"slices"
+	"sort"
 	"testing"
 
 	n "github.com/nyanjit/nyanjit"
@@ -71,6 +73,9 @@ func TestFrameTableContract(t *testing.T) {
 					t.Fatalf("%s tier %d live %d: %v", arch, tier, live, err)
 				}
 				checkFrameTableShape(t, arch, ft, columns[arch], u.Report().CodeBytes())
+				if arch == "amd64" && live >= 6 {
+					checkAMD64SaveRows(t, u, ft)
+				}
 				// A new copy each call.
 				again, _ := u.FrameTable()
 				if !reflect.DeepEqual(ft, again) {
@@ -159,4 +164,54 @@ func checkFrameTableShape(t *testing.T, name string, ft compile.FrameTable, colu
 func frameRowAt(r compile.FrameRow, offset int) compile.FrameRow {
 	r.Offset = offset
 	return r
+}
+
+// checkAMD64SaveRows decodes the actual stores independently of the walk.
+// A partial Windows prologue may have executed any prefix of the stores.
+func checkAMD64SaveRows(t *testing.T, u *compile.Unit, ft compile.FrameTable) {
+	t.Helper()
+	tmpl, err := u.Template()
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := tmpl.LinkAt(nil, 0x10000000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dwarf := map[x86asm.Reg]uint16{x86asm.RBX: 3, x86asm.RBP: 6, x86asm.R12: 12, x86asm.R13: 13, x86asm.R14: 14, x86asm.R15: 15}
+	saved := 0
+	for pc := 0; pc < ft.CodeBytes; {
+		ins, err := x86asm.Decode(code[pc:], 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pc += ins.Len
+		mem, ok := ins.Args[0].(x86asm.Mem)
+		src, _ := ins.Args[1].(x86asm.Reg)
+		reg, callee := dwarf[src]
+		if ins.Op != x86asm.MOV || !ok || mem.Base != x86asm.RSP || !callee {
+			if saved != 0 {
+				break
+			}
+			continue
+		}
+		i := sort.Search(len(ft.Rows), func(i int) bool { return ft.Rows[i].Offset >= pc })
+		if i == 0 || i == len(ft.Rows) || ft.Rows[i].Offset != pc {
+			t.Fatalf("missing row after %s at %#x: %+v", ins, pc, ft.Rows)
+		}
+		before, after := ft.Rows[i-1], ft.Rows[i]
+		want := compile.FrameSave{Register: reg, Offset: int(mem.Disp) - before.CFAOffset}
+		if before.CFAOffset != after.CFAOffset || len(after.Saved) != len(before.Saved)+1 || !slices.Contains(after.Saved, want) || slices.Contains(before.Saved, want) {
+			t.Fatalf("store ending at %#x: want new save %+v, got %+v -> %+v", pc, want, before, after)
+		}
+		for _, s := range before.Saved {
+			if !slices.Contains(after.Saved, s) {
+				t.Fatalf("lost save %+v at %#x", s, pc)
+			}
+		}
+		saved++
+	}
+	if saved < 2 {
+		t.Fatalf("only %d callee saves in fixture", saved)
+	}
 }
