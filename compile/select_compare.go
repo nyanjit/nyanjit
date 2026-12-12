@@ -6,6 +6,31 @@ import (
 	"github.com/nyanjit/nyanjit/ir"
 )
 
+// ssaWordCompare reports whether the target can compare the low word.
+// Keep signed comparisons at register width on targets without signed
+// word compares. Their unsigned and equality forms use zeroed word images.
+func ssaWordCompare(arch string, condition ir.BranchCondition) bool {
+	switch arch {
+	case "arm64", "amd64", "ppc64le":
+		return true
+	case "loong64", "riscv64":
+		return machine.ComparisonFor(condition) != machine.CompareSigned
+	}
+	return false
+}
+
+func ssaSignedWord(ops []ir.Instruction, id int) (int, bool) {
+	if id < 0 || id >= len(ops) {
+		return 0, false
+	}
+	ins := ops[id]
+	if ins.Op == ir.OpSignExtend && selectedInstructionBits(ins) == 64 && ins.Imm == 32 &&
+		ins.A >= 0 && ins.A < id && selectedInstructionBits(ops[ins.A]) == 32 {
+		return ins.A, true
+	}
+	return 0, false
+}
+
 // appendCompareSet selects OpCompare dst = a cond b at width. The target
 // compares one register: a wider result is the zero extension of a
 // register-width one. On a 32-bit target a 64-bit comparison combines word

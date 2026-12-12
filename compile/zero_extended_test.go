@@ -28,6 +28,9 @@ func TestNarrowedExpansionsDoNotRepeatMasks(t *testing.T) {
 			if op == ir.OpCompare {
 				p.Instructions[2].Imm = uint64(ir.BranchBelow)
 				p.Instructions[3].Bits = 8 // a boolean already fits in eight bits
+				if arch == "amd64" || arch == "arm64" {
+					wantMasks = 0 // the comparison reads both parameters as words
+				}
 			}
 			if op == ir.OpRotateLeft {
 				p.Instructions[2].B, p.Instructions[2].Imm = 0, 3

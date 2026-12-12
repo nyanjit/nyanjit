@@ -26,6 +26,10 @@ var selectionVerifyEnabled = allocationCheckEnabled
 // syscalls are skipped because their external effects are not modeled here.
 // The value tables come from buffers when given.
 func verifySelectedProgram(source []ir.Instruction, selected machine.SelectedProgram, result, maxArgs int, registerBits uint8, nativeOrder ir.ByteOrder, buffers ...*selectionBuffers) error {
+	return verifySelectedProgramExits(source, selected, result, maxArgs, registerBits, nativeOrder, nil, buffers...)
+}
+
+func verifySelectedProgramExits(source []ir.Instruction, selected machine.SelectedProgram, result, maxArgs int, registerBits uint8, nativeOrder ir.ByteOrder, wordExits map[int]bool, buffers ...*selectionBuffers) error {
 	for _, ins := range source {
 		if ins.Op == ir.OpGet || ins.Op == ir.OpSet || ins.Op == ir.OpScopeEnter || ins.Op == ir.OpScopeLeave {
 			return nil
@@ -331,14 +335,20 @@ func verifySelectedProgram(source []ir.Instruction, selected machine.SelectedPro
 				return backend.ErrInvalidFunction
 			}
 		}
-		if original[result] != lowered[selected.Result] {
+		sameExit := func(id int, actual uint64) bool {
+			if wordExits[id] {
+				actual = uint64(uint32(actual))
+			}
+			return original[id] == actual
+		}
+		if !sameExit(result, lowered[selected.Result]) {
 			return fmt.Errorf("%w: sample %d result %d: IR %#x, selected %#x", errLoweringMismatch, sample, result, original[result], lowered[selected.Result])
 		}
 		if !sameVerifyMemory(originalMemory, selectedMemory) {
 			return fmt.Errorf("%w: sample %d memory effects differ", errLoweringMismatch, sample)
 		}
 		for _, id := range selected.Exports {
-			if original[id] != lowered[id] {
+			if !sameExit(id, lowered[id]) {
 				return fmt.Errorf("%w: sample %d export %d: IR %#x, selected %#x", errLoweringMismatch, sample, id, original[id], lowered[id])
 			}
 		}

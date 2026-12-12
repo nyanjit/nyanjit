@@ -455,11 +455,15 @@ func lowerControlProgram(b *loweringInput, options compileOptions, kind emission
 			if !validEdge(step.Args, ir.Label(step.To)) || !validEdge(step.OtherArgs, ir.Label(step.Other)) {
 				return emissionArtifact{}, abi.EmissionReport{}, ErrInvalidFunction
 			}
-			e.steps = append(e.steps, emissionStep{
+			branch := emissionStep{
 				kind: stepBranch, label: ir.Label(step.To), other: ir.Label(step.Other),
 				predicate: ir.RebasePredicate(predicate, step.Start),
 				args:      rebaseArgs(step.Args, step.Start), otherArgs: rebaseArgs(step.OtherArgs, step.Start),
-			})
+			}
+			if !options.Harden && !onlineAllocation {
+				branch.predicateForms = lowerSSAPredicateWords(segment, branch.predicate, branch.args, branch.otherArgs, target.Architecture())
+			}
+			e.steps = append(e.steps, branch)
 		case ir.TermReturn:
 			e.steps = append(e.steps, emissionStep{kind: stepExit})
 		case ir.TermTailCall:

@@ -37,13 +37,14 @@ type emissionStep struct {
 	fragment     *ir.Program
 	// sealed is an AppendProgram fragment as appended; lower resolves
 	// its native widths into fragment for the target (native.go).
-	sealed     *ir.SealedProgram
-	segment    *builderSegment
-	predicate  *ir.PredicateExpr
-	args       []int
-	otherArgs  []int
-	condition  ir.BranchCondition
-	comparison int64
+	sealed         *ir.SealedProgram
+	segment        *builderSegment
+	predicate      *ir.PredicateExpr
+	predicateForms map[*ir.PredicateExpr]ssaPredicateForm
+	args           []int
+	otherArgs      []int
+	condition      ir.BranchCondition
+	comparison     int64
 	// tail marks a stepExit that ends a TermTailCall segment (§9).
 	tail bool
 	// stepTable: the case labels, and the segment value that selects one;
@@ -60,6 +61,7 @@ type builderSegment struct {
 	result      int
 	resultParts []int
 	exports     []int
+	wordExits   map[int]bool
 	arity       int
 	bare        bool
 	direct      bool
@@ -689,7 +691,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			if len(s.resultParts) != 0 {
 				program, err = selectProgramResultParts(s.ops, s.leaves, s.arity, s.result, s.resultParts, target, e.scratch)
 			} else {
-				program, err = selectProgramExports(s.ops, s.leaves, s.arity, s.result, s.exports, target, e.scratch)
+				program, err = selectProgramExits(s.ops, s.leaves, s.arity, s.result, s.exports, s.wordExits, target, e.scratch)
 			}
 			if err == nil && id+1 < len(e.steps) && s.direct && e.steps[id+1].kind == stepJump &&
 				!e.edgeHasWide(e.steps[id+1].label) {
@@ -819,7 +821,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		fastFlags := false
 		allocations := 0
 		report.LoweringStats.Blocks++
-		if s := step.segment; s != nil && s.bare && len(s.exports) != 0 && id+1 < len(e.steps) && e.steps[id+1].predicate != nil && mayEstablishBranchFlags(program, target.Architecture()) {
+		if s := step.segment; s != nil && s.bare && len(s.exports) != 0 && id+1 < len(e.steps) && e.steps[id+1].predicate != nil && len(e.steps[id+1].predicateForms) == 0 && mayEstablishBranchFlags(program, target.Architecture()) {
 			// An overflow branch keeps its anchor arithmetic as the result, so
 			// that the arithmetic writes the flags last.
 			fastResult := s.result
@@ -872,7 +874,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			!edgeCanUseHomes(e.steps[id+1].args, e.entry(e.steps[id+1].label).registers, e.entry(e.steps[id+1].label).slots,
 				program.Exports, physical.exportHomes, allRegisters, target.ScratchRegister())) {
 			s := step.segment
-			program, err = selectProgramExports(s.ops, s.leaves, s.arity, s.result, s.exports, target, e.scratch)
+			program, err = selectProgramExits(s.ops, s.leaves, s.arity, s.result, s.exports, s.wordExits, target, e.scratch)
 			if err != nil {
 				return emissionArtifact{}, abi.EmissionReport{}, err
 			}
@@ -889,14 +891,14 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			return emissionArtifact{}, abi.EmissionReport{}, err
 		}
 		if directBranch && (err != nil ||
-			(options.Harden || !predicateFullyDecidedByFlags(e.steps[id+1].predicate, stepOps(step), physical.flags, target.Architecture())) &&
+			(options.Harden || len(e.steps[id+1].predicateForms) != 0 || !predicateFullyDecidedByFlags(e.steps[id+1].predicate, stepOps(step), physical.flags, target.Architecture())) &&
 				!predicateCanUseRegisterHomes(e.steps[id+1].predicate, program.Exports, physical.exportHomes, immediates) ||
 			!edgeCanUseHomes(e.steps[id+1].args, e.entry(e.steps[id+1].label).registers, e.entry(e.steps[id+1].label).slots,
 				program.Exports, physical.exportHomes, allRegisters, target.ScratchRegister()) ||
 			!edgeCanUseHomes(e.steps[id+1].otherArgs, e.entry(e.steps[id+1].other).registers, e.entry(e.steps[id+1].other).slots,
 				program.Exports, physical.exportHomes, allRegisters, target.ScratchRegister())) {
 			s := step.segment
-			program, err = selectProgramExports(s.ops, s.leaves, s.arity, s.result, s.exports, target, e.scratch)
+			program, err = selectProgramExits(s.ops, s.leaves, s.arity, s.result, s.exports, s.wordExits, target, e.scratch)
 			if err != nil {
 				return emissionArtifact{}, abi.EmissionReport{}, err
 			}
@@ -1001,7 +1003,8 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				written[reg] = true
 			}
 		}
-		if directBranch && program.DirectExports && !predicateFullyDecidedByFlags(e.steps[id+1].predicate, stepOps(step), physical.flags, target.Architecture()) {
+		if directBranch && program.DirectExports && (len(e.steps[id+1].predicateForms) != 0 ||
+			!predicateFullyDecidedByFlags(e.steps[id+1].predicate, stepOps(step), physical.flags, target.Architecture())) {
 			immediates.reserve(e.steps[id+1].predicate, physical.exportHomes, &written)
 		}
 		emitter.(*physicalEmitter).callAreaBytes = max(emitter.(*physicalEmitter).callAreaBytes, physical.callAreaBytes)
@@ -1626,6 +1629,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		}
 		return nil
 	}
+	var currentPredicateForms map[*ir.PredicateExpr]ssaPredicateForm
 	emitComparison := func(node *ir.PredicateExpr, yes, no, fallthroughLabel ir.Label) error {
 		switch node.Kind {
 		case ir.PredicateCompare:
@@ -1652,7 +1656,43 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				stream.append(floatPair.comparisons[pairIndex])
 				currentFlags = flagState{}
 			}
-			plan := flagPlanForPredicate(node, currentOps, currentFlags, target.Architecture())
+			form := currentPredicateForms[node]
+			width := target.RegisterBits()
+			if form.width != 0 {
+				width = form.width
+			}
+			if form.bit != 0 {
+				reg := currentResultRegister
+				switch {
+				case currentHomes != nil:
+					home, ok := currentHomes[node.Value]
+					if !ok || home.Register < 0 || backend.IsVectorRegister(physReg(home.Register)) {
+						return ErrInvalidFunction
+					}
+					reg = physReg(home.Register)
+				case node.Value != currentResult:
+					slot, ok := currentSlots[node.Value]
+					if !ok {
+						return ErrInvalidFunction
+					}
+					reg = target.ResultRegister()
+					stream.append(physicalInsn{Op: pReload, A: reg, Slot: slot})
+					written[reg] = true
+				}
+				if yes == fallthroughLabel {
+					stream.append(physicalInsn{Op: pBranchBit, A: reg, Bits: width, Disp: uint64(form.bit - 1), Condition: node.Condition ^ 1, Imm: uint64(no), Long: true})
+				} else {
+					stream.append(physicalInsn{Op: pBranchBit, A: reg, Bits: width, Disp: uint64(form.bit - 1), Condition: node.Condition, Imm: uint64(yes), Long: true})
+					if no != fallthroughLabel {
+						stream.append(physicalInsn{Op: pJump, Imm: uint64(no)})
+					}
+				}
+				return nil
+			}
+			plan := flagBranchPlan{}
+			if form.width == 0 {
+				plan = flagPlanForPredicate(node, currentOps, currentFlags, target.Architecture())
+			}
 			if pairIndex >= 0 {
 				plan = flagBranchPlan{yes: []ir.BranchCondition{floatPair.conditions[pairIndex]}, valid: true}
 				floatPair.nodes[pairIndex] = nil
@@ -1705,6 +1745,9 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				node.Value >= 0 && node.Value < len(currentOps) && currentHomes != nil {
 				if home, ok := currentHomes[node.Value]; ok && home.Register >= 0 && !backend.IsVectorRegister(physReg(home.Register)) {
 					width := instructionBits(currentOps[node.Value])
+					if form.width != 0 {
+						width = form.width
+					}
 					reg := physReg(home.Register)
 					switch target.Architecture() {
 					case "amd64":
@@ -1769,10 +1812,10 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 					if !ok || right.Register < 0 || backend.IsVectorRegister(physReg(right.Register)) {
 						return ErrInvalidFunction
 					}
-					stream.append(physicalInsn{Op: pCompareRegister, Bits: target.RegisterBits(), Comparison: machine.ComparisonFor(node.Condition), A: physReg(left.Register), B: physReg(right.Register)})
+					stream.append(physicalInsn{Op: pCompareRegister, Bits: width, Comparison: machine.ComparisonFor(node.Condition), A: physReg(left.Register), B: physReg(right.Register)})
 				} else {
 					if immediates.direct(node.Condition, node.Immediate) {
-						stream.append(physicalInsn{Op: pCompareImmediate, Bits: target.RegisterBits(), Comparison: machine.ComparisonFor(node.Condition), A: physReg(left.Register), Imm: uint64(node.Immediate)})
+						stream.append(physicalInsn{Op: pCompareImmediate, Bits: width, Comparison: machine.ComparisonFor(node.Condition), A: physReg(left.Register), Imm: uint64(node.Immediate)})
 					} else {
 						right, ok := immediates.register(func(r physReg) bool {
 							for _, h := range currentHomes {
@@ -1787,7 +1830,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 						}
 						stream.append(physicalInsn{Op: pConst, A: right, Imm: uint64(node.Immediate)})
 						written[right] = true
-						stream.append(physicalInsn{Op: pCompareRegister, Bits: target.RegisterBits(), Comparison: machine.ComparisonFor(node.Condition), A: physReg(left.Register), B: right})
+						stream.append(physicalInsn{Op: pCompareRegister, Bits: width, Comparison: machine.ComparisonFor(node.Condition), A: physReg(left.Register), B: right})
 					}
 				}
 				stream.append(physicalInsn{Op: pJumpIf, Condition: node.Condition, Imm: uint64(yes)})
@@ -1807,7 +1850,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			// A newly encodable ARM64 shifted immediate needs no borrowed
 			// register on the slot/home fallback path.
 			if !node.WithValue && !options.Harden && (node.Immediate < -4095 || node.Immediate > 4095) && arm64ShiftedCompare(target.Architecture(), node.Immediate) {
-				stream.append(physicalInsn{Op: pCompareImmediate, Bits: target.RegisterBits(), Comparison: machine.ComparisonFor(node.Condition), A: left, Imm: uint64(node.Immediate)})
+				stream.append(physicalInsn{Op: pCompareImmediate, Bits: width, Comparison: machine.ComparisonFor(node.Condition), A: left, Imm: uint64(node.Immediate)})
 				stream.append(physicalInsn{Op: pJumpIf, Condition: node.Condition, Imm: uint64(yes)})
 				if no != fallthroughLabel {
 					stream.append(physicalInsn{Op: pJump, Imm: uint64(no)})
@@ -1848,13 +1891,13 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				} else {
 					return ErrInvalidFunction
 				}
-				stream.append(physicalInsn{Op: pCompareRegister, Bits: target.RegisterBits(), Comparison: machine.ComparisonFor(node.Condition), A: left, B: right})
+				stream.append(physicalInsn{Op: pCompareRegister, Bits: width, Comparison: machine.ComparisonFor(node.Condition), A: left, B: right})
 			} else if node.Immediate >= -4095 && node.Immediate <= 4095 {
-				stream.append(physicalInsn{Op: pCompareImmediate, Bits: target.RegisterBits(), Comparison: machine.ComparisonFor(node.Condition), A: left, Imm: uint64(node.Immediate)})
+				stream.append(physicalInsn{Op: pCompareImmediate, Bits: width, Comparison: machine.ComparisonFor(node.Condition), A: left, Imm: uint64(node.Immediate)})
 			} else {
 				stream.append(physicalInsn{Op: pConst, A: right, Imm: uint64(node.Immediate)})
 				written[right] = true
-				stream.append(physicalInsn{Op: pCompareRegister, Bits: target.RegisterBits(), Comparison: machine.ComparisonFor(node.Condition), A: left, B: right})
+				stream.append(physicalInsn{Op: pCompareRegister, Bits: width, Comparison: machine.ComparisonFor(node.Condition), A: left, B: right})
 			}
 			if borrowed {
 				emitHomeReload(stream, right, edgeScratchSlot)
@@ -2112,6 +2155,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			}
 			stream.append(physicalInsn{Op: pJump, Imm: uint64(step.label)})
 		case stepBranch:
+			currentPredicateForms = step.predicateForms
 			if onlinePredicates != nil && onlinePredicates[id] != nil {
 				step.predicate = onlinePredicates[id]
 			}

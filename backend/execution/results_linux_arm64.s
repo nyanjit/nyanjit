@@ -137,4 +137,3 @@ TEXT ·callResultsManagedSplit(SB),NOSPLIT,$64-16
 	FMOVD F6, multiCall_rfp+48(R10)
 	FMOVD F7, multiCall_rfp+56(R10)
 	RET
-

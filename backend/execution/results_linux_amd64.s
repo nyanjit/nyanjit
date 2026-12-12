@@ -84,4 +84,3 @@ TEXT ·callGoResultsManaged(SB),NOSPLIT,$64-16
 	MOVSD X6, multiCall_rfp+48(R11)
 	MOVSD X7, multiCall_rfp+56(R11)
 	RET
-

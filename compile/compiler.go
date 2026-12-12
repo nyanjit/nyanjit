@@ -512,11 +512,15 @@ func selectProgramResultParts(ops []instruction, leaves []scopeEvent, arity, res
 }
 
 func selectProgramExports(ops []instruction, leaves []scopeEvent, arity, result int, exports []int, target machineTarget, scratch ...*compileScratch) (machineProgram, error) {
+	return selectProgramExits(ops, leaves, arity, result, exports, nil, target, scratch...)
+}
+
+func selectProgramExits(ops []instruction, leaves []scopeEvent, arity, result int, exports []int, wordExits map[int]bool, target machineTarget, scratch ...*compileScratch) (machineProgram, error) {
 	var buffers *selectionBuffers
 	if len(scratch) > 0 && scratch[0] != nil {
 		buffers = scratch[0].selection.lease()
 	}
-	return selectProgramBuffers(ops, leaves, arity, result, exports, abi.MaxArgumentsFor(target.Architecture()), target, buffers)
+	return selectProgramBuffers(ops, leaves, arity, result, exports, abi.MaxArgumentsFor(target.Architecture()), target, buffers, wordExits)
 }
 
 // maxSpillSlots bounds supported word-addressed spill storage, including fixed

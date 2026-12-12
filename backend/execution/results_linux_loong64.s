@@ -113,4 +113,3 @@ TEXT ·callResultsManaged(SB),NOSPLIT,$80-16
 	MOVD F6, multiCall_rfp+48(R20)
 	MOVD F7, multiCall_rfp+56(R20)
 	RET
-

@@ -40,7 +40,7 @@ func selectedInstructionBits(ins ir.Instruction) uint8 {
 // byte expansion must be legalized before selection, as the compile entry
 // points do: unaligned accesses on strict-alignment targets and explicit
 // big-endian 16/32-bit accesses otherwise return ErrBackendLimit.
-func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, result int, exports []int, maxArgs int, target selectionTarget, buffers *selectionBuffers) (machine.SelectedProgram, error) {
+func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, result int, exports []int, maxArgs int, target selectionTarget, buffers *selectionBuffers, exits ...map[int]bool) (machine.SelectedProgram, error) {
 	var inputBuffer [4]int
 	if target == nil || maxArgs < 0 || result < 0 || result >= len(ops) || arity < 0 || arity > maxArgs {
 		return machine.SelectedProgram{}, backend.ErrInvalidFunction
@@ -341,32 +341,25 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 	if params != arity {
 		return machine.SelectedProgram{}, backend.ErrInvalidFunction
 	}
-	paramRaw := resetBufferTracked(&buffers.paramRaw, &buffers.history.paramRaw, len(ops))
-	for i := range paramRaw {
-		paramRaw[i] = -1
-	}
-	for id, ins := range ops {
-		if ins.Op != ir.OpParam || selectedInstructionBits(ins) == 64 {
-			continue
-		}
-		paramRaw[id] = len(program.Values)
-		rawBits := max(selectedInstructionBits(ins), target.RegisterBits())
-		words, _ := regalloc.IntegerRegisterWords(rawBits, target.RegisterBits())
-		program.Values = append(program.Values, machine.SelectedValue{Bits: rawBits, Words: words, Param: program.Values[id].Param, EntrySlot: -1, EntryReg: -1})
-		program.Values[id].Param = -1
-	}
 	for _, id := range exports {
 		if id < 0 || id >= len(ops) {
 			return machine.SelectedProgram{}, backend.ErrInvalidFunction
 		}
 		refs[id]++
 	}
-	// Calls retain their result only when some consumer may observe its upper
-	// bits. Restrict this initial classification to uses whose lowering is
-	// known to discard them, and treat all control-flow exports as wide.
+	// Calls, eligible input parameters, and narrowing casts need an
+	// extension only when some consumer can observe their upper bits.
 	useBits := resetBufferTracked(&buffers.scheduled, &buffers.history.scheduled, 2*len(ops))
 	lowCall := useBits[:len(ops)]
+	arch := target.Architecture()
+	var wordExits map[int]bool
+	if len(exits) != 0 {
+		wordExits = exits[0]
+	}
 	for id, ins := range ops {
+		if ins.Op == ir.OpParam && selectedInstructionBits(ins) == 32 && (arch == "arm64" || arch == "amd64") {
+			lowCall[id] = id != result || wordExits[id]
+		}
 		if (ins.Op == ir.OpCallC || ins.Op == ir.OpCallGo || ins.Op == ir.OpSyscall) && selectedInstructionBits(ins) < target.RegisterBits() &&
 			(ins.Op == ir.OpSyscall || callFloats(&ins).ResultBits() == 0) {
 			lowCall[id] = id != result
@@ -386,7 +379,9 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 		}
 	}
 	for _, id := range exports {
-		lowCall[id] = false
+		if !wordExits[id] {
+			lowCall[id] = false
+		}
 	}
 	// Preserve the call extension when a comparison can fuse with its sole
 	// select consumer. Otherwise dropping it can increase the instruction count.
@@ -436,7 +431,7 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 			case ir.OpShiftLeft:
 				safe = ops[id].Op == ir.OpCastUnsigned && selectedInstructionBits(ins) == width
 			case ir.OpSignExtend:
-				safe = ops[id].Op == ir.OpCastUnsigned && ins.Imm <= uint64(width)
+				safe = ins.Imm <= uint64(width) && (ops[id].Op == ir.OpCastUnsigned || ops[id].Op == ir.OpParam && ins.Imm == 32)
 			case ir.OpCompare:
 				// Signed narrow CompareSet forms discard high bits; the 32-bit
 				// arm64/amd64/ppc64 forms also compare unsigned/equality as words.
@@ -451,6 +446,20 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 				lowCall[id] = false
 			}
 		}
+	}
+	paramRaw := resetBufferTracked(&buffers.paramRaw, &buffers.history.paramRaw, len(ops))
+	for i := range paramRaw {
+		paramRaw[i] = -1
+	}
+	for id, ins := range ops {
+		if ins.Op != ir.OpParam || selectedInstructionBits(ins) == 64 || lowCall[id] {
+			continue
+		}
+		paramRaw[id] = len(program.Values)
+		rawBits := max(selectedInstructionBits(ins), target.RegisterBits())
+		words, _ := regalloc.IntegerRegisterWords(rawBits, target.RegisterBits())
+		program.Values = append(program.Values, machine.SelectedValue{Bits: rawBits, Words: words, Param: program.Values[id].Param, EntrySlot: -1, EntryReg: -1})
+		program.Values[id].Param = -1
 	}
 	reachable := resetBufferTracked(&buffers.reachable, &buffers.history.reachable, len(ops))
 	// Every input precedes its user (validated above). Reachability uses an
@@ -1137,13 +1146,22 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 			}
 			appendReverseBytes(&program, id, ins.A, selectedInstructionBits(ins), target.RegisterBits(), canReverseBytes(selectedInstructionBits(ins)))
 		case ir.OpCompare:
-			if !scheduled[ins.A] {
-				return ins.A
+			a, b, width := ins.A, ins.B, selectedInstructionBits(ins)
+			condition := ir.BranchCondition(ins.Imm)
+			if width == 64 && ssaWordCompare(arch, condition) {
+				if sa, ok := ssaSignedWord(ops, a); ok {
+					if sb, ok := ssaSignedWord(ops, b); ok && !ssaScopeHides(leaves, sa) && !ssaScopeHides(leaves, sb) {
+						a, b, width = sa, sb, 32
+					}
+				}
 			}
-			if !scheduled[ins.B] {
-				return ins.B
+			if !scheduled[a] {
+				return a
 			}
-			appendCompareSet(&program, id, ins.A, ins.B, ir.BranchCondition(ins.Imm), selectedInstructionBits(ins), target.RegisterBits())
+			if !scheduled[b] {
+				return b
+			}
+			appendCompareSet(&program, id, a, b, condition, width, target.RegisterBits())
 		case ir.OpMulHigh:
 			if !scheduled[ins.A] {
 				return ins.A
@@ -1781,7 +1799,7 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 		return machine.SelectedProgram{}, backend.ErrInvalidFunction
 	}
 	if selectionVerifyEnabled {
-		if err := verifySelectedProgram(ops, program, result, maxArgs, target.RegisterBits(), nativeOrder, buffers); err != nil {
+		if err := verifySelectedProgramExits(ops, program, result, maxArgs, target.RegisterBits(), nativeOrder, wordExits, buffers); err != nil {
 			return machine.SelectedProgram{}, err
 		}
 	}
