@@ -12,6 +12,8 @@ u, err := compile.Lower(target, sealed, compile.Func{ABI: abi.C})
 
 A sealed program exposes read-only accessors for its data (`Len`, `Arity`, `Signature`, `Result`, `Instructions`, `Variables`, `ScopeExits`, `Control`, `ResultParts`, `ParameterTypes`, `Finalizers`, `StackAreas`), its `Analysis()`, and `Clone()`. Never modify borrowed storage: compilers trust the validation done at sealing. Clone returns fully independent mutable IR, including nested argument/effect slices, literal data and control predicates; only the `Finalizers` list is shared, so Codes from a clone share the original's count. Changes to the raw input or a clone cannot change an existing sealed program. To change a function, edit a clone and call Seal again. Zero-value and nil sealed inputs fail compilation safely.
 
+`Builder.ConstVector` copies its input bytes, and `Builder.ShuffleLanes` records its own copy of the lane indices. You can reuse either input slice as soon as the call returns. After `Finish`, vector constants and shuffle masks may occupy separate ranges of a shared backing array. Treat each instruction's `Data` as read-only. Use `Clone` before editing any bytes.
+
 Code that needs raw fields, or wants to edit a program, works on an independent `Clone()` and seals the result again. A function that only forwards programs to the compiler takes `ir.Input`, which accepts both `*ir.SealedProgram` and a raw `*ir.Program`. Examples use sealed inputs; validation and selection tests request editable clones explicitly.
 
 ## Ownership choice

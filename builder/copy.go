@@ -28,6 +28,12 @@ func (b *Builder) detachCopy() {
 	b.detachCells()
 	b.checkedAddresses = maps.Clone(b.checkedAddresses)
 	b.codeBlocks = nil
+	b.payloads = nil
+	// Clone may round up the capacity of small byte slices. Vector data
+	// in an ordinary builder no longer passes through compactProgram.
+	for i := range b.code {
+		b.code[i].Data = slices.Clip(b.code[i].Data)
+	}
 	b.codeSize = len(b.code)
 	b.values = slices.Clone(b.values)
 	b.ownedStack = slices.Clone(b.ownedStack)

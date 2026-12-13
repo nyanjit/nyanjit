@@ -103,6 +103,11 @@ type Builder struct {
 	sig abi.Signature
 	// returnSeen records a Return, after which Results is refused.
 	returnSeen bool
+	returned   bool
+	finished   bool
+	// hostBound records a Data view, StackData area or cell, which embed
+	// this process's layouts or addresses: Finish sets HostPointerBits.
+	hostBound bool
 	// chainStart is the blockSerial of the first block of the run of
 	// single-predecessor continuations that ends with the open block. It sits
 	// beside returnSeen to fill padding; see TestBuilderSizeClass.
@@ -129,12 +134,8 @@ type Builder struct {
 	leaves        []scopeEvent
 	arity         int
 	// paramEnd is one past the last OpParam.
-	paramEnd int
-	returned bool
-	finished bool
-	// hostBound records a Data view, StackData area or cell, which embed
-	// this process's layouts or addresses: Finish sets HostPointerBits.
-	hostBound   bool
+	paramEnd    int
+	payloads    *vectorPayloads
 	result      int
 	resultParts []int
 	control     *builderControl

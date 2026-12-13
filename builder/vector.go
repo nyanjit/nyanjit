@@ -70,7 +70,9 @@ func (b *Builder) ConstVector(t ir.Type, data []byte) (Value, error) {
 	if !b.canAppend() || !t.Valid() || t.Kind != ir.VectorKind || len(data) != int(t.Bits()/8) {
 		return Value{}, fmt.Errorf("ConstVector: need exactly the vector's bytes: %w", ErrInvalidFunction)
 	}
-	return b.append(instruction{Op: ir.OpVConst, Type: t, Bits: t.LaneBits, Data: append([]byte(nil), data...)}), nil
+	buf := b.vectorBytes(len(data))
+	copy(buf, data)
+	return b.appendVectorData(instruction{Op: ir.OpVConst, Type: t, Bits: t.LaneBits}, buf), nil
 }
 
 // ExtractLane returns the scalar at the constant lane index.

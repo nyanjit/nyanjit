@@ -20,14 +20,14 @@ func (b *Builder) ShuffleLanes(x, y Value, lanes []uint16) (Value, error) {
 	if !b.valid(x) || !b.valid(y) || t.Kind != ir.VectorKind || y.Type() != t || len(lanes) != int(t.Lanes) {
 		return Value{}, fmt.Errorf("ShuffleLanes: need two vectors of one Type and an index per lane (got types %+v/%+v, %d indices): %w", t, y.Type(), len(lanes), ErrInvalidFunction)
 	}
-	data := make([]byte, len(lanes))
+	data := b.vectorBytes(len(lanes))
 	for i, lane := range lanes {
 		if lane >= 2*t.Lanes {
 			return Value{}, fmt.Errorf("ShuffleLanes: index %d of lane %d is not below %d: %w", lane, i, 2*t.Lanes, ErrInvalidFunction)
 		}
 		data[i] = byte(lane)
 	}
-	return b.append(instruction{Op: ir.OpVShuffle, Type: t, Bits: t.LaneBits, A: x.id, B: y.id, Data: data}), nil
+	return b.appendVectorData(instruction{Op: ir.OpVShuffle, Type: t, Bits: t.LaneBits, A: x.id, B: y.id}, data), nil
 }
 
 // BroadcastLane repeats lane index of v in every lane (a single-input shuffle).
@@ -40,11 +40,11 @@ func (b *Builder) BroadcastLane(v Value, index uint16) (Value, error) {
 	if !b.valid(v) || t.Kind != ir.VectorKind || index >= t.Lanes {
 		return Value{}, fmt.Errorf("BroadcastLane: need a vector and a lane below its lane count (got type %+v, lane %d): %w", t, index, ErrInvalidFunction)
 	}
-	data := make([]byte, t.Lanes)
+	data := b.vectorBytes(int(t.Lanes))
 	for i := range data {
 		data[i] = byte(index)
 	}
-	return b.append(instruction{Op: ir.OpVShuffle, Type: t, Bits: t.LaneBits, A: v.id, B: v.id, Data: data}), nil
+	return b.appendVectorData(instruction{Op: ir.OpVShuffle, Type: t, Bits: t.LaneBits, A: v.id, B: v.id}, data), nil
 }
 
 // WidenLanes zero-extends each lane of v, as CastUnsigned does, to a vector

@@ -13899,3 +13899,15 @@ RCPPS and RSQRTPS use the pure inline function API. The amd64 engine encodes one
 Register clears are effectful source opcodes with no result. They require amd64 AVX. Foreign targets reject them since they have no corresponding architectural register file. Both tiers route them through the shared engine. Upper clearing preserves all XMM values. Full clearing evicts ordinary values, saves pinned registers in paired slots, and records all sixteen XMM clobbers. The Windows x64 caller preservation contract belongs to the external wrapper. A tagged listing test exposed crypto dispatch intercepting the new estimates before formatting. Byte and text visitors now handle the estimates first.
 
 Checked both tiers and sealed and bound input. Portable estimate execution passed natively on arm64 and under QEMU on amd64, 386, loong64, riscv64 and ppc64le. QEMU amd64 also executed the native estimates and clears with live vectors and a loop-carried floating accumulator. Focused race, allocation checker, tagged crypto, conformance and documented form tests passed.
+
+## 2026-12-13 — Inline vector payload experiment
+
+Kept the existing builder after [eight paired rounds](vector-payload-experiment.md). For 2048 16-byte constants, co-allocating a 16-byte array with optional metadata cut allocations from 3754 to 2086 and time by 1.46%, but sealed slices kept the enclosing objects alive. Retention rose from 336544 to 469664 bytes. A 64-byte inline buffer retained 549536 bytes. Shared 256-byte chunks reduced 16-byte constant and shuffle build times by 6.73% and 7.03% at nearly unchanged retention. Scalar construction slowed by 2.45% in all eight pairs. All variants passed builder tests and focused race and ownership checks. Scratch only.
+
+## 2026-12-13 — Vector payload combinations with Astra
+
+[Combined screening and confirmation](vector-payload-combinations.md) favored 256-byte vector chunks with temporary metadata batched separately in groups of 32. Private flag packing retained the builder allocation class. Skipping the compaction index for owned, exact-sized payloads required clipping cloned data when detaching a copied builder. The 512-byte variant won for wide vectors at higher small-program retention. The 256-byte candidate cut dense vector construction time 4.44% to 16.34% and short constant allocations from 3754 to 210. Scalar time was flat across three layouts. Sparse constants cost 0.44% on the default layout and improved slightly on two randomized layouts. Builder, focused race and sealed retention tests passed. Experiment only.
+
+## 2026-12-13 — Batch vector constants and shuffle masks
+
+Adopted the 256-byte and 32-record combination above. TestVectorPayloadOwnership checks immutable snapshots across compact blocks, source mutation and detached builders. The root, builder, ir and compile suites, builder and ir race suites and opt-in sealed retention test passed on the combined tree. Builder and ir also passed on 5b80bc7 with only the vector patch.

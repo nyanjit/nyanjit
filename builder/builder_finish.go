@@ -88,6 +88,7 @@ func (b *Builder) Finish() (*ir.SealedProgram, error) {
 	}
 	b.instructionSlices = nil
 	b.codeBlocks = nil
+	b.payloads = nil
 	b.codeSize = 0
 	b.code, b.leaves, b.values, b.scopes, b.scopeStarts, b.control = nil, nil, nil, nil, nil, nil
 	b.scopeActive, b.ownedStack, b.ownedMarks, b.captureStarts, b.captureEnds = nil, nil, nil, nil, nil
