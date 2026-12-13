@@ -69,7 +69,7 @@ TEXT ·floatForeignEntry(SB),NOSPLIT|NOFRAME,$0-8
 	MOVD R0, ret+0(FP)
 	RET
 
-// C ABI entry, called by purego after the runtime transition with the block
+// C ABI entry, called by foreign code after the runtime transition with the block
 // in X0. Callee-saved X19 keeps the block across the call.
 TEXT floatForeignC<>(SB),NOSPLIT|NOFRAME,$0
 	SUB $32, RSP

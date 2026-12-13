@@ -2,10 +2,10 @@
 
 package execution
 
-// purego is linked for its internal/fakecgo, which sets runtime.iscgo and
-// provides the runtime's cgo hooks in CGO_ENABLED=0 builds (with cgo,
-// runtime/cgo does); runtime.cgocall, which every C call and callback needs,
-// throws without them.
-import _ "github.com/ebitengine/purego"
+import "fmt"
 
-func foreignSupported() bool { return true }
+func foreignSupported() bool { return runtimeIsCgo }
+
+func foreignUnavailable() error {
+	return fmt.Errorf("no C-call runtime (CGO_ENABLED=0 with nyanjit_no_fakecgo and no other provider): %w", ErrUnsupported)
+}

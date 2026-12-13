@@ -2829,13 +2829,13 @@ address appears in the listing.
 ## purego removal: stage B (2026-12-11)
 
 Stage A (own callbacks) landed (JOURNAL 2026-12-11 "Own foreign callbacks").
-Open: stage B (own cgo hooks on six targets, the nyanjit_no_fakecgo tag,
-purego out of go.mod; nopg-20261210/proposal.md sections 3.1, 6-8; its
-prototype was lost and must be reimplemented). Before stage B lands, the
-e2e ppc64.star (PIE, C-created threads) and ppc64cgo C-fixture suites must
-pass; they need Docker image builds and a ppc64le cross gcc, which were not
-available for stage A. go_target.go's forbidden-prefix list still names
-purego and callbackasm. Flake to watch: once, the full 386 compile suite
+Stage B supplies Linux cgo hooks on all six targets. Builds without cgo
+that link a second provider must use `nyanjit_no_fakecgo`. The modules no
+longer depend on purego. Its trampolines remain excluded from CallGo when
+another provider is present. See the runtime notes in
+[the backend guide](backend/README.md).
+
+Flake to watch: once, the full 386 compile suite
 under QEMU died with "fatal error: index out of range" in the GC's stack
 scan (stackScanState.getPtr) of a goroutine ~24,000 frames deep in
 TestStackAddressManagedCalls (GOGC=1); no callback or C frame was on any

@@ -124,6 +124,9 @@ var (
 )
 
 func registerForeignCallback(fn any) (uintptr, error) {
+	if !foreignSupported() {
+		return 0, foreignUnavailable()
+	}
 	info, ok := newCallbackInfo(fn)
 	if !ok {
 		return 0, ErrInvalidCallback

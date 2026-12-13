@@ -26,3 +26,4 @@ func reserveArena(int) ([]byte, error)                  { return nil, ErrUnsuppo
 func unreserveArena([]byte) error                       { return nil }
 func commitPages([]byte) error                          { return ErrUnsupported }
 func decommitPages([]byte) error                        { return nil }
+func foreignUnavailable() error                         { return ErrUnsupported }

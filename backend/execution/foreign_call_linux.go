@@ -24,9 +24,7 @@ import "unsafe"
 // runtime's C ABI function that every cgo wrapper calls), and the callback
 // path (callback_linux.go), whose cgocallback needs the m.incgo state
 // cgocall sets. runtime.cgocall throws
-// unless iscgo is set, which runtime/cgo does in cgo builds and purego's
-// internal/fakecgo does in CGO_ENABLED=0 ones: this package must keep
-// importing purego for that (foreign_linux.go).
+// unless iscgo is set by runtime/cgo, fakecgo_linux.go or another provider.
 
 //go:linkname runtimeCgocall runtime.cgocall
 //go:noescape

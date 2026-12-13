@@ -121,7 +121,7 @@ func Call(flavor abi.Flavor, address uintptr, args *ArgumentWords, workspace uin
 
 // CallForeign invokes a C ABI function pointer through a runtime-aware
 // Go-to-C transition. Each argument is one native ABI word; see Words.
-// It panics with ErrUnsupported when the target has no foreign-call gateway.
+// It panics with an error matching ErrUnsupported without a C-call runtime.
 func CallForeign(address uintptr, args []uintptr) uintptr {
 	lo, _ := CallForeignPair(address, args)
 	return lo
@@ -134,7 +134,7 @@ func CallForeignPair(address uintptr, args []uintptr) (lo, hi uintptr) {
 		panic(ErrInvalidCodeOptions)
 	}
 	if !foreignSupported() {
-		panic(ErrUnsupported)
+		panic(foreignUnavailable())
 	}
 	lo, hi = callForeign(address, args)
 	// A Words result owns the Go memory its words address.
@@ -149,6 +149,7 @@ func CallForeignPair(address uintptr, args []uintptr) (lo, hi uintptr) {
 // CallForeign or a compiled foreign/managed-C gateway, or from a thread C created:
 // the runtime binds that thread to an M for the duration of the callback. A Go panic
 // in fn unwinds through the C frames to the Go caller of the C call. Callbacks have
-// process lifetime; at most 65536 exist. It returns ErrUnsupported without a foreign-call
-// gateway and ErrInvalidCallback when fn cannot be wrapped or the limit is reached.
+// process lifetime; at most 65536 exist. It returns ErrUnsupported without a C-call
+// runtime (see the nyanjit_no_fakecgo build tag) and ErrInvalidCallback when fn
+// cannot be wrapped or the limit is reached.
 func RegisterForeignCallback(fn any) (uintptr, error) { return registerForeignCallback(fn) }

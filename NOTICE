@@ -4,15 +4,11 @@ Copyright 2026 Moriyoshi Koizumi
 This product includes software developed by Moriyoshi Koizumi
 (https://github.com/nyanjit/nyanjit).
 
-This product uses PureGo (github.com/ebitengine/purego) for foreign calls
-and callbacks on supported platforms.
-Copyright 2022 The Ebitengine Authors
-PureGo is licensed under the Apache License, Version 2.0.
-https://github.com/ebitengine/purego
-
-PureGo also includes code originating from the Go runtime, copyright
-The Go Authors, under the BSD 3-Clause License.
-https://github.com/golang/go/blob/master/LICENSE
+The Go runtime cgo hooks in backend/execution (fakecgo_linux*) follow the
+interface of the Go runtime's runtime/cgo package, copyright The Go Authors,
+under the BSD 3-Clause License (https://github.com/golang/go/blob/master/LICENSE),
+and the approach of PureGo's internal/fakecgo (github.com/ebitengine/purego),
+copyright The Ebitengine Authors, under the Apache License, Version 2.0.
 
 Inline mathematical functions (builder/math_functions.go and
 compile/math_helpers.go) use algorithms, coefficients, and tables adapted from

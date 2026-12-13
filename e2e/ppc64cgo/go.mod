@@ -8,7 +8,6 @@ require (
 )
 
 require (
-	github.com/ebitengine/purego v0.12.0-alpha.2 // indirect
 	golang.org/x/sys v0.31.0 // indirect
 )
 

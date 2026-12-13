@@ -285,7 +285,7 @@ func prepareCode(code []byte, options CodeOptions, register FrameRegistrar, relo
 		return mapping{}, err
 	}
 	if options.Foreign && !foreignSupported() {
-		return mapping{}, ErrUnsupported
+		return mapping{}, foreignUnavailable()
 	}
 	image, offset, err := mappingBody(code, options.Harden, register != nil, rand.Reader)
 	if err != nil {

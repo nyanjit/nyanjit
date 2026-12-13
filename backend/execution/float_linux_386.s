@@ -69,7 +69,7 @@ TEXT ·floatForeignEntry(SB),NOSPLIT,$0-4
 	MOVL AX, ret+0(FP)
 	RET
 
-// cdecl entry, called by purego after the runtime transition with the
+// cdecl entry, called by foreign code after the runtime transition with the
 // block address at 4(SP). EBX keeps the block and EBP the incoming ESP; the
 // sixteen stack words are copied to a 16-byte aligned area. A float result
 // is popped from ST(0) when block bits is 32 or 64.

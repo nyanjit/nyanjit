@@ -319,6 +319,7 @@ func validateGoCallTarget(address uint64, members map[uintptr]splitEntry, signat
 // package is rejected: its call helpers, such as Call, CallForeign and
 // (*Code).Call, would reach an address chosen at run time, and the others map
 // and unmap code.
+// Keep rejecting purego trampolines when a host links its own provider.
 func goCallTrampoline(name string) bool {
 	for _, prefix := range []string{
 		"runtime.morestack", "runtime.asmcgocall", "runtime.cgocallback", "runtime.systemstack", "runtime.reflectcall",

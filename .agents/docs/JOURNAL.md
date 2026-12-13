@@ -14050,3 +14050,9 @@ The SSA compare fold discarded the record-form sign extension after multiply, OR
 TestBaselineManagedCorpus now compares all signature-sized result words with CallResults, including split words on 386 and Go results returned through control flow. TestMathIntrinsicStorage requests an external arm64 template so the delayed generation test also runs on other hosts.
 
 All 24 focused PIE runs passed with the Stage B review runtime on Go 1.26.9 and 1.27.2 across POWER8, POWER9 and POWER10. With the current runtime, the isolated patch passed all 192 result predicates per model under QEMU with a POWER8 PIE binary, plus SSA word, decrement-loop, managed corpus and math storage checks. Native arm64 target suites, size agreement and focused compiler and fault-injection tests passed.
+
+## 2026-12-13 — Linux runtime hooks and provider selection
+
+Integrated the Stage B hook implementation on top of 8070eb2. The execution package supplies cgo hooks in Linux builds without cgo on all six supported architectures. The opt-out tag nyanjit_no_fakecgo allows a host with its own provider to supply them. Retained the trampoline checks for hosts that link purego. Consumers linking both providers with cgo disabled, including nyancc, need the tag.
+
+On linux/arm64 with Go 1.27.4 the full root and backend suites passed with cgo disabled. With cgo enabled, backend/execution and focused compile checks passed. Race checks passed for backend/execution and selected compile, builder and ir cases. Explicit coexistence, pthread and environment probes passed. Focused checks of the combined tree passed under QEMU for amd64, 386, riscv64 and loong64 and for ppc64le PIE on POWER8, POWER9 and POWER10. Earlier Stage B checks ran twelve ppc64le C fixtures across two toolchains, three CPUs and two link modes. The full cross-target matrix and C fixtures were not repeated on the final tree.

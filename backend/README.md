@@ -142,8 +142,15 @@ that stores the register arguments to the caller's spill area, calls
 FORMS.md lists the two operations' forms, registers and reach (Go 1.26 and
 1.27).
 
+**Linux runtime hooks.** With `CGO_ENABLED=1`, Go supplies the hooks through
+`runtime/cgo`. With `CGO_ENABLED=0`, the execution package supplies them and
+the binary requires `libc.so.6` and `libpthread.so.0`. If your binary links
+another provider such as purego, build with `-tags=nyanjit_no_fakecgo` to
+avoid duplicate runtime symbols. With that tag and no provider, foreign
+calls and callback registration are unavailable.
+
 **C calls from Go-managed code.** `execution.CallForeign` performs the
-runtime-aware Go-to-C transition (through purego). Generated code running in
+runtime-aware Go-to-C transition through the Go runtime. Generated code running in
 a registered Go frame can call only ordinary Go functions with a fixed
 signature, so give it a fixed-arity wrapper and call that:
 

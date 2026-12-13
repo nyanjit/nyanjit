@@ -3,7 +3,6 @@ module github.com/nyanjit/nyanjit
 go 1.26.0
 
 require (
-	github.com/ebitengine/purego v0.12.0-alpha.2
 	github.com/nyanjit/nyanjit/backend v0.0.0
 	golang.org/x/arch v0.32.0
 )

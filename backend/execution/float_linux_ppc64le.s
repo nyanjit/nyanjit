@@ -57,7 +57,7 @@ TEXT ·floatForeignEntry(SB),NOSPLIT|NOFRAME,$0-8
 	MOVD R3, ret+0(FP)
 	RET
 
-// ELFv2 C entry, called by purego after the runtime transition with the
+// ELFv2 C entry, called by foreign code after the runtime transition with the
 // block in R3. A 64-byte frame saves the TOC and callee-saved R14, which
 // keeps the block; LR goes to the caller's save slot.
 TEXT floatForeignC<>(SB),NOSPLIT|NOFRAME,$0

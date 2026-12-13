@@ -59,7 +59,7 @@ TEXT ·floatForeignEntry(SB),NOSPLIT,$0-8
 	MOVQ AX, ret+0(FP)
 	RET
 
-// C ABI entry, called by purego after the runtime transition with the block
+// C ABI entry, called by foreign code after the runtime transition with the block
 // in RDI. Callee-saved RBX keeps the block and RBP the incoming RSP, which
 // is realigned to 16 bytes for the call.
 TEXT floatForeignC<>(SB),NOSPLIT,$0

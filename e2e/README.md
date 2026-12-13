@@ -130,10 +130,6 @@ so its `/lib64/ld64.so.2` interpreter stays out of the container root.
 Native container Go cross-compiles; QEMU executes target binaries. No Go
 compiler runs in a PPC VM.
 
-The library pins purego commit
-[`eafd1cca3a52`](https://github.com/ebitengine/purego/commit/eafd1cca3a52a3b6fb17f36baf96a46a0e33c53d)
-for its PPC64LE PIE trampoline fixes (callbacks no longer go through purego).
-
 
 To add a target, add its supported `GOOS/GOARCH` pair and variants in
 `targets.star`, add a verified media and guest stage in
@@ -325,7 +321,7 @@ The container uses musl 1.2.5 from the upstream `loong64/cross-tools`
 [20260912 release](https://github.com/loong64/cross-tools/releases/tag/20260912).
 Separate SHA256 values pin its ARM64- and AMD64-hosted archives. Only libc and
 its COPYRIGHT notice are copied into `/opt/nyanjit/sysroots/loong64`.
-Compatibility sonames satisfy Go/purego's ELF imports; `QEMU_LD_PREFIX`
+Compatibility sonames satisfy the ELF imports of nyanjit's cgo hooks (libc.so.6, libpthread.so.0); `QEMU_LD_PREFIX`
 is scoped to loong64 test processes and inherited by their children.
 The target libc from both archives passes on strict-baseline QEMU. The
 Loongson glibc 2.42 toolchain was tested and rejected: its loader uses LSX

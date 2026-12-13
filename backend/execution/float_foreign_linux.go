@@ -8,5 +8,8 @@ import "unsafe"
 // block that does not move, on the system stack through the runtime's C
 // call transition.
 func enterForeignFloat(block *floatCall) {
+	if !foreignSupported() {
+		panic(foreignUnavailable())
+	}
 	runtimeCgocall(floatForeignAddress, unsafe.Pointer(block))
 }
