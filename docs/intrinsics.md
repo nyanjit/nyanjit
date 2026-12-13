@@ -67,6 +67,8 @@ These operations are available in the default build. For an eight-lane binary32 
 
 The estimates also accept `ir.Vec(4, 32)` and return the input shape. On amd64 the native path uses one SSE instruction per 128-bit piece. This needs no AVX or YMM allocation. `VectorOperations()` reports `Native` or `Split`. Other targets, disabled SIMD and scalar-only lowering paths use integer operations and report `Scalarized`. The interpreter models this portable result. Exact low bits can vary by implementation. Do not use these functions when correctly rounded division is required.
 
+On 386, use the builder intrinsics to get the portable estimates. The i386 encoder rejects a raw `machine.OpIntrinsic`, `machine.OpVZeroUpper` or `machine.OpVZeroAll` with `machine.ErrUnsupportedOperation`, even if the instruction also carries an arithmetic opcode.
+
 For normal finite inputs with normal results, the relative error bound is 1.5 times 2^-12. Zero and subnormal inputs return signed infinity. NaNs are quieted. Positive infinity returns zero. Reciprocal preserves sign and flushes tiny results to signed zero. The portable reciprocal maps magnitude 2^126 to the smallest normal and larger magnitudes to zero. Hardware can differ near the underflow boundary. Reciprocal square root of a negative normal or negative infinity returns the x86 indefinite quiet NaN.
 
 ### AVX register effects

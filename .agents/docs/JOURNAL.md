@@ -13911,3 +13911,11 @@ Kept the existing builder after [eight paired rounds](vector-payload-experiment.
 ## 2026-12-13 — Batch vector constants and shuffle masks
 
 Adopted the 256-byte and 32-record combination above. TestVectorPayloadOwnership checks immutable snapshots across compact blocks, source mutation and detached builders. The root, builder, ir and compile suites, builder and ir race suites and opt-in sealed retention test passed on the combined tree. Builder and ir also passed on 5b80bc7 with only the vector patch.
+
+## 2026-12-13 — Preserve signed POWER word predicates and fix PIE validation
+
+The SSA compare fold discarded the record-form sign extension after multiply, OR and XOR. Keeping it for signed zero tests on ppc64le replaced cmpwi with extsw. at equal instruction count. This resolved 12 listing failures without changing the execution assertions. Both fault injectors now remap intrinsic arguments. The i386 planner rejects unsupported vector opcodes before an unrelated Arithmetic value can select an SSE2 instruction.
+
+TestBaselineManagedCorpus now compares all signature-sized result words with CallResults, including split words on 386 and Go results returned through control flow. TestMathIntrinsicStorage requests an external arm64 template so the delayed generation test also runs on other hosts.
+
+All 24 focused PIE runs passed with the Stage B review runtime on Go 1.26.9 and 1.27.2 across POWER8, POWER9 and POWER10. With the current runtime, the isolated patch passed all 192 result predicates per model under QEMU with a POWER8 PIE binary, plus SSA word, decrement-loop, managed corpus and math storage checks. Native arm64 target suites, size agreement and focused compiler and fault-injection tests passed.

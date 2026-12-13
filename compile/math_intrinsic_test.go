@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	n "github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/backend/intrinsic"
 	"github.com/nyanjit/nyanjit/compile"
 	"github.com/nyanjit/nyanjit/ir"
@@ -178,7 +179,9 @@ func TestMathIntrinsicStorage(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f := compile.Func{CheckSegments: true}
+		// The template targets arm64 even when the test runs on another host.
+		f := compile.Func{CheckSegments: true, Context: compile.ContextExternal,
+			Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 1 << 16}}
 		build := func(id intrinsic.ID) (*compile.Unit, error) {
 			b := n.NewBuilderFor(target, f)
 			x := b.ParamBits(64)

@@ -156,6 +156,12 @@ func selectSSAPredicateForm(segment *builderSegment, node *ir.PredicateExpr, arc
 		switch ops[left].Op {
 		case ir.OpAdd, ir.OpSub, ir.OpAnd:
 			return ssaPredicateForm{}
+		case ir.OpMul, ir.OpOr, ir.OpXor:
+			// On ppc64le extsw. records the signed word in CR0.
+			// Folding it into cmpwi would discard those flags.
+			if arch == "ppc64le" && signed {
+				return ssaPredicateForm{}
+			}
 		}
 	}
 	node.Value, node.Other = left, right

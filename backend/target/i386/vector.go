@@ -20,6 +20,9 @@ func vectorMemory(code []byte, prefix, opcode byte, vector, base uint8, offset i
 // vectorPlan appends the expansion of ins to p. On an error the plan may
 // have appended part of it.
 func vectorPlan(ins machine.Instruction, stack abi.StackPractice, callArea int, p *planCode) error {
+	if ins.Op == machine.OpIntrinsic || ins.Op == machine.OpVZeroUpper || ins.Op == machine.OpVZeroAll {
+		return machine.ErrUnsupportedOperation
+	}
 	clearUnused(&ins)
 	for _, r := range []backend.Register{ins.A, ins.B, ins.C, ins.HighA, ins.HighB, ins.HighC} {
 		if backend.IsVectorRegister(r) {

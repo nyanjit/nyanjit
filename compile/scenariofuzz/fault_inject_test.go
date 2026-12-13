@@ -309,7 +309,7 @@ func (f *faultInjector) renumber(step, q, k int) {
 	for i := range p.Instructions {
 		ins := &p.Instructions[i]
 		switch ins.Op {
-		case ir.OpSyscall, ir.OpCallC, ir.OpCallGo, ir.OpCheckpointStart, ir.OpScopeEnter, ir.OpScopeLeave:
+		case ir.OpIntrinsic, ir.OpSyscall, ir.OpCallC, ir.OpCallGo, ir.OpCheckpointStart, ir.OpScopeEnter, ir.OpScopeLeave:
 			all(ins.Args)
 			continue
 		}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -378,13 +379,22 @@ func TestBaselineManagedCorpus(t *testing.T) {
 		if reference == nil {
 			continue
 		}
+		// Control-flow returns keep their parts on the terminator. The
+		// signature covers those and straight-line results. CallResults
+		// handles separate Go results as well as a C pair.
+		results := p.Signature().Results
+		n := len(results)
+		if n == 0 {
+			n = 64 / strconv.IntSize
+		}
+		for _, w := range results {
+			if strconv.IntSize == 32 && w.Bits == 64 {
+				n++
+			}
+		}
+		want, got := make([]uintptr, n), make([]uintptr, n)
 		for _, flavor := range []abi.Flavor{abi.C, abi.Go} {
 			f := compile.Func{ABI: flavor, Context: compile.ContextGoManaged, Stack: stack, AssumePointerFree: true}
-			if flavor == abi.Go && len(p.ResultParts()) != 0 {
-				// A Go function returns the words as two results, which
-				// CallPair does not copy (Func does; multi_result tests).
-				continue
-			}
 			if flavor == abi.Go {
 				native := native
 				native.ABI = abi.Go
@@ -403,10 +413,11 @@ func TestBaselineManagedCorpus(t *testing.T) {
 				for i, x := range input {
 					words[i] = managedArgument(widths[i], x)
 				}
-				wantLo, wantHi, werr := reference.CallPair(execution.Words(words...)...)
-				lo, hi, err := code.CallPair(execution.Words(words...)...)
-				if err != nil || werr != nil || lo != wantLo || hi != wantHi {
-					t.Errorf("%s ABI %d %v: managed %#x:%#x %v, native %#x:%#x %v", c.Name, flavor, input, hi, lo, err, wantHi, wantLo, werr)
+				args := execution.Words(words...)
+				werr := reference.CallResults(want, args...)
+				err := code.CallResults(got, args...)
+				if err != nil || werr != nil || !slices.Equal(got, want) {
+					t.Errorf("%s ABI %d %v: managed %#x %v, native %#x %v", c.Name, flavor, input, got, err, want, werr)
 				}
 			}
 			code.Close()
