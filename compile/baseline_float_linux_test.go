@@ -482,3 +482,55 @@ func TestBaselineFloatValidation(t *testing.T) {
 		}
 	}
 }
+
+// Keeping the loaded word live forces an argument reload. On riscv64,
+// hardening materializes the target before that reload, leaving X31 live.
+func TestBaselineGoFloatArgumentReload(t *testing.T) {
+	if runtime.GOARCH == "386" || !goregister.Supported() {
+		t.Skip("requires a 64-bit Go register ABI")
+	}
+	word := []abi.Word{{Bits: 64}}
+	fp := []abi.Word{{Kind: abi.WordFloat, Bits: 32}}
+	p, err := ir.SealOwned(&ir.Program{
+		Signature: abi.Signature{Params: word, Results: word},
+		Instructions: []ir.Instruction{
+			{Op: ir.OpParam, Bits: 64},
+			{Op: ir.OpLoad32, Bits: 32, A: 0, Aligned: true},
+			{Op: ir.OpConst, Bits: 64, Imm: uint64(reflect.ValueOf(bfGoID32).Pointer())},
+			{Op: ir.OpCallGo, Bits: 32, Args: []int{2, 1}, Signature: &abi.Signature{Params: fp, Results: fp}},
+			{Op: ir.OpXor, Bits: 32, A: 3, B: 1},
+			{Op: ir.OpCastUnsigned, Bits: 64, A: 4},
+		}, Result: 5,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tier := range bfTiers {
+		tg, err := compile.NewTarget(compile.TargetSpec{Tier: tier})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, hard := range []bool{false, true} {
+			f := compile.Func{ABI: abi.Go, Context: compile.ContextGoManaged, Harden: hard, AssumePointerFree: true, Stack: bfStack()}
+			u, err := compile.Lower(tg, p, f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tp, err := u.Template()
+			if err != nil {
+				t.Fatal(err)
+			}
+			code, err := tp.Bind(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v := math.Float32bits(1.5)
+			got, err := code.Call(uintptr(unsafe.Pointer(&v)))
+			runtime.KeepAlive(&v)
+			code.Close()
+			if err != nil || got != 0 {
+				t.Errorf("tier %d hard %v: got %#x err %v, want 0", tier, hard, got, err)
+			}
+		}
+	}
+}

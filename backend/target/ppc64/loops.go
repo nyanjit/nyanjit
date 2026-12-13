@@ -110,6 +110,11 @@ func fuseLoops(stream *machine.Stream, labels []int, bound []bool) ([]int, []boo
 			continue
 		}
 		dec := old[latch]
+		// Hand-built streams can count in an expansion temporary. A body
+		// instruction may overwrite it without naming it as an operand.
+		if dec.A == 11 || dec.A == 12 {
+			continue
+		}
 		if compare < 0 && latch != branchIndex-1 {
 			continue
 		}

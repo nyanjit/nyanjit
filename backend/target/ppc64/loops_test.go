@@ -3,6 +3,7 @@ package ppc64_test
 import (
 	"testing"
 
+	"github.com/nyanjit/nyanjit/backend"
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/backend/machine"
 	"github.com/nyanjit/nyanjit/backend/op"
@@ -166,6 +167,29 @@ func TestPPC64CTRLoopRejectsLiveDecrementCarryBeforeCompare(t *testing.T) {
 	for _, ins := range stream.Instructions() {
 		if ins.Op == machine.OpLoop {
 			t.Fatal("CTR fusion removed live decrement carry")
+		}
+	}
+}
+
+func TestPPC64CTRLoopExpansionTemporaries(t *testing.T) {
+	for _, body := range []machine.Instruction{
+		{Op: machine.OpScaled, A: 3, B: 4, C: 5, Imm: 4},
+		{Op: machine.OpDivide, A: 3, B: 4, C: 5, Bits: 64, Arithmetic: op.OpDiv, Imm: 1},
+		{Op: machine.OpShift, A: 3, B: 4, Bits: 32, Arithmetic: op.OpShiftRightArithmetic, Imm: 3},
+	} {
+		for _, counter := range []backend.Register{10, 11, 12} {
+			stream := flagStream(t)
+			stream.Append(body)
+			stream.Append(machine.Instruction{Op: machine.OpDec, A: counter, B: counter})
+			stream.Append(machine.Instruction{Op: machine.OpJumpIf, Condition: op.BranchNotEqual})
+			stream.Append(machine.Instruction{Op: machine.OpReturn})
+			if _, _, err := (ppc64.Policy{}).FuseLoops(stream, []int{0}, []bool{true}); err != nil {
+				t.Fatal(err)
+			}
+			fused := stream.Instructions()[0].Op == machine.OpSetCount
+			if fused != (counter == 10) {
+				t.Errorf("body %v, R%d counter: fused=%v", body.Op, counter, fused)
+			}
 		}
 	}
 }

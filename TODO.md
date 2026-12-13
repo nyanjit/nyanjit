@@ -1942,12 +1942,9 @@ Found by the review of the narrow folding round (JOURNAL 2026-11-17); all three
 predate it or are outside its contract. Round and review files are in
 `.agents-workspace/tmp/narrow-fold-20261117/`.
 
-- [ ] ppc64 CTR loop fusion (`backend/target/ppc64/loops.go:236`) ignores
-  implicit R11 writes, so a hand-built stream whose loop counter is R11 and
-  whose body uses `OpScaled`, `OpDivide` or a narrow arithmetic shift (on
-  6b40759 too), or now a scaled narrow folded form, is fused wrongly.
-  Reproducer: `verify-rev/probes/r11`. R11 is documented as reserved, and the
-  compiler never allocates it.
+- [x] PPC64 CTR fusion now leaves counters in the reserved expansion
+  registers R11 and R12 alone. Tested hand-built loops containing scaled
+  arithmetic, division and narrow arithmetic shifts. (2026-12-14)
 - [ ] `FuzzSecurityRawIR` input `c8a204124ce8e72e`: amd64 accepts a
   scalar-width `OpVShuffle` inside a scope, then lowering returns
   `ErrInvalidFunction`, on 6b40759 as well (`verify-sem/repro/fuzz-c8a204124ce8e72e`).
@@ -1971,16 +1968,15 @@ Found by the review of the FP data register round (JOURNAL 2026-11-17). Files:
 `.agents-workspace/tmp/fp-memory-20261117/` (`verify-rev/`, `verify-sem/`,
 `verify2/`).
 
-- [ ] riscv64 baseline tier, hardened: a Go call with a float argument
-  crashes, because an argument reload through X31 overwrites the call target
-  held in X31. It predates the round. Reproducer:
-  `verify-sem/zz_repro_riscv_hardgo_linux_test.go`; the review's differential
-  test skips these 40 cases.
-- [ ] Default `scenariofuzz` and the wao corpus miss FP store-width and
-  binary32 representation faults: the corpus compares results and call
-  traces, not memory, and the generators rarely store FP values. Planted
-  faults F2, F3, F5, F8 and F9 passed both (`verify-sem/verify.md`). Compare
-  memory, or add FP stores whose bytes are returned.
+- [x] Fixed the hardened riscv64 baseline Go call that lost its X31
+  target to a binary32 argument reload. TestBaselineGoFloatArgumentReload
+  keeps the input live across the call. (2026-12-14)
+- [x] Shape 21 now mixes the stored bytes of single and double results
+  into the trace and result. Forced SSA catches F5, F8 and F9. (2026-12-14)
+- [ ] Exercise FP memory instructions in the default scenario run. The
+  shared engine still passes F5, F8 and F9. Cover binary32 edge faults
+  F2 and F3, missed in both modes. The wao corpus still compares only results and
+  call traces (`verify-sem/verify.md`).
 - [x] Added indexed arm64 FP load clobber tests at both widths, SSA
   pressure listing checks on six targets, and a mixed-bank call using
   the same load in both argument classes. (2026-12-14)

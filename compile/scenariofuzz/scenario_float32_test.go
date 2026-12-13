@@ -59,6 +59,20 @@ func scenarioProgram21(seed int64, size int, env scenarioEnv) (*ir.SealedProgram
 	for i, value := range live {
 		sum = b.FAdd(sum, b.FAdd(value, constants[(i+int(seed%int64(len(constants))))%len(constants)]))
 	}
+	// Observe both halves through integer loads. A widened single store
+	// corrupts the canary, and a truncated double leaves stale bytes.
+	slot := n.StackData[struct {
+		Lo, Hi uint32
+		Align  uint64
+	}](b)
+	addr := slot.Addr()
+	upper := b.Add(addr, b.ConstNative(4))
+	b.Store32(upper, b.ConstBits(32, 0xa55aa55a))
+	slot.At("Lo").Store(sum)
+	b.Set(hash, b.Add(b.Get(hash), b.Xor(b.Load32(addr), b.Load32(upper))))
+	reloaded := b.FAdd(slot.Field("Lo"), b.Float32(0.25))
+	b.Store64(addr, b.FConvert(reloaded, 64))
+	b.Set(hash, b.Xor(b.Get(hash), b.Add(b.Load32(addr), b.Load32(upper))))
 	b.Set(acc, sum)
 	got2 := scenarioCall2021(b, ctx, env, 1, []n.Value{b.Get(acc), constants[0], constants[1], b.Get(hash), b.Get(left)})
 	meta.Calls++

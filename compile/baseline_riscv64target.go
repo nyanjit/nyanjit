@@ -32,7 +32,8 @@ import (
 // zero-extended again. In a floating-point register a 32-bit value is a
 // NaN-boxed single. Every spill slot holds the general-register form, so a
 // 32-bit value crosses banks through fmv.x.w/fmv.w.x, and a 32-bit
-// floating-point spill or reload goes through X31.
+// floating-point spill uses X31. Reloads use X30 because X31 may already
+// hold the call target while the argument moves are being resolved.
 type riscv64BaselineArch struct{}
 
 const (
@@ -629,8 +630,8 @@ func rvEncodeOne(e *baselineEngine, st *riscv64EmitState, a *targetriscv64.ByteA
 		case p.a < fpBase:
 			a.Reload(breg(p.a), int(p.imm))
 		case p.w == 32:
-			a.Reload(rvX31, int(p.imm))
-			a.Float(machine.Instruction{Op: machine.OpFloatMove, Bits: 32, A: breg(p.a), B: rvX31})
+			a.Reload(rvX30, int(p.imm))
+			a.Float(machine.Instruction{Op: machine.OpFloatMove, Bits: 32, A: breg(p.a), B: rvX30})
 		default:
 			return a.FloatMemory(machine.Instruction{Op: machine.OpFloatReload, Bits: 64, A: breg(p.a), Slot: int(p.imm)})
 		}
