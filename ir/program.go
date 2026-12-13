@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"sync"
 
 	"github.com/nyanjit/nyanjit/backend"
 	"github.com/nyanjit/nyanjit/backend/abi"
@@ -644,6 +645,7 @@ func validateProgram(spec *Program, regionsOut *[]int, nativeOut *bool) error {
 		// Uses of values from earlier blocks are checked against dominance
 		// once the whole graph is known.
 		var outer []outerUse
+		var scratch *[]outerUse
 		// accesses: some step ends with a faulting access, or some
 		// instruction is an OpFaultAddress, whose rules need the whole
 		// graph (validateFaultEdges).
@@ -685,6 +687,12 @@ func validateProgram(spec *Program, regionsOut *[]int, nativeOut *bool) error {
 				}
 				if id < 0 || id >= step.Start {
 					return false
+				}
+				if len(outer) == outerPoolThreshold {
+					scratch, _ = outerScratch.Get().(*[]outerUse)
+					if scratch != nil {
+						outer = append((*scratch)[:0], outer...)
+					}
 				}
 				outer = append(outer, outerUse{value: id, block: block, at: at, step: stepIndex})
 				return true
@@ -958,9 +966,30 @@ func validateProgram(spec *Program, regionsOut *[]int, nativeOut *bool) error {
 				}
 				return invalidRule("step %d: operand %d is defined in a block that does not dominate this one", use.step, use.value)
 			}
+			if len(outer) > outerPoolThreshold {
+				releaseOuterUses(scratch, outer)
+			}
 		}
 	}
 	return nil
+}
+
+// Avoid a pool lookup on short lists. On the fifth use the slice would
+// grow anyway. Only successful checks return storage to the pool.
+const outerPoolThreshold = 4
+
+// Records contain only integers, so the pool cannot retain a program.
+var outerScratch sync.Pool
+
+func releaseOuterUses(scratch *[]outerUse, uses []outerUse) {
+	if cap(uses) > 2048 {
+		return
+	}
+	if scratch == nil {
+		scratch = new([]outerUse)
+	}
+	*scratch = uses[:0]
+	outerScratch.Put(scratch)
 }
 
 // outerUse is a use of a value defined in an earlier block.

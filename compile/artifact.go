@@ -19,7 +19,7 @@ type emissionTemplate struct {
 	goUnwind    goUnwindInfo
 }
 
-func newExecutableTemplate(emission emissionTemplate, report abi.Report, arity int, paramBits []uint8, parameterTypes []reflect.Type, finalizers backend.Finalizers, flavor abi.Flavor, foreign, goManaged, external bool, targets []execution.GoCallTarget, signatures [][][]uint64, pointerLive, harden bool) *execution.Template {
+func newExecutableTemplate(emission emissionTemplate, report abi.Report, arity int, parameterTypes []reflect.Type, finalizers backend.Finalizers, flavor abi.Flavor, foreign, goManaged, external bool, targets []execution.GoCallTarget, signatures [][][]uint64, pointerLive, harden bool) *execution.Template {
 	info := emission.goUnwind
 	argBytes := 0
 	if emission.Report.Architecture == "386" && flavor == abi.Go {

@@ -4,6 +4,8 @@ This document specifies `github.com/nyanjit/nyanjit/ir`: the program form that e
 
 The modules are unpublished and the exported API may still change. This document specifies the current IR. Where behaviour depends on the target architecture or CPU, this document says so; anything it does not specify is unspecified, even if one backend happens to behave consistently today.
 
+Use keyed literals when constructing `ir.Instruction`. The compact layout places `Op` and `Bits` before `Data`. Code that uses positional literals or fixed field offsets must account for that change. Field order has no effect on IR semantics.
+
 Contents:
 
 1. [Programs](#1-programs)

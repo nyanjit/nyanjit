@@ -117,6 +117,13 @@ func (b *Builder) floatBinary(operation op, x, y Value, id intrinsic.ID) (Value,
 		return expressionBinary(operation, x, y), nil
 	}
 	if id != 0 {
+		// Plain strict operands have already passed the width and scope
+		// checks above. Control flow may need to capture an earlier value.
+		if b.control == nil && b.storageOwner == b && x.composite == nil && y.composite == nil && x.Type() == ir.Scalar(x.Type().LaneBits) && x.Type() == y.Type() {
+			ids := b.intrinsicOperands(2)
+			ids[0], ids[1] = x.id, y.id
+			return b.append(instruction{Op: ir.OpIntrinsic, Imm: uint64(id), Args: ids, Type: x.Type(), Bits: x.Type().LaneBits}), nil
+		}
 		return b.Intrinsic(id, x, y)
 	}
 	return b.append(instruction{Op: operation, A: x.id, B: y.id, Bits: x.Type().LaneBits}), nil

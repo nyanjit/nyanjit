@@ -21,10 +21,7 @@ type loweringInput struct {
 	result           int
 	resultParts      []int
 	vectorOperations []abi.VectorOperation
-	// paramBits holds each entry parameter's scalar width; zero marks a
-	// vector parameter.
-	paramBits []uint8
-	source    *ir.Program
+	source           *ir.Program
 	// fallbackSource is the validated graph before SIMD/memory legalization.
 	// The lowering entry point clears it before returning a Unit.
 	fallbackSource *ir.Program
@@ -48,8 +45,8 @@ type loweringInput struct {
 	bridges *stackBridgePlan
 }
 
-// release ends the lowering of in: a Unit keeps only origin, promoted,
-// arity and paramBits, so the lowered program is dropped and the threaded
+// release ends the lowering of in: a Unit keeps only origin, promoted
+// and arity, so the lowered program is dropped and the threaded
 // instructions go back to their pool. Nothing may read in's other fields
 // afterwards.
 func (in *loweringInput) release() {
@@ -118,7 +115,7 @@ func makeLoweringInput(program ir.Input, deferHomes, promote bool, options ...co
 		source: snapshot, fallbackSource: original, origin: &input.view, homes: homes, facts: facts,
 		code: snapshot.Instructions, leaves: snapshot.ScopeExits, vectorOperations: vectorOperations,
 		arity: len(paramBits), result: snapshot.Result, resultParts: snapshot.ResultParts,
-		paramBits: paramBits, promoted: promoted, threaded: threaded, pointerLive: pointerLive,
+		promoted: promoted, threaded: threaded, pointerLive: pointerLive,
 	}
 	if snapshot.Control != nil {
 		input.control = snapshot.Control

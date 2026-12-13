@@ -20,7 +20,7 @@ func (b *Builder) Intrinsic(id intrinsic.ID, args ...Value) (Value, error) {
 	if !ok {
 		return Value{}, fmt.Errorf("%s: invalid intrinsic or argument types: %w", id, ErrInvalidFunction)
 	}
-	ids := make([]int, len(args))
+	var tmp [3]int
 	for k, arg := range args {
 		v, err := b.materialize(arg)
 		if err != nil {
@@ -29,9 +29,20 @@ func (b *Builder) Intrinsic(id intrinsic.ID, args ...Value) (Value, error) {
 		if !b.valid(v) {
 			return Value{}, fmt.Errorf("%s: argument %d out of scope: %w", id, k, ErrInvalidFunction)
 		}
-		ids[k] = v.id
+		tmp[k] = v.id
 	}
+	ids := b.intrinsicOperands(len(args))
+	copy(ids, tmp[:len(args)])
 	return b.append(instruction{Op: ir.OpIntrinsic, Imm: uint64(id), Args: ids, Type: result, Bits: result.LaneBits}), nil
+}
+
+// Allocate after materializing every argument. Appending the next
+// instruction can flush a staged branch and reset its operand slab.
+func (b *Builder) intrinsicOperands(n int) []int {
+	if b.seg != nil && b.storageOwner == b && !b.seg.staged && n > 0 {
+		return b.seg.allocInts(n)
+	}
+	return make([]int, n)
 }
 
 // VZeroUpper clears the upper lanes of amd64 vector registers, preserving XMM values.

@@ -1932,6 +1932,11 @@ func (e *baselineEngine) allocBlock(b int32) error {
 		if allocationCheckEnabled {
 			e.allocationRecord(i)
 		}
+		// Constants are materialized at their uses. Dead pure records have
+		// no linked operand uses (nextUses). Keep both visible to the checker.
+		if o := e.recs[i].op; o == ir.OpConst || (baselineShapes[o].pure && a.vs[i].next == noValue) {
+			continue
+		}
 		if err := e.lowerRecord(i); err != nil {
 			return err
 		}

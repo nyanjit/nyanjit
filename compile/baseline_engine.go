@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"sync"
 
 	"github.com/nyanjit/nyanjit/backend"
 	"github.com/nyanjit/nyanjit/backend/abi"
@@ -312,8 +311,6 @@ const (
 	archAMD64
 )
 
-var baselinePools sync.Map // *resolvedTarget -> *sync.Pool
-
 func newBaselineEngine(t *resolvedTarget, f Func) (*baselineEngine, error) {
 	arch := baselineArchFor(t.architecture)
 	if arch == nil {
@@ -325,11 +322,7 @@ func newBaselineEngine(t *resolvedTarget, f Func) (*baselineEngine, error) {
 	if f.Stack.Pointer != abi.StackPointerReserved {
 		return nil, ErrUnsupportedStackRole
 	}
-	pool, ok := baselinePools.Load(t)
-	if !ok {
-		pool, _ = baselinePools.LoadOrStore(t, &sync.Pool{})
-	}
-	e, _ := pool.(*sync.Pool).Get().(*baselineEngine)
+	e, _ := t.engines.Get().(*baselineEngine)
 	if e == nil {
 		e = &baselineEngine{scopeIndex: map[int]int32{}, predMemo: map[*ir.PredicateExpr]int32{}}
 	}
@@ -444,13 +437,16 @@ func (e *baselineEngine) recycle() {
 		e.alloc.predStack = nil
 	}
 	e.target = nil
-	if v := e.vectors; v != nil && v.l.mathExtra != 0 {
+	// Even a short math-first recipe borrows rows. Keep returning large
+	// expansions that started with vectors, regardless of how they began.
+	if v := e.vectors; v != nil && (v.mathFirst || v.l.mathExtra != 0) {
 		releaseEngineVectorRows(v.out.Instructions)
+		if v.mathFirst && v.resetMath() {
+			smallMathPool.Put(v)
+		}
 	}
 	e.vectors, e.check, e.resolver = nil, nil, nil
-	if pool, ok := baselinePools.Load(t); ok {
-		pool.(*sync.Pool).Put(e)
-	}
+	t.engines.Put(e)
 }
 
 func baselineInvalid(index int, op ir.Opcode, format string, args ...any) error {

@@ -83,7 +83,6 @@ type baselineUnit struct {
 	code       []byte
 	relocs     []machine.Relocation
 	arity      int
-	paramBits  []uint8
 	paramTypes []reflect.Type
 	finalizers backend.Finalizers
 	boundary   callableBoundary
@@ -529,10 +528,6 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	if len(u.paramTypes) == 0 {
 		u.paramTypes = nil
 	}
-	u.paramBits = make([]uint8, len(e.params))
-	for k, v := range e.params {
-		u.paramBits[k] = e.recs[v].bits
-	}
 	if e.options.ManagedCalls {
 		u.managed = e.managedUnit()
 	}
@@ -647,8 +642,7 @@ func baselineEncodeError(err error) error {
 // exceedsGoroutineStack reports whether u's frame and outgoing call space
 // exceed what a Template's Bind accepts for f (see exceedsGoroutineStack).
 func (u *baselineUnit) exceedsGoroutineStack(f Func) bool {
-	r := u.frameReport()
-	return exceedsGoroutineStack(f, u.architecture, r.StackBytes+r.CallStackBytes)
+	return exceedsGoroutineStack(f, u.architecture, u.facts.frame+u.callStackBytes())
 }
 
 // exceedsGoroutineStack reports whether f is an entry for a goroutine stack
@@ -666,23 +660,31 @@ func exceedsGoroutineStack(f Func, architecture string, bytes int) bool {
 	return bytes > limit
 }
 
-// frameReport is the part of the report a Template needs: the entry and
-// result layout and the stack the code uses.
-func (u *baselineUnit) frameReport() abi.EmissionReport {
-	f := &u.facts
-	r := abi.EmissionReport{
-		Architecture: u.architecture, ArgumentLocations: u.entry.arguments,
-		ResultLocations: []abi.ValueLocation{u.entry.result}, StackBytes: f.frame,
-		Signature: u.options.signature,
+func (u *baselineUnit) callStackBytes() int {
+	if u.facts.framedCall {
+		return u.m.callPush
 	}
+	return 0
+}
+
+// Ordinary templates only need the signature, arguments and stack sizes.
+// Materialize result locations for managed templates and full reports.
+func (u *baselineUnit) fillFrame(r *abi.EmissionReport) {
+	r.Architecture, r.Signature = u.architecture, u.options.signature
+	r.ArgumentLocations = u.entry.arguments
+	r.StackBytes, r.CallStackBytes = u.facts.frame, u.callStackBytes()
+	if u.options.Stack != abi.StackPlatform {
+		r.WorkspaceBytes = u.facts.slots * 8
+	}
+}
+
+func (u *baselineUnit) frameReport() abi.EmissionReport {
+	var r abi.EmissionReport
+	u.fillFrame(&r)
 	if len(u.entry.results) > 1 {
 		r.ResultLocations = u.entry.results
-	}
-	if u.options.Stack != abi.StackPlatform && f.slots != 0 {
-		r.WorkspaceBytes = f.slots * 8
-	}
-	if f.framedCall {
-		r.CallStackBytes = u.m.callPush
+	} else {
+		r.ResultLocations = []abi.ValueLocation{u.entry.result}
 	}
 	return r
 }
@@ -845,7 +847,8 @@ func (u *baselineUnit) templateFor(view abi.Report) (*execution.Template, error)
 			u.template, u.templateErr = u.managedTemplate(view)
 			return
 		}
-		emission := emissionTemplate{Bytes: u.code, Report: u.frameReport(), Relocations: u.relocs}
+		emission := emissionTemplate{Bytes: u.code, Relocations: u.relocs}
+		u.fillFrame(&emission.Report)
 		if u.facts.storePointers && u.boundary != boundaryExternal {
 			// The write barrier's runtime addresses (store_pointer.go).
 			code, relocs, err := u.linkBridges()
@@ -855,7 +858,7 @@ func (u *baselineUnit) templateFor(view abi.Report) (*execution.Template, error)
 			}
 			emission.Bytes, emission.Relocations = code, relocs
 		}
-		u.template = newExecutableTemplate(emission, view, u.arity, u.paramBits, u.paramTypes, u.finalizers, u.options.ABI,
+		u.template = newExecutableTemplate(emission, view, u.arity, u.paramTypes, u.finalizers, u.options.ABI,
 			u.boundary == boundaryForeign, false, u.boundary == boundaryExternal, nil, nil, false, u.options.Harden)
 	})
 	return u.template, u.templateErr

@@ -4,9 +4,31 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 
 	"github.com/nyanjit/nyanjit/ir"
 )
+
+const mathSourceLimit = 256
+
+var smallMathPool sync.Pool
+
+// Only retain the four bounded buffers. Drop references to the current
+// program, expansion output, transient segments and legalization state.
+func (v *baselineVectors) resetMath() bool {
+	if cap(v.source.Instructions) > mathSourceLimit || cap(v.l.values) > mathSourceLimit || cap(v.l.boundary) > mathSourceLimit+1 || cap(v.l.laneArena) > 2*mathSourceLimit {
+		return false
+	}
+	src, values, boundary, lanes := v.source.Instructions, v.l.values, v.l.boundary, v.l.laneArena
+	clear(src)
+	clear(values)
+	*v = baselineVectors{}
+	v.source.Instructions = src[:0]
+	v.l.values = values[:0]
+	v.l.boundary = boundary[:0]
+	v.l.laneArena = lanes[:0]
+	return true
+}
 
 // baselineVectors scalarizes the vectors, and vector and mask Vars, of a
 // baseline Stream lane by lane before the engine records them. It runs the
@@ -20,7 +42,8 @@ import (
 // those values and Vars stand for themselves. Vector label parameters are
 // not supported.
 type baselineVectors struct {
-	l vectorLegalizer
+	mathFirst bool
+	l         vectorLegalizer
 	// source keeps the type of each source value; out is the scalar program
 	// the engine has recorded, whose IDs are the engine's.
 	source, out ir.Program
@@ -82,12 +105,27 @@ func (e *baselineEngine) startVectors(mathFirst bool) {
 		bits = 32
 	}
 	n := len(e.recs)
-	v := &baselineVectors{}
 	size := 2*n + 64
 	if mathFirst {
-		// A single source value can yield hundreds of rows. Size the input
-		// independently and let appendMath reserve the precise output length.
+		// Size the input independently. appendMath reserves the output rows.
 		size = n + 8
+	}
+	var v *baselineVectors
+	if mathFirst && size <= mathSourceLimit {
+		v, _ = smallMathPool.Get().(*baselineVectors)
+	}
+	if v == nil {
+		v = &baselineVectors{}
+		v.source.Instructions = make([]ir.Instruction, n, size)
+		v.l.values = make([]legalizedValue, n, size)
+		v.l.boundary = make([]int, n+1, size+1)
+	} else {
+		v.source.Instructions = slices.Grow(v.source.Instructions, size)[:n]
+		v.l.values = slices.Grow(v.l.values, size)[:n]
+		v.l.boundary = slices.Grow(v.l.boundary, size+1)[:n+1]
+	}
+	v.mathFirst = mathFirst
+	if mathFirst {
 		if rows, ok := engineVectorRows.Get().(*[]ir.Instruction); ok && cap(*rows) >= n {
 			v.out.Instructions = (*rows)[:n]
 		} else {
@@ -96,9 +134,8 @@ func (e *baselineEngine) startVectors(mathFirst bool) {
 	} else {
 		v.out.Instructions = make([]ir.Instruction, n, 4*n+256)
 	}
-	v.source.Instructions = make([]ir.Instruction, n, size)
-	v.l = vectorLegalizer{source: &v.source, out: &v.out, values: make([]legalizedValue, n, size), boundary: make([]int, n+1, size+1),
-		arch: arch, bits: bits, info: vectorInfo(options)}
+	v.l.source, v.l.out = &v.source, &v.out
+	v.l.arch, v.l.bits, v.l.info = arch, bits, vectorInfo(options)
 	if cryptoEnabled {
 		v.l.streamCrypto(e)
 	}

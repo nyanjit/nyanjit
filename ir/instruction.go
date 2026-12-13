@@ -153,9 +153,9 @@ const (
 type Instruction struct {
 	Variable int // OpGet/OpSet variable-table index.
 	Type     Type
-	Data     []byte
 	Op       Opcode
 	Bits     uint8
+	Data     []byte
 	Symbol   string
 	// EntryReg is assigned by lowering for label parameters. Source IR must
 	// leave it at zero (or -1 on OpLabelParam); physical registers are compiler-owned.

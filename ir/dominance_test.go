@@ -3,6 +3,7 @@ package ir
 import (
 	"errors"
 	"math/rand"
+	"sync"
 	"testing"
 )
 
@@ -286,4 +287,35 @@ func TestValidateNarrowCompareImmediates(t *testing.T) {
 			t.Errorf("%d-bit condition %d immediate %d: %v, want valid=%v", tc.bits, tc.condition, tc.immediate, err, tc.valid)
 		}
 	}
+}
+
+func TestConcurrentOuterUses(t *testing.T) {
+	// Force the join past the pooling threshold, then check that the last
+	// operand still rejects a value defined on just one incoming path.
+	valid := diamond(1)
+	for range 8 {
+		valid.Instructions = append(valid.Instructions, Instruction{Op: OpXor, A: 0, B: 1})
+	}
+	join := &valid.Control.Steps[7]
+	join.End = len(valid.Instructions)
+	join.Result = join.End - 1
+	invalid := valid.Clone()
+	invalid.Instructions[join.Result].B = 2
+	var group sync.WaitGroup
+	for range 8 {
+		group.Go(func() {
+			for range 32 {
+				if err := valid.Validate(); err != nil {
+					t.Error(err)
+					return
+				}
+				var err *ValidationError
+				if !errors.As(invalid.Validate(), &err) || err.Index != join.Result {
+					t.Errorf("last operand: %v", err)
+					return
+				}
+			}
+		})
+	}
+	group.Wait()
 }

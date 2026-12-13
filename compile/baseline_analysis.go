@@ -78,6 +78,10 @@ func (e *baselineEngine) analyze() error {
 		if blk.nparams < 0 {
 			blk.nparams = 0
 		}
+		// Scalar and native vector label parameters both set vars.
+		if !blk.vars {
+			continue
+		}
 		for i := blk.first; i < blk.end; i++ {
 			if r := &e.recs[i]; r.op == ir.OpLabelParam && r.imm >= uint64(blk.nparams) {
 				if blk.nparams == 0 {

@@ -494,7 +494,7 @@ func (u *Unit) Template() (*execution.Template, error) {
 				u.templateErr = err
 				return
 			}
-			u.executable = newExecutableTemplate(emission, u.view, u.input.arity, u.input.paramBits, u.input.origin.ParameterTypes, u.input.origin.Finalizers, u.options.ABI, false, false, true, nil, nil, false, u.options.Harden)
+			u.executable = newExecutableTemplate(emission, u.view, u.input.arity, u.input.origin.ParameterTypes, u.input.origin.Finalizers, u.options.ABI, false, false, true, nil, nil, false, u.options.Harden)
 			return
 		}
 		// Lower already checked the program against its call context.
@@ -537,7 +537,7 @@ func (u *Unit) Template() (*execution.Template, error) {
 				return
 			}
 		}
-		u.executable = newExecutableTemplate(emission, u.view, u.input.arity, u.input.paramBits, u.input.origin.ParameterTypes, u.input.origin.Finalizers, u.options.ABI, boundary == boundaryForeign, boundary == boundaryManaged, false, targets, signatures, u.pointerLive, u.options.Harden)
+		u.executable = newExecutableTemplate(emission, u.view, u.input.arity, u.input.origin.ParameterTypes, u.input.origin.Finalizers, u.options.ABI, boundary == boundaryForeign, boundary == boundaryManaged, false, targets, signatures, u.pointerLive, u.options.Harden)
 	})
 	return u.executable, u.templateErr
 }

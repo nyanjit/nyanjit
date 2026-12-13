@@ -2864,6 +2864,13 @@ fold into the addressing mode (`add x,x,w,sxtw #2`). nyancc's
 signed_compare.c is bound by branch mispredicts where gcc if-converts to
 csel: a lead for if-conversion in the baseline engine.
 
+## Shared-engine compile speed (2026-12-12)
+
+- [x] Evaluate the [compile speed plan](.agents/docs/shared-engine-compile-speed-plan.md).
+  One-word liveness, shared Unit options and compact recording landed.
+  See the follow-up below and JOURNAL "Shared-engine compilation measurements".
+  The combined trial missed the three proposed time goals.
+
 ## Shared-engine performance follow-up (2026-12-12)
 
 - [x] Evaluate cross-block use deduplication, one-word liveness, Unit size
@@ -2892,6 +2899,20 @@ csel: a lead for if-conversion in the baseline engine.
   Keep capacity estimation and leave PGO optional. Measurements and
   regressions are in [.agents/docs/second-compile-speed.md](.agents/docs/second-compile-speed.md).
 
+## Third compile speed experiments (2026-12-12)
+
+- [x] Validate the candidates in JOURNAL "Third compile speed experiments
+  on 9e155ad". Start with alloc.diff and mem.diff independently and together.
+  Check label parameter rejection including native vectors, isolate unused
+  parameter widths from frame reporting, and control for placement on the
+  weaker candidates. Measure validation on functions without outer uses,
+  check bounded retention and target lifetime, and run six-target parity,
+  race, poison, allocation checks, both integer widths and scaling before
+  adopting the combined prototype. See [third-round results](.agents/docs/third-compile-speed.md).
+- [x] Restore TestSealedProgramRetention by moving Op and Bits before Data
+  in ir.Instruction. The arm64 chain retained 1,163,952 to 1,163,957 bytes
+  per program against the unchanged 1,163,984-byte budget.
+
 ## Inline intrinsics (2026-12-12)
 
 - [x] Prototype the tagged CRC32C and SHA-1/SHA-256 functions and evaluate SIMD and scalar FP candidates.
@@ -2905,10 +2926,16 @@ csel: a lead for if-conversion in the baseline engine.
 - [x] Measure cold math compilation and avoid flattening unused recipes in the review copy.
 - [x] Measure generated recipe footprint and test direct decoding into ordinary IR in the review copy.
 - [x] Route strict scalar arithmetic, signs, conversions and comparisons through intrinsic IDs in the review copy. Preserve deferred contraction and explicit FMA.
-- [ ] Reduce operand allocations for strict arithmetic and expansion costs for small sign chains. See [compile cost](.agents/docs/composed-intrinsics.md#compile-cost).
+- [x] Reduce operand allocations for strict arithmetic and expansion costs for small sign chains. See [scalar measurements](.agents/docs/fourth-compile-speed.md).
 - [x] Investigate TestBaselineManagedCorpus wide-pair result width mismatch in both managed and native calls, reproduced before the scalar selector migration.
 
 ## Packed estimates and AVX register effects (2026-12-12)
 
 - [x] Add RCPPS and RSQRTPS for four or eight binary32 lanes, with native amd64 halves and a portable integer expansion.
 - [x] Add ordered VZEROUPPER and VZEROALL with AVX guards, XMM clobber reporting and live-value preservation. See [the integration reference](docs/intrinsics.md#packed-estimates-and-register-clears).
+
+## Compile speed follow-up for scalar intrinsics (2026-12-12)
+
+- [x] Test returning short math instruction buffers separately from bounded reuse of expansion scratch. Preserve existing large expansions that start with vectors. Check mixed recipes, error paths, cleared references and retained capacity.
+- [x] Test segment operand storage after materialization and direct leaf validation independently. Check staged, copied, deferred, sealed and invalid-scope inputs and large segment retention. Evaluate the typed strict path only for incremental gains.
+- [x] Repeat on a quiet core with integer controls and check emitted bytes across all six targets. See the fourth compile speed experiments in the journal for scratch overlays and screening results.

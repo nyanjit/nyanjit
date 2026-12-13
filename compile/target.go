@@ -135,6 +135,8 @@ type Target interface {
 }
 
 type resolvedTarget struct {
+	// The engine cache must not keep uncached targets alive.
+	engines      sync.Pool
 	spec         TargetSpec
 	architecture string
 	features     []string

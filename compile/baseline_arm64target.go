@@ -547,6 +547,17 @@ func (arm64BaselineArch) encode(e *baselineEngine, enc baselineEncoder, ps []bPh
 // defers the rest to arm64EncodeOne.
 func arm64EncodeFast(e *baselineEngine, a *targetarm64.ByteAssembler, p *bPhys, pc int, labels []int32) error {
 	switch p.k {
+	case pkMemory:
+		if p.c == noReg {
+			switch ir.Opcode(p.sub) {
+			case ir.OpLoad64:
+				a.LoadOffset(breg(p.a), breg(p.b), p.imm)
+				return nil
+			case ir.OpStore64:
+				a.StoreOffset(breg(p.b), breg(p.a), p.imm)
+				return nil
+			}
+		}
 	case pkLabel:
 		return nil
 	case pkMove:

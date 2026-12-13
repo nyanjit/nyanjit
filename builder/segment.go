@@ -105,6 +105,10 @@ func newSegmentState(emit func(*ir.Segment) error) *segmentState {
 // recycle returns s's buffers to segmentPool, with the Builder's value
 // records and label tables.
 func (s *segmentState) recycle(values []valueRecord, labels []bool, labelScopes []int, frame scopeFrame) {
+	// A long chain of intrinsics can use several integers per row.
+	if cap(s.ints) > 4096 {
+		s.ints = nil
+	}
 	if s.payloads {
 		clear(s.code[:s.codeHigh])
 	}

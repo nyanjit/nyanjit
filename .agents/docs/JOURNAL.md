@@ -13691,6 +13691,28 @@ nyanjit_go_write_barrier, alloc-check and poison builds, the 2,000-seed Var
 sweep, QEMU root, compile and irconform on amd64, 386, riscv64, loong64 and
 ppc64le.
 
+## 2026-12-12 — Compile speed planning on the shared engine
+
+Exploratory profiles at ed83a42 (arm64, Go 1.27.4, core 5, one P, concurrent
+QEMU and race jobs) shifted the priority from caching end-part walks to
+cross-block analysis. The ten nyanvm regions visited 16,058 end-part
+candidates, but forEachEndPart accounted for about 2% of sampled CPU time
+and analyzeUses about 15%. The 148 non-vector block translations had no
+end-part candidates. The optimized Stream's separate source recording was
+the larger opportunity on jitbench. The [proposal](shared-engine-compile-speed-plan.md)
+records the profiles, alternatives and test gates.
+
+The two consumers of crossUses need only distinct (block, cross ID) pairs.
+The regions had 6,617 entries and 1,460 distinct pairs. An uncommitted Go
+overlay suppressed repeats for the first 128 IDs after the dominance check
+with two masks reset per use block. All 166 translations produced the same
+concatenated 68,160-byte SHA-256 as the unchanged build
+(5d92160aedb6383991dba71854378b8da63e0fff3ef437cc9dbc89713f3a7c7c).
+Nine tests passed under the overlay, covering lazy dominators, displaced
+addresses, cross-block uses, fault edges and Stream checks against sealing.
+No timing comparison or production change. Scratch overlays and profiles
+are in `.agents-workspace/tmp/speed-plan.1YMugbQQ`.
+
 ## 2026-12-12 — Shared-engine compilation measurements
 
 Kept one-word liveness (1d52bbe), immutable Unit option sharing (8adc4c5)
@@ -13838,6 +13860,42 @@ single-use fan-out. Both saved 2.99% there. Skip arm64 relaxation below
 32 KiB including padding. The longer counter run retired 0.62% fewer
 instructions across six pairs. Full output parity included forced SSA.
 
+## 2026-12-12 — Third compile speed experiments on 9e155ad
+
+Exploratory overlays in .agents-workspace/tmp/levers3.zoKzAYFc. Go 1.27.4
+linux/arm64 core 5, GOMAXPROCS=1. Eight paired observations per replay
+cell, mirrored order, 96-105 ms. Full replay includes Template, FaultTable
+and the harness's clone and seal for vectors. Four pairs of perf stat runs
+counted userspace instructions including startup and 64 passes. Two clear
+leads reduced both elapsed time and instruction count.
+
+- alloc.diff skips lowerRecord calls for constants and dead pure records
+  after the allocation checker. Full replay -1.25%, instructions -0.62%.
+- mem.diff routes arm64 offset Load64 and Store64 directly to ByteAssembler
+  in arm64EncodeFast. Full -0.59%, regions -1.09%, instructions -0.72%.
+- outer.diff pools up to 2048 outerUse records in IR validation. Full
+  -1.23%, vector -2.26%, retired instructions flat. Tiny replay +1.79%
+  despite those scalar Streams bypassing validation. Sensitive to placement.
+- label.diff skips scanning blocks without Vars or label parameters for
+  invalid label parameter indices. Full -0.56%, instructions -0.11%.
+- frame.diff removes unused parameter widths and builds only needed frame
+  metadata in stack checks and ordinary Templates. pool.diff moves the
+  engine pool onto its target. Tiny replay -1.81% and -1.25% respectively,
+  little full replay change.
+- Rejected the separate scalar recorder (+2.17% full), splitting cold cases
+  with vector classification by table (+0.88%) and special-casing simple
+  displacements (inconclusive, -0.17%).
+
+mix.diff combines the six candidates. Full replay -2.86% (7/8 pairs,
+separate medians 2.724 to 2.642 ms), instructions -1.73%, allocations
+3474 to 3096, 1,185,492 to 1,136,158 B. Scalar blocks -3.14%, regions
+-1.43%, vectors -3.18%. Builder through Lower on seven 64-bit jitbench
+kernels, six pairs of 72 ms per cell, geometric mean of paired median
+ratios -1.98% baseline and -1.04% optimized. Baseline tiny -5.10% in six
+wins, optimized fp +0.23%. Another Go test was active around the later
+checks. The 68,160-byte replay hash matched and 318 focused ir and compile
+tests passed (six skips). These are screening results only.
+
 ## 2026-12-12 — Inline crypto functions and arithmetic IR review
 
 Used one tagged OpIntrinsic with a full-width ID and ordered Args in place of separate public opcodes and methods. A single type check table covers both builders, sealed input and Streams. Hardware lowering keeps fixed register shapes and no call boundary. The scalar path expands before selection. The first allocator test exposed a non-value result when private vector records inherited public ProducesValue. Explicit private value shapes fixed the issue. The form tests alone could not catch it.
@@ -13899,6 +13957,79 @@ RCPPS and RSQRTPS use the pure inline function API. The amd64 engine encodes one
 Register clears are effectful source opcodes with no result. They require amd64 AVX. Foreign targets reject them since they have no corresponding architectural register file. Both tiers route them through the shared engine. Upper clearing preserves all XMM values. Full clearing evicts ordinary values, saves pinned registers in paired slots, and records all sixteen XMM clobbers. The Windows x64 caller preservation contract belongs to the external wrapper. A tagged listing test exposed crypto dispatch intercepting the new estimates before formatting. Byte and text visitors now handle the estimates first.
 
 Checked both tiers and sealed and bound input. Portable estimate execution passed natively on arm64 and under QEMU on amd64, 386, loong64, riscv64 and ppc64le. QEMU amd64 also executed the native estimates and clears with live vectors and a loop-carried floating accumulator. Focused race, allocation checker, tagged crypto, conformance and documented form tests passed.
+
+## 2026-12-12 — Fourth compile speed experiments on 5b80bc7
+
+Scratch overlays in `.agents-workspace/tmp/levers4.65yW8oWX/` measured Builder creation through Lower and first Template on arm64 (Go 1.27.4, core 19, GOMAXPROCS=1). QEMU ran on another core. Treat six alternating timing pairs as screening only. Four fixed-work perf comparisons for mix.diff gave the following reductions in user instructions for baseline compilation, including process startup and checksum work.
+
+| Workload | Fewer instructions | Allocations before and after |
+| --- | ---: | ---: |
+| FCopySign(FAbs(y), FNeg(x)) | 21.56% | 31 to 19 |
+| 64 strict multiply/add pairs | 12.53% | 146 to 17 |
+| One strict multiply/add pair | 6.30% | 20 to 17 |
+| jitbench fp | 5.13% | 41 to 21 |
+
+Short math recipes borrow instruction rows but miss the return condition tied to the budget charge above 64 rows. Returning rows alone (rows.diff) accounted for roughly 15% less sign-chain time. Including bounded reuse of expansion metadata and lanes (work.diff) brought this to roughly 24%. On long chains the segment integer slab (slab.diff) alone reduced allocations to 18. The typed strict path (typed.diff) also uses that slab, so their gains overlap. Validating plain leaves via b.valid (leaf.diff) separately avoids expression traversal setup while keeping lifetime checks. The combined prototype kept the same intrinsic IDs. Integer tiny, pressure and loop timings were 0.08% to 0.69% slower in this screen.
+
+All variants matched the original arm64 Template byte hashes across eight workloads and four modes (baseline, optimized, sealed and checked). Focused root, builder and compile tests and focused builder and compile race tests passed for mix.diff. Production sources unchanged.
+
+## 2026-12-12 — Third compile-speed round against 5b80bc7
+
+Reapplied the six individual experiments to current sources. The separate
+allocator and arm64 memory paths saved 0.71% and 0.15% of full replay
+time, 1.07% together (8/8 wins). The memory path saved 0.47% on regions
+in 8/8 pairs. Label scanning improved under all three layouts. Removing
+unused widths and avoiding result-location construction each removed 166
+allocations. Both timing effects varied by placement. Target-owned pooling
+helped tiny functions and fixed the global map retaining uncached targets,
+confirmed by a weak-reference regression test.
+
+Rejected eager outer-use pooling because a two-block validation without
+outer uses gained an allocation and slowed 42.81%. Delaying acquisition
+until the first use still cost 15.26% with deferred cleanup. Borrowing on
+the fifth use and returning after successful validation cut this to 2.42%
+(about 3 ns) with no allocation. At 512 uses validation saved 21.15%,
+at 4,096 it cost 1.37% more. Retained buffers are capped at 2,048 records.
+
+On core 5, Go 1.27.4 linux/arm64, final full replay saved 2.55% in ten
+alternating pairs (10/10 wins, separate medians 2.693 and 2.630 ms),
+2.16% retired instructions, 3474 to 3110 allocations and 1,185,485 to
+1,138,003 bytes. Two randomized layouts saved 1.75% and 2.00%. Baseline
+64-bit tiny saved 2.99%. All 32 scaling slopes passed, maximum 2.233x.
+All 71,496 six-target rows matched, including 358 matching errors. Race,
+poison, allocation-check and full root, builder, compile and ir runs used
+the separate managed-width test overlay. The unmodified managed corpus
+test and the sealed chain retention budget failed on HEAD as well.
+Longer samples found baseline Collatz costs of 0.30% (32 bits) and 0.35%
+(64 bits). Optimized 32-bit pressure was flat on the rerun.
+See [third-round results](third-compile-speed.md) for the per-cell data,
+longer reruns, methodology and limitations.
+
+## 2026-12-13 — Fourth compile speed round for scalar intrinsics
+
+Measured on 5b80bc7 plus the uncommitted third-round work. Kept the short math row return, bounded math-first workspace reuse, segment operand allocation after materialization, direct leaf validity check and guarded strict scalar construction. The latter saved another 4.90% on 64 pairs versus the other changes combined. Preserved vector-first charged returns. Staged flushes and non-owning builders require independent operand storage. Kept the original fresh sizing after a growth-based variant increased pressure time by 1.71%.
+
+Eight paired rounds on core 5 showed baseline sign time down 27.93% and user instructions down 23.00%. The 64-pair chain took 16.43% less time and allocations fell from 144 to 15. Integer loop time rose 0.65% with 1.86% more instructions and the slowdown persisted across layouts. Sealed loop and Exp rose 1.24% and 0.85%. See [fourth-compile-speed.md](fourth-compile-speed.md) for separate trials, mixed recipes, controls and placement checks.
+
+All 528 linked outputs per variant matched across six targets. Focused ordinary and race tests passed, including staged, copied, scope and retention cases. The unmodified managed corpus failed on params/wide-pair on both trees with the same result-width error. The test-only CallResults overlay passed the corpus. Allocation checks, scratch poisoning, crypto tests, vet and the remaining root, builder, ir and compile suites passed.
+
+## 2026-12-13 — Managed corpus result widths and sealed chain retention
+
+The managed corpus incorrectly used CallPair for separate Go results. Checking ResultParts missed control-flow returns whose parts live on the terminator. Size both result buffers from the entry signature, including two native words per 64-bit word on 386, and compare every word through CallResults. This also exercises the Go cases previously skipped. Only the test changed.
+
+The managed corpus passed natively on arm64 (338 entries) and under QEMU on amd64 (336), 386 (328), ppc64le, riscv64 and loong64 (338 each). The focused CallResults run passed with 15 subtests skipped on 386. Both POWER8 and POWER10 passed.
+
+The opt-in retention test measured 1,221,296 bytes per chain against 1,163,984 allowed. Reflection showed 8025 rows of 152 bytes on arm64, or 1,219,800 bytes before allocator rounding and metadata. The instruction array alone exceeds the limit. There are two free bytes after Type and six after Bits. The test budget is unchanged.
+
+## 2026-12-13 — Restore the sealed instruction size
+
+With owner approval, moved Op and Bits before Data in ir.Instruction. Field order and offsets changed for positional literals and layout-sensitive consumers. On arm64 the row shrank from 152 to 144 bytes. Three opt-in retention runs passed all workloads, including the 8025-row chain at 1,163,952 to 1,163,957 bytes per program (previously 1,221,296). The unchanged limit leaves 27 to 32 bytes of headroom. All 528 linked outputs matched the preceding scalar round. The native root, builder, ir and compile suites passed.
+
+A scratch reflect.StructOf comparison replacing Data with [64]byte measured 184 bytes per row and 1,476,600 bytes of raw rows in the chain. A [16]byte replacement measured 136 bytes but cannot represent all constants and shuffle masks. Both would change the field type and require handling payload length. Kept the slice. These sizes do not measure compile time.
+
+TestMathIntrinsicStorage selected arm64 even on other hosts and requested a native template. Reproduced the failure with the previous 386 binary. Requesting an external arm64 template with a platform stack preserves the delayed emission check. Focused race tests passed for compile, ir and builder.
+
+The managed corpus, CallResults and focused intrinsic checks passed natively on arm64 and under QEMU on 386, amd64, riscv64, loong64 and ppc64le (POWER8 and POWER10), with the usual unsupported 386 SSA subtests skipped.
 
 ## 2026-12-13 — Inline vector payload experiment
 

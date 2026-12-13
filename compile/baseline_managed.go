@@ -617,7 +617,7 @@ func (u *baselineUnit) managedTemplate(view abi.Report) (*execution.Template, er
 		return nil, err
 	}
 	emission := emissionTemplate{Bytes: code, Report: report, Relocations: relocs, goUnwind: unwind}
-	return newExecutableTemplate(emission, view, u.arity, u.paramBits, u.paramTypes, u.finalizers, u.options.ABI,
+	return newExecutableTemplate(emission, view, u.arity, u.paramTypes, u.finalizers, u.options.ABI,
 		false, true, false, u.managed.targets, u.managed.signatures, u.pointerLive, u.options.Harden), nil
 }
 

@@ -510,6 +510,9 @@ func (b *Builder) materializeValues(values []Value) ([]Value, error) {
 }
 
 func (b *Builder) validExpression(value Value) bool {
+	if value.expression == nil && value.composite == nil {
+		return b.valid(value)
+	}
 	if b == nil || !b.canAppend() {
 		return false
 	}

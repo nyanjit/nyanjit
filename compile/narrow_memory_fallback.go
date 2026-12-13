@@ -81,7 +81,7 @@ func lowerUnitPlan(input *loweringInput, options compileOptions, kind emissionKi
 		source: fallback, facts: facts, code: fallback.Instructions,
 		leaves: fallback.ScopeExits, control: fallback.Control,
 		arity: input.arity, result: fallback.Result, resultParts: fallback.ResultParts,
-		paramBits: input.paramBits, vectorOperations: operations, origin: input.origin,
+		vectorOperations: operations, origin: input.origin,
 	}
 	retried, fallbackErr := lowerUnitInputOnce(retry, options, kind, boundary)
 	if fallbackErr != nil || lateFrameLimit && (retried.report.StackBytes > managedLimit || retried.report.WorkspaceBytes != 0) {
