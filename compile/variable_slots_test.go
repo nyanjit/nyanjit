@@ -356,18 +356,14 @@ func TestVariableSlotsSortScaling(t *testing.T) {
 		{"many", func(n int) (int, int) { return n / 8, 8 }},
 	} {
 		t.Run(shape.name, func(t *testing.T) {
-			measure := func(n int) time.Duration {
+			prepare := func(n int) func() {
 				p := slotShuffledProgram(shape.layout(n))
 				facts := newProgramFacts(p)
 				memory := make([]bool, len(p.Variables))
 				var buffers homeBuffers
 				plan := slotLayout(p, facts, &buffers, memory)
-				best := time.Duration(1<<63 - 1)
-				for range 5 {
-					start := time.Now()
-					layoutVariableSlots(plan, p, facts, &buffers, buffers.scopes, 2, memory)
-					best = min(best, time.Since(start))
-				}
+				layout := func() { layoutVariableSlots(plan, p, facts, &buffers, buffers.scopes, 2, memory) }
+				layout()
 				byRegion := map[int][]int{}
 				for id, region := range plan.VariableRegions {
 					if region != 0 {
@@ -385,12 +381,24 @@ func TestVariableSlotsSortScaling(t *testing.T) {
 						}
 					}
 				}
-				return best
+				return layout
 			}
-			small, large := measure(1024), measure(16384)
-			t.Logf("sorted layout: %v -> %v (%.2fx)", small, large, float64(large)/float64(small))
-			if large > 64*small {
-				t.Fatalf("16x more Vars take %.1fx as long (%v -> %v)", float64(large)/float64(small), small, large)
+			// Prepare both inputs before timing. Separate setup and GC between
+			// measurements can move the goroutine to a different class of CPU.
+			small, large := prepare(1024), prepare(16384)
+			var ratios [5]float64
+			for i := range ratios {
+				small() // warm the smaller working set after the large layout
+				start := time.Now()
+				small()
+				mid := time.Now()
+				large()
+				ratios[i] = float64(time.Since(mid)) / float64(mid.Sub(start))
+			}
+			slices.Sort(ratios[:])
+			t.Logf("sorted layout ratios for 16x more Vars: %.2f", ratios)
+			if median := ratios[len(ratios)/2]; median > 64 {
+				t.Fatalf("16x more Vars take %.1fx as long", median)
 			}
 		})
 	}

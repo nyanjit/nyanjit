@@ -23,6 +23,8 @@ Each name below is both a Builder method and a constant in the intrinsic package
 | Powers and lengths | FCbrt, FPow(x, y), FHypot(x, y) |
 | Rounding | FFloor, FCeil, FTrunc, FRound, FRoundToEven |
 
+The rounding functions preserve the sign of zero and return a quiet NaN for a signaling NaN input. NaN payloads and signs can vary by target.
+
 ### Scalar arithmetic
 
 The generic IDs FAdd, FSub, FMul, FDiv, FSqrt, FMin and FMax use the existing [IR semantics](ir.md) at the supplied precision. FSqrt takes one argument. The others take two. FMin and FMax preserve the existing NaN and signed-zero rules. FProductError takes three binary64 arguments (x, y, rounded product) and requires the same finite, scaled domain as OpFProductError.

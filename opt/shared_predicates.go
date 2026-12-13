@@ -47,9 +47,6 @@ func (pass SharedPredicates) run(p *ir.SealedProgram, first int) (*ir.Program, e
 	if stepsPerNode == 0 {
 		stepsPerNode = 4
 	}
-	if stepsPerNode < 0 {
-		return nil, nil
-	}
 	var scratch predicatePlanScratch[*ir.PredicateExpr]
 	var probe, probeStack []*ir.PredicateExpr
 	var out *ir.Program

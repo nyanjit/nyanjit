@@ -29,7 +29,12 @@ func TestVectorsExample(t *testing.T) {
 	}
 	// The engine lowers this loop's vectors natively on these targets.
 	engine := runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64" || runtime.GOARCH == "loong64" || runtime.GOARCH == "ppc64le"
-	if engine && host.Vectors().PreferredBits != 0 && (!strings.Contains(auto, "OpVLoad  8 x 16-bit lanes: Native") || !strings.Contains(auto, "vector instructions")) {
+	if allocationCheck {
+		// The allocation checker splits this loop into scalar lanes.
+		if !strings.Contains(auto, "OpVLoad  8 x 16-bit lanes: Scalarized") || strings.Contains(auto, "vector instructions") {
+			t.Errorf("unexpected checker lowering:\n%s", auto)
+		}
+	} else if engine && host.Vectors().PreferredBits != 0 && (!strings.Contains(auto, "OpVLoad  8 x 16-bit lanes: Native") || !strings.Contains(auto, "vector instructions")) {
 		t.Errorf("the host has SIMD, but the loads are not native:\n%s", auto)
 	}
 	t.Log(text)

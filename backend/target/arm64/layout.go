@@ -462,7 +462,7 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 		}
 		return 4
 	case machine.OpBranchZero, machine.OpBranchBit:
-		if ins.Condition != op.BranchEqual && ins.Condition != op.BranchNotEqual || !validWidth(ins.Bits) ||
+		if ins.Imm%4 != 0 || ins.Condition != op.BranchEqual && ins.Condition != op.BranchNotEqual || !validWidth(ins.Bits) ||
 			ins.Op == machine.OpBranchBit && ins.Disp >= uint64(ins.Bits) {
 			return 0
 		}

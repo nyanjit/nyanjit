@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/cryptotest"
 
 	n "github.com/nyanjit/nyanjit"
 	"github.com/nyanjit/nyanjit/backend/abi"
@@ -145,11 +146,13 @@ func TestBaselineDeadInitialListing(t *testing.T) {
 	if zeros := deadInitialZeros(l); zeros < deadInitialVars+2 {
 		t.Errorf("default: %d zeros before the first branch, want at least %d:\n%s", zeros, deadInitialVars+2, l)
 	}
-	// Harden ignores the option. Blinding keys are random, so compare the
-	// listings' lengths.
-	hard, hardSkip := deadInitialListing(t, false, true), deadInitialListing(t, true, true)
-	if a, b := strings.Count(hard, "\n"), strings.Count(hardSkip, "\n"); a != b {
-		t.Errorf("hardened: %d lines by default, %d with SkipDeadVarInitializers:\n%s\n%s", a, b, hard, hardSkip)
+	// Replay the same blinding keys. A different key can change how many
+	// instructions arm64 needs to materialize either share.
+	cryptotest.SetGlobalRandom(t, 1)
+	hard := deadInitialListing(t, false, true)
+	cryptotest.SetGlobalRandom(t, 1)
+	if hardSkip := deadInitialListing(t, true, true); hard != hardSkip {
+		t.Errorf("hardened listing changed with SkipDeadVarInitializers:\n%s\n%s", hard, hardSkip)
 	}
 }
 

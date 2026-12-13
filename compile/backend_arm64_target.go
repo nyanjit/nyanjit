@@ -111,15 +111,25 @@ var arm64RecordSizeFuncs = [2]func(physicalInsn) int{
 	},
 }
 
+// arm64StreamSize sizes unresolved control flow. Imm is a label number
+// until layout assigns PCs. Check the other operands with an aligned
+// placeholder, leaving the original instruction for layout to resolve.
+func arm64StreamSize(ins physicalInsn, stack abi.StackPractice, homes int) int {
+	if ins.Op == machine.OpBranchZero || ins.Op == machine.OpBranchBit {
+		ins.Imm = 0
+	}
+	return targetarm64.PhysicalSize(ins, stack, homes)
+}
+
 func arm64RecordPhysicalSize(ins physicalInsn) int {
-	return targetarm64.PhysicalSize(ins, abi.StackPlatform, arm64RecordHomes)
+	return arm64StreamSize(ins, abi.StackPlatform, arm64RecordHomes)
 }
 
 func arm64RecordLSEPhysicalSize(ins physicalInsn) int {
 	if ins.Op == machine.OpAtomic {
 		return targetarm64.PhysicalSizeWithCPU(ins, abi.StackPlatform, arm64LSEProfile, arm64RecordHomes)
 	}
-	return targetarm64.PhysicalSize(ins, abi.StackPlatform, arm64RecordHomes)
+	return arm64StreamSize(ins, abi.StackPlatform, arm64RecordHomes)
 }
 
 // arm64Homes is the number of words between LR's and spill slot 0's in a
@@ -176,12 +186,12 @@ func newARM64MachineTarget(options compileOptions) machineTarget {
 // home count, so emitters, built per control fragment, need no closure.
 var arm64SizeFuncs = [2][2]func(physicalInsn) int{
 	{
-		func(ins physicalInsn) int { return targetarm64.PhysicalSize(ins, abi.StackNoUse, 0) },
-		func(ins physicalInsn) int { return targetarm64.PhysicalSize(ins, abi.StackNoUse, 9) },
+		func(ins physicalInsn) int { return arm64StreamSize(ins, abi.StackNoUse, 0) },
+		func(ins physicalInsn) int { return arm64StreamSize(ins, abi.StackNoUse, 9) },
 	},
 	{
-		func(ins physicalInsn) int { return targetarm64.PhysicalSize(ins, abi.StackPlatform, 0) },
-		func(ins physicalInsn) int { return targetarm64.PhysicalSize(ins, abi.StackPlatform, 9) },
+		func(ins physicalInsn) int { return arm64StreamSize(ins, abi.StackPlatform, 0) },
+		func(ins physicalInsn) int { return arm64StreamSize(ins, abi.StackPlatform, 9) },
 	},
 }
 
@@ -189,7 +199,7 @@ func arm64SizeFunc(stack abi.StackPractice, homes int) func(physicalInsn) int {
 	if stack <= abi.StackPlatform && (homes == 0 || homes == 9) {
 		return arm64SizeFuncs[stack][homes/9]
 	}
-	return func(ins physicalInsn) int { return targetarm64.PhysicalSize(ins, stack, homes) }
+	return func(ins physicalInsn) int { return arm64StreamSize(ins, stack, homes) }
 }
 
 var arm64LSEProfile = func() abi.ResolvedCPU {
@@ -208,13 +218,13 @@ var arm64LSESizeFuncs = [2][2]func(physicalInsn) int{
 			if ins.Op == machine.OpAtomic {
 				return targetarm64.PhysicalSizeWithCPU(ins, abi.StackNoUse, arm64LSEProfile, 0)
 			}
-			return targetarm64.PhysicalSize(ins, abi.StackNoUse, 0)
+			return arm64StreamSize(ins, abi.StackNoUse, 0)
 		},
 		func(ins physicalInsn) int {
 			if ins.Op == machine.OpAtomic {
 				return targetarm64.PhysicalSizeWithCPU(ins, abi.StackNoUse, arm64LSEProfile, 9)
 			}
-			return targetarm64.PhysicalSize(ins, abi.StackNoUse, 9)
+			return arm64StreamSize(ins, abi.StackNoUse, 9)
 		},
 	},
 	{
@@ -222,13 +232,13 @@ var arm64LSESizeFuncs = [2][2]func(physicalInsn) int{
 			if ins.Op == machine.OpAtomic {
 				return targetarm64.PhysicalSizeWithCPU(ins, abi.StackPlatform, arm64LSEProfile, 0)
 			}
-			return targetarm64.PhysicalSize(ins, abi.StackPlatform, 0)
+			return arm64StreamSize(ins, abi.StackPlatform, 0)
 		},
 		func(ins physicalInsn) int {
 			if ins.Op == machine.OpAtomic {
 				return targetarm64.PhysicalSizeWithCPU(ins, abi.StackPlatform, arm64LSEProfile, 9)
 			}
-			return targetarm64.PhysicalSize(ins, abi.StackPlatform, 9)
+			return arm64StreamSize(ins, abi.StackPlatform, 9)
 		},
 	},
 }
@@ -238,7 +248,10 @@ func arm64LSESizeFunc(stack abi.StackPractice, homes int) func(physicalInsn) int
 		return arm64LSESizeFuncs[stack][homes/9]
 	}
 	return func(ins physicalInsn) int {
-		return targetarm64.PhysicalSizeWithCPU(ins, stack, arm64LSEProfile, homes)
+		if ins.Op == machine.OpAtomic {
+			return targetarm64.PhysicalSizeWithCPU(ins, stack, arm64LSEProfile, homes)
+		}
+		return arm64StreamSize(ins, stack, homes)
 	}
 }
 

@@ -264,3 +264,50 @@ func callMathBits(code *execution.Code, width uint8, values ...uint64) (uint64, 
 	}
 	return execution.Wide(lo, hi), err
 }
+
+// Pass raw bits so the host cannot quiet the input before the JIT sees it.
+func TestRoundingQuietNaN(t *testing.T) {
+	for _, fn := range []struct {
+		name  string
+		build func(*nyanjit.Builder, nyanjit.Value) nyanjit.Value
+	}{
+		{"Trunc", (*nyanjit.Builder).FTrunc},
+		{"Round", (*nyanjit.Builder).FRound},
+		{"RoundToEven", (*nyanjit.Builder).FRoundToEven},
+		{"Floor", (*nyanjit.Builder).FFloor},
+		{"Ceil", (*nyanjit.Builder).FCeil},
+	} {
+		t.Run(fn.name, func(t *testing.T) {
+			for _, width := range []uint8{32, 64} {
+				b := nyanjit.NewBuilder()
+				b.Return(fn.build(b, b.ParamBits(width)))
+				p, err := testFinishRaw(b)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
+					code, err := nyanjit.Compile(p, compile.TargetSpec{Tier: tier}, compile.Func{ABI: abi.C})
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer code.Close()
+					inf := floatWord(math.Inf(1), width)
+					quiet := uint64(0x7ff8000000000000)
+					if width == 32 {
+						quiet = 0x7fc00000
+					}
+					for _, sign := range []uint64{0, 1 << (width - 1)} {
+						in := sign | inf | 1
+						got, err := callMathBits(code, width, in)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if got&quiet != quiet {
+							t.Errorf("tier %v input %#x: got %#x, want quiet NaN", tier, in, got)
+						}
+					}
+				}
+			}
+		})
+	}
+}

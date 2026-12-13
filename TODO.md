@@ -1081,11 +1081,12 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
 - [x] Correct optional-pass allocation-limit wording and wrapping, move the planner
   comment/remove its test-only wrapper, name remaining ARM overlaid-register uses,
   and add the differential-execution checkbox.
-- [ ] Resolve ARM BranchZero/BranchBit target-alignment size/assembly agreement.
+- [x] Resolve ARM BranchZero/BranchBit target-alignment size/assembly agreement.
   Size queries currently accept misaligned target PCs rejected by byte assembly.
   An unconditional Imm alignment check also rejects valid pre-layout label IDs;
   distinguish query phases before adding address validation. A discarded probe
   and its native test failures are in the followups4 work dir.
+  PhysicalSize checks final arm64 branch alignment. The compiler sizes unresolved labels with an aligned placeholder.
 - [ ] Profile later PPC costs: optimized physicalNames string-map lookups in
   allocateAndEmitMode (review: 9.7% of opt/calls), FP/special clobber queries,
   verifySelectedProgram (9.6% flat on opt/fp), and cachedCallEffect access
@@ -1157,12 +1158,14 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
   92 -> 58). Candidate fix: take the larger of the last two lengths, which
   sheds one trial later. Evidence:
   `.agents-workspace/tmp/review-fu6-20261109/correct/`.
-- [ ] No test covers the `len(leaves)` term of the unique-map cap: the mutants
+- [x] No test covers the `len(leaves)` term of the unique-map cap: the mutants
   `uniqueNeed = limit` and a cap of `limit` alone pass `go test ./opt`.
+  TestPredicateUniqueLeafBudget detects both mutations.
 - [ ] `predicateBDD.nodes` never shrinks within a Run (about 2.35 MB of
   capacity after bigdag20 at steps 64). Present in every version.
-- [ ] `opt/shared_predicates.go:50`: `stepsPerNode < 0` in `run` cannot be
+- [x] `opt/shared_predicates.go:50`: `stepsPerNode < 0` in `run` cannot be
   reached because `Run` rejects negative values; drop it.
+  Removed the duplicate guard. Run still rejects negative work budgets.
 - [x] Recheck the review's bdd1 cost against W0: 0.893852x; the earlier +0.94%
   does not persist with the final planner and scanner.
 
@@ -1234,9 +1237,10 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
 - [ ] `ir.ProgramBuilder` cannot declare `StackAreas`, so an SSA front end has to
   clone a sealed program, patch `OpStackAddress` in and seal it again (reported by
   wao, which does this for its stack-limit check; not requested yet).
-- [ ] Check f64 `FTrunc` and `FRoundToEven` on a signalling NaN. From reading
+- [x] Check f64 `FTrunc` and `FRoundToEven` on a signalling NaN. From reading
   `builder/math_functions.go`, not run: both return it through integer
   operations, so it stays signalling, which Wasm does not allow.
+  Confirmed for both functions and FRound. The rounding recipes now quiet signaling NaNs.
 - [ ] Performance findings from wao (2026-11-10; arm64, optimized tier, C ABI,
   `ContextExternal`; wao is 1.5-1.6x slower than wazero on Emscripten C benchmarks).
   IR and hot-loop disassembly: `.agents-workspace/tmp/wao-perf-20261110/`. Most
@@ -1690,11 +1694,13 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
   (`compile/program_control.go`); smaller: `verifySelectedProgram`,
   `memoAllocationRegisters`. Replacing the exported map parameter or
   `EdgePlan.Snapshots map[int]int` needs API approval.
-- [ ] `TestCrowdedLabelClassSlots` does not cover two parameters of the same class
+- [x] `TestCrowdedLabelClassSlots` does not cover two parameters of the same class
   in one crowded label.
-- [ ] `.agents/docs/ARCHITECTURE.md` (about line 30) says the baseline tier uses
+  Added two simultaneous stack parameters from one class and checked that they have distinct homes.
+- [x] `.agents/docs/ARCHITECTURE.md` (about line 30) says the baseline tier uses
   `PlanEdgeTransfer`; the baseline branch returns before the optimized edge
   planner. Check and correct.
+  Corrected the baseline edge resolution description.
 - [ ] Pre-existing, found by the verification: (N1) an invalid Go call with the C ABI
   in an external unit reports different errors per tier; (N2) the ppc64le baseline
   lists R2 as clobbered (596 over-reports in the callee-saved check, no actual
@@ -1957,11 +1963,12 @@ predate it or are outside its contract. Round and review files are in
   the listing corpus). Fixed 2026-11-17: hardening decodes a register-width
   displacement of +-1 with `inc` (x86) or `dec` (all targets), and a scale of
   1 with a plain add (JOURNAL 2026-11-17).
-- [ ] `TestVariableSlotsSortScaling/wide` takes 39x as long for 16x the Vars
+- [x] `TestVariableSlotsSortScaling/wide` takes 39x as long for 16x the Vars
   on one X925 core, against a limit of 64x, and fails at 67-69x when
   `go test` runs on CPUs 10-19 (little and big cores mixed). It times
   `layoutVariableSlots` only, which this round does not touch. Widen the
   bound, or compare against a measured n log n reference.
+  Paired adjacent layout measurements and retained the 64x limit.
 
 ## FP data registers in loads and stores: follow-ups (2026-11-17)
 
@@ -1995,10 +2002,11 @@ predate it. Files: `.agents-workspace/tmp/narrow-call-results-20261117/`
   its `Imm`, on 386 and in `ContextGoManaged` on all five 64-bit targets,
   although `docs/ir.md` says lowering rejects it. Decide where to reject it,
   and add a regression.
-- [ ] The 386 baseline rejects the `Effect` that `compile.PreflightCall`
+- [x] The 386 baseline rejects the `Effect` that `compile.PreflightCall`
   returns, unchanged, for a one-argument C call ("call effect does not match
   the 386 calling convention"). Find which side is wrong, and add a
   regression.
+  Current HEAD accepts these effects. Test386PreflightCallEffect covers all four 32/64-bit argument and result combinations.
 - [x] wao tried `Bits 32` on its i32 calls after 70e4746 (arm64): no faster,
   and code 0.1% larger (3,641,900 -> 3,645,636 bytes; `ubfx #0,#32` 8,468 ->
   9,937), so it keeps its `OpCastUnsigned` after a 64-bit call. Causes:
@@ -2285,13 +2293,14 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
   register (the same rule for them was slower). Joins without a call stay
   as they are: a rule by predecessor count also changed call-free joins
   and slowed memory.
-- [ ] `TestVariableSlotsSortScaling/wide` (optimized tier) failed twice at
+- [x] `TestVariableSlotsSortScaling/wide` (optimized tier) failed twice at
   about 66x in full instrumented `./compile` runs (poison, alloc_check), once
   on a tree without the stage 2 change; it passes alone and on reruns. Make
   its timing robust to the heap the earlier tests leave. With inline
   epilogues (JOURNAL 2026-11-27) it failed in 3 of 4 full uninstrumented
   runs at 65x: the small case ran faster (27 against 61.6 µs), the large
   one took the same 1.75 ms.
+  See the paired timing fix above and the 2026-12-14 journal entry.
 - [ ] Cold-call pins (JOURNAL 2026-11-27 "Baseline Vars take caller-saved
   registers when the calls are cold"): arm64 only; the other targets keep
   callee-saved pins in functions that call. The limit of 4 calls was chosen
@@ -2693,20 +2702,16 @@ runtime coupling, version-gated like goregister).
 
 ## examples/vectors under nyanjit_alloc_check (2026-12-10)
 
-TestVectorsExample fails with -tags nyanjit_alloc_check ("the host has
-SIMD, but the loads are not native"): the allocation checker lowers vectors
-as lanes. The landing gate's alloc-check run covers only ./compile, so it
-did not see it. Skip the native-load assertion under the checker, or run
-the examples in the alloc-check gate.
+- [x] TestVectorsExample verifies scalar loads under nyanjit_alloc_check and
+  native SIMD loads on supported hosts in regular builds.
 
 ## Spin hints and test flakes (2026-12-10)
 
 - Hints (JOURNAL 2026-12-10 "Spin hints"): Yield was left out (arm64 yield
   measured as a nop); add it if a front end needs an SMT yield distinct
   from SpinPause.
-- TestBaselineDeadInitialListing compares hardened listing lengths, which
-  depend on random blinding keys: it fails about 1% of runs (19 of 1,500 on
-  main). Compare the listings with the keys masked, or fix the key.
+- [x] TestBaselineDeadInitialListing replays the same blinding keys and
+  compares full hardened listings.
 
 ## Performance queue from nyancc and nyanvm (2026-12-10)
 
@@ -2789,8 +2794,8 @@ nothing.
 
 From JOURNAL 2026-12-11 "Peepholes": B8 and S2's compare-with-zero landed
 with their FORMS rows (JOURNAL "Bit-field extract, vector compare with
-zero"); B9 (tbz/tbnz) in the SSA
-pipeline and on targets without a single-bit branch form; `mov vd.8b, vn.8b`
+zero"); B9 (tbz/tbnz) landed in the arm64 SSA pipeline in 6b0c3b9.
+Targets without a single-bit branch form still use separate tests. `mov vd.8b, vn.8b`
 for clearing the upper half landed too. nyanvm's S1 (pairwise min as uminp) awaits the user's choice between
 a lowering pattern and new Builder operations.
 
@@ -2808,20 +2813,17 @@ nyancc must map -fno-align-loops to LoopAlignment 1.
 
 ## 32-bit compares: open items (2026-12-11)
 
-From JOURNAL 2026-12-11 "32-bit compares and truncations": the SSA
-pipeline's branch-predicate compare leaves (emitter_control.go
-emitComparison) still compare sign-extended or cast operands at 64 bits
-(needs a word-width leaf in the emitter; vector programs take that pipeline
-today); amd64 and ppc64le keep 64-bit compares for a SignExtend(64<-32)
+SSA word-width predicate leaves and value comparisons landed in 6b0c3b9.
+Remaining work on merged extensions and allocation follows.
+
+amd64 and ppc64le keep 64-bit compares for a SignExtend(64<-32)
 merged with an inner SignExtend(32<-8) (amd64 would need a movsx r32 FORMS
 row); one generated program's amd64 listing grew by an allocator reshuffle
 (gen/calls+sys+vars+wide+fp+narrow+switch/1).
 
 ## Flaky tests (2026-12-11)
 
-TestBaselineDeadInitialListing (hardened variant: 321 vs 319 lines) fails
-under -count=300 on main as well: random hardening keys change the line
-count. Five arm64 listing rows under NYANJIT_INTERNAL_OPTIMIZED=ssa
+Five arm64 listing rows under NYANJIT_INTERNAL_OPTIMIZED=ssa
 (gm/Go/Plat scenario/7/*/arity6) differ between two runs of the same tree,
 and gm/Go/Plat rows differ between binaries: a Go function's absolute
 address appears in the listing.
@@ -2845,19 +2847,14 @@ NYANJIT_TIMEOUT=3600 or more.
 
 ## Register preservation under nyanjit_go_write_barrier (2026-12-11)
 
-TestManagedLeafPreservesAllocatedRegisters/tier1/managed (arm64) failed
-once with "callee-preserved register changed [X20 X21 X22 X25 X26 X27]"
-under nyanjit_go_write_barrier while the host was loaded (loop-alignment
-round), and an unnamed failure with an arm64 listing dump hit the same tag
-under load in the Callee round; neither reproduced in hundreds of isolated
-runs on either tree. Possibly a signal, preemption or write-barrier path
-that does not preserve allocated registers: investigate under load.
+- [x] Investigated under load in 4ee1c0d. The raw preservation probe now
+  rejects split managed entries. The original transient did not recur in
+  4,000 targeted repetitions or 20 passing full suites.
 
 ## Signed 32-bit values: open items (2026-12-12)
 
-From JOURNAL 2026-12-12 "Signed 32-bit values": the SSA pipeline still
-extends both operands of a value compare of two sign-extended 32-bit values
-and keeps parameter entry extensions; amd64 keeps `movsx r64,[m]; mov
+SSA signed word comparisons and parameter extension work landed in 6b0c3b9.
+amd64 keeps `movsx r64,[m]; mov
 r32,r32` for a sign-extended byte load feeding a word compare (a movsx r32
 load form would need a FORMS row). nyancc's
 signed_compare.c is bound by branch mispredicts where gcc if-converts to

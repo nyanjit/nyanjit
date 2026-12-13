@@ -127,3 +127,26 @@ func TestCallEffectResultCheck(t *testing.T) {
 		}
 	}
 }
+
+func Test386PreflightCallEffect(t *testing.T) {
+	for _, argBits := range []uint8{32, 64} {
+		for _, resultBits := range []uint8{32, 64} {
+			sig := abi.Signature{Params: []abi.Word{{Bits: argBits}}, Results: []abi.Word{{Bits: resultBits}}}
+			effect, err := PreflightCall(abi.CallSpec{Architecture: "386", Kind: abi.FunctionCall, ABI: abi.C, Signature: sig})
+			if err != nil {
+				t.Fatal(err)
+			}
+			b := builder.NewBuilder()
+			x := must(b.ParamBits(argBits))
+			mustDo(b.Return(must(oneValue(b.CallWithEffect(must(b.ConstNative(0x1234)), effect, x)))))
+			p, err := b.Finish()
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := Func{ABI: abi.C, Context: ContextForeign, Stack: StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
+			if _, err = lowerUnit(p, TargetSpec{Architecture: "386", Tier: TierBaseline}, f); err != nil {
+				t.Errorf("C call %d -> %d: %v", argBits, resultBits, err)
+			}
+		}
+	}
+}

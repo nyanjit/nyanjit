@@ -367,3 +367,27 @@ func TestPredicateMapHighWater(t *testing.T) {
 		}
 	}
 }
+
+// A shared leaf in (x AND x) needs one initial unique entry in addition
+// to the work budget of 3 expanded nodes times 11 steps. The map is kept
+// through four times that total and replaced above the next quarter.
+func TestPredicateUniqueLeafBudget(t *testing.T) {
+	leaf := &ir.PredicateExpr{Kind: ir.PredicateCompare}
+	root := &ir.PredicateExpr{Kind: ir.PredicateAnd, Left: leaf, Right: leaf}
+	for _, previous := range []int{4 * 34, 4 * 35} {
+		var scratch predicatePlanScratch[*ir.PredicateExpr]
+		b := &scratch.bdd
+		b.unique = make(map[predicateBDDNode]int, previous)
+		for i := range previous {
+			b.unique[predicateBDDNode{variable: i}] = i
+		}
+		scratch.plan(root, 11, readPredicatePlan)
+		want := 0
+		if previous == 4*34 {
+			want = previous
+		}
+		if b.uniqueMark != want {
+			t.Errorf("after %d unique entries: mark %d, want %d", previous, b.uniqueMark, want)
+		}
+	}
+}

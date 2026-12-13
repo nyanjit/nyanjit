@@ -68,3 +68,26 @@ func TestARM64FoldBranchOverJumpOutOfRange(t *testing.T) {
 		t.Fatal("out-of-range branch was folded")
 	}
 }
+
+func TestARM64BranchLabelSize(t *testing.T) {
+	for _, size := range []func(physicalInsn) int{
+		arm64SizeFunc(abi.StackPlatform, 0), arm64LSESizeFunc(abi.StackPlatform, 9),
+		arm64SizeFunc(abi.StackPlatform, 2), arm64LSESizeFunc(abi.StackPlatform, 2),
+		arm64RecordSizeFuncs[0], arm64RecordSizeFuncs[1],
+	} {
+		for _, kind := range []machine.Opcode{machine.OpBranchZero, machine.OpBranchBit} {
+			ins := physicalInsn{Op: kind, Bits: 32, Condition: op.BranchEqual, Imm: 3}
+			if size(ins) != 4 {
+				t.Errorf("op %v: label 3 rejected", kind)
+			}
+			ins.Long = true
+			if size(ins) != 8 {
+				t.Errorf("op %v: long branch to label 3 rejected", kind)
+			}
+			ins.Condition = op.BranchLess
+			if size(ins) != 0 {
+				t.Errorf("op %v: invalid condition accepted", kind)
+			}
+		}
+	}
+}

@@ -15,11 +15,20 @@ import (
 
 // Rounding.
 
+// rounded quiets signaling NaNs after integer rounding. Subtracting
+// positive zero preserves both signs of zero and all integral values.
+func (m *mathEmitter) rounded(result Value) Value {
+	return m.fsub(result, m.f(0))
+}
+
 // trunc clears the fraction bits below the binary point.
 func (m *mathEmitter) trunc(x Value) Value {
-	e := m.sub(m.andc(m.shr(x, 52), 0x7ff), m.c(1023))
-	t := m.and(x, m.xor(m.shrBy(m.c(fracMask), e), m.c(^uint64(0))))
-	return m.sel(m.ltc(m.abs(x), oneBits), m.andc(x, signBit), t)
+	// Subtracting the bias before shifting also tests |x| < 1 in bit 63.
+	ax := m.abs(x)
+	delta := m.sub(ax, m.c(oneBits))
+	// Below one clear the entire magnitude, retaining the sign of zero.
+	mask := m.or(m.sar(delta, 63), m.shrBy(m.c(fracMask), m.shr(delta, 52)))
+	return m.rounded(m.xor(x, m.and(ax, mask)))
 }
 
 func (m *mathEmitter) floor(x Value) Value {
@@ -34,21 +43,21 @@ func (m *mathEmitter) ceil(x Value) Value {
 
 func (m *mathEmitter) round(x Value) Value {
 	ax, s := m.abs(x), m.andc(x, signBit)
-	e := m.sub(m.andc(m.shr(x, 52), 0x7ff), m.c(1023))
+	e := m.sub(m.shr(ax, 52), m.c(1023))
 	r := m.add(x, m.shrBy(m.c(1<<51), e))
 	r = m.and(r, m.xor(m.shrBy(m.c(fracMask), e), m.c(^uint64(0))))
 	small := m.sel(m.ltc(ax, 0x3fe0000000000000), s, m.or(s, m.c(oneBits)))
-	return m.sel(m.ltc(ax, oneBits), small, r)
+	return m.rounded(m.sel(m.ltc(ax, oneBits), small, r))
 }
 
 func (m *mathEmitter) roundToEven(x Value) Value {
 	ax, s := m.abs(x), m.andc(x, signBit)
-	e := m.sub(m.andc(m.shr(x, 52), 0x7ff), m.c(1023))
+	e := m.sub(m.shr(ax, 52), m.c(1023))
 	odd := m.andc(m.shrBy(x, m.sub(m.c(52), e)), 1)
 	r := m.add(x, m.shrBy(m.add(m.c(1<<51-1), odd), e))
 	r = m.and(r, m.xor(m.shrBy(m.c(fracMask), e), m.c(^uint64(0))))
 	small := m.sel(m.gtc(ax, 0x3fe0000000000000), m.or(s, m.c(oneBits)), s)
-	return m.sel(m.ltc(ax, oneBits), small, r)
+	return m.rounded(m.sel(m.ltc(ax, oneBits), small, r))
 }
 
 // Exponentials.

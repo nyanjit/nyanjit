@@ -7,6 +7,11 @@ import (
 )
 
 func TestCrowdedLabelClassSlots(t *testing.T) {
+	t.Run("one overflow", func(t *testing.T) { checkCrowdedLabelSlots(t, []physReg{0, 1}) })
+	t.Run("two overflows", func(t *testing.T) { checkCrowdedLabelSlots(t, []physReg{0}) })
+}
+
+func checkCrowdedLabelSlots(t *testing.T, regs []physReg) {
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
 	x := pb.Param(entry, abi.Word{Bits: 64})
@@ -40,7 +45,7 @@ func TestCrowdedLabelClassSlots(t *testing.T) {
 	}
 	var ints []int
 	var bytes []uint8
-	regs := []physReg{0, 1}
+
 	err = assignLabelHomes(e, input, options, newMachineTarget(options), regs, nil, func(int) []bool { return nil }, aliases, new(controlBuffers), &ints, &bytes)
 	if err != nil {
 		t.Fatal(err)
@@ -52,14 +57,21 @@ func TestCrowdedLabelClassSlots(t *testing.T) {
 			continue
 		}
 		count++
-		if homes[0] != 0 || homes[1] != 1 || homes[2] != -1 {
-			t.Fatalf("label %d registers %v, want positional [0 1 -1]", label, homes)
+		for i, reg := range regs {
+			if homes[i] != int(reg) {
+				t.Fatalf("label %d registers %v, want prefix %v", label, homes, regs)
+			}
 		}
-		if entry.slots[2] != 0 {
-			t.Fatalf("label %d slots %v, want shared class slot 0", label, entry.slots)
+		// All parameters rotate through the same class. Its first overflow
+		// can reuse slot 0 across labels, but simultaneous values must not alias.
+		for i := len(regs); i < len(homes); i++ {
+			slot := entry.slots[i]
+			if homes[i] != -1 || slot < 0 || slot >= e.reservedSlots || (i == len(regs)) != (slot == 0) {
+				t.Fatalf("label %d: registers %v slots %v with %d reserved", label, homes, entry.slots, e.reservedSlots)
+			}
 		}
 	}
-	if count < 2 || e.reservedSlots != 1 {
-		t.Fatalf("%d crowded labels use %d slots, want at least two labels sharing one", count, e.reservedSlots)
+	if count < 2 || e.reservedSlots < 3-len(regs) || len(regs) == 2 && e.reservedSlots != 1 {
+		t.Fatalf("%d crowded labels use %d slots with registers %v", count, e.reservedSlots, regs)
 	}
 }
