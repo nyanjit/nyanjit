@@ -26,6 +26,9 @@ func FrameBytesForCallArea(slots int, hasCall bool, callArea int) int {
 // goHomes is the number of Go argument homes; 386 passes Go arguments on the
 // stack and does not reserve separate register homes, so this count is ignored.
 func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int) int {
+	if ins.SignedIndex && (ins.Op == machine.OpScaled || ins.Op == machine.OpLoadAddress) {
+		return 0
+	}
 	if ins.Op == machine.OpFloatCompare && ins.Imm >= uint64(len(floatCompareForms)) {
 		return 0 // Visit narrows Imm to the condition byte
 	}

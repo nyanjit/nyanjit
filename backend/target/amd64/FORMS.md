@@ -237,6 +237,7 @@ without constructing names.
 | `OpStoreOffset` | `A=1 B=0 Disp=16` | 4 | `MOV [A + Disp], B`. A is the base and B is the value. |
 | `OpStoreOffset` | `A=12 B=0 Disp=0x200` | 8 | SIB plus disp32. |
 | `OpStoreOffset` | `A=1 B=0 Disp=0x100000000` | rejected | Disp must fit a signed 32-bit value. |
+| `OpLoadAddress` | `A=0 B=1 C=2 Imm=4 Bits=32 SignedIndex` | unsupported | SignedIndex requires arm64. |
 | `OpLoadAddress` | `A=0 B=1 C=2 Imm=8` | 4 | `MOV A, [B + C*Imm + Disp]`. Imm (the scale) is 1, 2, 4 or 8. |
 | `OpLoadAddress` | `A=0 B=1 C=2 Imm=8 Disp=8` | 5 | disp8 for a signed Disp in -128..127. |
 | `OpLoadAddress` | `A=0 B=5 C=2 Imm=1` | 5 | RBP/R13 bases always carry a displacement. |
@@ -248,6 +249,7 @@ without constructing names.
 | `OpStoreAddress` | `A=13 B=2 C=0 Imm=8` | 5 | R13 base adds a zero disp8. |
 | `OpStoreAddress` | `A=1 B=2 C=0 Imm=8 Disp=8` | 5 | A disp8. |
 | `OpStoreAddress` | `A=1 B=4 C=0 Imm=8` | rejected | The index B cannot be RSP. |
+| `OpScaled` | `A=0 B=1 C=2 Imm=4 Bits=64 SignedIndex` | unsupported | SignedIndex requires arm64. |
 | `OpScaled` | `A=0 B=1 C=2 Imm=8` | 4 | `LEA A, [B + C*Imm + Disp]`. Does not write flags. Imm is 1, 2, 4 or 8, C is not RSP, and Disp fits in signed 32 bits (see `Policy.CanScaled`). |
 | `OpScaled` | `A=0 B=1 C=2 Imm=4 Disp=16` | 5 | disp8. |
 | `OpScaled` | `A=0 B=13 C=2 Imm=1` | 5 | RBP/R13 bases always carry a displacement. |

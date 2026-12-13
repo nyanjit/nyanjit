@@ -158,6 +158,7 @@ and size queries use the table without formatting or allocating names.
 | `OpShiftBy` | `A=4 B=5 C=6 Bits=16 Arith=OpRotateRight` | 20 | Bits 8/16 replicate the value to 32 bits in r19 first |
 | `OpShiftBy` | `A=4 B=5 C=6 Bits=8 Arith=OpRotateLeft` | 32 | |
 | `OpShiftBy` | `A=4 B=5 C=6 Bits=12 Arith=OpShiftLeft` | rejected | Bits is 8, 16, 32 or 64 |
+| `OpScaled` | `A=0 B=1 C=2 Imm=4 Bits=64 SignedIndex` | unsupported | SignedIndex requires arm64. |
 | `OpScaled` | `A=4 B=5 C=6 Imm=1` | 4 | A = B + C*Imm + Disp; Imm=1 is `add.d` |
 | `OpScaled` | `A=4 B=5 C=6 Imm=8` | 4 | Imm 2/4/8/16: `alsl.d` |
 | `OpScaled` | `A=4 B=5 C=6 Imm=32` | 8 | Other powers of two: `slli.d` r19 + `add.d` |
@@ -222,6 +223,7 @@ All integer memory forms take GP operands. Byte loads zero-extend.
 | `OpLoadOffset` | `A=4 B=5 Disp=8 BigEndian` | 8 | Adds `revb.d` |
 | `OpStoreOffset` | `A=5 B=4 Disp=8` | 4 | [A + Disp] = B |
 | `OpStoreOffset` | `A=5 B=4 Disp=4096` | 12 | |
+| `OpLoadAddress` | `A=0 B=1 C=2 Imm=4 Bits=32 SignedIndex` | unsupported | SignedIndex requires arm64. |
 | `OpLoadAddress` | `A=4 B=5 C=6 Imm=1` | 4 | A = [B + C*Imm + Disp]; Imm=1 with Disp=0 is `ldx.d` |
 | `OpLoadAddress` | `A=4 B=5 C=6 Imm=8` | 8 | A power-of-two scale is shifted into r19 first |
 | `OpLoadAddress` | `A=4 B=5 C=6 Imm=3` | 12 | Non-power-of-two: constant + `mul.d` into r19 |

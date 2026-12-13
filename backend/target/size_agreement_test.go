@@ -85,6 +85,7 @@ var fieldMutations = []fieldMutation{
 		values := []int{-16, 0, 8, 16, 4096, 1 << 21}
 		i.CallAreaBytes = values[r.Intn(len(values))]
 	}},
+	{"SignedIndex", func(i *machine.Instruction, r *rand.Rand) { i.SignedIndex = !i.SignedIndex }},
 	{"Indexed", func(i *machine.Instruction, r *rand.Rand) { i.Indexed = !i.Indexed }},
 	{"Long", func(i *machine.Instruction, r *rand.Rand) { i.Long = !i.Long }},
 	{"Far", func(i *machine.Instruction, r *rand.Rand) { i.Far = !i.Far }},

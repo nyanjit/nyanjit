@@ -156,6 +156,7 @@ view or native vector register class.
 
 | Opcode | Example | Bytes | Constraints |
 | --- | --- | --- | --- |
+| `OpScaled` | `A=0 B=1 C=2 Imm=4 Bits=64 SignedIndex` | unsupported | SignedIndex requires arm64. |
 | `OpScaled` | `A=10 B=11 C=12 Imm=1` | 4 | A = B + C*Imm; scale 1 is one `add` |
 | `OpScaled` | `A=10 B=11 C=12 Imm=8` | 8 | power-of-two scale: `slli x30` + `add` (Zba: one `shNadd`) |
 | `OpScaled` | `A=10 B=11 C=12 Imm=3` | 12 | other scales: constant in x30, `mul`, `add` |
@@ -187,6 +188,7 @@ view or native vector register class.
 | `OpLoadOffset` | `A=10 B=11 Disp=0x123456789` | 24 | |
 | `OpStoreOffset` | `A=11 B=10 Disp=8` | 4 | `sd B, Disp(A)` |
 | `OpStoreOffset` | `A=11 B=10 Disp=4096` | 12 | |
+| `OpLoadAddress` | `A=0 B=1 C=2 Imm=4 Bits=32 SignedIndex` | unsupported | SignedIndex requires arm64. |
 | `OpLoadAddress` | `A=10 B=11 C=12 Imm=8 Disp=16` | 12 | load from B + C*Imm + Disp; address built in x30 as for `OpScaled` |
 | `OpLoadAddress` | `A=10 B=11 C=12 Imm=1` | 8 | |
 | `OpLoadAddress` | `A=10 B=11 C=12 Imm=8 Disp=4096` | 20 | far Disp adds a constant in x31 + `add` |

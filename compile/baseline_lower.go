@@ -216,6 +216,11 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 	case ir.OpFaultAddress:
 		e.lowerFaultAddress(i, r)
 		return nil
+	case ir.OpSignExtend:
+		if a.extended == noValue && e.signedIndexFolds(i, r) {
+			a.shifted = i
+			return nil
+		}
 	}
 	if r.op == ir.OpShiftLeft && e.shiftFoldsIntoNext(i, r) {
 		// The next record, an OpAdd, absorbs the shift (lowerShiftedAdd).
@@ -227,6 +232,9 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 		// (lowerExtract).
 		a.shifted = i
 		return nil
+	}
+	if a.shifted != noValue && e.recs[a.shifted].op == ir.OpSignExtend {
+		return e.lowerSignedIndex(i, r, k)
 	}
 	if a.shifted != noValue && (r.a == a.shifted || r.b == a.shifted) {
 		if e.recs[a.shifted].op == ir.OpShiftRight {
@@ -1756,6 +1764,56 @@ func (e *baselineEngine) foldsIntoNext(i uint32, r *bRec) bool {
 		return f.memoryFold(m, e.recs[r.b].imm, false)
 	}
 	return !e.isConst(r.a) && f.memoryFold(m, 0, true)
+}
+
+// signedIndexFolds defers a single-use SXTW to the adjacent scaled add.
+// The extended-register ADD accepts shifts 0 through 4.
+func (e *baselineEngine) signedIndexFolds(i uint32, r *bRec) bool {
+	a := &e.alloc
+	blk := &e.blocks[a.block]
+	c := i + 1
+	if e.archID != archARM64 || r.bits != 64 || r.imm != 32 || e.options.Harden || c >= blk.end || a.vs[i].next != c {
+		return false
+	}
+	m := &e.recs[c]
+	return m.op == ir.OpAddScaled && m.bits == 64 && m.b == i && m.a != i && m.imm != 0 && m.imm <= 16 && m.imm&(m.imm-1) == 0 &&
+		a.vs[c].next != noValue && a.nu[3*int(c-blk.first)+1] == noValue && !e.isConst(m.a)
+}
+
+// lowerSignedIndex consumes the extension and the add together, waiting
+// one more record if a single naturally scaled integer load absorbs both.
+func (e *baselineEngine) lowerSignedIndex(i uint32, r *bRec, k int) error {
+	a := &e.alloc
+	ext := a.shifted
+	add := ext + 1
+	ar := &e.recs[add]
+	blk := &e.blocks[a.block]
+	c := add + 1
+	if i == add && c < blk.end && a.vs[add].next == c && a.nu[k+3] == noValue {
+		m := &e.recs[c]
+		if m.a == add && (m.op == ir.OpLoad32 && ar.imm == 4 || m.op == ir.OpLoad64 && ar.imm == 8) &&
+			m.fl&(rfDefFP|rfDisplaced) == 0 && !e.fpLoad(c, m) && e.folder.memoryFold(m, 0, true) {
+			return nil
+		}
+	}
+	a.shifted = noValue
+	v := e.recs[ext].a
+	ka := 3 * int(add-blk.first)
+	lock := uint64(0)
+	base := e.use(ar.a, bankGP, &lock)
+	index := e.use(v, bankGP, &lock)
+	e.advance(v, a.nu[ka-3])
+	e.advance(ar.a, a.nu[ka])
+	e.advance(ext, a.nu[ka+1])
+	kind := pkOp
+	if i != add {
+		e.advance(add, a.nu[k])
+		kind = pkMemory
+	}
+	dst := e.def(i, bankGP, 0)
+	e.put(bPhys{k: kind, sub: uint8(r.op), w: r.bits, a: dst, b: base, c: index, d: arm64SignedIndex, imm: ar.imm, sz: 4})
+	e.defined(i)
+	return nil
 }
 
 // shiftFoldsIntoNext reports whether record i (r), an arm64 OpShiftLeft of

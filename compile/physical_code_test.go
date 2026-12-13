@@ -41,7 +41,7 @@ func codeOf(insns ...locatedInsn) physicalCode {
 var instructionFields = []string{
 	"Data", "Symbol", "Table", "Imm", "Disp", "CallAreaBytes", "Slot", "VectorType", "Op", "Bits",
 	"FlagRequest", "PreserveFlags", "Arithmetic", "Condition", "Comparison", "ByteOrder", "Barrier",
-	"A", "B", "C", "D", "E", "HighA", "HighB", "HighC", "CarryMode", "Indexed", "Long", "Far",
+	"A", "B", "C", "D", "E", "HighA", "HighB", "HighC", "CarryMode", "SignedIndex", "Indexed", "Long", "Far",
 }
 
 func TestPackedInsnCoversInstruction(t *testing.T) {

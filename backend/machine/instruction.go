@@ -295,6 +295,7 @@ type Instruction struct {
 	// Binary32 and FP-register operands ignore their corresponding high word.
 	HighA, HighB, HighC backend.Register
 	CarryMode           CarryMode
+	SignedIndex         bool // OpScaled or OpLoadAddress on arm64: sign-extend C from 32 bits before scaling.
 	Indexed             bool // OpVector memory: C is an unscaled GP index.
 	Long                bool // long, flag-preserving expansion for limited-range branches
 	Far                 bool // far branch form, shortened before assembly when a nearer form fits

@@ -270,7 +270,7 @@ func (e *TextAssembler) Scaled(dst, base, index backend.Register, scale, disp ui
 	e.line("add %s, %s, %s, lsl #%d", registerName(xnOrZR, uint32(dst), 64), registerName(xnOrZR, uint32(base), 64), registerName(xnOrZR, uint32(index), 64), bits.TrailingZeros64(scale))
 }
 
-// ScaledInstruction encodes OpScaled i as ByteAssembler.ScaledInstruction
+// ScaledInstruction encodes scaled adds, shifts and signed indexed loads as ByteAssembler.ScaledInstruction
 // does.
 func (e *TextAssembler) ScaledInstruction(i machine.Instruction) {
 	if !e.valid(func(enc *ByteAssembler) { enc.ScaledInstruction(i) }) {
@@ -279,6 +279,16 @@ func (e *TextAssembler) ScaledInstruction(i machine.Instruction) {
 	width := uint8(64)
 	if i.Bits == 32 {
 		width = 32
+	}
+	if i.SignedIndex {
+		shift := bits.TrailingZeros64(i.Imm)
+		index := registerName(xnOrZR, uint32(i.C), 32)
+		if i.Op == machine.OpLoadAddress {
+			e.line("ldr %s, [%s, %s, sxtw #%d]", registerName(xnOrZR, uint32(i.A), width), registerName(xnOrSP, uint32(i.B), 64), index, shift)
+		} else {
+			e.line("add %s, %s, %s, sxtw #%d", registerName(xnOrZR, uint32(i.A), 64), registerName(xnOrZR, uint32(i.B), 64), index, shift)
+		}
+		return
 	}
 	o, _ := scaledOperation(&i)
 	e.line("%s %s, %s, %s, lsl #%d", scaledOperations[o].mnemonic, registerName(xnOrZR, uint32(i.A), width), registerName(xnOrZR, uint32(i.B), width), registerName(xnOrZR, uint32(i.C), width), bits.TrailingZeros64(i.Imm))

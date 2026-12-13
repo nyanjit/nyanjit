@@ -196,6 +196,8 @@ func parseForm(opcode machine.Opcode, text string) (machine.Instruction, error) 
 				ins.Long = true
 			case "Far":
 				ins.Far = true
+			case "SignedIndex":
+				ins.SignedIndex = true
 			case "Indexed":
 				ins.Indexed = true
 			case "PreserveFlags":

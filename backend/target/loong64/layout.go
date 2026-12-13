@@ -24,6 +24,9 @@ func ModifiedFlags(machine.Instruction) machine.FlagMask { return 0 }
 // PhysicalSize measures instructions for the stack policy and number of Go
 // argument homes. Zero goHomes selects an unmanaged layout.
 func PhysicalSize(i machine.Instruction, s abi.StackPractice, goHomes int) int {
+	if i.SignedIndex && (i.Op == machine.OpScaled || i.Op == machine.OpLoadAddress) {
+		return 0
+	}
 	if !validSizeFields(i) {
 		return 0
 	}

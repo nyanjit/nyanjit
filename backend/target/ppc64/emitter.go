@@ -113,6 +113,9 @@ func (e *Emitter) Expand(ins machine.Instruction, pc int) ([]Instruction, error)
 
 // expand appends the expansion of ins at pc to p.
 func (p *expansion) expand(ins machine.Instruction, pc int) error {
+	if ins.SignedIndex && (ins.Op == machine.OpScaled || ins.Op == machine.OpLoadAddress) {
+		return machine.ErrUnsupportedOperation
+	}
 	clearUnused(&ins)
 	if pc < 0 || pc%4 != 0 || !ins.ByteOrder.Valid() || ins.FlagRequest & ^(machine.FlagSign|machine.FlagZero|machine.FlagCarry) != 0 {
 		return machine.ErrUnsupportedOperation

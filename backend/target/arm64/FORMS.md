@@ -108,6 +108,7 @@ reject 31 with an `overlaid register` error naming the `xn` field.
 | `OpSignExtend` | `A=0 B=1 Imm=16 Bits=32` | 4 | `sxth w`. |
 | `OpSignExtend` | `A=0 B=1 Imm=32 Bits=32` | rejected | Imm must be below Bits. |
 | `OpSignExtend` | `A=0 B=1 Imm=8 Bits=16` | rejected | Bits is 0, 32 or 64. |
+| `OpScaled` | `A=0 B=1 C=2 Imm=4 Bits=64 SignedIndex` | 4 | ADD X0, X1, W2, SXTW #2 (8B22C820). |
 | `OpScaled` | `A=0 B=1 C=2 Imm=8` | 4 | A = B + C*Imm (ADD with shifted register). Imm is a nonzero power of two. Disp must be 0. |
 | `OpScaled` | `A=0 B=1 C=2 Imm=4 Bits=32` | 4 | ADD W(A), W(B), W(C), LSL #2: the 32-bit form, whose result is zero-extended. Imm is at most 1<<31. Bits 0 or 64 is the X form. |
 | `OpScaled` | `A=0 B=1 C=2 Imm=256 Arith=OpOr` | 4 | ORR A, B, C, LSL #8: Arithmetic selects ADD (OpAdd, or unset), AND (OpAnd), ORR (OpOr) or EOR (OpXor), each with C shifted left by log2(Imm). |
@@ -191,6 +192,8 @@ rejected; `OpLoad8` and `OpStore8` ignore the byte order.
 | `OpLoad8` | `A=0 B=1` | 4 | A = zero-extended byte [B] (LDRB). |
 | `OpStore8` | `A=1 B=0` | 4 | [A] = low byte of B (STRB). |
 | `OpStore8` | `A=1 V=B:0` | rejected | GP registers only. |
+| `OpLoadAddress` | `A=0 B=1 C=2 Imm=4 Bits=32 SignedIndex` | 4 | LDR W0, [X1, W2, SXTW #2] (B862D820). |
+| `OpLoadAddress` | `A=0 B=1 C=2 Imm=8 Bits=64 SignedIndex` | 4 | LDR X0, [X1, W2, SXTW #3] (F862D820). |
 | `OpLoadAddress` | `A=0 B=1 C=2 Imm=8` | 4 | A = [B + C*Imm] (LDR X, register offset). Imm is 1 or 8. Disp must be 0. |
 | `OpLoadAddress` | `A=0 B=1 C=2 Imm=1` | 4 | An unscaled index. |
 | `OpLoadAddress` | `A=0 B=1 C=2 Imm=4` | rejected | Only scales 1 and 8 exist for a 64-bit access. |

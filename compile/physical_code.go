@@ -42,7 +42,7 @@ type packedInsn struct {
 	a, b, c, d, e, highA, highB, highC backend.Register
 
 	carryMode machine.CarryMode
-	switches  uint8 // packedPreserveFlags, packedIndexed, packedLong, packedFar
+	switches  uint8 // packed flags below
 }
 
 const (
@@ -52,6 +52,7 @@ const (
 	packedFar
 	packedWidePC
 	packedWideSlot
+	packedSignedIndex
 )
 
 // packedExtra holds the fields of an instruction that has any of them set.
@@ -103,6 +104,9 @@ func pack(p *packedInsn, ins *machine.Instruction, pc int) {
 	switches := uint8(0)
 	if ins.PreserveFlags {
 		switches |= packedPreserveFlags
+	}
+	if ins.SignedIndex {
+		switches |= packedSignedIndex
 	}
 	if ins.Indexed {
 		switches |= packedIndexed
@@ -161,6 +165,7 @@ func (c *physicalCode) decode(n int, ins *machine.Instruction) {
 	ins.ByteOrder, ins.Barrier = p.byteOrder, p.barrier
 	ins.A, ins.B, ins.C, ins.D, ins.E, ins.HighA, ins.HighB, ins.HighC = p.a, p.b, p.c, p.d, p.e, p.highA, p.highB, p.highC
 	ins.CarryMode = p.carryMode
+	ins.SignedIndex = p.switches&packedSignedIndex != 0
 	ins.Indexed = p.switches&packedIndexed != 0
 	ins.Long = p.switches&packedLong != 0
 	ins.Far = p.switches&packedFar != 0

@@ -206,6 +206,9 @@ func arm64Scaled(a arm64Encoder, w uint8, d, b, c backend.Register, scale uint64
 	a.ScaledInstruction(machine.Instruction{Op: machine.OpScaled, Bits: arm64OpWidth(w), A: d, B: b, C: c, Imm: scale})
 }
 
+// arm64SignedIndex in a scaled add or indexed load selects SXTW.
+const arm64SignedIndex = -2
+
 // arm64SetFlags in the d of an OpAnd record selects ANDS: a branch or select
 // reads its flags (fusedCompare).
 const arm64SetFlags = 1
@@ -630,6 +633,10 @@ func arm64EncodeOne(e *baselineEngine, a arm64Encoder, p *bPhys, pc int, labels 
 	case pkReturnAddress, pkFrameAddress:
 		return encodeFrameValue(e, a.(frameValueAssembler), p, 30, 31)
 	case pkMemory:
+		if p.d == arm64SignedIndex {
+			a.ScaledInstruction(machine.Instruction{Op: machine.OpLoadAddress, Bits: p.w, A: breg(p.a), B: breg(p.b), C: breg(p.c), Imm: p.imm, SignedIndex: true})
+			return nil
+		}
 		return baselineEncodeMemory(a, p)
 	case pkLabel:
 	case pkMove:
@@ -814,6 +821,10 @@ func arm64EncodeOp(a arm64Encoder, p *bPhys) error {
 			a.Narrow(d, d, w)
 		}
 	case ir.OpAddScaled:
+		if p.d == arm64SignedIndex {
+			a.ScaledInstruction(machine.Instruction{Op: machine.OpScaled, Bits: w, A: d, B: s0, C: s1, Imm: p.imm, SignedIndex: true})
+			return nil
+		}
 		if p.d != 0 {
 			// A logical operation with a shifted register (lowerShiftedAdd).
 			a.ScaledInstruction(machine.Instruction{Op: machine.OpScaled, Bits: arm64OpWidth(w), A: d, B: s0, C: s1, Imm: p.imm, Arithmetic: op.Opcode(p.d)})

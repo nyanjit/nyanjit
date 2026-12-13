@@ -687,6 +687,10 @@ Loads are ordered too, so a load after a store to the same address sees the stor
 - fold them into users: constants into immediates, `OpAddScaled` into addressing modes, and literal comparison operands into predicate immediates;
 - contract `FMul`+`FAdd` when `Contract` permits.
 
+On arm64, the shared engine can fold a single-use `OpSignExtend` from 32 to 64 bits into the following `OpAddScaled` when the extended value is the index and the scale is 1, 2, 4, 8 or 16. If the only use of the address is the next integer load, scale 4 with `OpLoad32` or scale 8 with `OpLoad64` can become one instruction, such as `ldr w0, [x0, w1, sxtw #2]`. The sign extension applies to the index before scaling. The load keeps its usual result type.
+
+Machine code producers can request these forms with `machine.Instruction.SignedIndex` on `OpScaled` or `OpLoadAddress`. Other targets reject the flag on those two operations. See the [arm64 encoding forms](../backend/target/arm64/FORMS.md).
+
 For defined inputs, these transformations are unobservable except for floating-point status flags and for a callee that changes the floating-point environment. `DivisionUnchecked` requires the caller to exclude its exceptional inputs (§4.2); those inputs may trap. Pure arithmetic is not ordered with respect to calls.
 
 **`CallEffect` memory flags** (`MayReadMemory`, `MayWriteMemory`) describe the callee, for reports and register planning. They don't relax ordering: calls stay ordered with all memory operations.

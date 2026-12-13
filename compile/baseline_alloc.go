@@ -87,7 +87,8 @@ type baselineAllocState struct {
 	// folded is an OpAdd of the current block that the next record, a load
 	// or store, absorbs (foldsIntoNext), or noValue.
 	folded uint32
-	// shifted is an OpShiftLeft of the current block that the next record,
+	// shifted also holds the deferred sign extension for lowerSignedIndex.
+	// Otherwise it is an OpShiftLeft of the current block that the next record,
 	// an OpAdd, absorbs (shiftFoldsIntoNext), or noValue.
 	shifted uint32
 	// selectOnly is the block's flag source when it is an OpCompare whose

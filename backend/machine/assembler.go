@@ -97,6 +97,15 @@ func Visit(ins Instruction, assembler Assembler) error {
 			return ErrInvalidInstruction
 		}
 	}
+	if ins.SignedIndex && (ins.Op == OpScaled || ins.Op == OpLoadAddress) {
+		// The positional address and scaled methods cannot carry the extension.
+		v, ok := assembler.(interface{ ScaledInstruction(Instruction) })
+		if !ok {
+			return ErrUnsupportedOperation
+		}
+		v.ScaledInstruction(ins)
+		return checkedAssemblyError(nil, checked)
+	}
 	if !ins.ByteOrder.Valid() {
 		return ErrUnsupportedOperation
 	}

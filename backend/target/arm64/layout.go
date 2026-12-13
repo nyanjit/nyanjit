@@ -177,6 +177,12 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 		stack != abi.StackNoUse && stack != abi.StackPlatform {
 		return 0
 	}
+	if ins.SignedIndex && (ins.Op == machine.OpScaled || ins.Op == machine.OpLoadAddress) {
+		if _, ok := signedIndexWord(&ins); ok {
+			return 4
+		}
+		return 0
+	}
 	if ins.Op == machine.OpConst && backend.IsVectorRegister(ins.A) {
 		// Ahead of the validation pass: the register must be one of V0-V31.
 		if !validVectorRegister(ins.A) {

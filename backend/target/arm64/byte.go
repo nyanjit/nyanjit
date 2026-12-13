@@ -280,6 +280,33 @@ func scaledOperation(i *machine.Instruction) (op.Opcode, bool) {
 	return o, ok
 }
 
+// signedIndexWord encodes ADD with an extended register or LDR with
+// a naturally scaled register offset. ADD treats register 31 as SP in
+// the base and destination, unlike the ordinary shifted ADD.
+func signedIndexWord(i *machine.Instruction) (uint32, bool) {
+	if i.Disp != 0 || !validGeneralRegisters(i.A, i.B, i.C) || !i.ByteOrder.Valid() {
+		return 0, false
+	}
+	regs := uint32(i.C)<<16 | uint32(i.B)<<5 | uint32(i.A)
+	switch i.Op {
+	case machine.OpScaled:
+		if i.ByteOrder == op.ByteOrderNative && i.Bits == 64 && i.A != 31 && i.B != 31 && (i.Arithmetic == 0 || i.Arithmetic == op.OpAdd) && i.Imm > 0 && i.Imm <= 16 && i.Imm&(i.Imm-1) == 0 {
+			return 0x8b20c000 | regs | uint32(bits.TrailingZeros64(i.Imm))<<10, true
+		}
+	case machine.OpLoadAddress:
+		if i.Arithmetic != 0 || i.ByteOrder == op.ByteOrderBigEndian {
+			return 0, false
+		}
+		if i.Bits == 32 && i.Imm == 4 {
+			return 0xb860d800 | regs, true
+		}
+		if i.Bits == 64 && i.Imm == 8 {
+			return 0xf860d800 | regs, true
+		}
+	}
+	return 0, false
+}
+
 // validScaled reports whether OpScaled i encodes: an operation of
 // scaledOperations, Bits 0, 32 or 64, a power-of-two Imm (at most 1<<31 in
 // the W form), no displacement and general registers.
@@ -292,8 +319,16 @@ func validScaled(i *machine.Instruction) bool {
 // ScaledInstruction encodes OpScaled i: A = B op (C << log2(Imm)), Imm a
 // power of two, as ADD, AND, ORR or EOR with a shifted register
 // (Arithmetic; unset is ADD). Bits 32 is the W form, whose result is
-// zero-extended; Bits 0 or 64 is the X form.
+// zero-extended; Bits 0 or 64 is the X form. SignedIndex selects ADD
+// or OpLoadAddress with a sign-extended W index (signedIndexWord).
 func (e *ByteAssembler) ScaledInstruction(i machine.Instruction) {
+	if i.SignedIndex {
+		word, ok := signedIndexWord(&i)
+		if e.require(ok) {
+			e.words = append(e.words, word)
+		}
+		return
+	}
 	if !e.require(validScaled(&i)) {
 		return
 	}

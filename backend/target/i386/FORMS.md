@@ -108,6 +108,7 @@ This does not introduce an allocatable x87 or MMX register class.
 | `OpSignExtend` | `A=0 B=0 Imm=8` | 6 | Imm 8 or 16: `shl A, 32-Imm; sar A, 32-Imm`. |
 | `OpSignExtend` | `A=0 B=1 Imm=16` | 8 | A≠B adds a 2-byte move. |
 | `OpSignExtend` | `A=0 B=1 Imm=32` | 2 | Other widths emit only the move. |
+| `OpScaled` | `A=0 B=1 C=2 Imm=4 Bits=64 SignedIndex` | unsupported | SignedIndex requires arm64. |
 | `OpScaled` | `A=0 B=1 C=2 Imm=4` | 3 | `lea A, [B + C*Imm + Disp]`. Imm is the scale: 1, 2, 4 or 8. C must not be ESP. Does not write flags. |
 | `OpScaled` | `A=0 B=5 C=2 Imm=8` | 4 | Base EBP, or a Disp that fits in a signed 8-bit field, adds a disp8. |
 | `OpScaled` | `A=0 B=1 C=2 Imm=2 Disp=0x1000` | 7 | A larger Disp adds a disp32. `Policy.CanScaled` itself admits only Disp=0. |
@@ -292,6 +293,7 @@ under either semantics. B is preserved.
 | `OpStore16` | `A=1 B=6` | 3 | `mov [A], B16` (0x66 prefix); any GP value register. |
 | `OpLoad32` | `A=0 B=5` | 3 | `mov A, [B]`. |
 | `OpStore32` | `A=1 B=0` | 2 | `mov [A], B`. |
+| `OpLoadAddress` | `A=0 B=1 C=2 Imm=4 Bits=32 SignedIndex` | unsupported | SignedIndex requires arm64. |
 | `OpLoadAddress` | `A=0 B=1 C=2 Imm=4` | 3 | `mov A, [B + C*Imm + Disp]`. Imm is the scale: 1, 2, 4 or 8. C must not be ESP. |
 | `OpLoadAddress` | `A=0 B=1 C=2 Imm=4 Disp=8` | 4 | A Disp that fits in a signed 8-bit field adds 1 byte (also used for base EBP with Disp 0). |
 | `OpLoadAddress` | `A=0 B=1 C=2 Imm=8 Disp=0x1000` | 7 | Otherwise Disp adds a disp32. |

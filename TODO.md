@@ -2859,10 +2859,13 @@ From JOURNAL 2026-12-12 "Signed 32-bit values": the SSA pipeline still
 extends both operands of a value compare of two sign-extended 32-bit values
 and keeps parameter entry extensions; amd64 keeps `movsx r64,[m]; mov
 r32,r32` for a sign-extended byte load feeding a word compare (a movsx r32
-load form would need a FORMS row); an array index's sign extension could
-fold into the addressing mode (`add x,x,w,sxtw #2`). nyancc's
+load form would need a FORMS row). nyancc's
 signed_compare.c is bound by branch mispredicts where gcc if-converts to
 csel: a lead for if-conversion in the baseline engine.
+
+- [x] Fold signed 32-bit indices into arm64 scaled adds and naturally
+  scaled 32- and 64-bit integer loads in the shared engine (2026-12-13).
+  See JOURNAL "Arm64 signed array indices".
 
 ## Shared-engine compile speed (2026-12-12)
 

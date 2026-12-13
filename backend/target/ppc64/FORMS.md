@@ -182,6 +182,7 @@ arithmetic with an r0 source continues to use `addic` instead of `addi`.
 | `OpShiftBy` | `A=3 B=4 C=5 Bits=8 Arith=OpRotateLeft` | 20 | 8/16 bits replicate the value into r12 with `rlwimi`. |
 | `OpShiftBy` | `A=3 B=4 C=5 Bits=12 Arith=OpShiftLeft` | rejected | Bits must be 8, 16, 32 or 64 (0 means 64). |
 | `OpShiftBy` | `A=3 B=4 C=5 Bits=64 Arith=OpAdd` | rejected | Shift and rotate opcodes only. |
+| `OpScaled` | `A=0 B=1 C=2 Imm=4 Bits=64 SignedIndex` | unsupported | SignedIndex requires arm64. |
 | `OpScaled` | `A=3 B=4 C=5 Imm=1` | 4 | A = B + C*Imm + Disp. With Imm=1 and Disp=0 it is one `add`. |
 | `OpScaled` | `A=3 B=4 C=5 Imm=8` | 8 | A power-of-two scale uses `sldi r11`. |
 | `OpScaled` | `A=3 B=4 C=5 Imm=3` | 12 | Other scales load the constant into r11 and use `mulld`. |
@@ -258,6 +259,7 @@ arithmetic with an r0 source continues to use `addic` instead of `addi`.
 | `OpStoreOffset` | `A=4 B=3 Disp=16` | 4 | A is the base and B the value: `std B,Disp(A)`. |
 | `OpStoreOffset` | `A=4 B=3 Disp=0x10000` | 12 | The scratch is r11, or r12 when A or B is r11. |
 | `OpStoreOffset` | `A=11 B=12 Disp=0x10000` | rejected | A large displacement needs a scratch distinct from both r11 and r12. |
+| `OpLoadAddress` | `A=0 B=1 C=2 Imm=4 Bits=32 SignedIndex` | unsupported | SignedIndex requires arm64. |
 | `OpLoadAddress` | `A=3 B=4 C=5 Imm=1` | 4 | `ldx A,B,C`. Imm (the scale) must be 1 and Disp 0. B must not be r0. |
 | `OpLoadAddress` | `A=3 B=4 C=5 Imm=1 BigEndian` | 4 | `ldbrx`. |
 | `OpLoadAddress` | `A=3 B=4 C=5 Imm=8` | rejected | Scaled indexes are not folded. |
