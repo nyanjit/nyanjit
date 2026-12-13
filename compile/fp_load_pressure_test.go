@@ -15,6 +15,16 @@ import (
 // TestFPLoadPressureClobbers keeps many FP loads live, so the loads write
 // several FP registers that the report must list.
 func TestFPLoadPressureClobbers(t *testing.T) {
+	checkFPLoadPressure(t, false)
+}
+
+func TestSSAFPLoadPressureClobbers(t *testing.T) {
+	compile.WithSSAPipeline(t)
+	checkFPLoadPressure(t, true)
+}
+
+func checkFPLoadPressure(t *testing.T, ssa bool) {
+	t.Helper()
 	for _, arch := range []string{"arm64", "loong64", "riscv64", "ppc64le", "amd64", "386"} {
 		pb := ir.NewProgramBuilder()
 		entry := pb.Entry()
@@ -41,6 +51,9 @@ func TestFPLoadPressureClobbers(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
+			if ssa && tier == compile.TierBaseline {
+				continue
+			}
 			tg, err := compile.NewTarget(compile.TargetSpec{Architecture: arch, Tier: tier})
 			if err != nil {
 				t.Fatal(err)
@@ -50,27 +63,43 @@ func TestFPLoadPressureClobbers(t *testing.T) {
 				t.Errorf("%s tier %d: %v", arch, tier, err)
 				continue
 			}
-			l, _ := u.Listing()
+			l, err := u.Listing()
+			if err != nil {
+				t.Fatal(err)
+			}
 			reported := u.Report().ClobberedFPRegisters()
 			if len(reported) < 2 {
 				t.Errorf("%s: pressure report has only %v", arch, reported)
 			}
-			if arch == "arm64" {
-				loads := regexp.MustCompile(`ldr D([0-9]+),`).FindAllStringSubmatch(l, -1)
-				for _, load := range loads {
-					// D8-D15 are callee-saved: a load into one is reported, or
-					// the function saves the register and restores it.
-					name := "V" + load[1]
-					if n, _ := strconv.Atoi(load[1]); n >= 8 && n <= 15 && regexp.MustCompile(`(str|stp) [^\n]*\bD`+load[1]+`\b`).MatchString(l) {
-						continue
-					}
-					if !slices.Contains(reported, name) {
-						t.Errorf("%s load is missing from %s", name, strings.Join(reported, ","))
-					}
+			// Outside arm64 the shared engine may load through GP registers.
+			if !ssa && arch != "arm64" {
+				continue
+			}
+			pattern, prefix := `ldr D([0-9]+),`, "V"
+			switch arch {
+			case "loong64":
+				pattern, prefix = `fld\.d f([0-9]+),`, "F"
+			case "riscv64":
+				pattern, prefix = `fld f([0-9]+),`, "F"
+			case "ppc64le":
+				pattern, prefix = `lfd f([0-9]+),`, "F"
+			case "amd64", "386":
+				pattern, prefix = `movsd xmm([0-9]+), qword ptr \[`, "XMM"
+			}
+			loads := regexp.MustCompile(pattern).FindAllStringSubmatch(l, -1)
+			for _, load := range loads {
+				// D8-D15 are callee-saved: a load into one is reported, or
+				// the function saves the register and restores it.
+				name := prefix + load[1]
+				if n, _ := strconv.Atoi(load[1]); arch == "arm64" && n >= 8 && n <= 15 && regexp.MustCompile(`(str|stp) [^\n]*\bD`+load[1]+`\b`).MatchString(l) {
+					continue
 				}
-				if len(loads) < 8 {
-					t.Errorf("pressure case produced only %d FP loads", len(loads))
+				if !slices.Contains(reported, name) {
+					t.Errorf("%s: %s load is missing from %s", arch, name, strings.Join(reported, ","))
 				}
+			}
+			if len(loads) < 8 {
+				t.Errorf("%s: pressure case produced only %d FP loads", arch, len(loads))
 			}
 		}
 	}

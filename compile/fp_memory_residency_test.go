@@ -31,3 +31,17 @@ func TestFPDataMemoryResidency(t *testing.T) {
 		})
 	}
 }
+
+// A single call reads the same load in both banks. Counting only the
+// first argument would incorrectly give FP a majority over the GP use.
+func TestFPResidencyMixedCallArguments(t *testing.T) {
+	p := machineProgram{DiscardResult: true, Values: []machineValue{{Bits: 64, Words: 1}, {Bits: 64, Words: 1}, {Bits: 64, Words: 1}, {Bits: 64, Words: 1}}, Instructions: []machineInstruction{
+		{Op: mLoad64, Dst: 1, A: 0, Bits: 64},
+		{Op: mCallC, Dst: 3, Args: []int{2, 1, 1}, Imm: uint64(floatArgument(0))},
+	}}
+	q := assignFloatResidency(p, 64, nil)
+	args := q.Instructions[len(q.Instructions)-1].Args
+	if q.Values[1].Class != backend.General || q.Values[args[1]].Class != backend.Float || args[2] != 1 {
+		t.Fatalf("load class %v, call arguments %v", q.Values[1].Class, args)
+	}
+}

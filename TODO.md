@@ -1731,16 +1731,13 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
 Context: [JOURNAL.md](.agents/docs/JOURNAL.md) "Allocation checker and test-only
 scenario package" and `.agents/docs/test-scenarios-plan.md`.
 
-- [ ] Allocation checker gaps shown by fresh planted faults it missed (each one a
-  real miscompile class that only `instrument/irconform` caught):
-  - the moves of two-word results into their ABI registers in `finishPair`,
-    after the allocation walk;
-  - the x86 two-address expansion `MOV A,B; OP A,C`, which destroys C when
-    A == C (386 OpBinary; only amd64 Select is modelled);
-  - binary32 values in 64-bit FP registers (riscv64 NaN-boxing, the ppc64le
-    single format, the loong64 upper word). The checker missed the 2026-11-15
-    edge bug on all three targets (0 findings on the listing corpus) and
-    caught only the scratch clobber in the first fix (46 findings).
+- [x] Check two-word ABI moves in `finishPair` after the allocation walk and
+  destructive x86 OpBinary overlap on 386 and amd64. (2026-12-14)
+- [ ] Check binary32 values in 64-bit FP registers (riscv64 NaN-boxing,
+  the ppc64le single format, the loong64 upper word). The allocation checker
+  missed the 2026-11-15 edge bug on all three targets (0 findings on the
+  listing corpus) and caught only the scratch clobber in the first fix
+  (46 findings). Only `instrument/irconform` caught the planted fault.
 - [x] New `compile/scenariofuzz` shapes 17-21: an entry canary for callee-saved
   GPRs and FPRs, two-word results, 8- and 16-bit arithmetic fed by wide values,
   a constant Var set while its old value is live, and binary32 values and
@@ -1833,11 +1830,9 @@ integer homes; scenario shapes 17-21". Round and review files are in
   the call, then make `ir.md` and `irinterp` agree. Fixed 2026-11-17: call
   and system call results are zero-extended in both tiers (JOURNAL
   2026-11-17).
-- [ ] The tagged checker reports "V29 lost Var0" on arm64 for the Var-based
-  deferred-reload reproducer
-  (`.agents-workspace/tmp/ppc-edge-fix-20261115/original-var-regression.go.txt`),
-  on 8b530db too. Is it a compiler bug, or a gap in the checker's model of
-  homes at block entry?
+- [x] The arm64 "V29 lost Var0" report came from seeding a slot-only
+  binary32 home at register width. The checker now uses its declared
+  width. All 56 forced SSA reproducer cases pass. (2026-12-14)
 
 ## Requests from wao: arm64 gap to Cranelift (2026-11-17)
 
@@ -1986,11 +1981,9 @@ Found by the review of the FP data register round (JOURNAL 2026-11-17). Files:
   traces, not memory, and the generators rarely store FP values. Planted
   faults F2, F3, F5, F8 and F9 passed both (`verify-sem/verify.md`). Compare
   memory, or add FP stores whose bytes are returned.
-- [ ] Test gaps left by the round's tests: no compile-level test has an
-  indexed FP load (dropping `OpLoadAddress` from `machine.FloatWrites` is
-  caught only by the machine unit test); `TestFPLoadPressureClobbers` checks
-  listings on arm64 only; no residency test has a value used in both banks by
-  one call (a dedupe that ignored the bank passed every test).
+- [x] Added indexed arm64 FP load clobber tests at both widths, SSA
+  pressure listing checks on six targets, and a mixed-bank call using
+  the same load in both argument classes. (2026-12-14)
 
 ## Narrow call results: follow-ups (2026-11-17)
 

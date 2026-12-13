@@ -14074,3 +14074,11 @@ Native execution showed that binary64 FTrunc, FRound and FRoundToEven returned s
 TestBaselineDeadInitialListing failed 13 of 1,500 attempts with unrelated blinding keys. Replaying the same seed and checking the entire listing passed all 1,500 and caught a planted hardened skip. TestVariableSlotsSortScaling now compares five adjacent small/large pairs after constructing both inputs. It passed 60 mixed-core repetitions. Insertion sort instead of the production sort failed at 254x, with the limit unchanged at 64x.
 
 The vector example checks scalarization under nyanjit_alloc_check and retains the normal native-load check. A forced same-slot collision failed the new two-overflow label test. Both unique-map cap mutants that omit the initial leaf failed the new boundary test. SharedPredicates.Run already checks negative work budgets. Removed the unreachable second check. The 386 preflight effect issue no longer reproduces for single-argument C calls with either 32- or 64-bit arguments and results.
+
+## 2026-12-14 — Allocation checker and FP load coverage
+
+On arm64 with forced SSA the tagged Var reproducer reported V29 lost Var0. The untagged run agreed with the interpreter. The checker seeded a slot-only 32-bit home as a 64-bit value, so its first 32-bit reload generated a new token. Seeding from the declared width fixes all 56 cases. Unknown and full-word homes still reject a narrowing reload.
+
+The x86 OpBinary check now accounts for the initial move before the arithmetic instruction, including inside paired 386 lowering. Equal tokens and flag-preserving LEA are safe. The old checker failed the new overlap and home-width tests. A separate tagged check replays only the moves, spill and reload in finishPair, using distinct low and high tokens. It accepts all 12 placements of two source words in four registers and rejects a destructive swap, a wrong reload slot and an omitted reload. This check starts at the supplied source registers and cannot verify the producer's choice of those registers.
+
+The mixed GP/FP call test detected a planted bank-insensitive deduplication. Removing OpLoadAddress from FloatWrites failed both indexed arm64 load cases. Forced SSA exercises FP loads under pressure in all six target listings. Shared lowering can use GP loads, so the ordinary tier listing requirement remains specific to arm64.

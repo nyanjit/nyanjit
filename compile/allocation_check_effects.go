@@ -165,6 +165,13 @@ func (c *allocationChecker) physicalReads(p machine.Instruction) error {
 		return nil
 	}
 	in := c.pending
+	// x86 emits MOV A,B before OP A,C, including within 386 paired
+	// operations. A flag-preserving LEA reads both operands first.
+	if p.Op == machine.OpBinary && !p.PreserveFlags && p.A == p.C && p.A != p.B &&
+		(c.target.Architecture() == "386" || c.target.Architecture() == "amd64") &&
+		c.regs[p.C] != 0 && c.regs[p.C] != c.regs[p.B] {
+		return c.fail(c.target.RegisterName(p.C), "binary right operand overwritten before its read", c.regs[p.C], c.regs[p.B])
+	}
 	// The paired 386 lowering emits several machine operations per selected
 	// value. Its high/low roles are checked by mover witnesses, not this
 	// single-register producer map.

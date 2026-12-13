@@ -10,6 +10,7 @@ import (
 	"github.com/nyanjit/nyanjit/backend"
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/op"
 	"github.com/nyanjit/nyanjit/backend/regalloc"
 )
 
@@ -368,5 +369,74 @@ func TestAllocationCheckerKnownWordComposition(t *testing.T) {
 	c.widths[narrow] = 12
 	if c.part(narrow, 1) != zero {
 		t.Fatal("proved narrow symbolic value acquired a nonzero high word")
+	}
+}
+
+// TestAllocationCheckerSlotHomeWidth covers a block beginning with an FP
+// reload of a stack-resident Var. A binary32 reload must preserve a 32-bit
+// home, but it must still lose the high bits of a binary64 home.
+func TestAllocationCheckerSlotHomeWidth(t *testing.T) {
+	target := newMachineTarget(mustTarget(t, TargetSpec{Architecture: "arm64"}).options(Func{ABI: abi.C}))
+	for _, bits := range []uint8{32, 64, 0} {
+		plan := &machine.HomePlan{Slots: []int{0}, Words: []int{1}, Regions: map[int]map[int]machine.Home{0: {0: {Slot: 0, Register: -1, Bits: bits}}}}
+		c := newAllocationChecker(machineProgram{HomePlan: plan}, target, allocationCheckTestVM(t).emitter, nil)
+		r := backend.VectorRegister(29)
+		if err := c.physical(physicalInsn{Op: machine.OpFloatReload, A: r, Bits: 32, Slot: 0}); err != nil {
+			t.Fatal(err)
+		}
+		if same := c.regs[r] == c.homes[0][0]; same != (bits == 32) {
+			t.Errorf("home width %d: reload preserved token = %v", bits, same)
+		}
+	}
+}
+
+// The flag-preserving x86 add uses LEA and can overwrite either input.
+// Ordinary binary operations copy the left input before reading the right.
+func TestAllocationCheckerBinaryOverlap(t *testing.T) {
+	for _, arch := range []string{"386", "amd64", "arm64"} {
+		c := allocationCheckTestVM(t)
+		c.target = newMachineTarget(mustTarget(t, TargetSpec{Architecture: arch}).options(Func{ABI: abi.C}))
+		c.started = true
+		c.resultStart = -1 // also cover the 386 multi-instruction path
+		for _, tc := range []struct {
+			dst            physReg
+			preserve, same bool
+		}{
+			{0, false, false}, {1, false, false}, {2, false, false}, {1, true, false}, {1, false, true},
+		} {
+			c.regs[0], c.regs[1] = 11, 12
+			if tc.same {
+				c.regs[1] = 11
+			}
+			p := physicalInsn{Op: machine.OpBinary, Arithmetic: op.OpAdd, A: tc.dst, B: 0, C: 1, Bits: 32, PreserveFlags: tc.preserve}
+			err := c.physicalReads(p)
+			want := arch != "arm64" && tc.dst == 1 && !tc.preserve && !tc.same
+			if (err != nil) != want {
+				t.Errorf("%s %+v: %v, want error %v", arch, tc, err, want)
+			}
+		}
+	}
+}
+
+func TestAllocationCheckerPairExit(t *testing.T) {
+	for low := physReg(0); low < 4; low++ {
+		for high := physReg(0); high < 4; high++ {
+			if low == high {
+				continue
+			}
+			e := pairTestEmitter()
+			if _, _, err := e.finishPair(low, high, 0, 2, 3); err != nil {
+				t.Fatalf("source (%d,%d): %v", low, high, err)
+			}
+		}
+	}
+	for _, code := range [][]physicalInsn{
+		{{Op: pMove, A: 0, B: 2}, {Op: pMove, A: 2, B: 0}},
+		{{Op: pSpill, A: 2, Slot: 3}, {Op: pMove, A: 2, B: 0}, {Op: pReload, A: 0, Slot: 2}},
+		{{Op: pSpill, A: 2, Slot: 3}, {Op: pMove, A: 2, B: 0}},
+	} {
+		if err := checkPairExit(code, 2, 0, 0, 2, 3, 4); err == nil {
+			t.Errorf("accepted broken swap: %v", code)
+		}
 	}
 }

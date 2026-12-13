@@ -82,3 +82,5 @@ func (*baselineEngine) recordAllocationContract(bPhys)      {}
 func (*baselineEngine) checkFaultEdge(int32, []bPhys) error { return nil }
 
 func (*allocationEdgeChecker) checkEntry(*allocationSnapshot) {}
+
+func checkPairExit([]physicalInsn, physReg, physReg, physReg, physReg, int, int) error { return nil }

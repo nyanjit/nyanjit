@@ -25,11 +25,8 @@ const allocationCheckEnabled = true
 // introduces a new token; arithmetic and encoder correctness remain the other
 // oracles' responsibility.
 //
-// In particular, finishPair transfers two-word results to ABI registers after
-// this walk, so those exit moves are unchecked. The model also reads a 386
-// OpBinary's inputs simultaneously: it does not check the x86 two-address
-// expansion MOV A,B; OP A,C, which destroys C when A == C (only amd64 Select's
-// destructive move is modeled). Width tokens do not prove binary32 register
+// A separate check covers the final moves in finishPair.
+// Width tokens do not prove binary32 register
 // representation: a 64-bit literal can satisfy a 32-bit use without proving
 // riscv64 NaN-boxing or ppc64le's single-precision format in a 64-bit FPR.
 // Residency and home metadata still supply obligations. Flags, memory effects,
@@ -200,7 +197,13 @@ func newAllocationChecker(p machineProgram, t machineTarget, e *physicalEmitter,
 						c.widths[tok] = min(c.width(tok), bits)
 						ts[k] = c.part(tok, k)
 					} else {
-						c.widths[tok] = min(c.width(tok), t.RegisterBits())
+						// A slot-only scalar home can occupy less than a
+						// word. Reloading its declared width preserves its bits.
+						width := t.RegisterBits()
+						if h.Register < 0 && h.Bits != 0 {
+							width = min(width, h.Bits)
+						}
+						c.widths[tok] = min(c.width(tok), width)
 						ts[k] = tok
 					}
 					c.slots[h.Slot+k] = ts[k]
@@ -1145,3 +1148,31 @@ func (c *allocationChecker) allocationResult(err error) error {
 	return c.err
 }
 func (c *allocationChecker) recordedError() error { return c.err }
+
+// checkPairExit tracks the two source words independently of the allocation
+// walk. Even equal values must be safe to move when the registers overlap.
+func checkPairExit(code []physicalInsn, low, high, abiLow, abiHigh physReg, scratch, slots int) error {
+	regs := map[physReg]int{low: 1, high: 2}
+	var saved int
+	for _, ins := range code {
+		switch ins.Op {
+		case pMove:
+			regs[ins.A] = regs[ins.B]
+		case pSpill, pReload:
+			if ins.Slot != scratch || scratch >= slots {
+				return fmt.Errorf("%w: invalid pair exit slot %d", errAllocationCheck, ins.Slot)
+			}
+			if ins.Op == pSpill {
+				saved = regs[ins.A]
+			} else {
+				regs[ins.A] = saved
+			}
+		default:
+			return fmt.Errorf("%w: unexpected pair exit operation %v", errAllocationCheck, ins.Op)
+		}
+	}
+	if regs[abiLow] != 1 || regs[abiHigh] != 2 {
+		return fmt.Errorf("%w: pair exit lost a word moving (%d,%d) to (%d,%d)", errAllocationCheck, low, high, abiLow, abiHigh)
+	}
+	return nil
+}

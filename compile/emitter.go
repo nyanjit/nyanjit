@@ -583,6 +583,10 @@ func (e *physicalEmitter) finishPair(low, high, abiLow, abiHigh physReg, slots i
 	if abiLow == abiHigh || low == high {
 		return physicalProgram{}, 0, ErrInvalidFunction
 	}
+	var start, scratch int
+	if allocationCheckEnabled {
+		start, scratch = len(e.machineStream().Instructions()), slots
+	}
 	if low == abiHigh && high == abiLow {
 		e.spill(low, slots)
 		e.move(abiHigh, high)
@@ -594,6 +598,11 @@ func (e *physicalEmitter) finishPair(low, high, abiLow, abiHigh physReg, slots i
 	} else {
 		e.move(abiLow, low)
 		e.move(abiHigh, high)
+	}
+	if allocationCheckEnabled {
+		if err := checkPairExit(e.machineStream().Instructions()[start:], low, high, abiLow, abiHigh, scratch, slots); err != nil {
+			return physicalProgram{}, 0, err
+		}
 	}
 	program, err := e.finishRegisters(abiLow, slots, abiLow)
 	if err != nil {

@@ -1,6 +1,8 @@
 package compile_test
 
 import (
+	"regexp"
+	"slices"
 	"testing"
 
 	"github.com/nyanjit/nyanjit/backend/abi"
@@ -43,6 +45,43 @@ func TestFPLoadClobberReport(t *testing.T) {
 			if len(u.Report().ClobberedFPRegisters()) == 0 {
 				t.Errorf("%s/%d: FP load missing from clobber report", arch, width)
 			}
+		}
+	}
+}
+
+func TestIndexedFPLoadClobber(t *testing.T) {
+	compile.WithSSAPipeline(t)
+	for _, width := range []uint8{32, 64} {
+		pb := ir.NewProgramBuilder()
+		entry := pb.Entry()
+		base := pb.Param(entry, abi.Word{Bits: 64})
+		index := pb.Param(entry, abi.Word{Bits: 64})
+		addr := pb.Append(entry, ir.Instruction{Op: ir.OpAdd, Bits: 64, A: base, B: index})
+		load := ir.OpLoad64
+		if width == 32 {
+			load = ir.OpLoad32
+		}
+		x := pb.Append(entry, ir.Instruction{Op: load, Bits: width, A: addr, Aligned: width == 32})
+		pb.Return(entry, pb.Append(entry, ir.Instruction{Op: ir.OpFCompare, Bits: width, A: x, B: x, Imm: uint64(ir.FloatUnordered)}))
+		p, err := pb.Seal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := lowerUnit(p, compile.TargetSpec{Architecture: "arm64"}, compile.Func{ABI: abi.C, Context: compile.ContextForeign, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		l, err := u.Listing()
+		if err != nil {
+			t.Fatal(err)
+		}
+		reg := "D"
+		if width == 32 {
+			reg = "S"
+		}
+		match := regexp.MustCompile(`ldr ` + reg + `([0-9]+), \[X[0-9]+, X[0-9]+\]`).FindStringSubmatch(l)
+		if len(match) == 0 || !slices.Contains(u.Report().ClobberedFPRegisters(), "V"+match[1]) {
+			t.Errorf("width %d: expected indexed FP load and its clobber, reported %v\n%s", width, u.Report().ClobberedFPRegisters(), l)
 		}
 	}
 }
