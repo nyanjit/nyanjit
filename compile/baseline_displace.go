@@ -18,7 +18,7 @@ import (
 // OpStackAddress of an area without run-time alignment folds into the
 // frame's own base: the access addresses the stack pointer (or the
 // workspace register) at the area's offset, and the address itself is
-// built only for its other readers (stackAddressUnused). A 64-bit load that
+// built only for its other readers (stackAddressUnused). A load that
 // follows a store of its register to the same address straight on is
 // dropped (reloadsStore).
 //
@@ -259,22 +259,29 @@ func (e *baselineEngine) lowerDisplacedMemory(i uint32, r *bRec, k int, def uint
 	return nil
 }
 
-// reloadsStore reports whether 64-bit load i (r), about to be emitted as
+// reloadsStore reports whether load i (r), about to be emitted as
 // data from base plus disp, reads what the store emitted last wrote from
 // the same register: the register already holds the value (a store, then
 // a read of the local it just wrote). That holds only when the load
 // follows the store straight on: nothing is emitted between them (no
 // label, so no other path enters between, no call, barrier or spill, and
 // the register is unchanged), and no record between them lies beyond
-// address arithmetic (a fence emits nothing on some targets, yet orders
-// the two accesses). The load is no faulting access (displaceAddresses
+// address arithmetic or pure casts and copies (a fence can emit nothing
+// yet still order the two accesses). The load is no faulting access (displaceAddresses
 // skips those); the last access of a TermAccess block is refused all the
-// same. Narrower accesses are left alone: the register is not extended
-// as a load would.
+// same. For a word reload on optimized arm64, require an immediately
+// preceding 64-to-32 narrowing into the stored register. This clears the
+// upper half just as the load would, even for readers of all 64 bits.
 func (e *baselineEngine) reloadsStore(i uint32, r *bRec, data, base int8, disp uint64) bool {
 	a := &e.alloc
 	blk := &e.blocks[a.block]
-	if r.op != ir.OpLoad64 || r.bits != 64 || e.m.wide || blk.term == ir.TermAccess && i+1 == blk.end {
+	store := ir.OpStore64
+	if r.op == ir.OpLoad32 && r.bits == 32 && e.optimizeARM64() {
+		store = ir.OpStore32
+	} else if r.op != ir.OpLoad64 || r.bits != 64 {
+		return false
+	}
+	if e.m.wide || blk.term == ir.TermAccess && i+1 == blk.end {
 		return false
 	}
 	out := *a.out
@@ -282,15 +289,29 @@ func (e *baselineEngine) reloadsStore(i uint32, r *bRec, data, base int8, disp u
 		return false
 	}
 	q := &out[len(out)-1]
-	if q.k != pkMemory || q.sub != uint8(ir.OpStore64) || q.w != 64 || q.a != data || q.b != base || q.c != noReg || q.imm != disp {
+	if q.k != pkMemory || q.sub != uint8(store) || q.w != r.bits || q.a != data || q.b != base || q.c != noReg || q.imm != disp {
 		return false
 	}
 	for p := i; p > blk.first; {
 		p--
 		switch s := &e.recs[p]; s.op {
 		case ir.OpConst, ir.OpStackAddress, ir.OpAdd:
-		case ir.OpStore64:
-			return s.fl&rfDisplaced != 0 && s.bits == 64
+		case ir.OpCastUnsigned, bOpCopy:
+			if store != ir.OpStore32 {
+				return false
+			}
+		case ir.OpStore32, ir.OpStore64:
+			if s.op != store || s.fl&rfDisplaced == 0 || s.bits != r.bits {
+				return false
+			}
+			if store == ir.OpStore64 {
+				return true
+			}
+			if len(out) < 2 || a.out == &a.main && len(out) <= a.reserve+1 {
+				return false
+			}
+			prev := &out[len(out)-2]
+			return prev.k == pkOp && prev.sub == uint8(ir.OpCastUnsigned) && prev.a == data && prev.w == 32 && prev.d == 64
 		default:
 			return false
 		}

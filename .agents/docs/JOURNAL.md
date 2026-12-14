@@ -14677,3 +14677,23 @@ can affect the isolated timings.
 
 The focused compile tests with nyanjit_alloc_check and the full compile
 package passed on Linux arm64.
+
+## 2026-12-15 — ARM64 word reloads after narrowing
+
+A 32-bit store leaves the upper register bits untouched. A matching
+load clears them. Require a physical unsigned 64-to-32 narrowing into
+that register immediately before the store. The existing adjacency and
+address checks still apply. Pure casts and copies between the IR accesses
+are harmless only when they emit nothing. The alternative lowBitsOnly
+trial missed the direct zero-test case and saved just 192 bytes.
+
+Against 8bc1d36 the SQLite 3.54.1 object lost 480 text bytes. Adjacent
+same-register SP word pairs in the linked binary fell from 192 to 90.
+Six alternating size 100 runs per build across seven in-memory sets
+gave medians of 5.6615 and 5.6505 s (-0.19%, five paired wins). FP fell
+from 2.0895 to 2.0785 s, CTE rose from 1.040 to 1.044 s and JSON rose
+from 0.258 to 0.2585 s. Keep for code size. The overall timing change
+is small. Six compile medians were 1.716 and 1.684 s with byte-stable
+objects per variant. Size 20 verification and output digests matched.
+Focused nyanjit_alloc_check tests and the full compile package passed
+on Linux arm64.

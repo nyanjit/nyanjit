@@ -2978,3 +2978,8 @@ csel: a lead for if-conversion in the baseline engine.
 
 - [x] Extend entry zero-store elimination to narrow stores within the prologue-cleared stack area. Test the last bytes and intervening writes.
 - [x] Forward redundant Boolean tests to the original floating-point comparison. Cover both branch polarities, unordered inputs, signed zero and shared results.
+
+### 2026-12-15 — Optimized arm64 word reloads
+
+- [x] Omit a redundant 32-bit reload after an unsigned narrowing and
+  matching store. Check that a full-width source retains the reload.

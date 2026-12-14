@@ -23,7 +23,10 @@ arithmetic or logical operation. Signed and unsigned integer division by
 a local literal one can reuse the dividend. A branch that tests whether
 a floating-point comparison produced a nonzero result can use the original
 comparison directly, even through an unsigned cast of the Boolean. Other
-uses of the Boolean keep their value. These optimizations are disabled under
+uses of the Boolean keep their value. The engine can also skip a 32-bit
+reload after a store to the same address when the preceding unsigned
+narrowing already cleared the upper half of the same register.
+These optimizations are disabled under
 `Func.Harden`.
 
 Stack areas start zeroed regardless of `Func.SkipDeadVarInitializers`.

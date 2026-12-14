@@ -86,3 +86,29 @@ func TestDispatchSharedFloatTest(t *testing.T) {
 		}, want)
 	}
 }
+
+func TestDispatchReloadWord(t *testing.T) {
+	for _, wide := range []bool{false, true} {
+		listing := dispatchRun(t, func(b *n.Builder) {
+			area := n.StackData[uint64](b).Addr()
+			x := b.Param()
+			if !wide {
+				x = b.CastUnsigned(x, 32)
+			}
+			b.Store32(area, x)
+			y := b.Load32(area)
+			if wide {
+				b.Return(b.CastUnsigned(y, 64))
+				return
+			}
+			done := b.NewLabel()
+			b.Branch(b.IsZero(y), done)
+			b.Return(b.Const(37))
+			b.Bind(done)
+			b.Return(b.Const(0))
+		}, 37)
+		if strings.Contains(listing, "ldr W") != wide {
+			t.Errorf("wide %v\n%s", wide, listing)
+		}
+	}
+}
