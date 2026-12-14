@@ -88,8 +88,8 @@ type baselineAllocState struct {
 	// or store, absorbs (foldsIntoNext), or noValue.
 	folded uint32
 	// shifted also holds the deferred sign extension for lowerSignedIndex.
-	// Otherwise it is an OpShiftLeft of the current block that the next record,
-	// an OpAdd, absorbs (shiftFoldsIntoNext), or noValue.
+	// Otherwise it is an OpShiftLeft of the current block that a later
+	// operation absorbs (shiftFoldsIntoUse), or noValue.
 	shifted uint32
 	// selectOnly is the block's flag source when it is an OpCompare whose
 	// only reader is an OpSelect's condition (noteCompare): when the select
@@ -647,6 +647,21 @@ func (e *baselineEngine) pinVars() {
 			continue
 		}
 		w := uint32(1) << (3 * min(uint32(blk.depth), 5))
+		partWeight := w
+		if blk.wideDispatch() && blk.depth != 0 && e.optimizeARM64() {
+			// The dispatch runs on every iteration. Its mutually exclusive
+			// case paths can have much greater layout depth than the switch.
+			// Weigh the dispatch by the sum of its distinct successors.
+			var total uint32
+			for _, t := range e.cases[blk.succStart:][:blk.nSucc] {
+				total += 1 << (3 * min(uint32(e.blocks[t].depth), 5))
+				if total >= 128<<15 {
+					total = 128 << 15
+					break
+				}
+			}
+			partWeight = max(w, total)
+		}
 		for i := blk.first; i < blk.end; i++ {
 			r := &e.recs[i]
 			// Fixed atomic temporaries cannot hold a Var across an expansion.
@@ -672,7 +687,7 @@ func (e *baselineEngine) pinVars() {
 				continue
 			}
 			p := v.part + int32(r.imm)
-			a.weight[p] += w
+			a.weight[p] += partWeight
 			if len(a.lparts) != 0 {
 				if r.op == ir.OpGet {
 					a.lread[b] |= a.lbit[p]
@@ -2893,12 +2908,16 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 	join := e.callJoin(t)
 	late := a.block > t
 	reads := uint64(0)
+	header := false
 	if len(a.lparts) != 0 {
 		if !a.lloops {
 			e.findLoops()
 		}
 		if h := a.loopHead[t]; h >= 0 {
 			reads = a.loopReads[h]
+			if h == t && a.loopCalls[h] && e.hasCall && a.pwords != 0 && e.optimizeARM64() {
+				header = tb.wideDispatch() || tb.term == ir.TermBranch && (e.blocks[tb.to].wideDispatch() || e.blocks[tb.other].wideDispatch())
+			}
 		}
 	}
 	e.forEachEndPart(a.block, func(p int32) {
@@ -2911,7 +2930,9 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 		}
 		s := &a.vs[c]
 		if s.reg >= 0 && taken&regBit(s.reg) == 0 && a.pinned&regBit(s.reg) == 0 {
-			if late && !e.partReadFirst(t, p) {
+			// A call-heavy loop should not force every backedge to
+			// reload a part just to store it at the header.
+			if (late || header && e.vars[e.partVar[p]].bits != 128) && !e.partReadFirst(t, p) {
 				return
 			}
 			if join && e.m.saved&regBit(s.reg) == 0 && !e.partReadFirst(t, p) && (reads&a.lbit[p] == 0 || e.vars[e.partVar[p]].bits != 128) {
@@ -4228,4 +4249,12 @@ func (e *baselineEngine) markLowCasts(blk *bBlock, src func(uint32) uint32) bool
 		}
 	}
 	return true
+}
+
+func (e *baselineEngine) optimizeARM64() bool {
+	return e.archID == archARM64 && e.target.spec.Tier == TierOptimized && !e.options.Harden
+}
+
+func (b *bBlock) wideDispatch() bool {
+	return b.term == ir.TermSwitch && b.nSucc >= 8
 }

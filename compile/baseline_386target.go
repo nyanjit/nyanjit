@@ -655,14 +655,21 @@ func i386StoreResults(e *baselineEngine, parts []uint32) {
 		params[k] = e.recs[v].bits
 	}
 	widths := make([]uint8, len(parts))
-	for k, v := range parts {
-		widths[k] = e.valueBits(v)
+	// ABI0 offsets are shared by all returns, including paths that
+	// supply narrower unsigned values than the inferred signature.
+	for k := range parts {
+		widths[k] = e.options.signature.Results[k].Bits
 	}
 	_, offs, _ := go386Offsets(params, widths, nil, nil)
 	a.used |= i386Temps | regBit(x86X0)
 	for k := 0; k < len(parts); k++ {
 		v, off := parts[k], 4+offs[k]
 		switch {
+		case widths[k] == 64 && e.valueBits(v) < 64:
+			e.load(x86EAX, v)
+			e.put(bPhys{k: pkOp, sub: i386ResultWord, a: x86EAX, imm: uint64(off)})
+			e.put(bPhys{k: pkConst, a: x86EDX})
+			e.put(bPhys{k: pkOp, sub: i386ResultWord, a: x86EDX, imm: uint64(off + 4)})
 		case widths[k] == 64:
 			e.load(x86X0, v)
 			e.put(bPhys{k: pkOp, sub: i386XToPair, b: x86X0})

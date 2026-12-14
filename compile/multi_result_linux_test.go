@@ -886,3 +886,123 @@ func TestMultiResultCallResultsNaN(t *testing.T) {
 		}
 	})
 }
+
+// Each position of an inferred result signature takes the widest value
+// across both arms. On 386 the widths also determine the ABI0 offsets.
+func TestMultiResultInferredWidths(t *testing.T) {
+	b := n.NewBuilder()
+	x := b.ParamBits(32)
+	wide := b.NewLabel()
+	b.Branch(b.IsZero(x), wide)
+	narrow := b.CastUnsigned(x, 8)
+	b.Return(narrow, narrow, narrow, b.ConstBits(8, 0x57), x)
+	b.Bind(wide)
+	b.Return(b.ConstBits(64, 0xfedcba9876543210), b.ConstBits(32, 0x12345678), b.ConstBits(16, 0x3456), b.ConstBits(8, 0x78), x)
+	p, err := b.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mrPipelineRun(t, func(t *testing.T, pl mrPipeline) {
+		if pl.ssa {
+			compile.WithSSAPipeline(t)
+		}
+		target, err := compile.NewTarget(compile.TargetSpec{Tier: pl.tier})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, stream := range []bool{false, true} {
+			var u *compile.Unit
+			if stream {
+				f := mrManaged
+				f.CheckSegments = true
+				u, err = streamUnit(target, p, f)
+			} else {
+				u, err = compile.Lower(target, p, mrManaged)
+			}
+			if err != nil {
+				t.Fatalf("stream %v: %v", stream, err)
+			}
+			tpl, err := u.Template()
+			if err != nil {
+				t.Fatal(err)
+			}
+			code, err := tpl.Bind(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer code.Close()
+			var fn func(uint32) (uint64, uint32, uint16, uint8, uint32)
+			if err := code.Func(&fn); err != nil {
+				t.Fatal(err)
+			}
+			for _, x := range []uint32{0, 0xabcdefff} {
+				a, b, c, d, e := fn(x)
+				got := [5]uint64{a, uint64(b), uint64(c), uint64(d), uint64(e)}
+				want := [5]uint64{0xff, 0xff, 0xff, 0x57, uint64(x)}
+				if x == 0 {
+					want = [5]uint64{0xfedcba9876543210, 0x12345678, 0x3456, 0x78, 0}
+				}
+				if got != want {
+					t.Errorf("stream %v x %#x: got %x want %x", stream, x, got, want)
+				}
+			}
+		}
+	})
+}
+
+func TestMultiResultInferredCPair(t *testing.T) {
+	if strconv.IntSize != 64 {
+		t.Skip("128-bit C results require a 64-bit target")
+	}
+	for _, pl := range mrPipelines {
+		t.Run(pl.name, func(t *testing.T) {
+			native := compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
+			u, err := mrLower(t, pl, native, func(b *n.Builder) {
+				x := b.ParamBits(64)
+				other := b.NewLabel()
+				b.Branch(b.IsZero(x), other)
+				b.Return(b.CastUnsigned(x, 8), x)
+				b.Bind(other)
+				b.Return(b.Const(123), b.ConstBits(32, 0xaabbccdd))
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tmpl, err := u.Template()
+			if err != nil {
+				t.Fatal(err)
+			}
+			code, err := tmpl.Bind(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer code.Close()
+			for _, tc := range []struct{ x, lo, hi uintptr }{{0, 123, 0xaabbccdd}, {0x12ff, 255, 0x12ff}} {
+				lo, hi, err := code.CallPair(tc.x)
+				if err != nil || lo != tc.lo || hi != tc.hi {
+					t.Errorf("x=%x: got (%x,%x), %v, want (%x,%x)", tc.x, lo, hi, err, tc.lo, tc.hi)
+				}
+			}
+		})
+	}
+}
+
+// The second inferred half stays narrow even after joining both arms.
+func TestMultiResultShortCPair(t *testing.T) {
+	for _, pl := range mrPipelines {
+		t.Run(pl.name, func(t *testing.T) {
+			native := compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
+			_, err := mrLower(t, pl, native, func(b *n.Builder) {
+				x := b.ParamBits(64)
+				other := b.NewLabel()
+				b.Branch(b.IsZero(x), other)
+				b.Return(x, b.CastUnsigned(x, 8))
+				b.Bind(other)
+				b.Return(b.Const(123), b.ConstBits(32, 1))
+			})
+			if !errors.Is(err, compile.ErrBackendLimit) {
+				t.Fatalf("short C pair: %v, want ErrBackendLimit", err)
+			}
+		})
+	}
+}

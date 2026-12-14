@@ -22,6 +22,8 @@ type baselineStack struct {
 	// align is each area's run-time alignment, 0 for none.
 	align []int
 	slots int32
+	// End of the entry prefix that can only write zero into fresh areas.
+	zeroEnd uint32
 	// first is the number of slots reserved below the areas: one on arm64
 	// for an AAPCS64 frame record's LR (frameRecord).
 	first int32
@@ -32,6 +34,7 @@ type baselineStack struct {
 
 func (s *baselineStack) reset() {
 	s.areas, s.base, s.align = s.areas[:0], s.base[:0], s.align[:0]
+	s.zeroEnd = 0
 	s.block, s.slots, s.first, s.record = 0, 0, 0, 0
 }
 

@@ -284,3 +284,41 @@ func TestOnlineReservesIncomingGroupsBeforeFanOut(t *testing.T) {
 		t.Fatalf("want only the fan-out copy, got %+v", w.edges[0])
 	}
 }
+
+// A stack pair needs two registers regardless of parameter order. Only
+// displace the scalar in r0 when both general registers are needed.
+func TestOnlineIncomingPairAndScalar(t *testing.T) {
+	for _, n := range []int{2, 3} {
+		for _, reverse := range []bool{false, true} {
+			for _, limit := range []int{1, 16} {
+				t.Run(fmt.Sprintf("regs%d/reverse%t/slots%d", n, reverse, limit), func(t *testing.T) {
+					g := swapLoop()
+					g.config = Config{Registers: named(testRegisters(n+2, 3<<n), names(n+2)), SlotLimit: limit}
+					g.layout.Arguments = []abi.ValueLocation{registerLoc("r0"), {Words: []abi.WordLocation{{Storage: abi.Stack, StackOffset: 8}, {Storage: abi.Stack, StackOffset: 16}}}, registerLoc(fmt.Sprintf("r%d", n+1))}
+					g.values[1].Words, g.values[2].Words = 2, 2
+					g.values = append(g.values, Value{Class: backend.Float}, Value{Class: backend.Float})
+					g.ops = [][]Operand{{}, {{Value: 2}, {Value: 5}}, {{Value: 3}}}
+					g.blocks = []Block{{Start: 0, End: 1, Params: []int{0, 1, 4}}, {Start: 1, End: 3, Params: []int{2, 3, 5}}}
+					g.edges = []Edge{{From: 0, To: 1, Args: []int{1, 0, 4}}}
+					g.succs = [][]int{{0}, nil}
+					if reverse {
+						g.blocks[1].Params = []int{3, 2, 5}
+						g.edges[0].Args = []int{0, 1, 4}
+					}
+					if err := Verify(g.config, g.function(), &Online{}); err != nil {
+						t.Fatal(err)
+					}
+					w, err := recordWalk(g.config, g.function(), &Online{})
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, m := range w.edges[0] {
+						if m.value == 4 || n == 3 && m.value == 0 {
+							t.Fatalf("unnecessary scalar move %+v", m)
+						}
+					}
+				})
+			}
+		}
+	}
+}

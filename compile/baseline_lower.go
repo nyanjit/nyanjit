@@ -222,8 +222,8 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 			return nil
 		}
 	}
-	if r.op == ir.OpShiftLeft && e.shiftFoldsIntoNext(i, r) {
-		// The next record, an OpAdd, absorbs the shift (lowerShiftedAdd).
+	if r.op == ir.OpShiftLeft && e.shiftFoldsIntoUse(i, r) {
+		// The consuming record absorbs the shift (lowerShiftedAdd).
 		a.shifted = i
 		return nil
 	}
@@ -1301,6 +1301,17 @@ func (e *baselineEngine) branchCompare(n *bPred, t, f, next int32) {
 		return
 	}
 	if d := e.zeroTestBranch(n); d != 0 {
+		// A literal zero test needs no scratch register or comparison.
+		if d == bZeroBranch && e.optimizeARM64() && e.isConst(n.value) && e.recs[n.value].fl&rfSymbol == 0 {
+			dest := f
+			if (e.recs[n.value].imm == 0) == (n.cond == ir.BranchEqual) {
+				dest = t
+			}
+			if dest != next {
+				e.put(bPhys{k: pkJump, imm: uint64(dest)})
+			}
+			return
+		}
 		left := e.predicateOperand(n.value, e.m.transit)
 		e.zeroJumpIf(n.cond, w, left, d, t, f, next)
 		return
@@ -1816,18 +1827,18 @@ func (e *baselineEngine) lowerSignedIndex(i uint32, r *bRec, k int) error {
 	return nil
 }
 
-// shiftFoldsIntoNext reports whether record i (r), an arm64 OpShiftLeft of
-// 32 or 64 bits by a constant, is read only by the next record, a live
+// shiftFoldsIntoUse reports whether record i (r), an arm64 OpShiftLeft of
+// 32 or 64 bits by a constant, is read only by a nearby live
 // OpAdd, OpOr, OpXor or OpAnd of its width that reads it once and a
 // non-constant once, and (an add) that does not fold into the memory access
 // after it (foldsIntoNext): the operation becomes ADD, ORR, EOR or AND with
 // a shifted register (lowerShiftedAdd).
-func (e *baselineEngine) shiftFoldsIntoNext(i uint32, r *bRec) bool {
+func (e *baselineEngine) shiftFoldsIntoUse(i uint32, r *bRec) bool {
 	a := &e.alloc
 	blk := &e.blocks[a.block]
-	c := i + 1
+	c := a.vs[i].next
 	if e.archID != archARM64 || r.bits != 32 && r.bits != 64 || r.imm == 0 || r.imm >= uint64(r.bits) ||
-		c >= blk.end || e.options.Harden || e.m.wide || a.vs[i].next != c {
+		c >= blk.end || e.options.Harden || e.m.wide {
 		return false
 	}
 	m := &e.recs[c]
@@ -1839,7 +1850,26 @@ func (e *baselineEngine) shiftFoldsIntoNext(i uint32, r *bRec) bool {
 	if m.b == i {
 		j, other = 1, m.a
 	}
-	return !e.isConst(other) && a.nu[3*int(c-blk.first)+j] == noValue
+	if e.isConst(other) || a.nu[3*int(c-blk.first)+j] != noValue {
+		return false
+	}
+	if c == i+1 {
+		return true
+	}
+	// Keep the operand live through a short independent byte load
+	// sequence. No other deferred shift, call or use of the source
+	// may intervene before lowerShiftedAdd advances the operand.
+	if e.target.spec.Tier != TierOptimized || c <= i || c-i > 16 || a.nu[3*int(i-blk.first)] < c {
+		return false
+	}
+	for k := i + 1; k < c; k++ {
+		switch e.recs[k].op {
+		case ir.OpConst, bOpCopy, ir.OpSet, ir.OpAdd, ir.OpLoad8, ir.OpCastUnsigned:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // extractMask returns the width of the bit field that And record m (m.op is
@@ -1871,7 +1901,7 @@ func (e *baselineEngine) extractMask(sh, m *bRec, i uint32) (n uint8, j int) {
 }
 
 // extractFoldsIntoNext reports whether record i (r), a logical right shift
-// of 32 or 64 bits by a constant, is read only by the next record, a live
+// of 32 or 64 bits by a constant, is read only by a nearby live
 // OpAnd of its width with a low-bit mask that reads it once (and the mask,
 // a constant), with only constants between them: the pair is one bit-field extract (lowerExtract) on arm64,
 // loong64 and ppc64le.

@@ -2944,3 +2944,26 @@ csel: a lead for if-conversion in the baseline engine.
 - [x] Test returning short math instruction buffers separately from bounded reuse of expansion scratch. Preserve existing large expansions that start with vectors. Check mixed recipes, error paths, cleared references and retained capacity.
 - [x] Test segment operand storage after materialization and direct leaf validation independently. Check staged, copied, deferred, sealed and invalid-scope inputs and large segment retention. Evaluate the typed strict path only for incremental gains.
 - [x] Repeat on a quiet core with integer controls and check emitted bytes across all six targets. See the fourth compile speed experiments in the journal for scratch overlays and screening results.
+
+## Review of de0737a (2026-12-14)
+
+- [x] Keep an incoming scalar from stranding an earlier stack pair in
+  Online. Verify one and sixteen spill slots and retain the fan-out test.
+- [x] Resolve inferred multi-result widths consistently across sealing,
+  Stream and Lower. Keep explicit widths strict. Exercise both arms,
+  the 386 ABI0 offsets, the SSA join and the C result-count refusal.
+- [x] Preserve shape 22's 44-value LoongArch spill case and observe the
+  arithmetic sum in the 49-value case. Check all three planted faults.
+- [x] Handle either incoming parameter order under mixed-bank pressure.
+- [x] Join inferred C halves at 64 bits even when the widest values
+  arrive on different arms. Reject pairs with a short inferred half.
+
+### 2026-12-14 — ARM64 optimized SQLite dispatch
+
+- [x] Weigh wide loop switches by their distinct successors and avoid
+  reloads just to write a home back at a calling dispatch header.
+- [x] Retain mandatory frame initialization and remove proven redundant
+  prefix stores. Fold literal zero tests, reuse assigned byte addresses
+  and extend single-use shifted operands across independent byte loads.
+- [x] Check both outcomes, mixed register pressure through a call, fresh
+  and overwritten stack data, shift-source reuse and SQLite verification.

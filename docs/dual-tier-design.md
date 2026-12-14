@@ -16,6 +16,17 @@ except hardened entries, whose placement is only 16-byte aligned.
 
 Both tiers support amd64, arm64, 386, riscv64, loong64 and ppc64le. They share value, scope, Var and operation semantics. Generated code and resource use can differ; a valid program can hit a tier-specific backend limit. See the [README performance tables](../README.md#performance) for measurements.
 
+On arm64, the baseline engine at `TierOptimized` gives extra register
+priority to variables used by wide switches inside loops. It can also
+reuse an updated pointer for a byte load and fold a shift into a later
+arithmetic or logical operation. These optimizations are disabled under
+`Func.Harden`.
+
+Stack areas start zeroed regardless of `Func.SkipDeadVarInitializers`.
+The optimized arm64 engine can omit repeated zero stores at entry when
+it proves the prologue already cleared those bytes and no intervening
+operation could have changed them.
+
 ## Selecting a tier
 
 Bind a Builder to a target and function options, then call Lower:

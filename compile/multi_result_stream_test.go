@@ -1,6 +1,7 @@
 package compile_test
 
 import (
+	"errors"
 	"testing"
 
 	n "github.com/nyanjit/nyanjit"
@@ -71,6 +72,46 @@ func TestMultiResultStreamCheck(t *testing.T) {
 				if err := checkAgainstSeal(target, f, mut); err != nil {
 					t.Errorf("%s %d %s: %v", arch, tier, name, err)
 				}
+			}
+		}
+	}
+}
+
+// A third C result exceeds the ABI limit. With inferred widths the
+// narrower return is valid IR and must not mask that limit.
+func TestStreamInferredResultWidths(t *testing.T) {
+	b := n.NewBuilder()
+	x := b.ParamBits(32)
+	other := b.NewLabel()
+	b.Branch(b.IsZero(x), other)
+	b.Return(x, x, b.ConstBits(32, 1))
+	b.Bind(other)
+	b.Return(x, x, b.CastUnsigned(x, 8))
+	p, err := b.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var segs []ir.Segment
+	if err := compile.ProgramSegments(sealedView(p), func(s *ir.Segment) error {
+		segs = append(segs, copySegment(s))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f := compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 1 << 14}}
+	for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
+		target, err := compile.NewTarget(compile.TargetSpec{Architecture: "arm64", Tier: tier})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, check := range []bool{false, true} {
+			if err := checkedStream(target, f, segs, check); !errors.Is(err, compile.ErrBackendLimit) || errors.Is(err, compile.ErrInvalidFunction) {
+				t.Errorf("tier %d check %v inferred: %v", tier, check, err)
+			}
+			listed := copySegments(segs)
+			listed[0].Signature.Results = p.Signature().Results
+			if err := checkedStream(target, f, listed, check); !errors.Is(err, compile.ErrInvalidFunction) {
+				t.Errorf("tier %d check %v listed: %v", tier, check, err)
 			}
 		}
 	}

@@ -295,9 +295,14 @@ func scenarioProgram22(seed int64) (*ir.SealedProgram, scenarioMeta, error) {
 		sum = bin(join, ir.OpFAdd, sum, l)
 	}
 	if mixed {
-		// Clamp the positive sum so the low word is predictable. Keeping
-		// cs[0] live across the join matters for the LoongArch spill path.
-		sum = bin(join, ir.OpXor, bin(join, ir.OpFMin, sum, cs[0]), cs[1])
+		// Keep the minimum at 44 values for the LoongArch spill path.
+		// At 49 the sum exceeds cs[0], so the maximum preserves every
+		// addition while keeping the same operands live across the join.
+		op := ir.OpFMin
+		if seed%3 == 2 {
+			op = ir.OpFMax
+		}
+		sum = bin(join, ir.OpXor, bin(join, op, sum, cs[0]), cs[1])
 	}
 	widen := func(id int) int { return pb.Append(join, ir.Instruction{Op: ir.OpCastUnsigned, Bits: 64, A: id}) }
 	pb.Return(join, pb.Append(join, ir.Instruction{Op: ir.OpXor, Bits: 64, A: widen(v), B: widen(sum)}))

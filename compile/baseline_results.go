@@ -217,6 +217,14 @@ func (e *baselineEngine) returnResults(parts []uint32) error {
 		e.alloc.used |= regBit(dst)
 	}
 	e.resolveMoves()
+	// Widen after the parallel move, when no other result still
+	// needs the source register.
+	for k, v := range parts {
+		if bits := e.valueBits(v); bits < e.options.signature.Results[k].Bits {
+			dst := f.results[k]
+			e.put(bPhys{k: pkOp, sub: uint8(ir.OpCastUnsigned), w: bits, a: dst, b: dst, d: 64})
+		}
+	}
 	return nil
 }
 
@@ -228,7 +236,7 @@ func multipleResultsUnsupported() error {
 
 // checkResults checks the entry's returns of several result words against
 // its Signature and records their locations (returnResults): every return
-// returns one value of each result word's width, a C function returns at
+// matches listed widths or widens to inferred widths. A C function returns at
 // most a 128-bit integer's two halves, and a Go function within Go's
 // registers (or, on 386, its ABI0 result area).
 func (e *baselineEngine) checkResults() error {
@@ -244,7 +252,7 @@ func (e *baselineEngine) checkResults() error {
 			continue
 		}
 		for k, v := range e.returnParts(blk) {
-			if e.valueBits(v) != sig.Results[k].Bits {
+			if e.entry.Results != nil && e.valueBits(v) != sig.Results[k].Bits {
 				return baselineInvalid(-1, 0, "returned value %d has %d bits; result word %d has %d", v, e.valueBits(v), k, sig.Results[k].Bits)
 			}
 		}

@@ -65,12 +65,51 @@ func (e *baselineEngine) displaceAddresses() {
 				e.displace(i, r)
 			}
 		}
+		if b == 0 && e.optimizeARM64() && len(e.stack.areas) != 0 && !e.entryLoops() {
+			e.stack.zeroEnd = e.zeroPrefix(end)
+		}
 	}
+}
+
+// zeroPrefix stops at the first possible escape, observation or nonzero
+// write. The prologue already cleared each area. Keep the records through
+// validation and allocation, dropping only the redundant memory operation.
+func (e *baselineEngine) zeroPrefix(end uint32) uint32 {
+	for i := uint32(0); i < end; i++ {
+		r := &e.recs[i]
+		switch r.op {
+		case ir.OpParam, ir.OpConst, ir.OpStackAddress, ir.OpAdd, ir.OpGet, ir.OpSet:
+		case ir.OpStore64:
+			if r.fl&rfDisplaced == 0 || r.a >= i || r.b >= i {
+				return i
+			}
+			addr, value := &e.recs[r.a], &e.recs[r.b]
+			if addr.op != ir.OpStackAddress || value.op != ir.OpConst || value.fl&rfSymbol != 0 || value.imm != 0 {
+				return i
+			}
+			// The prologue clears the contiguous area slots, including
+			// padding, up to (but excluding) the bridge record.
+			size := uint64(e.stack.recordSlot()-e.stack.base[addr.imm]) * 8
+			if size < 8 || r.imm > size-8 {
+				return i
+			}
+		default:
+			return i
+		}
+	}
+	return end
 }
 
 // displace rewrites access i (r) to the deepest root of its address chain
 // that it can take.
 func (e *baselineEngine) displace(i uint32, r *bRec) {
+	// If a pointer increment is already assigned to a Var, using the
+	// updated address lets the new pointer take over the old register.
+	if e.optimizeARM64() && r.op == ir.OpLoad8 && r.a < i && i-r.a >= 2 && e.recs[r.a].op == ir.OpAdd {
+		if set := &e.recs[r.a+1]; set.op == ir.OpSet && set.a == r.a && e.vblock[r.a] == e.vblock[i] {
+			return
+		}
+	}
 	// The chain's candidates, nearest first.
 	var roots [maxDisplaceChain + 1]uint32
 	var disps [maxDisplaceChain + 1]uint64
@@ -172,6 +211,11 @@ func (e *baselineEngine) lowerDisplacedMemory(i uint32, r *bRec, k int, def uint
 	base, disp, onStack := e.stackRoot(r, r.a, r.imm)
 	if !onStack {
 		base, disp = e.use(r.a, bankGP, &lock), r.imm
+	}
+	if onStack && i < e.stack.zeroEnd && r.op == ir.OpStore64 {
+		e.advance(r.a, a.nu[k])
+		e.advance(r.b, a.nu[k+1])
+		return nil
 	}
 	store := isStoreRecord(r.op)
 	data := noReg

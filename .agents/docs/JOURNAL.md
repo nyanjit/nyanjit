@@ -14535,3 +14535,99 @@ wins were 27-49%. These are isolated planner costs. All 847 calls over 96
 seeds matched fresh scratch and the base plan hashes. The retention and
 alternation tests failed on the original planner. Native opt passed with
 the race detector.
+
+## 2026-12-14 — Mixed register groups, inferred return widths and FP observation
+
+Online reserved an incoming scalar before an earlier stack pair could
+claim both general registers. Verify failed with a one-slot budget and
+also with sixteen slots, since the memory copy could borrow only a single
+register. Defer later scalar reservations in that bank when a pair still
+needs placement. Keep the first pass for resident pairs and other banks.
+The original fan-out test, mixed-bank probe and both budgets passed.
+A 386 QEMU sweep passed 120 seeds with both allocator settings and both
+hardening settings under the allocation checker. The sweep checks results
+and allows compiler fallback. The direct Online tests exclude fallback.
+
+Adding a workload changed the mutation seed of multi/returns-branch.
+The same seed on the parent exposed the same failure. Keep that seed
+independent of corpus ordering with fixed two-arm fixtures. For omitted
+result lists the engine derives each maximum and widens narrow values
+after parallel moves. The 386 result frame uses the inferred layout on
+every path, including packed words and a zero high half for a widened
+64-bit word. The SSA pipeline widens on edges to the common return block
+so existing instruction IDs remain valid. Listed signatures still require
+equal widths. The C three-result fixture reaches the ABI limit for valid
+inferred widths and rejects mismatched listed widths as invalid IR.
+
+Mutation of the last addition to subtraction after computing interpreter
+expectations went undetected for both mixed shape 22 seeds. Keep the
+minimum in seed 1 for the LoongArch upper-word case. Seed 2 uses a maximum
+below the sum, retaining the operands and exposing the arithmetic. Both
+native trace tests detected the mutation on every input (32 mismatches
+over both tiers, both hardening settings and both contexts). The RISC-V
+boxing and LoongArch spill mutations still fail. Clean shape 21 and 22
+traces and focused multi-result tests passed on six Linux targets. The
+386 Go multi-result path remains engine-only.
+
+## 2026-12-14 — Incoming register pressure and inferred C halves
+
+Reversing the incoming scalar and pair exposed the same copy failure
+after the first fix. Count unplaced pairs in each bank and release only
+the single registers needed for pairs that fit. Verify both orders with
+one and sixteen slots, a separate FP bank and two or three GPRs. Keep
+the scalar in place when three GPRs suffice.
+
+Forced SSA rejected a C pair that both engine tiers executed when each
+arm supplied a different narrow half. Widen at the common result block
+and keep the two-register return. A genuinely short inferred half still
+fails. Native and four emulated 64-bit targets executed both arms. The
+386 checks cover allocator pressure and Go ABI0 results separately.
+
+## 2026-12-14 — ARM64 optimized dispatch and stack-area initialization
+
+A clean build of nyancc against the review tree reproduced the supplied
+SQLite 3.54.1 object byte for byte. The baseline-first engine gives the
+VDBE dispatch depth 1 and many of its cases depth 7. Multiplying the
+dispatch's own weight by fan-out still lost the counter to those cases.
+Weight Var accesses at a wide loop switch by the sum of the distinct
+successor weights, capped at 128 maximum-depth blocks. Keep an unpinned
+scalar in its home when a calling loop's dispatch header would accept it
+only to store it again. Retain the existing dirty-state contract across
+joins. The test of a literal against zero selects its edge directly.
+
+The second 130-slot clear was a sequence of ordinary stores in the
+entry IR. SkipDeadVarInitializers governs Vars. The engine still clears
+the entire stack area region and skips only already-zero 64-bit stores
+in a straight entry prefix. Bound displacements by the region actually
+cleared, excluding the call record. A single area bound missed the run
+because the producer uses offsets from the first area across contiguous
+slots. Stop at other memory effects and refuse an entry with a backedge.
+
+For a byte load after a pointer increment assigned to a Var, keep the
+updated address instead of folding the displacement and extending the
+old pointer's lifetime. Fold a single-use left shift across a bounded
+sequence of independent operations. Refuse an intervening source read,
+call or competing deferred shift. Keep Harden and other targets unchanged.
+
+Use the narrow header rule on a wide switch or an immediate conditional
+guard. Applying it to all calling loops grew 80 of 2,696 SQLite text
+symbols. With the narrow guard, 115 shrank and none grew. Object text
+(size) fell from 1,553,270 to 1,546,990 bytes. VdbeExec lost 4,384 bytes,
+its static SP references fell from 2,467 to 1,485, the counter increments
+in x20, and the backedge is an increment of x19 and a direct jump.
+GetVarint went from 89 instructions to 71.
+
+On core 7, identical nyancc speedtest1.o, THREADSAFE=1, size 20 all seven
+sets produced identical verification hashes and 12,130,025 output bytes
+with matching SHA256. Three rotated size 100 --memdb runs had medians
+5.873 s base, 5.746 s broad and 5.744 s narrow. Narrow CTE 1.078 to
+1.065 s, FP 2.177 to 2.118 s, ORM 0.332 to 0.331 s, JSON 0.259 to
+0.264 s. perf_event_paranoid=4 blocked counters. These in-memory runs
+and local ext4 runs use different storage from the earlier tmpfs study.
+
+Six alternating single-core sqlite3.c compilations had median wall times
+1.7306 s base and 1.7327 s narrow (+0.12%). Each variant reproduced its
+own object byte for byte. On local ext4 the size 100 seven-set medians
+were 8.660 and 8.554 s (-1.22%), with one slower pair (8.624 to 8.944).
+CTE fell from 1.099 to 1.073 s, FP from 2.030 to 1.987 s, and star rose
+from 0.477 to 0.491 s. The larger SQLite gap remains.

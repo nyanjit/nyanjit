@@ -69,7 +69,11 @@ func multiResultSource(p *ir.Program, facts *programFacts, options compileOption
 	case goReturn && returnWords > 1:
 		extra = max(extra, returnWords-1)
 	case returnWords > 1 && !cPairReturns(p):
-		return nil, nil, limitf("%d result words in a %s-ABI function, which returns one word or a 128-bit integer's two 64-bit halves", returnWords, flavorName(options.ABI))
+		// Inferred halves can reach 64 bits on different paths.
+		results := derivedSignature(p).Results
+		if p.Signature.Results != nil || len(results) != 2 || results[0].Bits != 64 || results[1].Bits != 64 || targetArchitecture(options) == "386" {
+			return nil, nil, limitf("%d result words in a %s-ABI function, which returns one word or a 128-bit integer's two 64-bit halves", returnWords, flavorName(options.ABI))
+		}
 	default:
 		returnWords = 0
 	}
@@ -79,7 +83,7 @@ func multiResultSource(p *ir.Program, facts *programFacts, options compileOption
 			return nil, nil, err
 		}
 	}
-	if extra == 0 {
+	if extra == 0 && returnWords == 0 {
 		return p, facts, nil
 	}
 	if arch == "386" {
@@ -101,7 +105,7 @@ func multiResultSource(p *ir.Program, facts *programFacts, options compileOption
 		}
 	}
 	if returnWords != 0 {
-		finalReturnBlock(q, returnWords)
+		finalReturnBlock(q, returnWords, goReturn)
 	}
 	sealed, err := ir.SealOwned(q)
 	if err != nil {
@@ -141,10 +145,9 @@ func check386PackedEntry(p *ir.Program) error {
 	return nil
 }
 
-// finalReturnBlock makes every return of q, which return words values each,
-// a jump to a new last block that takes them as parameters, stores words 1
-// and up to slots 0 and up (stack areas 0 and up) and returns word 0.
-func finalReturnBlock(q *ir.Program, words int) {
+// finalReturnBlock joins returns at their inferred widths. A C pair
+// returns directly. Go returns word 0 after storing the rest in slots.
+func finalReturnBlock(q *ir.Program, words int, goReturn bool) {
 	if q.Control == nil {
 		q.Control = &ir.Control{
 			Labels: []bool{true}, LabelScopes: []int{0}, Params: []int{0}, ParamBits: [][]uint8{nil},
@@ -158,23 +161,12 @@ func finalReturnBlock(q *ir.Program, words int) {
 	for _, step := range c.Steps {
 		if !step.IsLabel && step.Term == ir.TermReturn {
 			for k, id := range step.ResultParts {
-				widths[k] = instructionBits(q.Instructions[id])
+				widths[k] = max(widths[k], instructionBits(q.Instructions[id]))
 			}
-			break
 		}
 	}
-	label := len(c.Labels)
-	c.Labels = append(c.Labels, true)
-	c.LabelScopes = append(c.LabelScopes, 0)
-	c.Params = append(c.Params, words)
-	c.ParamBits = append(c.ParamBits, widths)
-	if len(c.ParamTypes) != 0 {
-		types := make([]ir.Type, words)
-		for k, w := range widths {
-			types[k] = ir.Scalar(w)
-		}
-		c.ParamTypes = append(c.ParamTypes, types)
-	}
+	label := resultLabel(c, widths)
+	leaves := len(q.ScopeExits)
 	for i := range c.Steps {
 		step := &c.Steps[i]
 		if step.IsLabel || step.Term != ir.TermReturn {
@@ -182,10 +174,23 @@ func finalReturnBlock(q *ir.Program, words int) {
 		}
 		step.Term, step.To, step.Args = ir.TermJump, label, step.ResultParts
 		step.Result, step.ResultParts = 0, nil
+		// Only inferred signatures can have unequal widths. Widen in a
+		// separate block so the original instruction IDs stay unchanged.
+		for k, id := range step.Args {
+			if instructionBits(q.Instructions[id]) != widths[k] {
+				widenReturn(q, step, label, widths)
+				break
+			}
+		}
 	}
 	start := len(q.Instructions)
 	for k, w := range widths {
 		q.Instructions = append(q.Instructions, ir.Instruction{Op: ir.OpLabelParam, Imm: uint64(k), Bits: w})
+	}
+	if !goReturn {
+		c.Steps = append(c.Steps, ir.ControlStep{IsLabel: true, Label: label},
+			ir.ControlStep{Term: ir.TermReturn, Start: start, End: len(q.Instructions), LeaveStart: leaves, LeaveEnd: leaves, Result: start, ResultParts: []int{start, start + 1}, To: -1, Other: -1})
+		return
 	}
 	for k := 1; k < words; k++ {
 		address := len(q.Instructions)
@@ -202,12 +207,49 @@ func finalReturnBlock(q *ir.Program, words int) {
 		}
 		q.Instructions = append(q.Instructions, store)
 	}
-	leaves := len(q.ScopeExits)
 	c.Steps = append(c.Steps, ir.ControlStep{IsLabel: true, Label: label},
 		ir.ControlStep{Term: ir.TermReturn, Start: start, End: len(q.Instructions), LeaveStart: leaves, LeaveEnd: leaves, Result: start, To: -1, Other: -1})
 	if q.Signature.Results != nil {
 		q.Signature.Results = q.Signature.Results[:1:1]
 	}
+}
+
+func resultLabel(c *ir.Control, widths []uint8) int {
+	label := len(c.Labels)
+	c.Labels = append(c.Labels, true)
+	c.LabelScopes = append(c.LabelScopes, 0)
+	c.Params = append(c.Params, len(widths))
+	c.ParamBits = append(c.ParamBits, widths)
+	if len(c.ParamTypes) != 0 {
+		types := make([]ir.Type, len(widths))
+		for k, w := range widths {
+			types[k] = ir.Scalar(w)
+		}
+		c.ParamTypes = append(c.ParamTypes, types)
+	}
+	return label
+}
+
+func widenReturn(q *ir.Program, step *ir.ControlStep, label int, widths []uint8) {
+	c := q.Control
+	from := make([]uint8, len(widths))
+	args := make([]int, len(widths))
+	start := len(q.Instructions)
+	for k, id := range step.Args {
+		from[k] = instructionBits(q.Instructions[id])
+		args[k] = len(q.Instructions)
+		q.Instructions = append(q.Instructions, ir.Instruction{Op: ir.OpLabelParam, Imm: uint64(k), Bits: from[k]})
+	}
+	for k, w := range widths {
+		if from[k] < w {
+			q.Instructions = append(q.Instructions, ir.Instruction{Op: ir.OpCastUnsigned, A: args[k], Bits: w})
+			args[k] = len(q.Instructions) - 1
+		}
+	}
+	step.To = resultLabel(c, from)
+	leaves := len(q.ScopeExits)
+	c.Steps = append(c.Steps, ir.ControlStep{IsLabel: true, Label: step.To},
+		ir.ControlStep{Term: ir.TermJump, Start: start, End: len(q.Instructions), LeaveStart: leaves, LeaveEnd: leaves, To: label, Other: -1, Args: args})
 }
 
 // multiResultLoads returns the instructions that load an entry's result

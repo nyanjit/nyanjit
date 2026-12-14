@@ -1570,17 +1570,26 @@ func (o *Online) establish(b int, args []int) error {
 	var exhausted [2]bool // per bank, general then vector: no free registers left
 	params := o.params[o.paramStart[b]:o.paramStart[b+1]]
 	locs := o.paramLocs[o.paramStart[b]:o.paramStart[b+1]]
-	// Reserve incoming groups first. A spilled argument otherwise can take
-	// a later argument's pair and force an unnecessary parallel copy.
+	// Keep incoming groups in place when possible. If a pair needs a
+	// new location, make room before assigning any other free registers.
+	// A stack copy can borrow one busy register but cannot borrow a pair.
+	var pairs [2]int
 	for i, p := range params {
 		locs[i] = paramLoc{slot: o.home[p]}
-		if args != nil && o.home[p] < 0 {
-			if cur := o.res.Group(args[i]); cur.Words != 0 && int(cur.Words) == o.words(p) &&
-				backend.IsVectorRegister(cur.Registers[0]) == o.vector(p) && !groupsOverlapPins(cur, taken) {
-				locs[i].group = cur
-				taken.Add(cur)
-			}
+		if args == nil || o.home[p] >= 0 {
+			continue
 		}
+		cur := o.res.Group(args[i])
+		if cur.Words != 0 && int(cur.Words) == o.words(p) &&
+			backend.IsVectorRegister(cur.Registers[0]) == o.vector(p) && !groupsOverlapPins(cur, taken) {
+			locs[i].group = cur
+			taken.Add(cur)
+		} else if o.words(p) == 2 {
+			pairs[registerBank(o.vector(p))]++
+		}
+	}
+	if pairs != [2]int{} {
+		o.placePairs(params, locs, &taken, pairs)
 	}
 	for i, p := range params {
 		loc := &locs[i]
@@ -1588,10 +1597,7 @@ func (o *Online) establish(b int, args []int) error {
 			continue
 		}
 		var g Group
-		bank := 0
-		if o.vector(p) {
-			bank = 1
-		}
+		bank := registerBank(o.vector(p))
 		if !exhausted[bank] {
 			g = o.freeGroup(p, taken)
 			exhausted[bank] = g.Words == 0 && o.words(p) == 1
@@ -1609,6 +1615,55 @@ func (o *Online) establish(b int, args []int) error {
 	}
 	o.entryKnown[b] = true
 	return nil
+}
+
+func registerBank(vector bool) int {
+	if vector {
+		return 1
+	}
+	return 0
+}
+
+// placePairs releases just enough single-register reservations in each
+// bank for the pairs that can fit. Never disturb reserved or blocked
+// registers, or a pair that already has a home.
+func (o *Online) placePairs(params []int, locs []paramLoc, taken *Pins, pairs [2]int) {
+	var free, singles [2]int
+	for r := range o.config.Registers.All() {
+		if !taken.Contains(r) && !o.config.Blocked.Contains(r) {
+			free[registerBank(backend.IsVectorRegister(r))]++
+		}
+	}
+	for _, loc := range locs {
+		if loc.group.Words == 1 {
+			singles[registerBank(backend.IsVectorRegister(loc.group.Registers[0]))]++
+		}
+	}
+	for bank := range pairs {
+		pairs[bank] = min(pairs[bank], (free[bank]+singles[bank])/2)
+	}
+	for i := len(locs) - 1; i >= 0; i-- {
+		g := locs[i].group
+		if g.Words == 1 {
+			bank := registerBank(backend.IsVectorRegister(g.Registers[0]))
+			if free[bank] < 2*pairs[bank] {
+				taken.Remove(g)
+				locs[i].group = Group{}
+				free[bank]++
+			}
+		}
+	}
+	for i, p := range params {
+		if locs[i].slot >= 0 || locs[i].group.Words != 0 || o.words(p) != 2 {
+			continue
+		}
+		bank := registerBank(o.vector(p))
+		if pairs[bank] > 0 {
+			locs[i].group = o.freeGroup(p, *taken)
+			taken.Add(locs[i].group)
+			pairs[bank]--
+		}
+	}
 }
 
 // poolSlot returns a pool slot for parameter i of block b, p, that no other
