@@ -8,6 +8,7 @@ import (
 
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/builder"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // TestBaselineCallEffectSavesCalleeSaved checks that a C entry whose call's
@@ -147,6 +148,85 @@ func Test386PreflightCallEffect(t *testing.T) {
 			if _, err = lowerUnit(p, TargetSpec{Architecture: "386", Tier: TierBaseline}, f); err != nil {
 				t.Errorf("C call %d -> %d: %v", argBits, resultBits, err)
 			}
+		}
+	}
+}
+
+func TestPPC64CallPreservesTOC(t *testing.T) {
+	for _, op := range []ir.Opcode{ir.OpCallC, ir.OpCallGo} {
+		p := &ir.Program{Instructions: []ir.Instruction{
+			{Op: ir.OpConst, Bits: 64, Imm: 4096},
+			{Op: op, Bits: 64, Args: []int{0}},
+		}, Result: 1}
+		f := Func{ABI: abi.C, Context: ContextExternal, Stack: StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
+		if op == ir.OpCallGo {
+			f.ABI = abi.Go
+		}
+		for _, tier := range []Tier{TierBaseline, TierOptimized} {
+			u, err := lowerUnit(p, TargetSpec{Architecture: "ppc64le", Tier: tier}, f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			l, err := u.Listing()
+			if err != nil {
+				t.Fatal(err)
+			}
+			regs := u.Report().ClobberedRegisters()
+			before, after, call := strings.Cut(l, "bctrl")
+			if !call || !strings.Contains(before, "std r2, 24(r1)") || !strings.Contains(after, "ld r2, 24(r1)") {
+				t.Errorf("%v tier %d: missing TOC preservation around call\n%s", op, tier, l)
+			}
+			if slices.Contains(regs, "R2") || !slices.Contains(regs, "R3") {
+				t.Errorf("%v tier %d clobbers %v\n%s", op, tier, regs, l)
+			}
+		}
+	}
+}
+
+func TestExternalCEntryRejectsGoCall(t *testing.T) {
+	for _, arch := range []string{"amd64", "386", "arm64", "riscv64", "loong64", "ppc64le"} {
+		w := uint8(64)
+		if arch == "386" {
+			w = 32
+		}
+		p := &ir.Program{Instructions: []ir.Instruction{
+			{Op: ir.OpConst, Bits: w, Imm: 4096},
+			{Op: ir.OpCallGo, Bits: w, Args: []int{0}},
+		}, Result: 1}
+		f := Func{ABI: abi.C, Context: ContextExternal, Stack: StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
+		for _, tier := range []Tier{TierBaseline, TierOptimized} {
+			if _, err := lowerUnit(p, TargetSpec{Architecture: arch, Tier: tier}, f); !errors.Is(err, ErrExternalCallOnly) {
+				t.Errorf("%s tier %d: got %v, want ErrExternalCallOnly", arch, tier, err)
+			}
+		}
+	}
+}
+
+// A preceding returning call must not hide the tail callee's TOC clobber.
+func TestPPC64TailCallTOC(t *testing.T) {
+	for _, firstCall := range []bool{false, true} {
+		pb := ir.NewProgramBuilder()
+		entry := pb.Entry()
+		target := pb.Param(entry, abi.Word{Bits: 64})
+		if firstCall {
+			pb.Append(entry, ir.Instruction{Op: ir.OpCallC, Bits: 64, Args: []int{target}})
+		}
+		pb.TailCall(entry, target)
+		p, err := pb.Seal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := Func{ABI: abi.C, Context: ContextForeign, Stack: StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
+		u, err := lowerUnit(p, TargetSpec{Architecture: "ppc64le", Tier: TierBaseline}, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l, err := u.Listing()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(l, "bctrl") != firstCall || !slices.Contains(u.Report().ClobberedRegisters(), "R2") {
+			t.Errorf("preceding call %v: clobbers %v\n%s", firstCall, u.Report().ClobberedRegisters(), l)
 		}
 	}
 }

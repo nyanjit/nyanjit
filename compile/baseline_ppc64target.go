@@ -676,14 +676,7 @@ func (ppc64BaselineArch) register(name string) (int8, bool) {
 func (ppc64BaselineArch) adjustReport(u *baselineUnit, r *abi.EmissionReport) {
 	f := &u.facts
 	r.PPC64CPU = ppcLevel(*u.options)
-	r.ClobberedRegisters = r.ClobberedRegisters[:0]
-	for m := (f.used | f.callers) &^ u.m.saved & bankMaskGP; m != 0; m &= m - 1 {
-		r.ClobberedRegisters = append(r.ClobberedRegisters, "R"+strconv.Itoa(bits.TrailingZeros64(m)))
-	}
-	if len(r.ClobberedRegisters) == 0 {
-		r.ClobberedRegisters = nil
-	}
-	var lr, ctr, carry, fpscr, goCall bool
+	var lr, ctr, carry, fpscr, goCall, tailCall bool
 	var cr uint8
 	for i := range u.phys {
 		p := &u.phys[i]
@@ -692,6 +685,8 @@ func (ppc64BaselineArch) adjustReport(u *baselineUnit, r *abi.EmissionReport) {
 			cr |= 1
 		case pkSetCount:
 			ctr = true
+		case pkTailCall:
+			tailCall = true
 		case pkCall:
 			lr, ctr, carry, fpscr = true, true, true, true
 			cr |= 1<<0 | 1<<1 | 1<<5 | 1<<6 | 1<<7
@@ -720,6 +715,19 @@ func (ppc64BaselineArch) adjustReport(u *baselineUnit, r *abi.EmissionReport) {
 				cr |= 1
 			}
 		}
+	}
+	r.ClobberedRegisters = r.ClobberedRegisters[:0]
+	// Returning calls restore the TOC. A tail call leaves that to the
+	// original caller, so its callee's R2 clobber remains visible.
+	written := f.used | f.callers
+	if f.framedCall && !tailCall {
+		written &^= regBit(2)
+	}
+	for m := written &^ u.m.saved & bankMaskGP; m != 0; m &= m - 1 {
+		r.ClobberedRegisters = append(r.ClobberedRegisters, "R"+strconv.Itoa(bits.TrailingZeros64(m)))
+	}
+	if len(r.ClobberedRegisters) == 0 {
+		r.ClobberedRegisters = nil
 	}
 	if goCall && !(u.options.ManagedCalls && u.options.ABI == abi.C) {
 		// A Go-managed C entry saves CR2-CR4 around its calls.

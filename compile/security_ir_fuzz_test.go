@@ -388,3 +388,25 @@ func FuzzSecurityRawIR(f *testing.F) {
 		}
 	})
 }
+
+// FuzzSecurityRawIR c8a204124ce8e72e changed a scoped scalar add to
+// a shuffle without a vector Type or lane data.
+func TestScopedScalarShuffleRejected(t *testing.T) {
+	p := workload.Scopes(4).Clone()
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for i := range p.Instructions {
+		if p.Instructions[i].Op == ir.OpAdd {
+			p.Instructions[i].Op = ir.OpVShuffle
+			if err := p.Validate(); !errors.Is(err, ir.ErrInvalidProgram) {
+				t.Errorf("Validate: %v", err)
+			}
+			if _, err := ir.Seal(p); !errors.Is(err, ir.ErrInvalidProgram) {
+				t.Errorf("Seal: %v", err)
+			}
+			return
+		}
+	}
+	t.Fatal("missing scoped add")
+}

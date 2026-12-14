@@ -1701,11 +1701,14 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
   `PlanEdgeTransfer`; the baseline branch returns before the optimized edge
   planner. Check and correct.
   Corrected the baseline edge resolution description.
-- [ ] Pre-existing, found by the verification: (N1) an invalid Go call with the C ABI
-  in an external unit reports different errors per tier; (N2) the ppc64le baseline
-  lists R2 as clobbered (596 over-reports in the callee-saved check, no actual
-  clobber); (N4) the up-front preserved-register save bookkeeping is redundant with
-  the repeat pass, so no test pins it.
+- [x] N1: an external C-ABI entry calling Go returns ErrExternalCallOnly
+  on all six targets at both tiers. TestExternalCEntryRejectsGoCall
+  pins the error. (2026-12-14)
+- [x] N2: the ppc64le shared engine now omits the restored TOC (R2)
+  from the clobber report for returning calls. Tail calls retain the
+  callee's R2 clobber. (2026-12-14)
+- [ ] N4: the up-front preserved-register save bookkeeping is redundant
+  with the repeat pass, so no test pins it.
 - [ ] wao's JSON dumps taken before OnesCount need `Op >= OpOnesCount` shifted by
   one (or regenerating) to load on 785a6e4 and later.
 - [x] wao's amd64 SQLite miscompile (function 818): the call-argument cycle scan used a
@@ -1945,10 +1948,9 @@ predate it or are outside its contract. Round and review files are in
 - [x] PPC64 CTR fusion now leaves counters in the reserved expansion
   registers R11 and R12 alone. Tested hand-built loops containing scaled
   arithmetic, division and narrow arithmetic shifts. (2026-12-14)
-- [ ] `FuzzSecurityRawIR` input `c8a204124ce8e72e`: amd64 accepts a
-  scalar-width `OpVShuffle` inside a scope, then lowering returns
-  `ErrInvalidFunction`, on 6b40759 as well (`verify-sem/repro/fuzz-c8a204124ce8e72e`).
-  Validated IR rejected as invalid is a required fix.
+- [x] `FuzzSecurityRawIR` input `c8a204124ce8e72e`: scoped scalar
+  `OpVShuffle` is rejected by Validate and Seal. Added a regression
+  independent of the fuzz seed ordering and opcode numbers. (2026-12-14)
 - [x] Hardened x86 code grew with narrow folds: hardening blinded every
   folded displacement, so a +1 that selection had made an unblinded `inc`
   became `mov k1 ; mov k2 ; xor ; add` (amd64 +2,168 XORs, 386 +2,138 over
@@ -1987,10 +1989,10 @@ Found by the review of the narrow call result round (JOURNAL 2026-11-17); both
 predate it. Files: `.agents-workspace/tmp/narrow-call-results-20261117/`
 (`verify/verify.md`, `verify2/verify.md`).
 
-- [ ] The optimized tier accepts a call whose `Effect.Floats` differs from
-  its `Imm`, on 386 and in `ContextGoManaged` on all five 64-bit targets,
-  although `docs/ir.md` says lowering rejects it. Decide where to reject it,
-  and add a regression.
+- [x] The former `Effect.Floats` and call `Imm` mismatch is covered by
+  signature validation before tier selection. TestCallSignatureValidation
+  checks a missing float signature, a float effect on an integer call and
+  a nonzero call immediate. (2026-12-14)
 - [x] The 386 baseline rejects the `Effect` that `compile.PreflightCall`
   returns, unchanged, for a one-argument C call ("call effect does not match
   the 386 calling convention"). Find which side is wrong, and add a
