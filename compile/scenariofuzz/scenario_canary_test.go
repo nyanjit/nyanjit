@@ -71,7 +71,7 @@ func scenarioProgram17(seed int64, size int, env scenarioEnv) (*ir.SealedProgram
 		return nil, m, err
 	}
 	m.Calls, m.LiveAcross = 1, len(gp)+len(fp)
-	m.Instructions, m.Vars = len(p.Instructions()), len(p.Clone().Variables)
+	m.Instructions, m.Vars = p.Len(), len(p.Variables())
 	m.Reach["live_gpr_at_call"], m.Reach["live_fpr_at_call"] = len(gp), len(fp)
 	return p, m, nil
 }

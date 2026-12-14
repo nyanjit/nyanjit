@@ -27,10 +27,11 @@ func (p *physicalProgram) attachAllocationSnapshot(c *allocationChecker) {
 		return
 	}
 	state := *c
+	state.homeChecks = nil
 	state.emitter = nil
 	state.alloc = nil
 	state.program = machineProgram{}
-	state.live = nil
+	state.live, state.liveSet = nil, nil
 	state.homes = maps.Clone(c.homes)
 	p.snapshot = &allocationSnapshot{state: state}
 }
@@ -60,6 +61,7 @@ func newAllocationEdgeCheckerFromSnapshot(t machineTarget, e *physicalEmitter, i
 	state.narrowed = maps.Clone(state.narrowed)
 	state.literalTokens = maps.Clone(state.literalTokens)
 	out := &allocationEdgeChecker{vm: &state, ids: ids, registers: registers, slots: destSlots, words: words, expected: make([][]uint64, len(ids))}
+	out.seedImages(homes)
 	for i, id := range ids {
 		if id < 0 || id >= len(state.values) {
 			state.err = state.fail("edge source", fmt.Sprintf("unknown predecessor SSA v%d", id), 1, 0)

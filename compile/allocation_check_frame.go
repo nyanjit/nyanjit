@@ -44,9 +44,10 @@ type allocationFrameOp struct {
 const faultToken int16 = 30000
 
 type allocationFrameState struct {
-	regs  [256]int16
-	highs [256]int16
-	slots []int16
+	images nonSingleImages
+	regs   [256]int16
+	highs  [256]int16
+	slots  []int16
 	// The stack-address backstop (stack_addresses.go): addressRegs marks
 	// the registers that hold a stack area's address as OpSlotAddress
 	// defined it, and addressSlots the spill slots that hold one
@@ -299,8 +300,12 @@ func checkAllocationFrame(target machineTarget, ops []allocationFrameOp, slots i
 	if target.ReturnAddress().InRegister() {
 		protected[255] = true
 	}
+	arch := target.Architecture()
+	trackImages := arch == "riscv64" || arch == "ppc64le" || arch == "loong64"
+	needsImages := false
 	starts := map[int]bool{0: true}
 	for i, o := range ops {
+		needsImages = needsImages || trackImages && singleInputs(o.ins) > 0
 		for _, n := range o.targets {
 			if n >= 0 && n < len(ops) {
 				starts[n] = true
@@ -348,6 +353,12 @@ func checkAllocationFrame(target machineTarget, ops []allocationFrameOp, slots i
 		entry.regs[i] = int16(i + 1)
 		entry.highs[i] = int16(i + 1)
 	}
+	if needsImages {
+		entry.images = make(nonSingleImages, imageSlotBase+slots)
+		for r := range entry.regs {
+			entry.images[r] = !backend.IsVectorRegister(physReg(r))
+		}
+	}
 	states[0] = entry
 	queue := []int{0}
 	queued := make([]bool, len(blocks))
@@ -366,11 +377,16 @@ func checkAllocationFrame(target machineTarget, ops []allocationFrameOp, slots i
 		queue = queue[1:]
 		queued[n] = false
 		in := states[n]
-		st := &allocationFrameState{regs: in.regs, highs: in.highs, slots: slices.Clone(in.slots), addressRegs: in.addressRegs, addressSlots: slices.Clone(in.addressSlots)}
+		st := &allocationFrameState{images: slices.Clone(in.images), regs: in.regs, highs: in.highs, slots: slices.Clone(in.slots), addressRegs: in.addressRegs, addressSlots: slices.Clone(in.addressSlots)}
 		b := blocks[n]
 		for i := b.first; i < b.end; i++ {
 			o := ops[i]
 			p := o.ins
+			if st.images != nil {
+				if r := st.images.step(&o, arch == "loong64"); r != backend.NoRegister {
+					return fail(i, target.RegisterName(r), "native binary32 image")
+				}
+			}
 			// The stack-address backstop: no stack area's address is
 			// reloaded from a slot it was spilled to before a Go-managed
 			// call, which may have moved the stack. Only OpSlotAddress's
@@ -484,6 +500,9 @@ func checkAllocationFrame(target machineTarget, ops []allocationFrameOp, slots i
 					clobbers = o.call.clobbers
 				}
 				for _, r := range clobbers {
+					if st.images != nil {
+						st.images[r] = !backend.IsVectorRegister(r)
+					}
 					st.regs[r] = 0
 				}
 
@@ -517,10 +536,16 @@ func checkAllocationFrame(target machineTarget, ops []allocationFrameOp, slots i
 		for _, next := range b.succ {
 			changed := false
 			if states[next] == nil {
-				states[next] = &allocationFrameState{regs: st.regs, highs: st.highs, slots: slices.Clone(st.slots), addressRegs: st.addressRegs, addressSlots: slices.Clone(st.addressSlots)}
+				states[next] = &allocationFrameState{images: slices.Clone(st.images), regs: st.regs, highs: st.highs, slots: slices.Clone(st.slots), addressRegs: st.addressRegs, addressSlots: slices.Clone(st.addressSlots)}
 				changed = true
 			} else {
 				dst := states[next]
+				for j, bad := range st.images {
+					if bad && !dst.images[j] {
+						dst.images[j] = true
+						changed = true
+					}
+				}
 				// A slot that holds a stale address on any path stays
 				// stale; a register keeps its mark only when every path
 				// agrees.

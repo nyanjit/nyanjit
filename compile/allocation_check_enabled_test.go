@@ -17,7 +17,7 @@ func allocationCheckTestTarget(t *testing.T) machineTarget {
 	return newMachineTarget(mustTarget(t, TargetSpec{Architecture: "amd64"}).options(Func{ABI: abi.C}))
 }
 func allocationCheckTestVM(t *testing.T) *allocationChecker {
-	return &allocationChecker{target: allocationCheckTestTarget(t), emitter: &physicalEmitter{size: func(physicalInsn) int { return 1 }}, slots: map[int]uint64{}, incoming: map[int]uint64{}, constants: map[uint64]uint64{}, symbols: map[string]uint64{}, homes: map[int][]uint64{}, live: map[int]bool{}, widths: map[uint64]uint8{}}
+	return &allocationChecker{target: allocationCheckTestTarget(t), emitter: &physicalEmitter{size: func(physicalInsn) int { return 1 }}, slots: map[int]uint64{}, incoming: map[int]uint64{}, constants: map[uint64]uint64{}, symbols: map[string]uint64{}, homes: map[int][]uint64{}, widths: map[uint64]uint8{}}
 }
 
 func TestAllocationCheckerLastUseReads(t *testing.T) {
@@ -47,8 +47,8 @@ func TestAllocationCheckerNonFirstSpillWord(t *testing.T) {
 	c.program.Values = p.values
 	c.started = true
 	c.pending = machineInstruction{Dst: -1}
-	c.live[0] = true
 	c.values = [][]uint64{{11}}
+	c.addLive(0)
 	c.slots[0], c.slots[1] = c.part(11, 0), 12
 	_ = c.end(0, -1)
 	err := c.recordedError()
@@ -72,8 +72,8 @@ func TestAllocationCheckerResidentBackedValue(t *testing.T) {
 	c.program.Values = p.values
 	c.started = true
 	c.pending = machineInstruction{Dst: -1}
-	c.live[0] = true
 	c.values = [][]uint64{{11}}
+	c.addLive(0)
 	c.regs[0], c.slots[0] = 12, 11
 	_ = c.end(0, -1)
 	err := c.recordedError()
@@ -200,6 +200,46 @@ func TestAllocationCheckerMultiwordRegisterEdge(t *testing.T) {
 		}
 		if !bad && err != nil {
 			t.Fatalf("packed FP source rejected: %v", err)
+		}
+	}
+}
+
+// Removing the first live value swaps the last one into its place. Check
+// that we still read both words of its current slot on that same step.
+func TestAllocationCheckerLiveSpillAfterRemoval(t *testing.T) {
+	for _, word := range []int{0, 1} {
+		c := allocationCheckTestVM(t)
+		p := allocationProgram{values: []machineValue{{Class: backend.General, Bits: 64, Words: 1}, {Class: backend.Vector, Bits: 128, Words: 1}}, result: 1, resultHigh: -1, exports: []int{0}, registerBits: 64}
+		a := new(regalloc.Residency)
+		if err := a.Reset(regalloc.Config{Registers: c.target.Registers(), ReservedSlots: 4, SlotLimit: 8}, &p, nil); err != nil {
+			t.Fatal(err)
+		}
+		defer a.Finish()
+		c.alloc = a
+		c.program.Values = p.values
+		c.started = true
+		c.pending = machineInstruction{Dst: -1}
+		token := c.fresh()
+		c.widths[token] = 128
+		c.values = [][]uint64{{c.fresh()}, {token}}
+		c.addLive(0)
+		c.addLive(1)
+		c.addLive(1)
+		if len(c.live) != 2 {
+			t.Fatal("duplicate live value")
+		}
+		a.Locations()[1] = regalloc.ValueLocation{Slot: 0, SlotWords: 2}
+		c.slots[0], c.slots[1] = c.part(token, 0), c.part(token, 1)
+		if err := c.flush(0, -1); err != nil {
+			t.Fatal(err)
+		}
+		a.Consume([]int{0})
+		a.Locations()[1] = regalloc.ValueLocation{Slot: 2, SlotWords: 2}
+		c.slots[2], c.slots[3] = c.slots[0], c.slots[1]
+		c.slots[2+word] = c.fresh()
+		err := c.flush(0, -1)
+		if !allocationCheckFailure(err) || !strings.Contains(err.Error(), "lost live SSA v1 word") {
+			t.Fatalf("changed word %d in relocated spill: %v", word, err)
 		}
 	}
 }

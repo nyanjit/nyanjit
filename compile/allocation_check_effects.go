@@ -68,7 +68,10 @@ func (c *allocationChecker) defined(id int, g regalloc.Group) {
 		return
 	}
 	c.resultGroup, c.resultDeclared = g, true
-	_ = c.advance()
+	if c.advance() == nil && c.pending.Op == machine.SelectedFloatMove && c.resultStart >= 0 && c.inputCount == 1 && g.Words == 1 {
+		code := c.emitter.machineStream().Instructions()
+		c.err = checkBinary32Extract(c.target, c.program.Values[id], id, g.Registers[0], c.inputRegs[0], code[c.resultStart:c.cursor])
+	}
 }
 func (c *allocationChecker) resultAlias(r physReg, word int) bool {
 	in := c.pending

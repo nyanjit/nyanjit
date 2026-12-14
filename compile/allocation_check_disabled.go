@@ -84,3 +84,8 @@ func (*baselineEngine) checkFaultEdge(int32, []bPhys) error { return nil }
 func (*allocationEdgeChecker) checkEntry(*allocationSnapshot) {}
 
 func checkPairExit([]physicalInsn, physReg, physReg, physReg, physReg, int, int) error { return nil }
+
+type onlineImageCheck struct{}
+
+func (*onlineSetup) checkExtract(int, int, physReg, physReg) {}
+func (*onlineSetup) imageError() error                       { return nil }

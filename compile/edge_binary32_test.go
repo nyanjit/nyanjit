@@ -48,6 +48,7 @@ func TestBinary32DirectEdge(t *testing.T) {
 					t.Fatal("frame sizing omitted the live scratch register")
 				}
 				stream := &physicalEmitter{size: func(physicalInsn) int { return 4 }}
+				check := newAllocationEdgeChecker(target, stream, tc.ids, homes, nil, tc.regs, tc.slots, []uint8{1, 1, 1})
 				const base = 3
 				slotsEnd := base + plan.slots
 				if e.needsEdgeScratchSave(64, abi.StackPlatform, plan.saveConversionScratch, nil) {
@@ -55,6 +56,9 @@ func TestBinary32DirectEdge(t *testing.T) {
 				}
 				err = e.emitDirectEdge(stream, target, 0, tc.ids, homes, plan, tc.available, base, base+plan.slots, &registerWrites{})
 				if err != nil {
+					t.Fatal(err)
+				}
+				if err := check.end(); err != nil {
 					t.Fatal(err)
 				}
 				// Negative tokens are native FP images. Only a 32-bit cross-bank

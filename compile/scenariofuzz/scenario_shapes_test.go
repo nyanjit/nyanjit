@@ -227,8 +227,6 @@ func scenarioProgram(shape int, seed int64, size int, env scenarioEnv) (*ir.Seal
 	if err != nil {
 		return nil, meta, err
 	}
-	raw := p.Clone()
-	meta.Instructions = len(raw.Instructions)
-	meta.Vars = len(raw.Variables)
+	meta.Instructions, meta.Vars = p.Len(), len(p.Variables())
 	return p, meta, nil
 }

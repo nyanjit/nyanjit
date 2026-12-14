@@ -14144,3 +14144,164 @@ its own matching save and restore under the constructed policy, and neither
 call should need those instructions under the real platform policy. A
 temporary mutation restoring from the next slot failed on all four targets.
 The test makes no claim about executing a synthetic frame on hardware.
+
+## 2026-12-14 — Checking binary32 images on direct edges
+
+Width and SSA identity alone accepted all twelve malformed transfers in
+TestAllocationCheckerBinary32Edge. A single token can exist simultaneously
+as integer bits and a native FP image. Track the image per location while
+replaying the physical moves, spills, reloads and constants on the selected
+edge. Apply this under nyanjit_alloc_check to direct edges with explicit
+32-bit homes. Use an independent architecture list so a mistaken conversion
+predicate in the emitter cannot turn off the checker. A raw 64-bit copy
+retains the image, including through temporary registers and cycle slots.
+The literal test checks that equal low bits loaded at the wrong width fail
+and that the skipped branch cannot affect the verdict.
+
+All seven focused tests passed under forced SSA with the checker on QEMU
+ppc64le, riscv64 and loong64. An overlay disabling the production conversion
+predicate triggered binary32 diagnostics during lowering in the existing
+guest tests (240 POWER, 56 RISC-V, 56 LoongArch diagnostic lines, excluding
+constructed edges). The full tagged host compiler suite passed. This layer
+checks the transfer contract given the declared homes. Hardware execution
+remains the oracle for the encoding itself.
+
+## 2026-12-14 — Binary32 uses in the finalized SSA stream
+
+Online inserts bank changes at the end of the predecessor before its edge
+moves. Check the finalized stream shared by both SSA allocation paths so
+the check includes those definitions and their consumers. The frame walk
+tracks locations that may carry integer bits or a binary64 image. A join
+keeps evidence from either predecessor, including a loop backedge. A raw
+copy preserves the mark across registers and slots. Report a conflict at a
+binary32 FP use, since moving a native FP image through a GPR and back can
+be valid. An unknown incoming FP image is not evidence of a conflict.
+
+The first five malformed frame cases per target all passed undetected
+before this change. A separate overlay forced the online allocator's
+parameter conversions to use a 64-bit copy. The branch reproducer then
+failed in the finalized checker on ppc64le, riscv64 and loong64. The
+permanent test corrupts a decoded copy of the physical program after
+lowering and checks it again. The host tagged compiler suite passed, as
+did focused race runs with online allocation off and on. The new code
+is confined to nyanjit_alloc_check. It does not validate instruction
+encodings or infer type contracts for untyped ABI inputs.
+
+## 2026-12-14 — Binary32 extractions with integer-only consumers
+
+The finalized frame walk cannot distinguish a temporary raw copy from a
+typed integer result when no FP operation reads it again. For a selected
+FloatMove defining a 32-bit general value on ppc64le, riscv64 or loong64,
+check the actual instruction against the destination type and allocated
+registers. Both SSA allocators emit one physical FloatMove here. Keep the
+check at this boundary so raw temporaries and binary64 moves stay valid.
+Online records the first finding per block and reports it only after the
+entire allocation succeeds.
+
+A branch passing FAdd results to integer block parameters already had
+general copies from FP residency selection. Mutating only the edge planner
+left its listings unchanged. Widening the online emission instead changed
+all three listings to raw copies, accepted before this change and rejected
+afterward. The original listings were unchanged. A straight-line FAdd/Xor
+mutation failed under both allocators. Forcing a fallback after a faulty
+online block let the clean retry succeed on every target.
+
+TestAllocationCheckerBinary32Extract checks width, missing moves and wrong
+registers in both allocators. Focused race tests and untagged smoke tests
+passed with online allocation off and on. Eighteen focused tests per guest
+and mode passed under forced SSA and nyanjit_alloc_check in QEMU.
+
+## 2026-12-14 — Reducing the cost of Var home checks
+
+The amd64 many-vars-loop profile attributed essentially all sampled
+allocations to checkVarHomes and fmt.Sprintf. Defer slot and register
+names until a mismatch. The remaining hot path repeatedly looked up every
+home on each selected instruction. After 16 stable steps with at least 64
+Vars, index slot owners and check the owners of changed slots and changed
+Var tokens. Check register homes every time because the allowed register can
+change. Rebuild after a region or width change, fall back to scans on
+overlap and drop the mutable index from snapshots. Every modeled physical
+slot write after initialization must go through writeSlot.
+
+Core 5 on the arm64 host, GOMAXPROCS=1, forced optimized SSA, amd64 output,
+C external platform stack, sealed input. Six alternating process runs in
+forward and reverse order. Median Lower times in ms, excluding construction
+and listing. The base includes the binary32 checks. All listing hashes
+matched for each workload across the four builds.
+
+| Workload | Tagged base | Lazy diagnostics | Plus index | Untagged |
+| --- | ---: | ---: | ---: | ---: |
+| many-vars-loop 2000 | 2655.00 | 984.53 | 159.51 | 19.92 |
+| many-vars-loop 500 | 166.42 | 61.24 | 14.90 | 4.73 |
+| many-vars 500 | 2.489 | 2.457 | 2.486 | 1.365 |
+| deep-scopes 300 | 1.338 | 1.325 | 1.322 | 0.751 |
+| chain 500 | 0.5765 | 0.5752 | 0.5841 | 0.2051 |
+| small | 0.0780 | 0.0727 | 0.0726 | 0.0361 |
+
+For 2,000 Vars the index adds 48 allocations and 222,720 bytes over lazy
+diagnostics. Combined, allocations fell from 60,026,331 to 41,602 and
+allocated bytes from 657.4 MB to 54.7 MB. Chain regressed 1.3% with unchanged
+allocations. Indexing still leaves the live SSA scan in place. A scratch
+overlay compared the indexed and full verdict at every check on both loop
+sizes, many-vars, deep-scopes and focused tests. They agreed. Disabling slot
+invalidation made TestAllocationCheckerIndexedHomes/spill fail.
+
+## 2026-12-14 — Live SSA checks after indexing Var homes
+
+A ten-iteration profile of the tagged checker after indexing Var homes
+attributed 650 ms of 1.50 s to splitting the expected spill token and
+220 ms to live map iteration. Use a dense list with a membership bitmap
+(one bool per value) and remove a dead entry by moving the last live
+entry into its place. Check the replacement immediately. Memoize only
+the expected low word of single-token values, which is stable once split.
+Clear it on redefinition and drop the list and membership slice from
+snapshots. Every step still reads the current residency group and spill
+location, checks each resident register and compares every stored word.
+
+Core 5 on arm64, amd64 output, GOMAXPROCS=1, sealed C external platform
+stack inputs and forced SSA with nyanjit_alloc_check. Six alternating runs,
+reversing order. Median Lower time in ms. The base includes the Var home
+index. Each loop 2000 process averaged two lowers, so compare within this
+table. The shortcut bypassed part for unsplit scalars fitting a 64-bit
+word. The retained variant combines the dense list with the low-word cache
+and leaves part unchanged.
+
+| Workload | Base | Shortcut | Dense | Dense + shortcut | Dense + cache |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| many-vars-loop 2000 | 154.94 | 148.08 | 120.08 | 112.55 | 77.98 |
+| many-vars-loop 500 | 14.83 | 14.97 | 12.16 | 11.70 | 9.79 |
+| many-vars 500 | 2.263 | 2.286 | 1.955 | 1.924 | 1.880 |
+| deep-scopes 300 | 1.081 | 1.081 | 1.032 | 1.023 | 1.030 |
+| chain 500 | 0.562 | 0.562 | 0.442 | 0.441 | 0.438 |
+| small | 0.0716 | 0.0722 | 0.0680 | 0.0680 | 0.0683 |
+
+Small rose from 343 to 345 allocations but used 448 fewer bytes. Many-vars
+and deep-scopes used about 1.9 kB more per lower. Listing hashes agreed
+across all five builds and a verification overlay that recomputed each
+cached word. TestAllocationCheckerLiveSpillAfterRemoval caught a mutation
+that skipped the swapped-in entry on its first step after relocation.
+
+## 2026-12-14 — Scenario setup copies and the 386 time budget
+
+Scenario metadata only needs instruction and Var counts. Read both from
+the sealed program. Clone once per fault variant inside injectFaults, use
+slices.Insert for the splice and give SealOwned the resulting private
+program. This avoids copying the source before cloning again, allocating a
+temporary suffix and copying the entire variant again at sealing. No
+production changes or reductions in seeds, tiers or fault coverage.
+
+Compared with batch 13, four alternating pairs under QEMU 386 on little
+core 11 (GOMAXPROCS=1, verbose with SCENARIO_JSON) reduced median elapsed
+time for ^TestScenario from 15.917 to 15.217 s (-4.4%). Trace and Go-managed
+trace together went from 6.35 to 6.21 s and faults from 9.185 to 8.635 s.
+Both JSON summaries matched in every run. All runs had 144 programs, 360
+faults and 216 completions. The baseline full package timed out at 180 s
+in TestFrameTableOracle after logging the first arm64 tier. The November
+timing predates the expanded package. Trading trace seeds for time cannot
+compensate for the frame oracle.
+
+A scratch arm64 overlay generated the 144 variants with fixed addresses.
+The digest of serialized programs and fault sites matched, and source
+digests stayed unchanged after each injection. Two runs per version in
+ABBA order on core 15 (GOMAXPROCS=1, five iterations each) reduced setup
+per corpus from 97.41 to 56.45 MB and about 41,228 to 25,044 allocations.

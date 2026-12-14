@@ -44,8 +44,7 @@ func scenarioProgram18(seed int64, size int, env scenarioEnv) (*ir.SealedProgram
 	b.Return(b.Concat(lo, hi))
 	p, err := b.Finish()
 	if err == nil {
-		raw := p.Clone()
-		meta.Instructions, meta.Vars = len(raw.Instructions), len(raw.Variables)
+		meta.Instructions, meta.Vars = p.Len(), len(p.Variables())
 	}
 	return p, meta, err
 }

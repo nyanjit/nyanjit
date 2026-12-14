@@ -60,11 +60,11 @@ func TestScenarioFaults(t *testing.T) {
 			}
 			rng := rand.New(rand.NewSource(seed*7919 + int64(shape)))
 			for variant := range variants {
-				q, sites, ok := injectFaults(p.Clone(), rng, 1+rng.Intn(4), uint64(page), uint64(guard))
+				q, sites, ok := injectFaults(p, rng, 1+rng.Intn(4), uint64(page), uint64(guard))
 				if !ok {
 					continue
 				}
-				sealed, err := ir.Seal(q)
+				sealed, err := ir.SealOwned(q)
 				if err != nil {
 					t.Fatalf("shape%d seed%d variant%d: the injected program is invalid: %v", shape, seed, variant, err)
 				}

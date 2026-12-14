@@ -20,6 +20,7 @@ var onlineAllocation = os.Getenv("NYANJIT_INTERNAL_ONLINE_ALLOCATION") == "1"
 // onlineSetup is what allocateAndEmitMode has computed when it hands an
 // eligible program to allocateOnline.
 type onlineSetup struct {
+	images      onlineImageCheck
 	program     machineProgram
 	target      machineTarget
 	emitter     machineEmitter
@@ -753,7 +754,11 @@ func allocateOnline(s *onlineSetup) (output physicalProgram, workspace int, writ
 	if err := walkOnline(s, w, &homes); err != nil {
 		return fail(err)
 	}
-	return finishOnline(s, w, &homes)
+	output, workspace, writes, taken, err = finishOnline(s, w, &homes)
+	if allocationCheckEnabled && taken && err == nil {
+		err = s.imageError()
+	}
+	return output, workspace, writes, taken, err
 }
 
 // walkOnline walks s.program's instructions, the final position excepted,
@@ -893,8 +898,15 @@ func walkOnline(s *onlineSetup, a onlineWalk, homes *onlineHomePlan) error {
 					return reg
 				}
 			}
+			start := 0
+			if allocationCheckEnabled && ins.Op == machine.SelectedFloatMove {
+				start = len(emitter.(*physicalEmitter).machineStream().Instructions())
+			}
 			if err := emitSelectedOperation(emitter, target, p.Values, ins, dst, inputRegs, selectFromFlags, written, floatOperand); err != nil {
 				return err
+			}
+			if allocationCheckEnabled && ins.Op == machine.SelectedFloatMove {
+				s.checkExtract(start, ins.Dst, dst, inputRegs[0])
 			}
 			if !backend.IsVectorRegister(dst) && (ins.Op != mMove || dst != inputRegs[0]) {
 				written[dst] = true

@@ -1737,11 +1737,15 @@ scenario package" and `.agents/docs/test-scenarios-plan.md`.
 
 - [x] Check two-word ABI moves in `finishPair` after the allocation walk and
   destructive x86 OpBinary overlap on 386 and amd64. (2026-12-14)
-- [ ] Check binary32 values in 64-bit FP registers (riscv64 NaN-boxing,
-  the ppc64le single format, the loong64 upper word). The allocation checker
-  missed the 2026-11-15 edge bug on all three targets (0 findings on the
-  listing corpus) and caught only the scratch clobber in the first fix
-  (46 findings). Only `instrument/irconform` caught the planted fault.
+- [x] Check binary32 representation on direct SSA edges for riscv64,
+  ppc64le and loong64. The tagged checker now detects the missing conversion
+  from the 2026-11-15 edge bug in the guest execution suites. (2026-12-14)
+- [x] Check for incompatible binary32 images reaching FP instructions
+  inside finalized SSA blocks and across online transfers. Exercise both
+  allocators with a branch that passes integers to FP parameters. (2026-12-14)
+- [x] Check selected binary32 FP-to-integer transfers before SSA types
+  disappear, including online transfers to integer-only consumers. Ignore
+  findings from discarded online control allocations. (2026-12-14)
 - [x] New `compile/scenariofuzz` shapes 17-21: an entry canary for callee-saved
   GPRs and FPRs, two-word results, 8- and 16-bit arithmetic fed by wide values,
   a constant Var set while its old value is live, and binary32 values and
@@ -1750,11 +1754,21 @@ scenario package" and `.agents/docs/test-scenarios-plan.md`.
 - [ ] Shape 17 cannot reach the optimized tier's FP callee-saved handling. The
   optimized FP pools hold only volatile FPRs, and its only FP save and restore
   (ABI C entries in `ContextGoManaged`) has no test caller that reads FPRs.
-- [ ] The 386 default `go test ./compile/scenariofuzz` is the slowest target
-  (14.1-14.4 s under QEMU on a little core, against a 15 s budget). Shape 8 is
-  where to trade seeds if the budget tightens.
-- [ ] The checker's cost when enabled: 2.4x median, 311x worst
-  (amd64 `many-vars-loop`, 8.9 ms to 2.8 s, 60 M allocations).
+- [x] Reduce scenario setup copies while retaining every seed. Four
+  alternating QEMU 386 pairs reduced median `^TestScenario` elapsed time
+  from 15.92 s to 15.22 s on a little core. (2026-12-14)
+- [ ] Revisit the 15 s budget for `go test ./compile/scenariofuzz` on 386.
+  The two trace suites took 6.21 s combined and fault injection took 8.64 s.
+  The full QEMU run timed out in the six-target frame oracle after 180 s.
+  Track these workloads separately before changing seed counts. Cutting
+  shape 8 trace seeds alone cannot bring the package under budget.
+- [x] Reduce the tagged checker's many-vars-loop cost. On amd64 output
+  with 2,000 Vars, six alternating runs reduced median lowering time from
+  2,655 ms to 160 ms and allocations from 60.0 M to 41.6 k. The untagged
+  reference took 19.9 ms. See JOURNAL for controls. (2026-12-14)
+- [x] Reduce the remaining live SSA scan cost in the tagged checker.
+  A dense live list and memoized expected spill word reduced the 2,000-Var
+  loop from 155 ms to 78 ms in a separate alternating run. (2026-12-14)
 - [ ] Outside the checker's model: flags, store effects, slot aliasing after
   encoding, encoders and `Stream` rewrites, the Online allocator, 386 paired and
   vector operand reads, baseline SSA/Var identity, and the obligations it still

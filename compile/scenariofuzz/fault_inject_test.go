@@ -12,6 +12,7 @@ package scenariofuzz
 
 import (
 	"math/rand"
+	"slices"
 
 	"github.com/nyanjit/nyanjit/ir"
 )
@@ -39,7 +40,7 @@ func faultFaults(address uint64, bytes int, guard uint64) bool {
 
 // injectFaults returns a copy of p with up to n guarded accesses, and
 // whether it injected any.
-func injectFaults(p *ir.Program, rng *rand.Rand, n int, good, guard uint64) (*ir.Program, []faultSite, bool) {
+func injectFaults(p *ir.SealedProgram, rng *rand.Rand, n int, good, guard uint64) (*ir.Program, []faultSite, bool) {
 	q := p.Clone()
 	if q.Control == nil {
 		q.Control = &ir.Control{Labels: []bool{true}, LabelScopes: []int{0}, Params: []int{0}, ParamBits: [][]uint8{nil},
@@ -228,7 +229,7 @@ func (f *faultInjector) inject(step, q int, returns []ir.Type) {
 	}
 	k := len(code)
 	f.renumber(step, q, k)
-	p.Instructions = append(p.Instructions[:q], append(code, p.Instructions[q:]...)...)
+	p.Instructions = slices.Insert(p.Instructions, q, code...)
 	// The split: the access's block keeps the labels and the leaves before
 	// q, the continuation the rest and the terminator.
 	labels := len(p.Control.Labels)

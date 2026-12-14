@@ -942,6 +942,13 @@ func allocateOnlineControl(e *Emitter, options compileOptions, kind emissionKind
 			}
 		}
 	}
+	if allocationCheckEnabled {
+		for k := range steps {
+			if err := steps[k].setup.imageError(); err != nil {
+				return onlineControl{}, false, err
+			}
+		}
+	}
 	for k := range steps {
 		x := &steps[k]
 		record(x.id, &x.setup.program, x.physical, x.homes, x.pairs)

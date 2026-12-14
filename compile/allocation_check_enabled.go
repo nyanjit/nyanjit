@@ -26,7 +26,8 @@ const allocationCheckEnabled = true
 // oracles' responsibility.
 //
 // A separate check covers the final moves in finishPair.
-// Width tokens do not prove binary32 register
+// Direct edges separately track binary32 images. Within a block,
+// width tokens do not prove binary32 register
 // representation: a 64-bit literal can satisfy a 32-bit use without proving
 // riscv64 NaN-boxing or ppc64le's single-precision format in a 64-bit FPR.
 // Residency and home metadata still supply obligations. Flags, memory effects,
@@ -34,6 +35,9 @@ const allocationCheckEnabled = true
 // checking covers frames/storage, not full SSA/Var identity, and Online and
 // specialized paired386/vector operand reads remain incomplete.
 type allocationChecker struct {
+	stableSteps int
+
+	homeChecks     *allocationHomeChecks
 	loopHomes      *loopConstantHomes
 	loopRestores   uint64
 	literalTokens  map[string]uint64
@@ -62,7 +66,8 @@ type allocationChecker struct {
 	slots          map[int]uint64
 	incoming       map[int]uint64
 	values         [][]uint64
-	live           map[int]bool
+	live           []liveValue
+	liveSet        []bool
 	homes          map[int][]uint64
 	constants      map[uint64]uint64
 	constantValues map[uint64]uint64
@@ -87,7 +92,7 @@ var allocationCheckTotals struct {
 }
 
 func newAllocationChecker(p machineProgram, t machineTarget, e *physicalEmitter, a *regalloc.Residency) *allocationChecker {
-	c := &allocationChecker{entryHomes: map[int]exportLocation{}, live: map[int]bool{}, widths: map[uint64]uint8{}, program: p, homePlan: p.HomePlan, target: t, emitter: e, alloc: a, slots: map[int]uint64{}, incoming: map[int]uint64{}, homes: map[int][]uint64{}, constants: map[uint64]uint64{}, symbols: map[string]uint64{}, values: make([][]uint64, len(p.Values)), cursor: len(e.machineStream().Instructions())}
+	c := &allocationChecker{entryHomes: map[int]exportLocation{}, widths: map[uint64]uint8{}, program: p, homePlan: p.HomePlan, target: t, emitter: e, alloc: a, slots: map[int]uint64{}, incoming: map[int]uint64{}, homes: map[int][]uint64{}, constants: map[uint64]uint64{}, symbols: map[string]uint64{}, values: make([][]uint64, len(p.Values)), cursor: len(e.machineStream().Instructions())}
 	allocationCheckTotals.blocks.Add(1)
 	entryRegs := map[int]int{}
 	for id, v := range p.Values {
@@ -136,7 +141,7 @@ func newAllocationChecker(p machineProgram, t machineTarget, e *physicalEmitter,
 			continue
 		}
 		c.values[id] = make([]uint64, words)
-		c.live[id] = true
+		c.addLive(id)
 		for k := range words {
 			tok := uint64(0)
 			if k < int(g.Words) {
@@ -301,6 +306,24 @@ func (c *allocationChecker) token(id, word int) uint64 {
 	}
 	return c.values[id][word]
 }
+
+// The low word of a token is stable once split, including when
+// a later alias narrows its width. Keep only the expected word. The
+// backing slot and register still need checking on every step.
+type liveValue struct {
+	id  int
+	low uint64
+}
+
+func (c *allocationChecker) addLive(id int) {
+	if c.liveSet == nil {
+		c.liveSet = make([]bool, len(c.values))
+	}
+	if !c.liveSet[id] {
+		c.liveSet[id] = true
+		c.live = append(c.live, liveValue{id: id})
+	}
+}
 func (c *allocationChecker) flush(region, allowed int) error {
 	if c.err != nil {
 		return c.err
@@ -343,14 +366,12 @@ func (c *allocationChecker) flush(region, allowed int) error {
 				want = c.part(c.token(ins.A, 0), k)
 			}
 			got := c.slots[h.Slot+k]
-			where := fmt.Sprintf("slot %d", h.Slot+k)
 			if h.Register >= 0 {
 				got = c.regs[physReg(h.Register)]
-				where = c.target.RegisterName(physReg(h.Register))
 				want = c.token(ins.A, 0)
 			}
 			if want != 0 && want != got {
-				return c.fail(where, fmt.Sprintf("new Var %d word %d", ins.Variable, k), want, got)
+				return c.fail(c.homeName(h, k), fmt.Sprintf("new Var %d word %d", ins.Variable, k), want, got)
 			}
 			ts[k] = got
 			if h.Register >= 0 && backend.IsVectorRegister(physReg(h.Register)) {
@@ -359,6 +380,13 @@ func (c *allocationChecker) flush(region, allowed int) error {
 		}
 		off := int(ins.Imm) * int(64/c.target.RegisterBits())
 		old := c.homes[ins.Variable]
+		if c.homeChecks != nil {
+			if len(old) < off+words {
+				c.homeChecks = nil
+			} else {
+				c.homeChecks.pending = append(c.homeChecks.pending, ins.Variable)
+			}
+		}
 		for len(old) < off+words {
 			old = append(old, 0)
 		}
@@ -371,13 +399,23 @@ func (c *allocationChecker) flush(region, allowed int) error {
 	}
 	// Old SSA obligations are checked before a new definition is bound. Merely
 	// having a spill copy does not license corruption of a resident register.
-	for id := range c.live {
-		ts := c.values[id]
+	for i := 0; i < len(c.live); {
+		v := &c.live[i]
+		id := v.id
 		if c.alloc.Remaining(id) == 0 {
-			delete(c.live, id)
+			c.liveSet[id] = false
+			last := len(c.live) - 1
+			c.live[i] = c.live[last]
+			c.live = c.live[:last]
 			continue
 		}
-		if id == ins.Dst || len(ts) == 0 || c.alloc.Remaining(id) == 0 {
+		i++
+		ts := c.values[id]
+		if id == ins.Dst {
+			v.low = 0
+			continue
+		}
+		if len(ts) == 0 {
 			continue
 		}
 		g := c.alloc.Group(id)
@@ -394,7 +432,14 @@ func (c *allocationChecker) flush(region, allowed int) error {
 			for k := range int(loc.SlotWords) {
 				want := ts[min(k, len(ts)-1)]
 				if len(ts) == 1 {
-					want = c.part(ts[0], k)
+					if k == 0 {
+						if v.low == 0 {
+							v.low = c.part(ts[0], 0)
+						}
+						want = v.low
+					} else {
+						want = c.part(ts[0], k)
+					}
 				}
 				if got := c.slots[loc.Slot+k]; want != 0 && got != want {
 					return c.fail(fmt.Sprintf("slot %d", loc.Slot+k), fmt.Sprintf("live SSA v%d word %d", id, k), want, got)
@@ -442,53 +487,124 @@ func (c *allocationChecker) flush(region, allowed int) error {
 			}
 			c.values[ins.Dst] = ts
 			if c.alloc.Remaining(ins.Dst) > 0 {
-				c.live[ins.Dst] = true
+				c.addLive(ins.Dst)
 			}
 		}
 	}
 	for _, id := range ins.InputsInto(nil) {
 		if c.alloc.Remaining(id) > 0 && len(c.values[id]) > 0 {
-			c.live[id] = true
+			c.addLive(id)
 		}
 	}
 	return c.checkVarHomes(c.program.HomePlan, region, allowed)
 }
 
-// checkVarHomes checks that every Var home of region, except the register
-// allowed, holds the Var's token.
+// While the region and home widths stay fixed, only writes to a slot
+// or a Var can change a verified slot obligation. Register homes are
+// always checked, including a previously allowed register.
+type allocationHomeChecks struct {
+	plan      *machine.HomePlan
+	region    int
+	owners    map[int]int
+	registers int
+	pending   []int
+}
+
+func (c *allocationChecker) writeSlot(slot int, token uint64) {
+	c.slots[slot] = token
+	if h := c.homeChecks; h != nil {
+		if id, ok := h.owners[slot]; ok {
+			h.pending = append(h.pending, id)
+		}
+	}
+}
+
 func (c *allocationChecker) checkVarHomes(plan *machine.HomePlan, region, allowed int) error {
-	if plan != nil {
-		for id, ts := range c.homes {
-			h, ok := plan.Lookup(region, id)
-			if !ok {
-				continue
-			}
-			if h.Register >= 0 && h.Register == allowed {
-				continue
-			}
-			for k, t := range ts {
-				if t == 0 {
-					continue
+	if h := c.homeChecks; h != nil && h.plan == plan && h.region == region {
+		for _, id := range h.pending {
+			if home, ok := plan.Lookup(region, id); ok {
+				if err := c.checkVarHome(id, home, c.homes[id], allowed); err != nil {
+					return err
 				}
-				got := c.slots[h.Slot+k]
-				where := fmt.Sprintf("slot %d", h.Slot+k)
-				if h.Register >= 0 {
-					if k != 0 {
+			}
+		}
+		h.pending = h.pending[:h.registers]
+		return nil
+	}
+	c.homeChecks = nil
+	if plan == nil {
+		return nil
+	}
+	var index *allocationHomeChecks
+	// Short regions (notably deeply nested scopes) rarely amortize
+	// building an index. Count consecutive checks without a transition.
+	if region != c.pendingRegion || !c.started {
+		c.stableSteps = 0
+	} else {
+		c.stableSteps++
+	}
+	if len(c.homes) >= 64 && c.stableSteps >= 16 {
+		c.stableSteps = 0
+		index = &allocationHomeChecks{plan: plan, region: region, owners: make(map[int]int, len(c.homes))}
+	}
+	for id, ts := range c.homes {
+		h, ok := plan.Lookup(region, id)
+		if !ok {
+			continue
+		}
+		if err := c.checkVarHome(id, h, ts, allowed); err != nil {
+			return err
+		}
+		if index != nil {
+			if h.Register >= 0 {
+				index.pending = append(index.pending, id)
+				index.registers++
+			} else {
+				for k := range ts {
+					slot := h.Slot + k
+					// Do not assume a one-to-one home layout when checking it.
+					if _, shared := index.owners[slot]; shared {
+						index = nil
 						break
 					}
-					got = c.regs[physReg(h.Register)]
-					if backend.IsVectorRegister(physReg(h.Register)) {
-						t = c.combine(ts)
-					}
-					where = c.target.RegisterName(physReg(h.Register))
-				}
-				if got != t {
-					return c.fail(where, fmt.Sprintf("Var %d part %d", id, k), t, got)
+					index.owners[slot] = id
 				}
 			}
 		}
 	}
+	c.homeChecks = index
 	return nil
+}
+
+func (c *allocationChecker) checkVarHome(id int, h machine.Home, ts []uint64, allowed int) error {
+	if h.Register >= 0 {
+		if h.Register == allowed || len(ts) == 0 || ts[0] == 0 {
+			return nil
+		}
+		want := ts[0]
+		if backend.IsVectorRegister(physReg(h.Register)) {
+			want = c.combine(ts)
+		}
+		if got := c.regs[physReg(h.Register)]; got != want {
+			return c.fail(c.homeName(h, 0), fmt.Sprintf("Var %d part 0", id), want, got)
+		}
+		return nil
+	}
+	for k, t := range ts {
+		if t != 0 {
+			if got := c.slots[h.Slot+k]; got != t {
+				return c.fail(c.homeName(h, k), fmt.Sprintf("Var %d part %d", id, k), t, got)
+			}
+		}
+	}
+	return nil
+}
+
+func (c *allocationChecker) homeName(h machine.Home, word int) string {
+	if h.Register >= 0 {
+		return c.target.RegisterName(physReg(h.Register))
+	}
+	return fmt.Sprintf("slot %d", h.Slot+word)
 }
 
 func (c *allocationChecker) physical(p machine.Instruction) error {
@@ -563,7 +679,7 @@ func (c *allocationChecker) physical(p machine.Instruction) error {
 	case machine.OpSpill, machine.OpFloatSpill, machine.OpVectorSpill, machine.OpSaveCFloat, machine.OpSaveCVector:
 		n := spillSlotWords(p.Op, p.Bits, int(c.target.RegisterBits()))
 		for k := range n {
-			c.slots[p.Slot+k] = c.part(c.transfer(c.regs[p.A], allocationTransferWidth(p, c.target.RegisterBits())), k)
+			c.writeSlot(p.Slot+k, c.part(c.transfer(c.regs[p.A], allocationTransferWidth(p, c.target.RegisterBits())), k))
 		}
 		return nil
 	case machine.OpReload, machine.OpFloatReload, machine.OpVectorReload, machine.OpRestoreCFloat, machine.OpRestoreCVector:
@@ -646,7 +762,7 @@ func (c *allocationChecker) physical(p machine.Instruction) error {
 		return nil
 	case machine.OpSaveLink:
 		if r, ok := c.target.ReturnAddress().GeneralRegister(); ok {
-			c.slots[p.Slot] = c.regs[r]
+			c.writeSlot(p.Slot, c.regs[r])
 		}
 		return nil
 	case machine.OpRestoreLink:
@@ -863,6 +979,7 @@ func (m *allocationMoverCheck) checkGroup(id int, g regalloc.Group) {
 // outgoing edge to establish the target's formal homes is the join rule: all
 // predecessors must satisfy the same label-parameter obligations.
 type allocationEdgeChecker struct {
+	images                *edgeImages
 	vm                    *allocationChecker
 	ids, registers, slots []int
 	words                 []uint8
@@ -872,6 +989,7 @@ type allocationEdgeChecker struct {
 func newAllocationEdgeChecker(t machineTarget, e *physicalEmitter, ids []int, homes map[int]exportLocation, slots map[int]int, registers, destSlots []int, words []uint8) *allocationEdgeChecker {
 	vm := &allocationChecker{target: t, emitter: e, slots: map[int]uint64{}, incoming: map[int]uint64{}, constants: map[uint64]uint64{}, symbols: map[string]uint64{}, cursor: len(e.machineStream().Instructions())}
 	out := &allocationEdgeChecker{vm: vm, ids: ids, registers: registers, slots: destSlots, words: words, expected: make([][]uint64, len(ids))}
+	out.seedImages(homes)
 	byID := map[int][]uint64{}
 	for i, id := range ids {
 		h, ok := homes[id]
@@ -932,7 +1050,16 @@ func (e *allocationEdgeChecker) catchUp() error {
 	if e == nil {
 		return nil
 	}
-	return e.vm.advance()
+	start := e.vm.cursor
+	if err := e.vm.advance(); err != nil {
+		return err
+	}
+	if e.images != nil {
+		for _, ins := range e.vm.emitter.machineStream().Instructions()[start:e.vm.cursor] {
+			e.images.step(ins)
+		}
+	}
+	return nil
 }
 
 // skip passes over the code emitted since the last call, which this edge's
@@ -944,7 +1071,7 @@ func (e *allocationEdgeChecker) skip() {
 }
 
 func (e *allocationEdgeChecker) end() error {
-	if err := e.vm.advance(); err != nil {
+	if err := e.catchUp(); err != nil {
 		return err
 	}
 	// Edges stay in one scope region and edge code writes no Var home.
@@ -972,7 +1099,7 @@ func (e *allocationEdgeChecker) end() error {
 			}
 		}
 	}
-	return nil
+	return e.checkImages()
 }
 
 func (c *allocationChecker) cycle(available, live, keepers int, temporary bool) {

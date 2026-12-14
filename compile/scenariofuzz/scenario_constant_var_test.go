@@ -87,8 +87,7 @@ func scenarioCall2021(b *n.Builder, ctx n.Value, env scenarioEnv, which int, val
 func scenarioFinish2021(b *n.Builder, meta scenarioMeta) (*ir.SealedProgram, scenarioMeta, error) {
 	p, err := b.Finish()
 	if err == nil {
-		raw := p.Clone()
-		meta.Instructions, meta.Vars = len(raw.Instructions), len(raw.Variables)
+		meta.Instructions, meta.Vars = p.Len(), len(p.Variables())
 	}
 	return p, meta, err
 }

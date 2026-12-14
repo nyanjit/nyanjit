@@ -190,8 +190,14 @@ See JOURNAL "Allocation checker and test-only scenario package".
 
 See JOURNAL "binary32 edge transfers to integer homes; scenario shapes 17-21".
 - **Delivered:** shapes 17-21 in `compile/scenariofuzz`, in the default run.
-  The default run stays under 15 s per target (386 under QEMU is the slowest,
-  at about 14.4 s).
+  At the time, the default run stayed under 15 s per target (386 under
+  QEMU was the slowest at about 14.4 s). The package now also runs fault
+  injection and the frame oracle. For timing comparisons on a compiled
+  guest test binary, separate the trace suites with
+  `-test.run '^TestScenarioTrace(GoManaged)?$'`, fault injection with
+  `-test.run '^TestScenarioFaults$'`, and the frame tests with
+  `-test.run '^TestFrameTableOracle'`. Keep the unfiltered package run
+  for coverage.
 - **Held-out score** (G01-G13, 11 that change code):
   - old shapes alone: 5;
   - the default run with shapes 17-21: 11 (G11 only by a crash);
