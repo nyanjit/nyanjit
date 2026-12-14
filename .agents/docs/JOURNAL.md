@@ -14305,3 +14305,26 @@ The digest of serialized programs and fault sites matched, and source
 digests stayed unchanged after each injection. Two runs per version in
 ABBA order on core 15 (GOMAXPROCS=1, five iterations each) reduced setup
 per corpus from 97.41 to 56.45 MB and about 41,228 to 25,044 allocations.
+
+## 2026-12-14 — Managed C entry floating-point canary
+
+Shape 17 exercises foreign C and managed Go entries. TestManagedCEntrySavedFP
+adds the missing managed C entry with a Go call. The existing savedprobe
+caller seeds and checks the C register file. Its test-only Go assembly
+callee ClobberFP loads the argument into every C-preserved FPR and returns
+the argument plus one. CallGo requires a valid Go target, so a raw mapped
+C stub cannot stand in for the callee.
+
+An early default-build probe passed once on every target. Over 20 repeats,
+one ppc64le SSA run changed R20-R23, R31 and R2. The split slow path can
+run before the saves even after stack pre-growth, and the report permits
+clobbers there. The test uses nyanjit_no_split_prologue to check the
+unconditional preservation contract. The arm64 CI step requires a named
+pass so a missing test cannot silently succeed.
+
+Native arm64 and QEMU riscv64, loong64 and ppc64le passed 30 repetitions
+each at baseline, optimized and forced SSA. Assembly vet and existing
+call-effect saved-register tests passed. Scratch overlays removed FP
+preservation from the shared engine and omitted SSA restores. Each of
+the 12 combinations still returned 6 but reported the full changed FPR
+set (8, 12, 8 and 18 registers respectively).

@@ -1751,9 +1751,10 @@ scenario package" and `.agents/docs/test-scenarios-plan.md`.
   a constant Var set while its old value is live, and binary32 values and
   constants under FP register pressure. On the held-out faults G01-G13 the
   default run went from 5 of 11 to 11 of 11. (2026-11-16)
-- [ ] Shape 17 cannot reach the optimized tier's FP callee-saved handling. The
-  optimized FP pools hold only volatile FPRs, and its only FP save and restore
-  (ABI C entries in `ContextGoManaged`) has no test caller that reads FPRs.
+- [x] Complement shape 17 with a managed C entry caller that reads all
+  C-preserved FPRs after a Go call at both tiers and through forced SSA.
+  TestManagedCEntrySavedFP runs with nyanjit_no_split_prologue to isolate
+  the entry saves from the stack growth path. (2026-12-14)
 - [x] Reduce scenario setup copies while retaining every seed. Four
   alternating QEMU 386 pairs reduced median `^TestScenario` elapsed time
   from 15.92 s to 15.22 s on a little core. (2026-12-14)

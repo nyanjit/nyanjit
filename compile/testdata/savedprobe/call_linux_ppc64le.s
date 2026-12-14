@@ -113,3 +113,27 @@ called:
 	MOVD 328(R11), g
 	MOVD R3, ret+24(FP)
 	RET
+
+TEXT ·ClobberFP(SB),NOSPLIT,$0-16
+	FMOVD arg+0(FP), F14
+	FMOVD arg+0(FP), F15
+	FMOVD arg+0(FP), F16
+	FMOVD arg+0(FP), F17
+	FMOVD arg+0(FP), F18
+	FMOVD arg+0(FP), F19
+	FMOVD arg+0(FP), F20
+	FMOVD arg+0(FP), F21
+	FMOVD arg+0(FP), F22
+	FMOVD arg+0(FP), F23
+	FMOVD arg+0(FP), F24
+	FMOVD arg+0(FP), F25
+	FMOVD arg+0(FP), F26
+	FMOVD arg+0(FP), F27
+	FMOVD arg+0(FP), F28
+	FMOVD arg+0(FP), F29
+	FMOVD arg+0(FP), F30
+	FMOVD arg+0(FP), F31
+	MOVD arg+0(FP), R3
+	ADD $1, R3
+	MOVD R3, ret+8(FP)
+	RET

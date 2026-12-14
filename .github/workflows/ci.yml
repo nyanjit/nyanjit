@@ -65,6 +65,12 @@ jobs:
             backend/go.sum
             examples/snake_termbox/go.sum
       - run: go test ./...
+      - name: Check managed C entry FP preservation
+        if: matrix.runner == 'ubuntu-24.04-arm'
+        shell: bash
+        run: |
+          go test -tags=nyanjit_no_split_prologue ./compile -run '^TestManagedCEntrySavedFP$' -count=1 -v |
+            grep '^--- PASS: TestManagedCEntrySavedFP '
       - run: go -C backend test ./...
       - run: go -C examples/snake_termbox test ./...
       # The workspace (go.work) can hide a missing requirement. Each module

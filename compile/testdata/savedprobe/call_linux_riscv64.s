@@ -72,3 +72,21 @@ TEXT ·Call(SB),NOSPLIT,$16-32
 	MOV 232(X5), TP
 	MOV X10, ret+24(FP)
 	RET
+
+TEXT ·ClobberFP(SB),NOSPLIT,$0-16
+	MOVD arg+0(FP), F8
+	MOVD arg+0(FP), F9
+	MOVD arg+0(FP), F18
+	MOVD arg+0(FP), F19
+	MOVD arg+0(FP), F20
+	MOVD arg+0(FP), F21
+	MOVD arg+0(FP), F22
+	MOVD arg+0(FP), F23
+	MOVD arg+0(FP), F24
+	MOVD arg+0(FP), F25
+	MOVD arg+0(FP), F26
+	MOVD arg+0(FP), F27
+	MOV arg+0(FP), X10
+	ADD $1, X10
+	MOV X10, ret+8(FP)
+	RET

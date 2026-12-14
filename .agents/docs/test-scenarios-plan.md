@@ -77,7 +77,12 @@ measured bar for "broad enough" before the allocation layer is redesigned.
 17. **Entry canary.** Callee-saved GPRs and FPRs hold distinct values on entry
     and must hold them on return, across calls and spills. FPRs are reached in
     the baseline tier only: the optimized tier keeps no value in a
-    callee-saved FPR.
+    callee-saved FPR. The complementary test for the managed C entry
+    uses a Go callee that overwrites every C-preserved FPR. Run
+    `go test -tags=nyanjit_no_split_prologue ./compile -run '^TestManagedCEntrySavedFP$' -v`
+    on Linux arm64, riscv64, loong64 or ppc64le. The no-split build
+    isolates entry saves from clobbers allowed before the saves on the
+    stack growth path. Linux x86 has no C-preserved FPRs.
 18. **Two-word results.** Results from SSA values and Vars, with the words in
     each other's ABI registers before the return.
 19. **Narrow arithmetic.** 8- and 16-bit add, sub, mul, shifts and compares,
