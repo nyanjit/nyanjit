@@ -127,25 +127,25 @@ func (e *ByteAssembler) Atomic(ins machine.Instruction) error {
 	reg := func(x backend.Register) uint32 { return uint32(x) }
 	rrr := func(code uint32, name string, rd, rj, rk backend.Register) {
 		e.emit(code | reg(rk)<<10 | reg(rj)<<5 | reg(rd))
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("%s %s, %s, %s", name, registerSpelling(rd), registerSpelling(rj), registerSpelling(rk))
 		}
 	}
 	imm12 := func(code uint32, name string, rd, rj backend.Register, v int64) {
 		e.emit(code | (uint32(v)&0xfff)<<10 | reg(rj)<<5 | reg(rd))
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("%s %s, %s, %d", name, registerSpelling(rd), registerSpelling(rj), v)
 		}
 	}
 	shiftImm := func(code uint32, name string, rd, rj backend.Register, n uint32) {
 		e.emit(code | n<<10 | reg(rj)<<5 | reg(rd))
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("%s %s, %s, %d", name, registerSpelling(rd), registerSpelling(rj), n)
 		}
 	}
 	dbar := func() {
 		e.emit(0x38720000)
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("dbar 0")
 		}
 	}
@@ -153,14 +153,14 @@ func (e *ByteAssembler) Atomic(ins machine.Instruction) error {
 	// linked emits ll/sc (2RI14 with a zero offset).
 	linked := func(code uint32, name string, rd, rj backend.Register) {
 		e.emit(code | reg(rj)<<5 | reg(rd))
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("%s %s, %s, 0", name, registerSpelling(rd), registerSpelling(rj))
 		}
 	}
 	// bne branches forward to a later index, which land patches.
 	bne := func(rj, rd backend.Register) int {
 		e.emit(0x5c000000 | reg(rj)<<5 | reg(rd))
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("bne %s, %s, 0x%x", registerSpelling(rj), registerSpelling(rd))
 		}
 		return len(e.plan) - 1
@@ -176,7 +176,7 @@ func (e *ByteAssembler) Atomic(ins machine.Instruction) error {
 	beqz := func(rj backend.Register, loop int) {
 		v := uint32(loop - len(e.plan))
 		e.emit(0x40000000 | (v&0xffff)<<10 | reg(rj)<<5 | (v >> 16 & 31))
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("beqz %s, 0x%x", registerSpelling(rj), pcOf(loop))
 		}
 	}
@@ -186,7 +186,7 @@ func (e *ByteAssembler) Atomic(ins machine.Instruction) error {
 			return
 		}
 		e.emit(0x14000000 | 0x10<<5 | reg(rd))
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("lu12i.w %s, 0x10", registerSpelling(rd))
 		}
 		imm12(0x02800000, "addi.w", rd, rd, -1)
@@ -244,7 +244,7 @@ func (e *ByteAssembler) Atomic(ins machine.Instruction) error {
 			dbar()
 			if w == 32 {
 				e.emit(0x00c00000 | 31<<16 | 12<<5 | reg(d))
-				if !e.sizeOnly {
+				if e.listing {
 					e.describe("bstrpick.d %s, r12, 31, 0", registerSpelling(d))
 				}
 			} else {
@@ -283,12 +283,12 @@ func (e *ByteAssembler) Atomic(ins machine.Instruction) error {
 			name += ".w"
 		}
 		e.emit(code | reg(c)<<10 | reg(a)<<5 | reg(d))
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("%s %s, %s, %s", name, registerSpelling(d), registerSpelling(c), registerSpelling(a))
 		}
 		if w == 32 {
 			e.emit(0x00c00000 | 31<<16 | reg(d)<<5 | reg(d))
-			if !e.sizeOnly {
+			if e.listing {
 				e.describe("bstrpick.d %s, %s, 31, 0", registerSpelling(d), registerSpelling(d))
 			}
 		}
@@ -310,12 +310,12 @@ func (e *ByteAssembler) Atomic(ins machine.Instruction) error {
 		code := map[op.Opcode]uint32{op.OpAtomicAnd: 0x386b0000, op.OpAtomicOr: 0x386c0000, op.OpAtomicXor: 0x386d0000}[ins.Arithmetic]
 		name := map[op.Opcode]string{op.OpAtomicAnd: "amand_db.w", op.OpAtomicOr: "amor_db.w", op.OpAtomicXor: "amxor_db.w"}[ins.Arithmetic]
 		e.emit(code | 12<<10 | 19<<5 | reg(d))
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("%s %s, r12, r19", name, registerSpelling(d))
 		}
 		srlw(d, d, 20)
 		e.emit(0x00c00000 | uint32(w-1)<<16 | reg(d)<<5 | reg(d))
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("bstrpick.d %s, %s, %d, 0", registerSpelling(d), registerSpelling(d), w-1)
 		}
 	default:

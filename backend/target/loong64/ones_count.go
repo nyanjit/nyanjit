@@ -24,15 +24,15 @@ func (e *ByteAssembler) OnesCount(w uint8, d, s backend.Register) {
 		return
 	}
 	e.emit(0x452a<<10 | uint32(s)<<5)
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("movgr2fr.d %s, %s", registerSpelling(uint32(fieldFP)<<5), registerSpelling(s))
 	}
 	e.emit(0x729c2c00)
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("vpcnt.d %s, %s", registerSpelling(uint32(fieldVR)<<5), registerSpelling(uint32(fieldVR)<<5))
 	}
 	e.emit(0x452e<<10 | uint32(d))
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("movfr2gr.d %s, %s", registerSpelling(d), registerSpelling(uint32(fieldFP)<<5))
 	}
 }

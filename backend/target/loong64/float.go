@@ -10,7 +10,7 @@ import (
 // volatile in both LP64D and Go ABIInternal; f24-f31 remain C callee-saves.
 func (e *ByteAssembler) floatRR(op uint32, name string, d, a uint32) {
 	e.emit(op | a<<5 | d)
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("%s %s, %s", name, registerSpelling(uint32(fieldFP)<<5|d), registerSpelling(uint32(fieldFP)<<5|a))
 	}
 }
@@ -23,7 +23,7 @@ func (e *ByteAssembler) floatInput(r backend.Register, temp uint32, bits uint8) 
 		op, name = 0x452a<<10, "movgr2fr.d"
 	}
 	e.emit(op | uint32(r)<<5 | temp)
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("%s %s, %s", name, registerSpelling(uint32(fieldFP)<<5|temp), registerSpelling(r))
 	}
 	return temp
@@ -34,7 +34,7 @@ func (e *ByteAssembler) floatOutput(d backend.Register, src uint32, bits uint8) 
 		op, name = 0x452e<<10, "movfr2gr.d"
 	}
 	e.emit(op | src<<5 | uint32(d))
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("%s %s, %s", name, registerSpelling(d), registerSpelling(uint32(fieldFP)<<5|src))
 	}
 	// MOVFR2GR.S sign extends. Values in the general bank carry zero-extended
@@ -114,7 +114,7 @@ func (e *ByteAssembler) Float(i machine.Instruction) {
 				op = 0x82 << 20
 			}
 			e.emit(op | c<<15 | b<<10 | a<<5 | d)
-			if !e.sizeOnly {
+			if e.listing {
 				e.describe("fmadd.%s %s, %s, %s, %s", suffix, registerSpelling(uint32(fieldFP)<<5|d), registerSpelling(uint32(fieldFP)<<5|a), registerSpelling(uint32(fieldFP)<<5|b), registerSpelling(uint32(fieldFP)<<5|c))
 			}
 		} else {
@@ -137,7 +137,7 @@ func (e *ByteAssembler) Float(i machine.Instruction) {
 				operation += 1 << 15
 			}
 			e.emit(operation | b<<10 | a<<5 | d)
-			if !e.sizeOnly {
+			if e.listing {
 				e.describe("%s%s %s, %s, %s", name, suffix, registerSpelling(uint32(fieldFP)<<5|d), registerSpelling(uint32(fieldFP)<<5|a), registerSpelling(uint32(fieldFP)<<5|b))
 			}
 		}
@@ -190,7 +190,7 @@ func (e *ByteAssembler) FloatMemory(i machine.Instruction) error {
 		}
 	}
 	e.emit(op | (uint32(off)&4095)<<10 | uint32(base)<<5 | uint32(backend.VectorNumber(i.A)))
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("%s %s, %d(%s)", name, registerSpelling(uint32(fieldFP)<<5|uint32(backend.VectorNumber(i.A))), off, registerSpelling(base))
 	}
 	return nil

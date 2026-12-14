@@ -127,6 +127,19 @@ over r7–r10.
 
 ## Poison build blind spots
 
+Go accepts unknown build tags. Before a manual poison run, check file
+selection from the repository root with the same target environment.
+
+```sh
+tag=nyanjit_scratch_poison
+sh scripts/check-build-tag.sh "$tag" ./compile scratch_poison.go &&
+    go test -tags "$tag" ./compile
+```
+
+The guard checks that the file enters the build only when the tag is set.
+The review setup checks file selection directly so older snapshots do not
+need the helper script.
+
 `-tags nyanjit_scratch_poison` must catch stale use after every boundary:
 - **Missing buffers:** some reused buffers weren't poisoned at all — plan
   maps, control buffers, allocation temps, and machine selection/layout

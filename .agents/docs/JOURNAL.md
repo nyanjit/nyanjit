@@ -14096,3 +14096,51 @@ Shape 21 uses an aligned stack slot with a high-word canary. The address is crea
 On ppc64le both shared tiers listed R2 as clobbered by C and Go calls even though the listing showed a save and reload at 24(r1). Forced SSA already excluded it. Keep the conservative ABI effects and allocation masks because the callee can overwrite R2. Compute the shared report after the existing physical instruction scan. A returning call restores R2, but any tail exit leaves the original caller responsible for restoration. The tests cover ordinary calls, a tail call alone, and a returning call followed by a tail call.
 
 The scoped scalar shuffle from c8a204124ce8e72e was fixed by a9217df. Recreating the opcode change on a scoped scalar add avoids relying on old numeric opcodes or the order of the fuzz seeds. Removing OpVShuffle from IsVector made both Validate and Seal accept the invalid program. The old float call-effect mismatch is now rejected by IR signature validation. Both tiers already returned ErrExternalCallOnly for an external C entry calling Go on all six targets, including forced SSA.
+
+## 2026-12-14 — LoongArch assembler output parity
+
+The LoongArch byte assembler deferred formatting but retained the format and boxed operands for every word. Moved Text() to TextAssembler with owner approval. The existing NewTextAssembler enables recording across resets. A third constructor would have left a LoongArch-only byte API. Listing selection stays independent of sizeOnly because sizing accepts unresolved branch labels and final emission must check displacements. Vector plans propagate the listing choice.
+
+TestAssemblerParity runs in the backend CI suite and failed on the original LoongArch byte API. It checks both assembler roles, return size and byte reset across all six targets. A warmed LoongArch add now records zero listing allocations. Byte and listing hashes matched 9610dee for 21 workloads at both tiers (sizes capped at 200). LoongArch guest target and focused compiler tests passed.
+
+Compared with 9610dee on arm64 core 5, GOMAXPROCS=1, six pairs with alternating first binary. Timings are median paired reductions. External LoongArch Lower through Template, excluding IR construction, used workloads capped at 500 and 110 ms samples. Baseline tiny, small, chain, FP, loops, calls and scalar SHA-256 improved 5.1%, 29.1%, 49.3%, 48.8%, 24.3%, 42.9% and 44.9%. Optimized improved 5.0%, 28.3%, 49.5%, 48.8%, 24.4%, 42.2% and 13.9%. Scalar SHA-256 median allocations fell from 81,478 to 852 baseline and 101,866 to 926 optimized. Cross-target jitbench (Builder through Lower, two 45 ms rounds per sample) improved 4.6-54.6% baseline and 3.9-50.0% optimized with unchanged code sizes. Every measured pair improved. These are cross-compilation measurements only.
+
+## 2026-12-14 — Build tag selection and review harness
+
+Go accepts an unknown tag and can run the ordinary tests silently. CI now checks go list's production GoFiles with and without the requested tag, including each of the three poison packages. The no-fakecgo check disables cgo because cgo alone selects the same file. Reusing the tag variable for checking and testing ties the registration-disabled job to the checked spelling. The review setup checks scratch_poison.go directly for use on older trees. Substituting the historical nyanjit_poison typo stopped setup before it produced any binaries.
+
+The review setup needed GOWORK=off for its existing -mod=mod builds. Two harnesses still referenced the removed ir.Program.Arity. They now mutate the parameter list from the sealed signature, including inferred parameters. The five arm64 review binaries produced identical output on a smoke sample of 84 listing and 115 mutation records each. Both extra and missing parameter words were rejected. Verified all nine file checks on linux/amd64 and linux/arm64, with and without the workspace, using Go 1.27.4.
+
+## 2026-12-14 — Binary32 transfers across register banks
+
+On ppc64le, riscv64 and loong64 a native FP image can differ from the
+binary32 bits required in a GPR or overflow label slot. Breaking a blocked
+cycle by saving the FP image lost the conversion. Save the GPR source at
+the other end of that move so the normal cross-bank instruction converts
+the value. For same-slot transfers, address equality alone let the generic
+planner discard a necessary conversion. Snapshot the original image before
+any writes so deferred FP readers still get it. Keep snapshot indices dense
+ahead of scratch and cycle slots. A combined cycle test caught an index
+gap in the initial implementation.
+
+TestBinary32DirectEdge drives the production planner, reservation check and
+emitter with constructed homes. A token model distinguishes FP images from
+integer bits. Twelve cases failed before the fix across the three targets.
+Removing scratch reservation separately failed on all three. Existing
+execution tests did not generate these layouts. No public IR reproducer is
+known.
+
+## 2026-12-14 — Per-call link preservation coverage
+
+The historical riscv64 listing observation no longer describes the current
+call policy. arm64, loong64, ppc64le and riscv64 all save the link in the
+platform frame. The allocator rejects outbound calls under StackNoUse
+before emission. Keep that contract intact and exercise the per-call branch
+with a test emitter whose frame leaves the link unsaved.
+
+TestCallLinkPreservation selects two dependent C calls with the same callee.
+It checks physical instructions before target encoding. Each call must have
+its own matching save and restore under the constructed policy, and neither
+call should need those instructions under the real platform policy. A
+temporary mutation restoring from the next slot failed on all four targets.
+The test makes no claim about executing a synthetic frame on hardware.

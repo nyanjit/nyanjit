@@ -1724,10 +1724,11 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
   run on arm64 now fails on M03 (a call-cycle temporary holding a live SSA value)
   and M09 (a modified Var home not stored on scope exit), and the allocation
   checker flags both (JOURNAL 2026-11-14).
-- [ ] Still unreached by the shipped suites: the per-call link-register save
-  (`compile/compiler.go:1759`, `!emitter.linkSavedInFrame()`; the review listing
-  harness reaches it only on riscv64) and the edge move from an integer slot into
-  an FP register (`compile/emitter_control.go:1278`).
+- [x] TestCallLinkPreservation checks platform frame saves, workspace call
+  rejection and the per-call allocator fallback on all four link-register
+  targets. Only a constructed frame policy needs the fallback. (2026-12-14)
+- [x] TestBinary32DirectEdge constructs an integer slot to FP register move
+  and checks the emitted transfer on three targets. (2026-12-14)
 
 ## Broader compiler checks: follow-ups (2026-11-14)
 
@@ -1815,16 +1816,12 @@ integer homes; scenario shapes 17-21". Round and review files are in
   holds a source of the same edge. Regressions: `TestFloat32SlotToGeneralLabelHome`,
   `TestFloat32EdgeOverflowSlots` and `TestFloat32EdgeOverflowScratchSource`.
   The ppc64le reload was present since a1fb01f. (2026-11-16)
-- [ ] The register-cycle path of `emitEdgeArgs` breaks a cycle at an FP source
-  by copying its 64-bit image. If the cycle's final destination were a GPR, a
-  binary32 value would reach it unconverted on ppc64le, riscv64 and loong64.
-  No program reaches it so far (0 of 24,036 FP-source cycles). A guard would
-  break the cycle at a GPR source, or convert with 32 bits.
-- [ ] Two parts of the scratch-save fix have no test, because no program
-  reaches them: the frame's reservation of the edge scratch slot for it (it
-  seems to need Var homes on every FP label register), and a conversion whose
-  source FP slot is also its destination slot (it would use the scratch
-  register without the save).
+- [x] Break mixed binary32 cycles on the GPR side on ppc64le, riscv64 and
+  loong64. TestBinary32DirectEdge constructs both temporary-register and
+  spill layouts. No public IR reproducer is known. (2026-12-14)
+- [x] Cover edge scratch reservation without any FP label registers and
+  snapshot same-slot FP sources before converting to overflow label bits.
+  Include fan-out, cycle and live scratch combinations. (2026-12-14)
 - [x] Raw-IR `OpCallC` and `OpCallGo` with an 8-, 16- or 32-bit integer result:
   both tiers return the callee's whole register (27/54 wrong on arm64 and
   amd64), while `irinterp` truncates. `docs/ir.md` line 98 says narrow values
@@ -2319,16 +2316,13 @@ Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
   defined, as `liveAcrossCall` does within a block: wao text -2.1%, calls
   -0.2%, sqlite about -1% on a loaded host. Measure it on a quiet host with
   instruction counts.
-- [ ] loong64 baseline compile cost: the byte assembler formats each
-  instruction's listing text during native emission (`ByteAssembler.describe`
-  in `backend/target/loong64`), 99% of the baseline's allocations
-  (sha256-scalar: about 95,000 per compile, against about 900 on amd64 and
-  arm64; JOURNAL 2026-11-26 "Address folds on amd64 and loong64"). Keep the
-  text for the listing path only.
-- [ ] Gate scripts: check that each build tag matches a file (for example
-  `go list -tags nyanjit_scratch_poison -f '{{.GoFiles}}' ./compile` lists
-  `scratch_poison.go`); a wrong tag ran four rounds' poison gates as normal
-  builds (JOURNAL 2026-11-25 "Correction").
+- [x] LoongArch byte emission skips listing operands. Only TextAssembler
+  exposes Text(), as on the other five targets. TestAssemblerParity covers
+  the common output contract in backend CI. Baseline scalar SHA-256 dropped
+  from 81,478 to 852 allocations per compile. (2026-12-14)
+- [x] CI checks that each of the seven project tags selects an expected
+  Go file. The review setup also checks scratch_poison.go before building
+  the poison and race variants. (2026-12-14)
 - [ ] The jitbench `tiny` kernel is +0.2% after the round (within the CPU 19
   control); recheck at landing.
 

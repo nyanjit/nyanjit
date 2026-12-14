@@ -32,6 +32,16 @@ jobs:
             echo "$files"
             exit 1
           fi
+      - name: Check compiler and backend build tags
+        run: |
+          sh scripts/check-build-tag.sh nyanjit_alloc_check ./compile allocation_check_enabled.go
+          sh scripts/check-build-tag.sh nyanjit_crypto github.com/nyanjit/nyanjit/backend/intrinsic crypto.go
+          sh scripts/check-build-tag.sh nyanjit_go_write_barrier ./compile store_pointer_on.go
+          CGO_ENABLED=0 sh scripts/check-build-tag.sh nyanjit_no_fakecgo github.com/nyanjit/nyanjit/backend/execution iscgo_linux.go
+          sh scripts/check-build-tag.sh nyanjit_no_split_prologue ./compile split_gate_off.go
+          sh scripts/check-build-tag.sh nyanjit_scratch_poison ./compile scratch_poison.go
+          sh scripts/check-build-tag.sh nyanjit_scratch_poison github.com/nyanjit/nyanjit/backend/machine work_poison.go
+          sh scripts/check-build-tag.sh nyanjit_scratch_poison github.com/nyanjit/nyanjit/backend/regalloc poison.go
       - name: Cross-target vet (including linux/loong64)
         run: ./scripts/vet-all.sh
       - run: go -C e2e test ./...
@@ -70,8 +80,10 @@ jobs:
       # everything else must still pass.
       - name: Tests without Go runtime registration
         run: |
-          go test -tags nyanjit_no_goregister ./...
-          go -C backend test -tags nyanjit_no_goregister ./...
+          tag=nyanjit_no_goregister
+          sh scripts/check-build-tag.sh "$tag" github.com/nyanjit/nyanjit/backend/goregister register_unsupported.go
+          go test -tags "$tag" ./...
+          go -C backend test -tags "$tag" ./...
       - name: Compiler and builder scaling gates
         env:
           NYANJIT_PERF_SCALING: '1'

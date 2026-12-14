@@ -28,7 +28,7 @@ func (e *ByteAssembler) Hint(i machine.Instruction) error {
 		return e.err
 	}
 	e.emit(hints[i.Imm].word)
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("%s", hints[i.Imm].text)
 	}
 	return nil

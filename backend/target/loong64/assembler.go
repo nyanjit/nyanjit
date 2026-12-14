@@ -12,15 +12,14 @@ import (
 	"github.com/nyanjit/nyanjit/backend/op"
 )
 
-// Every instruction expansion records its bytes and text together. Layout uses
+// Every expansion records its words and, for listings, their text. Layout uses
 // the identical visitor, including aliases, constants and long branch forms.
 type concrete struct {
 	word uint32
 	text *plannedText
 }
 
-// Text operands are retained without formatting on the word/byte path.
-// Physical sizing and clobber inspection omit them entirely.
+// Only the text assembler retains operands for deferred formatting.
 type plannedText struct {
 	format string
 	args   []any
@@ -47,9 +46,11 @@ func (p *plannedText) String() string {
 	return fmt.Sprintf(p.format, args...)
 }
 
+// ByteAssembler emits machine code without retaining listing operands.
 type ByteAssembler struct {
 	plan        []concrete
 	sizeOnly    bool
+	listing     bool
 	pc          int
 	stack       abi.StackPractice
 	goHomes     int
@@ -57,6 +58,8 @@ type ByteAssembler struct {
 	relocations []machine.Relocation
 	err         error
 }
+
+// TextAssembler records a listing alongside the encoded words.
 type TextAssembler struct{ *ByteAssembler }
 
 // NewByteAssembler configures the stack policy and Go argument-home count.
@@ -67,7 +70,9 @@ func NewByteAssembler(s abi.StackPractice, goHomes int) *ByteAssembler {
 	return e
 }
 func NewTextAssembler(s abi.StackPractice, goHomes int) *TextAssembler {
-	return &TextAssembler{NewByteAssembler(s, goHomes)}
+	e := NewByteAssembler(s, goHomes)
+	e.listing = true
+	return &TextAssembler{e}
 }
 func (e *ByteAssembler) SetPC(pc int) {
 	if !e.require(pc >= 0 && pc <= int(^uint(0)>>1)-32 && pc%4 == 0) {
@@ -95,7 +100,9 @@ func (e *ByteAssembler) Bytes() []byte {
 func (e *ByteAssembler) Relocations() []machine.Relocation {
 	return e.relocations
 }
-func (e *ByteAssembler) Text() string {
+
+// Text renders the recorded instructions at their byte offsets.
+func (e *TextAssembler) Text() string {
 	var s strings.Builder
 	for n, i := range e.plan {
 		fmt.Fprintf(&s, "%04x  %s\n", n*4, i.text)
@@ -110,13 +117,13 @@ func (e *ByteAssembler) describe(format string, args ...any) {
 }
 func (e *ByteAssembler) rr(op uint32, name string, d, a backend.Register) {
 	e.emit(op | uint32(a)<<5 | uint32(d))
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("%s %s, %s", name, registerSpelling(d), registerSpelling(a))
 	}
 }
 func (e *ByteAssembler) rrr(op uint32, name string, d, a, b backend.Register) {
 	e.emit(op | uint32(b)<<10 | uint32(a)<<5 | uint32(d))
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("%s %s, %s, %s", name, registerSpelling(d), registerSpelling(a), registerSpelling(b))
 	}
 }
@@ -130,13 +137,13 @@ func (e *ByteAssembler) ri(op uint32, name string, d, a backend.Register, v int6
 		return
 	}
 	e.emit(op | (uint32(v)&4095)<<10 | uint32(a)<<5 | uint32(d))
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("%s %s, %s, %d", name, registerSpelling(d), registerSpelling(a), v)
 	}
 }
 func (e *ByteAssembler) upper(op uint32, name string, d backend.Register, v uint64) {
 	e.emit(op | uint32(v&0xfffff)<<5 | uint32(d))
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("%s %s, 0x%x", name, registerSpelling(d), v&0xfffff)
 	}
 }
@@ -265,7 +272,7 @@ func (e *ByteAssembler) Narrow(d, a backend.Register, w uint8) {
 		return
 	}
 	e.emit(0x00c00000 | uint32(w-1)<<16 | uint32(a)<<5 | uint32(d))
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("bstrpick.d %s, %s, %d, 0", registerSpelling(d), registerSpelling(a), w-1)
 	}
 }
@@ -279,7 +286,7 @@ func (e *ByteAssembler) NarrowInstruction(i machine.Instruction) {
 	}
 
 	e.emit(0x00c00000 | uint32(i.Disp+i.Imm-1)<<16 | uint32(i.Disp)<<10 | uint32(i.B)<<5 | uint32(i.A))
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("bstrpick.d %s, %s, %d, %d", registerSpelling(i.A), registerSpelling(i.B), i.Disp+i.Imm-1, i.Disp)
 	}
 }
@@ -295,7 +302,7 @@ func (e *ByteAssembler) SignExtend(d, a backend.Register, w uint8) {
 		e.rr(0x5800, "ext.w.h", d, a)
 	case 32:
 		e.emit(0x00408000 | uint32(a)<<5 | uint32(d))
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("slli.w %s, %s, 0", registerSpelling(d), registerSpelling(a))
 		}
 	default:
@@ -319,7 +326,7 @@ func (e *ByteAssembler) shift(operation op.Opcode, d, a backend.Register, c uint
 		code, name = 0x004d0000, "rotri.d"
 	}
 	e.emit(code | uint32(c&63)<<10 | uint32(a)<<5 | uint32(d))
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("%s %s, %s, %d", name, registerSpelling(d), registerSpelling(a), c&63)
 	}
 }
@@ -348,7 +355,7 @@ func (e *ByteAssembler) Shift(operation op.Opcode, w uint8, d, a backend.Registe
 				name = "rotri.w"
 			}
 			e.emit(code | uint32(c)<<10 | uint32(a)<<5 | uint32(d))
-			if !e.sizeOnly {
+			if e.listing {
 				e.describe("%s %s, %s, %d", name, registerSpelling(d), registerSpelling(a), c)
 			}
 			return
@@ -427,7 +434,7 @@ func (e *ByteAssembler) Scaled(d, a, b backend.Register, s, disp uint64) {
 	} else if s == 2 || s == 4 || s == 8 || s == 16 {
 		n := bits.TrailingZeros64(s) - 1
 		e.emit(0x002c0000 | uint32(n)<<15 | uint32(a)<<10 | uint32(b)<<5 | uint32(d))
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("alsl.d %s, %s, %s, %d", registerSpelling(d), registerSpelling(b), registerSpelling(a), n+1)
 		}
 	} else {

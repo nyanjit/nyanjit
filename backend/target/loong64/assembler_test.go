@@ -48,7 +48,7 @@ func TestEncodings(t *testing.T) {
 }
 func TestConstantPlans(t *testing.T) {
 	for _, v := range []uint64{0, 1, 2047, 2048, 4095, 4096, ^uint64(0), 0x80000000, 0x100000000, 0x8000000000000000, 0x123456789abcdef0, 0xfffff00000000001} {
-		a := loong64.NewByteAssembler(abi.StackNoUse, 0)
+		a := loong64.NewTextAssembler(abi.StackNoUse, 0)
 		a.Constant(4, v)
 		raw := a.Bytes()
 		if len(raw) > 16 {

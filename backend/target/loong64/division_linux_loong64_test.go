@@ -55,7 +55,7 @@ func TestNativeDivide(t *testing.T) {
 			values := []uint64{0, 1, 2, 3, 7, min, min - 1, min + 1, mask, mask - 1, 0x5a5a5a5a5a5a5a5a & mask}
 			for s := op.DivisionZero; s.Valid(); s++ {
 				for _, regs := range [][3]backend.Register{{4, 5, 6}, {5, 5, 6}, {6, 5, 6}, {4, 5, 5}, {5, 5, 5}} {
-					a := loong64.NewByteAssembler(abi.StackNoUse, 0)
+					a := loong64.NewTextAssembler(abi.StackNoUse, 0)
 					if err := machine.Visit(machine.Instruction{Op: machine.OpDivide, Arithmetic: arithmetic, Bits: w, A: regs[0], B: regs[1], C: regs[2], Imm: uint64(s)}, a); err != nil {
 						t.Fatal(err)
 					}
@@ -71,7 +71,7 @@ func TestNativeDivide(t *testing.T) {
 								continue
 							}
 							want := divideReference(arithmetic, s, w, x, y)
-							if got := uint64(callPlan(t, a, 0, uintptr(x), uintptr(y))); got != want {
+							if got := uint64(callPlan(t, a.ByteAssembler, 0, uintptr(x), uintptr(y))); got != want {
 								t.Fatalf("%v w%d s%d regs%v %#x, %#x got%#x want%#x:\n%s", arithmetic, w, s, regs, x, y, got, want, a.Text())
 							}
 						}
@@ -95,7 +95,7 @@ func TestNativeConvert(t *testing.T) {
 		for _, iw := range []uint8{32, 64} {
 			for _, arithmetic := range []op.Opcode{op.OpFToSigned, op.OpFToUnsigned} {
 				for s := op.ConversionSaturate; s.Valid(); s++ {
-					a := loong64.NewByteAssembler(abi.StackNoUse, 0)
+					a := loong64.NewTextAssembler(abi.StackNoUse, 0)
 					for _, r := range []uint8{0, 1, 2} {
 						a.Float(machine.Instruction{Op: machine.OpFloatMove, Bits: 64, A: f(r), B: 5})
 					}
@@ -120,7 +120,7 @@ func TestNativeConvert(t *testing.T) {
 						if fw == 32 {
 							bits = uint64(math.Float32bits(float32(v)))
 						}
-						got := uint64(callPlan(t, a, uintptr(bits), uintptr(sentinel)))
+						got := uint64(callPlan(t, a.ByteAssembler, uintptr(bits), uintptr(sentinel)))
 						want, defined := saturate(arithmetic == op.OpFToSigned, fw, iw, bits)
 						if s == op.ConversionNative && !defined {
 							// Any value, but zero-extended and with no clobber.
@@ -140,7 +140,7 @@ func TestNativeConvert(t *testing.T) {
 	for _, fw := range []uint8{32, 64} {
 		for _, iw := range []uint8{32, 64} {
 			for _, arithmetic := range []op.Opcode{op.OpFFromSigned, op.OpFFromUnsigned} {
-				a := loong64.NewByteAssembler(abi.StackNoUse, 0)
+				a := loong64.NewTextAssembler(abi.StackNoUse, 0)
 				for _, r := range []uint8{0, 1, 2} {
 					a.Float(machine.Instruction{Op: machine.OpFloatMove, Bits: 64, A: f(r), B: 5})
 				}
@@ -165,7 +165,7 @@ func TestNativeConvert(t *testing.T) {
 					default:
 						want = floatBits(fw, float64(x), float32(x))
 					}
-					if got := uint64(callPlan(t, a, uintptr(x), uintptr(sentinel))); got != want {
+					if got := uint64(callPlan(t, a.ByteAssembler, uintptr(x), uintptr(sentinel))); got != want {
 						t.Fatalf("i%d->f%d %v %#x got%#x want%#x:\n%s", iw, fw, arithmetic, x, got, want, a.Text())
 					}
 				}

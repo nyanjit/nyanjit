@@ -1132,8 +1132,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			continue
 		}
 		for side, edge := range edges {
-			plan, err := planEdgeTransfer(edge.args, e.entry(edge.label).registers, e.entry(edge.label).slots,
-				exportHomes[id-1], edgeAvailable, edgeScratch)
+			plan, err := planDirectEdge(edge.args, e.entry(edge.label), exportHomes[id-1], edgeAvailable, edgeScratch, convertBinary32)
 			if err != nil {
 				return emissionArtifact{}, abi.EmissionReport{}, err
 			}
@@ -1141,22 +1140,11 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			if plan.slots > edgeTempSlots {
 				edgeTempSlots = plan.slots
 			}
-			scratchHeld = scratchHeld || convertBinary32 && edgeConvertsOverScratch(edge.args, e.entry(edge.label).registers, exportHomes[id-1], plan)
+			scratchHeld = scratchHeld || plan.saveConversionScratch
 		}
 	}
 	edgeScratchSlot := edgeTempBase + edgeTempSlots
-	needsEdgeScratchSave := onlineEdges == nil && (target.RegisterBits() == 32 || options.Stack == abi.StackNoUse || scratchHeld)
-	for _, entry := range e.entries {
-		for _, r := range entry.registers {
-			needsEdgeScratchSave = needsEdgeScratchSave || onlineEdges == nil && r >= 0 && backend.IsVectorRegister(physReg(r))
-		}
-	}
-	for id, step := range e.steps {
-		if onlineEdges == nil && (step.kind == stepJump || step.kind == stepBranch || step.kind == stepTable) && id > 0 && exportHomes[id-1] == nil && len(step.args)+len(step.otherArgs) > 0 {
-			needsEdgeScratchSave = true
-		}
-	}
-	if needsEdgeScratchSave {
+	if onlineEdges == nil && e.needsEdgeScratchSave(target.RegisterBits(), options.Stack, scratchHeld, exportHomes) {
 		edgeTempSlots++
 	}
 	// A 386 C float result passes through two frame words to x87 ST(0).
@@ -1331,223 +1319,12 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			if planned != nil && planned.ok {
 				plan = planned.plan
 			} else {
-				plan, err = planEdgeTransfer(ids, entry.registers, entry.slots,
-					currentHomes, edgeAvailable, edgeScratch)
+				plan, err = planDirectEdge(ids, entry, currentHomes, edgeAvailable, edgeScratch, convertBinary32)
 			}
 			if err != nil || plan.slots > edgeTempSlots {
 				return fmt.Errorf("edge to label %d needs %d temporary slots (available %d; transfer error %v): %w", label, plan.slots, edgeTempSlots, err, ErrBackendLimit)
 			}
-			type edgeMove struct {
-				bits     uint8
-				nativeFP bool
-				src, dst physReg
-				slot     int
-			}
-			type deferredMove struct {
-				home exportLocation
-				dst  physReg
-			}
-			// Most edges are short; their moves and sources stay on the stack.
-			var moveBuffer [16]edgeMove
-			var deferredBuffer [16]deferredMove
-			moves, deferred := moveBuffer[:0], deferredBuffer[:0]
-			var sourceBuffer [16]exportLocation
-			var snapshotBuffer [16]int
-			sources := sourceBuffer[:0]
-			snapshotSources := snapshotBuffer[:0]
-			for range len(plan.snapshots) {
-				snapshotSources = append(snapshotSources, 0)
-			}
-			for _, id := range ids {
-				home, ok := currentHomes[id]
-				if !ok {
-					return ErrInvalidFunction
-				}
-				if plan.scratchSave >= 0 && home.Register == int(plan.scratch) {
-					home.Register, home.Slot = -1, edgeTempBase+plan.scratchSave
-				} else if home.Register < 0 && home.Slot >= 0 && len(plan.snapshots) != 0 {
-					if relative, saved := plan.snapshots[home.Slot]; saved {
-						snapshotSources[relative] = home.Slot
-						home.Slot = edgeTempBase + relative
-					}
-				}
-				sources = append(sources, home)
-			}
-			if plan.scratchSave >= 0 {
-				emitHomeSpill(stream, plan.scratch, edgeTempBase+plan.scratchSave)
-			}
-			for relative, sourceSlot := range snapshotSources {
-				emitHomeReload(stream, plan.scratch, sourceSlot)
-				emitHomeSpill(stream, plan.scratch, edgeTempBase+relative)
-				written[plan.scratch] = true
-			}
-			// Store overflow parameters before moving register destinations so
-			// every register source still contains its outgoing value.
-			var orderBuffer [16]int
-			order, err := orderEdgeSlots(orderBuffer[:0], sources, entry.registers, entry.slots)
-			if err != nil {
-				return err
-			}
-			// A conversion for a slot may find the scratch holding a source.
-			saveScratch := convertBinary32 && edgeConvertsOverScratch(ids, entry.registers, currentHomes, plan)
-			scratchSaved := false
-			for _, i := range order {
-				if entry.registers[i] >= 0 {
-					continue
-				}
-				home := sources[i]
-				destination := entry.slots[i]
-				if convertBinary32 && home.Float && home.Bits == 32 && (home.Register >= 0 || home.Slot >= 0) {
-					// Overflow label slots hold integer bits, including when a
-					// different edge gives the same value an FP register home.
-					if saveScratch && !scratchSaved {
-						emitHomeSpill(stream, plan.scratch, edgeScratchSlot)
-						scratchSaved = true
-					}
-					if home.Register >= 0 {
-						emitHomeMove(stream, 32, plan.scratch, physReg(home.Register))
-					} else {
-						emitHomeReload(stream, backend.VectorRegister(0), home.Slot, 64)
-						emitHomeMove(stream, 32, plan.scratch, backend.VectorRegister(0))
-					}
-					emitHomeSpill(stream, plan.scratch, destination)
-					if scratchSaved {
-						emitHomeReload(stream, plan.scratch, edgeScratchSlot)
-					}
-					written[plan.scratch] = true
-					continue
-				}
-				if home.Register >= 0 {
-					emitHomeSpill(stream, physReg(home.Register), destination, home.Bits)
-				} else if home.Slot == destination {
-					continue
-				} else if home.Slot >= 0 {
-					emitHomeReload(stream, plan.scratch, home.Slot)
-					emitHomeSpill(stream, plan.scratch, destination)
-					written[plan.scratch] = true
-				} else if home.Constant {
-					emitHomeConstant(stream, target, plan.scratch, home.Immediate)
-					emitHomeSpill(stream, plan.scratch, destination)
-					written[plan.scratch] = true
-				} else {
-					return fmt.Errorf("edge to label %d has no source for value %d: %w", label, ids[i], ErrBackendLimit)
-				}
-			}
-			for i, home := range sources {
-				if entry.registers[i] < 0 {
-					continue
-				}
-				dst := physReg(entry.registers[i])
-				if home.Register >= 0 {
-					if src := physReg(home.Register); src != dst {
-						moves = append(moves, edgeMove{src: src, dst: dst, slot: -1, bits: e.labelWidth(label, i), nativeFP: backend.IsVectorRegister(src)})
-					}
-				} else {
-					deferred = append(deferred, deferredMove{home: home, dst: dst})
-				}
-			}
-			for len(moves) != 0 {
-				ready := -1
-				for i, move := range moves {
-					blocked := false
-					for j, other := range moves {
-						if i != j && other.slot < 0 && other.src == move.dst {
-							blocked = true
-							break
-						}
-					}
-					if !blocked {
-						ready = i
-						break
-					}
-				}
-				if ready < 0 {
-					src := moves[0].src
-					temporary := physReg(0)
-					hasTemporary := false
-					occupied := make(map[physReg]bool)
-					for _, register := range entry.registers {
-						if register >= 0 {
-							occupied[physReg(register)] = true
-						}
-					}
-					for _, move := range moves {
-						occupied[move.dst] = true
-						if move.slot < 0 {
-							occupied[move.src] = true
-						}
-					}
-					for _, candidate := range edgeRegisters {
-						if !occupied[candidate] && e.claims.edgeTemporary(candidate, e.loopHomesOf(label)) {
-							temporary, hasTemporary = candidate, true
-							break
-						}
-					}
-					if target.Architecture() == "386" && backend.IsVectorRegister(src) {
-						temporary, hasTemporary = backend.VectorRegister(0), true
-					}
-					if hasTemporary {
-						emitHomeMove(stream, 64, temporary, src)
-						written[temporary] = true
-					} else {
-						if plan.registerCycle < 0 {
-							return fmt.Errorf("edge to label %d needs a register or spill slot for a register cycle: %w", label, ErrBackendLimit)
-						}
-						emitHomeSpill(stream, src, edgeTempBase+plan.registerCycle)
-					}
-					for i := range moves {
-						if moves[i].slot < 0 && moves[i].src == src {
-							if hasTemporary {
-								moves[i].src = temporary
-							} else {
-								moves[i].slot = edgeTempBase + plan.registerCycle
-							}
-						}
-					}
-					continue
-				}
-				move := moves[ready]
-				if move.slot >= 0 {
-					if !backend.IsVectorRegister(move.dst) || move.nativeFP {
-						emitHomeReload(stream, move.dst, move.slot, move.bits)
-					} else {
-						emitHomeSpill(stream, plan.scratch, edgeScratchSlot)
-						emitHomeReload(stream, plan.scratch, move.slot)
-						emitHomeMove(stream, move.bits, move.dst, plan.scratch)
-						emitHomeReload(stream, plan.scratch, edgeScratchSlot)
-					}
-				} else {
-					bits := move.bits
-					if move.nativeFP && backend.IsVectorRegister(move.dst) {
-						bits = 64
-					}
-					emitHomeMove(stream, bits, move.dst, move.src)
-				}
-				written[move.dst] = true
-				moves = append(moves[:ready], moves[ready+1:]...)
-			}
-			for _, move := range deferred {
-				if move.home.Slot >= 0 {
-					if backend.IsVectorRegister(move.dst) && !move.home.Float {
-						emitHomeSpill(stream, plan.scratch, edgeScratchSlot)
-						emitHomeReload(stream, plan.scratch, move.home.Slot)
-						emitHomeMove(stream, move.home.Bits, move.dst, plan.scratch)
-						emitHomeReload(stream, plan.scratch, edgeScratchSlot)
-					} else if convertBinary32 && move.home.Float && move.home.Bits == 32 && !backend.IsVectorRegister(move.dst) {
-						// F0 is outside the FP pools; convert the spill to binary32 bits.
-						emitHomeReload(stream, backend.VectorRegister(0), move.home.Slot, 64)
-						emitHomeMove(stream, 32, move.dst, backend.VectorRegister(0))
-					} else {
-						emitHomeReload(stream, move.dst, move.home.Slot, move.home.Bits)
-					}
-				} else if move.home.Constant {
-					emitTypedHomeConstant(stream, target, move.home.Bits, move.dst, move.home.Immediate)
-				} else {
-					return ErrInvalidFunction
-				}
-				written[move.dst] = true
-			}
-			return nil
+			return e.emitDirectEdge(stream, target, label, ids, currentHomes, plan, edgeRegisters, edgeTempBase, edgeScratchSlot, &written)
 		}
 		reg := edgeScratch
 		// A borrowed GPR can already hold a completed label destination.
@@ -2750,4 +2527,249 @@ func (e *Emitter) bridgeView(s *builderSegment) stackBridgeView {
 		return stackBridgeView{}
 	}
 	return stackBridgeView{plan: e.bridges, start: s.start}
+}
+
+// emitDirectEdge transfers the outgoing homes to a label's registers and
+// overflow slots using the plan reserved during frame sizing.
+func (e *Emitter) emitDirectEdge(stream *physicalEmitter, target machineTarget, label ir.Label, ids []int,
+	currentHomes map[int]exportLocation, plan edgeTransferPlan, edgeRegisters []physReg,
+	edgeTempBase, edgeScratchSlot int, written *registerWrites) error {
+	entry := e.entry(label)
+	convertBinary32 := binary32FloatHomesNotBits(target)
+	type edgeMove struct {
+		bits     uint8
+		nativeFP bool
+		src, dst physReg
+		slot     int
+	}
+	type deferredMove struct {
+		home exportLocation
+		dst  physReg
+	}
+	// Most edges are short; their moves and sources stay on the stack.
+	var moveBuffer [16]edgeMove
+	var deferredBuffer [16]deferredMove
+	moves, deferred := moveBuffer[:0], deferredBuffer[:0]
+	var sourceBuffer [16]exportLocation
+	var snapshotBuffer [16]int
+	sources := sourceBuffer[:0]
+	snapshotSources := snapshotBuffer[:0]
+	for range len(plan.snapshots) {
+		snapshotSources = append(snapshotSources, 0)
+	}
+	for _, id := range ids {
+		home, ok := currentHomes[id]
+		if !ok {
+			return ErrInvalidFunction
+		}
+		if plan.scratchSave >= 0 && home.Register == int(plan.scratch) {
+			home.Register, home.Slot = -1, edgeTempBase+plan.scratchSave
+		} else if home.Register < 0 && home.Slot >= 0 && len(plan.snapshots) != 0 {
+			if relative, saved := plan.snapshots[home.Slot]; saved {
+				snapshotSources[relative] = home.Slot
+				home.Slot = edgeTempBase + relative
+			}
+		}
+		sources = append(sources, home)
+	}
+	if plan.scratchSave >= 0 {
+		emitHomeSpill(stream, plan.scratch, edgeTempBase+plan.scratchSave)
+	}
+	for relative, sourceSlot := range snapshotSources {
+		emitHomeReload(stream, plan.scratch, sourceSlot)
+		emitHomeSpill(stream, plan.scratch, edgeTempBase+relative)
+		written[plan.scratch] = true
+	}
+	// Store overflow parameters before moving register destinations so
+	// every register source still contains its outgoing value.
+	var orderBuffer [16]int
+	order, err := orderEdgeSlots(orderBuffer[:0], sources, entry.registers, entry.slots)
+	if err != nil {
+		return err
+	}
+	// A conversion for a slot may find the scratch holding a source.
+	saveScratch := plan.saveConversionScratch
+	scratchSaved := false
+	for _, i := range order {
+		if entry.registers[i] >= 0 {
+			continue
+		}
+		home := sources[i]
+		destination := entry.slots[i]
+		if convertBinary32 && home.Float && home.Bits == 32 && (home.Register >= 0 || home.Slot >= 0) {
+			// Overflow label slots hold integer bits, including when a
+			// different edge gives the same value an FP register home.
+			if saveScratch && !scratchSaved {
+				emitHomeSpill(stream, plan.scratch, edgeScratchSlot)
+				scratchSaved = true
+			}
+			if home.Register >= 0 {
+				emitHomeMove(stream, 32, plan.scratch, physReg(home.Register))
+			} else {
+				emitHomeReload(stream, backend.VectorRegister(0), home.Slot, 64)
+				emitHomeMove(stream, 32, plan.scratch, backend.VectorRegister(0))
+			}
+			emitHomeSpill(stream, plan.scratch, destination)
+			if scratchSaved {
+				emitHomeReload(stream, plan.scratch, edgeScratchSlot)
+			}
+			written[plan.scratch] = true
+			continue
+		}
+		if home.Register >= 0 {
+			emitHomeSpill(stream, physReg(home.Register), destination, home.Bits)
+		} else if home.Slot == destination {
+			continue
+		} else if home.Slot >= 0 {
+			emitHomeReload(stream, plan.scratch, home.Slot)
+			emitHomeSpill(stream, plan.scratch, destination)
+			written[plan.scratch] = true
+		} else if home.Constant {
+			emitHomeConstant(stream, target, plan.scratch, home.Immediate)
+			emitHomeSpill(stream, plan.scratch, destination)
+			written[plan.scratch] = true
+		} else {
+			return fmt.Errorf("edge to label %d has no source for value %d: %w", label, ids[i], ErrBackendLimit)
+		}
+	}
+	for i, home := range sources {
+		if entry.registers[i] < 0 {
+			continue
+		}
+		dst := physReg(entry.registers[i])
+		if home.Register >= 0 {
+			if src := physReg(home.Register); src != dst {
+				moves = append(moves, edgeMove{src: src, dst: dst, slot: -1, bits: e.labelWidth(label, i), nativeFP: backend.IsVectorRegister(src)})
+			}
+		} else {
+			deferred = append(deferred, deferredMove{home: home, dst: dst})
+		}
+	}
+	for len(moves) != 0 {
+		ready := -1
+		for i, move := range moves {
+			blocked := false
+			for j, other := range moves {
+				if i != j && other.slot < 0 && other.src == move.dst {
+					blocked = true
+					break
+				}
+			}
+			if !blocked {
+				ready = i
+				break
+			}
+		}
+		if ready < 0 {
+			src := moves[0].src
+			// In a blocked cycle every destination is also a source.
+			// Save the GPR side so the FP-to-GPR move still converts
+			// the binary32 image before its destination is overwritten.
+			if convertBinary32 && moves[0].bits == 32 && moves[0].nativeFP && !backend.IsVectorRegister(moves[0].dst) {
+				src = moves[0].dst
+			}
+			temporary := physReg(0)
+			hasTemporary := false
+			occupied := make(map[physReg]bool)
+			for _, register := range entry.registers {
+				if register >= 0 {
+					occupied[physReg(register)] = true
+				}
+			}
+			for _, move := range moves {
+				occupied[move.dst] = true
+				if move.slot < 0 {
+					occupied[move.src] = true
+				}
+			}
+			for _, candidate := range edgeRegisters {
+				if !occupied[candidate] && e.claims.edgeTemporary(candidate, e.loopHomesOf(label)) {
+					temporary, hasTemporary = candidate, true
+					break
+				}
+			}
+			if target.Architecture() == "386" && backend.IsVectorRegister(src) {
+				temporary, hasTemporary = backend.VectorRegister(0), true
+			}
+			if hasTemporary {
+				emitHomeMove(stream, 64, temporary, src)
+				written[temporary] = true
+			} else {
+				if plan.registerCycle < 0 {
+					return fmt.Errorf("edge to label %d needs a register or spill slot for a register cycle: %w", label, ErrBackendLimit)
+				}
+				emitHomeSpill(stream, src, edgeTempBase+plan.registerCycle)
+			}
+			for i := range moves {
+				if moves[i].slot < 0 && moves[i].src == src {
+					if hasTemporary {
+						moves[i].src = temporary
+					} else {
+						moves[i].slot = edgeTempBase + plan.registerCycle
+					}
+				}
+			}
+			continue
+		}
+		move := moves[ready]
+		if move.slot >= 0 {
+			if !backend.IsVectorRegister(move.dst) || move.nativeFP {
+				emitHomeReload(stream, move.dst, move.slot, move.bits)
+			} else {
+				emitHomeSpill(stream, plan.scratch, edgeScratchSlot)
+				emitHomeReload(stream, plan.scratch, move.slot)
+				emitHomeMove(stream, move.bits, move.dst, plan.scratch)
+				emitHomeReload(stream, plan.scratch, edgeScratchSlot)
+			}
+		} else {
+			bits := move.bits
+			if move.nativeFP && backend.IsVectorRegister(move.dst) {
+				bits = 64
+			}
+			emitHomeMove(stream, bits, move.dst, move.src)
+		}
+		written[move.dst] = true
+		moves = append(moves[:ready], moves[ready+1:]...)
+	}
+	for _, move := range deferred {
+		if move.home.Slot >= 0 {
+			if backend.IsVectorRegister(move.dst) && !move.home.Float {
+				emitHomeSpill(stream, plan.scratch, edgeScratchSlot)
+				emitHomeReload(stream, plan.scratch, move.home.Slot)
+				emitHomeMove(stream, move.home.Bits, move.dst, plan.scratch)
+				emitHomeReload(stream, plan.scratch, edgeScratchSlot)
+			} else if convertBinary32 && move.home.Float && move.home.Bits == 32 && !backend.IsVectorRegister(move.dst) {
+				// F0 is outside the FP pools; convert the spill to binary32 bits.
+				emitHomeReload(stream, backend.VectorRegister(0), move.home.Slot, 64)
+				emitHomeMove(stream, 32, move.dst, backend.VectorRegister(0))
+			} else {
+				emitHomeReload(stream, move.dst, move.home.Slot, move.home.Bits)
+			}
+		} else if move.home.Constant {
+			emitTypedHomeConstant(stream, target, move.home.Bits, move.dst, move.home.Immediate)
+		} else {
+			return ErrInvalidFunction
+		}
+		written[move.dst] = true
+	}
+	return nil
+}
+
+func (e *Emitter) needsEdgeScratchSave(bits uint8, stack abi.StackPractice, scratchHeld bool, exportHomes []map[int]exportLocation) bool {
+	if bits == 32 || stack == abi.StackNoUse || scratchHeld {
+		return true
+	}
+	for _, entry := range e.entries {
+		for _, r := range entry.registers {
+			if r >= 0 && backend.IsVectorRegister(physReg(r)) {
+				return true
+			}
+		}
+	}
+	for id, step := range e.steps {
+		if (step.kind == stepJump || step.kind == stepBranch || step.kind == stepTable) && id > 0 && exportHomes[id-1] == nil && len(step.args)+len(step.otherArgs) > 0 {
+			return true
+		}
+	}
+	return false
 }

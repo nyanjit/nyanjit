@@ -64,7 +64,7 @@ func (e *ByteAssembler) Control(i machine.Instruction) error {
 		offset := int64(i.Imm)
 		if shortLocalAddress(offset) {
 			e.emit(0x18000000 | uint32(offset>>2)&0xfffff<<5 | uint32(i.A))
-			if !e.sizeOnly {
+			if e.listing {
 				e.describe("pcaddi %s, %d", registerSpelling(i.A), offset>>2)
 			}
 			break
@@ -74,12 +74,12 @@ func (e *ByteAssembler) Control(i machine.Instruction) error {
 		e.ri(0x02c00000, "addi.d", i.A, i.A, offset-hi*4096)
 	case machine.OpJumpRegister:
 		e.emit(0x4c000000 | uint32(i.A)<<5)
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("jirl r0, %s, 0", registerSpelling(i.A))
 		}
 	case machine.OpTrap:
 		e.emit(0x002a0000)
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("break 0")
 		}
 	}

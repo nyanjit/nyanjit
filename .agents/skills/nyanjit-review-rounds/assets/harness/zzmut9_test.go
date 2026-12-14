@@ -172,12 +172,15 @@ func zzM9Muts(in *ir.Program) []zzM9 {
 		return true
 	})
 	add("presultparts-one", false, func(p *ir.Program) bool { p.ResultParts = []int{p.Result}; return true })
-	add("parity+1", false, func(p *ir.Program) bool { p.Arity++; return true })
+	add("parity+1", false, func(p *ir.Program) bool {
+		p.Signature.Params = append(p.Signature.Params, abi.Word{Bits: 64})
+		return true
+	})
 	add("parity-1", false, func(p *ir.Program) bool {
-		if p.Arity == 0 {
+		if len(p.Signature.Params) == 0 {
 			return false
 		}
-		p.Arity--
+		p.Signature.Params = p.Signature.Params[:len(p.Signature.Params)-1]
 		return true
 	})
 	// ScopeExits.
@@ -384,9 +387,9 @@ func zzM9Muts(in *ir.Program) []zzM9 {
 			add(tag+"param-misplaced-arity", false, func(p *ir.Program) bool {
 				for id := st.Start; id < st.End; id++ {
 					if p.Instructions[id].Op == ir.OpConst && p.Instructions[id].Bits == 64 {
-						p.Instructions[id] = ir.Instruction{Op: ir.OpParam, Bits: 64, Imm: uint64(in.Arity)}
+						p.Instructions[id] = ir.Instruction{Op: ir.OpParam, Bits: 64, Imm: uint64(len(in.Signature.Params))}
 						p.Control.Steps[si].Arity++
-						p.Arity++
+						p.Signature.Params = append(p.Signature.Params, abi.Word{Bits: 64})
 						return true
 					}
 				}
@@ -460,6 +463,8 @@ func zzM9One(gen string, seed int64) (lines []string) {
 		return nil
 	}
 	in := sealed.Clone()
+	// Materialize inferred parameters before varying the entry arity.
+	in.Signature.Params = sealed.Signature().Params
 	base := map[string]zzEntryRes{}
 	for _, m := range zzM9Muts(in) {
 		p := in.Clone()

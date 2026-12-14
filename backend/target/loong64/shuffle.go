@@ -100,21 +100,21 @@ func (e *ByteAssembler) shufflePlan(i machine.Instruction, a, b, c uint32, write
 	if table[0] == table[1] {
 		e.Constant(19, table[0])
 		e.emit((0x1ca7c0+3)<<10 | 19<<5)
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("vreplgr2vr.d vr0, r19")
 		}
 	} else {
 		for half, word := range table {
 			e.Constant(19, word)
 			e.emit(0x72ebf000 | uint32(half)<<10 | 19<<5)
-			if !e.sizeOnly {
+			if e.listing {
 				e.describe("vinsgr2vr.d vr0, r19, %d", half)
 			}
 		}
 	}
 	write(0)
 	e.emit(0x0d500000 | 0<<15 | b<<10 | c<<5 | a)
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("vshuf.b %s, %s, %s, vr0", registerSpelling(uint32(fieldVR)<<5|a), registerSpelling(uint32(fieldVR)<<5|c), registerSpelling(uint32(fieldVR)<<5|b))
 	}
 	write(a)
@@ -132,13 +132,13 @@ func (e *ByteAssembler) shuffle4d(indices []int, a, b, c uint32, write func(uint
 		indices = []int{indices[0] ^ 2, indices[1] ^ 2}
 	} else if a != b {
 		e.emit(0xe24d<<15 | b<<10 | b<<5 | a)
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("vor.v %s, %s, %s", registerSpelling(uint32(fieldVR)<<5|a), registerSpelling(uint32(fieldVR)<<5|b), registerSpelling(uint32(fieldVR)<<5|b))
 		}
 	}
 	selector := uint32(indices[0] | indices[1]<<2)
 	e.emit(0x739c0000 | selector<<10 | vj<<5 | a)
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("vshuf4i.d %s, %s, %d", registerSpelling(uint32(fieldVR)<<5|a), registerSpelling(uint32(fieldVR)<<5|vj), selector)
 	}
 	write(a)
@@ -161,7 +161,7 @@ func (e *ByteAssembler) shuffleMatch(indices []int, size uint32, suffix string, 
 		if same(func(k int) int { return source + k }) {
 			if r := reg(source, n); r != a {
 				e.emit(0xe24d<<15 | r<<10 | r<<5 | a)
-				if !e.sizeOnly {
+				if e.listing {
 					e.describe("vor.v %s, %s, %s", registerSpelling(uint32(fieldVR)<<5|a), registerSpelling(uint32(fieldVR)<<5|r), registerSpelling(uint32(fieldVR)<<5|r))
 				}
 				write(a)
@@ -174,7 +174,7 @@ func (e *ByteAssembler) shuffleMatch(indices []int, size uint32, suffix string, 
 		base := []uint32{0x72f78000, 0x72f7c000, 0x72f7e000, 0x72f7f000}[size]
 		lane := uint32(indices[0] % n)
 		e.emit(base | lane<<10 | reg(indices[0], n)<<5 | a)
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("vreplvei.%s %s, %s, %d", suffix, registerSpelling(uint32(fieldVR)<<5|a), registerSpelling(uint32(fieldVR)<<5|reg(indices[0], n)), lane)
 		}
 		write(a)
@@ -208,7 +208,7 @@ func (e *ByteAssembler) shuffleMatch(indices []int, size uint32, suffix string, 
 				}
 				vj, vk := reg(j, n), reg(kk, n)
 				e.emit(p.base + size<<15 | vk<<10 | vj<<5 | a)
-				if !e.sizeOnly {
+				if e.listing {
 					e.describe("%s.%s %s, %s, %s", p.name, suffix, registerSpelling(uint32(fieldVR)<<5|a), registerSpelling(uint32(fieldVR)<<5|vj), registerSpelling(uint32(fieldVR)<<5|vk))
 				}
 				write(a)
@@ -239,7 +239,7 @@ func (e *ByteAssembler) shuffleMatch(indices []int, size uint32, suffix string, 
 			}
 			r := reg(source, n)
 			e.emit(0x73900000 | size<<18 | selector<<10 | r<<5 | a)
-			if !e.sizeOnly {
+			if e.listing {
 				e.describe("vshuf4i.%s %s, %s, %d", suffix, registerSpelling(uint32(fieldVR)<<5|a), registerSpelling(uint32(fieldVR)<<5|r), selector)
 			}
 			write(a)
@@ -277,7 +277,7 @@ func (e *ByteAssembler) extendPlan(i machine.Instruction, a, b uint32, write fun
 			word |= 0x40000
 		}
 		e.emit(word | b<<5 | a)
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("vsllwil.%s.%s %s, %s, 0", wide, narrow, registerSpelling(uint32(fieldVR)<<5|a), registerSpelling(uint32(fieldVR)<<5|b))
 		}
 	} else {
@@ -286,7 +286,7 @@ func (e *ByteAssembler) extendPlan(i machine.Instruction, a, b uint32, write fun
 			word |= 0x1000
 		}
 		e.emit(word | b<<5 | a)
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("vexth.%s.%s %s, %s", wide, narrow, registerSpelling(uint32(fieldVR)<<5|a), registerSpelling(uint32(fieldVR)<<5|b))
 		}
 	}

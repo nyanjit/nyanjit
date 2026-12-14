@@ -11,6 +11,19 @@ rejects extensions not verified for the executing process, except for
 records the resolved profile. `TargetSpec.Vectors` controls vector
 legalization independently.
 
+## Assembler output
+
+All six targets provide `NewByteAssembler` for machine code and
+`NewTextAssembler` for instruction listings. Call `Bytes()` on the byte
+assembler and `Text()` on the text assembler. Both report the encoded
+size through `AssembledSize()`.
+
+On LoongArch, use `loong64.NewTextAssembler(stack, goHomes)` when you need
+both outputs from one pass. It records listing operands during emission and
+also exposes the encoded bytes. A byte assembler cannot recover a listing
+after emission. `Reset()` clears the current program and keeps the selected
+output mode.
+
 ## Register views and overlays
 
 Aliased register files provide different views of the same storage: arm64

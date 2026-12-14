@@ -36,10 +36,10 @@ func TestNativeConstants(t *testing.T) {
 	rng := rand.New(rand.NewPCG(3, 7))
 	for n := 0; n < 1000; n++ {
 		v := rng.Uint64()
-		a := loong64.NewByteAssembler(abi.StackNoUse, 0)
+		a := loong64.NewTextAssembler(abi.StackNoUse, 0)
 		a.Constant(4, v)
 		a.Ret()
-		if got := uint64(callPlan(t, a)); got != v {
+		if got := uint64(callPlan(t, a.ByteAssembler)); got != v {
 			t.Fatalf("constant%#x got%#x\n%s", v, got, a.Text())
 		}
 	}
@@ -48,7 +48,7 @@ func TestNativeBranchForms(t *testing.T) {
 	for _, form := range [][2]bool{{false, false}, {true, false}, {true, true}} {
 		for _, zero := range []bool{false, true} {
 			for _, take := range []bool{false, true} {
-				a := loong64.NewByteAssembler(abi.StackNoUse, 0)
+				a := loong64.NewTextAssembler(abi.StackNoUse, 0)
 				a.Constant(4, 41)
 				if zero {
 					a.SetPC(4)
@@ -66,7 +66,7 @@ func TestNativeBranchForms(t *testing.T) {
 				if take {
 					v = 1
 				}
-				got := callPlan(t, a, 0, v)
+				got := callPlan(t, a.ByteAssembler, 0, v)
 				want := uintptr(42)
 				if take {
 					want = 43

@@ -51,11 +51,11 @@ func (e *ByteAssembler) FloatCompare(c op.FloatCondition, w uint8, d, a, b backe
 		code, suffix = 0x0c2<<20, "d"
 	}
 	e.emit(code | form.cond<<15 | k<<10 | j<<5)
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("fcmp.%s.%s fcc0, %s, %s", form.name, suffix, registerSpelling(uint32(fieldFP)<<5|j), registerSpelling(uint32(fieldFP)<<5|k))
 	}
 	e.emit(0x0114dc00 | uint32(d))
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("movcf2gr %s, fcc0", registerSpelling(d))
 	}
 }

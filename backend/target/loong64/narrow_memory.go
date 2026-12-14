@@ -76,7 +76,7 @@ func (e *ByteAssembler) foldedNarrowMemory(i machine.Instruction) error {
 				code, name = 0x2a800000-unsigned, "ld.w"
 			}
 			e.emit(code | (uint32(i.Disp)&4095)<<10 | uint32(base)<<5 | uint32(data))
-			if !e.sizeOnly {
+			if e.listing {
 				e.describe("%s %s, %d(%s)", name, registerSpelling(data), int64(i.Disp), registerSpelling(base))
 			}
 			return nil

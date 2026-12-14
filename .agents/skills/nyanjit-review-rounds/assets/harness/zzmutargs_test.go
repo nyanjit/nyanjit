@@ -14,6 +14,7 @@ import (
 	"runtime/debug"
 	"testing"
 
+	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/ir"
 )
 
@@ -75,12 +76,17 @@ func TestZZMutArgs(t *testing.T) {
 		}
 		in := sealed.Clone()
 		emit(fmt.Sprintf("%s %d - none", gen, seed), in.Clone())
+		params := sealed.Signature().Params
 		for _, d := range []int{1, -1} {
-			if in.Arity+d < 0 {
+			if len(params)+d < 0 {
 				continue
 			}
 			p := in.Clone()
-			p.Arity += d
+			if d > 0 {
+				p.Signature.Params = append(params, abi.Word{Bits: 64})
+			} else {
+				p.Signature.Params = params[:len(params)-1]
+			}
 			emit(fmt.Sprintf("%s %d - arity%+d", gen, seed, d), p)
 		}
 		if in.Control == nil {

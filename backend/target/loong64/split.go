@@ -36,7 +36,7 @@ func (e *ByteAssembler) split(i machine.Instruction) {
 	if i.Op == machine.OpMoreStack {
 		e.rrr(0x00150000, "or", 31, 1, 0) // R31 = R1, the caller's PC
 		e.emit(0x4c000001 | uint32(i.A)<<5)
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("jirl r1, %s, 0", registerSpelling(i.A))
 		}
 		return
@@ -50,7 +50,7 @@ func (e *ByteAssembler) split(i machine.Instruction) {
 		}
 		v := uint32((to - from) >> 2)
 		e.emit(op | (v&0xffff)<<10 | 12<<5 | (v >> 16 & 31))
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("%s %s, 0x%x", name, registerSpelling(12), to)
 		}
 	}

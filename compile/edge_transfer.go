@@ -2,18 +2,20 @@ package compile
 
 import (
 	"cmp"
-	"github.com/nyanjit/nyanjit/backend/regalloc"
 	"slices"
+
+	"github.com/nyanjit/nyanjit/backend/regalloc"
 )
 
 // edgeTransferPlan keeps the emitter's physical-register view of an
 // architecture-independent transfer plan.
 type edgeTransferPlan struct {
-	scratch       physReg
-	scratchSave   int
-	snapshots     map[int]int
-	registerCycle int
-	slots         int
+	scratch               physReg
+	saveConversionScratch bool
+	scratchSave           int
+	snapshots             map[int]int
+	registerCycle         int
+	slots                 int
 }
 
 // plannedEdge is an edge's transfer plan, kept from sizing for emission.
@@ -52,19 +54,52 @@ func binary32FloatHomesNotBits(target machineTarget) bool {
 	return ok && format.binary32FloatHomeNotBits()
 }
 
-// edgeConvertsOverScratch reports whether an edge converts a binary32 FP
-// register source for an overflow label slot through plan.scratch while
-// plan.scratch holds a source of the same edge. The planner keeps the
-// scratch free only for slot and constant sources, so the emitter saves it
-// in the edge scratch slot around such conversions.
-func edgeConvertsOverScratch(ids, destinationRegisters []int, homes map[int]exportLocation, plan edgeTransferPlan) bool {
-	converts, held := false, false
+// planDirectEdge accounts for representation changes that the generic
+// parallel-copy planner cannot see. Overflow label slots hold integer bits.
+func planDirectEdge(ids []int, entry *blockEntry, homes map[int]exportLocation, available []int, scratch physReg, convertBinary32 bool) (edgeTransferPlan, error) {
+	plan, err := planEdgeTransfer(ids, entry.registers, entry.slots, homes, available, scratch)
+	if err != nil || !convertBinary32 {
+		return plan, err
+	}
+	converts, held, inPlace := false, false, false
 	for i, id := range ids {
 		home := homes[id]
 		held = held || plan.scratchSave < 0 && home.Register == int(plan.scratch)
-		converts = converts || destinationRegisters[i] < 0 && home.Float && home.Bits == 32 && home.Register >= 0
+		if entry.registers[i] >= 0 || !home.Float || home.Bits != 32 {
+			continue
+		}
+		if home.Register >= 0 {
+			converts = true
+		} else if home.Slot == entry.slots[i] {
+			// A same-slot copy is normally elided. Snapshot the FP image
+			// so every reader, including deferred register loads, sees
+			// the original representation before the in-place conversion.
+			if plan.snapshots == nil {
+				plan.snapshots = make(map[int]int)
+			}
+			if _, ok := plan.snapshots[home.Slot]; !ok {
+				// Snapshot indices are dense. Insert before any slots
+				// the planner reserved for scratch and register cycles.
+				plan.snapshots[home.Slot] = len(plan.snapshots)
+				if plan.scratchSave >= 0 {
+					plan.scratchSave++
+				}
+				if plan.registerCycle >= 0 {
+					plan.registerCycle++
+				}
+				plan.slots++
+				inPlace = true
+			}
+		}
 	}
-	return converts && held
+	if held && inPlace {
+		// Snapshotting itself borrows scratch, before any slot writes.
+		plan.scratchSave = plan.slots
+		plan.slots++
+	} else {
+		plan.saveConversionScratch = held && converts
+	}
+	return plan, nil
 }
 
 // orderEdgeSlots appends the indices of slot writes in reader-before-writer

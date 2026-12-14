@@ -150,7 +150,7 @@ func (e *ByteAssembler) intToFloat(i machine.Instruction) {
 		operation, add = 0x202<<15, "fadd.d"
 	}
 	e.emit(operation | d<<10 | d<<5 | d)
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("%s %s, %s, %s", add, registerSpelling(uint32(fieldFP)<<5|d), registerSpelling(uint32(fieldFP)<<5|d), registerSpelling(uint32(fieldFP)<<5|d))
 	}
 	e.land(start, exact)
@@ -180,20 +180,20 @@ func (e *ByteAssembler) floatToInt(i machine.Instruction) {
 	fraction, bias := uint32(52), int64(1023)
 	if i.Disp == 32 {
 		e.emit(0x452d<<10 | f<<5 | 19)
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("movfr2gr.s r19, %s", registerSpelling(uint32(fieldFP)<<5|f))
 		}
 		fraction, bias = 23, 127
 	} else {
 		e.emit(0x452e<<10 | f<<5 | 19)
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("movfr2gr.d r19, %s", registerSpelling(uint32(fieldFP)<<5|f))
 		}
 	}
 	// The exponent field spans bits Disp-2 down to the fraction width.
 	top := uint32(i.Disp) - 2
 	e.emit(0x00c00000 | top<<16 | fraction<<10 | 19<<5 | 20)
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("bstrpick.d r20, r19, %d, %d", top, fraction)
 	}
 	// ftintrz is exact while the unbiased exponent k is below limit.
@@ -268,12 +268,12 @@ func (e *ByteAssembler) truncate(i machine.Instruction, wide bool) {
 	e.floatRR(code, name, 0, f)
 	if wide {
 		e.emit(0x452e<<10 | uint32(i.A))
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("movfr2gr.d %s, f0", registerSpelling(i.A))
 		}
 	} else {
 		e.emit(0x452d<<10 | uint32(i.A))
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("movfr2gr.s %s, f0", registerSpelling(i.A))
 		}
 	}
@@ -296,7 +296,7 @@ func (e *ByteAssembler) significand(d backend.Register, width uint64) {
 // infinity's. It clobbers r20.
 func (e *ByteAssembler) nan(top uint32, width uint64) {
 	e.emit(0x00c00000 | top<<16 | 19<<5 | 20)
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("bstrpick.d r20, r19, %d, 0", top)
 	}
 	if width == 32 {
@@ -312,12 +312,12 @@ func (e *ByteAssembler) nan(top uint32, width uint64) {
 func (e *ByteAssembler) forward(code uint32, name string, regs ...backend.Register) int {
 	if len(regs) == 0 {
 		e.emit(code)
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("%s 0x%x", name)
 		}
 	} else {
 		e.emit(code | uint32(regs[0])<<5 | uint32(regs[1]))
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("%s %s, %s, 0x%x", name, registerSpelling(regs[0]), registerSpelling(regs[1]))
 		}
 	}

@@ -37,7 +37,7 @@ func (e *ByteAssembler) Barrier(kind machine.Barrier) error {
 		return machine.ErrUnsupportedOperation
 	}
 	e.emit(barriers[kind].word)
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("%s", barriers[kind].text)
 	}
 	return nil

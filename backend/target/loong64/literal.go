@@ -28,7 +28,7 @@ func (e *ByteAssembler) Literal(i machine.Instruction) error {
 		for n := 0; n < len(i.Data); n += 4 {
 			w := binary.LittleEndian.Uint32(i.Data[n:])
 			e.emit(w)
-			if !e.sizeOnly {
+			if e.listing {
 				e.describe(".byte 0x%02x, 0x%02x, 0x%02x, 0x%02x", byte(w), byte(w>>8), byte(w>>16), byte(w>>24))
 			}
 		}
@@ -55,13 +55,13 @@ func (e *ByteAssembler) Literal(i machine.Instruction) error {
 	}
 	if i.Bits == 128 {
 		e.emit(0x2c000000 | (uint32(lo)&4095)<<10 | 19<<5 | uint32(backend.VectorNumber(i.A)))
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("vld %s, %d(r19)", registerSpelling(uint32(fieldVR)<<5|uint32(backend.VectorNumber(i.A))), lo)
 		}
 		return nil
 	}
 	e.emit(op | (uint32(lo)&4095)<<10 | 19<<5 | uint32(backend.VectorNumber(i.A)))
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("%s %s, %d(r19)", name, registerSpelling(uint32(fieldFP)<<5|uint32(backend.VectorNumber(i.A))), lo)
 	}
 	return nil

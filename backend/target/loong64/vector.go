@@ -10,7 +10,7 @@ import (
 // LSX vrN aliases fN. Homes share f8-f23 with scalar FP. Only the low
 // 64 bits of f24-f31 are C-preserved, so none are whole-vector homes.
 // vr0-vr2 are reserved for expansion and are never allocation homes.
-func vectorPlan(i machine.Instruction, stack abi.StackPractice, homes int, sizeOnly bool) ([]concrete, []backend.Register, error) {
+func vectorPlan(i machine.Instruction, stack abi.StackPractice, homes int, listing bool) ([]concrete, []backend.Register, error) {
 	valid := true
 	gp, vec := func(r backend.Register) bool { return r < 32 }, backend.IsVectorRegister
 	switch i.Op {
@@ -54,7 +54,7 @@ func vectorPlan(i machine.Instruction, stack abi.StackPractice, homes int, sizeO
 		return nil, nil, machine.ErrUnsupportedOperation
 	}
 	e := NewByteAssembler(stack, homes)
-	e.sizeOnly = sizeOnly
+	e.listing = listing
 	var writes []backend.Register
 	write := func(d uint32) {
 		r := backend.VectorRegister(uint8(d))
@@ -67,14 +67,14 @@ func vectorPlan(i machine.Instruction, stack abi.StackPractice, homes int, sizeO
 	}
 	rr := func(op uint32, name string, d, a uint32) {
 		e.emit(op | a<<5 | d)
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("%s %s, %s", name, registerSpelling(uint32(fieldVR)<<5|d), registerSpelling(uint32(fieldVR)<<5|a))
 		}
 		write(d)
 	}
 	rrr := func(op uint32, name string, d, a, b uint32) {
 		e.emit(op | b<<10 | a<<5 | d)
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("%s %s, %s, %s", name, registerSpelling(uint32(fieldVR)<<5|d), registerSpelling(uint32(fieldVR)<<5|a), registerSpelling(uint32(fieldVR)<<5|b))
 		}
 		write(d)
@@ -97,7 +97,7 @@ func vectorPlan(i machine.Instruction, stack abi.StackPractice, homes int, sizeO
 				op, name = 0x38440000, "vstx"
 			}
 			e.emit(op | uint32(index)<<10 | uint32(base)<<5 | v)
-			if !e.sizeOnly {
+			if e.listing {
 				e.describe("%s %s, %s, %s", name, registerSpelling(uint32(fieldVR)<<5|v), registerSpelling(base), registerSpelling(index))
 			}
 		} else {
@@ -107,7 +107,7 @@ func vectorPlan(i machine.Instruction, stack abi.StackPractice, homes int, sizeO
 				op, name = 0x2c400000, "vst"
 			}
 			e.emit(op | (uint32(offset)&4095)<<10 | uint32(base)<<5 | v)
-			if !e.sizeOnly {
+			if e.listing {
 				e.describe("%s %s, %d(%s)", name, registerSpelling(uint32(fieldVR)<<5|v), offset, registerSpelling(base))
 			}
 		}
@@ -137,7 +137,7 @@ func vectorPlan(i machine.Instruction, stack abi.StackPractice, homes int, sizeO
 	}
 	splat := func(d uint32, r backend.Register) {
 		e.emit((0x1ca7c0+size)<<10 | uint32(r)<<5 | d)
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("vreplgr2vr.%s %s, %s", suffix, registerSpelling(uint32(fieldVR)<<5|d), registerSpelling(r))
 		}
 		write(d)
@@ -153,7 +153,7 @@ func vectorPlan(i machine.Instruction, stack abi.StackPractice, homes int, sizeO
 			base, name = 0x1ca8<<18, "vrotri."
 		}
 		e.emit(base | uint32(i.Bits)<<10 | uint32(count)<<10 | src<<5 | d)
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("%s%s %s, %s, %d", name, suffix, registerSpelling(uint32(fieldVR)<<5|d), registerSpelling(uint32(fieldVR)<<5|src), count)
 		}
 		write(d)
@@ -173,7 +173,7 @@ func vectorPlan(i machine.Instruction, stack abi.StackPractice, homes int, sizeO
 		}
 		op := []uint32{0x01cbce << 14, 0x03979e << 13, 0x072f3e << 12, 0x0e5e7e << 11}[size]
 		e.emit(op | uint32(i.Imm)<<10 | b<<5 | uint32(i.A))
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("vpickve2gr.%su %s, %s, %d", suffix, registerSpelling(i.A), registerSpelling(uint32(fieldVR)<<5|b), i.Imm)
 		}
 	case op.OpVInsert, op.OpVInsertZero:
@@ -183,7 +183,7 @@ func vectorPlan(i machine.Instruction, stack abi.StackPractice, homes int, sizeO
 		copyVector(a, b)
 		op := []uint32{0x01cbae << 14, 0x03975e << 13, 0x072ebe << 12, 0x0e5d7e << 11}[size]
 		e.emit(op | uint32(i.Imm)<<10 | uint32(i.C)<<5 | a)
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("vinsgr2vr.%s %s, %s, %d", suffix, registerSpelling(uint32(fieldVR)<<5|a), registerSpelling(i.C), i.Imm)
 		}
 		write(a)
@@ -251,7 +251,7 @@ func vectorPlan(i machine.Instruction, stack abi.StackPractice, homes int, sizeO
 			base, width = 0x0c600000, "d"
 		}
 		e.emit(base | cond<<15 | y<<10 | x<<5 | a)
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("vfcmp.%s.%s %s, %s, %s", names[cond], width, registerSpelling(uint32(fieldVR)<<5|a), registerSpelling(uint32(fieldVR)<<5|x), registerSpelling(uint32(fieldVR)<<5|y))
 		}
 		write(a)
@@ -260,7 +260,7 @@ func vectorPlan(i machine.Instruction, stack abi.StackPractice, homes int, sizeO
 		// mask B ? C : D.
 		d := vr(i.D)
 		e.emit(0x0d100000 | b<<15 | c<<10 | d<<5 | a)
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("vbitsel.v %s, %s, %s, %s", registerSpelling(uint32(fieldVR)<<5|a), registerSpelling(uint32(fieldVR)<<5|d), registerSpelling(uint32(fieldVR)<<5|c), registerSpelling(uint32(fieldVR)<<5|b))
 		}
 		write(a)
@@ -277,7 +277,7 @@ func vectorPlan(i machine.Instruction, stack abi.StackPractice, homes int, sizeO
 		}
 		rr((0x1ca710+lane)<<10, "vmskltz."+[]string{"b", "h", "w", "d"}[lane], 0, b)
 		e.emit(0x072f3e<<12 | uint32(i.A))
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("vpickve2gr.wu %s, vr0, 0", registerSpelling(i.A))
 		}
 	case op.OpShiftLeft, op.OpShiftRight, op.OpShiftRightArithmetic, op.OpRotateLeft, op.OpRotateRight:
@@ -365,7 +365,7 @@ func (e *ByteAssembler) Vector(i machine.Instruction) error {
 		return e.err
 	}
 
-	plan, _, err := vectorPlan(i, e.stack, e.goHomes, e.sizeOnly)
+	plan, _, err := vectorPlan(i, e.stack, e.goHomes, e.listing)
 	if err != nil {
 		return err
 	}
@@ -375,6 +375,6 @@ func (e *ByteAssembler) Vector(i machine.Instruction) error {
 
 // VectorWrites returns the FP/vector bank writes of the actual LSX expansion.
 func VectorWrites(i machine.Instruction) []backend.Register {
-	_, writes, _ := vectorPlan(i, abi.StackNoUse, 0, true)
+	_, writes, _ := vectorPlan(i, abi.StackNoUse, 0, false)
 	return writes
 }

@@ -35,7 +35,7 @@ func (e *ByteAssembler) memory(load bool, w uint8, d, a backend.Register, disp u
 			}
 		}
 		e.emit(code | (uint32(v)&4095)<<10 | uint32(a)<<5 | uint32(backend.VectorNumber(d)))
-		if !e.sizeOnly {
+		if e.listing {
 			e.describe("%s %s, %d(%s)", name, registerSpelling(uint32(fieldFP)<<5|uint32(backend.VectorNumber(d))), v, registerSpelling(a))
 		}
 		return
@@ -63,7 +63,7 @@ func (e *ByteAssembler) memory(load bool, w uint8, d, a backend.Register, disp u
 		}
 	}
 	e.emit(code | (uint32(v)&4095)<<10 | uint32(a)<<5 | uint32(d))
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("%s %s, %d(%s)", name, registerSpelling(d), v, registerSpelling(a))
 	}
 }
@@ -342,7 +342,7 @@ func (e *ByteAssembler) SaveCFloat(r backend.Register, slot int) {
 
 	a, v := e.memoryBase(3, int64((slot+1+e.goHomes)*8))
 	e.emit(0x2bc00000 | (uint32(v)&4095)<<10 | uint32(a)<<5 | uint32(r))
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("fst.d %s, %d(%s)", registerSpelling(uint32(fieldFP)<<5|uint32(r)), v, registerSpelling(a))
 	}
 }
@@ -353,7 +353,7 @@ func (e *ByteAssembler) RestoreCFloat(r backend.Register, slot int) {
 
 	a, v := e.memoryBase(3, int64((slot+1+e.goHomes)*8))
 	e.emit(0x2b800000 | (uint32(v)&4095)<<10 | uint32(a)<<5 | uint32(r))
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("fld.d %s, %d(%s)", registerSpelling(uint32(fieldFP)<<5|uint32(r)), v, registerSpelling(a))
 	}
 }
@@ -372,7 +372,7 @@ func (e *ByteAssembler) fpIndexed(load bool, bits uint8, data, base, index backe
 		}
 	}
 	e.emit(code | uint32(index)<<10 | uint32(base)<<5 | uint32(backend.VectorNumber(data)))
-	if !e.sizeOnly {
+	if e.listing {
 		e.describe("%s %s, %s, %s", name, registerSpelling(uint32(fieldFP)<<5|uint32(backend.VectorNumber(data))), registerSpelling(base), registerSpelling(index))
 	}
 }
