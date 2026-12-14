@@ -2214,6 +2214,9 @@ func (e *baselineEngine) signTests(b int32) {
 		work = work[:len(work)-1]
 		switch p.kind {
 		case ir.PredicateCompare:
+			if e.optimizeARM64() {
+				e.forwardFloatTest(p, blk)
+			}
 			if e.bitTest(p, blk) {
 				continue
 			}
@@ -2243,6 +2246,28 @@ func (e *baselineEngine) signTests(b int32) {
 		}
 	}
 	a.stack = work[:0]
+}
+
+// forwardFloatTest bypasses a redundant comparison with zero and an
+// optional unsigned cast. FCompare already produces 0 or 1. Keep its
+// condition intact (including unordered cases) and let nextUses decide
+// whether other readers still need either intermediate value.
+func (e *baselineEngine) forwardFloatTest(p *bPred, blk *bBlock) {
+	if p.withValue || p.imm != 0 || p.hasAnchor || p.flagOnly || p.bit != 0 || p.signBits != 0 || p.word ||
+		p.cond != ir.BranchEqual && p.cond != ir.BranchNotEqual || p.value < blk.first || p.value >= blk.end {
+		return
+	}
+	r := &e.recs[p.value]
+	if r.op == ir.OpCastUnsigned && r.a >= blk.first && r.a < blk.end {
+		r = &e.recs[r.a]
+	}
+	if r.op != ir.OpCompare || ir.BranchCondition(r.imm) != ir.BranchNotEqual ||
+		!e.isConst(r.b) || e.recs[r.b].fl&rfSymbol != 0 || e.recs[r.b].imm != 0 {
+		return
+	}
+	if r.a >= blk.first && r.a < blk.end && e.recs[r.a].op == ir.OpFCompare {
+		p.value = r.a
+	}
 }
 
 // bitTest makes leaf p of block blk's branch, if it compares an OpAnd of a

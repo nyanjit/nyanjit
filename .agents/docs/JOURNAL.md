@@ -14653,3 +14653,27 @@ and output SHA256 matched. Three alternating size 100 --memdb pairs
 improved by 28, 15 and 12 ms, medians 5.759 to 5.738 s. The app median
 rose from 56 to 57 ms. Six single-core builds had medians 1.714 to
 1.672 s but split evenly by pair, so no reliable build speedup.
+
+## 2026-12-14 — ARM64 narrow stack clears and FP branches
+
+Extended the optimized, unhardened entry proof to narrow zero stores and
+let it cross integer extensions. Use the store opcode for the access
+width because the source value can occupy a larger register. Require
+the entire write to fit before the bridge record and stop at the first
+unproven operation. For FP branches, bypass a same-block comparison
+against zero and optional unsigned cast of its Boolean result. The
+original FP condition preserves unordered behavior. Recompute uses so
+additional readers still get the materialized values.
+
+SQLite 3.54.1 against 3f5694c, unchanged nyancc speedtest1.o, seven
+in-memory sets, core 7. Size 20 verification and output SHA-256 matched.
+Three rotated size 100 medians fell from 5.737 to 5.662 s (-1.31%),
+including CTE 1.065 to 1.043 and FP 2.127 to 2.092 s. No set median
+increased. Object text fell from 1,546,302 to 1,540,166 bytes. Six
+alternating single-core builds per variant reproduced their respective
+objects byte for byte. Median 1.713 vs 1.708 s is too close to claim a
+compile-speed change. Measure the pair together because layout changes
+can affect the isolated timings.
+
+The focused compile tests with nyanjit_alloc_check and the full compile
+package passed on Linux arm64.

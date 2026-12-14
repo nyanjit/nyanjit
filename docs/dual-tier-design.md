@@ -20,11 +20,15 @@ On arm64, the baseline engine at `TierOptimized` gives extra register
 priority to variables used by wide switches inside loops. It can also
 reuse an updated pointer for a byte load and fold a shift into a later
 arithmetic or logical operation. Signed and unsigned integer division by
-a local literal one can reuse the dividend. These optimizations are disabled under
+a local literal one can reuse the dividend. A branch that tests whether
+a floating-point comparison produced a nonzero result can use the original
+comparison directly, even through an unsigned cast of the Boolean. Other
+uses of the Boolean keep their value. These optimizations are disabled under
 `Func.Harden`.
 
 Stack areas start zeroed regardless of `Func.SkipDeadVarInitializers`.
-The optimized arm64 engine can omit repeated zero stores at entry when
+The optimized arm64 engine can omit repeated 8-, 16-, 32- and 64-bit zero stores
+at entry when
 it proves the prologue already cleared those bytes and no intervening
 operation could have changed them.
 

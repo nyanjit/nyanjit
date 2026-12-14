@@ -78,8 +78,8 @@ func (e *baselineEngine) zeroPrefix(end uint32) uint32 {
 	for i := uint32(0); i < end; i++ {
 		r := &e.recs[i]
 		switch r.op {
-		case ir.OpParam, ir.OpConst, ir.OpStackAddress, ir.OpAdd, ir.OpGet, ir.OpSet:
-		case ir.OpStore64:
+		case ir.OpParam, ir.OpConst, ir.OpStackAddress, ir.OpAdd, ir.OpGet, ir.OpSet, ir.OpCastUnsigned, ir.OpSignExtend:
+		case ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpStore64:
 			if r.fl&rfDisplaced == 0 || r.a >= i || r.b >= i {
 				return i
 			}
@@ -90,7 +90,17 @@ func (e *baselineEngine) zeroPrefix(end uint32) uint32 {
 			// The prologue clears the contiguous area slots, including
 			// padding, up to (but excluding) the bridge record.
 			size := uint64(e.stack.recordSlot()-e.stack.base[addr.imm]) * 8
-			if size < 8 || r.imm > size-8 {
+			// A narrow store can take a full register as its value.
+			width := uint64(8)
+			switch r.op {
+			case ir.OpStore8:
+				width = 1
+			case ir.OpStore16:
+				width = 2
+			case ir.OpStore32:
+				width = 4
+			}
+			if size < width || r.imm > size-width {
 				return i
 			}
 		default:
@@ -212,7 +222,7 @@ func (e *baselineEngine) lowerDisplacedMemory(i uint32, r *bRec, k int, def uint
 	if !onStack {
 		base, disp = e.use(r.a, bankGP, &lock), r.imm
 	}
-	if onStack && i < e.stack.zeroEnd && r.op == ir.OpStore64 {
+	if onStack && i < e.stack.zeroEnd && isStoreRecord(r.op) {
 		e.advance(r.a, a.nu[k])
 		e.advance(r.b, a.nu[k+1])
 		return nil

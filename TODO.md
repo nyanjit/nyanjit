@@ -2973,3 +2973,8 @@ csel: a lead for if-conversion in the baseline engine.
 - [x] Test quotient identity for signed and unsigned division against
   2b0da45 without the byte threshold trial. Exercise all division
   policies, widths and non-unit controls. Measure SQLite separately.
+
+### 2026-12-14 — Optimized arm64 entry stores and FP branches
+
+- [x] Extend entry zero-store elimination to narrow stores within the prologue-cleared stack area. Test the last bytes and intervening writes.
+- [x] Forward redundant Boolean tests to the original floating-point comparison. Cover both branch polarities, unordered inputs, signed zero and shared results.
