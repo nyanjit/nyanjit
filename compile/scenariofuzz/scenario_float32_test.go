@@ -6,8 +6,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unsafe"
 
 	n "github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/compile"
 	"github.com/nyanjit/nyanjit/ir"
 )
@@ -48,6 +50,11 @@ func scenarioProgram21(seed int64, size int, env scenarioEnv) (*ir.SealedProgram
 	meta.Calls++
 	b.Set(hash, b.Xor(b.Get(hash), got))
 	gotFloat := b.FFromUnsigned(b.And(got, b.ConstBits(32, 63)), 32)
+	// Include a scalar minimum on one seed to exercise the SSA path
+	// alongside the shared engine in the default scenario run.
+	if seed%3 == 1 {
+		gotFloat = b.FMin(gotFloat, b.Float32(31.5))
+	}
 	b.Branch(b.IsZero(b.And(y, b.ConstBits(32, 1))), branch)
 	b.Set(acc, b.FAdd(gotFloat, constants[0]))
 	b.Jump(join)
@@ -231,3 +238,73 @@ var scenarioLiteralPatterns21 = func() map[string]*regexp.Regexp {
 	}
 	return out
 }()
+
+// Pass binary32 values into a join from both register banks. FP users
+// need a valid register representation, while widening the same bits
+// as an integer must see a zero upper word.
+func scenarioProgram22(seed int64) (*ir.SealedProgram, scenarioMeta, error) {
+	pb := ir.NewProgramBuilder()
+	entry := pb.Entry()
+	pb.Param(entry, abi.Word{Bits: uint8(unsafe.Sizeof(uintptr(0)) * 8)})
+	var args [5]int
+	for i := range args {
+		args[i] = pb.Param(entry, abi.Word{Bits: 32})
+	}
+	bin := func(block ir.Block, op ir.Opcode, a, b int) int {
+		return pb.Append(block, ir.Instruction{Op: op, Bits: 32, A: a, B: b})
+	}
+	con := func(v uint64) int { return pb.Append(entry, ir.Instruction{Op: ir.OpConst, Bits: 32, Imm: v}) }
+	x := bin(entry, ir.OpOr, bin(entry, ir.OpAnd, args[0], con(0x7fffff)), con(0x3f000000))
+	pressure := [...]int{19, 44, 49}[seed%3]
+	// With more pressure, keep integer bit patterns live alongside FP
+	// results and narrow a double to exercise the upper register word.
+	mixed := seed%3 != 0
+	if mixed {
+		wide := pb.Append(entry, ir.Instruction{Op: ir.OpFConvert, Bits: 64, A: x})
+		x = pb.Append(entry, ir.Instruction{Op: ir.OpFConvert, Bits: 32, A: wide})
+	}
+	cs := make([]int, pressure)
+	mask := bin(entry, ir.OpAnd, args[2], con(0x7fffff))
+	live := make([]int, pressure)
+	for i := range live {
+		cs[i] = con(0x3e800001 + uint64(i*2))
+		if mixed {
+			cs[i] = bin(entry, ir.OpXor, mask, cs[i])
+		}
+		live[i] = bin(entry, ir.OpFAdd, x, cs[i])
+	}
+	odd := bin(entry, ir.OpAnd, args[1], con(1))
+	a, b := pb.NewBlock(), pb.NewBlock()
+	join := pb.NewBlock(ir.Scalar(32))
+	pb.Branch(entry, &ir.PredicateExpr{Kind: ir.PredicateCompare, Condition: ir.BranchEqual, Value: odd}, a, nil, b, nil)
+	if !mixed {
+		pb.Jump(a, join, bin(a, ir.OpXor, x, args[4]))
+	} else {
+		pb.Jump(a, join, bin(a, ir.OpFAdd, x, cs[0]))
+	}
+	pb.Jump(b, join, bin(b, ir.OpFSub, x, cs[1]))
+	v := pb.BlockParam(join, 0)
+	sum := v
+	if !mixed {
+		sum = bin(join, ir.OpFMin, sum, live[0])
+	}
+	for i, l := range live {
+		if mixed {
+			l = bin(join, ir.OpFAdd, l, cs[i])
+		}
+		sum = bin(join, ir.OpFAdd, sum, l)
+	}
+	if mixed {
+		// Clamp the positive sum so the low word is predictable. Keeping
+		// cs[0] live across the join matters for the LoongArch spill path.
+		sum = bin(join, ir.OpXor, bin(join, ir.OpFMin, sum, cs[0]), cs[1])
+	}
+	widen := func(id int) int { return pb.Append(join, ir.Instruction{Op: ir.OpCastUnsigned, Bits: 64, A: id}) }
+	pb.Return(join, pb.Append(join, ir.Instruction{Op: ir.OpXor, Bits: 64, A: widen(v), B: widen(sum)}))
+	p, err := pb.Seal()
+	meta := scenarioMeta{Seed: seed, Shape: 22, Reach: map[string]int{"float32_values_across_label_ir": pressure}}
+	if err == nil {
+		meta.Instructions = p.Len()
+	}
+	return p, meta, err
+}

@@ -439,13 +439,17 @@ type allocationCallSummary struct {
 }
 
 func (c *allocationChecker) callSummary(p machine.Instruction) allocationCallSummary {
-	if p.Op == machine.OpSyscall || c.pending.Effect == nil {
-		return allocationCallSummary{clobbers: allocationIndependentClobbers(c.target, p)}
+	return allocationSummary(c.target, p, c.pending.Effect)
+}
+
+func allocationSummary(target machineTarget, p machine.Instruction, effect *abi.CallEffect) allocationCallSummary {
+	if p.Op == machine.OpSyscall || effect == nil {
+		return allocationCallSummary{clobbers: allocationIndependentClobbers(target, p)}
 	}
-	clobbers := allocationContractClobbers(c.target, c.pending.Effect)
+	clobbers := allocationContractClobbers(target, effect)
 	// The call instruction writes its link register before the known callee
 	// runs; a body-preservation contract cannot remove that architectural write.
-	if r, ok := c.target.ReturnAddress().GeneralRegister(); ok {
+	if r, ok := target.ReturnAddress().GeneralRegister(); ok {
 		clobbers = append(clobbers, r)
 	}
 	return allocationCallSummary{clobbers: clobbers, custom: true}

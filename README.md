@@ -748,6 +748,14 @@ purego (whose `internal/fakecgo` is another), build with
 `-tags=nyanjit_no_fakecgo`; the link otherwise fails with "duplicated definition
 of symbol _cgo_init". With CGO_ENABLED=1, `runtime/cgo` provides them.
 
+For a static Linux executable that needs no Go-to-C transitions, use
+`CGO_ENABLED=0 go build -tags=nyanjit_no_fakecgo ./examples/add`.
+This omits NyanJIT's provider. Other dependencies can still introduce
+dynamic linking. Without any provider, native calls like the example's
+C-ABI entry work, but binding foreign code and registering foreign
+callbacks return errors matching `execution.ErrUnsupported`.
+`execution.CallForeign` panics with a matching error.
+
 Managed `Bind` permanently retains code and metadata even after `Close`. Reuse bound code; registration is capped at `goregister.MaxRegisteredFunctions` (4,096 per process; a `BindGroup` takes one), with `ErrRegistrationLimit` and `RegisteredFunctions` for graceful exhaustion. A registration is permanent: the Go runtime cannot unregister a module, so each Go-managed `Bind` or `BindGroup` (each bound program or group) keeps its registration for the life of the process, and `Close` does not return it. A host that binds Go-managed code repeatedly runs out after 4,096 bindings; bind once and reuse, or group functions with `BindGroup`. A `ContextGoManaged` loop without Go calls delays GC and stop-the-world operations until it ends, unless it runs in an async-safe scope (`Builder.Enter(builder.AsyncSafe)`). Then the runtime preempts it as it preempts compiled Go code, within about one scheduler tick (10 ms) for a time slice and a few microseconds for a collection. The exceptions are: on ppc64le, the code between a vector's computation and its last use (the runtime saves no vector register there, so a marked scope keeps vectors in memory where each of its blocks begins, and its loops do not count in CTR: a loop whose body is mostly vector code has few preemptible points and may run several scheduler ticks before it stops); Go releases other than 1.26 and 1.27; processes run with `GODEBUG=asyncpreemptoff=1`; and the compiler's own uninterruptible sequences inside the scope (frame entry and exit, write barriers). Code outside async-safe scopes, and every function of the other contexts, is never preempted asynchronously: do not run unbounded loops there in-process. Build with `-tags=nyanjit_no_goregister` to exclude the Go registration linknames; managed binding then returns `compile.ErrUnsupported`. Registration must not run concurrently with cgo `plugin.Open`: the Go runtime's plugin loader and JIT registrar do not share a lock; serialize those operations in the application.
 
 ## Packages

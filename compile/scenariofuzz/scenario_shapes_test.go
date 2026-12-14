@@ -35,6 +35,8 @@ func scenarioProgram(shape int, seed int64, size int, env scenarioEnv) (*ir.Seal
 		return scenarioProgram20(seed, size, env)
 	case 21:
 		return scenarioProgram21(seed, size, env)
+	case 22:
+		return scenarioProgram22(seed)
 	}
 	meta := scenarioMeta{Shape: shape, Seed: seed, Loops: 1}
 	rng := rand.New(rand.NewSource(seed))

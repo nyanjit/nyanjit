@@ -74,7 +74,7 @@ func main(){
  if err!=nil||e.CallForeign(pc,nil)!=42{panic("callback failed")}
 }
 `)
-		cmd := exec.Command("go", "build", "-mod=mod", "-tags="+tag, "-o", "probe", ".")
+		cmd := exec.Command("go", "build", "-buildmode=exe", "-mod=mod", "-tags="+tag, "-o", "probe", ".")
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOWORK=off")
 		out, err := cmd.CombinedOutput()
@@ -87,7 +87,20 @@ func main(){
 		if err != nil {
 			t.Fatalf("%v %s", err, out)
 		}
-		if out, err := exec.Command(filepath.Join(dir, "probe")).CombinedOutput(); err != nil {
+		path := filepath.Join(dir, "probe")
+		if provider == "" {
+			binary, err := elf.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer binary.Close()
+			for _, prog := range binary.Progs {
+				if prog.Type == elf.PT_INTERP || prog.Type == elf.PT_DYNAMIC {
+					t.Fatalf("provider-free executable has %s", prog.Type)
+				}
+			}
+		}
+		if out, err := exec.Command(path).CombinedOutput(); err != nil {
 			t.Fatalf("%v %s", err, out)
 		}
 	}

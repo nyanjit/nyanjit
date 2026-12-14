@@ -616,9 +616,9 @@ API* add or change exported identifiers and need approval first.
   Direct multi-fragment lowering uses budgeted scratch metadata; rewrites,
   single-fragment programs and the stopped Online path retain ordinary append.
   POWER auxiliary writers now use measured masks through FlagOther. Six-target listings/reports are unchanged.
-- [ ] The threaded program is validated again after threading: about 3% of
-  optimized compile time. Skipping it trades a check for time, so it is the
-  user's decision (ct-front, 2026-11-01).
+- [x] Avoid validating the threaded program twice (1235393).
+  `threadedSource` analyzes the rewrite of a validated source directly.
+  Promotion output and checker builds still run validation.
 - [x] *API approved (2026-11-06).* `i386.FlagFacts` is still about 3% of 386 optimized time,
   most of it zeroing the 200-byte `machine.FlagState` it returns for every
   instruction the stream appends. A mask-only flag query would avoid it.
@@ -933,8 +933,12 @@ sweep closed the roadmap audit without implementing them; the user asked for
 them to be tracked here again. Each needs its own acceptance. Re-check the
 current tree before starting one: later work may have completed parts.
 
-- [ ] **managed-stacks:** generated stack-growth checks, frames beyond 640
-  bytes, pointer maps and runtime compatibility.
+- [x] **managed-stacks:** split checks and frames beyond 640 bytes.
+  Verified recursion, GC, panic unwinding, spill layout, area bridges
+  and caller pointers under QEMU POWER8 and POWER10. (2026-12-14)
+- [ ] **managed-stacks:** pointer maps for generated frames and their
+  runtime compatibility. The current contract requires pointer-free
+  generated frames even when callers retain Go pointers (docs/ir.md).
 - [ ] **abi-shapes:** native aggregate, variadic and stack arguments, wider
   call results, and twelve Go entry arguments. Scalar FP passing exists
   (2026-11-06 recheck).
@@ -1039,10 +1043,10 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
 - [ ] Obtain user approval before making POWER literal-zero RA listing
   operands consistent: isel/ldx/ldbrx currently spell them `r0`, while
   dcbt/ldarx spell them `0`. This follow-up changes no POWER spelling.
-- [ ] Known environment failure: `TestBaselineFloatLibm` under QEMU 10
-  `qemu32,-sse3` differs in the final bits for `fma[0.1 0.1 -0.01]`,
-  identically at HEAD and every reviewed round. Other CPU configurations
-  remain separate validation results.
+- [x] Isolated the 386 software libm fma mismatch to x87 precision.
+  TestBaselineFloatLibm selects extended precision on a locked thread
+  and restores the saved environment. Both tiers retain exact result
+  checks on qemu32 with and without SSE3 and on max. (2026-12-14)
 - [x] Differential execution harnesses compare memory modulo NaN payload and
   sign (docs/ir.md). The review's 764 random memory differences
   were all NaN-derived, pre-existing and identical on every reviewed tree.
@@ -1065,9 +1069,9 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
   scratch-only investigation. No threading, coalescing or edge-copy codegen
   change is included in this round. Evidence and constraints are in
   `.agents-workspace/tmp/review-opt-20261107/followups3/report.txt`.
-- [ ] Add a representative shared-predicate workload to the compile/pass
-  benchmark suite in a separate round. `workload.All()` currently contains
-  none, so its compile benchmarks do not exercise `opt.SharedPredicates`.
+- [x] Add shared-predicates to `workload.All()` and measure the optional
+  pipeline and compilation of the original and rewritten programs separately
+  in `BenchmarkPrepare`.
 
 ## Review follow-ups 4 (2026-11-08)
 
@@ -1151,18 +1155,15 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
   and the benchmark closure 144 bytes. Padding either back brings the
   unchanged source to 1.0000x (40 pairs each), so this is code placement.
   The user accepted it as placement on 2026-11-09; closed.
-- [ ] Alternating big/small predicates within one Run still replace maps:
-  the "own last length" estimate drops a large map after one small trial.
-  Post is equal to or better than pre on every mix (e.g. self-DAG 12 with a
-  300-node chain at steps 4: 51 allocations per pair on pre and post; mix5
-  92 -> 58). Candidate fix: take the larger of the last two lengths, which
-  sheds one trial later. Evidence:
-  `.agents-workspace/tmp/review-fu6-20261109/correct/`.
+- [x] Reuse BDD maps across one small trial if the work and leaf
+  bounds permit. Two small trials drop oversized maps. On alternating
+  self-DAG 12 and chain 300, allocations fell from 53 to 16 per pair.
+  See JOURNAL for other mixes and regressions. (2026-12-14)
 - [x] No test covers the `len(leaves)` term of the unique-map cap: the mutants
   `uniqueNeed = limit` and a cap of `limit` alone pass `go test ./opt`.
   TestPredicateUniqueLeafBudget detects both mutations.
-- [ ] `predicateBDD.nodes` never shrinks within a Run (about 2.35 MB of
-  capacity after bigdag20 at steps 64). Present in every version.
+- [x] Release node buffers above 2,048 entries after two consecutive
+  trials using less than a quarter of capacity. (2026-12-14)
 - [x] `opt/shared_predicates.go:50`: `stepsPerNode < 0` in `run` cannot be
   reached because `Run` rejects negative values; drop it.
   Removed the duplicate guard. Run still rejects negative work budgets.
@@ -1658,10 +1659,10 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
     stay scalar until step 2 keeps them on the engine. The report lists
     v0, v1 and the FPR views of the vector registers (F3) as clobbered
     whether or not they were written.
-- [ ] Binaries importing nyanjit are dynamically linked even with `CGO_ENABLED=0`:
-  `backend/execution` imports `purego` (foreign callbacks), which pulls in
-  `ld-linux` (confirmed 2026-11-10 with an example built on arm64). Decide whether
-  static linking matters, for example making the foreign-callback path optional.
+- [x] Document the existing static Linux opt-out. With CGO_ENABLED=0 and
+  nyanjit_no_fakecgo, examples/add runs without a dynamic loader on all
+  six targets. TestCgoProviderCoexistence checks the provider-free ELF.
+  Default builds retain the foreign-call runtime. (2026-12-14)
 - [ ] Revisit the OnesCount phase-2 compile-time cost (accepted for now by the user,
   2026-11-10, to be revisited): amd64/base/scopes +1.1% and amd64/base/small +1.0%
   in two 20-pair blocks, with identical instruction counts (callgrind 5,091,263 vs
@@ -1679,11 +1680,15 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
   The amd64 16 x 1,024 and 32 x 256 reproductions now lower with 80
   and 208 frame bytes. A class reuses its additional slots across labels
   while keeping simultaneous parameters distinct. (2026-12-14)
-- [ ] 386 label-parameter pairs copy slot to slot on every edge even when a pair
-  keeps its slot (about 3.4 KB per block on a 40-value chain): wide edges take the
-  staging path, not the ordered single-word transfers. Edges whose source and
-  destination slots are equal could skip the copy. The execution generator rarely
-  reaches the ordered path on 386; irconform's slot-permutation cases cover it.
+- [x] Forward 386 label pairs in their reserved slots, staging only
+  transfers that may overlap. A 40-value chain from two to 300 blocks
+  stays at 5,681 code bytes and a 976-byte frame in direct SSA. (2026-12-14)
+- [x] The tagged checker carries Online call summaries independently
+  of the direct-walk snapshot. Check the selected and emitted call
+  order before accepting the witnesses. (2026-12-14)
+- [x] Reserve incoming Online register groups before assigning new ones.
+  Forced SSA passes TestLabelHomesFollowValues for 386, including the
+  rotated edge that previously fell back to the direct walk. (2026-12-14)
 - [ ] Compile time: Go maps are still 19% of compile instructions on the
   all-rotating shape and about 7.6% on the `loops` rows. Largest users:
   `regalloc.PlanEdgeTransfer` reading its `homes map[int]Home`;
@@ -1986,10 +1991,11 @@ Found by the review of the FP data register round (JOURNAL 2026-11-17). Files:
   keeps the input live across the call. (2026-12-14)
 - [x] Shape 21 now mixes the stored bytes of single and double results
   into the trace and result. Forced SSA catches F5, F8 and F9. (2026-12-14)
-- [ ] Exercise FP memory instructions in the default scenario run. The
-  shared engine still passes F5, F8 and F9. Cover binary32 edge faults
-  F2 and F3, missed in both modes. The wao corpus still compares only results and
-  call traces (`verify-sem/verify.md`).
+- [x] Default trace seeds exercise SSA FP memory through shape 21 and
+  binary32 edge transfers through shape 22. Mutations F2, F3, F5, F8
+  and F9 produce result or trace mismatches. (2026-12-14)
+- [ ] The wao corpus still compares only results and call traces. Extend
+  the external corpus oracle to mutable memory (verify-sem/verify.md).
 - [x] Added indexed arm64 FP load clobber tests at both widths, SSA
   pressure listing checks on six targets, and a mixed-bank call using
   the same load in both argument classes. (2026-12-14)

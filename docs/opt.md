@@ -87,10 +87,10 @@ program is rejected, or compare both versions and keep the original when
 the rewrite is larger. The pass does not guarantee that a particular target
 can compile its output or that it produces smaller code.
 
-`workload.All()` contains no shared predicates, so the ordinary compile
-benchmarks do not measure this pass's planning cost. Measure the pass and the
-resulting compilation separately on programs with sharing; a bounded trial
-can still spend time and temporary memory before returning unchanged.
+Run `go test ./compile -run '^$' -bench '^BenchmarkPrepare$/shared-predicates' -benchmem`
+to measure the pipeline on a generated opcode dispatcher. The `pass` case
+includes sealing the rewritten output. The `original` and `rewritten` cases
+measure compilation alone, with both inputs prepared outside the timed loops.
 
 ## Compiling a rewritten program
 

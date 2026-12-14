@@ -757,6 +757,9 @@ func allocateOnline(s *onlineSetup) (output physicalProgram, workspace int, writ
 	output, workspace, writes, taken, err = finishOnline(s, w, &homes)
 	if allocationCheckEnabled && taken && err == nil {
 		err = s.imageError()
+		if err == nil {
+			err = output.checkOnlineCalls(s.target, &s.program)
+		}
 	}
 	return output, workspace, writes, taken, err
 }
@@ -981,6 +984,7 @@ func finishOnline(s *onlineSetup, a onlineWalk, homes *onlineHomePlan) (output p
 	switch {
 	case p.DiscardResult:
 		output, err = emitter.bodyBare(target.ResultRegister(), slots)
+		output.exportSlots = exportSlots
 		if err != nil {
 			return fail(err)
 		}

@@ -226,3 +226,23 @@ func TestLabelSlotsShared(t *testing.T) {
 		}
 	}
 }
+
+// Moving an unchanged pair through another label needs neither an
+// export copy nor an edge copy, even when every argument is a pair.
+func Test386ForwardedLabelPairs(t *testing.T) {
+	compile.WithSSAPipeline(t)
+	target, err := compile.NewTarget(compile.TargetSpec{Architecture: "386", Tier: compile.TierOptimized})
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := func(blocks int) int {
+		u, err := compile.Lower(target, labelChain(40, blocks), compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u.Report().CodeBytes()
+	}
+	if short, long := size(2), size(100); short != long {
+		t.Fatalf("forwarding 40 pairs grew code from %d to %d bytes", short, long)
+	}
+}

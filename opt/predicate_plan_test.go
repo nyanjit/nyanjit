@@ -189,6 +189,9 @@ func TestPredicatePlanScratchRetention(t *testing.T) {
 		if reflect.ValueOf(oldUnique).Pointer() == reflect.ValueOf(scratch.bdd.unique).Pointer() {
 			t.Error("large unique map survived two small DAG trials")
 		}
+		if cap(scratch.bdd.nodes) > 2048 {
+			t.Errorf("large node buffer survived two small trials: capacity %d", cap(scratch.bdd.nodes))
+		}
 		memo, unique := scratch.bdd.memo, scratch.bdd.unique
 		for range 10 {
 			scratch.plan(root, 4, readPredicatePlan)
@@ -279,6 +282,33 @@ func TestPredicatePlanBudgetExhaustionReuse(t *testing.T) {
 	if reflect.ValueOf(memo).Pointer() != reflect.ValueOf(scratch.bdd.memo).Pointer() ||
 		reflect.ValueOf(unique).Pointer() != reflect.ValueOf(scratch.bdd.unique).Pointer() {
 		t.Error("steady-state exhausted trials replaced BDD maps")
+	}
+}
+
+func TestPredicatePlanAlternatingReuse(t *testing.T) {
+	leaf := &ir.PredicateExpr{Kind: ir.PredicateCompare}
+	small := leaf
+	for range 12 {
+		small = &ir.PredicateExpr{Kind: ir.PredicateAnd, Left: small, Right: small}
+	}
+	big := leaf
+	for i := 1; i <= 300; i++ {
+		big = &ir.PredicateExpr{Kind: ir.PredicateOr, Left: big, Right: &ir.PredicateExpr{Kind: ir.PredicateCompare, Value: i}}
+	}
+	big = &ir.PredicateExpr{Kind: ir.PredicateAnd, Left: big, Right: big}
+	var scratch predicatePlanScratch[*ir.PredicateExpr]
+	scratch.plan(big, 4, readPredicatePlan)
+	b := &scratch.bdd
+	memo, unique, nodes := b.memo, b.unique, b.nodes
+	if len(memo) <= 128 || len(unique) <= 128 {
+		t.Fatal("fixture did not grow both maps")
+	}
+	for range 3 {
+		scratch.plan(small, 4, readPredicatePlan)
+		scratch.plan(big, 4, readPredicatePlan)
+		if reflect.ValueOf(memo).Pointer() != reflect.ValueOf(b.memo).Pointer() || reflect.ValueOf(unique).Pointer() != reflect.ValueOf(b.unique).Pointer() || &nodes[0] != &b.nodes[0] {
+			t.Fatal("alternating trials discarded reusable storage")
+		}
 	}
 }
 

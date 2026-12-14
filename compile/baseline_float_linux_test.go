@@ -353,6 +353,28 @@ func TestBaselineFloatLibm(t *testing.T) {
 }
 
 func bfLibmContext(t *testing.T, f compile.Func, fma, ldexp uintptr) {
+	if runtime.GOARCH == "386" {
+		// Go uses 53-bit x87 precision. The i386 libm software fma
+		// needs extended precision for cancellation, even when called
+		// directly. Change only the precision field on this thread.
+		get, set := bfLibm(t, "fegetenv"), bfLibm(t, "fesetenv")
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		var saved [7]uint32 // glibc i386 fenv_t (x87 environment)
+		if execution.CallForeign(get, execution.Words(&saved)) != 0 {
+			t.Fatal("fegetenv failed")
+		}
+		defer func() {
+			if execution.CallForeign(set, execution.Words(&saved)) != 0 {
+				t.Error("could not restore x87 environment")
+			}
+		}()
+		extended := saved
+		extended[0] |= 3 << 8
+		if execution.CallForeign(set, execution.Words(&extended)) != 0 {
+			t.Fatal("could not set extended x87 precision")
+		}
+	}
 	for _, tier := range bfTiers {
 		fmaCode := bfCode(t, tier, f, func(b *n.Builder) {
 			x, y, z := b.ParamBits(64), b.ParamBits(64), b.ParamBits(64)

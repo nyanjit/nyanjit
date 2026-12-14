@@ -264,3 +264,23 @@ func TestOnlineKeepsValuesAcrossCalls(t *testing.T) {
 		t.Errorf("call moves %+v, want x to a kept register and a copy back to r0", x)
 	}
 }
+
+// The second copy of r1 needs a fresh register. It must leave r0 for
+// the last argument even though r0 comes first in the register list.
+func TestOnlineReservesIncomingGroupsBeforeFanOut(t *testing.T) {
+	g := swapLoop()
+	g.values = append(g.values, Value{}, Value{})
+	g.blocks[2].Params, g.edges[2].Args, g.ops[2] = []int{5}, []int{2}, []Operand{{Value: 5}}
+	g.blocks[1].Params = []int{2, 4, 3}
+	g.edges[0].Args = []int{1, 1, 0}
+	g.edges[1].Args = []int{3, 4, 2}
+	g.ops[1] = append(g.ops[1], Operand{Value: 4})
+	w, err := recordWalk(g.config, g.function(), &Online{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runGenerated(t, g, w, 6)
+	if len(w.edges[0]) != 1 {
+		t.Fatalf("want only the fan-out copy, got %+v", w.edges[0])
+	}
+}

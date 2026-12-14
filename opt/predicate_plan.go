@@ -12,6 +12,9 @@ type predicateDecision[N comparable] struct {
 	low, high int
 }
 
+// Keep up to 48 KiB of nodes on 64-bit hosts through mixed trials.
+const predicateNodeReuse = 2048
+
 type predicateBDDNode struct{ variable, low, high int }
 type predicateBDDKey struct {
 	kind int // A full word keeps this key free of padding.
@@ -222,16 +225,22 @@ func (s *predicatePlanScratch[N]) plan(root N, stepsPerNode int, read func(N) (i
 		limit = stepsPerNode * info.nodes
 	}
 	b := &s.bdd
-	b.nodes = append(b.nodes[:0], predicateBDDNode{}, predicateBDDNode{})
-	// Reuse the last trial's map usage, capped by the next trial's work bound.
-	// Each memo entry costs work; unique entries cost work or an initial leaf.
-	// The subtraction keeps the unique bound safe for a saturated work limit.
-	uniqueNeed := len(b.unique)
+	// A single small trial can sit between two large ones. Keep the
+	// allocation through that gap unless the next budget rules it out.
+	// Two consecutive small trials release it even with an unlimited budget.
+	unique, memo := len(b.unique), len(b.memo)
+	uniqueNeed := max(unique, b.uniqueMark)
 	if uniqueNeed > limit && len(leaves) < uniqueNeed-limit {
 		uniqueNeed = limit + len(leaves)
 	}
 	b.unique = resetPredicateMap(b.unique, &b.uniqueMark, uniqueNeed)
-	b.memo = resetPredicateMap(b.memo, &b.memoMark, min(len(b.memo), limit))
+	b.memo = resetPredicateMap(b.memo, &b.memoMark, limit)
+	// Nodes are pointer-free. A small budget need not discard them
+	// immediately, since reusing the slice requires no clearing.
+	if b.uniqueMark/4 > unique || b.memoMark/4 > memo || cap(b.nodes) > predicateNodeReuse && cap(b.nodes)/4 > len(b.nodes) {
+		defer b.trim(unique, memo, len(b.nodes))
+	}
+	b.nodes = append(b.nodes[:0], predicateBDDNode{}, predicateBDDNode{})
 	b.limit, b.work = limit, 0
 	// Terminals sort after every variable in apply.
 	b.nodes[0].variable, b.nodes[1].variable = len(leaves), len(leaves)
@@ -288,6 +297,18 @@ func (s *predicatePlanScratch[N]) plan(root N, stepsPerNode int, read func(N) (i
 // Each branch gets work proportional to its expanded input. The IR limits the
 // sum of those inputs, so repeated hard BDDs cannot multiply a global allowance.
 type predicatePlanInfo struct{ id, leaves, nodes int }
+
+func (b *predicateBDD) trim(unique, memo, nodes int) {
+	if cap(b.nodes) > predicateNodeReuse && cap(b.nodes)/4 > max(nodes, len(b.nodes)) {
+		b.nodes = nil
+	}
+	if b.uniqueMark/4 > max(unique, len(b.unique)) {
+		b.unique, b.uniqueMark = make(map[predicateBDDNode]int), 0
+	}
+	if b.memoMark/4 > max(memo, len(b.memo)) {
+		b.memo, b.memoMark = make(map[predicateBDDKey]int), 0
+	}
+}
 
 // resetPredicateMap clears reusable storage, replacing it when its allocation
 // peak exceeds 128 entries and a quarter of that peak exceeds the next need.

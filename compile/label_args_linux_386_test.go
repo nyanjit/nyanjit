@@ -167,3 +167,29 @@ func TestNarrowLabelArguments386(t *testing.T) {
 		}
 	}
 }
+
+// The old value of a is needed twice after its own slot receives b.
+// Keep a fourth pair in place while the other three move.
+func TestWideLabelFanOut386(t *testing.T) {
+	WithSSAPipeline(t)
+	pb := ir.NewProgramBuilder()
+	entry := pb.Entry()
+	types := []ir.Type{ir.Scalar(32), ir.Scalar(64), ir.Scalar(64), ir.Scalar(64), ir.Scalar(64)}
+	loop, done := pb.NewBlock(types...), pb.NewBlock(types[1:]...)
+	const a, b, d = 0x1234567800000001, 0x4321000080000002, 0x1111111122222222
+	pb.Jump(entry, loop, labelConst386(pb, entry, 32, 1),
+		labelConst386(pb, entry, 64, a), labelConst386(pb, entry, 64, b),
+		labelConst386(pb, entry, 64, 3), labelConst386(pb, entry, 64, d))
+	v := labelParams386(pb, loop, len(types))
+	next := []int{labelConst386(pb, loop, 32, 0), v[2], v[1], v[1], v[4]}
+	pb.Branch(loop, labelIsZero386(v[0]), done, v[1:], loop, next)
+	out := labelParams386(pb, done, 4)
+	sum := out[0]
+	for _, id := range out[1:] {
+		sum = pb.Append(done, ir.Instruction{Op: ir.OpAdd, Bits: 64, A: sum, B: id})
+	}
+	pb.Return(done, sum)
+	if got := compileLabel386(t, pb); got != b+a+a+d {
+		t.Fatalf("fan-out result %#x, want %#x", got, uint64(b+a+a+d))
+	}
+}

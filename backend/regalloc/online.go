@@ -1568,25 +1568,31 @@ func (o *Online) freeGroup(value int, taken Pins) Group {
 func (o *Online) establish(b int, args []int) error {
 	taken := o.entryReserved(b)
 	var exhausted [2]bool // per bank, general then vector: no free registers left
-	for i, p := range o.params[o.paramStart[b]:o.paramStart[b+1]] {
-		loc := &o.paramLocs[o.paramStart[b]+i]
-		*loc = paramLoc{slot: -1}
-		if h := o.home[p]; h >= 0 {
-			loc.slot = h
+	params := o.params[o.paramStart[b]:o.paramStart[b+1]]
+	locs := o.paramLocs[o.paramStart[b]:o.paramStart[b+1]]
+	// Reserve incoming groups first. A spilled argument otherwise can take
+	// a later argument's pair and force an unnecessary parallel copy.
+	for i, p := range params {
+		locs[i] = paramLoc{slot: o.home[p]}
+		if args != nil && o.home[p] < 0 {
+			if cur := o.res.Group(args[i]); cur.Words != 0 && int(cur.Words) == o.words(p) &&
+				backend.IsVectorRegister(cur.Registers[0]) == o.vector(p) && !groupsOverlapPins(cur, taken) {
+				locs[i].group = cur
+				taken.Add(cur)
+			}
+		}
+	}
+	for i, p := range params {
+		loc := &locs[i]
+		if loc.slot >= 0 || loc.group.Words != 0 {
 			continue
 		}
 		var g Group
-		if args != nil {
-			if cur := o.res.Group(args[i]); cur.Words != 0 && int(cur.Words) == o.words(p) &&
-				backend.IsVectorRegister(cur.Registers[0]) == o.vector(p) && !groupsOverlapPins(cur, taken) {
-				g = cur
-			}
-		}
 		bank := 0
 		if o.vector(p) {
 			bank = 1
 		}
-		if g.Words == 0 && !exhausted[bank] {
+		if !exhausted[bank] {
 			g = o.freeGroup(p, taken)
 			exhausted[bank] = g.Words == 0 && o.words(p) == 1
 		}

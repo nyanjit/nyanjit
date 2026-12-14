@@ -447,6 +447,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			}
 		}
 	}
+	labelEnd := maxLogicalSlots
 	fragmentCount := 0
 	for id, step := range e.steps {
 		if step.kind == stepBuilder {
@@ -507,10 +508,10 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	// barrierStubs holds, per fragment, its OpStorePointer slow paths
 	// (store_pointer.go); nil without any.
 	var barrierStubs [][][]physicalInsn
-	var allocationSnapshots map[int]*allocationSnapshot
+	var allocationFragments map[int]allocationProgramCheck
 	var allocationFinalCalls []allocationCallSummary
 	if allocationCheckEnabled {
-		allocationSnapshots = make(map[int]*allocationSnapshot)
+		allocationFragments = make(map[int]allocationProgramCheck)
 	}
 	var fragmentMeasures [][]fragmentMeasure
 	// Single-fragment programs spend more copying metadata than they save
@@ -632,7 +633,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				report.LoweringStats.Blocks++
 				report.LoweringStats.Allocations++
 				if allocationCheckEnabled {
-					allocationSnapshots[id] = physical.allocationSnapshot()
+					allocationFragments[id] = physical.allocationProgramCheck
 				}
 				results[id] = program.Result
 				resultRegisters[id] = physical.resultPhysical
@@ -803,7 +804,9 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				}
 			}
 		}
-		if step.segment != nil && id+1 < len(e.steps) && e.steps[id+1].kind == stepJump && len(e.steps[id+1].args) == 0 {
+		if step.segment != nil && id+1 < len(e.steps) && e.steps[id+1].kind == stepJump &&
+			(len(e.steps[id+1].args) == 0 || target.RegisterBits() == 32 && !program.DirectExports && program.Values[program.Result].Words == 2) {
+			// A staged jump reads its exports, never the result pair.
 			program.DiscardResult = true
 		}
 		if err := reportControlEffects(&report, &hasCall, &program, options); err != nil {
@@ -923,7 +926,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			report.WorkspaceBytes = max(report.WorkspaceBytes, workspace)
 		}
 		if allocationCheckEnabled {
-			allocationSnapshots[id] = physical.allocationSnapshot()
+			allocationFragments[id] = physical.allocationProgramCheck
 		}
 		results[id] = program.Result
 		resultRegisters[id] = physical.resultPhysical
@@ -1089,33 +1092,30 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		if onlineEdges != nil {
 			break // Online's moves use its own slots
 		}
-		if step.kind == stepTable {
-			for _, label := range append(step.table, step.label) {
+		if id > 0 && (step.kind == stepTable || step.kind == stepJump || step.kind == stepBranch) {
+			reserveWide := func(label ir.Label, args []int) {
 				if !e.edgeHasWide(label) {
-					continue
+					return
 				}
+				entry := e.entry(label)
 				words := 0
-				for i := range step.args {
-					words += int(e.entry(label).words[i])
+				for i, arg := range args {
+					if target.RegisterBits() == 32 {
+						slot := exportSlots[id-1][arg]
+						if slot == entry.slots[i] || slot >= labelEnd {
+							continue
+						}
+					}
+					words += int(entry.words[i])
 				}
 				edgeTempSlots = max(edgeTempSlots, words)
 			}
-		}
-		if step.kind == stepJump || step.kind == stepBranch {
-			for _, edge := range []struct {
-				label ir.Label
-				args  []int
-			}{{step.label, step.args}, {step.other, step.otherArgs}} {
-				if !e.edgeHasWide(edge.label) {
-					continue
-				}
-				words := 0
-				for i := range edge.args {
-					words += int(e.entry(edge.label).words[i])
-				}
-				if words > edgeTempSlots {
-					edgeTempSlots = words
-				}
+			reserveWide(step.label, step.args)
+			if step.kind == stepBranch {
+				reserveWide(step.other, step.otherArgs)
+			}
+			for _, label := range step.table {
+				reserveWide(label, step.args)
 			}
 		}
 		if id == 0 || exportHomes[id-1] == nil {
@@ -1279,7 +1279,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				pending = append(pending, step.label)
 			}
 			if step.kind == stepBuilder {
-				if snapshot := allocationSnapshots[id]; snapshot != nil {
+				if snapshot := allocationFragments[id].allocationSnapshot(); snapshot != nil {
 					for _, label := range pending {
 						allocationLabelEntries[label] = snapshot
 					}
@@ -1339,43 +1339,55 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			}
 		}
 		if e.edgeHasWide(label) {
+			// Fresh 386 exports lie beyond all label destinations. Only
+			// forwarded slots that change position need a snapshot before
+			// the first destination write, including cycles and fan-out.
+			stage := func(slot int) bool { return target.RegisterBits() != 32 || slot < labelEnd }
 			offset := 0
 			for i, id := range ids {
 				slot, ok := currentSlots[id]
 				if !ok {
 					return ErrInvalidFunction
 				}
-				for word := 0; word < int(entry.words[i]); word++ {
-					withScratch(func() {
-						emitHomeReload(stream, reg, slot+word)
-						emitHomeSpill(stream, reg, edgeTempBase+offset+word)
-					})
-				}
-				offset += int(entry.words[i])
-			}
-			offset = 0
-			for i := range ids {
-				if destination := entry.registers[i]; destination >= 0 && backend.IsVectorRegister(physReg(destination)) {
-					emitHomeReload(stream, physReg(destination), edgeTempBase+offset, e.labelWidth(label, i))
-					written[physReg(destination)] = true
-					offset += int(entry.words[i])
+				if slot == entry.slots[i] || !stage(slot) {
 					continue
 				}
-				for word := 0; word < int(entry.words[i]); word++ {
-					if destination := entry.registers[i]; destination >= 0 {
-						emitHomeReload(stream, physReg(destination), edgeTempBase+offset+word)
-						written[physReg(destination)] = true
-						scratchLive = scratchLive || physReg(destination) == reg
-					} else {
-						withScratch(func() {
-							emitHomeReload(stream, reg, edgeTempBase+offset+word)
-							emitHomeSpill(stream, reg, entry.slots[i]+word)
-						})
-					}
+				for word := range int(entry.words[i]) {
+					emitHomeReload(stream, reg, slot+word)
+					emitHomeSpill(stream, reg, edgeTempBase+offset+word)
 				}
 				offset += int(entry.words[i])
+				written[reg] = true
 			}
-			written[reg] = true
+			offset = 0
+			for i, id := range ids {
+				slot := currentSlots[id]
+				if slot == entry.slots[i] {
+					continue
+				}
+				if stage(slot) {
+					slot = edgeTempBase + offset
+					offset += int(entry.words[i])
+				}
+				if dest := entry.registers[i]; dest >= 0 {
+					r := physReg(dest)
+					if backend.IsVectorRegister(r) {
+						emitHomeReload(stream, r, slot, e.labelWidth(label, i))
+					} else {
+						emitHomeReload(stream, r, slot)
+						scratchLive = scratchLive || r == reg
+					}
+					written[r] = true
+					continue
+				}
+				withScratch(func() {
+					for word := range int(entry.words[i]) {
+						emitHomeReload(stream, reg, slot+word)
+						emitHomeSpill(stream, reg, entry.slots[i]+word)
+					}
+				})
+				written[reg] = true
+			}
 			return nil
 		}
 		for i, id := range ids {
@@ -1841,7 +1853,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				currentOps = step.fragment.Instructions
 			}
 			if allocationCheckEnabled {
-				currentAllocationSnapshot = allocationSnapshots[id]
+				currentAllocationSnapshot = allocationFragments[id].allocationSnapshot()
 			}
 			currentSlots, currentResult = exportSlots[id], results[id]
 			currentHomes = exportHomes[id]
@@ -1886,7 +1898,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 						count++
 					}
 				}
-				calls := currentAllocationSnapshot.calls()
+				calls := allocationFragments[id].allocationCalls()
 				if len(calls) < count {
 					return emissionArtifact{}, abi.EmissionReport{}, fmt.Errorf("allocation checker: missing call-summary witnesses in fragment %d", id)
 				}

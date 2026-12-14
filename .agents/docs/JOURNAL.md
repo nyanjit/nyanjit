@@ -14388,3 +14388,150 @@ failed both the finite frame test and the two-overflow slot test.
 A limit test starts four words below the spill cap and reuses both
 two-word slots across labels. Requesting a third simultaneous pair still
 requires 4,098 words and returns LimitSpillWords.
+
+## 2026-12-14 — 386 pair forwarding and older TODO checks
+
+An equality check in edge emission alone could not help. The direct
+allocator copied every incoming pair to fresh export slots first. Returning
+the reserved source slot and eliding identity transfers reduced the
+40-value labelChain at 300 blocks from 1,015,641 to 11,001 bytes.
+Skipping the unused jump result and reading fresh exports directly
+reduced it to 5,681 bytes for 2, 10, 100 and 300 blocks. The frame fell
+from 1,296 to 976 bytes. This is a forced-SSA code-size measurement.
+
+The first discard-result trial lost the Online allocator's export slots
+on its early return. TestI386SyscallErrno under QEMU exposed the panic.
+Both allocators now retain the export list. The final 386 runs passed
+the new frame-independent code-size and fan-out tests and irconform
+slot permutations, rotations and chains in both modes. The broad
+direct 386 selection passed plain and tagged. Online's broad failures
+matched the base in each configuration. The native compile suite passed.
+
+The old double-validation item was addressed by 1235393. Inspection
+confirmed threadedSource uses Analyze for validated inputs and SealOwned
+for promoted inputs and checker builds. POWER8 and POWER10 QEMU passed
+the split-stack probes, including the 20,000-deep recursion, GC and
+caller-pointer cases. These checks cover pointer-free generated frames.
+
+## 2026-12-14 — Online call-summary witnesses
+
+Online has no Residency checker snapshot. Requiring its calls to have
+summaries from that snapshot rejected valid fragments in the allocation
+checker build. Keep the fragment check record through final layout.
+For Online, validate physical call kinds against selected calls in order
+before attaching the witnesses. Use independent ABI clobbers unless the
+selected call has a custom contract. A custom contract cannot erase an
+architectural link write. Perform this only for accepted Online walks.
+
+The six failing 386 call tests on a47f65a now pass with forced SSA, Online
+and nyanjit_alloc_check. Focused call, syscall and preservation checks
+passed under the same settings on all six targets. The model test rejects
+missing, extra and reordered calls. Native compile passed both with and
+without the tag. This covers frame witnesses, not the whole Online walk.
+
+## 2026-12-14 — Reserve Online edge inputs before assigning free registers
+
+Assigning parameters in order let an early spilled or duplicated input
+take a later input's register pair. On 386 the resulting copy could run
+out of scratch registers, sending a rotated loop to the direct allocator.
+Online.establish now reserves compatible incoming groups before filling
+the gaps. Fixed homes and entry reservations still take precedence.
+
+The fan-out regression records two moves before and one after. With
+forced SSA and Online, the rotated six-value loop fell from 1,132 to
+635 code bytes and from 176 to 96 frame bytes. The fourteen-value loop
+fell from 2,364 to 1,422 code bytes and from 368 to 224 frame bytes.
+Both match their unrotated controls. The backend suite, regalloc race
+checks and focused tagged Online tests on all six targets passed.
+
+## 2026-12-14 — FP memory and edge faults in ordinary scenario runs
+
+Shape 21 uses a scalar minimum on one seed to take the optimized SSA
+route without a process switch. The other seeds retain shared-engine
+coverage. The ordinary trace now catches an over-wide amd64 FP store,
+a POWER raw-bits single load and a RISC-V single load without NaN boxing.
+
+Shape 22 passes a binary32 value through a join and observes both FP
+arithmetic and the widened integer bits. The low-pressure case detects
+an integer-to-FP edge move at double width on RISC-V. Mixed pressure
+keeps integer masks and FP results live across the branch. Replacing
+the final minimum with a maximum missed the LoongArch FP spill fault.
+The minimum using a live operand detected that fault in three runs each
+of shape 22 alone, shapes 21 and 22 together, and the default trace set.
+This depends on register placement and the contents of the upper word.
+
+The clean trace pair for shapes 21 and 22 passed on all six targets.
+The native scenariofuzz package passed in 66.505 s.
+
+## 2026-12-14 — Static Linux builds without a foreign-call provider
+
+The old linkage TODO attributed the loader dependency to purego. The
+in-tree fakecgo provider now supplies the runtime hooks. Retain it by
+default so foreign calls continue to work. The existing opt-out suffices
+for executables that only need native calls.
+
+With CGO_ENABLED=0 on all six Linux targets, readelf showed an interpreter,
+libpthread.so.0 and libc.so.6 for examples/add by default. With
+nyanjit_no_fakecgo there was no interpreter or dynamic section. All twelve
+binaries printed 42 (arm64 native, five guests under QEMU). The native
+provider test now checks the provider-free executable's program headers
+as well as callback refusal and the CallForeign panic. It passes offline
+with the alternate provider dependency in the module cache.
+
+## 2026-12-14 — i386 software fma and x87 precision
+
+A standalone Go assembly control with a direct libm import and no
+NyanJIT dependency reproduced the cancellation mismatch for
+fma(0.1, 0.1, -0.01). On qemu32 with and without SSE3 the result was
+0x3c30a3d70a3d7000. With extended x87 precision the same call gave
+0x3c30a3d70a3d70a4, matching math.FMA. The max model matched in both
+environments. Go 1.27.4 runtime/vlrt.go defines controlWord64 with
+precision field 2, loaded in runtime/asm_386.s.
+
+TestBaselineFloatLibm now runs its 386 comparisons on a locked thread
+with the precision field set to 3 and restores the saved environment
+before unlocking. Changing the actual call boundary would change other
+callees' semantics. Keep the exact comparison and all cancellation
+inputs. Two repeats passed on all six targets including the three
+386 models and POWER8 and POWER10.
+
+## 2026-12-14 — Shared-predicate compile benchmark
+
+Added a protocol dispatcher to workload.All. Each pair of opcode rules
+shares its version check. At 128 pairs, counting expanded comparison leaves
+before and after the default SharedPredicates pipeline gave 512 and 384.
+The workload test rejects unchanged pipeline output and compiles both
+forms. BenchmarkPrepare measures the pipeline and each compile separately
+so pipeline cost can be distinguished from the cost of lowering the extra
+decision blocks. Keeping opt in the external test package preserves the
+production import boundary.
+
+## 2026-12-14 — Alternating predicate planner scratch
+
+Keep BDD unique and memo maps across an isolated low-use trial when the
+next budget still permits reuse. Drop them after two small uses, including
+budget exhaustion. The unique bound still includes initial leaves. The
+pointer-free node slice can wait two trials regardless of work allowance.
+An immediate trim raised allocations on the alternating chain from 53 to
+62. A 128-node floor raised mix5 from 61 to 72. A 2,048-node floor
+(48 KiB on arm64) avoids both and releases the 9,216-node test buffer.
+
+Core 5, GOMAXPROCS=1, six alternating pairs of 100 ms samples using the
+fu6 planner inputs, medians per mix. An earlier series with bimodal
+chain controls (83 and 170 us) was discarded.
+
+| Mix | Before us | After us | Allocations before / after |
+| --- | ---: | ---: | ---: |
+| selfdag12 | 1.049 | 1.050 | 1 / 1 |
+| chain300 | 83.11 | 83.08 | 1 / 1 |
+| selfdag12 and chain300 | 159.29 | 100.04 | 53 / 16 |
+| big40 and small | 113.44 | 115.44 | 50 / 50 |
+| bigself20 and selfdag12 | 170.32 | 86.33 | 45 / 1 |
+| bigself40 and chain300 | 345.50 | 252.61 | 32 / 1 |
+| mix5 | 341.28 | 346.72 | 61 / 61 |
+
+The big40/small and mix5 medians rose 1.8% and 1.6%. The three alternating
+wins were 27-49%. These are isolated planner costs. All 847 calls over 96
+seeds matched fresh scratch and the base plan hashes. The retention and
+alternation tests failed on the original planner. Native opt passed with
+the race detector.

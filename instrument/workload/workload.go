@@ -50,6 +50,7 @@ func All() []Workload {
 	return []Workload{
 		{Name: "tiny", Build: Tiny, Size: 1},
 		{Name: "small", Build: Small, Size: 1},
+		{Name: "shared-predicates", Build: sharedPredicates, Size: 128},
 		{Name: "chain", Build: Chain, Size: 8000, ScalingSize: 2000},
 		{Name: "pressure", Build: Pressure, Size: 8000, ScalingSize: 500},
 		{Name: "fp", Build: FP, Size: 8000, ScalingSize: 500},

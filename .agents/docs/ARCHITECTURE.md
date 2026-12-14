@@ -36,6 +36,15 @@ constant within a class. Record indices are independent of frame offsets,
 including any words reserved for Vars. The four scratch arrays share the
 label-class buffer and each has at most `min(params, maxSpillSlots)` entries.
 
+**386 SSA pair transfers.** A block parameter in two reserved words
+already has a durable copy. The direct allocator exports its entry slot.
+A jump consumes the exports and can discard its nominal result pair.
+An identity transfer emits nothing. The wide-edge pass snapshots moving
+sources below the end of label storage before writing destinations, so
+swaps and repeated sources keep their parallel-copy semantics. Fresh
+exports above that range are already disjoint. Sizing uses the same
+classification as emission.
+
 **Direct SSA call shuffles.** A register without an SSA owner can still
 hold a live Var. To break an integer argument cycle, prefer a free non-home
 register. If none is available, a Var register listed in `callHomeSaved`

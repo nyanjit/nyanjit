@@ -944,7 +944,11 @@ func allocateOnlineControl(e *Emitter, options compileOptions, kind emissionKind
 	}
 	if allocationCheckEnabled {
 		for k := range steps {
-			if err := steps[k].setup.imageError(); err != nil {
+			x := &steps[k]
+			if err := x.setup.imageError(); err != nil {
+				return onlineControl{}, false, err
+			}
+			if err := x.physical.checkOnlineCalls(target, &x.setup.program); err != nil {
 				return onlineControl{}, false, err
 			}
 		}

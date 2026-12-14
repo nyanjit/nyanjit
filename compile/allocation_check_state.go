@@ -17,7 +17,7 @@ type allocationProgramCheck struct {
 	calls    []allocationCallSummary
 }
 
-func (p *physicalProgram) allocationSnapshot() *allocationSnapshot { return p.snapshot }
+func (p allocationProgramCheck) allocationSnapshot() *allocationSnapshot { return p.snapshot }
 func (p *physicalProgram) attachAllocationSnapshot(c *allocationChecker) {
 	if c.err != nil {
 		return
@@ -113,7 +113,7 @@ func newAllocationEdgeCheckerFromSnapshot(t machineTarget, e *physicalEmitter, i
 	return out
 }
 
-func (p *physicalProgram) allocationCalls() []allocationCallSummary {
+func (p allocationProgramCheck) allocationCalls() []allocationCallSummary {
 	if p.calls != nil {
 		return p.calls
 	}
@@ -123,12 +123,6 @@ func (p *physicalProgram) allocationCalls() []allocationCallSummary {
 	return nil
 }
 func (p *physicalProgram) setAllocationCalls(calls []allocationCallSummary) { p.calls = calls }
-func (s *allocationSnapshot) calls() []allocationCallSummary {
-	if s == nil {
-		return nil
-	}
-	return s.state.callWitnesses
-}
 func allocationCallOp(p physicalInsn) bool {
 	return p.Op == pCallC || p.Op == pCallGo || p.Op == pSyscall
 }
@@ -175,4 +169,38 @@ func (e *allocationEdgeChecker) checkEntry(entry *allocationSnapshot) {
 			return
 		}
 	}
+}
+
+// Online has no direct-walk snapshot. Match its emitted calls to the
+// selected operations in order before attaching the frame witnesses.
+// Ordinary calls use the independent ABI model. Only an explicit effect
+// can supply a narrower clobber set.
+func (p *physicalProgram) checkOnlineCalls(target machineTarget, selected *machineProgram) error {
+	var calls []allocationCallSummary
+	next := 0
+	for i := range p.code.count() {
+		ins := p.code.at(i)
+		if !allocationCallOp(ins) {
+			continue
+		}
+		for next < len(selected.Instructions) && !isCall(selected.Instructions[next].Op) {
+			next++
+		}
+		if next == len(selected.Instructions) {
+			return fmt.Errorf("%w: unexpected Online call at instruction %d", errAllocationCheck, i)
+		}
+		call := &selected.Instructions[next]
+		if call.Op == mCallC && ins.Op != pCallC || call.Op == mCallGo && ins.Op != pCallGo || call.Op == mSyscall && ins.Op != pSyscall {
+			return fmt.Errorf("%w: Online call kind mismatch at instruction %d", errAllocationCheck, i)
+		}
+		calls = append(calls, allocationSummary(target, ins, call.Effect))
+		next++
+	}
+	for ; next < len(selected.Instructions); next++ {
+		if isCall(selected.Instructions[next].Op) {
+			return fmt.Errorf("%w: missing Online call for selected instruction %d", errAllocationCheck, next)
+		}
+	}
+	p.setAllocationCalls(calls)
+	return nil
 }

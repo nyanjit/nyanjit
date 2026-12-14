@@ -55,8 +55,8 @@ func (*allocationChecker) beginResult()                {}
 type allocationSnapshot struct{}
 type allocationProgramCheck struct{}
 
-func (*physicalProgram) attachAllocationSnapshot(*allocationChecker) {}
-func (*physicalProgram) allocationSnapshot() *allocationSnapshot     { return nil }
+func (*physicalProgram) attachAllocationSnapshot(*allocationChecker)   {}
+func (allocationProgramCheck) allocationSnapshot() *allocationSnapshot { return nil }
 func newAllocationEdgeCheckerFromSnapshot(t machineTarget, e *physicalEmitter, ids []int, homes map[int]exportLocation, slots map[int]int, registers, destSlots []int, words []uint8, snapshot *allocationSnapshot) *allocationEdgeChecker {
 	return nil
 }
@@ -69,10 +69,9 @@ func (*allocationMoverCheck) checkSpill(int, int, int)               {}
 
 type allocationCallSummary struct{}
 
-func (*physicalProgram) allocationCalls() []allocationCallSummary   { return nil }
-func (*physicalProgram) setAllocationCalls([]allocationCallSummary) {}
-func (*allocationSnapshot) calls() []allocationCallSummary          { return nil }
-func allocationCallOp(physicalInsn) bool                            { return false }
+func (allocationProgramCheck) allocationCalls() []allocationCallSummary { return nil }
+func (*physicalProgram) setAllocationCalls([]allocationCallSummary)     {}
+func allocationCallOp(physicalInsn) bool                                { return false }
 
 type allocationBaselineCheck struct{}
 
@@ -89,3 +88,5 @@ type onlineImageCheck struct{}
 
 func (*onlineSetup) checkExtract(int, int, physReg, physReg) {}
 func (*onlineSetup) imageError() error                       { return nil }
+
+func (*physicalProgram) checkOnlineCalls(machineTarget, *machineProgram) error { return nil }

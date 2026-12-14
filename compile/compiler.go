@@ -3349,6 +3349,12 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 	}
 	if !program.DirectExports {
 		for i, id := range program.Exports {
+			// Incoming 386 pairs already have a durable copy in reserved
+			// label slots. Wide edges stage any overlapping transfers.
+			if v := &program.Values[id]; v.Words == 2 && v.EntrySlot >= 0 && target.RegisterBits() == 32 {
+				exportSlots[i] = v.EntrySlot
+				continue
+			}
 			group, err := alloc.Ensure(id, regalloc.Pins{})
 			if err != nil {
 				return physicalProgram{}, 0, registerWrites{}, err
@@ -3366,6 +3372,7 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 	if program.DiscardResult {
 		slots := referencedSpillSlots(emitter.(*physicalEmitter).machineStream().Instructions(), target.RegisterBits())
 		output, err := emitter.bodyBare(target.ResultRegister(), slots)
+		output.exportSlots = exportSlots
 		if allocationCheckEnabled && err == nil {
 			output.attachAllocationSnapshot(allocationCheck)
 			err = allocationCheck.allocationResult(nil)

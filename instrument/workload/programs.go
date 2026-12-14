@@ -200,3 +200,21 @@ func outerValues(n int, threaded bool) *ir.SealedProgram {
 	b.Return(b.Get(accv))
 	return finish(b)
 }
+
+// sharedPredicates dispatches pairs of opcodes to a common handler. Each
+// pair of rules shares a version check, as in a generated protocol decoder.
+func sharedPredicates(n int) *ir.SealedProgram {
+	b := nyanjit.NewBuilder()
+	version, opcode := b.Param(), b.Param()
+	for i := range n {
+		supported := b.CompareImmediate(version, ir.BranchAboveEqual, int64(i+1))
+		first := b.CompareImmediate(opcode, ir.BranchEqual, int64(2*i))
+		second := b.CompareImmediate(opcode, ir.BranchEqual, int64(2*i+1))
+		next := b.NewLabel()
+		b.Branch(supported.And(first).Or(supported.And(second)).Not(), next)
+		b.Return(b.Const(uint64(i + 1)))
+		b.Bind(next)
+	}
+	b.Return(b.Const(0))
+	return finish(b)
+}

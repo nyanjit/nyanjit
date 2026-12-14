@@ -4,6 +4,7 @@ package compile
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -438,5 +439,43 @@ func TestAllocationCheckerPairExit(t *testing.T) {
 		if err := checkPairExit(code, 2, 0, 0, 2, 3, 4); err == nil {
 			t.Errorf("accepted broken swap: %v", code)
 		}
+	}
+}
+
+func TestAllocationCheckerOnlineCallSummaries(t *testing.T) {
+	target := newMachineTarget(mustTarget(t, TargetSpec{Architecture: "arm64"}).options(Func{ABI: abi.C}))
+	custom := &abi.CallEffect{ClobberedRegisters: []string{"X19"}}
+	selected := machineProgram{Instructions: []machineInstruction{
+		{Op: mCallC, Effect: custom}, {Op: mMove}, {Op: mCallGo}, {Op: mSyscall},
+	}}
+	for _, tc := range []struct {
+		name string
+		ops  []machine.Opcode
+	}{
+		{"ordered", []machine.Opcode{pCallC, pMove, pCallGo, pSyscall}},
+		{"swapped", []machine.Opcode{pCallGo, pCallC, pSyscall}},
+		{"missing", []machine.Opcode{pCallC, pCallGo}},
+		{"extra", []machine.Opcode{pCallC, pCallGo, pSyscall, pSyscall}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := physicalProgram{code: newPhysicalCode(len(tc.ops), 0)}
+			for i, op := range tc.ops {
+				p.code.add(&machine.Instruction{Op: op}, 4*i)
+			}
+			err := p.checkOnlineCalls(target, &selected)
+			if tc.name != "ordered" {
+				if !allocationCheckFailure(err) || len(p.allocationCalls()) != 0 {
+					t.Fatalf("error %v, witnesses %v", err, p.allocationCalls())
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := p.allocationCalls()
+			if len(calls) != 3 || !calls[0].custom || calls[1].custom || calls[2].custom || !slices.Contains(calls[0].clobbers, 19) || !slices.Contains(calls[0].clobbers, 30) {
+				t.Fatalf("unexpected call witnesses %v", calls)
+			}
+		})
 	}
 }

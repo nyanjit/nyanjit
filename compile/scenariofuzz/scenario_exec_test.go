@@ -61,12 +61,12 @@ func runScenarioTests(t *testing.T, goCall bool) {
 			t.Fatalf("invalid SCENARIO_SIZE %q", s)
 		}
 	}
-	shapes := []int{6, 7, 8, 15, 16, 17, 18, 19, 20, 21}
+	shapes := []int{6, 7, 8, 15, 16, 17, 18, 19, 20, 21, 22}
 	if s := os.Getenv("SCENARIO_SHAPES"); s != "" {
 		shapes = nil
 		for _, v := range strings.Split(s, ",") {
 			x, err := strconv.Atoi(v)
-			if err != nil || x != 6 && x != 7 && x != 8 && x != 15 && x != 16 && (x < 17 || x > 21) {
+			if err != nil || x != 6 && x != 7 && x != 8 && x != 15 && x != 16 && (x < 17 || x > 22) {
 				t.Fatalf("invalid SCENARIO_SHAPES member %q", v)
 			}
 			shapes = append(shapes, x)
