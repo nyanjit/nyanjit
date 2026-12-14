@@ -19,7 +19,8 @@ Both tiers support amd64, arm64, 386, riscv64, loong64 and ppc64le. They share v
 On arm64, the baseline engine at `TierOptimized` gives extra register
 priority to variables used by wide switches inside loops. It can also
 reuse an updated pointer for a byte load and fold a shift into a later
-arithmetic or logical operation. These optimizations are disabled under
+arithmetic or logical operation. Signed and unsigned integer division by
+a local literal one can reuse the dividend. These optimizations are disabled under
 `Func.Harden`.
 
 Stack areas start zeroed regardless of `Func.SkipDeadVarInitializers`.

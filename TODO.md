@@ -2967,3 +2967,9 @@ csel: a lead for if-conversion in the baseline engine.
   and extend single-use shifted operands across independent byte loads.
 - [x] Check both outcomes, mixed register pressure through a call, fresh
   and overwritten stack data, shift-source reuse and SQLite verification.
+
+### 2026-12-14 — ARM64 division by one
+
+- [x] Test quotient identity for signed and unsigned division against
+  2b0da45 without the byte threshold trial. Exercise all division
+  policies, widths and non-unit controls. Measure SQLite separately.

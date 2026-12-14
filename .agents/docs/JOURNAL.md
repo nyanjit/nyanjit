@@ -14631,3 +14631,25 @@ own object byte for byte. On local ext4 the size 100 seven-set medians
 were 8.660 and 8.554 s (-1.22%), with one slower pair (8.624 to 8.944).
 CTE fell from 1.099 to 1.073 s, FP from 2.030 to 1.987 s, and star rose
 from 0.477 to 0.491 s. The larger SQLite gap remains.
+
+## 2026-12-14 — ARM64 division by positive one
+
+Trial against 2b0da45, independent of the byte threshold experiment.
+The SQLite GetVarint tail divides the pointer difference by the element
+size, one. For a same-width, local, literal positive one, the optimized
+ARM64 engine reuses identity-cast forwarding. This removes the materialized
+one and the divide before register allocation. Keep cross-block divisors
+for dominance checking. Leave Harden, other tiers and targets unchanged.
+The result holds even at signed MIN in all three division policies.
+Tests exercise 8 through 64 bits and zero, two and variable divisors.
+
+Core 7, six alternating runs of 16,777,216 calls per distribution, SQLite
+3.54.1 GetVarint, independent decode checks on 65,536 inputs per run.
+Median CPU times in ms were 24.78 to 12.97 for one byte, 25.65 to 15.12
+for two, 51.39 to 48.45 for nine and 95.67 to 92.54 for mixed lengths.
+GetVarint shrank from 71 to 69 instructions. Object text fell from
+1,546,990 to 1,546,302 bytes. The size 20 seven-set verification hash
+and output SHA256 matched. Three alternating size 100 --memdb pairs
+improved by 28, 15 and 12 ms, medians 5.759 to 5.738 s. The app median
+rose from 56 to 57 ms. Six single-core builds had medians 1.714 to
+1.672 s but split evenly by pair, so no reliable build speedup.

@@ -1069,6 +1069,15 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		if err := e.callResultRecord(id, ins, r, b); err != nil {
 			return err
 		}
+	case ir.OpDiv, ir.OpDivSigned:
+		// Division by positive one preserves the register image under
+		// all division policies. Only discard a local literal so a
+		// cross-block operand still goes through dominance checking.
+		if d := &e.recs[r.b]; e.optimizeARM64() && d.op == ir.OpConst && d.fl&rfSymbol == 0 && d.imm == 1 &&
+			e.vblock[r.b] == uint32(b) && d.bits == bits && e.recs[r.a].bits == bits {
+			r.op, r.imm = ir.OpCastUnsigned, 0
+			e.identityCast(r)
+		}
 	case ir.OpAnd:
 		if !e.options.Harden {
 			e.maskedExtension(r, b)
