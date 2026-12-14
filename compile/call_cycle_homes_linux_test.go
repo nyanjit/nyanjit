@@ -173,3 +173,34 @@ func testCallCycleHomes(t *testing.T, wide bool) {
 		}
 	}
 }
+
+// TestCallCycleSavedHomeFrame uses permutations where the extra cycle
+// slot would cross a stack alignment boundary. Keep the frame bound loose
+// in the direction of improvements to allocation.
+func TestCallCycleSavedHomeFrame(t *testing.T) {
+	compile.WithSSAPipeline(t)
+	for _, tc := range []struct {
+		arch  string
+		seed  int64
+		frame int
+	}{{"loong64", 4, 224}, {"riscv64", 5, 256}} {
+		t.Run(tc.arch, func(t *testing.T) {
+			p, err := callCycleProgram(tc.seed, 10+int(tc.seed%12), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			target, err := compile.NewTarget(compile.TargetSpec{Architecture: tc.arch, Tier: compile.TierOptimized})
+			if err != nil {
+				t.Fatal(err)
+			}
+			u, err := compile.Lower(target, p, compile.Func{ABI: abi.C, Context: compile.ContextForeign,
+				Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := u.Report().StackBytes(); got > tc.frame {
+				t.Fatalf("cycle frame %d bytes, want at most %d", got, tc.frame)
+			}
+		})
+	}
+}

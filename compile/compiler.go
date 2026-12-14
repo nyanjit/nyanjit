@@ -1705,9 +1705,10 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 				src := moves[0].src
 				temporary := physReg(0)
 				hasTemporary := false
-				// Var homes can have no SSA owner and still hold live state.
+				// Prefer an ordinary free register. A saved Var home is
+				// the last choice before allocating a cycle spill slot.
 				for _, candidate := range registers {
-					if backend.IsVectorRegister(candidate) || claims.home(candidate) || alloc.Owner(candidate) != -1 {
+					if backend.IsVectorRegister(candidate) || alloc.Owner(candidate) != -1 {
 						continue
 					}
 					used := false
@@ -1717,15 +1718,21 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 					for _, move := range moves {
 						used = used || move.slot < 0 && candidate == move.src
 					}
-					if !used {
+					if used {
+						continue
+					}
+					if !claims.home(candidate) {
 						temporary, hasTemporary = candidate, true
 						break
+					}
+					if !hasTemporary && claims.savedCycleHome(candidate, callHomeSaved) {
+						temporary, hasTemporary = candidate, true
 					}
 				}
 				if allocationCheckEnabled {
 					available, live, keepers := 0, 0, 0
 					for _, r := range registers {
-						if backend.IsVectorRegister(r) || claims.home(r) {
+						if backend.IsVectorRegister(r) || claims.home(r) && !claims.savedCycleHome(r, callHomeSaved) {
 							continue
 						}
 						fixed := false

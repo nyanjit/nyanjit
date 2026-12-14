@@ -14343,3 +14343,27 @@ pass report unsaved registers 3 and 19 respectively. Calling Emitter.lower
 with the same omission passed on both targets because the retry adds the
 missing save. A final listing alone would miss the extra work. Focused
 tests passed with and without nyanjit_alloc_check. No production change.
+
+## 2026-12-14 — Saved Var homes as call-cycle temporaries
+
+The direct SSA argument shuffle keeps its first choice of an ordinary
+free integer register. Only when that search fails does it borrow a
+register from the current call's saved Var homes. A call clobber list
+alone gives no proof that a Var was spilled. Reusing an unsaved home
+would reintroduce the wao function 818 bug. The tagged candidate counts
+use the same eligibility test.
+
+Against 16c886f, compared 256 seeds per supported arity and architecture
+from callCycleProgram, forced SSA, C foreign entries, six or eight arguments
+(six only on amd64). All 2,816 listings lowered. Exactly 173 riscv64 and
+184 loong64 cases changed. Each replaced one store and reload of the
+same slot with two moves through one register. Other changes were frame
+sizes and save offsets. Instruction counts stayed equal. Frames shrank
+by 16 bytes in 85 riscv64 and 93 loong64 cases and never grew. This
+measures generated code, not elapsed execution time.
+
+TestCallCycleSavedHomeFrame failed against the base at 240 vs 224 bytes
+on loong64 and 272 vs 256 on riscv64. The tagged forced-SSA call-cycle
+execution tests passed on all six architectures against the interpreter,
+expanding riscv64 and loong64 to 256 seeds per arity. Also ran ppc64le
+with POWER8 and POWER10. The amd64 eight-argument case skips by design.

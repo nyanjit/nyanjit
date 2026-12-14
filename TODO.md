@@ -1714,11 +1714,10 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
   one (or regenerating) to load on 785a6e4 and later.
 - [x] wao's amd64 SQLite miscompile (function 818): the call-argument cycle scan used a
   preserved Var home as its temporary; fixed 2026-11-13 (JOURNAL).
-- [ ] The call-argument cycle scan now skips every reserved home, including homes in
-  registers the call clobbers, which `beforeHomeCall` has already saved. Allowing those
-  (`callHomeSaved`) would restore a register cycle in place of a slot store and load
-  (336 riscv64/loong64 rows in the verifier's differential). Changes listings: needs its
-  own differential.
+- [x] Reuse already spilled Var homes to break SSA call-argument
+  cycles when ordinary temporaries run out. Of 2,816 listings, 357
+  lost a store/load pair and 178 also used a smaller frame. The changes
+  were confined to riscv64 and loong64 in this sweep. (2026-12-14)
 - [x] Bring the call-cycle execution generator in-tree: `compile/scenariofuzz`
   (test-only), landed 2026-11-14 (JOURNAL).
 - [x] Test gaps from the 2026-11-13 baseline: the default `compile/scenariofuzz`

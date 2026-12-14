@@ -87,3 +87,18 @@ func (c *blockClaims) home(r physReg) bool { return c.held.contains(r) }
 func (c *blockClaims) holdsResult(r physReg, allowed int) bool {
 	return !c.home(r) || int(r) == allowed
 }
+
+// savedCycleHome permits a call shuffle to borrow only a Var home that
+// beforeHomeCall actually spilled and afterHomeCall will restore. A call
+// clobber alone does not establish that the value has a backing copy.
+func (c *blockClaims) savedCycleHome(r physReg, saved []machine.Home) bool {
+	if c.loop.reserves(r) {
+		return false
+	}
+	for _, h := range saved {
+		if h.Register == int(r) {
+			return true
+		}
+	}
+	return false
+}
