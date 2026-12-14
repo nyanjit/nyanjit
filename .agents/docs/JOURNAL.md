@@ -14367,3 +14367,24 @@ on loong64 and 272 vs 256 on riscv64. The tagged forced-SSA call-cycle
 execution tests passed on all six architectures against the interpreter,
 expanding riscv64 and loong64 to 256 seeds per arity. Also ran ppc64le
 with POWER8 and POWER10. The amd64 eight-argument case skips by design.
+
+## 2026-12-14 — Reuse simultaneous label-class spill slots
+
+The old SSA plan remembered only the first slot of a class. On a second
+simultaneous use, the label stamp correctly prevented aliasing, but the
+new slot was forgotten before the next label. Tracking a linked sequence
+in the existing scratch allocation keeps selection constant-time and
+retains the positional register policy. Both assignment paths use it.
+
+A synthetic pure rotation with one input repeated across all positions
+failed on 68f599b at 4,097 words on amd64 for 16 values x 1,024 blocks and
+32 x 256. New frames were 80 and 208 bytes. Arm64 stayed at 32 bytes on
+the first shape and fell from 30,768 to 176 bytes on the second. The
+permanent finite variant adds a counter and distinct 64-bit values. Its
+long and two-block frames must match. The execution test reads every
+value over a full rotation and one wrap. Restoring the old allocator
+failed both the finite frame test and the two-overflow slot test.
+
+A limit test starts four words below the spill cap and reuses both
+two-word slots across labels. Requesting a third simultaneous pair still
+requires 4,098 words and returns LimitSpillWords.

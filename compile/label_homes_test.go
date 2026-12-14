@@ -1,9 +1,11 @@
 package compile
 
 import (
+	"errors"
+	"testing"
+
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/ir"
-	"testing"
 )
 
 func TestCrowdedLabelClassSlots(t *testing.T) {
@@ -62,16 +64,37 @@ func checkCrowdedLabelSlots(t *testing.T, regs []physReg) {
 				t.Fatalf("label %d registers %v, want prefix %v", label, homes, regs)
 			}
 		}
-		// All parameters rotate through the same class. Its first overflow
-		// can reuse slot 0 across labels, but simultaneous values must not alias.
+		// All parameters rotate through the same class. Each overflow
+		// can reuse its slot across labels, but simultaneous values must not alias.
 		for i := len(regs); i < len(homes); i++ {
 			slot := entry.slots[i]
-			if homes[i] != -1 || slot < 0 || slot >= e.reservedSlots || (i == len(regs)) != (slot == 0) {
+			if homes[i] != -1 || slot != i-len(regs) {
 				t.Fatalf("label %d: registers %v slots %v with %d reserved", label, homes, entry.slots, e.reservedSlots)
 			}
 		}
 	}
-	if count < 2 || e.reservedSlots < 3-len(regs) || len(regs) == 2 && e.reservedSlots != 1 {
+	if count < 2 || e.reservedSlots != 3-len(regs) {
 		t.Fatalf("%d crowded labels use %d slots with registers %v", count, e.reservedSlots, regs)
+	}
+}
+
+// An existing pair can still be reused when the frame is full. Its
+// record index is independent of the words reserved for Vars.
+func TestLabelSlotReuseAtLimit(t *testing.T) {
+	e := &Emitter{reservedSlots: maxSpillSlots - 4}
+	c := labelClasses{home: make([]int32, 1), slotStart: make([]int32, 0, 2),
+		slotNext: make([]int32, 2), slotStamp: make([]int32, 2), slotLast: make([]int32, 2)}
+	for stamp, count := range []int{2, 1, 2} {
+		for i := range count {
+			slot, err := c.takeSlot(e, 0, 2, int32(stamp+1))
+			if err != nil || slot != maxSpillSlots-4+2*i {
+				t.Fatalf("label %d pair %d: slot %d, error %v", stamp, i, slot, err)
+			}
+		}
+	}
+	_, err := c.takeSlot(e, 0, 2, 3)
+	var limit *LimitError
+	if !errors.As(err, &limit) || limit.Kind != LimitSpillWords || limit.Needed != maxSpillSlots+2 {
+		t.Fatalf("third simultaneous pair: %v", err)
 	}
 }

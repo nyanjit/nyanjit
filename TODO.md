@@ -1675,11 +1675,10 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
 - [ ] Large functions still trail the diagnosis prototype: balance-ssa and
   balance-partial20 are 15-20% larger on arm64. A cheap global order for label
   classes (interference across labels) could close it.
-- [ ] The synthetic all-rotating shapes amd64 16 values x 1,024 labels and 32 x 256
-  still fail with `LimitSpillWords` (4,097 > 4,096), on 785a6e4 and now; arm64
-  32 x 256 compiles again. Crowded labels (one class with more parameters than the
-  general registers) take positional registers plus class slots; why these two
-  shapes still need one word too many has not been analysed.
+- [x] Bound rotating SSA label frames by simultaneous slot demand.
+  The amd64 16 x 1,024 and 32 x 256 reproductions now lower with 80
+  and 208 frame bytes. A class reuses its additional slots across labels
+  while keeping simultaneous parameters distinct. (2026-12-14)
 - [ ] 386 label-parameter pairs copy slot to slot on every edge even when a pair
   keeps its slot (about 3.4 KB per block on a 40-value chain): wide edges take the
   staging path, not the ordered single-word transfers. Edges whose source and

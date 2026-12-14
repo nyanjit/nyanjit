@@ -34,9 +34,9 @@ import (
 //     before the call and back after.
 //   - FP parameters take FP registers, and fall back to general ones.
 //   - A parameter wider than a register (a 386 pair, a 128-bit scalar) and
-//     one past the free registers takes a slot. A class keeps its slot in
+//     one past the free registers takes a slot. A class keeps its slots in
 //     every label, so slots no longer grow with labels times parameters, and
-//     no other class ever shares it.
+//     no other class shares those slots.
 //
 // Constant arguments are not joined: a constant passed to many parameters
 // would put unrelated values into one class. When values rotate through every
@@ -48,13 +48,14 @@ import (
 // labelClasses holds the union-find state over instruction IDs.
 type labelClasses struct {
 	parent []int32 // parent ID + 1; 0 for a root
-	// home holds, per root, its register + 1 in bits 0-8, its slot + 1 in
+	// home holds, per root, its register + 1 in bits 0-8, its first slot index + 1 in
 	// bits 9-29 and labelCrossesCall; 0 for none.
 	home  []int32
 	param []int32 // per label parameter (label base + index): its instruction ID + 1
 	base  []int32 // per label: index of its first parameter in param
-	// slotTaken holds, per slot, the stamp of the label that holds it.
-	slotTaken []int32
+	// Each class has a list of frame slots in order of use. The head
+	// records the label stamp and the last slot used by that label.
+	slotStart, slotNext, slotStamp, slotLast []int32
 	// roots is scratch for one label's parameter classes (see crowded).
 	roots []int32
 	// order lists the labels that are their own alias and have
@@ -148,11 +149,39 @@ func (c *labelClasses) setSlot(root, s int) {
 	}
 }
 
+// takeSlot restarts at the class head for each label. Repeated uses in
+// one label advance to distinct slots. Edges join only equal types, so
+// every member of the class needs the same number of words.
+func (c *labelClasses) takeSlot(e *Emitter, root, words int, stamp int32) (int, error) {
+	head := c.slot(root)
+	index := head
+	if head >= 0 && c.slotStamp[head] == stamp {
+		index = int(c.slotNext[c.slotLast[head]]) - 1
+	}
+	if index < 0 {
+		if e.reservedSlots+words > maxSpillSlots {
+			return 0, spillStorageLimitError(e.reservedSlots+words, e.reservedSlots, maxSpillSlots)
+		}
+		index = len(c.slotStart)
+		c.slotStart = append(c.slotStart, int32(e.reservedSlots))
+		e.reservedSlots += words
+		if head < 0 {
+			head = index
+			c.setSlot(root, head)
+		} else {
+			c.slotNext[c.slotLast[head]] = int32(index + 1)
+		}
+	}
+	c.slotStamp[head] = stamp
+	c.slotLast[head] = int32(index)
+	return int(c.slotStart[index]), nil
+}
+
 // newLabelClasses joins every label parameter with the values its incoming
 // edges pass. aliasOf maps a label to the label whose homes it shares.
 // managedCalls is compileOptions.ManagedCalls, under which C calls pass
 // through Go and keep no preserved register.
-func newLabelClasses(b *loweringInput, aliasOf []int, managedCalls bool, reservedSlots int, buffers *controlBuffers) labelClasses {
+func newLabelClasses(b *loweringInput, aliasOf []int, managedCalls bool, buffers *controlBuffers) labelClasses {
 	control, n := b.control, len(b.code)
 	params := 0
 	for _, count := range control.Params {
@@ -163,12 +192,16 @@ func newLabelClasses(b *loweringInput, aliasOf []int, managedCalls bool, reserve
 	for _, count := range control.Params {
 		widest = max(widest, count)
 	}
-	// A parameter takes at most four slot words (a 128-bit value on 386).
-	slots := reservedSlots + 4*params
-	buffer := resetBufferTracked(&buffers.labelClasses, &buffers.history.labelClasses, 2*n+params+3*labels+steps+1+slots+widest)
+	// Each newly allocated slot consumes at least one parameter and
+	// one frame word. Index the records independently of frame offsets.
+	slots := min(params, maxSpillSlots)
+	buffer := resetBufferTracked(&buffers.labelClasses, &buffers.history.labelClasses, 2*n+params+3*labels+steps+1+4*slots+widest)
 	c := labelClasses{parent: buffer[:n:n], home: buffer[n : 2*n : 2*n]}
 	buffer = buffer[2*n:]
-	c.slotTaken, buffer = buffer[:slots:slots], buffer[slots:]
+	c.slotStart, buffer = buffer[:0:slots], buffer[slots:]
+	c.slotNext, buffer = buffer[:slots:slots], buffer[slots:]
+	c.slotStamp, buffer = buffer[:slots:slots], buffer[slots:]
+	c.slotLast, buffer = buffer[:slots:slots], buffer[slots:]
 	c.roots, buffer = buffer[:widest:widest], buffer[widest:]
 	c.param, buffer = buffer[:params:params], buffer[params:]
 	c.base, buffer = buffer[:labels:labels], buffer[labels:]
@@ -282,7 +315,7 @@ func assignLabelHomes(e *Emitter, b *loweringInput, options compileOptions, targ
 	if !params {
 		return nil
 	}
-	classes := newLabelClasses(b, aliasOf, options.ManagedCalls, e.reservedSlots, buffers)
+	classes := newLabelClasses(b, aliasOf, options.ManagedCalls, buffers)
 	volatile := len(registers)
 	if b.homes != nil {
 		for i, r := range registers {
@@ -309,21 +342,6 @@ func assignLabelHomes(e *Emitter, b *loweringInput, options compileOptions, targ
 	preserved := registers[volatile:]
 	var taken [256]int32 // the label (stamp) that holds a register
 	var claimed [256]bool
-	slotTaken := classes.slotTaken
-	takeSlot := func(s, words int, stamp int32) bool {
-		for len(slotTaken) < s+words {
-			slotTaken = append(slotTaken, 0)
-		}
-		for w := s; w < s+words; w++ {
-			if slotTaken[w] == stamp {
-				return false
-			}
-		}
-		for w := s; w < s+words; w++ {
-			slotTaken[w] = stamp
-		}
-		return true
-	}
 	// pick returns the first register of list that the label does not hold,
 	// preferring one no class has claimed among the first preferred ones.
 	// Claims are never undone, so *skip, the length of list's prefix of
@@ -402,19 +420,11 @@ func assignLabelHomes(e *Emitter, b *loweringInput, options compileOptions, targ
 					registerIndex++
 					continue
 				}
-				w := int(words[i])
-				root := classes.root(label, i)
-				if s := classes.slot(root); s >= 0 && takeSlot(s, w, stamp) {
-					slots[i] = s
-					continue
+				slot, err := classes.takeSlot(e, classes.root(label, i), int(words[i]), stamp)
+				if err != nil {
+					return err
 				}
-				if e.reservedSlots+w > maxSpillSlots {
-					return spillStorageLimitError(e.reservedSlots+w, e.reservedSlots, maxSpillSlots)
-				}
-				slots[i] = e.reservedSlots
-				takeSlot(e.reservedSlots, w, stamp)
-				classes.setSlot(root, e.reservedSlots)
-				e.reservedSlots += w
+				slots[i] = slot
 			}
 		} else {
 			for i := range regs {
@@ -452,18 +462,11 @@ func assignLabelHomes(e *Emitter, b *loweringInput, options compileOptions, targ
 						continue
 					}
 				}
-				w := int(words[i])
-				if s := classes.slot(root); s >= 0 && takeSlot(s, w, stamp) {
-					slots[i] = s
-					continue
+				slot, err := classes.takeSlot(e, classes.root(label, i), int(words[i]), stamp)
+				if err != nil {
+					return err
 				}
-				if e.reservedSlots+w > maxSpillSlots {
-					return spillStorageLimitError(e.reservedSlots+w, e.reservedSlots, maxSpillSlots)
-				}
-				slots[i] = e.reservedSlots
-				takeSlot(e.reservedSlots, w, stamp)
-				classes.setSlot(root, e.reservedSlots)
-				e.reservedSlots += w
+				slots[i] = slot
 			}
 		}
 		// Edges write preserved homes after the entry's saves are planned;
