@@ -14328,3 +14328,18 @@ call-effect saved-register tests passed. Scratch overlays removed FP
 preservation from the shared engine and omitted SSA restores. Each of
 the 12 combinations still returned 6 but reported the full changed FPR
 set (8, 12, 8 and 18 registers respectively).
+
+## 2026-12-14 — First-pass predicate register preservation (N4)
+
+TestPredicateFirstPassPreservation calls Emitter.lowerPass with a synthetic
+home plan. The first argument is exported and the other volatile candidates
+are reserved. Comparing against 1 stays frameless. Comparing against
+0x123456789abcdef needs RBX on amd64 and X19 on arm64 and a frame to save
+the temporary. The same immediate is handled by the target compare sequence
+on loong64, ppc64le and riscv64.
+
+Removing the predicateImmediates.reserve call in an overlay made the first
+pass report unsaved registers 3 and 19 respectively. Calling Emitter.lower
+with the same omission passed on both targets because the retry adds the
+missing save. A final listing alone would miss the extra work. Focused
+tests passed with and without nyanjit_alloc_check. No production change.

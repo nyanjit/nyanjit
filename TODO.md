@@ -1707,8 +1707,9 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
 - [x] N2: the ppc64le shared engine now omits the restored TOC (R2)
   from the clobber report for returning calls. Tail calls retain the
   callee's R2 clobber. (2026-12-14)
-- [ ] N4: the up-front preserved-register save bookkeeping is redundant
-  with the repeat pass, so no test pins it.
+- [x] N4: TestPredicateFirstPassPreservation checks the up-front
+  reservation of a preserved predicate temporary on amd64 and arm64
+  before a repeated lowering pass can hide its omission. (2026-12-14)
 - [ ] wao's JSON dumps taken before OnesCount need `Op >= OpOnesCount` shifted by
   one (or regenerating) to load on 785a6e4 and later.
 - [x] wao's amd64 SQLite miscompile (function 818): the call-argument cycle scan used a
