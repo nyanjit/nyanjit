@@ -3013,3 +3013,12 @@ csel: a lead for if-conversion in the baseline engine.
 
 - [x] Check parameterless entry back edges, aliases, branch arms, switch
   cases and default, raw TermJump and the TermAccess fault destination.
+
+### 2026-12-15 — Optimized arm64 indexed loads
+
+- [x] Fold adjacent single-use scaled addresses into native 32- and
+  64-bit integer and FP loads. Cover sign extension, address reuse,
+  FP register pressure and fallbacks. Account for the SQLite code-size
+  delta and measure compilation separately from execution.
+- [x] Check raw constant indices at scales four and eight against
+  irinterp. Verify that removing the constant-index guard fails the test.

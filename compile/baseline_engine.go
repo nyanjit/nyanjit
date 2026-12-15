@@ -50,7 +50,7 @@ const (
 	rfSymbol         // OpConst: imm indexes symbols
 	rfDefFP          // the result belongs in the floating-point bank
 	rfEffect         // call: imm indexes effects
-	rfAddress        // OpAdd or OpAddScaled by 1: the next record is a load or store at this address
+	rfAddress        // OpAdd or OpAddScaled: the next record is a load or store at this address
 	rfDeferred       // OpFCompare: its branch leaf emits it (deferCompares)
 	rfFlagOnly       // an overflow test's value that its branch decides from flags (markOverflowLeaves)
 )
@@ -1130,12 +1130,15 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 	return nil
 }
 
-// markAddress marks the OpAdd, or OpAddScaled by 1, just before access r
+// markAddress marks the OpAdd or OpAddScaled just before access r
 // (record id of block b) rfAddress when r reads it as its address: lowering
 // may fold it into the access (foldsIntoNext).
 func (e *baselineEngine) markAddress(id int, r *bRec, b int32) {
 	if p := r.a; e.folder != nil && p+1 == uint32(id) && e.vblock[p] == uint32(b) {
-		if q := &e.recs[p]; q.op == ir.OpAdd || q.op == ir.OpAddScaled && q.imm == 1 {
+		q := &e.recs[p]
+		if q.op == ir.OpAdd || q.op == ir.OpAddScaled && (q.imm == 1 ||
+			e.archID == archARM64 && e.target.spec.Tier == TierOptimized &&
+				(r.op == ir.OpLoad32 && q.imm == 4 || r.op == ir.OpLoad64 && q.imm == 8)) {
 			q.fl |= rfAddress
 		}
 	}

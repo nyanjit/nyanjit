@@ -319,8 +319,8 @@ func (e *baselineEngine) reloadsStore(i uint32, r *bRec, data, base int8, disp u
 	return false
 }
 
-// putMemory emits access r of data at base plus index register index (or
-// noReg) plus disp.
+// putMemory emits access r of data at base plus disp (noReg), or at
+// base plus index scaled by disp (zero means unscaled).
 func (e *baselineEngine) putMemory(r *bRec, data, base, index int8, disp uint64) {
 	p := e.slot()
 	switch r.op {

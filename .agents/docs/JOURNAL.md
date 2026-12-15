@@ -14776,3 +14776,57 @@ true TermJump. A separate pinned lap counter bounds wrong-code runs.
 Omitting jump, switch, Other or alias handling now fails execution.
 A TermAccess can target entry only via its fault edge. Validate the
 fault table and test the split directly without generating a signal.
+
+## 2026-12-15 — ARM64 optimized indexed loads for comparison loops
+
+The optimized tier marks naturally scaled register addresses for the
+existing adjacent-use folder. Use its single-use check and ordinary
+load encoder so that LDR W, LDRSW, LDR X, LDR S and LDR D share the
+same register lifetime and extension rules. Keep the separate signed
+index path. A constant multiplied by four or eight cannot be used as
+a byte displacement directly. Leave such indices, rewritten accesses,
+TermAccess blocks and Harden to their current lowering.
+
+The new listing tests fail on ca4e266. Execution tests use a nonzero
+index and 40 live FP inputs under a 1 KiB stack budget. Removing the
+single-use guard reproduced a compiler panic in the reuse case. Encoding
+scale one instead of four gave wrong integer and FP results. Dropping
+LDRSW zero-extended the negative word. The focused tests passed under
+-race and combined nyanjit_alloc_check and nyanjit_scratch_poison.
+The root, compile, compile/scenariofuzz and builder suites passed.
+
+SQLite 3.54.1 lost 196 ADDs, gained 12 alignment NOPs and used 64
+additional bytes between 16-byte-aligned functions. Net .text savings
+were 672 bytes. sqlite3VdbeExec lost 57 ADDs and three NOPs (240 bytes).
+The prototype and final compiler produced identical SQLite and scalar
+count objects. On CPU 5 the prototype reduced SQLite size-80 CPU time
+by 0.36% (nine rotated pairs, output identical to GCC). Indexed loads
+alone reduced scalar count time from 0.4977 to 0.4736 ns/element.
+The 0.2776 ns/element result also required the experimental FCMP+CINC
+sequence. That sequence is outside this change. It retains quiet FCMP
+for all six C predicates, so qNaN exception behavior for relational
+tests differs from GCC's FCMPE.
+
+On core 5 with GOMAXPROCS=1, 14 alternating pairs of optimized Lower
+took 7.02% less time on two word loads, 14.76% less on 64 doubleword
+loads and 10.08% / 10.34% less on 40 binary32 / binary64 inputs.
+Allocations stayed at ten. Jitbench compile median paired changes
+ranged from -0.34% (baseline tiny) to +0.49% (optimized chain1000).
+End-to-end nyancc compilation of SQLite cost 0.58% more CPU time in
+14 pairs and 0.40% more in 16 reverse-order pairs with a freshly
+rebuilt control (paired interquartile range -0.67% to +1.41%).
+Treat this as a possible small cost. It does not establish a general
+compile speedup. Only the four optimized arm64 indexed programs changed
+among 96 byte and listing comparisons across six architectures and two
+tiers. The final version passed 24,000 randomized executions with
+address reuse against the interpreter, plus both FP pressure cases.
+
+## 2026-12-15 — Constant indices in ARM64 scaled loads
+
+The listing fallback test ruled out a scaled register load but allowed
+an unscaled byte displacement. The Builder also folds the constant
+before this lowering rule sees it. TestARM64IndexedLoadRun/constant
+uses raw OpAddScaled with indices 3 and 5 for 64- and 32-bit loads,
+respectively. Compare both tiers with irinterp. Removing only the
+constant-index guard in foldsIntoNext changed the optimized result
+from 0x101010103031303 to 0x11010000000000. Baseline stayed correct.

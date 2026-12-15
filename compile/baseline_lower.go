@@ -50,7 +50,7 @@ const (
 	// pkMemory is a load or store (IR opcode sub, w bits, native byte order)
 	// that absorbed its address computation: a is the loaded or stored
 	// register, b the base and c an index register, or noReg with the
-	// displacement in imm.
+	// displacement in imm. With an index, imm is the scale (zero means 1).
 	pkMemory
 	// pkSetCount moves a into ppc64le's CTR for a countdown loop (ctrLoops).
 	pkSetCount
@@ -1762,6 +1762,11 @@ func (e *baselineEngine) foldsIntoNext(i uint32, r *bRec) bool {
 		return false
 	}
 	f, m := e.folder, &e.recs[c]
+	// A scaled register offset needs both registers. Never treat a
+	// constant index as a byte displacement or fold a rewritten access.
+	if r.op == ir.OpAddScaled && r.imm != 1 && (e.isConst(r.b) || blk.term == ir.TermAccess || m.fl&rfDisplaced != 0 || m.a != i) {
+		return false
+	}
 	if m.b == i && (m.op == ir.OpStore8 || m.op == ir.OpStore16 || m.op == ir.OpStore32 || m.op == ir.OpStore64) {
 		return false
 	}
@@ -2025,7 +2030,7 @@ func baselineSignedLoad(a baselineNarrowMemory, p *bPhys, d, b backend.Register)
 }
 
 // baselineEncodeMemory encodes a pkMemory record: base plus displacement, or
-// base plus an unscaled index.
+// base plus a register index.
 func baselineEncodeMemory(a baselineMemoryEncoder, p *bPhys) error {
 	o := ir.Opcode(p.sub)
 	d, b, c := breg(p.a), breg(p.b), breg(p.c)
@@ -2033,7 +2038,7 @@ func baselineEncodeMemory(a baselineMemoryEncoder, p *bPhys) error {
 	switch o {
 	case ir.OpLoad64:
 		if indexed {
-			a.LoadAddress(d, b, c, 1, 0)
+			a.LoadAddress(d, b, c, max(1, p.imm), 0)
 		} else {
 			a.LoadOffset(d, b, p.imm)
 		}
@@ -2057,7 +2062,7 @@ func baselineEncodeMemory(a baselineMemoryEncoder, p *bPhys) error {
 	case ir.OpLoad8, ir.OpLoad16, ir.OpLoad32:
 		i.Op, i.A, i.B, i.C = machine.OpLoadOffset, d, b, c
 		if indexed {
-			i.Op, i.Disp = machine.OpLoadAddress, 0
+			i.Op, i.Disp, i.Imm = machine.OpLoadAddress, 0, max(1, p.imm)
 		}
 		if p.d == bSignedLoad || p.d == bSignedLoad32 {
 			return signedLoad(a, i, p.d)
@@ -2194,6 +2199,9 @@ func (e *baselineEngine) lowerFoldedMemory(i uint32, r *bRec, k int, def uint32)
 		disp = e.recs[ar.b].imm
 	} else {
 		index = e.use(ar.b, bankGP, &lock)
+		if ar.op == ir.OpAddScaled && ar.imm != 1 {
+			disp = ar.imm
+		}
 	}
 	store := isStoreRecord(r.op)
 	data := noReg
