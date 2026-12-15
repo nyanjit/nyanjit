@@ -1040,6 +1040,10 @@ func ppc64EncodeOne(e *baselineEngine, o *ppcOut, ps []bPhys, i int, pc int, lab
 	case pkSlotAddress:
 		o.expand(e, machine.Instruction{Op: machine.OpSlotAddress, A: gr(p.a), Slot: int(p.imm)})
 	case pkMemory:
+		if p.c != noReg {
+			o.expand(e, machine.Instruction{Op: machine.OpLoadAddress, Bits: p.w, A: gr(p.a), B: gr(p.b), C: gr(p.c), Imm: max(1, p.imm)})
+			break
+		}
 		// A D-form or DS-form access at base plus displacement
 		// (memoryFold), through the Emitter's folded forms.
 		// The access's width is its opcode's, not the value's (p.w).

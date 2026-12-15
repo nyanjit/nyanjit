@@ -1328,6 +1328,10 @@ func (x *i386Enc) one(e *baselineEngine, p *bPhys, pc int, labels []int32) error
 		}
 		a.SymbolInstruction(machine.Instruction{Op: machine.OpSymbol, Bits: 64, A: gEAX, HighA: gEDX, Symbol: name})
 		x.fromPair(rx(p.a))
+	case pkMemory:
+		// The private table load uses a GP index and a naturally
+		// scaled address. A 64-bit result goes directly to XMM.
+		return a.NarrowMemory(machine.Instruction{Op: machine.OpLoadAddress, A: rx(p.a), B: rx(p.b), C: rx(p.c), Bits: p.w, Imm: max(1, p.imm)})
 	case pkTable:
 		// MOV r32, imm32 with a code-base relocation: the address is 32
 		// bits, zero-extended into an XMM destination.

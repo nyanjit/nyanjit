@@ -665,7 +665,7 @@ func amd64FoldedMemorySize(p *bPhys) int {
 		n++ // SIB
 	}
 	switch {
-	case p.imm == 0 && base&7 != 5:
+	case (indexed || p.imm == 0) && base&7 != 5: // indexed imm is the scale
 	case int64(p.imm) >= -128 && int64(p.imm) <= 127:
 		n++
 	default:

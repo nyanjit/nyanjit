@@ -43,6 +43,9 @@ type baselineEmitState struct {
 	// tableBase is the PC of the embedded table (see pkTable), when the
 	// unit has one.
 	tableBase int
+	// A constant-return switch supplies its own table instead of the
+	// external math table. Unit listings read the final encoded bytes.
+	valueTable []byte
 	// tableTargets is jumpTableInstruction's buffer.
 	tableTargets []int
 	// framed reports that the unit has a frame, whose entry saves LR on
@@ -401,10 +404,14 @@ func (e *baselineEngine) finish() (*Unit, error) {
 			}
 		}
 	}
+	table := s.valueTable
+	if table == nil {
+		table = mathPi4Bytes
+	}
 	if e.hasTable {
 		// As for the pool: relaxation at most doubles the code, and the
 		// table follows the pool.
-		if tables := e.arch.(baselineTableArch); tables.tableLong(2*size + 32 + 8*len(s.pool) + len(mathPi4Bytes)) {
+		if tables := e.arch.(baselineTableArch); tables.tableLong(2*size + 32 + 8*len(s.pool) + len(table)) {
 			size = 0
 			for i := range pro {
 				p := &pro[i]
@@ -475,7 +482,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	s.tableBase = 0
 	if e.hasTable {
 		s.tableBase = (size + 15) &^ 15
-		size = s.tableBase + len(mathPi4Bytes)
+		size = s.tableBase + len(table)
 	}
 	enc := e.arch.encoder(e, false)
 	if _, err := e.arch.encode(e, enc, pro, 0, s.labels); err != nil {
@@ -487,7 +494,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		}
 	}
 	if e.hasTable {
-		if err := e.arch.(baselineTableArch).encodeTable(e, enc, pooled, s.tableBase, mathPi4Bytes); err != nil {
+		if err := e.arch.(baselineTableArch).encodeTable(e, enc, pooled, s.tableBase, table); err != nil {
 			return nil, baselineEncodeError(err)
 		}
 	}
@@ -814,7 +821,7 @@ func (u *baselineUnit) renderListing() {
 		pc = u.poolBase + 8*len(u.pool)
 	}
 	if u.tableBase != 0 {
-		if err := u.arch.(baselineTableArch).encodeTable(e, enc, pc, u.tableBase, mathPi4Bytes); err != nil {
+		if err := u.arch.(baselineTableArch).encodeTable(e, enc, pc, u.tableBase, u.code[u.tableBase:]); err != nil {
 			u.listingErr = err
 			return
 		}

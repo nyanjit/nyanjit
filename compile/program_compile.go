@@ -144,7 +144,7 @@ func preparedSource(source *ir.Program, sourceFacts *programFacts, promote bool,
 	if snapshot, facts, err = multiResultSource(snapshot, facts, options); err != nil {
 		return nil, nil, nil, nil, false, err
 	}
-	lowered, tables := desugarSwitches(snapshot, !options.Harden, switchRegisterBits(targetArchitecture(options)))
+	lowered, tables := desugarSwitches(snapshot, !options.Harden, switchRegisterBits(targetArchitecture(options)), int(options.minJumpTableRanges))
 	if lowered != snapshot {
 		if snapshot, facts, err = switchSource(lowered); err != nil {
 			return nil, nil, nil, nil, false, err

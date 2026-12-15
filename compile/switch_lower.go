@@ -27,7 +27,7 @@ import (
 // source's. Emission, relaxation and hardening (a barrier at every label)
 // then treat the comparisons as ordinary branches.
 //
-// A switch with at least switchTableRanges ranges, at least
+// By default a switch with at least switchTableRanges ranges, at least
 // switchTableDensity of its reachable cases starting one, becomes a jump
 // table instead, unless the function is hardened: an indirect jump is what
 // branch-target injection steers, so hardened code keeps compare trees. On
@@ -46,6 +46,15 @@ const (
 	switchTableDensity = 0.4
 )
 
+// Both pipelines count coalesced ranges only after clipping the case
+// list to the selector width.
+func jumpTableCandidate(minimum, ranges int, entries uint64) bool {
+	if minimum == 0 {
+		minimum = switchTableRanges
+	}
+	return minimum > 0 && ranges >= minimum && float64(ranges) >= switchTableDensity*float64(entries)
+}
+
 // switchRange is a run of consecutive cases with one target.
 type switchRange struct {
 	start uint64 // first selector value of the run
@@ -56,7 +65,7 @@ type switchRange struct {
 // or with tables to its jump-table form, and reports whether a jump table
 // remains. It returns p itself when p has no switch. p is a validated
 // program and is not modified. registerBits is the target's register width.
-func desugarSwitches(p *ir.Program, tables bool, registerBits uint8) (*ir.Program, bool) {
+func desugarSwitches(p *ir.Program, tables bool, registerBits uint8, minimum int) (*ir.Program, bool) {
 	if p.Control == nil {
 		return p, false
 	}
@@ -91,8 +100,7 @@ func desugarSwitches(p *ir.Program, tables bool, registerBits uint8) (*ir.Progra
 		bits := instructionBits(p.Instructions[step.Selector])
 		ranges = switchRanges(ranges[:0], step.Cases, bits)
 		entries := min(uint64(len(step.Cases)), switchEntries(bits))
-		if tables && len(ranges) >= switchTableRanges && float64(len(ranges)) >= switchTableDensity*float64(entries) &&
-			(bits <= registerBits) {
+		if tables && bits <= registerBits && jumpTableCandidate(minimum, len(ranges), entries) {
 			control.Steps = appendSwitchTable(control, control.Steps, step, int(entries))
 			table = true
 			continue

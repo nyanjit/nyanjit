@@ -255,7 +255,7 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 		// Its address is its base plus imm (displaceAddresses).
 		return e.lowerDisplacedMemory(i, r, k, i)
 	}
-	if r.fl&rfAddress != 0 && !e.m.wide && e.foldsIntoNext(i, r) {
+	if r.fl&rfAddress != 0 && (e.tableAddress(i) || !e.m.wide && e.foldsIntoNext(i, r)) {
 		// The next record absorbs this address (lowerFoldedMemory).
 		a.folded = i
 		return nil

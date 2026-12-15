@@ -58,6 +58,9 @@ func NewStream(t Target, f Func) (*Stream, error) {
 	if f.PCRelativeSymbols && f.Context != ContextExternal {
 		return nil, fmt.Errorf("PCRelativeSymbols requires ContextExternal: %w", ErrInvalidFunction)
 	}
+	if err := f.checkSwitchOptions(); err != nil {
+		return nil, err
+	}
 	if f.LateBlockSearchDepth < 0 {
 		return nil, fmt.Errorf("negative late block search depth %d: %w", f.LateBlockSearchDepth, ErrInvalidFunction)
 	}

@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 // TargetSpec says what code a Target generates.
@@ -354,6 +355,7 @@ func (t *resolvedTarget) options(f Func) compileOptions {
 		Stack: f.Stack.Practice, StackPointer: f.Stack.Pointer, StackBytesAvailable: f.Stack.BytesAvailable,
 		AssumePointerFree: f.AssumePointerFree, PreferCompactLoops: f.PreferCompactLoops, Harden: f.Harden, LoopAlignment: loopPadding(t.spec.LoopAlignment),
 		external: f.Context == ContextExternal, ZeroExtendedNarrow: f.ZeroExtendedNarrow,
+		minJumpTableRanges:      int16(min(f.MinJumpTableRanges, ir.MaxPredicateNodes+1)),
 		SkipDeadVarInitializers: f.SkipDeadVarInitializers, LateBlockSearchDepth: uint8(min(f.LateBlockSearchDepth, 255)),
 	}
 }
@@ -406,9 +408,18 @@ type compileOptions struct {
 	// cpuBound keeps the target's validated CPU contract after lowering
 	// detaches its feature list and stores the report's CPU copy.
 	cpuBound bool
+	// Saturate above the maximum case count. Larger thresholds disable tables.
+	minJumpTableRanges int16
 	// target is the Target these options came from, when there is one. Its
 	// resolved CPU profile and scratch pool are shared by every lowering.
 	target *resolvedTarget
+}
+
+func (f Func) checkSwitchOptions() error {
+	if f.MinJumpTableRanges < -1 || f.MinValueTableCases < -1 {
+		return fmt.Errorf("switch table thresholds must be at least -1: %w", ErrInvalidFunction)
+	}
+	return nil
 }
 
 // Func describes how one function is entered and what it may do.
@@ -437,6 +448,21 @@ type Func struct {
 	// async-safe scopes prevent loop fusion (the Go runtime's preemption
 	// returns through CTR).
 	PreferCompactLoops bool
+	// PreferSelectReturns permits optimized arm64 to use conditional
+	// selection for a single comparison with two register returns.
+	// Harden disables this rewrite. Explicit Select is independent.
+	PreferSelectReturns bool
+	// MinJumpTableRanges sets the minimum number of runs of adjacent
+	// cases with the same destination for a switch jump table. Zero
+	// uses eight and -1 disables jump tables. Density, selector width,
+	// register availability and Harden still constrain the choice.
+	MinJumpTableRanges int
+	// MinValueTableCases permits a switch returning scalar constants
+	// to load its result from an embedded table. The minimum counts
+	// reachable indices, excluding the default. Zero and -1 leave it
+	// off. Eligible value tables take priority over jump tables.
+	// Harden disables this optimization.
+	MinValueTableCases int
 	// SkipDeadVarInitializers lets the baseline engine skip a Var's initial
 	// value where nothing reads it before the Var is set: no move into its
 	// pinned register and no store to its home. Off by default, so every

@@ -14917,3 +14917,76 @@ leave an earlier jump into a removed arm, so inspect the listing before
 execution. XOR of a materialized overflow bit after STR must survive
 the return move optimization. Each corresponding single-guard deletion
 failed in the new tests. Untouched code passed all three cases.
+
+## 2026-12-15 — Independent return selection and switch thresholds
+
+The approved PreferSelectReturns hint replaces the private test hook.
+Checking a three-block return after allocation keeps the two inputs in
+registers and leaves side effects, short-circuit predicates and live
+shifts intact. Limit it to the optimized arm64 engine without Harden.
+A case count cannot predict whether an individual branch is predictable.
+The same checked product produces 36 bytes by default and 20 with the
+hint. On 4,000 generated programs at both tiers the two settings matched
+their separate controls, with 192,000 correct native calls per setting.
+
+Jump tables count reachable runs. A result table counts addressable
+indices, including holes and repeated labels. Keep these thresholds
+independent. Both pipelines share the jump density check. The engine
+can convert a whole entry switch to a clamped scalar load before
+liveness. Check all arms before replacing anything. The existing literal
+address and data encoders handle the private table on all six targets.
+The SSA fallback retains the normal jump or tree decision.
+
+For arm64 external functions returning word constants from three cases,
+tree, jump and value versions were 60, 76 and 64 bytes. At seven cases
+they were 132, 124 and 96 bytes. A lookup introduces a memory read and
+requires readable code. Keep it opt-in. Both default and crypto builds
+matched all 48,238 arm64 scenario listings with the options unset.
+
+At 16,384 alternating indices with two 64-bit values, each result table
+occupied about 131 KB including code, against 66 KB for a jump table.
+Repeated destinations can make a result lookup expensive in space.
+A race-enabled shared-target stress run matched both expected outputs
+on all six targets. The checked-product variants with an inverted
+condition reproduced the earlier timed bytes. In that experiment
+selection cost 93.8% on a predictable recurrence and saved 44.4% on
+mixed input. This is why the default still branches.
+
+Reject MaxSelectCases. Counting arms does not tell whether a two-way
+return is predictable. PreferSelectReturns expresses the caller's choice
+without coupling it to either switch strategy.
+
+## 2026-12-15 — Private value-table symbol index
+
+A zero index worked only while the rewrite rejected every symbol.
+Removing that guard alone made an entry store to cell redirect the
+lookup to cell too. Both tiers returned 5 for index zero instead of
+100. The runtime test now clears the interpreter's write before each
+native call so a dropped store also fails.
+
+Use the next free symbol slot. The empty private name still distinguishes
+the table from relocations. External references to the embedded math
+table must keep ordinary lowering because both tables would use the
+same base. Keep the conservative call exclusion and test that opting
+in leaves the call and dispatch listing unchanged. This does not prove
+the exclusion is necessary for every call.
+
+## 2026-12-15 — Private value-table indexed loads
+
+The synthesized final address has one user, the clamped return load.
+Limit the exception to that pair instead of allowing arbitrary constant
+bases. Both arm64 tiers removed one ADD for each of 7,353 changed rows
+in the generated comparison. All 289,428 default listing rows matched.
+
+The amd64 size estimate initially charged an extra displacement byte
+for the index scale. The baseline tests caught the encoding mismatch.
+The 386 encoder can load a 64-bit table value directly into XMM.
+Loong64 saves an instruction only at byte width and ppc64le supports
+the shorter indexed sequence through 32 bits. Keep riscv64 unchanged.
+The listing tests failed with the scale forced to one or the clamped
+index bypassed. Alignment can absorb the code saving.
+
+The symbol reproducer caught the incorrect base through both execution
+tiers when the old guard was removed. Listing controls pin call and math
+fallbacks. The indexed-load listing tests catch wrong scales and missing
+clamps, and the execution matrix checks the loaded values.

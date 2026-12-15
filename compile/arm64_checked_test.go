@@ -85,8 +85,6 @@ func checkedWord(t *testing.T, kind string) *ir.SealedProgram {
 	return finishBuild(t, b)
 }
 
-const selectReturnEnv = "NYANJIT_TEST_ARM64_SELECT_RETURN"
-
 var returnGuardCases = []string{"shift-true", "shift-false", "and", "or"}
 
 func checkedReturn(t *testing.T, kind string) *ir.SealedProgram {
@@ -121,20 +119,29 @@ func checkedReturn(t *testing.T, kind string) *ir.SealedProgram {
 
 func TestARM64CheckedWord(t *testing.T) {
 	spec := compile.TargetSpec{Architecture: "arm64", Tier: compile.TierOptimized}
-	t.Run("default", func(t *testing.T) {
-		t.Setenv(selectReturnEnv, "")
-		l, err := lowerListing(checkedWord(t, "product"), spec, compile.Func{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(l, "csel ") || !strings.Contains(l, "b.") {
-			t.Fatalf("expected a return branch by default\n%s", l)
+	t.Run("options", func(t *testing.T) {
+		p := checkedWord(t, "product")
+		for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
+			target, err := compile.NewTarget(compile.TargetSpec{Architecture: "arm64", Tier: tier})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range []compile.Func{{}, {PreferSelectReturns: true}, {MinValueTableCases: 1, MinJumpTableRanges: 1}, {PreferSelectReturns: true, Harden: true}, {}} {
+				u, err := compile.Lower(target, p, f)
+				if err != nil {
+					t.Fatal(err)
+				}
+				l, err := u.Listing()
+				want := tier == compile.TierOptimized && f.PreferSelectReturns && !f.Harden
+				if err != nil || strings.Contains(l, "csel X0,") != want || strings.Contains(l, "b.") == want {
+					t.Fatalf("tier %v %+v want select %v: %v\n%s", tier, f, want, err, l)
+				}
+			}
 		}
 	})
 	for _, kind := range returnGuardCases {
 		t.Run(kind, func(t *testing.T) {
-			t.Setenv(selectReturnEnv, "1")
-			l, err := lowerListing(checkedReturn(t, kind), spec, compile.Func{})
+			l, err := lowerListing(checkedReturn(t, kind), spec, compile.Func{PreferSelectReturns: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -149,10 +156,8 @@ func TestARM64CheckedWord(t *testing.T) {
 	}
 	for _, kind := range checkedWordCases {
 		t.Run(kind, func(t *testing.T) {
-			if kind == "product" || kind == "effect" || kind == "compound" {
-				t.Setenv(selectReturnEnv, "1")
-			}
-			l, err := lowerListing(checkedWord(t, kind), spec, compile.Func{})
+			prefer := kind == "product" || kind == "effect" || kind == "compound"
+			l, err := lowerListing(checkedWord(t, kind), spec, compile.Func{PreferSelectReturns: prefer})
 			if err != nil {
 				t.Fatal(err)
 			}

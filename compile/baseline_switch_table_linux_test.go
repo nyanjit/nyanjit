@@ -4,8 +4,10 @@ package compile_test
 
 import (
 	"fmt"
+	"runtime"
 	"strconv"
 	"testing"
+	"unsafe"
 
 	n "github.com/nyanjit/nyanjit"
 	"github.com/nyanjit/nyanjit/backend/abi"
@@ -117,6 +119,13 @@ func (c switchTableCase) selectors() []uint64 {
 // selectors at and around the bounds. A narrow selector is also passed with
 // set upper bits, which the entry clears.
 func TestSwitchTableDifferential(t *testing.T) {
+	t.Run("symbol", valueTableSymbol)
+	t.Run("values", func(t *testing.T) {
+		constantTableDifferential(t, compile.Func{ABI: abi.C, MinValueTableCases: 3, MinJumpTableRanges: 3}, 7, 259)
+	})
+	t.Run("small jumps", func(t *testing.T) {
+		constantTableDifferential(t, compile.Func{ABI: abi.C, MinJumpTableRanges: 1}, 1, 2, 7)
+	})
 	for _, c := range switchTableCases() {
 		p := c.program(t)
 		mask := ^uint64(0) >> (64 - c.w)
@@ -247,5 +256,95 @@ func TestSwitchTableLoop(t *testing.T) {
 				code.Close()
 			}
 		}
+	}
+}
+
+func constantTableDifferential(t *testing.T, f compile.Func, sizes ...int) {
+	for _, width := range []uint8{8, 16, 32, 64} {
+		for _, bits := range []uint8{8, 16, 32, 64} {
+			for _, size := range sizes {
+				p := constantSwitch(t, width, bits, size)
+				for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
+					spec := compile.TargetSpec{Tier: tier}
+					code, err := n.Compile(p, spec, f)
+					if err != nil {
+						t.Fatalf("selector %d result %d count %d tier %v: %v", width, bits, size, tier, err)
+					}
+					for _, raw := range []uint64{0, 1, 2, 3, 6, 7, 8, 127, 255, 256, 258, 259, 260, 1<<32 | 3, ^uint64(0)} {
+						x := raw & (^uint64(0) >> (64 - width))
+						want, err := irinterp.Run(p, []uint64{x}, nil)
+						if err != nil {
+							t.Fatal(err)
+						}
+						args := execution.Words(uintptr(raw))
+						if width == 64 {
+							args = execution.Words(x)
+						}
+						lo, hi, err := code.CallPair(args...)
+						got := uint64(lo)
+						if strconv.IntSize == 32 && bits == 64 {
+							got |= uint64(hi) << 32
+						}
+						if err != nil || got != want.Lo {
+							t.Fatalf("selector %d result %d count %d tier %v input %#x got %#x (%v) want %#x", width, bits, size, tier, raw, got, err, want.Lo)
+						}
+					}
+					code.Close()
+				}
+			}
+		}
+	}
+}
+
+// The entry stores through a symbol, then switches to constant returns.
+func valueTableSymbol(t *testing.T) {
+	// Keep all five slots valid even if a faulty table lookup uses cell.
+	cell := new([5]uint64)
+	var pin runtime.Pinner
+	pin.Pin(cell)
+	defer pin.Unpin()
+	b := n.NewBuilder()
+	sel := b.ParamBits(32)
+	b.Store64(b.Symbol("cell"), b.Add(b.CastUnsigned(sel, 64), b.Const(5)))
+	labels := []n.Label{b.NewLabel(), b.NewLabel(), b.NewLabel()}
+	b.Switch(sel, []n.Label{labels[0], labels[1], labels[2], labels[1]}, labels[2])
+	for i, l := range labels {
+		b.Bind(l)
+		b.Return(b.Const(uint64(100 + i)))
+	}
+	p, err := b.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := uint64(uintptr(unsafe.Pointer(cell)))
+	for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
+		u, err := lowerUnit(p, compile.TargetSpec{Tier: tier}, compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}, MinValueTableCases: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tier == compile.TierBaseline && !u.Report().MayReadMemory() {
+			t.Errorf("tier %v: missing table load", tier)
+		}
+		tpl, err := u.Template()
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, err := tpl.Bind(execution.Symbols{"cell": addr})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for sel := uint64(0); sel < 6; sel++ {
+			want, err := irinterp.Run(p, []uint64{sel}, &irinterp.Options{Symbols: map[string]uint64{"cell": addr}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cell[0] = 0
+			got, err := code.Call(uintptr(sel))
+			if err != nil || !want.Matches(uint64(got), 0) || cell[0] != sel+5 {
+				l, _ := u.Listing()
+				t.Errorf("tier %v sel %d: got %#x want %v cell %d\n%s", tier, sel, got, want, cell[0], l)
+			}
+		}
+		code.Close()
 	}
 }

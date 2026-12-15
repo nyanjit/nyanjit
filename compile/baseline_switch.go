@@ -108,7 +108,7 @@ func (e *baselineEngine) switchTree(compare func(ir.BranchCondition, uint64, int
 }
 
 // switchTable emits block blk's switch as machine.OpJumpTable when it is
-// dense by the SSA pipeline's thresholds (switch_lower.go: at least
+// dense by the SSA pipeline's thresholds (switch_lower.go: by default at least
 // switchTableRanges ranges in e.ranges, starting at least
 // switchTableDensity of the cases the selector's width reaches), and
 // reports whether it did. As there, hardened code keeps the compare tree,
@@ -127,7 +127,7 @@ func (e *baselineEngine) switchTable(blk *bBlock, cases, dest []int32, width uin
 		return false
 	}
 	entries := min(uint64(len(cases)), switchEntries(width))
-	if len(e.ranges) < switchTableRanges || float64(len(e.ranges)) < switchTableDensity*float64(entries) {
+	if !jumpTableCandidate(e.f.MinJumpTableRanges, len(e.ranges), entries) {
 		return false
 	}
 	selector := blk.result

@@ -3029,3 +3029,24 @@ csel: a lead for if-conversion in the baseline engine.
   a single-use arithmetic shift into CMP, preserve result stores and
   select simple register returns. Test shared values, clobbers and
   side effects. Measure both predictable and mixed overflow inputs.
+
+### 2026-12-15 — Return and switch choices
+
+- [x] Retain a predictable return branch by default and let the caller
+  opt into selection for mixed outcomes. Check the two variants against
+  the branch and select controls.
+- [x] Pin live return shifts, compound predicates and arithmetic on
+  stored overflow results. Exercise the guards with the approved option.
+- [x] Separate the minimum jump-table run count from the minimum
+  constant-return table size. Check both tiers, all six targets,
+  streams, hardening and boundaries at the selector width.
+
+### 2026-12-15 — Value-table symbols
+
+- [x] Allocate a separate private symbol slot after existing relocations.
+  Cover a symbolic entry store, the external math table and a preceding call.
+
+### 2026-12-15 — Indexed value-table loads
+
+- [x] Fold the private lookup address on arm64 and targets with existing
+  shorter indexed forms. Check every natural scale and the index clamp.

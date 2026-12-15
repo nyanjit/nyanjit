@@ -71,6 +71,12 @@ func (e *baselineEngine) analyze() error {
 	if e.blocks[0].nparams > 0 {
 		return baselineInvalid(-1, 0, "the entry label takes no parameters")
 	}
+	if e.f.MinValueTableCases > 0 && !e.options.Harden && e.blocks[0].term == ir.TermSwitch {
+		if err := e.valueSwitch(); err != nil {
+			return err
+		}
+		n = len(e.blocks)
+	}
 	e.threadJumps()
 	e.switchSuccessors()
 	for b := range e.blocks {

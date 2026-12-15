@@ -13,11 +13,11 @@ import (
 )
 
 func TestARM64CheckedWordRun(t *testing.T) {
-	t.Setenv(selectReturnEnv, "1")
+	f := compile.Func{ABI: abi.C, PreferSelectReturns: true}
 	for _, kind := range returnGuardCases {
 		t.Run(kind, func(t *testing.T) {
 			p := checkedReturn(t, kind)
-			u, err := lowerUnit(p, compile.TargetSpec{Tier: compile.TierOptimized}, compile.Func{ABI: abi.C})
+			u, err := lowerUnit(p, compile.TargetSpec{Tier: compile.TierOptimized}, f)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -57,7 +57,7 @@ func TestARM64CheckedWordRun(t *testing.T) {
 	for _, kind := range checkedWordCases {
 		t.Run(kind, func(t *testing.T) {
 			p := checkedWord(t, kind)
-			code, err := n.Compile(p, compile.TargetSpec{Tier: compile.TierOptimized}, compile.Func{ABI: abi.C})
+			code, err := n.Compile(p, compile.TargetSpec{Tier: compile.TierOptimized}, f)
 			if err != nil {
 				t.Fatal(err)
 			}

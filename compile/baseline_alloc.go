@@ -10,9 +10,6 @@ import (
 	"github.com/nyanjit/nyanjit/ir"
 )
 
-// Only the compile tests can opt in to replacing return branches with CSEL.
-var testARM64SelectReturn func(*baselineEngine)
-
 // bVal is a value's allocation state (16 bytes).
 type bVal struct {
 	next  uint32 // next use in the current block, farUse, or noValue
@@ -442,8 +439,8 @@ func (e *baselineEngine) allocate() error {
 			return err
 		}
 	}
-	if testARM64SelectReturn != nil && len(e.blocks) == 3 && e.optimizeARM64() {
-		testARM64SelectReturn(e)
+	if e.f.PreferSelectReturns && len(e.blocks) == 3 && e.optimizeARM64() {
+		e.arm64SelectReturn()
 	}
 	if a.reordered {
 		return e.spliceBlocks()
@@ -3521,9 +3518,13 @@ func (e *baselineEngine) constant(r int8, v uint32) {
 }
 
 // embedsTable reports whether symbol index symbol names a table that this
-// unit embeds after its code: ir.MathPi4Symbol in a ContextExternal unit,
-// which runs where this process's copy is not mapped.
+// unit embeds after its code. A value switch has a private table. An
+// external unit needs a local copy of the math table for ir.MathPi4Symbol.
 func (e *baselineEngine) embedsTable(symbol uint64) bool {
+	if e.emit.valueTable != nil && e.symbols[symbol] == "" {
+		e.hasTable = true
+		return true
+	}
 	if e.f.Context != ContextExternal || e.symbols[symbol] != ir.MathPi4Symbol {
 		return false
 	}

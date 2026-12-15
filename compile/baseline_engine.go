@@ -383,6 +383,7 @@ func (e *baselineEngine) reset() {
 	e.vconsts, e.vshuffles = e.vconsts[:0], e.vshuffles[:0]
 	e.vectorConsts = false
 	e.paramTypes, e.finalizers = nil, nil
+	e.emit.valueTable = nil
 	e.entry = abi.Signature{}
 	clear(e.scopeIndex)
 	clear(e.predMemo)
@@ -433,6 +434,7 @@ func (e *baselineEngine) recycle() {
 		e.symbols[i] = ""
 	}
 	e.paramTypes, e.finalizers = nil, nil
+	e.emit.valueTable = nil
 	if cap(e.alloc.predStack) > ir.MaxPredicateNodes {
 		e.alloc.predStack = nil
 	}
