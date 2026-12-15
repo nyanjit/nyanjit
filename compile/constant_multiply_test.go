@@ -48,6 +48,7 @@ func TestConstantMultiplyUsesAddressArithmetic(t *testing.T) {
 }
 
 func TestConstantMultiplyWraparound(t *testing.T) {
+	requireForeign(t)
 	if runtime.GOOS != "linux" || (runtime.GOARCH != "arm64" && runtime.GOARCH != "amd64") {
 		t.Skip("native 64-bit execution")
 	}

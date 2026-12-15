@@ -14,6 +14,8 @@ import (
 )
 
 func TestArithmetic32SpillReloadIndex(t *testing.T) {
+	requireForeign(t)
+
 	WithSSAPipeline(t) // SSA pipeline: reads the SSA unit's physical code
 	b := builder.NewBuilder()
 	must := func(v builder.Value, err error) builder.Value {

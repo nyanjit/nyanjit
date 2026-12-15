@@ -81,6 +81,7 @@ func (e cpEnv) resumer(t *testing.T, tier compile.Tier) uintptr {
 // with a value; f returns the Checkpoint's result plus the counter, which
 // both returns incremented. A value of 0 arrives as 0.
 func TestCheckpointLongjmp(t *testing.T) {
+	requireForeign(t)
 	hardened := checkpointFunc
 	hardened.Harden = true
 	for _, tier := range checkpointTiers {
@@ -209,6 +210,7 @@ func cpOthersCombined(x uintptr, count int) uintptr {
 // where the first left them: no register, and no slot another value took
 // after their last use.
 func TestCheckpointValuesSurvive(t *testing.T) {
+	requireForeign(t)
 	const count, floats = 40, 24
 	for _, tier := range checkpointTiers {
 		e := newCPEnv()
@@ -244,6 +246,7 @@ func TestCheckpointValuesSurvive(t *testing.T) {
 // after it, where a function without one would pin them to registers; the
 // first return resumes through a chain that clobbers every register.
 func TestCheckpointVarsInLoop(t *testing.T) {
+	requireForeign(t)
 	for _, tier := range checkpointTiers {
 		e := newCPEnv()
 		chain := e.chain(t, tier, 2)
@@ -290,6 +293,7 @@ func TestCheckpointVarsInLoop(t *testing.T) {
 // that stores the Var: the first value's copy must not be the Var's home,
 // which the second Set overwrote before the second return.
 func TestCheckpointVarHome(t *testing.T) {
+	requireForeign(t)
 	for _, tier := range checkpointTiers {
 		e := newCPEnv()
 		chain := e.chain(t, tier, 1)
@@ -329,6 +333,7 @@ func TestCheckpointVarHome(t *testing.T) {
 // which resumes f's record; f then returns, and the caller's values must be
 // intact.
 func TestCheckpointCalleeSaved(t *testing.T) {
+	requireForeign(t)
 	const count, floats = 16, 10
 	for _, tier := range checkpointTiers {
 		e := newCPEnv()
@@ -362,6 +367,7 @@ func TestCheckpointCalleeSaved(t *testing.T) {
 
 // TestCheckpointMultiple resumes each of three Checkpoints of one function.
 func TestCheckpointMultiple(t *testing.T) {
+	requireForeign(t)
 	for _, tier := range checkpointTiers {
 		e := newCPEnv()
 		g := e.resumer(t, tier)
@@ -408,6 +414,7 @@ func cpStack(t *testing.T) uintptr {
 // CheckpointStart of e on a fresh stack, and each resumes the other's
 // record, counting through memory, until m returns.
 func TestCheckpointStartPingPong(t *testing.T) {
+	requireForeign(t)
 	for _, tier := range checkpointTiers {
 		env := newCPEnv()
 		recA, recB := env.record(0), env.record(1)
@@ -450,6 +457,7 @@ func TestCheckpointStartPingPong(t *testing.T) {
 // TestCheckpointStartResumesOriginal starts an entry on a fresh stack that
 // resumes the record of the Checkpoint that started it.
 func TestCheckpointStartResumesOriginal(t *testing.T) {
+	requireForeign(t)
 	for _, tier := range checkpointTiers {
 		env := newCPEnv()
 		recA, recB := env.record(0), env.record(1)
@@ -482,6 +490,7 @@ const checkpointTrapEnv = "NYANJIT_CHECKPOINT_TRAP"
 // TestCheckpointTraps resumes a corrupted record and a record with the
 // wrong key in a child process, which must die of the target's trap.
 func TestCheckpointTraps(t *testing.T) {
+	requireForeign(t)
 	if mode := os.Getenv(checkpointTrapEnv); mode != "" {
 		env := newCPEnv()
 		g := e2Resumer(t, env, mode == "key")

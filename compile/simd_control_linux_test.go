@@ -14,6 +14,7 @@ import (
 )
 
 func TestSIMDTypedLabelsMasksLoopsAndScopes(t *testing.T) {
+	requireForeign(t)
 	m, address := simdMemory(t)
 	for i := 0; i < 16; i++ {
 		m[i] = byte(i)
@@ -62,6 +63,7 @@ func TestSIMDTypedLabelsMasksLoopsAndScopes(t *testing.T) {
 // The raw-IR form of TestSIMDTypedLabelsMasksLoopsAndScopes: the counter, a
 // vector and a mask are block parameters of the loop and the exit.
 func TestSIMDTypedBlockParametersLoop(t *testing.T) {
+	requireForeign(t)
 	m, address := simdMemory(t)
 	for i := 0; i < 16; i++ {
 		m[i] = byte(i)
@@ -128,6 +130,7 @@ func TestSIMDPureLiteralSplatRematerializesAcrossLabels(t *testing.T) {
 	}
 }
 func TestSIMDRegisterPressureAndCompleteVectorSpills(t *testing.T) {
+	requireForeign(t)
 	m, address := simdMemory(t)
 	for i := 0; i < 384; i++ {
 		m[1+i] = byte(i)
@@ -187,6 +190,7 @@ func TestSIMDRegisterPressureAndCompleteVectorSpills(t *testing.T) {
 }
 
 func TestSIMDPressureSubtractAndLaneReload(t *testing.T) {
+	requireForeign(t)
 	m, address := simdMemory(t)
 	for _, width := range []uint8{8, 16, 32, 64} {
 		shape := ir.Vec(128/uint16(width), width)

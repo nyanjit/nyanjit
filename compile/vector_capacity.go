@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/backend/intrinsic"
 	"github.com/nyanjit/nyanjit/ir"
 )
@@ -11,6 +12,7 @@ import (
 // here, so it marks inputs whose lazy extraction has already been counted.
 // The lowering overwrites every mark with that source instruction's boundary.
 func (l *vectorLegalizer) instructionCapacity() int {
+	vectors := 0
 	total, limit := 0, legalizedBudget(len(l.source.Instructions))
 	add := func(n int) { total = min(limit, total+n) }
 	unpack := func(id int) {
@@ -26,29 +28,31 @@ func (l *vectorLegalizer) instructionCapacity() int {
 		}
 	}
 	var inputs [4]int
-	for _, ins := range l.source.Instructions {
+	for i := range l.source.Instructions {
+		ins := &l.source.Instructions[i]
 		if ins.Op == ir.OpIntrinsic {
-			ins = primitiveMath(ins)
+			primitive := primitiveMath(*ins)
+			ins = &primitive
 		}
 		operation := ins.Op
-		if _, ok := carrylessSelector(&ins); ok {
+		if _, ok := carrylessSelector(ins); ok {
 			operation = carrylessOp
 		} else if isIntrinsic(ins.Op) {
 			// A CRC bit takes five integer operations. SHA-256 expands
 			// at most four rounds plus lane extraction and packing.
-			if isEstimate(&ins) {
+			if isEstimate(ins) {
 				if l.arch == "amd64" && l.native && l.engine {
 					add(int(ins.Type.Lanes) / 4)
 				} else {
 					unpack(ins.Args[0])
 					add(80 * int(ins.Type.Lanes))
 				}
-			} else if isSign(&ins) {
+			} else if isSign(ins) {
 				add(5)
-			} else if isMath(&ins) {
+			} else if isMath(ins) {
 				rows, _ := mathPlans.get(intrinsic.ID(ins.Imm))
 				add(len(rows) + len(ins.Args) + 1)
-			} else if isCRC(&ins) {
+			} else if isCRC(ins) {
 				add(8 + 5*int(l.source.Instructions[ins.Args[1]].ValueType().LaneBits))
 			} else {
 				add(160)
@@ -70,13 +74,14 @@ func (l *vectorLegalizer) instructionCapacity() int {
 			continue
 		}
 		if !ins.IsVector() {
-			if narrowMemoryFallback(ins, l.arch) || l.byteMemory && ins.NarrowMemoryBits() != 0 {
+			if narrowMemoryFallback(*ins, l.arch) || l.byteMemory && ins.NarrowMemoryBits() != 0 {
 				add(3 + 7*int(ins.Bits/8))
 			} else {
 				add(1)
 			}
 			continue
 		}
+		vectors++
 		pieces := int(t.Bits() / 128)
 		native := l.native && t.Kind == ir.VectorKind && t.Bits()%128 == 0 &&
 			nativeVectorOperation(l.arch, operation, t, l.info.Features) &&
@@ -137,6 +142,10 @@ func (l *vectorLegalizer) instructionCapacity() int {
 	}
 	if l.stack != nil {
 		add(1 + 3*l.stack.words)
+	}
+	// Most vector rows produce one lowering report, including split operations.
+	if vectors > cap(l.reports) {
+		l.reports = make([]abi.VectorOperation, 0, vectors)
 	}
 	return total
 }

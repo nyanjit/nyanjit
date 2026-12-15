@@ -369,6 +369,8 @@ func scenarioCanaryBytes(arch string, entry uintptr, regs []scenarioCanaryRegist
 }
 
 func TestScenarioCanaryDetectsClobber(t *testing.T) {
+	requireForeign(t)
+
 	regs := scenarioCanaryRegisters(runtime.GOARCH)
 	var probes []scenarioCanaryRegister
 	for _, r := range regs {

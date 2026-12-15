@@ -18,6 +18,7 @@ import (
 // not (the join's two paths): the result must match, so that a dropped read
 // never returns a stale register and a kept one the memory's value.
 func TestReloadDifferential(t *testing.T) {
+	requireForeign(t)
 	programs := map[string]*ir.SealedProgram{"fault": reloadFaultProgram()}
 	for _, kind := range reloadKinds {
 		programs[kind] = reloadProgram(kind)

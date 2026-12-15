@@ -708,6 +708,9 @@ func (m *machine) scalar(i int, ins *ir.Instruction) error {
 	case ir.OpFProductError:
 		vals[i] = fused(w, a(), b(), c(), true)
 	case ir.OpIntrinsic:
+		if m.crypto(i, ins) {
+			return nil
+		}
 		return m.mathIntrinsic(i, ins)
 	case ir.OpFSqrt:
 		vals[i] = floatSqrt(w, a())

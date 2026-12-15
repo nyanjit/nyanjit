@@ -32,6 +32,7 @@ func clobberFPBuild(b *n.Builder) {
 // parameters whose registers pinning must not take, and a call in the loop
 // to a callee that writes the caller-saved FP registers.
 func TestBaselinePinnedConsts(t *testing.T) {
+	requireForeign(t)
 	// The baseline keeps the values in program order, all of them live.
 	callee := bfEntry(t, bfCode(t, compile.TierBaseline, compile.Func{ABI: abi.C, Stack: bfStack()}, clobberFPBuild))
 	fpArgs := min(6, abi.MaxArgumentsFor(runtime.GOARCH)-2) // the caller takes the target

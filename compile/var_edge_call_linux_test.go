@@ -74,6 +74,7 @@ func zzCallerRef(mem []uintptr, np int, count, called uintptr) uintptr {
 }
 
 func TestVarEdgeAcrossForeignCall(t *testing.T) {
+	requireForeign(t)
 	mem, values := zzMemory()
 	base := uintptr(unsafe.Pointer(&mem[0]))
 	cp := zzEarly(14).Clone()

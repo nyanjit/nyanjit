@@ -270,6 +270,8 @@ func f2bits(w uint8, x float64) uint64 {
 // Both tiers compute the same results for hardened functions, and accept or
 // reject them alike.
 func TestBaselineHardenMatchesOptimized(t *testing.T) {
+	requireForeign(t)
+
 	for _, c := range hardenCases() {
 		b := nyanjit.NewBuilder()
 		c.build(b)
@@ -326,6 +328,8 @@ func boundsCheck(t *testing.T, w uint8, dataIndex bool) *ir.SealedProgram {
 // Hardened bounds checks give the same results at both tiers: in-bounds
 // elements, and the failure edge for out-of-range, wrapped and nil inputs.
 func TestBaselineHardenCheckedIndex(t *testing.T) {
+	requireForeign(t)
+
 	data := onHeap([]uint64{0xaabbccdd, 0x12345678, 0x9999})
 	for _, w := range []uint8{hostBits, 64} {
 		p := boundsCheck(t, w, false)
@@ -396,6 +400,8 @@ func TestBaselineHardenCheckedIndex(t *testing.T) {
 // loads element zero for an out-of-range index: the clamp follows the
 // comparison's flags, not the branch.
 func TestBaselineHardenClampsMistrainedBranch(t *testing.T) {
+	requireForeign(t)
+
 	if !hardensControl() {
 		t.Skip("control hardening unsupported")
 	}

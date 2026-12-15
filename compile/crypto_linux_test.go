@@ -18,6 +18,7 @@ import (
 	"github.com/nyanjit/nyanjit/backend/cpuprofile"
 	"github.com/nyanjit/nyanjit/backend/intrinsic"
 	"github.com/nyanjit/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/instrument/irinterp"
 	"github.com/nyanjit/nyanjit/ir"
 )
 
@@ -190,6 +191,7 @@ func cryptoUnit(t *testing.T, spec compile.TargetSpec, arm, bound bool) *compile
 }
 
 func TestCryptoExecution(t *testing.T) {
+	requireForeign(t)
 	for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
 		for _, arm := range []bool{true, false} {
 			for _, bound := range []bool{false, true} {
@@ -226,9 +228,17 @@ func TestCryptoExecution(t *testing.T) {
 						defer code.Close()
 						rng := rand.New(rand.NewPCG(13, 71))
 						in := new([3]vec)
+						b := n.NewBuilder()
+						buildCrypto(b, arm)
+						program, err := b.Finish()
+						if err != nil {
+							t.Fatal(err)
+						}
+						oracle := new([11]vec)
 						out := new([11]vec)
 						var pin runtime.Pinner
 						pin.Pin(in)
+						pin.Pin(oracle)
 						pin.Pin(out)
 						defer pin.Unpin()
 						for sample := range 128 {
@@ -245,6 +255,9 @@ func TestCryptoExecution(t *testing.T) {
 								}
 							}
 							want := reference(arm, in[0], in[1], in[2])
+							if _, err := irinterp.Run(program, []uint64{uint64(uintptr(unsafe.Pointer(in))), uint64(uintptr(unsafe.Pointer(oracle)))}, nil); err != nil || *oracle != want {
+								t.Fatalf("sample %d: interpreter %x, %v want %x", sample, *oracle, err, want)
+							}
 							if _, err = code.Call(uintptr(unsafe.Pointer(in)), uintptr(unsafe.Pointer(out))); err != nil {
 								t.Fatal(err)
 							}

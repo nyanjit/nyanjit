@@ -21,6 +21,7 @@ import (
 // stack configuration and runtime arguments. Go-entry configurations also
 // compare functions created by Code.Func with Code.Call.
 func FuzzScopedVars(f *testing.F) {
+	requireForeign(f)
 	f.Add([]byte{}, false, false, uint8(0), uint64(0), uint32(0), uint64(0))
 	f.Fuzz(func(t *testing.T, data []byte, fp, calls bool, config uint8, a uint64, b uint32, c uint64) {
 		if len(data) > 65536 {
@@ -85,6 +86,7 @@ func checkProgram(t *testing.T, p *Program, params [3]uint64, config int, all bo
 // set NYANJIT_VAR_SWEEP; each generated case runs every applicable configuration.
 // NYANJIT_VAR_FP_ONLY=1 restricts the acceptance sweep to mixed FP programs.
 func TestScopedVarsSweep(t *testing.T) {
+	requireForeign(t)
 	count := int(envInt("NYANJIT_VAR_SWEEP", 16))
 	start := uint64(envInt("NYANJIT_VAR_START", 0))
 

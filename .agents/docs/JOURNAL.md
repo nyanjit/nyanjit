@@ -14697,3 +14697,30 @@ is small. Six compile medians were 1.716 and 1.684 s with byte-stable
 objects per variant. Size 20 verification and output digests matched.
 Focused nyanjit_alloc_check tests and the full compile package passed
 on Linux arm64.
+
+## 2026-12-15 — Review of compiler costs and regression coverage
+
+Alternating runs against ca4e266 on core 5 found that emitting primitive
+rows for typed arithmetic and reusing vector scratch reduced baseline
+and optimized FP jitbench compile time by 11.4% and 10.5% respectively.
+FP Prepare time fell about 22% at both tiers. These are review-stage
+measurements before removing the duplicate IDs.
+
+The amd64 QEMU listing test had mistaken a displaced LEA for a missing
+immediate. Check the operand and original bit pattern. The 386 ABI0 home
+test exposed a high half read from the next argument that an arithmetic
+producer had masked. Differential execution and listing tests detected
+all 15 planted faults across division, FP predicates, entry stores,
+reloads, symbolic branches and live shifts. Provider-free builds exposed
+tests that assumed a foreign call provider. Tagged crypto now has a
+separate interpreter oracle for the lane and state transitions.
+
+## 2026-12-15 — Signaling NaNs in scalar math
+
+The review found binary64 recipes including FSin and FLog can pass a
+signaling NaN through. Comparing two consumers of one recipe cannot
+settle its contract. A final subtraction of positive zero adds work to
+every path and can interact with flush-to-zero. Quieting on a NaN path
+or allowing pass-through remains an open choice. Preserve behavior
+until decided. Randomized error checks do not establish a universal
+ulp bound.

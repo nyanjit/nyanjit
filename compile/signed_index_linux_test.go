@@ -13,6 +13,7 @@ import (
 )
 
 func TestSignedIndexRun(t *testing.T) {
+	requireForeign(t)
 	f := compile.Func{ABI: abi.C, Context: compile.ContextForeign, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
 	data := &[5]uint64{1, 0x98765432abcdef12, 3, 0xabcdef0187654321, 5}
 	onHeap(data)

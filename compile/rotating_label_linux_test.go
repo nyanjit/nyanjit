@@ -10,6 +10,7 @@ import (
 )
 
 func TestRotatingLabelValues(t *testing.T) {
+	requireForeign(t)
 	compile.WithSSAPipeline(t)
 	const width = 40
 	target, err := compile.NewTarget(compile.TargetSpec{Tier: compile.TierOptimized})

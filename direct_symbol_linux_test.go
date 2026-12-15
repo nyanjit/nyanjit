@@ -16,6 +16,8 @@ import (
 )
 
 func TestPCRelativeSymbols(t *testing.T) {
+	requireForeign(t)
+
 	for arch, enc := range map[string]machine.RelocationEncoding{"arm64": machine.RelocARM64Branch26, "amd64": machine.RelocAMD64PCRel32, "386": machine.Reloc386PCRel32} {
 		for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
 			target, err := compile.NewTarget(compile.TargetSpec{Architecture: arch, Tier: tier})

@@ -1,4 +1,4 @@
-//go:build linux && !nyanjit_go_write_barrier && !nyanjit_no_split_prologue && !nyanjit_no_goregister && !nyanjit_alloc_check
+//go:build linux && (amd64 || arm64 || riscv64 || ppc64le || 386 || loong64) && !nyanjit_go_write_barrier && !nyanjit_no_split_prologue && !nyanjit_no_goregister && !nyanjit_alloc_check
 
 package scenariofuzz
 

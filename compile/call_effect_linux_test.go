@@ -72,6 +72,7 @@ var clobberingIncrement = map[string]struct {
 // The 386 baseline tier used to refuse every CallEffect. On 386 a second
 // call takes a binary64 result in x87 ST0.
 func TestCallEffectClobbersRun(t *testing.T) {
+	requireForeign(t)
 	arch := runtime.GOARCH
 	stub := clobberingIncrement[arch]
 	inc := stubCode(t, stub.code)

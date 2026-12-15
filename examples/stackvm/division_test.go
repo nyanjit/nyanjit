@@ -23,6 +23,8 @@ func divisionPrograms() []*Program {
 }
 
 func TestDivisionMatchesInterpreter(t *testing.T) {
+	requireForeign(t)
+
 	hostSupported(t)
 	max := ^uintptr(0)
 	for _, p := range divisionPrograms() {

@@ -83,6 +83,7 @@ func TestAMD64AdditionWithDeadFlagsUsesLEA(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			requireForeign(t)
 			code, err := template.Bind(nil)
 			if err != nil {
 				t.Fatal(err)

@@ -264,6 +264,7 @@ func bridgeCall(t *testing.T, k int, code *execution.Code, want uint64, args ...
 // over eight words) and a record through pointers into the areas: its
 // writes are visible after the call, and the areas' other contents survive.
 func TestStackAreaBridgeCalls(t *testing.T) {
+	requireForeign(t)
 	bridgeRun(t, func(t *testing.T, name string, f compile.Func) {
 		c := &bridgeCallees
 		codes := bridgeTiers(t, name, f, func(b *n.Builder) {
@@ -301,6 +302,7 @@ func TestStackAreaBridgeCalls(t *testing.T) {
 // 100,000 frames and collects garbage with GOGC=1; the callee then writes
 // through its pointer. The writes land in the moved frame.
 func TestStackAreaBridgeStackMove(t *testing.T) {
+	requireForeign(t)
 	defer debug.SetGCPercent(debug.SetGCPercent(1))
 	bridgeRun(t, func(t *testing.T, name string, f compile.Func) {
 		c := &bridgeCallees
@@ -337,6 +339,7 @@ func TestStackAreaBridgeStackMove(t *testing.T) {
 // The function runs at increasing stack depths in fresh goroutines, so
 // that the bridge's own prologue grows the stack at some depth.
 func TestStackAreaBridgePrologueGrowth(t *testing.T) {
+	requireForeign(t)
 	bridgeRun(t, func(t *testing.T, name string, f compile.Func) {
 		c := &bridgeCallees
 		codes := bridgeTiers(t, name, f, func(b *n.Builder) {
@@ -377,6 +380,7 @@ func bridgeAtDepth(depth int, f func()) {
 // A Select of a stack address and a heap pointer is a maybe argument: the
 // bridge translates the stack address and passes the heap pointer as it is.
 func TestStackAreaBridgeMaybe(t *testing.T) {
+	requireForeign(t)
 	bridgeRun(t, func(t *testing.T, name string, f compile.Func) {
 		c := &bridgeCallees
 		selected := func(b *n.Builder, area n.Data) n.Value {
@@ -431,6 +435,7 @@ func TestStackAreaBridgeMaybe(t *testing.T) {
 // the aligned area's address congruent to 0 and the region's other area to the frame's
 // modulo 16.
 func TestStackAreaBridgeAlignment(t *testing.T) {
+	requireForeign(t)
 	if runtime.GOARCH == "386" {
 		t.Skip("386 stack areas align to 4 bytes at most")
 	}
@@ -479,6 +484,7 @@ func TestStackAreaBridgeAlignment(t *testing.T) {
 // after a callback that moves the stack, and its write lands in the area,
 // whose address the function computes again after the call.
 func TestStackAreaBridgeOverAligned(t *testing.T) {
+	requireForeign(t)
 	defer debug.SetGCPercent(debug.SetGCPercent(1))
 	bits := hostBits
 	bridgeRun(t, func(t *testing.T, name string, f compile.Func) {
@@ -559,6 +565,7 @@ func TestStackAreaBridgeOverAligned(t *testing.T) {
 // Go-managed function whose own C call takes the bridge while the first is
 // active: each takes its own buffer.
 func TestStackAreaBridgeNested(t *testing.T) {
+	requireForeign(t)
 	bridgeRun(t, func(t *testing.T, name string, f compile.Func) {
 		c := &bridgeCallees
 		outstanding := map[*byte]bool{}
@@ -608,6 +615,7 @@ func TestStackAreaBridgeNested(t *testing.T) {
 // region of another size sees only its own areas; a hardened function never
 // takes a pooled buffer.
 func TestStackAreaBridgePool(t *testing.T) {
+	requireForeign(t)
 	bridgeRun(t, func(t *testing.T, name string, f compile.Func) {
 		c := &bridgeCallees
 		events := [3]int{}

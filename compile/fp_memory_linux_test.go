@@ -17,6 +17,7 @@ import (
 )
 
 func TestFPDataMemoryDifferential(t *testing.T) {
+	requireForeign(t)
 	total, bad := 0, 0
 	for _, width := range []uint8{32, 64} {
 		for _, mixed := range []bool{false, true} {
@@ -111,6 +112,7 @@ func TestFPDataMemoryDifferential(t *testing.T) {
 }
 
 func TestFPDataMemoryLabelEdge(t *testing.T) {
+	requireForeign(t)
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
 	ptrbits := uint8(unsafe.Sizeof(uintptr(0)) * 8)
@@ -179,6 +181,7 @@ var fpLoadListing = map[string]*regexp.Regexp{
 // The same loaded bits feed FP arithmetic and a direct store. The sentinel
 // checks both the FP register representation and the exact store width.
 func TestFPDataMemoryExactBits(t *testing.T) {
+	requireForeign(t)
 	compile.WithSSAPipeline(t) // SSA pipeline until the baseline engine has FP data loads and stores on amd64, loong64 and ppc64le (TODO.md)
 	total, bad := 0, 0
 	for _, width := range []uint8{32, 64} {
@@ -251,6 +254,7 @@ func TestFPDataMemoryExactBits(t *testing.T) {
 }
 
 func TestFPDataMemoryAddressModes(t *testing.T) {
+	requireForeign(t)
 	type addressCase struct {
 		name   string
 		offset int64
@@ -350,6 +354,7 @@ func TestFPDataMemoryAddressModes(t *testing.T) {
 }
 
 func TestFPDataMemoryAcrossCall(t *testing.T) {
+	requireForeign(t)
 	calleeBuilder := ir.NewProgramBuilder()
 	ce := calleeBuilder.Entry()
 	zero := calleeBuilder.Append(ce, ir.Instruction{Op: ir.OpConst, Bits: 32, Imm: 0})

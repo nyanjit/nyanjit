@@ -424,6 +424,7 @@ func TestStackAreaManagedFrameLimit(t *testing.T) {
 // platform stack and in a workspace, the address is aligned, and stores to
 // the area's last word and to the areas around it do not overlap.
 func TestStackAreaOverAlignedAddress(t *testing.T) {
+	requireForeign(t)
 	bits := hostBits
 	for _, align := range []int{8, 16, 32, 64, 256, 2048} {
 		areas := []ir.StackArea{{Bytes: 3, Align: 1}, {Bytes: 40, Align: align}, {Bytes: 8, Align: 4}}

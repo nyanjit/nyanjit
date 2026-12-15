@@ -266,6 +266,7 @@ func TestBatchAFloatLaneEdges(t *testing.T) {
 // TestBatchAStraightLine exercises vector legalization without a loop or Var
 // forcing the engine. Both tiers must match the interpreter.
 func TestBatchAStraightLine(t *testing.T) {
+	requireForeign(t)
 	for _, width := range []uint8{8, 16, 32, 64} {
 		shape := ir.Vec(128/uint16(width), width)
 		type vectorCase struct {

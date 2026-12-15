@@ -38,6 +38,7 @@ func compileSignedResult(t *testing.T, p *ir.SealedProgram, tier compile.Tier) *
 // store and an argument of another call. The callee returns a 64-bit
 // pattern with garbage above bit 31.
 func TestSignedResultCaller(t *testing.T) {
+	requireForeign(t)
 	const k1, k2 uint64 = 0x9e3779b97f4a7c15, 0xffff0000ffff0000
 	for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
 		cb := ir.NewProgramBuilder()
@@ -130,6 +131,7 @@ func TestSignedResultCaller(t *testing.T) {
 // called through Code.Call or from a JIT caller that forwards its own
 // parameter, which holds garbage above bit 31.
 func TestSignedParameterUpperBits(t *testing.T) {
+	requireForeign(t)
 	for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
 		for _, shape := range []string{"wide", "wide-add", "wide-compare", "add", "compare", "slt-wide", "two-gets", "same-block", "same-block-add"} {
 			pb := ir.NewProgramBuilder()
@@ -251,6 +253,7 @@ func TestSignedParameterUpperBits(t *testing.T) {
 // and ppc64le callers rely on the callee's sign extension, arm64 and amd64
 // leave the upper half unspecified (only the low word is checked there).
 func TestSignedResultRegister(t *testing.T) {
+	requireForeign(t)
 	signExtends := map[string]bool{"riscv64": true, "loong64": true, "ppc64le": true}[runtime.GOARCH]
 	for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
 		for _, unsigned := range []bool{false, true} {

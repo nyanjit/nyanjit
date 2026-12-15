@@ -173,6 +173,7 @@ func TestScopedVectorAndMaskVars(t *testing.T) {
 //go:noinline
 func scopedGoCall(x uintptr) uint64 { runtime.GC(); return uint64(x) + 1 }
 func TestScopedVarPressureCalls(t *testing.T) {
+	requireForeign(t)
 	for _, callGo := range []bool{false, true} {
 		var address uintptr
 		if callGo {

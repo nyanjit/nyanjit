@@ -687,7 +687,7 @@ func (e *baselineEngine) pinVars() {
 				continue
 			}
 			p := v.part + int32(r.imm)
-			a.weight[p] += partWeight
+			a.weight[p] += min(partWeight, ^uint32(0)-a.weight[p])
 			if len(a.lparts) != 0 {
 				if r.op == ir.OpGet {
 					a.lread[b] |= a.lbit[p]

@@ -400,6 +400,9 @@ func (cc callbackCase) run(t *testing.T, r *rand.Rand, rounds int) {
 }
 
 func TestCallbackEveryKindAndPosition(t *testing.T) {
+	if !foreignSupported() {
+		t.Skip("no C-call provider")
+	}
 	r := rand.New(rand.NewSource(1))
 	for _, kind := range callbackTypes {
 		for _, result := range append([]reflect.Type{nil}, callbackTypes...) {
@@ -428,6 +431,9 @@ func TestCallbackEveryKindAndPosition(t *testing.T) {
 }
 
 func TestCallbackRandomShapes(t *testing.T) {
+	if !foreignSupported() {
+		t.Skip("no C-call provider")
+	}
 	r := rand.New(rand.NewSource(2))
 	n := 1500
 	if testing.Short() {
@@ -450,6 +456,9 @@ func TestCallbackRandomShapes(t *testing.T) {
 // uintptr parameters) and the first shapes past it, with a named function
 // type, which takes the reflect path.
 func TestCallbackUintptrShapes(t *testing.T) {
+	if !foreignSupported() {
+		t.Skip("no C-call provider")
+	}
 	r := rand.New(rand.NewSource(3))
 	u := reflect.TypeFor[uintptr]()
 	for n := range 17 {
@@ -497,6 +506,11 @@ func TestCallbackUintptrShapes(t *testing.T) {
 }
 
 func TestCallbackInvalid(t *testing.T) {
+	if !foreignSupported() {
+		if _, err := RegisterForeignCallback(func() {}); !errors.Is(err, ErrUnsupported) {
+			t.Fatalf("valid callback without provider: %v", err)
+		}
+	}
 	type s struct{ a int }
 	var nilFunc func()
 	for name, fn := range map[string]any{
@@ -530,12 +544,18 @@ func TestCallbackInvalid(t *testing.T) {
 // page among them, reaches its own callback. The registry is then rewound so
 // later tests can register.
 func TestCallbackCap(t *testing.T) {
+	if !foreignSupported() {
+		t.Skip("no C-call provider")
+	}
 	callbacks.mu.Lock()
 	saved := callbacks.count
 	callbacks.mu.Unlock()
 	t.Cleanup(func() {
 		callbacks.mu.Lock()
 		defer callbacks.mu.Unlock()
+		if callbacks.stubs == 0 {
+			return
+		}
 		keep := (saved + callbacks.stubs - 1) / callbacks.stubs
 		for _, p := range callbacks.pages[keep:] {
 			_ = unmapCode(unsafe.Slice((*byte)(*(*unsafe.Pointer)(unsafe.Pointer(&p))), pageSize()))
@@ -575,6 +595,9 @@ func TestCallbackCap(t *testing.T) {
 }
 
 func TestCallbackConcurrentRegistration(t *testing.T) {
+	if !foreignSupported() {
+		t.Skip("no C-call provider")
+	}
 	var wg sync.WaitGroup
 	for g := range 16 {
 		wg.Add(1)
@@ -603,6 +626,9 @@ type callbackPanic struct{ n uintptr }
 // frames and is recovered by the Go caller of the C call; later calls and
 // callbacks work, repeatedly.
 func TestCallbackPanicUnwindsThroughC(t *testing.T) {
+	if !foreignSupported() {
+		t.Skip("no C-call provider")
+	}
 	address, err := RegisterForeignCallback(func(x uintptr) uintptr {
 		if x%2 == 1 {
 			panic(callbackPanic{x})
@@ -648,6 +674,9 @@ func growStack(n int) int {
 // pointers into, here the heap-allocated call block) and run GC, while other
 // goroutines allocate.
 func TestCallbackMovesStackAndCollects(t *testing.T) {
+	if !foreignSupported() {
+		t.Skip("no C-call provider")
+	}
 	defer debug.SetGCPercent(debug.SetGCPercent(20))
 	address, err := RegisterForeignCallback(func(a, b uintptr, p *byte, f float64) uintptr {
 		growStack(100 + int(a)%50)
@@ -712,6 +741,9 @@ func TestCallbackMovesStackAndCollects(t *testing.T) {
 // TestCallbackReentrant: C calls Go, which calls C, which calls Go, five
 // deep, with the unwinding of a panic from the innermost level.
 func TestCallbackReentrant(t *testing.T) {
+	if !foreignSupported() {
+		t.Skip("no C-call provider")
+	}
 	var address uintptr
 	var boom bool
 	var depth func(n uintptr) uintptr
@@ -755,6 +787,9 @@ func TestCallbackReentrant(t *testing.T) {
 // routine a callback) enter Go, allocate, grow their stack, collect, and
 // call C and Go again; the runtime lends each an M for the callback.
 func TestCallbackFromCThreads(t *testing.T) {
+	if !foreignSupported() {
+		t.Skip("no C-call provider")
+	}
 	create, err := dlFind("pthread_create")
 	if err != nil {
 		t.Skip(err)
@@ -818,6 +853,9 @@ func TestCallbackFromCThreads(t *testing.T) {
 func dlFind(name string) (uintptr, error) { return dlMappedSymbol(name) }
 
 func TestCallbackRegistrationDoesNotAllocateOnCall(t *testing.T) {
+	if !foreignSupported() {
+		t.Skip("no C-call provider")
+	}
 	address, err := RegisterForeignCallback(func(x uintptr) uintptr { return x + 1 })
 	if err != nil {
 		t.Fatal(err)
@@ -877,6 +915,9 @@ func calleeSaved() (names []string) {
 // a nested C call and callback), on every path out of it, including the
 // return of a panic recovered inside.
 func TestCallbackPreservesCalleeSaved(t *testing.T) {
+	if !foreignSupported() {
+		t.Skip("no C-call provider")
+	}
 	mem, err := Map(regCheckerCode)
 	if err != nil {
 		t.Fatal(err)

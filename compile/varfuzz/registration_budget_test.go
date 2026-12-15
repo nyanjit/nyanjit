@@ -17,6 +17,8 @@ import (
 // reporting the program (security audit 2026-10-25, L24). The budget is used
 // up in a child process, which no other test shares.
 func TestScopedVarsSurviveRegistrationBudget(t *testing.T) {
+	requireForeign(t)
+
 	if !goregister.Supported() {
 		t.Skip("runtime registration disabled")
 	}

@@ -172,6 +172,7 @@ func widenPtr(add func(ir.Instruction) int, v int, ptr uint8) int {
 // width and tier against irinterp: the result and the buffer's bytes must
 // match.
 func TestDisplacedAccessDifferential(t *testing.T) {
+	requireForeign(t)
 	ptr := uint8(unsafe.Sizeof(uintptr(0)) * 8)
 	for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
 		target, err := compile.NewTarget(compile.TargetSpec{Tier: tier})

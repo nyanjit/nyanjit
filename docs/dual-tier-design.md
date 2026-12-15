@@ -26,8 +26,7 @@ comparison directly, even through an unsigned cast of the Boolean. Other
 uses of the Boolean keep their value. The engine can also skip a 32-bit
 reload after a store to the same address when the preceding unsigned
 narrowing already cleared the upper half of the same register.
-These optimizations are disabled under
-`Func.Harden`.
+These optimizations are disabled under `Func.Harden`.
 
 Stack areas start zeroed regardless of `Func.SkipDeadVarInitializers`.
 The optimized arm64 engine can omit repeated 8-, 16-, 32- and 64-bit zero stores

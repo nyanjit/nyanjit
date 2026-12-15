@@ -88,6 +88,34 @@ func TestDispatchSharedFloatTest(t *testing.T) {
 }
 
 func TestDispatchReloadWord(t *testing.T) {
+	// Use a register XOR so that the store has a real producer before
+	// it, with dirty upper bits. The other cases change only the register
+	// narrowed or the displacement read back.
+	for _, kind := range []string{"wide", "other", "offset"} {
+		dispatchRun(t, func(b *n.Builder) {
+			x := b.Param()
+			area := n.StackData[uint64](b).Addr()
+			v := b.Xor(x, b.Add(x, b.Const(1<<55)))
+			var other n.Value
+			if kind == "other" {
+				other = b.CastUnsigned(b.Add(x, b.Const(1)), 32)
+			}
+			if kind == "offset" {
+				v = b.CastUnsigned(x, 32)
+			}
+			b.Store32(area, v)
+			addr := area
+			if kind == "offset" {
+				addr = b.Add(area, b.ConstNative(4))
+			}
+			y := b.CastUnsigned(b.Load32(addr), 64)
+			if kind == "other" {
+				y = b.Add(b.Sub(y, b.CastUnsigned(other, 64)), b.Const(38))
+			}
+			b.Return(y)
+		}, 0)
+	}
+
 	for _, wide := range []bool{false, true} {
 		listing := dispatchRun(t, func(b *n.Builder) {
 			area := n.StackData[uint64](b).Addr()

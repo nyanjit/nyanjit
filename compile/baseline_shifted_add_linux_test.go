@@ -15,6 +15,7 @@ import (
 // TestBaselineShiftedAddRun runs shiftedAddBuild and shiftedAddRaw at both
 // tiers on inputs whose shifted sums carry out of 32 bits.
 func TestBaselineShiftedAddRun(t *testing.T) {
+	requireForeign(t)
 	b := n.NewBuilder()
 	shiftedAddBuild(b)
 	p, err := testFinishRaw(b)

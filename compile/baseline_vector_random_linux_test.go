@@ -29,6 +29,7 @@ import (
 // vector register, and the upper halves of the callee-saved ones, as C
 // allows.
 func TestBaselineVectorControlRandom(t *testing.T) {
+	requireForeign(t)
 	clobber := vectorClobberer(t)
 	defer clobber.Close()
 	callback, err := clobber.EntryAddress()

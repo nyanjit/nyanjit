@@ -11,6 +11,7 @@ import (
 )
 
 func TestVariableResultHomePreservesValues(t *testing.T) {
+	requireForeign(t)
 	cases := []struct {
 		name  string
 		build func(*n.Builder, n.Value, n.Var) n.Value
@@ -82,6 +83,7 @@ func TestVariableResultHomePreservesValues(t *testing.T) {
 }
 
 func TestVariableResultHomeSurvivesCall(t *testing.T) {
+	requireForeign(t)
 	b := n.NewBuilder()
 	x := b.ParamNative()
 	b.Return(b.Add(x, b.ConstNative(10)))

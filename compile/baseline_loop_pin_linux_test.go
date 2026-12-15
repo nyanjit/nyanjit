@@ -82,6 +82,8 @@ func loopPinWant(shape string, buf []uint64, count uint64) uint64 {
 // TestBaselineLoopPinRun runs each shape of loopPinBuild at both tiers, with
 // a callee that writes the caller-saved registers, against the Go model.
 func TestBaselineLoopPinRun(t *testing.T) {
+	requireForeign(t)
+
 	callee := bfEntry(t, bfCode(t, compile.TierBaseline, compile.Func{ABI: abi.C, Stack: bfStack()}, clobberGPBuild))
 	f := compile.Func{ABI: abi.C, Context: compile.ContextForeign, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 1 << 14}}
 	for _, shape := range loopPinShapes {

@@ -8,6 +8,8 @@ import (
 )
 
 func TestCheckpointsExample(t *testing.T) {
+	requireForeign(t)
+
 	var out strings.Builder
 	if err := run(&out); err != nil {
 		t.Fatal(err)

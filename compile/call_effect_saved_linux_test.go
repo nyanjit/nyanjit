@@ -76,6 +76,7 @@ func clobberingStub(t *testing.T, name string, float bool) []byte {
 // loong64's R23 (the workspace register, now refused) unsaved, and no
 // floating-point register an effect clobbered.
 func TestCallEffectSavedRegisters(t *testing.T) {
+	requireForeign(t)
 	arch := runtime.GOARCH
 	signature := abi.Signature{Params: []abi.Word{{Bits: abi.NativeWidth}}, Results: []abi.Word{{Bits: abi.NativeWidth}}}
 	base, err := abi.PreflightCall(abi.CallSpec{Architecture: arch, Kind: abi.FunctionCall, ABI: abi.C, Signature: signature})

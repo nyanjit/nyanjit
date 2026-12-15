@@ -14,6 +14,15 @@ import (
 )
 
 func TestEngineVectorStorage(t *testing.T) {
+	indexes := vectorIndexes{values: []legalizedValue{{lanes: []int{1}, pieces: []vectorPiece{{}}}}, boundary: []int{2}}
+	if !indexes.reset() || indexes.values[0].lanes != nil || indexes.values[0].pieces != nil || indexes.boundary[0] != 0 {
+		t.Fatal("vector indexes retained stale data")
+	}
+	indexes.boundary = make([]int, 0, scratchPointerLimit/4+1)
+	if indexes.reset() {
+		t.Fatal("oversized vector indexes retained")
+	}
+
 	target := mustTarget(t, TargetSpec{Architecture: "arm64", Tier: TierBaseline})
 	opts := target.options(Func{})
 	plain := &ir.Program{Instructions: []ir.Instruction{{Op: ir.OpConst, Bits: 64, Imm: 42}}}

@@ -117,6 +117,55 @@ func mrDivide(a, b int64) (int64, error) {
 }
 
 func TestMultiResultAcceptance(t *testing.T) {
+	// An unused 32-bit parameter still lives in its ABI0 home on 386.
+	// A 64-bit reload would include the following argument in the high half.
+	t.Run("inferredIncoming", func(t *testing.T) {
+		mrPipelineRun(t, func(t *testing.T, pl mrPipeline) {
+			var f func(uint32, uint32) (uint64, uint32)
+			mrBind(t, pl, nil, &f, func(b *n.Builder) {
+				x, flag := b.ParamBits(32), b.ParamBits(32)
+				wide := b.NewLabel()
+				b.Branch(b.IsZero(flag), wide)
+				b.Return(x, flag)
+				b.Bind(wide)
+				b.Return(b.Const(1<<40), flag)
+			})
+			if x, y := f(0x80000001, 0xabcdef01); x != 0x80000001 || y != 0xabcdef01 {
+				t.Fatalf("narrow return: %#x, %#x", x, y)
+			}
+			if x, y := f(9, 0); x != 1<<40 || y != 0 {
+				t.Fatalf("wide return: %#x, %#x", x, y)
+			}
+		})
+	})
+	// A return on the other path sets the ABI widths. Exercise 386 ABI0's
+	// split 64-bit slot, whole word and shared half-word slots together.
+	t.Run("inferredWidths", func(t *testing.T) {
+		mrPipelineRun(t, func(t *testing.T, pl mrPipeline) {
+			var f func(uint32) (uint64, uint32, uint16, uint8)
+			mrBind(t, pl, nil, &f, func(b *n.Builder) {
+				x := b.ParamBits(32)
+				wide := b.NewLabel()
+				b.Branch(b.IsZero(x), wide)
+				y := b.Add(b.CastUnsigned(x, 8), b.ConstBits(8, 1))
+				b.Return(y, y, y, b.ConstBits(8, 0x57))
+				b.Bind(wide)
+				b.Return(b.Const(0xfedcba9876543210), b.ConstBits(32, 0x12345678), b.ConstBits(16, 0x3456), b.ConstBits(8, 0x78))
+			})
+			for _, x := range []uint32{0, 0xabcdefff, 0xffff, 0x1234} {
+				a, b, c, d := f(x)
+				got := [4]uint64{a, uint64(b), uint64(c), uint64(d)}
+				y := uint64(uint8(x + 1))
+				want := [4]uint64{y, y, y, 0x57}
+				if x == 0 {
+					want = [4]uint64{0xfedcba9876543210, 0x12345678, 0x3456, 0x78}
+				}
+				if got != want {
+					t.Fatalf("x %#x: got %x want %x", x, got, want)
+				}
+			}
+		})
+	})
 	// nyancc's two reports: a Go-ABI function returning two 64-bit words,
 	// and a Go call returning two.
 	u := abi.Word{Bits: 64}

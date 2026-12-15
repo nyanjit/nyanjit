@@ -105,6 +105,7 @@ func init() {
 // a control, the same entries run in this process on a stack large enough
 // for them and resume with 40+1+2.
 func TestStackProbeGuard(t *testing.T) {
+	requireForeign(t)
 	if mode := os.Getenv(stackGuardEnv); mode != "" {
 		stackGuardChild(t, mode)
 		return

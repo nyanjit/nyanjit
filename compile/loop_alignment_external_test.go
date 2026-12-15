@@ -38,6 +38,7 @@ func TestLoopAlignmentRealPrograms(t *testing.T) {
 }
 
 func TestLoopAlignmentExecution(t *testing.T) {
+	requireForeign(t)
 	pb := ir.NewProgramBuilder()
 	entry := pb.Entry()
 	n := pb.Param(entry, abi.Word{Bits: 64})

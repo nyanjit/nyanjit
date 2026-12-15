@@ -3,6 +3,7 @@
 package ppc64
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/nyanjit/nyanjit/backend/abi"
@@ -13,6 +14,7 @@ import (
 // TestHintExecutes runs f() uintptr { hint; r = 42; hint; hint; return r }
 // for each kind, under QEMU user mode on the CPU model it is given.
 func TestHintExecutes(t *testing.T) {
+
 	emitter := hintEmitter(t, abi.PPC64Power8)
 	profile, _ := abi.NewPPC64Profile("ppc64le", abi.C)
 	policy, err := NewPolicy(profile, abi.StackPlatform)
@@ -42,6 +44,9 @@ func TestHintExecutes(t *testing.T) {
 			}
 		}
 		code, err := execution.NewCode(b.Bytes(), execution.CodeOptions{ABI: abi.C, Foreign: true}, nil)
+		if errors.Is(err, execution.ErrUnsupported) {
+			t.Skip("no C-call provider")
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

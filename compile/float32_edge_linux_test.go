@@ -18,6 +18,7 @@ import (
 // The wide form also reads the label parameter's register image, whose
 // upper bits must be zero.
 func TestFloat32SlotToGeneralLabelHome(t *testing.T) {
+	requireForeign(t)
 	cases, badCases := 0, 0
 	for _, pressure := range []int{19, 22, 24, 28, 32, 36, 40} {
 		for salt := 0; salt < 2; salt++ {

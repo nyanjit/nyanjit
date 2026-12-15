@@ -136,6 +136,9 @@ func TestFloatPassingRoutes(t *testing.T) {
 		for _, entry := range floatEntries(flavor) {
 			name := fmt.Sprintf("flavor%d/foreign=%v/managed=%v", flavor, entry.foreign, entry.managed)
 			t.Run(name, func(t *testing.T) {
+				if entry.foreign && !foreignSupported() {
+					t.Skip("no C-call provider")
+				}
 				a, b := uintptr(0x1111222233334444), uintptr(0x5555666677778888)
 				check := func(code []byte, floats uint64, x uint32, y uint64, want uint64, pair bool) {
 					t.Helper()

@@ -49,6 +49,7 @@ func leaveExport(outer, inner int) (func(b *n.Builder), uintptr) {
 }
 
 func TestScopedVariableExportGrid(t *testing.T) {
+	requireForeign(t)
 	for outer := 1; outer < 30; outer++ {
 		for inner := 1; inner < 30; inner++ {
 			build, want := leaveExport(outer, inner)

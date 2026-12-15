@@ -24,6 +24,8 @@ import (
 // argument permutation too. The leaf below independently satisfies that
 // contract: STR reads its arguments, and only X0 is written by its hash.
 func TestScenarioKnownCallCycle(t *testing.T) {
+	requireForeign(t)
+
 	if runtime.GOARCH != "arm64" {
 		t.Skip("ARM64 known-callee shuffle regression; portable scenarios run separately")
 	}

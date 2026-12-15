@@ -79,6 +79,9 @@ func (m *machine) vector(i int, ins *ir.Instruction) error {
 		}
 		vals[i] = value{x: x & widthMask(ins.Bits), t: merge(a)}
 	case ir.OpIntrinsic:
+		if m.crypto(i, ins) {
+			return nil
+		}
 		if fn := intrinsic.ID(ins.Imm); fn == intrinsic.RCPPS || fn == intrinsic.RSQRTPS {
 			a := vals[ins.Args[0]]
 			for k, x := range a.lanes {

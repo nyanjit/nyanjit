@@ -13,6 +13,7 @@ import (
 
 func dispatchRun(t *testing.T, build func(*n.Builder), want uintptr) string {
 	t.Helper()
+	requireForeign(t)
 	b := n.NewBuilder()
 	build(b)
 	p, err := b.Finish()
@@ -47,6 +48,20 @@ func dispatchRun(t *testing.T, build func(*n.Builder), want uintptr) string {
 }
 
 func TestDispatchInitialZeros(t *testing.T) {
+	requireForeign(t)
+	callee := bfEntry(t, bfCode(t, compile.TierBaseline, compile.Func{ABI: abi.C, Stack: bfStack()}, func(b *n.Builder) {
+		p := b.ParamNative()
+		b.Store64(p, b.Const(0xff))
+		b.Return(b.Const(1))
+	}))
+	dispatchRun(t, func(b *n.Builder) {
+		x := b.Param()
+		addr := n.StackData[uint64](b).Addr()
+		b.CallC(b.ConstNative(uint64(callee)), addr)
+		b.Store8(addr, b.ConstBits(8, 0))
+		b.Return(b.Add(b.Load64(addr), x))
+	}, 37)
+
 	for _, overwrite := range []bool{false, true} {
 		l := dispatchRun(t, func(b *n.Builder) {
 			x := b.Param()
@@ -66,6 +81,30 @@ func TestDispatchInitialZeros(t *testing.T) {
 }
 
 func TestDispatchLiteralBranch(t *testing.T) {
+	// A symbol is only a constant after binding.
+	b := n.NewBuilder()
+	yes := b.NewLabel()
+	b.Branch(b.IsZero(b.Symbol("branchTarget")), yes)
+	b.Return(b.Const(1))
+	b.Bind(yes)
+	b.Return(b.Const(2))
+	p, err := b.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := compile.NewTarget(compile.TargetSpec{Tier: compile.TierOptimized})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := compile.Lower(target, p, compile.Func{ABI: abi.C, Stack: bfStack()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := u.ListingSymbolic()
+	if err != nil || !strings.Contains(l, "branchTarget") {
+		t.Fatalf("symbolic branch lost: %v\n%s", err, l)
+	}
+
 	for _, k := range []uint64{0, 1} {
 		l := dispatchRun(t, func(b *n.Builder) {
 			x := b.Param()
@@ -138,6 +177,13 @@ func TestDispatchCounter(t *testing.T) {
 // The shift source is needed by another operation before the XOR.
 // Deferring the shift must not lose that intervening use.
 func TestDispatchShiftSourceReused(t *testing.T) {
+	dispatchRun(t, func(b *n.Builder) {
+		x := b.Param()
+		z, w := b.Add(x, b.Const(0x77)), b.Mul(x, b.Const(3))
+		first, second := b.ShiftLeft(x, 3), b.ShiftLeft(z, 4)
+		b.Return(b.Xor(first, b.Or(second, w)))
+	}, 37<<3^((37+0x77)<<4|37*3))
+
 	dispatchRun(t, func(b *n.Builder) {
 		x := b.Param()
 		s := b.ShiftLeft(x, 7)

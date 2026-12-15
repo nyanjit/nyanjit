@@ -376,7 +376,7 @@ func (b *Builder) materializeOne(value Value) (Value, error) {
 				}
 				result, err = b.Select(left, right, third)
 			case ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv:
-				result, err = b.floatBinary(node.op, left, right, 0)
+				result, err = b.floatBinary(node.op, left, right)
 				if err == nil && node.op == ir.OpFAdd &&
 					(node.left.expression != nil && node.left.expression.op == ir.OpFMul ||
 						node.right.expression != nil && node.right.expression.op == ir.OpFMul) {

@@ -3,6 +3,7 @@
 package amd64
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/nyanjit/nyanjit/backend/abi"
@@ -13,6 +14,7 @@ import (
 // TestHintExecutes runs f() uintptr { hint; r = 42; hint; hint; return r }
 // for each kind, natively or under QEMU user mode.
 func TestHintExecutes(t *testing.T) {
+
 	result := NewPolicy(abi.C, abi.StackPlatform).ResultRegister()
 	for _, c := range hintCases {
 		b := NewByteAssembler(abi.StackPlatform, 0)
@@ -34,6 +36,9 @@ func TestHintExecutes(t *testing.T) {
 			t.Fatal(err)
 		}
 		code, err := execution.NewCode(b.Bytes(), execution.CodeOptions{ABI: abi.C, Foreign: true}, nil)
+		if errors.Is(err, execution.ErrUnsupported) {
+			t.Skip("no C-call provider")
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

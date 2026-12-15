@@ -41,6 +41,7 @@ func TestGeneratedGoCallNestingRejected(t *testing.T) {
 				if kind == "registered" {
 					leafFunc = managed
 				} else if kind == "foreign" {
+					requireForeign(t)
 					leafFunc.ABI = abi.C
 					leafFunc.Context = compile.ContextForeign
 				}

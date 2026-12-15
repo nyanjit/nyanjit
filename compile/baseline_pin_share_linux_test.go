@@ -16,6 +16,7 @@ import (
 // including across the outer loop's back edge and within one block, and
 // calls that store the pinned registers must keep the shared ones.
 func TestBaselinePinShare(t *testing.T) {
+	requireForeign(t)
 	callee := bfEntry(t, bfCode(t, compile.TierBaseline, compile.Func{ABI: abi.C, Stack: bfStack()}, clobberGPBuild))
 	f := compile.Func{ABI: abi.C, Context: compile.ContextForeign, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
 	call := func(c *execution.Code, x uint64) uint64 {

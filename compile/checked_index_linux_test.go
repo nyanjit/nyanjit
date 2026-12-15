@@ -68,6 +68,7 @@ func compareReference(c ir.BranchCondition, a, b uint64) bool {
 }
 
 func TestCheckedIndexCompareImmediateEdges(t *testing.T) {
+	requireForeign(t)
 	constants := []uint64{4095, 4096, 1<<31 - 1, 1 << 31, 1<<32 - 1, 1 << 32}
 	for _, k := range constants {
 		for condition := ir.BranchEqual; condition <= ir.BranchAbove; condition++ {
@@ -114,6 +115,7 @@ func TestCheckedIndexCompareImmediateEdges(t *testing.T) {
 }
 
 func TestCheckedIndexDirtyUpper32Bits(t *testing.T) {
+	requireForeign(t)
 	b := n.NewBuilder()
 	input := b.ParamBits(32)
 	wrapped := b.Add(input, b.ConstBits(32, 2))
@@ -139,6 +141,7 @@ func TestCheckedIndexDirtyUpper32Bits(t *testing.T) {
 }
 
 func TestCheckedIndexNarrowSpillReload(t *testing.T) {
+	requireForeign(t)
 	compile.WithSSAPipeline(t) // SSA pipeline: its fixture needs the SSA pipeline's spill homes
 	for _, width := range []uint8{8, 16, 32} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
@@ -176,6 +179,7 @@ func TestCheckedIndexNarrowSpillReload(t *testing.T) {
 }
 
 func TestCheckedDataIndexMemoryBoundaries(t *testing.T) {
+	requireForeign(t)
 	b := n.NewBuilder()
 	data := n.SliceParam[uint32](b)
 	input := b.ParamBits(32)
@@ -207,6 +211,7 @@ func TestCheckedDataIndexMemoryBoundaries(t *testing.T) {
 }
 
 func TestCheckedDataArrayImmediateBoundaries(t *testing.T) {
+	requireForeign(t)
 	for _, count := range []int{4095, 4096} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
 			b := n.NewBuilder()

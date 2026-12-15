@@ -17,6 +17,7 @@ import (
 )
 
 func TestFoldedNarrowOffsets(t *testing.T) {
+	requireForeign(t)
 	cases := 0
 	for _, tc := range []struct {
 		width       uint8
@@ -72,6 +73,7 @@ func TestFoldedNarrowOffsets(t *testing.T) {
 }
 
 func TestFoldedNarrowIndexed(t *testing.T) {
+	requireForeign(t)
 	count := 0
 	for _, tc := range []struct {
 		width       uint8
@@ -142,6 +144,7 @@ func TestFoldedNarrowIndexed(t *testing.T) {
 // A narrowed use of a folded load must not inherit a stronger zero-extension
 // fact than the access actually guarantees.
 func TestFoldedNarrowLoadCast(t *testing.T) {
+	requireForeign(t)
 	cases := []struct {
 		width, narrowed uint8
 		load            ir.Opcode

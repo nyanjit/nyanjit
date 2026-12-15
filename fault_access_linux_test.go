@@ -446,6 +446,8 @@ func lowerFaultCase(target compile.Target, f compile.Func, c *faultCase, stream 
 }
 
 func TestFaultAccess(t *testing.T) {
+	requireForeign(t)
+
 	h := installTestFaultHandler(t)
 	mem, page, guard := faultPages(t)
 	var loadCode *execution.Code

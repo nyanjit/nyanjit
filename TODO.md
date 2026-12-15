@@ -2983,3 +2983,11 @@ csel: a lead for if-conversion in the baseline engine.
 
 - [x] Omit a redundant 32-bit reload after an unsigned narrowing and
   matching store. Check that a full-width source retains the reload.
+
+### 2026-12-15 — Review follow-ups
+
+- [ ] Decide whether non-rounding scalar math recipes must quiet
+  signaling NaNs. Test the chosen behavior at both precisions, including
+  signed zero, subnormals and the existing rounding guarantees.
+- [x] Cover immediate selection, incoming ABI0 homes, provider-free
+  builds, crypto interpretation and optimized dispatch regressions.

@@ -83,6 +83,7 @@ func scalarSIMDResult(operation string, width uint8, x, y, count uint64) uint64 
 	panic("bad operation")
 }
 func TestSIMDIntegerDifferential(t *testing.T) {
+	requireForeign(t)
 	m, address := simdMemory(t)
 	random := rand.New(rand.NewPCG(789, 123))
 	operations := []string{"add", "sub", "mul", "and", "or", "xor", "shl", "shr", "sar", "rol", "ror"}
@@ -226,6 +227,7 @@ func TestSIMDByteMask9249AndRandomMasks(t *testing.T) {
 	}
 }
 func TestSIMDConstantsInsertionAndLaneExtraction(t *testing.T) {
+	requireForeign(t)
 	m, address := simdMemory(t)
 	for _, width := range []uint8{8, 16, 32, 64} {
 		for _, vectors := range []compile.VectorPolicy{compile.VectorsAuto(), compile.VectorsOff()} {
@@ -275,6 +277,7 @@ func TestSIMDConstantsInsertionAndLaneExtraction(t *testing.T) {
 }
 
 func TestSIMDSignedUnsignedComparisonMasks(t *testing.T) {
+	requireForeign(t)
 	m, address := simdMemory(t)
 	random := rand.New(rand.NewPCG(421, 999))
 	for _, width := range []uint8{8, 16, 32, 64} {
@@ -346,6 +349,7 @@ func TestSIMDSignedUnsignedComparisonMasks(t *testing.T) {
 }
 
 func TestSIMDPerLaneCountsImmediateCountsAndShortShape(t *testing.T) {
+	requireForeign(t)
 	m, address := simdMemory(t)
 	for _, shape := range []ir.Type{ir.Vec(3, 32), ir.Vec(16, 8), ir.Vec(2, 64)} {
 		width, step := shape.LaneBits, int(shape.LaneBits/8)
@@ -402,6 +406,7 @@ func TestSIMDPerLaneCountsImmediateCountsAndShortShape(t *testing.T) {
 }
 
 func TestSIMDOverlappingAndInPlaceBuffers(t *testing.T) {
+	requireForeign(t)
 	m, address := simdMemory(t)
 	for _, width := range []uint8{8, 16, 32, 64} {
 		for _, total := range []uint16{128, 256, 512} {

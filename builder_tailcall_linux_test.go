@@ -68,6 +68,8 @@ func bindTail(t *testing.T, unit *compile.Unit) *execution.Code {
 // each call reuses its caller's frame. Both tiers, through a bound Builder
 // and through Finish and Lower.
 func TestTailCallMutualRecursion(t *testing.T) {
+	requireForeign(t)
+
 	tags := [2]uint64{0x1234, 0x5a5a}
 	for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
 		target, err := compile.NewTarget(compile.TargetSpec{Tier: tier})
@@ -140,6 +142,8 @@ func buildTailStepIR(t *testing.T, tag uint64) *ir.SealedProgram {
 // TestProgramBuilderTailCallMutualRecursion runs TestTailCallMutualRecursion's
 // pair built with ir.ProgramBuilder.TailCall, in both tiers.
 func TestProgramBuilderTailCallMutualRecursion(t *testing.T) {
+	requireForeign(t)
+
 	tags := [2]uint64{0x1234, 0x5a5a}
 	for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
 		target, err := compile.NewTarget(compile.TargetSpec{Tier: tier})
@@ -172,6 +176,8 @@ func TestProgramBuilderTailCallMutualRecursion(t *testing.T) {
 // function with fewer parameters, and is an exact call plus return for the
 // interpreter.
 func TestTailCallStraight(t *testing.T) {
+	requireForeign(t)
+
 	for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
 		target, err := compile.NewTarget(compile.TargetSpec{Tier: tier})
 		if err != nil {
@@ -267,6 +273,8 @@ func lowerTail(t *testing.T, target compile.Target, f compile.Func, build func(*
 // values in callee-saved registers across an ordinary call: it restores them
 // before the jump, so its caller's values survive.
 func TestTailCallPreservesCallerRegisters(t *testing.T) {
+	requireForeign(t)
+
 	mask := ^uint64(0) >> (64 - tailNativeBits)
 	for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
 		target, err := compile.NewTarget(compile.TargetSpec{Tier: tier})
@@ -314,6 +322,8 @@ func TestTailCallPreservesCallerRegisters(t *testing.T) {
 // value from the entry block: Var promotion and cross-block threading see the
 // tail call's operands as uses.
 func TestTailCallFromLoop(t *testing.T) {
+	requireForeign(t)
+
 	mask := ^uint64(0) >> (64 - tailNativeBits)
 	for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
 		target, err := compile.NewTarget(compile.TargetSpec{Tier: tier})
@@ -356,6 +366,8 @@ func TestTailCallFromLoop(t *testing.T) {
 // TestTailCallBound tail-calls from a bound Builder whose function is one
 // block, and from a hardened one.
 func TestTailCallBound(t *testing.T) {
+	requireForeign(t)
+
 	for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
 		target, err := compile.NewTarget(compile.TargetSpec{Tier: tier})
 		if err != nil {

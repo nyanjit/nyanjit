@@ -19,6 +19,7 @@ import (
 // The wide form also reads each parameter's register image, whose upper bits
 // must be zero.
 func TestFloat32EdgeOverflowSlots(t *testing.T) {
+	requireForeign(t)
 	for _, wide := range []bool{false, true} {
 		for _, literal := range []bool{false, true} {
 			for _, count := range []int{32, 33, 34, 35, 36, 37} {
@@ -115,6 +116,7 @@ func foldRegisterImages(pb *ir.ProgramBuilder, block ir.Block, value, count int)
 // must keep the other sources of the edge, including an integer value in the
 // edge scratch register (R10 on ppc64le).
 func TestFloat32EdgeOverflowScratchSource(t *testing.T) {
+	requireForeign(t)
 	cases, badCases := 0, 0
 	for _, intsFirst := range []bool{false, true} {
 		// Twelve integers keep the edge scratch live on riscv64 and loong64.

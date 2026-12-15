@@ -21,6 +21,7 @@ import (
 func narrowCallGoTarget(x uint32) uint64 { return uint64(x)*0x9e3779b97f4a7c15 ^ 0xffff0000ffff0000 }
 
 func TestNarrowCallResult(t *testing.T) {
+	requireForeign(t)
 	const k1, k2 uint64 = 0x9e3779b97f4a7c15, 0xffff0000ffff0000
 	total, wrong := 0, 0
 	for _, mode := range []struct {
@@ -499,6 +500,7 @@ func TestNarrowSyscallStoreOnly(t *testing.T) {
 // The edge form also carries the value to the successor, requiring the
 // normal zero-extended home even though the predicate itself is narrow.
 func TestNarrowCallBranchHardeningAndEdges(t *testing.T) {
+	requireForeign(t)
 	cb := ir.NewProgramBuilder()
 	ce := cb.Entry()
 	v := cb.Append(ce, ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: 1 << 32})

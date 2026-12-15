@@ -23,7 +23,7 @@ func TestIntrinsicSegmentOperands(t *testing.T) {
 			}
 			z := c.v(b.Intrinsic(intrinsic.FAdd, arg, y))
 			for range 96 {
-				z = c.v(b.FSub(y, z))
+				z = c.v(b.Intrinsic(intrinsic.FSub, y, z))
 			}
 			c.do(b.Return(z))
 			c.do(b.Bind(done))
@@ -65,7 +65,7 @@ func TestIntrinsicSealedOperands(t *testing.T) {
 	var c e
 	b := NewBuilder()
 	x, y := c.v(b.Param()), c.v(b.Param())
-	c.do(b.Return(c.v(b.FMul(x, y))))
+	c.do(b.Return(c.v(b.Intrinsic(intrinsic.FMul, x, y))))
 	if c.err != nil {
 		t.Fatal(c.err)
 	}
@@ -87,7 +87,7 @@ func TestIntrinsicSealedOperands(t *testing.T) {
 			var c e
 			a, bv := c.v(b.Param()), c.v(b.Param())
 			for range 2100 {
-				a = c.v(b.FAdd(bv, a))
+				a = c.v(b.Intrinsic(intrinsic.FAdd, bv, a))
 			}
 			c.do(b.Return(a))
 			return c.err

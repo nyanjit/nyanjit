@@ -69,6 +69,7 @@ func callFixedBy(c *execution.Code, args ...uintptr) (uintptr, error) {
 // TestCallFixedMatchesCall checks Call1 … Call4 against Call for every entry
 // kind and for the arity errors.
 func TestCallFixedMatchesCall(t *testing.T) {
+	requireForeign(t)
 	for kind := range callKinds {
 		for arity := 0; arity <= 4; arity++ {
 			c := callEntry(t, kind, arity)

@@ -19,6 +19,7 @@ import (
 // arm64 also the upper halves of V8-V15), at both tiers, against the same
 // program with VectorsOff.
 func TestBaselineVectorLaneLoadRun(t *testing.T) {
+	requireForeign(t)
 	clobber := vectorClobberer(t)
 	defer clobber.Close()
 	callback, err := clobber.EntryAddress()
@@ -91,6 +92,7 @@ func upperHalfClobberer(t *testing.T) uintptr {
 // TestBaselineVectorIndexedRun runs vectorIndexedBuild at both tiers
 // against the same program with VectorsOff.
 func TestBaselineVectorIndexedRun(t *testing.T) {
+	requireForeign(t)
 	b := n.NewBuilder()
 	vectorIndexedBuild(b)
 	p, err := testFinishRaw(b)

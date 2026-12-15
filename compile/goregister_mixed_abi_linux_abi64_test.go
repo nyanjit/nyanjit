@@ -56,6 +56,7 @@ func compileMixedCall(t *testing.T, entry abi.Flavor, callGo bool, address uintp
 }
 
 func TestManagedCallUsesFullCArity(t *testing.T) {
+	requireForeign(t)
 	if !goregister.Supported() {
 		t.Skip("runtime module layout is unsupported")
 	}
@@ -150,6 +151,7 @@ func TestCEntryCallsGoInManagedContext(t *testing.T) {
 }
 
 func TestManagedMixedCallChainPreservesLiveValue(t *testing.T) {
+	requireForeign(t)
 	if !goregister.Supported() {
 		t.Skip("runtime module layout is unsupported")
 	}
@@ -212,6 +214,7 @@ func TestManagedMixedCallChainPreservesLiveValue(t *testing.T) {
 }
 
 func TestCEntryCalledFromRuntimeCallbackTrampoline(t *testing.T) {
+	requireForeign(t)
 	code := compileMixedCall(t, abi.C, true, reflect.ValueOf(testManagedGoTarget).Pointer())
 	defer code.Close()
 	callback, err := execution.RegisterForeignCallback(func(value uintptr) uintptr {
@@ -257,6 +260,7 @@ func TestForeignContextRejectsDirectGoCall(t *testing.T) {
 }
 
 func TestGoEntryCallsCThroughRuntimeGateway(t *testing.T) {
+	requireForeign(t)
 	callee, err := testNewAdd()
 	if err != nil {
 		t.Fatal(err)
@@ -302,6 +306,7 @@ func TestGoEntryCallsCThroughRuntimeGateway(t *testing.T) {
 }
 
 func TestManagedZeroArgumentCCall(t *testing.T) {
+	requireForeign(t)
 	if !goregister.Supported() {
 		t.Skip("runtime module layout is unsupported")
 	}
@@ -344,6 +349,7 @@ func TestManagedZeroArgumentCCall(t *testing.T) {
 }
 
 func TestCEntryBranchesToGoAndCCalls(t *testing.T) {
+	requireForeign(t)
 	if !goregister.Supported() {
 		t.Skip("runtime module layout is unsupported")
 	}

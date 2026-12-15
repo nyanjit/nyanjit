@@ -65,6 +65,7 @@ func ssaWalker(t *testing.T, leaf uintptr) (uintptr, uintptr) {
 // record f's X29 is its SP, its record holds the caller's FP and LR, and
 // the caller's X29 survives f. The caller h is a baseline C function.
 func TestSSAFrameRecordSurvivesCallee(t *testing.T) {
+	requireForeign(t)
 	scribbler := ssaScribbler(t)
 	walker, walkerFrame := ssaWalker(t, fvLeaf(t, compile.TierBaseline))
 	hc, hu := fvCode(t, compile.TierBaseline, checkpointFunc, func(b *n.Builder) {

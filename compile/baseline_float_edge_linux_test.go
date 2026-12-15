@@ -99,6 +99,8 @@ func floatEdgeBuild(seed uint64) func(*n.Builder) {
 // TestBaselineFloatCompareEdgeMoves compares floatEdgeBuild under the
 // baseline engine with the SSA pipeline.
 func TestBaselineFloatCompareEdgeMoves(t *testing.T) {
+	requireForeign(t)
+
 	f := compile.Func{ABI: abi.C, Context: compile.ContextForeign, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
 	call := func(c *execution.Code, x uint64) uint64 {
 		lo, hi, err := c.CallPair(execution.Words(x)...)

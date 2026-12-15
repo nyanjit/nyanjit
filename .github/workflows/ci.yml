@@ -65,6 +65,13 @@ jobs:
             backend/go.sum
             examples/snake_termbox/go.sum
       - run: go test ./...
+      - name: Test without a C-call provider
+        if: matrix.go == '1.27.2'
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          go test -tags nyanjit_no_fakecgo ./...
+          go -C backend test -tags nyanjit_no_fakecgo ./...
       - name: Check managed C entry FP preservation
         if: matrix.runner == 'ubuntu-24.04-arm'
         shell: bash

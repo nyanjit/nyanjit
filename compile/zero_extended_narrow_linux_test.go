@@ -18,6 +18,7 @@ import (
 // promised callee's result: the same callee compiled without the promise
 // extends it away.
 func TestZeroExtendedNarrowRun(t *testing.T) {
+	requireForeign(t)
 	if runtime.GOARCH == "386" {
 		t.Skip("386 extends no 32-bit parameter")
 	}

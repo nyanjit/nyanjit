@@ -22,22 +22,22 @@ func (b *Builder) Float64(value float64) (Value, error) {
 
 // FAdd adds two IEEE 754 bit patterns of equal width (32 or 64 bits).
 func (b *Builder) FAdd(x, y Value) (Value, error) {
-	return b.floatBinary(ir.OpFAdd, x, y, intrinsic.FAdd)
+	return b.floatBinary(ir.OpFAdd, x, y)
 }
 
 // FSub subtracts two IEEE 754 bit patterns of equal width.
 func (b *Builder) FSub(x, y Value) (Value, error) {
-	return b.floatBinary(ir.OpFSub, x, y, intrinsic.FSub)
+	return b.floatBinary(ir.OpFSub, x, y)
 }
 
 // FMul multiplies two IEEE 754 bit patterns of equal width.
 func (b *Builder) FMul(x, y Value) (Value, error) {
-	return b.floatBinary(ir.OpFMul, x, y, intrinsic.FMul)
+	return b.floatBinary(ir.OpFMul, x, y)
 }
 
 // FDiv divides two IEEE 754 bit patterns of equal width.
 func (b *Builder) FDiv(x, y Value) (Value, error) {
-	return b.floatBinary(ir.OpFDiv, x, y, intrinsic.FDiv)
+	return b.floatBinary(ir.OpFDiv, x, y)
 }
 
 // FSqrt computes the square root of an IEEE 754 bit pattern (32 or 64 bits).
@@ -104,7 +104,7 @@ func floatOperationName(operation op) string {
 
 // Deferred arithmetic retains the FMul/FAdd structure needed by Contract.
 // Recipe construction also emits ordinary IR directly.
-func (b *Builder) floatBinary(operation op, x, y Value, id intrinsic.ID) (Value, error) {
+func (b *Builder) floatBinary(operation op, x, y Value) (Value, error) {
 	if b != nil && x.Type().Kind == ir.VectorKind {
 		return b.vectorFloat(operation, x, y, false)
 	}
@@ -115,16 +115,6 @@ func (b *Builder) floatBinary(operation op, x, y Value, id intrinsic.ID) (Value,
 	}
 	if x.expression != nil || y.expression != nil {
 		return expressionBinary(operation, x, y), nil
-	}
-	if id != 0 {
-		// Plain strict operands have already passed the width and scope
-		// checks above. Control flow may need to capture an earlier value.
-		if b.control == nil && b.storageOwner == b && x.composite == nil && y.composite == nil && x.Type() == ir.Scalar(x.Type().LaneBits) && x.Type() == y.Type() {
-			ids := b.intrinsicOperands(2)
-			ids[0], ids[1] = x.id, y.id
-			return b.append(instruction{Op: ir.OpIntrinsic, Imm: uint64(id), Args: ids, Type: x.Type(), Bits: x.Type().LaneBits}), nil
-		}
-		return b.Intrinsic(id, x, y)
 	}
 	return b.append(instruction{Op: operation, A: x.id, B: y.id, Bits: x.Type().LaneBits}), nil
 }
@@ -141,7 +131,7 @@ func (b *Builder) FCompare(x Value, condition ir.FloatCondition, y Value) (Value
 	if bits := x.Type().LaneBits; bits != 32 && bits != 64 || condition > ir.FloatUnorderedEqual {
 		return Value{}, fmt.Errorf("FCompare: operands must have 32 or 64 bits and condition %d must be defined: %w", condition, ErrInvalidFunction)
 	}
-	return b.Intrinsic(intrinsic.FCompare(condition), x, y)
+	return b.append(instruction{Op: ir.OpFCompare, A: x.id, B: y.id, Imm: uint64(condition), Bits: x.Type().LaneBits}), nil
 }
 
 // FComparePredicate is the branch predicate of FCompare(x, condition, y).

@@ -228,10 +228,10 @@ func (m *mathEmitter) mulHigh(x, y Value) Value {
 }
 func (m *mathEmitter) load(address Value) Value { return m.take(m.b.Load64(address)) }
 
-func (m *mathEmitter) fadd(x, y Value) Value { return m.take(m.b.floatBinary(ir.OpFAdd, x, y, 0)) }
-func (m *mathEmitter) fsub(x, y Value) Value { return m.take(m.b.floatBinary(ir.OpFSub, x, y, 0)) }
-func (m *mathEmitter) fmul(x, y Value) Value { return m.take(m.b.floatBinary(ir.OpFMul, x, y, 0)) }
-func (m *mathEmitter) fdiv(x, y Value) Value { return m.take(m.b.floatBinary(ir.OpFDiv, x, y, 0)) }
+func (m *mathEmitter) fadd(x, y Value) Value { return m.take(m.b.floatBinary(ir.OpFAdd, x, y)) }
+func (m *mathEmitter) fsub(x, y Value) Value { return m.take(m.b.floatBinary(ir.OpFSub, x, y)) }
+func (m *mathEmitter) fmul(x, y Value) Value { return m.take(m.b.floatBinary(ir.OpFMul, x, y)) }
+func (m *mathEmitter) fdiv(x, y Value) Value { return m.take(m.b.floatBinary(ir.OpFDiv, x, y)) }
 func (m *mathEmitter) fsqrt(x Value) Value {
 	return m.b.append(instruction{Op: ir.OpFSqrt, A: x.id, Bits: 64})
 }

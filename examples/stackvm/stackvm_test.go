@@ -40,6 +40,8 @@ func hostSupported(t *testing.T) {
 }
 
 func TestProgramsMatchInterpreter(t *testing.T) {
+	requireForeign(t)
+
 	hostSupported(t)
 	inputs := []uintptr{0, 1, 2, 10, 1000, ^uintptr(0), ^uintptr(0) >> 1}
 	for _, c := range compilers {
@@ -98,6 +100,8 @@ func randomProgram(r *rand.Rand, params int) *Program {
 }
 
 func TestRandomProgramsMatchInterpreter(t *testing.T) {
+	requireForeign(t)
+
 	hostSupported(t)
 	r := rand.New(rand.NewSource(1))
 	reused := reusedCompilers()
@@ -287,6 +291,8 @@ func structuredPrograms(seed string) []*Program {
 }
 
 func TestStructuredProgramsMatchInterpreter(t *testing.T) {
+	requireForeign(t)
+
 	hostSupported(t)
 	r := rand.New(rand.NewSource(2))
 	reused := reusedCompilers()

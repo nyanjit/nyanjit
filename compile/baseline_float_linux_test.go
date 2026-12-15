@@ -166,6 +166,8 @@ func bfEntry(t *testing.T, c *execution.Code) uintptr {
 // TestBaselineFloatEntriesAndCalls compiles C entries with float passing at
 // each tier and calls them from generated C callers of each tier.
 func TestBaselineFloatEntriesAndCalls(t *testing.T) {
+	requireForeign(t)
+
 	native := compile.Func{ABI: abi.C, Stack: bfStack()}
 	type entry struct {
 		name   string

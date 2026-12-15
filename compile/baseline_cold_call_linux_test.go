@@ -17,6 +17,8 @@ import (
 // the results: each call must keep the Vars pinned to the registers it
 // writes, and leave the caller's callee-saved registers intact.
 func TestBaselineColdCalls(t *testing.T) {
+	requireForeign(t)
+
 	callee := bfEntry(t, bfCode(t, compile.TierBaseline, compile.Func{ABI: abi.C, Stack: bfStack()}, clobberGPBuild))
 	f := compile.Func{ABI: abi.C, Context: compile.ContextForeign, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
 	call := func(c *execution.Code, x uint64) uint64 {

@@ -185,6 +185,8 @@ func TestScenarioTraceNegativeControls(t *testing.T) {
 // This control compiles a recorder that swaps two recorded arguments. The
 // caller returns zero, so its result oracle passes while trace equality fails.
 func TestScenarioTraceExecutionNegativeControl(t *testing.T) {
+	requireForeign(t)
+
 	buf := newScenarioTraceBuffer()
 	b := n.NewBuilder()
 	x, y := b.ParamBits(32), b.ParamBits(32)

@@ -13,6 +13,7 @@ import (
 )
 
 func TestVariableHomesLeaveFMAOperandCapacity(t *testing.T) {
+	requireForeign(t)
 	b := n.NewBuilder()
 	vars := make([]n.Var, 40)
 	for i := range vars {

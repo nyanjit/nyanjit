@@ -28,6 +28,7 @@ func simdGoCallback(value uint64) uint64 {
 	return value + 1
 }
 func TestSIMDLiveAcrossCAndGoCalls(t *testing.T) {
+	requireForeign(t)
 	m, address := simdMemory(t)
 	for i := 0; i < 16*19; i++ {
 		m[1+i] = byte(19 + i)

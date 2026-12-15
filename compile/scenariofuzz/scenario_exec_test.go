@@ -41,7 +41,13 @@ func scenarioWidths(arity int, mixed bool) []uint8 {
 	}
 	return w
 }
-func TestScenarioTrace(t *testing.T)          { runScenarioTests(t, false) }
+func TestScenarioTrace(t *testing.T) {
+	requireForeign(t)
+	if runtime.GOARCH == "arm64" {
+		t.Run("dispatch", dispatchScenarios)
+	}
+	runScenarioTests(t, false)
+}
 func TestScenarioTraceGoManaged(t *testing.T) { runScenarioTests(t, true) }
 func runScenarioTests(t *testing.T, goCall bool) {
 	from, to := scenarioSeedRange("SCENARIO_SEEDS", 0, 3)

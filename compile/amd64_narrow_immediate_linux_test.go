@@ -3,7 +3,7 @@
 package compile_test
 
 import (
-	"strings"
+	"regexp"
 	"testing"
 
 	"github.com/nyanjit/nyanjit"
@@ -87,7 +87,12 @@ func TestAMD64NarrowBinaryImmediates(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(assembly, test.mnemonic) {
+			// A displaced LEA also adds an immediate and clears the upper half.
+			pattern := regexp.QuoteMeta(test.mnemonic) + `[A-Z0-9]+, [-+0-9]`
+			if test.width == 32 && (test.mnemonic == "add E" || test.mnemonic == "sub E") {
+				pattern += `|lea E[A-Z0-9]+, \[R[A-Z0-9]+ [+-] [0-9]+\]`
+			}
+			if !regexp.MustCompile(pattern).MatchString(assembly) {
 				t.Fatalf("immediate instruction missing:\n%s", assembly)
 			}
 			code, err := nyanjit.Compile(program, compile.TargetSpec{}, fn)

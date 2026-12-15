@@ -196,6 +196,7 @@ func TestBaselineManagedMatchesOptimized(t *testing.T) {
 			t.Run(name+"/C="+strconv.FormatBool(withC), func(t *testing.T) {
 				address := uintptr(0)
 				if withC {
+					requireForeign(t)
 					address = cAddress
 				}
 				codes, _ := managedTiers(t, f, managedLive(goAddress, address))

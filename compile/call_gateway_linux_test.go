@@ -68,6 +68,7 @@ func callSetupCallbacks(t *testing.T) {
 // result must still arrive (the thunk relocates it), on fresh goroutines
 // whose small stacks must move, through Call and Call1.
 func TestGatewayCallbackMovesStack(t *testing.T) {
+	requireForeign(t)
 	callSetupCallbacks(t)
 	one := callManaged(t, "cb/mover", func(b *n.Builder) {
 		b.Return(native(b, b.CallC(b.ConstNative(uint64(callCallbacks.mover)), b.ParamNative())))
@@ -140,6 +141,7 @@ func callOrderLeaf(tb testing.TB, arity int) uintptr {
 // MaxArgumentWords words; beyond a compiled function's limit the C callee
 // is a Go callback) and from a Go-managed function (the gateway).
 func TestForeignArgumentOrder(t *testing.T) {
+	requireForeign(t)
 	callSetupCallbacks(t)
 	for arity := 0; arity <= execution.MaxArgumentWords; arity++ {
 		args := make([]uintptr, arity)

@@ -61,6 +61,7 @@ func scalarVarWant(shape string, light int, buf []uint64, count uint64) uint64 {
 // with a callee that writes the caller-saved registers, against the Go
 // model, for trip counts that do and do not take "exit"'s early exit.
 func TestBaselineScalarVarRun(t *testing.T) {
+	requireForeign(t)
 	callee := bfEntry(t, bfCode(t, compile.TierBaseline, compile.Func{ABI: abi.C, Stack: bfStack()}, clobberGPBuild))
 	f := compile.Func{ABI: abi.C, Context: compile.ContextForeign, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 1 << 14}}
 	for _, c := range scalarVarShapes {

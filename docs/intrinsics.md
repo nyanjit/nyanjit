@@ -25,11 +25,17 @@ Each name below is both a Builder method and a constant in the intrinsic package
 
 The rounding functions preserve the sign of zero and return a quiet NaN for a signaling NaN input. NaN payloads and signs can vary by target.
 
+The randomized binary64 unary math tests allow up to 4 ulp relative to
+Go math. They exclude Acos inputs with absolute value above 0.9 and
+Log2 inputs within 0.25 of 1 to avoid cancellation in the reference.
+A separate high-precision comparison measured at most 2 ulp on its
+sample. Neither test establishes a bound for all inputs.
+
 ### Scalar arithmetic
 
 The generic IDs FAdd, FSub, FMul, FDiv, FSqrt, FMin and FMax use the existing [IR semantics](ir.md) at the supplied precision. FSqrt takes one argument. The others take two. FMin and FMax preserve the existing NaN and signed-zero rules. FProductError takes three binary64 arguments (x, y, rounded product) and requires the same finite, scaled domain as OpFProductError.
 
-Strict scalar Builder calls and generic calls produce `OpIntrinsic` and lower to the same primitives. Generic FAdd and FMul are separate operations. Use deferred typed expressions to permit contraction or explicit FMA to require fused execution. Explicit FMA remains in core IR. Scalar IDs reject vectors.
+Strict typed FAdd, FSub, FMul, FDiv and FCompare record primitive instructions directly. Explicit `Builder.Intrinsic` calls record `OpIntrinsic` and lower to the same primitives. Generic FAdd and FMul are separate operations. Use deferred typed expressions to permit contraction or explicit FMA to require fused execution. Explicit FMA remains in core IR. Scalar IDs reject vectors.
 
 ### Sign, conversion and comparison
 

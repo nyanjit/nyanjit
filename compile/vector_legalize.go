@@ -33,6 +33,31 @@ type legalizedValue struct {
 	pieces []vectorPiece
 	lanes  []int
 }
+
+// These indexes are private to one legalization. Neither the output
+// nor its report refers to the tables, even when rows escape to SSA.
+type vectorIndexes struct {
+	values   []legalizedValue
+	boundary []int
+}
+
+var vectorIndexPool sync.Pool
+
+func (x *vectorIndexes) reset() bool {
+	if bufferBytes(x.values)+bufferBytes(x.boundary) > scratchPointerLimit {
+		return false
+	}
+	clear(x.values)
+	clear(x.boundary)
+	return true
+}
+
+func (x *vectorIndexes) release() {
+	if x.reset() {
+		vectorIndexPool.Put(x)
+	}
+}
+
 type vectorLegalizer struct {
 	crypto    cryptoFeatures
 	mathExtra int
@@ -116,8 +141,12 @@ func legalizeVectorsWithStorage(source *ir.Program, options compileOptions, byte
 		return nil, nil, err
 	}
 	has := false
-	for _, ins := range source.Instructions {
-		has = has || isIntrinsic(ins.Op) || ins.IsVector() || batchAScalar(ins.Op) || narrowMemoryFallback(ins, options.Architecture) || byteMemory && ins.NarrowMemoryBits() != 0
+	for i := range source.Instructions {
+		ins := &source.Instructions[i]
+		has = isIntrinsic(ins.Op) || ins.IsVector() || batchAScalar(ins.Op) || narrowMemoryFallback(*ins, options.Architecture) || byteMemory && ins.NarrowMemoryBits() != 0
+		if has {
+			break
+		}
 	}
 	has = has || len(source.StackAreas) != 0
 	if !has {
@@ -137,7 +166,21 @@ func legalizeVectorsWithStorage(source *ir.Program, options compileOptions, byte
 	// Vars (pieceType); otherwise labeled vector homes are scalarized. Entry
 	// and call ABI remain scalar.
 	native = native && (engine || source.Control == nil && len(source.Variables) == 0)
-	l := &vectorLegalizer{source: source, out: &ir.Program{Result: -1}, values: make([]legalizedValue, len(source.Instructions)), boundary: make([]int, len(source.Instructions)+1), arch: arch, bits: bits, native: native, engine: engine, byteMemory: byteMemory, info: info}
+	n := len(source.Instructions)
+	indexes, _ := vectorIndexPool.Get().(*vectorIndexes)
+	if indexes == nil {
+		indexes = new(vectorIndexes)
+	}
+	if cap(indexes.values) < n {
+		indexes.values = make([]legalizedValue, n)
+	}
+	if cap(indexes.boundary) < n+1 {
+		indexes.boundary = make([]int, n+1)
+	}
+	indexes.values = indexes.values[:n]
+	indexes.boundary = indexes.boundary[:n+1]
+	defer indexes.release()
+	l := &vectorLegalizer{source: source, out: &ir.Program{Result: -1}, values: indexes.values, boundary: indexes.boundary, arch: arch, bits: bits, native: native, engine: engine, byteMemory: byteMemory, info: info}
 	if cryptoEnabled && engine {
 		l.enableCrypto(options)
 	}
@@ -492,8 +535,10 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 		}
 		return l.cryptoOperation(id, ins)
 	}
-	if handled, err := l.variableOperation(id, ins); handled {
-		return err
+	switch ins.Op {
+	case ir.OpGet, ir.OpSet, ir.OpScopeEnter, ir.OpScopeLeave:
+		l.variableOperation(id, ins)
+		return nil
 	}
 	if ins.Op == ir.OpStackAddress && l.stack != nil {
 		l.stackAddress(id, ins)
@@ -502,13 +547,14 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 	t := ins.ValueType()
 	if !ins.IsVector() {
 		copy := ins.Clone()
-		for _, input := range ins.InputsInto(inputBuffer[:0]) {
+		inputs := ins.InputsInto(inputBuffer[:0])
+		for _, input := range inputs {
 			if len(l.values[input].lanes) != 1 {
 				return ErrInvalidFunction
 			}
 		}
 		if ins.Op != ir.OpCallC && ins.Op != ir.OpCallGo && ins.Op != ir.OpSyscall && ins.Op != ir.OpCheckpointStart {
-			switch len(ins.InputsInto(inputBuffer[:0])) {
+			switch len(inputs) {
 			case 1:
 				copy.A = l.values[ins.A].lanes[0]
 			case 2:

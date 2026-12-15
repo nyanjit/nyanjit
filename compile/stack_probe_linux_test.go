@@ -16,6 +16,7 @@ import (
 // and through the SSA pipeline. They run on the thread stack, where their
 // probes touch the guard page's side of the frame before SP moves.
 func TestStackProbedForeignFrames(t *testing.T) {
+	requireForeign(t)
 	g := func(b *n.Builder) { b.Return(b.Add(b.Mul(b.Param(), b.Const(3)), b.Const(1))) }
 	callee := bfEntry(t, bfCode(t, compile.TierBaseline, compile.Func{ABI: abi.C, Stack: bfStack()}, g))
 	f := compile.Func{ABI: abi.C, Context: compile.ContextForeign, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 1 << 16}}

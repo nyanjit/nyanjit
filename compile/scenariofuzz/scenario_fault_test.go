@@ -26,6 +26,8 @@ import (
 // accesses that touch the guard page. SCENARIO_FAULT_SEEDS (default 0:6)
 // and SCENARIO_FAULT_VARIANTS (default 3) size it.
 func TestScenarioFaults(t *testing.T) {
+	requireForeign(t)
+
 	h := installTestFaultHandler(t)
 	mem, page, guard := faultPages(t)
 	reset := func() {

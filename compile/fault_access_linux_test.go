@@ -21,6 +21,7 @@ import (
 // are registers of both banks, so some wait in stack slots, which the first edge fills
 // with constants and the second from other slots, both through transit.
 func TestFaultAccessStubMoves(t *testing.T) {
+	requireForeign(t)
 	h := installTestFaultHandler(t)
 	mem, page, guard := faultPages(t)
 	const live, params = 40, 80

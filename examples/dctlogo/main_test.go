@@ -49,6 +49,8 @@ var monochromeLogo = []string{
 }
 
 func TestEmbeddedCoefficientsReconstructLogo(t *testing.T) {
+	requireForeign(t)
+
 	requireNativeFP(t)
 	samples, err := inverseDCT(logoCoefficients[:])
 	if err != nil {
@@ -68,6 +70,8 @@ func TestEmbeddedCoefficientsReconstructLogo(t *testing.T) {
 }
 
 func TestJITInverseMatchesDirectDCT(t *testing.T) {
+	requireForeign(t)
+
 	requireNativeFP(t)
 	for _, terms := range []int{1, 2, 64, sampleCount} {
 		t.Run(strconv.Itoa(terms), func(t *testing.T) {
@@ -93,6 +97,8 @@ func TestJITInverseMatchesDirectDCT(t *testing.T) {
 }
 
 func TestRunReconstructsMonochromeLogo(t *testing.T) {
+	requireForeign(t)
+
 	requireNativeFP(t)
 	want := strings.NewReplacer("#", "██", " ", "  ").Replace(strings.Join(monochromeLogo, "\n") + "\n")
 	var got bytes.Buffer

@@ -14,6 +14,7 @@ import (
 )
 
 func TestSecurityCloseAndReenterFromCallback(t *testing.T) {
+	requireForeign(t)
 	var code *execution.Code
 	depth := 0
 	callback, err := execution.RegisterForeignCallback(func() uintptr {

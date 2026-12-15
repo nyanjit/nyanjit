@@ -550,6 +550,7 @@ func TestSplitStackBindRejects(t *testing.T) {
 // address of a stack area) at every level of a recursion that grows the
 // stack: each bridge copies the areas of the frame that is live then.
 func TestSplitStackAreaBridge(t *testing.T) {
+	requireForeign(t)
 	setupBridgeCallees(t)
 	if bridgeCallees.err != nil {
 		t.Fatal(bridgeCallees.err)

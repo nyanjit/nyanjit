@@ -181,6 +181,7 @@ func rawCall(raw uintptr, pattern [3]abi.Word, call func(b *n.Builder, target n.
 // SSA pipeline; and that a CallEffect promising ZeroExtendedNarrow passes
 // them zero-extended whatever their kind.
 func TestSignedCArguments(t *testing.T) {
+	requireForeign(t)
 	arch := runtime.GOARCH
 	signedTiers(t, func(t *testing.T, tier compile.Tier) {
 		for p, pattern := range signedPatterns {
@@ -225,6 +226,7 @@ func TestSignedCArguments(t *testing.T) {
 // result is zero-extended at its width (the IR contract) whatever the
 // callee left above it.
 func TestSignedCCallees(t *testing.T) {
+	requireForeign(t)
 	signed := func(w uint8) abi.Word { return abi.Word{Kind: abi.WordSigned, Bits: w} }
 	i64 := abi.Word{Bits: 64}
 	signedTiers(t, func(t *testing.T, tier compile.Tier) {
@@ -331,6 +333,7 @@ var signedCStack = compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailab
 // again, read the C value; with Func.ZeroExtendedNarrow it leaves
 // zero-extended. Code.Call returns either extended by its kind.
 func TestSignedCEntries(t *testing.T) {
+	requireForeign(t)
 	arch := runtime.GOARCH
 	signedTiers(t, func(t *testing.T, tier compile.Tier) {
 		for _, w := range []uint8{8, 16, 32} {

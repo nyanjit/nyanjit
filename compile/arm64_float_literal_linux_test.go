@@ -101,6 +101,8 @@ func TestARM64FloatConstantDifferential(t *testing.T) {
 }
 
 func TestARM64FloatConstantAcrossCallAndLoop(t *testing.T) {
+	requireForeign(t)
+
 	leaf := n.NewBuilder()
 	leaf.Return(leaf.Const(17))
 	leafProgram, err := leaf.Finish()

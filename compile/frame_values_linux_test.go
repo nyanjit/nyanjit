@@ -145,6 +145,7 @@ func fvCheckLarge(t *testing.T, shape string, u *compile.Unit) {
 // call returns, f's ReturnAddress; each is the address just after the call
 // in g. Called from Go, f's return address is outside its code.
 func TestReturnAddress(t *testing.T) {
+	requireForeign(t)
 	for _, tier := range checkpointTiers {
 		h := fvLeaf(t, tier)
 		for _, shape := range fvShapes {
@@ -234,6 +235,7 @@ func fvSaves(shape string) bool {
 // pointer at the call: g's CFA less g's frame (and the return address
 // word on amd64 and 386).
 func TestFrameAddress(t *testing.T) {
+	requireForeign(t)
 	for _, tier := range checkpointTiers {
 		h := fvLeaf(t, tier)
 		for _, shape := range fvShapes {

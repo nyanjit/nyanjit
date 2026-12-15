@@ -13,6 +13,8 @@ import (
 // pairs formerly stored as eight copies of each byte stream in the fuzz corpus.
 // Programs stay embedded once; mutation-driven fuzzing has its own small corpus.
 func TestLegacyCorpus(t *testing.T) {
+	requireForeign(t)
+
 	entries, err := legacyCorpus.ReadDir("testdata/legacy")
 	if err != nil {
 		t.Fatal(err)

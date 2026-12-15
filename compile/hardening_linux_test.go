@@ -82,6 +82,7 @@ func TestHardenScalarAndFloatBits(t *testing.T) {
 }
 
 func TestHardenCheckedIndex(t *testing.T) {
+	requireForeign(t)
 	for _, width := range []uint8{hostBits, 64} {
 		b := nyanjit.NewBuilder()
 		a, i, count := addressParam(b, width), addressParam(b, width), addressParam(b, width)
@@ -246,6 +247,7 @@ func TestHardenManagedFuncLifetime(t *testing.T) {
 }
 
 func TestHardenDataIndex(t *testing.T) {
+	requireForeign(t)
 	b := nyanjit.NewBuilder()
 	view := nyanjit.SliceParam[uint64](b)
 	index := b.ParamNative()

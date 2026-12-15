@@ -20,6 +20,7 @@ func compareWordArgument(width uint8, x uint64) any {
 	return uint32(x)
 }
 func TestCompareImmediateRegisterDifferential(t *testing.T) {
+	requireForeign(t)
 	immediates := []int64{0, 1, -1, 4095, 4096, -4095, -4096, -4097, 127, 128, -128, -129, 255, 256, 32767, 32768, -32768, -32769, 65535, 65536, 1<<31 - 1, 1 << 31, -1 << 31, -1<<31 - 1, 1<<32 - 1, 1 << 32, -1 << 32, 1<<63 - 1, -1 << 63}
 	inputs := []uint64{0, 1, 2, 0x7f, 0x80, 0xff, 0x100, 0x7fff, 0x8000, 0xffff, 0x7fffffff, 0x80000000, 0xffffffff, 0x100000000, 0xfff, 0x1000, 0x1001, 1<<63 - 1, 1 << 63, ^uint64(0), ^uint64(0) - 4095, ^uint64(0) - 4096, 0xffffff80, 0xffffffffffffff80}
 	cases, dirtyCases := 0, 0

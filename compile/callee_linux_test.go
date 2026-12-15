@@ -45,6 +45,7 @@ func calleeAdd1(tb testing.TB, ran *atomic.Int32) *execution.Code {
 // TestCalleeMatchesCall checks Callee.Call against Code.Call, for 4 entry
 // kinds x 0-4 argument words, ErrArity and Arity.
 func TestCalleeMatchesCall(t *testing.T) {
+	requireForeign(t)
 	for kind := range callKinds {
 		for arity := 0; arity <= 4; arity++ {
 			c := callEntry(t, kind, arity)

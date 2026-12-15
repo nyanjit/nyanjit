@@ -91,9 +91,10 @@ func callCycleProgram(seed int64, nv int, wide bool) (*ir.SealedProgram, error) 
 	return b.Finish()
 }
 
-func TestCallCyclePreservesVarHomes(t *testing.T) { testCallCycleHomes(t, false) }
+func TestCallCyclePreservesVarHomes(t *testing.T) { requireForeign(t); testCallCycleHomes(t, false) }
 
 func TestCallCyclePreservesVarHomesEightArguments(t *testing.T) {
+	requireForeign(t)
 	if runtime.GOARCH == "amd64" {
 		t.Skip("amd64 C entries accept at most six arguments")
 	}

@@ -29,15 +29,15 @@ func TestFCompareRecordsCondition(t *testing.T) {
 		}
 		found := false
 		for _, ins := range p.Instructions() {
-			if ins.Op == ir.OpIntrinsic {
+			if ins.Op == ir.OpFCompare {
 				found = true
-				if ins.Bits != width || intrinsic.ID(ins.Imm) != intrinsic.FCompare(ir.FloatUnorderedLess) || len(ins.Args) != 2 {
+				if ins.Bits != width || ir.FloatCondition(ins.Imm) != ir.FloatUnorderedLess {
 					t.Errorf("FCompare Bits %d Imm %d", ins.Bits, ins.Imm)
 				}
 			}
 		}
 		if !found {
-			t.Errorf("width %d: no FCompare intrinsic", width)
+			t.Errorf("width %d: no FCompare", width)
 		}
 	}
 }

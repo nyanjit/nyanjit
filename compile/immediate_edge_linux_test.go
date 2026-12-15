@@ -35,6 +35,7 @@ type edgeTier struct {
 }
 
 func TestImmediateEdgeDifferential(t *testing.T) {
+	requireForeign(t)
 	tiers := []edgeTier{{"baseline", compile.TargetSpec{Tier: compile.TierBaseline}, false}, {"ssa", compile.TargetSpec{}, true}}
 	failures, cases := 0, 0
 	for _, tier := range tiers {

@@ -38,6 +38,7 @@ func signedManaged(t *testing.T, body func(t *testing.T, f compile.Func)) {
 // receives through the managed C gateway: the extension happens before the
 // gateway, which passes words as they are.
 func TestSignedManagedCArguments(t *testing.T) {
+	requireForeign(t)
 	arch := runtime.GOARCH
 	signedManaged(t, func(t *testing.T, f compile.Func) {
 		for p, pattern := range signedPatterns {
@@ -69,6 +70,7 @@ func TestSignedManagedCArguments(t *testing.T) {
 // C call that also passes a stack address copies the area for the callee,
 // and passes its WordSigned arguments extended.
 func TestSignedAreaBridgeArguments(t *testing.T) {
+	requireForeign(t)
 	arch := runtime.GOARCH
 	bridged := 0
 	compile.SetAreaBridgeHook(t, func(event int, buffer []byte) {

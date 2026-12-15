@@ -24,6 +24,8 @@ import (
 // configurations must refuse them. NYANJIT_VAR_FAULT_SWEEP (default 24)
 // sizes it.
 func TestVarFaults(t *testing.T) {
+	requireForeign(t)
+
 	h := installTestFaultHandler(t)
 	mem, page, guard := faultPages(t)
 	reset := func() {

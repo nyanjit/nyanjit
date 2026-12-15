@@ -75,6 +75,7 @@ func clobberingAll(t *testing.T, regs []savedprobe.Register) []byte {
 // ones (effectReserved), which generated code may not let a call clobber,
 // included.
 func TestForeignWrapPreserves(t *testing.T) {
+	requireForeign(t)
 	var all []savedprobe.Register
 	for _, reg := range savedprobe.Registers {
 		if !reg.Fixed {
@@ -153,6 +154,7 @@ var wrapCalls = map[string][]struct {
 // gateway each time, which needs g intact after the first call), and from
 // Go through the wrapper's Code.
 func TestForeignWrapCallers(t *testing.T) {
+	requireForeign(t)
 	managed := compile.Func{ABI: abi.Go, Context: compile.ContextGoManaged, AssumePointerFree: true, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
 	for _, c := range wrapCalls[runtime.GOARCH] {
 		t.Run(c.name, func(t *testing.T) {
@@ -186,6 +188,7 @@ func TestForeignWrapCallers(t *testing.T) {
 // TestForeignWrapFromGo calls, from Go through its Code, the wrapper of a
 // stub that clobbers a reserved register, which the wrapper saves.
 func TestForeignWrapFromGo(t *testing.T) {
+	requireForeign(t)
 	name := wrapCalls[runtime.GOARCH][0].name
 	effect, err := abi.PreflightCall(abi.CallSpec{Architecture: runtime.GOARCH, Kind: abi.FunctionCall, ABI: abi.C, Signature: wrapSignature})
 	if err != nil {
@@ -212,6 +215,7 @@ func TestForeignWrapFromGo(t *testing.T) {
 // and on 386 in the stack words the trampoline copies) and its integer or
 // float result comes back.
 func TestForeignWrapArguments(t *testing.T) {
+	requireForeign(t)
 	native := abi.Word{Bits: hostBits}
 	f64 := abi.Word{Kind: abi.WordFloat, Bits: 64}
 	count := abi.MaxArguments()
@@ -340,6 +344,7 @@ func TestForeignWrapRefuses(t *testing.T) {
 // TestForeignWrapClose checks the wrapper's lifetime: its Code holds the
 // stub until Close, after which its entry is gone, and Close is idempotent.
 func TestForeignWrapClose(t *testing.T) {
+	requireForeign(t)
 	name := wrapCalls[runtime.GOARCH][0].name
 	effect, err := abi.PreflightCall(abi.CallSpec{Architecture: runtime.GOARCH, Kind: abi.FunctionCall, ABI: abi.C, Signature: wrapSignature})
 	if err != nil {

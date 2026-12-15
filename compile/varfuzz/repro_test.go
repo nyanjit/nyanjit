@@ -34,6 +34,7 @@ func reproRunProgram(t *testing.T, name string, p *ir.SealedProgram, want uint64
 	for _, o := range opts {
 
 		if o.ABI == abi.C && o.Stack.Practice == abi.StackPlatform {
+			requireForeign(t)
 			o.Context = compile.ContextForeign
 		}
 		c, err := n.Compile(p, compile.TargetSpec{}, o)
@@ -107,6 +108,8 @@ func leaveReload(t *testing.T, no, ni int, swap bool) {
 // Gets of inner vars are shuffled through registers that the parallel reload
 // of the outer homes also targets.
 func TestReproLeaveReloadSmall(t *testing.T) {
+	requireForeign(t)
+
 	for no := 1; no <= 30; no++ {
 		for loop := 0; loop < 2; loop++ {
 			b := n.NewBuilder()
@@ -199,6 +202,8 @@ func rawCountTo3(t *testing.T) *ir.SealedProgram {
 
 // An FP capture live across a call in a nested scope.
 func TestReproFPCaptureAcrossCall(t *testing.T) {
+	requireForeign(t)
+
 	tg, err := getTargets()
 	if err != nil {
 		t.Fatal(err)
@@ -256,6 +261,8 @@ func mix(b *n.Builder, h, x n.Value) n.Value {
 }
 
 func TestRepro386Wide(t *testing.T) {
+	requireForeign(t)
+
 	for variant := 0; variant < 4; variant++ {
 		b := n.NewBuilder()
 		v := b.Var(b.Const(7)) // 64-bit
@@ -622,6 +629,8 @@ func TestRepro24(t *testing.T) {
 // scratch. The Builder form now carries the loop state in Vars; the raw-IR
 // forms below keep the block-parameter copies.
 func TestReproJumpArgsSwapClobbersVar(t *testing.T) {
+	requireForeign(t)
+
 	b := n.NewBuilder()
 	v := b.Var(b.Const(1))
 	k1 := b.Var(b.ConstBits(32, 0))
@@ -725,6 +734,8 @@ func swapCycleWant(rounds uint64) uint64 {
 }
 
 func TestRepro445(t *testing.T) {
+	requireForeign(t)
+
 	tg, _ := getTargets()
 	params := [3]uint64{0x0, 0xd4351b, 0x8000000000000000}
 	for _, f := range []abi.Flavor{abi.C, abi.Go} {
@@ -779,6 +790,7 @@ func TestReproX2(t *testing.T) {
 // The Go compiler ordinarily does not allocate R15, but runtime assembly can
 // overwrite it. Force GC in the first outbound Go call with a live R15 home.
 func TestManagedCallsPreserveHomesAcrossGC(t *testing.T) {
+	requireForeign(t)
 	p := generateBytes(sweepBytes(70), 70, false, true)
 	prog, src, err := finish(p)
 	if err != nil {
@@ -804,6 +816,7 @@ func TestManagedCallsPreserveHomesAcrossGC(t *testing.T) {
 }
 
 func TestLiveOperandsWithoutSeparateResultRegister(t *testing.T) {
+	requireForeign(t)
 	for _, c := range []struct {
 		index uint64
 		fp    bool
@@ -933,6 +946,7 @@ func TestReproVarHomeOccupant(t *testing.T) {
 // out only one of them, so the other wrote the register while the loop's
 // Var held it (movz X13, #1; movz X13, #0 on arm64).
 func TestReproLoopPinSharedOwners(t *testing.T) {
+	requireForeign(t)
 	b := n.NewBuilder()
 	reproLoopPinSharedOwners(b)
 	reproRun(t, "loop pin shared owners", b, 0xe60ea26b28a81c67)

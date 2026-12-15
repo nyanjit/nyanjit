@@ -9,6 +9,8 @@ import (
 )
 
 func TestBarrierExample(t *testing.T) {
+	requireForeign(t)
+
 	var out strings.Builder
 	if err := run(&out, 2000); err != nil {
 		t.Fatal(err)

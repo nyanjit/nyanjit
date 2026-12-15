@@ -108,6 +108,7 @@ func TestPackedEstimatesAndClears(t *testing.T) {
 					if err != nil || !cpu.Has("avx") {
 						t.Skip("requires AVX")
 					}
+					requireForeign(t)
 					code, err := tmpl.Bind(nil)
 					if err != nil {
 						t.Fatal(err)
@@ -204,6 +205,7 @@ func TestPackedPortable(t *testing.T) {
 					if arch != runtime.GOARCH {
 						return
 					}
+					requireForeign(t)
 					code, err := tmpl.Bind(nil)
 					if err != nil {
 						t.Fatal(err)
@@ -335,6 +337,7 @@ func TestAVXClearLoop(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			requireForeign(t)
 			code, err := tmpl.Bind(nil)
 			if err != nil {
 				t.Fatal(err)

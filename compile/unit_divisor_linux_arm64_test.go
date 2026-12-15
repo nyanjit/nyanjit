@@ -9,6 +9,7 @@ import (
 )
 
 func TestUnitDivisor(t *testing.T) {
+	requireForeign(t)
 	divide := regexp.MustCompile(`(?i)\b[su]div\b`)
 	for _, policy := range []ir.DivisionSemantics{ir.DivisionZero, ir.DivisionAllOnes, ir.DivisionUnchecked} {
 		for _, width := range []uint8{8, 16, 32, 64} {
@@ -37,6 +38,7 @@ func TestUnitDivisor(t *testing.T) {
 }
 
 func TestUnitDivisorGuards(t *testing.T) {
+	requireForeign(t)
 	dispatchRun(t, func(b *n.Builder) {
 		x := b.Param()
 		b.Return(b.DivSigned(x, b.Const(2)))

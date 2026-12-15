@@ -54,6 +54,7 @@ func rvRun(t *testing.T, c rvCase) {
 }
 
 func TestScopedVariablesAcrossControlFlow(t *testing.T) {
+	requireForeign(t)
 	for _, c := range rvCases {
 
 		t.Run(c.name, func(t *testing.T) { rvRun(t, c) })

@@ -25,6 +25,7 @@ func scopeSlotFunc(stack abi.StackPractice) compile.Func {
 }
 
 func TestScopeRelativeSiblingCapacity(t *testing.T) {
+	requireForeign(t)
 	compile.WithoutVarPromotion(t)
 	b := n.NewBuilder()
 	acc := b.Var(b.ParamBits(32))
@@ -127,6 +128,7 @@ func scopeSlotProgram(seed, siblings int) *ir.SealedProgram {
 }
 
 func TestScopeRelativeExecution(t *testing.T) {
+	requireForeign(t)
 	compile.WithoutVarPromotion(t)
 	for seed := range 16 {
 		p := scopeSlotProgram(seed, 6+seed%7)

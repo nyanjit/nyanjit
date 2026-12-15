@@ -48,7 +48,7 @@ func (l *vectorLegalizer) finishVariables() {
 		}
 	}
 }
-func (l *vectorLegalizer) variableOperation(id int, i ir.Instruction) (bool, error) {
+func (l *vectorLegalizer) variableOperation(id int, i ir.Instruction) {
 	if i.Op == ir.OpScopeEnter || i.Op == ir.OpScopeLeave {
 		copy := i.Clone()
 		copy.Args = nil
@@ -57,10 +57,7 @@ func (l *vectorLegalizer) variableOperation(id int, i ir.Instruction) (bool, err
 		}
 		x := l.emit(copy)
 		l.values[id] = legalizedValue{lanes: []int{x}}
-		return true, nil
-	}
-	if i.Op != ir.OpGet && i.Op != ir.OpSet {
-		return false, nil
+		return
 	}
 	ids := l.variableIDs[i.Variable]
 	// A Stream's scalarizer (baselineVectors) has no source Vars and is
@@ -97,5 +94,4 @@ func (l *vectorLegalizer) variableOperation(id int, i ir.Instruction) (bool, err
 		out.lanes = out.lanes[len(out.lanes)-1:]
 	}
 	l.values[id] = out
-	return true, nil
 }

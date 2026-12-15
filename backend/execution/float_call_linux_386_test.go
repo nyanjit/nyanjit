@@ -41,6 +41,9 @@ func TestFloatPassing386(t *testing.T) {
 	singles := []uint32{0x3fc00000, 0x80000000, 0x00000001, 0x7f800001, 0x7fc12345}
 	doubles := []uint64{0x3ff8000000000000, 0x8000000000000000, 0x0000000000000001, 0x7ff0000000000001, 0x7ff8dead0000beef}
 	for _, entry := range []floatEntry{{}, {managed: true}, {foreign: true}} {
+		if entry.foreign && !foreignSupported() {
+			continue
+		}
 		for _, k := range kernels {
 			options := CodeOptions{ABI: abi.C, Signature: signatureFor([]uint8{32, 32, 64}, floats|k.result), Foreign: entry.foreign, GoManaged: entry.managed}
 			var register FrameRegistrar

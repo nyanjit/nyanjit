@@ -17,6 +17,7 @@ import (
 // in each shape of vectorPinBuild, with a callee that overwrites every
 // caller-saved vector register, against the same program with VectorsOff.
 func TestBaselineVectorPinRun(t *testing.T) {
+	requireForeign(t)
 	clobber := vectorClobberer(t)
 	defer clobber.Close()
 	callback, err := clobber.EntryAddress()

@@ -94,6 +94,8 @@ func tailPinsWant(c tailPinCase, n uint64, mask uint64, leaf func(a, b uint64) u
 // without an ordinary call in the loop (which must keep Vars out of
 // caller-saved registers), against the same computation in Go.
 func TestTailCallPinnedVars(t *testing.T) {
+	requireForeign(t)
+
 	mask := ^uint64(0) >> (64 - tailNativeBits)
 	maxArgs := min(abi.MaxArgumentsFor(runtime.GOARCH), 8)
 	if tailNativeBits == 32 {

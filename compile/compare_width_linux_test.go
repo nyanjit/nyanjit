@@ -59,6 +59,7 @@ func compareWidthReference(c ir.BranchCondition, bits uint8, x, y uint64) bool {
 // Signed comparisons of narrow operands compare native sign extensions,
 // which are 32-bit registers on 386 and no-ops for 32-bit operands there.
 func TestCompareWidthDifferential(t *testing.T) {
+	requireForeign(t)
 	type mode struct {
 		name string
 		tier compile.Tier

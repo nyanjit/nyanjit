@@ -23,6 +23,8 @@ func TestBaselineManagedGoModule(t *testing.T) {
 // TestBaselineManagedMixedABI runs the mixed C and Go call tests of
 // Go-managed entries at TierBaseline.
 func TestBaselineManagedMixedABI(t *testing.T) {
+	requireForeign(t)
+
 	atBaseline(t, map[string]func(*testing.T){
 		"FullCArity":                   TestManagedCallUsesFullCArity,
 		"CEntryCallsGo":                TestCEntryCallsGoInManagedContext,

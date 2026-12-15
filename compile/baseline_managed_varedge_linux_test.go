@@ -8,5 +8,6 @@ import "testing"
 // include Go-managed entries, at TierBaseline. On 386 the baseline callee's
 // frame exceeds the 240-byte call limit.
 func TestBaselineManagedVarEdge(t *testing.T) {
+	requireForeign(t)
 	atBaseline(t, map[string]func(*testing.T){"AcrossForeignCall": TestVarEdgeAcrossForeignCall})
 }

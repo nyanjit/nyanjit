@@ -434,6 +434,7 @@ func homeProgram(seed int64, leaf uint64, shapes map[string]int) (*ir.SealedProg
 // against irinterp. The C callee clobbers every caller-saved V register, so
 // a constant home that a call path does not rebuild changes the result.
 func TestLoopConstantHomesDifferential(t *testing.T) {
+	requireForeign(t)
 	compile.WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's loop constant homes
 	leaf := fpClobberingLeaf(t)
 	target, err := compile.NewTarget(compile.TargetSpec{Architecture: "arm64", Tier: compile.TierOptimized})
@@ -534,6 +535,7 @@ func TestLoopConstantHomesDifferential(t *testing.T) {
 var entryHeaderState [2]uint64
 
 func TestLoopConstantHomesEntryHeader(t *testing.T) {
+	requireForeign(t)
 	compile.WithSSAPipeline(t) // SSA pipeline: the SSA pipeline's loop constant homes
 	// The loop's header is the entry block, so the function entry writes
 	// its homes. The function takes no parameters: an edge into the entry

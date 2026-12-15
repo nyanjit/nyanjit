@@ -36,6 +36,8 @@ func keepAcrossBuild(callee uintptr) func(*n.Builder) {
 // registers and in its frame, and compares the results: each return must
 // restore the callee-saved registers and leave the frame.
 func TestBaselineInlineEpilogues(t *testing.T) {
+	requireForeign(t)
+
 	callee := bfEntry(t, bfCode(t, compile.TierBaseline, compile.Func{ABI: abi.C, Stack: bfStack()}, clobberGPBuild))
 	f := compile.Func{ABI: abi.C, Context: compile.ContextForeign, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
 	pair := func(build func(*n.Builder)) (opt, base *execution.Code) {

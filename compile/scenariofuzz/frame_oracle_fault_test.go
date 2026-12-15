@@ -1,3 +1,5 @@
+//go:build linux && (amd64 || arm64 || riscv64 || ppc64le || 386 || loong64)
+
 package scenariofuzz
 
 import (

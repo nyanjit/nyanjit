@@ -208,6 +208,8 @@ func TestARM64FMOVImmediateReportedClobber(t *testing.T) {
 }
 
 func TestARM64FMOVImmediateFPPressure(t *testing.T) {
+	requireForeign(t)
+
 	b := n.NewBuilder()
 	x := b.ParamBits(64)
 	homes := make([]n.Var, 0, 28)

@@ -28,6 +28,7 @@ func fpConstant(b *nyanjit.Builder, w uint8, x float64) nyanjit.Value {
 	return b.Float64(x)
 }
 func TestFPResidencyPressureAndIntegerBoundaries(t *testing.T) {
+	requireForeign(t)
 	for _, w := range []uint8{32, 64} {
 		for _, stack := range []abi.StackPractice{abi.StackNoUse, abi.StackPlatform} {
 			t.Run(fmt.Sprintf("%d/%d", w, stack), func(t *testing.T) {
