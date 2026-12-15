@@ -14990,3 +14990,51 @@ The symbol reproducer caught the incorrect base through both execution
 tiers when the old guard was removed. Listing controls pin call and math
 fallbacks. The indexed-load listing tests catch wrong scales and missing
 clamps, and the execution matrix checks the loaded values.
+
+## 2026-12-15 — SQLite arm64 loop state and area initialization
+
+Used a private snapshot of the concurrently changing frontend and
+matched it to NyanJIT 92c2f26. The original native artifact is a
+separate control. On core 8 with seven size-80 sets, six rotations
+and full GCC output parity, pairing area clears cut median CPU from
+3.5012 to 3.4579 seconds, wall from 3.4950 to 3.4525. A second round
+gave 3.5036 to 3.4590 CPU. One user-mode counter pass showed 61.325B
+to 60.971B instructions and 13.279B to 13.129B cycles. Object text
+fell by 10,792 bytes. Six C compile samples per build overlapped
+(1.5920 vs 1.5955 seconds median wall). Layout can affect timing.
+
+Use the existing pair-offset check and count exactly the same pairs
+in the prologue reservation, final offset and emission. The frame
+record and area bridge are outside the cleared region. Keep scalar
+stores for the tail and hardening. VdbeExec used 31 pairs and 62
+singles in place of 124 singles. The listing test covers the offset
+limit and odd tails, while execution checks entry and back edges.
+
+BtreeIndexMoveto has no StackAreas in the sealed input. The callback
+and key are Vars 4 and 1. Column's index is Var 27, loaded from the
+opcode, unlike the serial type in area 3. Smaller callback and
+cold-call loops kept the state in registers. Giving the final call
+reserve to Vars saved four static SP references in the search but
+added 205 to VdbeExec and increased CPU time 1.9%. Doubling loop read
+weights was also slower. Relaxing two-way call joins missed the hot
+reloads. Hoisting the reciprocal removed eight loop instructions but
+grew the frame and had overlapping timings. Hoisting the table address
+separately grew text and also failed to improve runtime. Retain none
+of these allocation changes.
+
+GNU as confirmed 0x7862c820 for LDRH W0, [X1, W2, SXTW].
+The optimized tier folds the signed byte offset into this load at
+two B-tree sites and in FpDecode. Keep ordinary lowering for other
+halfword scales, big endian, address reuse and hardening. Listings
+cover those guards. Native tests include negative offsets with
+nonzero upper bits. In the combined rotation, CPU medians were
+3.4980 s control, 3.4810 halfword, 3.4612 pairs, 3.4375 both and
+2.5741 GCC. Wall fell from 3.4920 to 3.4315. Halfword alone overlapped
+control. The combined range was below pairs alone. Both retired
+60.887B instructions in one counter pass. All seven sets matched
+the complete 51,265,660-byte GCC output before timing.
+
+Claude reviewed both changes and found no required fixes. The review
+checked clear coverage across stack layouts and fault addresses at
+guard pages. Following the review, the native halfword test also
+reads odd byte offsets and computes the expected value from bytes.

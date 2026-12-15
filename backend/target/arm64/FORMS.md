@@ -192,6 +192,7 @@ rejected; `OpLoad8` and `OpStore8` ignore the byte order.
 | `OpLoad8` | `A=0 B=1` | 4 | A = zero-extended byte [B] (LDRB). |
 | `OpStore8` | `A=1 B=0` | 4 | [A] = low byte of B (STRB). |
 | `OpStore8` | `A=1 V=B:0` | rejected | GP registers only. |
+| `OpLoadAddress` | `A=0 B=1 C=2 Imm=1 Bits=16 SignedIndex` | 4 | LDRH W0, [X1, W2, SXTW] (7862C820). |
 | `OpLoadAddress` | `A=0 B=1 C=2 Imm=4 Bits=32 SignedIndex` | 4 | LDR W0, [X1, W2, SXTW #2] (B862D820). |
 | `OpLoadAddress` | `A=0 B=1 C=2 Imm=8 Bits=64 SignedIndex` | 4 | LDR X0, [X1, W2, SXTW #3] (F862D820). |
 | `OpLoadAddress` | `A=0 B=1 C=2 Imm=8` | 4 | A = [B + C*Imm] (LDR X, register offset). Imm is 1 or 8. Disp must be 0. |

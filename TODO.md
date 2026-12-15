@@ -3050,3 +3050,16 @@ csel: a lead for if-conversion in the baseline engine.
 
 - [x] Fold the private lookup address on arm64 and targets with existing
   shorter indexed forms. Check every natural scale and the index clamp.
+
+### 2026-12-15 — SQLite arm64 optimized tier
+
+- [x] Pair mandatory area clears within STP reach. Check the platform
+  header, workspace, odd tails, hardening and back edges.
+- [ ] Split callback and Column live ranges under full register
+  pressure. Preserve the call reserve and check hot-path loads against
+  the sealed functions. The reduced loops alone keep state in registers.
+- [ ] Evaluate loop-local reciprocal and table-address materialization
+  without adding function-wide saves on paths that skip the digit loop.
+- [x] Fold a single-use signed 32-bit byte offset into an adjacent
+  optimized arm64 halfword load. Keep other scales, big endian,
+  hardening and address reuse on their existing paths.

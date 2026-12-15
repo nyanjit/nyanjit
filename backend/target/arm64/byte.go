@@ -281,7 +281,7 @@ func scaledOperation(i *machine.Instruction) (op.Opcode, bool) {
 }
 
 // signedIndexWord encodes ADD with an extended register or LDR with
-// a naturally scaled register offset. ADD treats register 31 as SP in
+// a signed register offset. ADD treats register 31 as SP in
 // the base and destination, unlike the ordinary shifted ADD.
 func signedIndexWord(i *machine.Instruction) (uint32, bool) {
 	if i.Disp != 0 || !validGeneralRegisters(i.A, i.B, i.C) || !i.ByteOrder.Valid() {
@@ -296,6 +296,9 @@ func signedIndexWord(i *machine.Instruction) (uint32, bool) {
 	case machine.OpLoadAddress:
 		if i.Arithmetic != 0 || i.ByteOrder == op.ByteOrderBigEndian {
 			return 0, false
+		}
+		if i.Bits == 16 && i.Imm == 1 {
+			return 0x7860c800 | regs, true
 		}
 		if i.Bits == 32 && i.Imm == 4 {
 			return 0xb860d800 | regs, true

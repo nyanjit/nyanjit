@@ -1803,7 +1803,7 @@ func (e *baselineEngine) signedIndexFolds(i uint32, r *bRec) bool {
 }
 
 // lowerSignedIndex consumes the extension and the add together, waiting
-// one more record if a single naturally scaled integer load absorbs both.
+// one more record if a single supported integer load absorbs both.
 func (e *baselineEngine) lowerSignedIndex(i uint32, r *bRec, k int) error {
 	a := &e.alloc
 	ext := a.shifted
@@ -1813,7 +1813,8 @@ func (e *baselineEngine) lowerSignedIndex(i uint32, r *bRec, k int) error {
 	c := add + 1
 	if i == add && c < blk.end && a.vs[add].next == c && a.nu[k+3] == noValue {
 		m := &e.recs[c]
-		if m.a == add && (m.op == ir.OpLoad32 && ar.imm == 4 || m.op == ir.OpLoad64 && ar.imm == 8) &&
+		half := m.op == ir.OpLoad16 && ar.imm == 1 && e.optimizeARM64()
+		if m.a == add && (half || m.op == ir.OpLoad32 && ar.imm == 4 || m.op == ir.OpLoad64 && ar.imm == 8) &&
 			m.fl&(rfDefFP|rfDisplaced) == 0 && !e.fpLoad(c, m) && e.folder.memoryFold(m, 0, true) {
 			return nil
 		}

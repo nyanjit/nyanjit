@@ -3,6 +3,7 @@
 package compile_test
 
 import (
+	"encoding/binary"
 	"runtime"
 	"testing"
 	"unsafe"
@@ -17,10 +18,14 @@ func TestSignedIndexRun(t *testing.T) {
 	f := compile.Func{ABI: abi.C, Context: compile.ContextForeign, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
 	data := &[5]uint64{1, 0x98765432abcdef12, 3, 0xabcdef0187654321, 5}
 	onHeap(data)
+	raw := unsafe.Slice((*byte)(unsafe.Pointer(data)), unsafe.Sizeof(*data))
 	base := uintptr(unsafe.Pointer(&data[2]))
 	for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
-		for _, width := range []uint8{0, 32, 64} {
+		for _, width := range []uint8{0, 16, 32, 64} {
 			scale := uint64(4)
+			if width == 16 {
+				scale = 1
+			}
 			if width == 64 {
 				scale = 8
 			}
@@ -34,6 +39,8 @@ func TestSignedIndexRun(t *testing.T) {
 				}
 				want := base + uintptr(index)*uintptr(scale)
 				switch width {
+				case 16:
+					want = uintptr(binary.LittleEndian.Uint16(raw[16+index:]))
 				case 32:
 					want = uintptr(uint32(data[2+(index>>1)] >> (32 * (index & 1))))
 				case 64:

@@ -20,6 +20,7 @@ func TestScaledInstructionGNUAssemblerWords(t *testing.T) {
 		text string
 	}{
 		{machine.Instruction{Op: machine.OpScaled, Bits: 64, B: 1, C: 2, Imm: 4, SignedIndex: true}, 0x8b22c820, "add x0, x1, w2, sxtw #2"},
+		{machine.Instruction{Op: machine.OpLoadAddress, Bits: 16, B: 1, C: 2, Imm: 1, SignedIndex: true}, 0x7862c820, "ldrh w0, [x1, w2, sxtw]"},
 		{machine.Instruction{Op: machine.OpLoadAddress, Bits: 32, B: 1, C: 2, Imm: 4, SignedIndex: true}, 0xb862d820, "ldr w0, [x1, w2, sxtw #2]"},
 		{machine.Instruction{Op: machine.OpLoadAddress, Bits: 64, B: 1, C: 2, Imm: 8, SignedIndex: true}, 0xf862d820, "ldr x0, [x1, w2, sxtw #3]"},
 		{machine.Instruction{Op: machine.OpScaled, Bits: 32, A: 1, B: 2, C: 3, Imm: 4}, 0x0b030841, "add w1, w2, w3, lsl #2"},
@@ -47,6 +48,7 @@ func TestScaledInstructionGNUAssemblerWords(t *testing.T) {
 		{Op: machine.OpScaled, Bits: 64, A: 31, Imm: 4, SignedIndex: true},
 		{Op: machine.OpScaled, Bits: 64, B: 31, Imm: 4, SignedIndex: true},
 		{Op: machine.OpScaled, Bits: 64, Imm: 32, SignedIndex: true},
+		{Op: machine.OpLoadAddress, Bits: 16, Imm: 2, SignedIndex: true},
 		{Op: machine.OpLoadAddress, Bits: 64, Imm: 4, SignedIndex: true},
 		{Op: machine.OpLoadAddress, Bits: 32, Imm: 8, SignedIndex: true},
 		{Op: machine.OpScaled, Bits: 32, A: 1, B: 2, C: 3, Imm: 1 << 32},

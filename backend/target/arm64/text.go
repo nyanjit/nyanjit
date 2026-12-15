@@ -283,7 +283,9 @@ func (e *TextAssembler) ScaledInstruction(i machine.Instruction) {
 	if i.SignedIndex {
 		shift := bits.TrailingZeros64(i.Imm)
 		index := registerName(xnOrZR, uint32(i.C), 32)
-		if i.Op == machine.OpLoadAddress {
+		if i.Op == machine.OpLoadAddress && i.Bits == 16 {
+			e.line("ldrh %s, [%s, %s, sxtw]", registerName(xnOrZR, uint32(i.A), 32), registerName(xnOrSP, uint32(i.B), 64), index)
+		} else if i.Op == machine.OpLoadAddress {
 			e.line("ldr %s, [%s, %s, sxtw #%d]", registerName(xnOrZR, uint32(i.A), width), registerName(xnOrSP, uint32(i.B), 64), index, shift)
 		} else {
 			e.line("add %s, %s, %s, sxtw #%d", registerName(xnOrZR, uint32(i.A), 64), registerName(xnOrZR, uint32(i.B), 64), index, shift)
