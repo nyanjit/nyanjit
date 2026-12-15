@@ -78,7 +78,7 @@ func TestHyperbolicRecipes(t *testing.T) {
 
 func TestLazyMathPlans(t *testing.T) {
 	var cache mathPlanCache
-	for _, bad := range []intrinsic.ID{0, intrinsic.FAdd, intrinsic.FSin | 1<<63} {
+	for _, bad := range []intrinsic.ID{0, intrinsic.FNeg, intrinsic.FSin | 1<<63} {
 		if _, err := cache.get(bad); !errors.Is(err, ErrInvalidFunction) {
 			t.Fatalf("%v: %v", bad, err)
 		}

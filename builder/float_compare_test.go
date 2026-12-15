@@ -102,9 +102,12 @@ func TestScalarIntrinsicChain(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := []intrinsic.ID{intrinsic.FNeg, intrinsic.FAbs, intrinsic.FCopySign, intrinsic.FConvert}
-		contracted := false
+		want := []intrinsic.ID{intrinsic.FNeg, intrinsic.FAbs, intrinsic.FCopySign}
+		converted, contracted := false, false
 		for _, i := range p.Instructions() {
+			if i.Op == ir.OpFConvert {
+				converted = true
+			}
 			if i.Op == ir.OpFAdd && i.Contract {
 				contracted = true
 			}
@@ -116,7 +119,7 @@ func TestScalarIntrinsicChain(t *testing.T) {
 			}
 			want = want[1:]
 		}
-		if !contracted || len(want) != 0 {
+		if !converted || !contracted || len(want) != 0 {
 			t.Fatalf("contract %v missing %v", contracted, want)
 		}
 	}

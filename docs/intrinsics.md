@@ -33,22 +33,22 @@ sample. Neither test establishes a bound for all inputs.
 
 ### Scalar arithmetic
 
-The generic IDs FAdd, FSub, FMul, FDiv, FSqrt, FMin and FMax use the existing [IR semantics](ir.md) at the supplied precision. FSqrt takes one argument. The others take two. FMin and FMax preserve the existing NaN and signed-zero rules. FProductError takes three binary64 arguments (x, y, rounded product) and requires the same finite, scaled domain as OpFProductError.
+Use the typed Builder methods for FAdd, FSub, FMul, FDiv, FSqrt, FMin and FMax. Each records its own [core opcode](ir.md). FMin and FMax retain their NaN and signed-zero rules. The binary64 product residual in math recipes uses OpFProductError.
 
-Strict typed FAdd, FSub, FMul, FDiv and FCompare record primitive instructions directly. Explicit `Builder.Intrinsic` calls record `OpIntrinsic` and lower to the same primitives. Generic FAdd and FMul are separate operations. Use deferred typed expressions to permit contraction or explicit FMA to require fused execution. Explicit FMA remains in core IR. Scalar IDs reject vectors.
+Strict FMul and FAdd are separate operations. Use deferred expressions to permit contraction or explicit FMA to require fused execution.
 
 ### Sign, conversion and comparison
 
-- `FNeg(x)`, `FAbs(x)` and `FCopySign(x, y)` change only the sign bit, preserving NaN payloads. CopySign takes the sign from y.
-- `intrinsic.FConvert` switches between binary32 and binary64. The typed Builder returns its operand unchanged for the same width.
-- `FFromSigned(bits)` and `FFromUnsigned(bits)` select the floating result width. `FToSigned(s, bits)` and `FToUnsigned(s, bits)` select the integer result width and conversion semantics. The typed Builder captures its current default or an explicit override at the call site.
-- `FCompare(condition)` takes two matching inputs and returns 0 or 1 at their width. Use the same floating conditions as the typed Builder.
+- The intrinsic IDs FNeg, FAbs and FCopySign operate on sign bits and preserve NaN payloads. FCopySign takes the sign from its second argument.
+- The typed Builder method `FConvert(x, bits)` switches between binary32 and binary64 and returns x unchanged for the same width.
+- `FFromSigned(x, bits)` and `FFromUnsigned(x, bits)` select the floating result width. `FToSigned(x, bits)` and `FToUnsigned(x, bits)` use the current conversion policy. Use FToSignedWith or FToUnsignedWith to override it.
+- `FCompare(x, condition, y)` returns 0 or 1 at the matching operand width.
 
-The selector functions return ID zero for unsupported widths, semantics or conditions. Both source and destination widths must be 32 or 64.
+Conversions and comparisons use core opcodes. Source and destination widths must be 32 or 64.
 
 ### Source representation
 
-For raw IR set `Type` and `Bits` to the scalar result type and width, `Imm` to the full function ID, and `Args` to the ordered input IDs. Leave A, B, C and Contract zero. Source passes see the compact calls. Floating-point operations can modify FP status.
+For scalar `OpIntrinsic` rows, set `Type` and `Bits` to the scalar result type and width, `Imm` to the full function ID, and `Args` to the ordered input IDs. Leave A, B, C and Contract zero. Source passes see the compact calls. Floating-point operations can modify FP status.
 
 ## Carryless multiplication
 
@@ -92,9 +92,9 @@ spec := compile.TargetSpec{
 
 The clears execute in program order and carry no result. They are neither memory fences nor secure erasure of logical values. Live values survive, including through spills and reloads. `VZeroUpper` preserves all XMM allocations. The report has no separate upper-lane register class. `VZeroAll` reports XMM0 through XMM15 in `ClobberedFPRegisters()`. The amd64 C convention is System V. A Windows x64 wrapper must preserve the caller's nonvolatile XMM6 through XMM15 when they are clobbered. Targets without amd64 AVX reject either clear. The IR interpreter has no physical register file and preserves all values.
 
-## Tagged crypto functions
+## Crypto functions
 
-Build with `-tags nyanjit_crypto` and import `github.com/nyanjit/nyanjit/backend/intrinsic`. The tag makes the functions available. The selected target CPU profile controls which instructions may execute. A baseline target can use the same source.
+Every build can name, validate and interpret these functions. `ID.Native` describes CPU capabilities. Build with `-tags nyanjit_crypto` to lower the calls to machine code, including portable expansions. Without the tag, lowering returns an error naming the tag that matches `compile.ErrUnsupported` via `errors.Is`.
 
 ```go
 // acc is a 32-bit scalar and word is an 8-, 16-, 32- or 64-bit scalar.

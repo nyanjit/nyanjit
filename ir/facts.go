@@ -210,7 +210,7 @@ func valueUses(p *Program) [][]int {
 // Sign operations are bit manipulation. Integer results do not seed FP homes.
 func floatingIntrinsicResult(i *Instruction) bool {
 	id := intrinsic.ID(i.Imm)
-	return id >= intrinsic.FSin && id <= intrinsic.FProductError || id >= intrinsic.FConvert && id <= intrinsic.FFromUnsigned(64)
+	return id >= intrinsic.FSin && id <= intrinsic.FHypot
 }
 
 func sourceFloatingHomes(p *Program) []bool {
@@ -458,7 +458,7 @@ func hasFloatingArithmetic(p *Program) bool {
 		i := &p.Instructions[index]
 		switch i.Op {
 		case OpIntrinsic:
-			if floatingIntrinsicResult(i) || intrinsic.ID(i.Imm) >= intrinsic.FToSigned(ConversionSaturate, 32) && intrinsic.ID(i.Imm) <= intrinsic.FCompare(FloatUnorderedEqual) {
+			if floatingIntrinsicResult(i) {
 				return true
 			}
 		case OpFAdd, OpFSub, OpFMul, OpFDiv, OpFMA, OpFSqrt, OpFConvert, OpFProductError, OpFFromSigned, OpFFromUnsigned, OpFToSigned, OpFToUnsigned, OpFCompare, OpFMin, OpFMax:

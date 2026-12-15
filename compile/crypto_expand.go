@@ -10,19 +10,6 @@ import (
 
 func nativeCRC(cpu abi.ResolvedCPU) bool { return intrinsic.CRC32C.Native(cpu) }
 
-func isCRC(i *ir.Instruction) bool {
-	return i.Op == ir.OpIntrinsic && intrinsic.ID(i.Imm) == intrinsic.CRC32C
-}
-
-func hasCRC(p *ir.Program) bool {
-	for j := range p.Instructions {
-		if isCRC(&p.Instructions[j]) {
-			return true
-		}
-	}
-	return false
-}
-
 type shaWords [4]int
 type cryptoFeatures struct {
 	cpu    abi.ResolvedCPU

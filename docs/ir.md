@@ -157,7 +157,7 @@ The opcodes, branch conditions and byte orders are defined in package `op`, whic
 
 `OpVZeroUpper` and `OpVZeroAll` are [ordered amd64 AVX register effects](intrinsics.md#avx-register-effects). They have no inputs, result or immediate. Leave all instruction fields except `Op` zero. They preserve logical values and cannot be discarded as unused expressions.
 
-[Inline functions](intrinsics.md) use `OpIntrinsic`, with the full function ID in `Imm` and ordered inputs in `Args`. Packed estimates, carryless multiplication, scalar math, sign operations, floating-point arithmetic, conversions and comparisons are available in every build. Strict scalar Builder calls use this representation. Deferred contraction, explicit FMA and vector operations retain their ordinary IR forms. The `nyanjit_crypto` build adds CRC32C and SHA functions.
+[Inline functions](intrinsics.md) use `OpIntrinsic`, with the full function ID in `Imm` and ordered inputs in `Args`. This representation covers packed estimates, carryless multiplication, portable math, sign operations, CRC32C and SHA. Only lowering CRC32C and SHA requires `nyanjit_crypto`. Floating-point arithmetic, conversions and comparisons use their core opcodes for strict and deferred expressions. The contraction flag remains specific to eligible deferred operations.
 
 ### Conventions
 

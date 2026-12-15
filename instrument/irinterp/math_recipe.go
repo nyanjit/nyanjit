@@ -12,19 +12,6 @@ type mathGraph map[intrinsic.ID][]mathRow
 // Evaluate the original recipe independently of the compiler's remapping.
 // Keep symbol overrides, memory taint and the step limit across child calls.
 func (m *machine) mathIntrinsic(i int, ins *ir.Instruction) error {
-	if k := intrinsic.ID(ins.Imm) - intrinsic.FAdd; k < intrinsic.ID(len(scalarPrimitives)) {
-		row := ir.Instruction{Op: scalarPrimitives[k], Bits: ins.Bits, A: ins.Args[0]}
-		if len(ins.Args) > 1 {
-			row.B = ins.Args[1]
-		}
-		if len(ins.Args) > 2 {
-			row.C = ins.Args[2]
-		}
-		return m.scalar(i, &row)
-	}
-	if row, ok := scalarConversion(ins); ok {
-		return m.scalar(i, &row)
-	}
 	if id := intrinsic.ID(ins.Imm); id >= intrinsic.FNeg && id <= intrinsic.FCopySign {
 		a := m.vals[ins.Args[0]]
 		sign := uint64(1) << (ins.Bits - 1)

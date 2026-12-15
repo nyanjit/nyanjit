@@ -65,7 +65,7 @@ func extensionBit(name string) (uint, bool) {
 	case "ca32":
 		return 11, true
 	case "crc32":
-		return 12, cryptoEnabled
+		return 12, true
 	case "cx16":
 		return 13, true
 	case "d":
@@ -105,11 +105,11 @@ func extensionBit(name string) (uint, bool) {
 	case "popcnt":
 		return 31, true
 	case "sha":
-		return 32, cryptoEnabled
+		return 32, true
 	case "sha1":
-		return 33, cryptoEnabled
+		return 33, true
 	case "sha2":
-		return 34, cryptoEnabled
+		return 34, true
 	case "sse2":
 		return 35, true
 	case "sse3":
@@ -267,10 +267,7 @@ func (p CPUProfile) resolve(architecture string) (CPUProfile, error) {
 		if level == "" {
 			level = "x86-64-v1"
 		}
-		allowed = []string{"pclmulqdq", "sse2", "sse3", "ssse3", "sse4.1", "sse4.2", "cx16", "lahf", "popcnt", "avx", "avx2", "bmi1", "bmi2", "lzcnt", "f16c", "fma", "movbe", "xsave", "avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl"}
-		if cryptoEnabled {
-			allowed = append(allowed, "sha")
-		}
+		allowed = []string{"pclmulqdq", "sse2", "sse3", "ssse3", "sse4.1", "sse4.2", "cx16", "lahf", "popcnt", "avx", "avx2", "bmi1", "bmi2", "lzcnt", "f16c", "fma", "movbe", "xsave", "avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl", "sha"}
 		if level != "x86-64-v1" && level != "x86-64-v2" && level != "x86-64-v3" && level != "x86-64-v4" {
 			return CPUProfile{}, ErrInvalidSpec
 		}
@@ -301,10 +298,7 @@ func (p CPUProfile) resolve(architecture string) (CPUProfile, error) {
 			return CPUProfile{}, ErrInvalidSpec
 		}
 		base = []string{"fp", "neon"}
-		allowed = []string{"fp", "neon", "lse", "pmull", "sve", "sve2"}
-		if cryptoEnabled {
-			allowed = append(allowed, "crc32", "sha1", "sha2")
-		}
+		allowed = []string{"fp", "neon", "lse", "pmull", "sve", "sve2", "crc32", "sha1", "sha2"}
 	case "loong64":
 		if level == "" {
 			level = "la64v1.0"

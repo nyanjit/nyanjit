@@ -14724,3 +14724,13 @@ every path and can interact with flush-to-zero. Quieting on a NaN path
 or allowing pass-through remains an open choice. Preserve behavior
 until decided. Randomized error checks do not establish a universal
 ulp bound.
+
+## 2026-12-15 — One representation for primitive floating-point operations
+
+Retire the 14 duplicate intrinsic declarations. The primitive IR already
+represents these operations and supports deferred contraction. Keeping
+both encodings duplicated decoding, validation and source analysis.
+Keep portable recipes and sign operations as intrinsics. Declare crypto
+IDs in both builds so tools can validate and inspect the same program.
+Gate code generation on the build tag and CPU policy. Range tests reject
+unused and retired IDs, and untagged lowering tests check the error.

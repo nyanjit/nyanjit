@@ -770,23 +770,8 @@ func (e *baselineEngine) operand(id, x int, ins *ir.Instruction) (uint32, error)
 }
 
 func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error {
-	// Single-row scalar intrinsics need no scalarizer or source remapping.
-	// Validate before decoding since a Stream can supply unsealed input.
-	if ins.Op == ir.OpIntrinsic && scalarMath(ins) && !isMath(ins) && !isSign(ins) && !mathMinMax(ins) {
-		c := streamChecker{e: e}
-		if !validIntrinsic(ins, func(x int) ir.Type {
-			if x < 0 || x >= id || x >= len(e.recs) || e.recs[x].lane != 0 {
-				return ir.Type{}
-			}
-			return c.val(x).valueType()
-		}) {
-			return baselineInvalid(id, ins.Op, "invalid scalar intrinsic")
-		}
-		row := primitiveMath(*ins)
-		ins = &row
-	}
 	if isIntrinsic(ins.Op) {
-		if _, ok := carrylessSelector(ins); ok || scalarMath(ins) {
+		if _, ok := carrylessSelector(ins); ok || scalarMath(ins) || !cryptoEnabled && !isEstimate(ins) {
 			return errBaselineVector
 		}
 		if len(ins.Args) < 1 || len(ins.Args) > 3 {

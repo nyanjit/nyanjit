@@ -2991,3 +2991,8 @@ csel: a lead for if-conversion in the baseline engine.
   signed zero, subnormals and the existing rounding guarantees.
 - [x] Cover immediate selection, incoming ABI0 homes, provider-free
   builds, crypto interpretation and optimized dispatch regressions.
+
+### 2026-12-15 — Intrinsic representation
+
+- [x] Use core IR for primitive FP operations and validate the same
+  crypto IDs in both builds. Keep code generation gated.

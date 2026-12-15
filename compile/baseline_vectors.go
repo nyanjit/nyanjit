@@ -79,7 +79,7 @@ func (e *baselineEngine) scalarSegment(seg *ir.Segment, declared int) error {
 // scalarRest returns the rest of seg, from instruction k, scalarized, after
 // the engine met a vector there; block b records it.
 func (e *baselineEngine) scalarRest(seg *ir.Segment, k int, b int32) (*ir.Segment, error) {
-	if e.vectors != nil || e.wholeProgram && (e.check == nil || !scalarMath(&seg.Code[k]) || mathMinMax(&seg.Code[k])) {
+	if e.vectors != nil || e.wholeProgram && (e.check == nil || !scalarMath(&seg.Code[k])) {
 		return nil, baselineUnsupported("vector operation %v", seg.Code[k].Op)
 	}
 	e.startVectors(scalarMath(&seg.Code[k]))
@@ -215,7 +215,7 @@ func (v *baselineVectors) segment(e *baselineEngine, seg *ir.Segment, from int) 
 		id, ins := base+i, &seg.Code[i]
 		// The optimized recorder must still choose vector and CPU-specific
 		// lowering on the whole function, including segments after math.
-		if e.wholeProgram && (ins.IsVector() || batchAScalar(ins.Op) || mathMinMax(ins) || isIntrinsic(ins.Op) && !scalarMath(ins)) {
+		if e.wholeProgram && (ins.IsVector() || batchAScalar(ins.Op) || isIntrinsic(ins.Op) && !scalarMath(ins)) {
 			return nil, baselineUnsupported("vector or target intrinsic after math")
 		}
 		l.boundary[id] = len(v.out.Instructions)

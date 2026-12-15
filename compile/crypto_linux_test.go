@@ -275,7 +275,9 @@ func TestCryptoExecution(t *testing.T) {
 	t.Log(cpuprofile.Host())
 }
 
-func TestCryptoCross(t *testing.T) {
+const testCryptoEnabled = true
+
+func checkCryptoListings(t *testing.T) {
 	for _, arch := range []string{"arm64", "amd64", "386", "ppc64le", "loong64", "riscv64"} {
 		for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
 			for _, arm := range []bool{true, false} {

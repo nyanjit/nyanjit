@@ -119,33 +119,7 @@ func isMath(i *ir.Instruction) bool {
 }
 
 func scalarMath(i *ir.Instruction) bool {
-	return isMath(i) || i.Op == ir.OpIntrinsic && intrinsic.ID(i.Imm) >= intrinsic.FAdd && intrinsic.ID(i.Imm) <= intrinsic.FCompare(ir.FloatUnorderedEqual)
-}
-
-// primitiveMath restores the ordinary scalar form before selection. The
-// caller has validated arity and types. Never mutate borrowed Args.
-func primitiveMath(i ir.Instruction) ir.Instruction {
-	if i.Op == ir.OpIntrinsic && intrinsic.ID(i.Imm) >= intrinsic.FConvert {
-		if row, ok := scalarConversion(&i); ok {
-			return row
-		}
-	}
-	k := intrinsic.ID(i.Imm) - intrinsic.FAdd
-	if i.Op != ir.OpIntrinsic || k >= intrinsic.ID(len(scalarPrimitives)) {
-		return i
-	}
-	i.Op = scalarPrimitives[k]
-	i.Imm = 0
-	i.Type = ir.Type{}
-	i.A = i.Args[0]
-	if len(i.Args) > 1 {
-		i.B = i.Args[1]
-	}
-	if len(i.Args) > 2 {
-		i.C = i.Args[2]
-	}
-	i.Args = nil
-	return i
+	return isMath(i) || isSign(i)
 }
 
 func containsMath(code []ir.Instruction) bool {
@@ -295,11 +269,6 @@ func expandMathSource(p *ir.Program) error {
 		}
 	}
 	return nil
-}
-
-// Scalar min/max follow the same whole-function policy as the core forms.
-func mathMinMax(i *ir.Instruction) bool {
-	return i.Op == ir.OpIntrinsic && (intrinsic.ID(i.Imm) == intrinsic.FMin || intrinsic.ID(i.Imm) == intrinsic.FMax)
 }
 
 func isSign(i *ir.Instruction) bool {

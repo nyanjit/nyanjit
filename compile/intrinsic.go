@@ -27,3 +27,16 @@ func carrylessSelector(i *ir.Instruction) (uint64, bool) {
 	selector := i.Imm - uint64(intrinsic.VCarrylessMul(0, 0))
 	return selector, i.Op == ir.OpIntrinsic && selector < 4
 }
+
+func isCRC(i *ir.Instruction) bool {
+	return i.Op == ir.OpIntrinsic && intrinsic.ID(i.Imm) == intrinsic.CRC32C
+}
+
+func hasCRC(p *ir.Program) bool {
+	for j := range p.Instructions {
+		if isCRC(&p.Instructions[j]) {
+			return true
+		}
+	}
+	return false
+}

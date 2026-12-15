@@ -7,8 +7,6 @@ import (
 	"github.com/nyanjit/nyanjit/ir"
 )
 
-var scalarPrimitives = [...]ir.Opcode{ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFSqrt, ir.OpFMin, ir.OpFMax, ir.OpFProductError}
-
 // Operand indices are local to a bounded recipe. The low two flag
 // bits store arity. The other bits distinguish non-default fields.
 type mathRow struct {

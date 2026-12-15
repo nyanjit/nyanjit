@@ -20,16 +20,14 @@ func detect() {
 		host = detectX86()
 	case "arm64":
 		p := abi.CPUProfile{}
-		if cryptoEnabled {
-			if cpu.ARM64.HasCRC32 {
-				p.Extensions = append(p.Extensions, "crc32")
-			}
-			if cpu.ARM64.HasSHA1 {
-				p.Extensions = append(p.Extensions, "sha1")
-			}
-			if cpu.ARM64.HasSHA2 {
-				p.Extensions = append(p.Extensions, "sha2")
-			}
+		if cpu.ARM64.HasCRC32 {
+			p.Extensions = append(p.Extensions, "crc32")
+		}
+		if cpu.ARM64.HasSHA1 {
+			p.Extensions = append(p.Extensions, "sha1")
+		}
+		if cpu.ARM64.HasSHA2 {
+			p.Extensions = append(p.Extensions, "sha2")
 		}
 		if cpu.ARM64.HasATOMICS {
 			p.Extensions = append(p.Extensions, "lse")

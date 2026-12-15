@@ -1004,7 +1004,7 @@ var errBaselineVectors = unsupportedf("vector program")
 func programHasVectors(p *ir.Program) bool {
 	for i := range p.Instructions {
 		ins := &p.Instructions[i]
-		if ins.Type.Kind == ir.VectorKind || ins.Type.Kind == ir.MaskKind || ins.Op >= ir.OpVLoad && ins.Op <= ir.OpVInsertZero || batchAScalar(ins.Op) || mathMinMax(ins) {
+		if ins.Type.Kind == ir.VectorKind || ins.Type.Kind == ir.MaskKind || ins.Op >= ir.OpVLoad && ins.Op <= ir.OpVInsertZero || batchAScalar(ins.Op) {
 			return true
 		}
 	}

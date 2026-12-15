@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/nyanjit/nyanjit/backend/intrinsic"
 	"github.com/nyanjit/nyanjit/ir"
 )
 
@@ -53,7 +52,7 @@ func (b *Builder) FSqrt(x Value) (Value, error) {
 	if x.expression != nil {
 		return x.FSqrt(), nil
 	}
-	return b.Intrinsic(intrinsic.FSqrt, x)
+	return b.append(instruction{Op: ir.OpFSqrt, A: x.id, Bits: x.Type().LaneBits}), nil
 }
 
 // FConvert converts between binary32 and binary64 floating point bit patterns.
@@ -68,7 +67,7 @@ func (b *Builder) FConvert(x Value, bits uint8) (Value, error) {
 	if x.expression != nil {
 		return x.FConvert(bits), nil
 	}
-	return b.Intrinsic(intrinsic.FConvert, x)
+	return b.append(instruction{Op: ir.OpFConvert, A: x.id, Bits: bits}), nil
 }
 
 // FMA computes x*y+addend with one rounding step. Compilation requires a

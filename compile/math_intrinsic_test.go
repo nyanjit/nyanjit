@@ -272,22 +272,15 @@ func TestMathStreamFallback(t *testing.T) {
 
 func TestScalarArithmeticIntrinsics(t *testing.T) {
 	for _, w := range []uint8{32, 64} {
-		for id := intrinsic.FSin; id <= intrinsic.FProductError; id++ {
+		for id := intrinsic.FSin; id <= intrinsic.FHypot; id++ {
 			arity := 1
 			switch id {
-			case intrinsic.FAtan2, intrinsic.FPow, intrinsic.FHypot, intrinsic.FAdd, intrinsic.FSub, intrinsic.FMul, intrinsic.FDiv, intrinsic.FMin, intrinsic.FMax:
+			case intrinsic.FAtan2, intrinsic.FPow, intrinsic.FHypot:
 				arity = 2
-			case intrinsic.FProductError:
-				arity = 3
+
 			}
 			types := []ir.Type{ir.Scalar(w), ir.Scalar(w), ir.Scalar(w)}
 			result, ok := id.Result(types[:arity]...)
-			if id == intrinsic.FProductError && w == 32 {
-				if ok {
-					t.Fatal("binary32 residual accepted")
-				}
-				continue
-			}
 			if !ok || result != types[0] {
 				t.Fatal(id, w)
 			}
@@ -329,9 +322,7 @@ func TestScalarPrimitiveLowering(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for id, op := range map[intrinsic.ID]ir.Opcode{
-			intrinsic.FAdd: ir.OpFAdd, intrinsic.FSub: ir.OpFSub, intrinsic.FMul: ir.OpFMul, intrinsic.FDiv: ir.OpFDiv, intrinsic.FMin: ir.OpFMin, intrinsic.FMax: ir.OpFMax, intrinsic.FSqrt: ir.OpFSqrt, intrinsic.FProductError: ir.OpFProductError,
-		} {
+		for _, op := range []ir.Opcode{ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMin, ir.OpFMax, ir.OpFSqrt, ir.OpFProductError} {
 			p := productErrorProgram()
 			r := &p.Instructions[3]
 			r.Op = op
@@ -343,24 +334,23 @@ func TestScalarPrimitiveLowering(t *testing.T) {
 			}
 			u, err := compile.Lower(target, p, compile.Func{})
 			if err != nil {
-				t.Fatal(id, err)
+				t.Fatal(op, err)
 			}
 			want, err := u.Listing()
 			if err != nil {
-				t.Fatal(id, err)
+				t.Fatal(op, err)
 			}
-			*r = ir.Instruction{Op: ir.OpIntrinsic, Type: ir.Scalar(64), Bits: 64, Imm: uint64(id), Args: r.Inputs()}
 			sealed, err := ir.SealOwned(p)
 			if err != nil {
-				t.Fatal(id, err)
+				t.Fatal(op, err)
 			}
 			got, err := streamUnit(target, sealed, compile.Func{CheckSegments: true})
 			if err != nil {
-				t.Fatal(id, err)
+				t.Fatal(op, err)
 			}
 			text, err := got.Listing()
 			if err != nil || text != want {
-				t.Fatalf("%v %v: %v\n%s\n%s", id, tier, err, text, want)
+				t.Fatalf("%v %v: %v\n%s\n%s", op, tier, err, text, want)
 			}
 		}
 	}

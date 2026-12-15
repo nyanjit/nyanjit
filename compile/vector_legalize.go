@@ -516,9 +516,6 @@ func (l *vectorLegalizer) compare(bits uint8, condition ir.BranchCondition, a, b
 
 func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 	var inputBuffer [4]int
-	if ins.Op == ir.OpIntrinsic {
-		ins = primitiveMath(ins)
-	}
 	operation := ins.Op
 	selector, carryless := carrylessSelector(&ins)
 	if carryless {

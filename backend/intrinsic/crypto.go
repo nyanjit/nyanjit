@@ -1,13 +1,13 @@
-//go:build nyanjit_crypto
-
 package intrinsic
 
 import "github.com/nyanjit/nyanjit/backend/abi"
 
+const cryptoStart ID = 1
+
 // CRC32C updates a 32-bit accumulator. SHA functions use four 32-bit lanes.
 // The two SHA families follow Intel and Arm lane order respectively.
 const (
-	CRC32C ID = 1 + iota
+	CRC32C ID = cryptoStart + iota
 	SHA1NextE
 	SHA1Msg1
 	SHA1Msg2
@@ -25,6 +25,7 @@ const (
 	SHA256SU0
 	SHA256SU1
 	rounds4
+	cryptoEnd = rounds4 + 4
 )
 
 // SHA1Rounds4 selects Intel SHA1RNDS4 mode 0 through 3. Other modes return zero.
@@ -41,7 +42,7 @@ type function struct {
 	amd64, arm64 string
 }
 
-var functions = [...]function{
+var functions = [cryptoEnd]function{
 	CRC32C:        {"CRC32C", 2, "sse4.2", "crc32"},
 	SHA1NextE:     {"SHA1NextE", 2, "sha", ""},
 	SHA1Msg1:      {"SHA1Msg1", 2, "sha", ""},
@@ -67,7 +68,7 @@ var functions = [...]function{
 
 // Result checks the input signature and returns its result type on success.
 func (id ID) cryptoResult(args ...abi.ValueType) (abi.ValueType, bool) {
-	if id == 0 || id >= ID(len(functions)) || len(args) != functions[id].arity {
+	if id < cryptoStart || id >= cryptoEnd || len(args) != functions[id].arity {
 		return abi.ValueType{}, false
 	}
 	t := abi.ValueType{Kind: abi.VectorKind, Lanes: 4, LaneBits: 32}
@@ -89,7 +90,7 @@ func (id ID) cryptoResult(args ...abi.ValueType) (abi.ValueType, bool) {
 
 // Native reports hardware support in cpu. Lowering policies can still force expansion.
 func (id ID) cryptoNative(cpu abi.ResolvedCPU) bool {
-	if id == 0 || id >= ID(len(functions)) {
+	if id < cryptoStart || id >= cryptoEnd {
 		return false
 	}
 	f := &functions[id]
@@ -103,7 +104,7 @@ func (id ID) cryptoNative(cpu abi.ResolvedCPU) bool {
 }
 
 func (id ID) cryptoName() string {
-	if id > 0 && id < ID(len(functions)) {
+	if id >= cryptoStart && id < cryptoEnd {
 		return functions[id].name
 	}
 	return ""

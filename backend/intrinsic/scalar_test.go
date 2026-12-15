@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/nyanjit/nyanjit/backend/abi"
-	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 func TestScalarNative(t *testing.T) {
@@ -13,16 +12,11 @@ func TestScalarNative(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for id := FSin; id <= FProductError; id++ {
-			want := id >= FAdd && id <= FSqrt || id == FProductError && arch != "386" && arch != "amd64"
-			if id.Native(cpu) != want {
+		for id := FSin; id <= FHypot; id++ {
+			if id.Native(cpu) {
 				t.Fatal(arch, id)
 			}
 		}
-	}
-	cpu, err := (abi.CPUProfile{Extensions: []string{"fma"}}).Resolved("amd64")
-	if err != nil || !FProductError.Native(cpu) {
-		t.Fatal(err)
 	}
 }
 
@@ -48,22 +42,4 @@ func TestScalarSelectors(t *testing.T) {
 	check(FNeg, 32, x)
 	check(FAbs, 64, y)
 	check(FCopySign, 32, x, x)
-	check(FConvert, 64, x)
-	for _, w := range []uint8{32, 64} {
-		check(FFromSigned(w), w, x)
-		check(FFromUnsigned(w), w, y)
-		for _, s := range []op.ConversionSemantics{op.ConversionSaturate, op.ConversionNative} {
-			check(FToSigned(s, w), w, y)
-			check(FToUnsigned(s, w), w, x)
-		}
-	}
-	for c := op.FloatEqual; c <= op.FloatUnorderedEqual; c++ {
-		check(FCompare(c), 64, y, y)
-		if _, ok := FCompare(c).Result(x, y); ok {
-			t.Fatal(c)
-		}
-	}
-	if FCompare(255) != 0 || FToSigned(255, 32) != 0 || FToUnsigned(255, 64) != 0 || FFromUnsigned(16) != 0 || FFromSigned(0) != 0 {
-		t.Fatal("accepted invalid selector")
-	}
 }

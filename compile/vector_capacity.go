@@ -30,10 +30,6 @@ func (l *vectorLegalizer) instructionCapacity() int {
 	var inputs [4]int
 	for i := range l.source.Instructions {
 		ins := &l.source.Instructions[i]
-		if ins.Op == ir.OpIntrinsic {
-			primitive := primitiveMath(*ins)
-			ins = &primitive
-		}
 		operation := ins.Op
 		if _, ok := carrylessSelector(ins); ok {
 			operation = carrylessOp

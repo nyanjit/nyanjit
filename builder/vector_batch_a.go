@@ -3,7 +3,6 @@ package builder
 import (
 	"fmt"
 
-	"github.com/nyanjit/nyanjit/backend/intrinsic"
 	"github.com/nyanjit/nyanjit/ir"
 )
 
@@ -66,12 +65,6 @@ func (b *Builder) pairwise(name string, operation op, float bool, x, y Value) (V
 	}
 	if t.Kind == ir.VectorKind {
 		return b.append(instruction{Op: operation, Type: t, Bits: t.LaneBits, A: x.id, B: y.id}), nil
-	}
-	if operation == ir.OpFMin {
-		return b.Intrinsic(intrinsic.FMin, x, y)
-	}
-	if operation == ir.OpFMax {
-		return b.Intrinsic(intrinsic.FMax, x, y)
 	}
 	return b.append(instruction{Op: operation, Bits: t.LaneBits, A: x.id, B: y.id}), nil
 }
