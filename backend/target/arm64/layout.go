@@ -449,7 +449,7 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 		}
 		return 4
 	case machine.OpCompareRegister:
-		if ins.Comparison > machine.CompareUnsigned || ins.Bits != 0 && ins.Bits != 32 && ins.Bits != 64 {
+		if !validCompareShift(ins) || ins.Comparison > machine.CompareUnsigned || ins.Bits != 0 && ins.Bits != 32 && ins.Bits != 64 {
 			return 0
 		}
 		return 4

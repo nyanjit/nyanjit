@@ -83,7 +83,7 @@ var operandFields = [...]operandField{
 	machine.OpFrameEnter:       fieldImm | fieldCallArea,
 	machine.OpFrameLeave:       fieldImm,
 	machine.OpCompareImmediate: fieldA | fieldImm | fieldBits | fieldComparison,
-	machine.OpCompareRegister:  fieldsAB | fieldBits | fieldComparison,
+	machine.OpCompareRegister:  fieldsAB | fieldBits | fieldComparison | fieldArithmetic | fieldImm,
 	machine.OpJump:             fieldImm,
 	machine.OpJumpIf:           fieldImm | fieldCondition | fieldLong,
 	machine.OpBranchZero:       fieldA | fieldImm | fieldBits | fieldCondition | fieldLong,
@@ -281,6 +281,9 @@ func validVisitFields(i *machine.Instruction) bool {
 			return false
 		}
 	case machine.OpCompareImmediate, machine.OpCompareRegister:
+		if i.Op == machine.OpCompareRegister && !validCompareShift(*i) {
+			return false
+		}
 		if i.Comparison > machine.CompareUnsigned {
 			return false
 		}

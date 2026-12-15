@@ -14830,3 +14830,90 @@ uses raw OpAddScaled with indices 3 and 5 for 64- and 32-bit loads,
 respectively. Compare both tiers with irinterp. Removing only the
 constant-index guard in foldsIntoNext changed the optimized result
 from 0x101010103031303 to 0x11010000000000. Baseline stayed correct.
+
+## 2026-12-15 — Optimized ARM64 checked word arithmetic
+
+The materialized Builder.Overflow predicate has ordinary integer
+operations. Recognize the adjacent XOR, XOR, AND, zero comparison with
+overflowLeaf and require dead intermediates and an uninterrupted
+physical sequence. Mark the actual Add/Sub for NZCV and use CSET VS
+(or VC for the inverse). A single-use 64-bit arithmetic right shift
+can feed CMP directly. A plain STR can precede the returned CSET when
+it reads neither a displaced boolean nor its cast. The returned bit
+survives unsigned casts. Shared intermediates, other flag writers,
+Harden and the baseline tier retain their ordinary paths.
+
+For a three-block decision with a single comparison and only two
+register return moves, use CSEL. Keep both moves' input registers live
+at the decision. Exclude effects, compound predicates, stubs, async
+scopes and checkpoints. This is a size and unpredictable-branch win
+with a real latency cost on a predictable recurrence.
+
+checked_word.c with nyancc -std=gnu23 -fgnuc-version=1.0.0 -c against
+ca4e266, excluding alignment. The current frontend branches directly
+for use_product. Its older materialized form used ten instructions.
+
+| Function | Control | Trial | GCC -O2 | Clang 18 -O2 |
+| --- | ---: | ---: | ---: | ---: |
+| add | 10 | 5 | 5 | 6 |
+| sub | 10 | 5 | 5 | 6 |
+| mul | 9 | 7 | 7 | 8 |
+| use_product | 9 | 5 | 8 | 5 |
+
+Core 5, process CPU ns/call, shared heavy.lock. The original driver
+ran 50 million calls per process, 20 rotated samples. Both integers
+matched for all builds. The remaining probes used 30 million calls
+and ten rotated and reversed samples. Paired changes use median ratios.
+
+| Workload | Control | Trial | GCC | Clang | Change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Dependent mul | 1.9437 | 1.9458 | 1.9425 | 1.9294 | +0.07% |
+| Same address add | 1.6686 | 1.7240 | 1.7243 | 1.7060 | +3.3% |
+| Same address sub | 1.6173 | 1.7227 | 1.7219 | 1.5808 | +6.5% |
+| 256 addresses add | 0.6024 | 0.5147 | 0.5147 | 0.5148 | -14.6% |
+| 256 addresses sub | 0.6426 | 0.5142 | 0.6428 | 0.6427 | -20.0% |
+| Predictable use_product recurrence | 0.9321 | 1.8098 | 0.8892 | 1.8075 | +93.8% |
+| Mixed overflow use_product | 3.0041 | 1.6698 | 3.5990 | 1.6753 | -44.4% |
+
+Independent probes include driver loop costs. The recurrence and
+mixed probes differ in dependency and predictability. A hand-coded
+shifted CMP with a branch took 0.8401 and 3.6039 ns respectively.
+Materializing CSET before STR and copying to X0 took 1.7208 / 1.7174
+ns on same-address add/sub, leaving most of the slowdown.
+
+The int128 C oracle checked overflow, stores and fallback values on
+100,169 inputs. Native differential tests cover edge values against
+irinterp, including shared XOR/ASR, clobbered flags, compound tests
+and a store on only one arm. Root, compile, compile/scenariofuzz,
+builder, backend/target, backend/target/arm64 and backend/machine
+passed. The focused race and combined allocation-check/scratch-poison
+runs passed. The approved CMP row is the only FORMS change.
+
+Standard SQLite 3.54.1 disables these builtins. sqlite3VdbeExec was
+byte-identical (37,808 bytes, 1,409 SP-based accesses). One ASR in
+sqlite3VdbeMemSetStr disappeared and object text including alignment
+fell by 16 bytes. The verified seven-set size-80 output matched GCC.
+The reload at object offset 0x6760c is a join for helper returns and
+arithmetic paths. The helper calls receive the address of [sp,#32].
+The preceding STR alone cannot justify removal. Another slot at
+[sp,#1072] had 115 static loads and five stores, often feeding a
+stride-56 MADD. An isolated trial giving loop dispatch Vars the last
+callee-saved GP register increased SP-based accesses to 1,602 and
+slowed size-80 CPU time from 3.5962 to 3.6399 s (eight alternating
+pairs, +1.20% paired). Reject this change.
+
+## 2026-12-15 — ARM64 checked returns under review
+
+The section above describes the original trial. Automatic CSEL on
+return diamonds is now disabled in production. Only an unexported
+test hook can enable it. The branch and explicit Select forms can
+produce the same bytes as the earlier latency and throughput controls.
+A single static decision cannot distinguish these callers. Keep the
+flag and store changes independent of return selection.
+
+The previous tests missed three faulty rewrites. Both positions of a
+live shifted arm now need the ASR result. Short-circuit AND and OR can
+leave an earlier jump into a removed arm, so inspect the listing before
+execution. XOR of a materialized overflow bit after STR must survive
+the return move optimization. Each corresponding single-guard deletion
+failed in the new tests. Untouched code passed all three cases.

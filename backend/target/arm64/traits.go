@@ -22,6 +22,10 @@ func (p Policy) Integer128Result() ([2]backend.Register, bool) {
 	return [2]backend.Register{0, 1}, p.ABIFlavor() == abi.C
 }
 
+func validCompareShift(i machine.Instruction) bool {
+	return i.Arithmetic == 0 && i.Imm == 0 || i.Arithmetic == op.OpShiftRightArithmetic && i.Bits == 64 && i.Imm < 64
+}
+
 // Compare consumes a comparison whose scalar operands have already been
 // normalized to the comparison width: 64 bits (Bits 0 or 64), or 32 bits,
 // which compares the registers' low words as 32-bit values.
@@ -30,6 +34,15 @@ func (e *ByteAssembler) Compare(ins machine.Instruction) error {
 		return e.err
 	}
 
+	if ins.Op == machine.OpCompareRegister {
+		if !validCompareShift(ins) {
+			return machine.ErrUnsupportedOperation
+		}
+		if ins.Arithmetic == op.OpShiftRightArithmetic {
+			e.words = append(e.words, 0xeb80001f|uint32(ins.B)<<16|uint32(ins.Imm)<<10|uint32(ins.A)<<5)
+			return nil
+		}
+	}
 	if ins.Bits != 0 && ins.Bits != 32 && ins.Bits != 64 {
 		return machine.ErrUnsupportedOperation
 	}
@@ -68,7 +81,11 @@ func (e *TextAssembler) Compare(ins machine.Instruction) error {
 	if ins.Op == machine.OpCompareImmediate {
 		e.CompareImmediate(ins.A, int64(ins.Imm))
 	} else if ins.Op == machine.OpCompareRegister {
-		e.CompareRegister(ins.A, ins.B)
+		if ins.Arithmetic == op.OpShiftRightArithmetic {
+			e.line("cmp %s, %s, asr #%d", registerName(xnOrZR, uint32(ins.A), 64), registerName(xnOrZR, uint32(ins.B), 64), ins.Imm)
+		} else {
+			e.CompareRegister(ins.A, ins.B)
+		}
 	} else {
 		return machine.ErrUnsupportedOperation
 	}

@@ -63,7 +63,8 @@ func compareSetPlan(c op.BranchCondition, w uint8, d, a, b backend.Register) ([]
 
 // cset encodes CSET Wd, c, which is CSINC Wd, WZR, WZR with the inverse code.
 func cset(d backend.Register, c op.BranchCondition) uint32 {
-	return 0x1a9f07e0 | (integerConditionCodes[c]^1)<<12 | uint32(d)
+	code, _ := branchConditionCode(c)
+	return 0x1a9f07e0 | (code^1)<<12 | uint32(d)
 }
 
 // CompareSet implements OpCompareSet: W d is 1 when the w-bit integers in a
@@ -148,11 +149,11 @@ func branchConditionName(c op.BranchCondition) string {
 	return conditionMnemonics[code]
 }
 
-// SetCondition sets W d to 1 when the flags satisfy integer condition c, and
+// SetCondition sets W d to 1 when the flags satisfy condition c, and
 // to 0 otherwise: CSET Wd, c (CSINC Wd, WZR, WZR with the inverse code), 4
-// bytes. It reads NZCV and writes only d; a Compare sets the flags first.
+// bytes. It reads NZCV and writes only d; arithmetic or a comparison sets the flags first.
 func (e *ByteAssembler) SetCondition(c op.BranchCondition, d backend.Register) {
-	if !e.require(c <= op.BranchAbove && validGeneralRegisters(d)) {
+	if !e.require(validBranchCondition(c) && validGeneralRegisters(d)) {
 		return
 	}
 	e.words = append(e.words, cset(d, c))
@@ -162,5 +163,5 @@ func (e *TextAssembler) SetCondition(c op.BranchCondition, d backend.Register) {
 	if !e.valid(func(enc *ByteAssembler) { enc.SetCondition(c, d) }) {
 		return
 	}
-	e.line("cset %s, %s", registerName(xnOrZR, uint32(d), 32), conditionMnemonics[integerConditionCodes[c]])
+	e.line("cset %s, %s", registerName(xnOrZR, uint32(d), 32), branchConditionName(c))
 }

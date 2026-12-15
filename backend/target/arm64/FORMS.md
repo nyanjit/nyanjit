@@ -305,6 +305,7 @@ an immediate `Compare` for an integer compare value with a constant operand.
 | `OpCompareImmediate` | `A=0 Imm=1 Bits=32` | 4 | CMP WA, #Imm (SUBS WZR): A's low 32 bits as a 32-bit value, signed conditions as two's complement. A negative Imm uses CMN, and the shifted form is as at 64 bits. |
 | `OpCompareImmediate` | `A=0 Imm=1 Bits=16` | rejected | Bits is 0, 32 or 64. Normalize narrower operands first. |
 | `OpCompareRegister` | `A=0 B=1 Cmp=Unsigned` | 4 | CMP A, B (SUBS XZR, 64-bit). Bits is 0, 32 or 64. |
+| `OpCompareRegister` | `A=0 B=1 Bits=64 Arith=OpShiftRightArithmetic Imm=63` | 4 | CMP X0, X1, ASR #63. Imm is the shift (0 through 63). |
 | `OpCompareRegister` | `A=0 B=1 Bits=32 Cmp=Signed` | 4 | CMP WA, WB (SUBS WZR): the low 32 bits compared as 32-bit values. |
 | `OpCompareRegister` | `A=0 B=1 Bits=16` | rejected | Bits is 0, 32 or 64. |
 | `OpCompareSet` | `A=0 B=1 C=2 Bits=64 Cond=Less` | 8 | A = 1 when the Bits-wide integers in B and C satisfy Cond, else 0 (zero-extended W): CMP Xb, Xc (Wb, Wc below 64 bits), then CSET Wa, cond. Equality and unsigned conditions compare zero-extended narrow operands at 32 bits. A may alias B or C. Writes NZCV. |

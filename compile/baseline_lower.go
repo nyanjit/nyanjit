@@ -23,7 +23,7 @@ const (
 	pkReload                  // a <- slot imm
 	pkOp                      // IR operation sub at width w: a <- b, c, d (and imm)
 	pkOpImm                   // IR operation sub with a folded constant operand: a <- b, imm
-	pkCmp                     // flags <- b ? c
+	pkCmp                     // flags <- b ? c (arm64: c ASR imm when imm is nonzero)
 	pkCmpImm                  // flags <- b ? imm
 	pkJump                    // to label imm
 	pkJumpIf                  // to label imm if condition sub
@@ -307,6 +307,9 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 	}
 	if r.op == ir.OpCompare && a.out == &a.main {
 		e.noteCompare(i, r, dst, src)
+		if r.bits == 64 && e.optimizeARM64() {
+			e.arm64CompareValue(i, r, k)
+		}
 	}
 	// Expansions may use the scratch registers; the report says so.
 	a.flags = true
@@ -1070,6 +1073,9 @@ func (e *baselineEngine) terminate(b int32) error {
 		} else {
 			e.addMove(int16(e.m.results[0]), blk.result)
 			e.resolveMoves()
+			if e.optimizeARM64() {
+				e.arm64ReturnCondition()
+			}
 			e.signExtendResult(e.m.results[0])
 		}
 		if a.next >= 0 {

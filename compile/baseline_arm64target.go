@@ -695,6 +695,9 @@ func arm64EncodeOne(e *baselineEngine, a arm64Encoder, p *bPhys, pc int, labels 
 	case pkBarrier, pkClamp:
 		return arm64EncodeHarden(a, p)
 	case pkCmp:
+		if p.imm != 0 {
+			return a.Compare(machine.Instruction{Op: machine.OpCompareRegister, Bits: 64, A: breg(p.b), B: breg(p.c), Arithmetic: op.OpShiftRightArithmetic, Imm: p.imm})
+		}
 		if p.d == bWordCompare {
 			return a.Compare(machine.Instruction{Op: machine.OpCompareRegister, Bits: 32, A: breg(p.b), B: breg(p.c)})
 		}

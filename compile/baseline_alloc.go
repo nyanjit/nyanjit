@@ -10,6 +10,9 @@ import (
 	"github.com/nyanjit/nyanjit/ir"
 )
 
+// Only the compile tests can opt in to replacing return branches with CSEL.
+var testARM64SelectReturn func(*baselineEngine)
+
 // bVal is a value's allocation state (16 bytes).
 type bVal struct {
 	next  uint32 // next use in the current block, farUse, or noValue
@@ -438,6 +441,9 @@ func (e *baselineEngine) allocate() error {
 		if err := e.allocateBlock(b); err != nil {
 			return err
 		}
+	}
+	if testARM64SelectReturn != nil && len(e.blocks) == 3 && e.optimizeARM64() {
+		testARM64SelectReturn(e)
 	}
 	if a.reordered {
 		return e.spliceBlocks()

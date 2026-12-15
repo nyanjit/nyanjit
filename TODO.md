@@ -3022,3 +3022,10 @@ csel: a lead for if-conversion in the baseline engine.
   delta and measure compilation separately from execution.
 - [x] Check raw constant indices at scales four and eight against
   irinterp. Verify that removing the constant-index guard fails the test.
+
+### 2026-12-15 — Optimized ARM64 checked word arithmetic
+
+- [x] Reuse Add/Sub overflow flags for materialized predicates, fold
+  a single-use arithmetic shift into CMP, preserve result stores and
+  select simple register returns. Test shared values, clobbers and
+  side effects. Measure both predictable and mixed overflow inputs.
