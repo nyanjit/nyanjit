@@ -89,12 +89,25 @@ func (s *baselineStack) check(e *baselineEngine) error {
 	return checkStackAreas(s.areas, nil, e.options)
 }
 
+// zeroPairs counts the prefix reachable with SP-relative STP. The
+// platform frame header also consumes part of its signed offset range.
+func (s *baselineStack) zeroPairs(e *baselineEngine) int {
+	if !e.optimizeARM64() {
+		return 0
+	}
+	n := 0
+	for slot := s.first; slot+1 < s.slots-s.record && arm64PairFits(e, uint64(slot)); slot += 2 {
+		n++
+	}
+	return n
+}
+
 // zeroRecords is the number of prologue records that zero the areas.
-func (s *baselineStack) zeroRecords() int {
+func (s *baselineStack) zeroRecords(e *baselineEngine) int {
 	if s.slots-s.record == s.first {
 		return 0
 	}
-	return 1 + int(s.slots-s.record-s.first)
+	return 1 + int(s.slots-s.record-s.first) - s.zeroPairs(e)
 }
 
 // zero appends the records that zero every area slot through the transit
@@ -104,7 +117,12 @@ func (s *baselineStack) zero(e *baselineEngine, add func(bPhys)) {
 		return
 	}
 	add(bPhys{k: pkConst, a: e.m.transit, w: 64})
-	for slot := s.first; slot < s.slots-s.record; slot++ {
+	slot := s.first
+	for range s.zeroPairs(e) {
+		add(bPhys{k: pkSpillPair, a: e.m.transit, b: e.m.transit, w: 64, imm: uint64(slot)})
+		slot += 2
+	}
+	for ; slot < s.slots-s.record; slot++ {
 		add(bPhys{k: pkSpill, a: e.m.transit, w: 64, imm: uint64(slot)})
 	}
 }

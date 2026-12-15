@@ -388,7 +388,7 @@ func (e *baselineEngine) allocate() error {
 	a.main, a.stubs, a.declStores = a.main[:0], a.stubs[:0], a.declStores[:0]
 	// The prologue goes in front of the body without moving it: finish
 	// writes it at the end of this reserve.
-	a.reserve = 1 + bits.OnesCount64(e.m.saved) + e.stack.zeroRecords()
+	a.reserve = 1 + bits.OnesCount64(e.m.saved) + e.stack.zeroRecords(e)
 	if splitManaged(&e.options) {
 		// The entry's label and the stack check of the split prologue.
 		a.reserve += 2

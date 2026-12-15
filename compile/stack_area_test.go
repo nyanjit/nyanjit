@@ -6,6 +6,7 @@ import (
 	"math"
 	"regexp"
 	"runtime"
+	"strings"
 	"testing"
 	"unsafe"
 
@@ -61,6 +62,7 @@ func pointerBits(arch string) uint8 {
 // without one, on every target and tier; native code reads them as zero on
 // every entry, although the previous call wrote them.
 func TestStackAreaPlacement(t *testing.T) {
+	t.Run("zero pairs", stackZeroPairs)
 	if runtime.GOOS == "linux" {
 		t.Run("entry", stackEntryLoops)
 	}
@@ -583,5 +585,51 @@ func stackEntryLoops(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Check both sides of the STP offset limit and odd tails. Each store
+// must continue exactly where the preceding one ended.
+func stackZeroPairs(t *testing.T) {
+	// Workspace pairs use X8 without a frame header. Hardening keeps
+	// independent stores even when the pair would fit.
+	for _, harden := range []bool{false, true} {
+		text, err := lowerListing(stackProgram(t, 64, 65, 8), compile.TargetSpec{Architecture: "arm64", Tier: compile.TierOptimized}, compile.Func{ABI: abi.C, Harden: harden})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := 32
+		if harden {
+			want = 0
+		}
+		if got := strings.Count(text, "stp X16, X16, [X8,"); got != want {
+			t.Fatalf("workspace harden=%v: %d pairs, want %d\n%s", harden, got, want, text)
+		}
+	}
+	for _, words := range []int{1, 2, 3, 61, 62, 63, 64, 65, 124} {
+		for _, tier := range stackTiers {
+			f := compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
+			text, err := lowerListing(stackProgram(t, 64, words, 8), compile.TargetSpec{Architecture: "arm64", Tier: tier}, f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next := 16
+			for _, line := range strings.Split(text, "\n") {
+				if !strings.Contains(line, "str X16, [SP,") && !strings.Contains(line, "stp X16, X16, [SP,") {
+					continue
+				}
+				width, op := 8, "str X16,"
+				if tier == compile.TierOptimized && next <= 504 && next+16 <= 16+8*words {
+					width, op = 16, "stp X16, X16,"
+				}
+				if !strings.Contains(line, fmt.Sprintf("%s [SP, #%d]", op, next)) {
+					t.Fatalf("%d words, tier %d: expected %s at %d, got %s", words, tier, op, next, line)
+				}
+				next += width
+			}
+			if next != 16+8*words {
+				t.Fatalf("%d words: end %d\n%s", words, next, text)
+			}
+		}
 	}
 }

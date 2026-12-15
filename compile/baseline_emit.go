@@ -262,7 +262,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	if frame > 0 {
 		start--
 	}
-	start -= e.calleeSaves(nil, pkSpill, saved, uint64(saveBase)) + e.stack.zeroRecords()
+	start -= e.calleeSaves(nil, pkSpill, saved, uint64(saveBase)) + e.stack.zeroRecords(e)
 	var split baselineSplit
 	if splitManaged(&e.options) {
 		// The entry's label and the stack check (split_prologue.go).
