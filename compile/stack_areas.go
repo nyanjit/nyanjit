@@ -121,6 +121,48 @@ func (l *vectorLegalizer) prepareStack() {
 	l.stack = s
 }
 
+// placeStackZero assigns the leading zero stores to a block. With no
+// parameters the original entry may also be a loop target. Give the
+// stores their own entry in that case, keeping every original label
+// (including aliases) on the first source instruction.
+func placeStackZero(c *ir.Control) {
+	first := 0
+	for c.Steps[first].IsLabel {
+		first++
+	}
+	entry := make([]bool, len(c.Labels))
+	for _, label := range c.Steps[:first] {
+		entry[label.Label] = true
+	}
+	for i := first; i < len(c.Steps); i++ {
+		step := &c.Steps[i]
+		if step.IsLabel {
+			continue
+		}
+		hit := false
+		switch step.Term {
+		case ir.TermJump:
+			hit = entry[step.To]
+		case ir.TermBranch, ir.TermAccess:
+			hit = entry[step.To] || entry[step.Other]
+		case ir.TermSwitch:
+			hit = entry[step.To]
+			for _, label := range step.Cases {
+				hit = hit || entry[label]
+			}
+		}
+		if hit {
+			label := resultLabel(c, nil)
+			c.Steps = append([]ir.ControlStep{
+				{IsLabel: true, Label: label},
+				{Term: ir.TermJump, To: c.Steps[0].Label, End: c.Steps[first].Start},
+			}, c.Steps...)
+			return
+		}
+	}
+	c.Steps[first].Start = 0
+}
+
 // zeroStack stores zero to every stack slot. Each base address covers 256
 // slots, so every store's displacement folds on every target. The last
 // slot gets an address of its own: the optimized tier sizes the frame from

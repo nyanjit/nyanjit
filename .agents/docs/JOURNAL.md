@@ -14734,3 +14734,45 @@ Keep portable recipes and sign operations as intrinsics. Declare crypto
 IDs in both builds so tools can validate and inspect the same program.
 Gate code generation on the build tag and CPU policy. Range tests reject
 unused and retired IDs, and untagged lowering tests check the error.
+
+## 2026-12-15 — Stack-area initialization on entry loops
+
+The vector legalizer mapped the first segment back to instruction zero.
+An incoming edge to its label therefore ran the stack clears again,
+including for scalar programs using FMin or forced SSA. Splitting off
+the clears only when an edge targets a leading label keeps entry loops
+legal and leaves other listings unchanged. Entry parameters already
+exclude incoming edges. A two-iteration test uses an external toggle
+so the old compiler returns zero instead of hanging on the area counter.
+
+The supplied entry matrix passed all 64 native arm64 and emulated amd64
+cases. Forced SSA and Online scenariofuzz completed. Across six targets
+the targeted listing probe changed 78 of 192 rows, all parameterless
+entry loops taking the legalizer. The 578,856 scenario rows and 81,000
+generated rows retained their listings.
+
+Fixed dispatch fragments missed truncated division and store immediates
+and a non-constant operand in a nested FP test. Varying the upper half
+and using the input sign bit caught all three independent mutations
+against irinterp. Crypto ID validation now runs without the build tag.
+Use the existing unsupportedError for unavailable lowering so the error
+still matches ErrUnsupported without blaming the execution platform.
+
+Rejecting incoming edges in validation would reject legal parameterless
+loops. The compiler owns the initialization and therefore separates it
+from the original labels. The first execution test missed switch, alias,
+Other and raw jump faults. The extended differential matrix kills all
+four mutations. The fault-edge check inspects the graph without a signal.
+The neighbouring division, high-half store and nested comparison faults
+are covered by execution tests. Short allocation profiles did not isolate
+the cause of the remaining optimized SHA-256 Prepare difference.
+
+## 2026-12-15 — Stack-area entry regression coverage
+
+The branch-only scenario missed reinitialization when a different edge
+returned to the first label. Builder.Jump can populate a branch's Other
+edge, so replace a dedicated switch in a cloned program to exercise a
+true TermJump. A separate pinned lap counter bounds wrong-code runs.
+Omitting jump, switch, Other or alias handling now fails execution.
+A TermAccess can target entry only via its fault edge. Validate the
+fault table and test the split directly without generating a signal.

@@ -5,7 +5,9 @@ package scenariofuzz
 import (
 	"fmt"
 	"math"
+	"runtime"
 	"testing"
+	"unsafe"
 
 	n "github.com/nyanjit/nyanjit"
 	"github.com/nyanjit/nyanjit/backend/abi"
@@ -88,12 +90,19 @@ func dispatchScenarios(t *testing.T) {
 		}
 		for cond := ir.FloatEqual; cond <= ir.FloatUnorderedEqual; cond++ {
 			for _, inner := range []ir.BranchCondition{ir.BranchEqual, ir.BranchNotEqual} {
-				for _, k := range []uint64{0, 1, 2} {
+				// A sign bit is also 0 or 1, but unlike a literal it varies at runtime.
+				for _, k := range []int{0, 1, 2, -1} {
 					for _, outer := range []ir.BranchCondition{ir.BranchEqual, ir.BranchNotEqual} {
 						check(fmt.Sprintf("fp/%d/%v/%v/%d/%v", width, cond, inner, k, outer), func(b *n.Builder) {
 							x := b.CastUnsigned(b.Param(), width)
 							f := b.FCompare(x, cond, b.ConstBits(width, 0))
-							v := b.CastUnsigned(b.CompareValue(f, inner, b.ConstBits(width, k)), 32)
+							var rhs n.Value
+							if k < 0 {
+								rhs = b.ShiftRight(x, width-1)
+							} else {
+								rhs = b.ConstBits(width, uint64(k))
+							}
+							v := b.CastUnsigned(b.CompareValue(f, inner, rhs), 32)
 							yes := b.NewLabel()
 							b.Branch(b.CompareImmediate(v, outer, 0), yes)
 							b.Return(b.Const(11))
@@ -105,9 +114,20 @@ func dispatchScenarios(t *testing.T) {
 			}
 		}
 	}
-	for _, d := range []uint64{1, 3, ^uint64(0)} {
+	// Both identity checks must inspect the entire 64-bit constant.
+	for _, high := range []uint64{1 << 32, 1 << 63, 0xffffffff00000000} {
+		for _, v := range []uint64{high, high | 1} {
+			check(fmt.Sprintf("store/%#x", v), func(b *n.Builder) {
+				x := b.Param()
+				a := n.StackData[uint64](b).Addr()
+				b.Store64(a, b.Const(v))
+				b.Return(b.Add(b.Load64(a), x))
+			}, 1, 37)
+		}
+	}
+	for _, d := range []uint64{1, 3, ^uint64(0), 1 << 32, 1<<32 | 1, 1 << 63, 1<<63 | 1, 0xffffffff00000000, 0xffffffff00000001} {
 		for _, op := range []func(*n.Builder, n.Value, n.Value) n.Value{(*n.Builder).Div, (*n.Builder).DivSigned, (*n.Builder).Rem, (*n.Builder).RemSigned} {
-			check(fmt.Sprintf("divide/%d", d), func(b *n.Builder) { x := b.Param(); b.Return(op(b, x, b.Const(d))) }, 37, ^uint64(8))
+			check(fmt.Sprintf("divide/%d", d), func(b *n.Builder) { x := b.Param(); b.Return(op(b, x, b.Const(d))) }, 37, 1<<40, ^uint64(8))
 		}
 	}
 	check("mixed", func(b *n.Builder) {
@@ -128,6 +148,23 @@ func dispatchScenarios(t *testing.T) {
 		b.Store16(area, b.ConstBits(16, 0))
 		b.Return(b.Add(b.Load64(area), y))
 	}, 37)
+	// The external bit toggles twice per invocation, even if a broken
+	// legalizer clears the area again on the back edge. FMin takes the
+	// legalization path without requiring a vector-capable target.
+	toggle := onHeap(new(uint32))
+	check("entry-min", func(b *n.Builder) {
+		top := b.NewLabel()
+		b.Bind(top)
+		area := n.StackData[uint64](b).Addr()
+		previous := b.Load64(area)
+		b.Store64(area, b.Const(math.Float64bits(37)))
+		ptr := b.ConstNative(uint64(uintptr(unsafe.Pointer(toggle))))
+		bit := b.Load32(ptr)
+		b.Store32(ptr, b.Xor(bit, b.ConstBits(32, 1)))
+		b.Branch(b.IsZero(bit), top)
+		b.Return(b.FMin(previous, previous))
+	})
+	runtime.KeepAlive(toggle)
 	check("entry", func(b *n.Builder) {
 		top := b.NewLabel()
 		b.Bind(top)

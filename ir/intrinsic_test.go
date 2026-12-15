@@ -1,5 +1,3 @@
-//go:build nyanjit_crypto
-
 package ir
 
 import (

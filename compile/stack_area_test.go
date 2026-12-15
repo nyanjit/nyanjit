@@ -3,14 +3,17 @@ package compile_test
 import (
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"runtime"
 	"testing"
+	"unsafe"
 
 	"github.com/nyanjit/nyanjit"
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/backend/goregister"
 	"github.com/nyanjit/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/instrument/irinterp"
 	"github.com/nyanjit/nyanjit/ir"
 )
 
@@ -58,6 +61,9 @@ func pointerBits(arch string) uint8 {
 // without one, on every target and tier; native code reads them as zero on
 // every entry, although the previous call wrote them.
 func TestStackAreaPlacement(t *testing.T) {
+	if runtime.GOOS == "linux" {
+		t.Run("entry", stackEntryLoops)
+	}
 	for _, arch := range stackArchitectures {
 		for _, tier := range stackTiers {
 			bits := pointerBits(arch)
@@ -476,4 +482,106 @@ func atDepth(depth int, f func()) {
 	}
 	atDepth(depth-1, f)
 	runtime.KeepAlive(&pad)
+}
+
+// Parameterless entry loops with a stack-area counter. A heap guard caps
+// the laps at 10, so a re-zeroing bug returns a wrong count, not a hang.
+func stackEntryProgram(t *testing.T, kind string, guard, sink *uint64) *ir.SealedProgram {
+	b := nyanjit.NewBuilder()
+	top := b.NewLabel()
+	b.Bind(top)
+	back := top
+	if kind == "alias" {
+		back = b.NewLabel()
+		b.Bind(back)
+	}
+	area := nyanjit.StackData[uint64](b).Addr()
+	c := b.Add(b.Load64(area), b.Const(1))
+	b.Store64(area, c)
+	g := b.ConstNative(uint64(uintptr(unsafe.Pointer(guard))))
+	laps := b.Add(b.Load64(g), b.Const(1))
+	b.Store64(g, laps)
+	f := b.FMin(b.ConstBits(64, math.Float64bits(1)), b.ConstBits(64, math.Float64bits(2)))
+	b.Store64(b.ConstNative(uint64(uintptr(unsafe.Pointer(sink)))), f)
+	exit := b.NewLabel()
+	b.Branch(b.CompareImmediate(laps, ir.BranchGreaterEqual, 10), exit)
+	more := b.Compare(c, ir.BranchLess, b.Const(3))
+	switch kind {
+	case "branch", "alias":
+		b.Branch(more, back)
+	case "jump":
+		b.Branch(more.Not(), exit)
+		b.Jump(back)
+	case "raw":
+		b.Branch(more.Not(), exit)
+		b.Switch(c, []nyanjit.Label{back}, back)
+	case "switch-default":
+		b.Switch(b.PredicateValue(more, 64), []nyanjit.Label{exit}, back)
+	case "switch":
+		sel := b.PredicateValue(more, 64)
+		b.Switch(sel, []nyanjit.Label{exit, back}, exit)
+	}
+	if kind == "branch" || kind == "alias" {
+		b.Jump(exit)
+	}
+	b.Bind(exit)
+	b.Return(c)
+	p, err := b.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kind != "raw" {
+		return p
+	}
+	// Builder.Jump can fill a pending branch's Other edge. Replace a
+	// dedicated switch so the only incoming loop edge is a real TermJump.
+	raw := p.Clone()
+	for i, step := range raw.Control.Steps {
+		if step.Term == ir.TermSwitch {
+			raw.Control.Steps[i] = ir.ControlStep{Term: ir.TermJump, Start: step.Start, End: step.End, To: step.To, Other: -1, Result: -1}
+			p, err = ir.SealOwned(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return p
+		}
+	}
+	t.Fatal("missing switch")
+	return nil
+}
+
+func stackEntryLoops(t *testing.T) {
+	for _, mode := range []string{"default", "ssa"} {
+		t.Run(mode, func(t *testing.T) {
+			if mode == "ssa" {
+				compile.WithSSAPipeline(t)
+			}
+			for _, kind := range []string{"branch", "alias", "jump", "switch", "switch-default", "raw"} {
+				for _, tier := range stackTiers {
+					t.Run(fmt.Sprintf("%s/tier%d", kind, tier), func(t *testing.T) {
+						guard, sink := new(uint64), new(uint64)
+						var pins runtime.Pinner
+						pins.Pin(guard)
+						pins.Pin(sink)
+						defer pins.Unpin()
+						p := stackEntryProgram(t, kind, guard, sink)
+						want, err := irinterp.Run(p, nil, nil)
+						if err != nil || want.Lo != 3 || *guard != 3 {
+							t.Fatalf("interpreter %v laps %d: %v", want, *guard, err)
+						}
+						*guard, *sink = 0, 0
+						code, err := nyanjit.Compile(p, compile.TargetSpec{Tier: tier}, compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}})
+						if err != nil {
+							t.Fatal(err)
+						}
+						defer code.Close()
+						got, err := code.Call()
+						if err != nil || !want.Matches(uint64(got), 0) || *guard != 3 || *sink != math.Float64bits(1) {
+							t.Errorf("got %d laps %d min %#x want %v: %v", got, *guard, *sink, want, err)
+						}
+					})
+				}
+			}
+		})
+	}
 }

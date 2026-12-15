@@ -328,10 +328,6 @@ func legalizeVectorsWithStorage(source *ir.Program, options compileOptions, byte
 					return nil, nil, splitAccessError(source.Instructions[end-1].Op)
 				}
 			}
-			if start == 0 {
-				// The entry block begins with the stack zeroing.
-				step.Start = 0
-			}
 			if step.Term == ir.TermSwitch {
 				step.Selector = scalar(step.Selector)
 			} else if step.Term != ir.TermJump && step.Term != ir.TermResume && step.Term != ir.TermAccess {
@@ -358,6 +354,9 @@ func legalizeVectorsWithStorage(source *ir.Program, options compileOptions, byte
 			}
 			step.Predicate = mapped
 			c.Steps[i] = step
+		}
+		if l.stack != nil && l.stack.zeroAt == 0 {
+			placeStackZero(c)
 		}
 	}
 	if err := l.out.Validate(); err != nil {

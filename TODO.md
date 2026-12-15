@@ -2996,3 +2996,20 @@ csel: a lead for if-conversion in the baseline engine.
 
 - [x] Use core IR for primitive FP operations and validate the same
   crypto IDs in both builds. Keep code generation gated.
+
+### 2026-12-15 — Entry loops and dispatch regression coverage
+
+- [x] Keep stack-area initialization outside all back edges into the entry
+  block. Preserve valid entry loops and check both tiers against irinterp.
+- [x] Exercise high halves in division and entry stores and runtime
+  operands in nested floating-point comparisons.
+- [x] Validate crypto IDs in both builds, clarify untagged lowering errors
+  and document CPU profiles independently of the code generation tag.
+- [ ] Optional. Recheck the roughly 1.8-1.9% optimized SHA-256 Prepare
+  residual against ed83a42 with alternating runs and layout controls
+  before changing allocation policy.
+
+### 2026-12-15 — Stack-area entry split coverage
+
+- [x] Check parameterless entry back edges, aliases, branch arms, switch
+  cases and default, raw TermJump and the TermAccess fault destination.

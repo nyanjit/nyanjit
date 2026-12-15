@@ -94,7 +94,9 @@ The clears execute in program order and carry no result. They are neither memory
 
 ## Crypto functions
 
-Every build can name, validate and interpret these functions. `ID.Native` describes CPU capabilities. Build with `-tags nyanjit_crypto` to lower the calls to machine code, including portable expansions. Without the tag, lowering returns an error naming the tag that matches `compile.ErrUnsupported` via `errors.Is`.
+Every build can name, validate and interpret these functions. CPU profiles and `Report().CPU()` describe hardware features, including `crc32`, `sha1` and `sha2`, even in an untagged build. `ID.Native` reports support on the specified CPU.
+
+Build with `-tags nyanjit_crypto` to lower the calls to machine code, including portable expansions. Without the tag, lowering returns an error naming the tag that matches `compile.ErrUnsupported` via `errors.Is`.
 
 ```go
 // acc is a 32-bit scalar and word is an 8-, 16-, 32- or 64-bit scalar.

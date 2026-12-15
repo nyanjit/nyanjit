@@ -53,6 +53,7 @@ func faultTarget(t *testing.T, arch string, tier Tier) Target {
 // TestFaultAccessTables lowers a guarded load on every target at both tiers
 // and checks the fault table against the code.
 func TestFaultAccessTables(t *testing.T) {
+	t.Run("entry", faultStackEntry)
 	want := map[string]uint16{"arm64": 16, "amd64": 11, "386": 1, "riscv64": 28, "loong64": 12, "ppc64le": 12}
 	for _, arch := range faultArchitectures {
 		for _, tier := range []Tier{TierBaseline, TierOptimized} {
@@ -210,5 +211,55 @@ func TestFaultAccessStreams(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// The normal continuation cannot be the entry, but the fault edge
+// can. Inspect its destination without triggering a process fault.
+func faultStackEntry(t *testing.T) {
+	p := &ir.Program{
+		StackAreas:   []ir.StackArea{{Bytes: 8, Align: 8}},
+		Instructions: []ir.Instruction{{Op: ir.OpStackAddress, Bits: ir.NativeWidth}, {Op: ir.OpLoad64, Bits: 64, A: 0}},
+		Result:       -1, Control: &ir.Control{
+			Labels: []bool{true, true}, LabelScopes: []int{0, 0}, Params: []int{0, 0}, ParamBits: [][]uint8{nil, nil},
+			Steps: []ir.ControlStep{
+				{IsLabel: true, Label: 0},
+				{Term: ir.TermAccess, End: 2, To: 1, Other: 0, Result: -1},
+				{IsLabel: true, Label: 1},
+				{Term: ir.TermReturn, Start: 2, End: 2, Result: 1, To: -1, Other: -1},
+			},
+		},
+	}
+	sealed, err := ir.Seal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"default", "ssa"} {
+		t.Run(mode, func(t *testing.T) {
+			if mode == "ssa" {
+				WithSSAPipeline(t)
+			}
+			for _, tier := range []Tier{TierBaseline, TierOptimized} {
+				u, err := Lower(faultTarget(t, "arm64", tier), sealed, Func{ABI: abi.C})
+				if err != nil {
+					t.Fatal(err)
+				}
+				table, err := u.FaultTable()
+				if err != nil || len(table.Entries) != 1 {
+					t.Fatalf("tier %v table %+v: %v", tier, table, err)
+				}
+			}
+		})
+	}
+	// Model the leading zero stores inserted by legalization.
+	c := p.Control
+	c.Steps[1].Start = 2
+	c.Steps[1].End += 2
+	c.Steps[3].Start += 2
+	c.Steps[3].End += 2
+	placeStackZero(c)
+	s := c.Steps
+	if len(s) != 6 || s[0].Label == 0 || s[1].Term != ir.TermJump || s[1].End != 2 || s[1].To != 0 || s[2].Label != 0 || s[3].Start != 2 || s[3].Other != 0 {
+		t.Fatalf("fault edge must bypass initialization: %+v", s)
 	}
 }

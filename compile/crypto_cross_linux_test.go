@@ -71,7 +71,7 @@ func TestCryptoCross(t *testing.T) {
 						if err != nil || u == nil {
 							t.Fatalf("%s %s tier %d bound %t: %v", id, arch, tier, bound, err)
 						}
-					} else if u != nil || !errors.Is(err, compile.ErrUnsupported) || errors.Is(err, compile.ErrInvalidFunction) || !strings.Contains(err.Error(), "nyanjit_crypto") {
+					} else if u != nil || !errors.Is(err, compile.ErrUnsupported) || errors.Is(err, compile.ErrInvalidFunction) || !strings.Contains(err.Error(), "nyanjit_crypto") || strings.Contains(err.Error(), "native execution") {
 						t.Errorf("%s %s tier %d bound %t: unit=%t err=%v", id, arch, tier, bound, u != nil, err)
 					}
 				}
