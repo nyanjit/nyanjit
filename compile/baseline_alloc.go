@@ -3932,13 +3932,81 @@ func (e *baselineEngine) pinIn(r int8, b int32, entry bool, owners []int32) int3
 	return -1
 }
 
+// loopPinEdges bounds the per-part work for loops with many exits.
+// Beyond the first 32 edges assume every part crosses every edge.
+type loopPinEdges struct {
+	targets [32]int32
+	costs   [32]uint32
+	n       int
+	extra   uint32
+}
+
+func (x *loopPinEdges) add(t int32, depth uint8) {
+	cost := uint32(1) << (3 * min(uint32(depth), 5))
+	if x.n == len(x.targets) {
+		x.extra += cost
+		return
+	}
+	x.targets[x.n], x.costs[x.n] = t, cost
+	x.n++
+}
+
+// loopPinCost counts transfers for one side of a swap. Both loads and
+// stores in pinTransfers require the part to be live into the destination.
+func (e *baselineEngine) loopPinCost(x *loopPinEdges, p int32) uint32 {
+	cost := x.extra
+	for i, t := range x.targets[:x.n] {
+		if e.partLiveIn(t, p) {
+			cost += x.costs[i]
+		}
+	}
+	return cost
+}
+
+// loopPinPaths marks blocks that can return to h without leaving [h,hi]
+// and records edges that cross the loop boundary. An exit-only block
+// inside the layout interval runs at most once per loop invocation.
+func (e *baselineEngine) loopPinPaths(h, hi int32, mark []uint32, x *loopPinEdges) {
+	a := &e.alloc
+	// Reuse the marks as links of a work list. Zero means unseen, one
+	// ends the list and b+2 points at block b.
+	mark[h] = 1
+	for next := uint32(h) + 2; next != 1; {
+		b := int32(next - 2)
+		next = mark[b]
+		for _, p := range a.preds[a.predStart[b]:a.predStart[b+1]] {
+			if p >= h && p <= hi && mark[p] == 0 {
+				mark[p] = next
+				next = uint32(p) + 2
+			}
+		}
+	}
+	for b := h; b <= hi; b++ {
+		if !e.blocks[b].reach {
+			continue
+		}
+		for _, p := range a.preds[a.predStart[b]:a.predStart[b+1]] {
+			if p < h || p > hi {
+				x.add(b, e.blocks[p].depth)
+			}
+		}
+		var buf [2]int32
+		for _, t := range e.successors(int(b), &buf) {
+			if t < h || t > hi {
+				x.add(t, e.blocks[t].depth)
+			}
+		}
+	}
+}
+
 // loopPins gives, per innermost loop, the pinned general registers of
 // limit (regs) whose parts the loop hardly reads to the unpinned parts it
 // reads most: a register's function-wide part lives in its home inside the
 // loop, and the loop's part in the register (pinAt). The edges that enter
 // and leave the loop move the two (pinTransfers). Weights count the
-// accesses that would reach memory, by block depth; a swap must gain more
-// than a store and a load on every edge into and out of the loop cost.
+// accesses that would reach memory, by block depth; a swap must save more
+// than its transfers cost. Optimized ARM64 discounts exit-only paths
+// and charges transfers separately for the incoming and outgoing parts.
 func (e *baselineEngine) loopPins(regs []int8, limit int) {
 	a := &e.alloc
 	if limit <= 0 || e.m.wide || a.pinAround || len(e.partVar) == 0 {
@@ -3993,17 +4061,20 @@ func (e *baselineEngine) loopPins(regs []int8, limit int) {
 	// and loads on each.
 	cross := growUint32(a.lpCross, n)
 	clear(cross)
-	for x := range int32(n) {
-		if !e.blocks[x].reach {
-			continue
-		}
-		for _, p := range a.preds[a.predStart[x]:a.predStart[x+1]] {
-			if hp, hx := a.pinSet[p], a.pinSet[x]; hp != hx {
-				if hp >= 0 {
-					cross[hp] += uint32(1) << (3 * min(uint32(e.blocks[x].depth), 5))
-				}
-				if hx >= 0 {
-					cross[hx] += uint32(1) << (3 * min(uint32(e.blocks[p].depth), 5))
+	paths := e.optimizeARM64()
+	if !paths {
+		for x := range int32(n) {
+			if !e.blocks[x].reach {
+				continue
+			}
+			for _, p := range a.preds[a.predStart[x]:a.predStart[x+1]] {
+				if hp, hx := a.pinSet[p], a.pinSet[x]; hp != hx {
+					if hp >= 0 {
+						cross[hp] += uint32(1) << (3 * min(uint32(e.blocks[x].depth), 5))
+					}
+					if hx >= 0 {
+						cross[hx] += uint32(1) << (3 * min(uint32(e.blocks[p].depth), 5))
+					}
 				}
 			}
 		}
@@ -4035,6 +4106,11 @@ func (e *baselineEngine) loopPins(regs []int8, limit int) {
 		if !innermost {
 			continue
 		}
+		var edges loopPinEdges
+		if paths {
+			// Innermost intervals are disjoint, so cross starts clear for each.
+			e.loopPinPaths(h, hi, cross, &edges)
+		}
 		// Only the accesses that reach memory unpinned count: a block's
 		// reads before its first write, and its writes, once each.
 		touched = touched[:0]
@@ -4044,6 +4120,9 @@ func (e *baselineEngine) loopPins(regs []int8, limit int) {
 				continue
 			}
 			w := uint32(1) << (3 * min(uint32(blk.depth), 5))
+			if paths && cross[b] == 0 {
+				w = max(1, w>>3)
+			}
 			for i := blk.first; i < blk.end; i++ {
 				r := &e.recs[i]
 				if r.op != ir.OpGet && r.op != ir.OpSet {
@@ -4055,8 +4134,10 @@ func (e *baselineEngine) loopPins(regs []int8, limit int) {
 				}
 				p := v.part + int32(r.imm)
 				if seen[p] != b+1 {
+					// A dead first write can leave weight zero.
+					first := seen[p] <= h
 					seen[p], wrote[p] = b+1, false
-					if weight[p] == 0 {
+					if first {
 						touched = append(touched, p)
 					}
 					if r.op == ir.OpGet {
@@ -4065,13 +4146,23 @@ func (e *baselineEngine) loopPins(regs []int8, limit int) {
 				}
 				if r.op == ir.OpSet && !wrote[p] {
 					wrote[p] = true
-					weight[p] += w
+					// Bound successor scans per part at wide switches.
+					if !paths || blk.nSucc > 2 || e.partLiveOut(b, p) {
+						weight[p] += w
+					}
 				}
 			}
 		}
 		cands = cands[:0]
 		for _, p := range touched {
 			if a.pinReg[p] < 0 && a.fpVotes[p] <= 0 {
+				if paths {
+					cost := e.loopPinCost(&edges, p)
+					if weight[p] <= cost {
+						continue
+					}
+					weight[p] -= cost
+				}
 				cands = append(cands, p)
 			}
 		}
@@ -4103,6 +4194,9 @@ func (e *baselineEngine) loopPins(regs []int8, limit int) {
 				// loop: no one part leaves it for the loop's part.
 				continue
 			}
+			if paths && s.out >= 0 {
+				s.cost += e.loopPinCost(&edges, s.out)
+			}
 			free = append(free, s)
 		}
 		slices.SortStableFunc(free, func(x, y pinSlot) int { return cmp.Compare(x.cost, y.cost) })
@@ -4115,9 +4209,13 @@ func (e *baselineEngine) loopPins(regs []int8, limit int) {
 		} else {
 			sets = append(sets, nil)
 		}
+		var transfers uint32
+		if !paths {
+			transfers = 2 * cross[h]
+		}
 		for i := 0; i < len(cands) && i < len(free); i++ {
 			p, s := cands[i], free[i]
-			if weight[p] <= s.cost+2*cross[h] {
+			if weight[p] <= s.cost+transfers {
 				break
 			}
 			sets[k] = append(sets[k], pinSwap{r: s.r, in: p, out: s.out})

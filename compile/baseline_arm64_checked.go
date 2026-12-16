@@ -1,6 +1,8 @@
 package compile
 
 import (
+	"slices"
+
 	"github.com/nyanjit/nyanjit/backend/op"
 	"github.com/nyanjit/nyanjit/ir"
 )
@@ -10,6 +12,47 @@ import (
 func arm64CompareShift(shift, cmp bPhys) bool {
 	return shift.k == pkOp && ir.Opcode(shift.sub) == ir.OpShiftRightArithmetic &&
 		shift.w == 64 && shift.imm > 0 && shift.imm < 64 && cmp.c == shift.a && cmp.b != shift.a
+}
+
+// arm64BranchShift folds the last ASR into an adjacent equality test,
+// including the signed product check SMULH == MUL >> 63. Swapping CMP
+// operands preserves Z but not all of NZCV, so require a single EQ/NE
+// leaf (possibly negated). No other leaf may need the shift or flags.
+func (e *baselineEngine) arm64BranchShift(n *bPred) {
+	a := &e.alloc
+	end := len(a.main)
+	if a.out != &a.main || end < 2 || n.cond != ir.BranchEqual && n.cond != ir.BranchNotEqual {
+		return
+	}
+	shift, cmp := a.main[end-2], a.main[end-1]
+	v := n.other
+	if cmp.b == shift.a {
+		cmp.b, cmp.c = cmp.c, cmp.b
+		v = n.value
+	}
+	if !arm64CompareShift(shift, cmp) {
+		return
+	}
+	// The last IR record cannot have been assigned to a Var. Successor
+	// uses include both direct live-ins and explicit block arguments.
+	blk := &e.blocks[a.block]
+	if v < blk.first || v+1 != blk.end || e.recs[v].op != ir.OpShiftRightArithmetic ||
+		a.liveOutHas(v) || slices.Contains(e.args[blk.argStart:blk.argStart+blk.nArgs], v) ||
+		slices.Contains(e.args[blk.argOther:blk.argOther+blk.nOther], v) {
+		return
+	}
+	root := &e.preds[blk.pred]
+	for root.kind == ir.PredicateNot {
+		root = &e.preds[root.left]
+	}
+	if root != n {
+		return
+	}
+	cmp.c, cmp.imm = shift.b, shift.imm
+	a.main[end-2] = cmp
+	a.main = a.main[:end-1]
+	// CMP now precedes the terminator range scanned by writesFlags.
+	a.flags = true
 }
 
 // arm64CompareValue folds only consecutive records in both the IR and

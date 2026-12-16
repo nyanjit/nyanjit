@@ -3076,3 +3076,13 @@ csel: a lead for if-conversion in the baseline engine.
   overlaps, escapes and Kahan summation. For VdbeExec's rc, also prove
   vdbeIndexKeyCompare cannot retain or alias the pointer and preserve
   the old value when the callee skips its write.
+
+## 2026-12-16 ARM64 SQLite checked products and loop pins
+
+- [x] Fold an adjacent dead arithmetic shift into a 64-bit equality
+  branch comparison. Check both successor arguments and live-ins.
+- [x] Replay the IndexMoveto lower bound in X23. Measure a general
+  loop pin policy that accounts for live transfers and exit-only blocks.
+- [ ] Before changing pin priorities again, attribute the remaining
+  IndexMoveto lower-bound traffic and the increase in whole-run memory
+  accesses. Compare with a second workload containing call-heavy loops.

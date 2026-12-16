@@ -1342,6 +1342,9 @@ func (e *baselineEngine) branchCompare(n *bPred, t, f, next int32) {
 	} else if n.withValue {
 		right := e.predicateOperand(n.other, e.narrowScratch(n.other, e.m.cycle))
 		e.put(bPhys{k: pkCmp, sub: uint8(cond), w: w, b: left, c: right})
+		if w == 64 && e.optimizeARM64() {
+			e.arm64BranchShift(n)
+		}
 	} else if n.imm >= -4095 && n.imm <= 4095 || !e.options.Harden && arm64ShiftedCompare(e.target.architecture, n.imm) {
 		e.put(bPhys{k: pkCmpImm, sub: uint8(cond), w: w, b: left, imm: uint64(n.imm)})
 	} else {

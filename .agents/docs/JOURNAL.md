@@ -15086,3 +15086,59 @@ to 3.1707 s versus GCC 2.5738 s. Median compile wall time was 1.5965 s
 to 1.5915 s with overlapping ranges. The combined copy passed compile,
 scenariofuzz, focused race and allocation checks, scratch poisoning
 and compile vet.
+
+## 2026-12-16 — ARM64 checked product branches and loop pin costs
+
+The optimized, unhardened engine can use the shifted CMP form for a
+single EQ or NE branch, including negation. Check physical adjacency,
+the final IR definition, both edge argument lists and live-out bits.
+Mark flag writes explicitly when moving CMP before the terminator scan.
+Reversing the operands is safe for equality. Ordered and compound
+predicates keep the separate shift. With the hook removed both positive
+listing cases failed. The runtime cases compare results and stores with
+the interpreter. The SQLite helper lost one instruction (14 to 13).
+Its zero bypass skips the first product, so the later MUL remains.
+
+For loop pins, count the incoming and outgoing parts separately on
+boundary edges where each is live. Charge excess edges conservatively
+after 32. Reverse traversal within each innermost interval marks blocks
+that can return to its header. Discount exit-only blocks by one depth,
+and omit dead writes except on wide switches where scanning successors
+for every part would be expensive. Reuse the edge weight buffer for
+the traversal. Other targets, baseline and Harden retain the original
+pricing. X28 stays reserved.
+
+The scratch replay in codex-20261212/pair16 checked all three sealed
+inputs against nyancc's captures. The original object matched bc89d8780a03
+and the linked .text matched bench-liveaudit. On core 5 with the shared
+lock, Linux ARM64 size 80, seven sets, eight rotated and reversed rounds
+using driver.o, median CPU seconds and user PMU counts in billions were
+
+| Build | CPU s | Cycles | Instructions | Memory accesses |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 3.14837 | 11.8523 | 57.3709 | 20.8067 |
+| Branch fold | 3.14879 | 11.8486 | 57.3565 | 20.8155 |
+| Fold and forced X23 | 3.14546 | 11.8428 | 57.3274 | 20.7454 |
+| Fold and general loop costs | 3.13596 | 11.8003 | 57.2790 | 20.8276 |
+
+Swapping the global pin order alone gave X23 back to rc inside the
+loop. Keeping Var 5 there instead saved about 70M memory accesses but
+won only 5/8 against the fold, and 3/10 with the nyancc-built driver.
+The general policy chose Var 15 in that loop and left Var 5 in memory.
+It won 8/8 against the fold across SQLite, despite more memory accesses.
+The gated implementation reproduced the prototype object byte for byte.
+A second eight rounds gave original to combined CPU 3.14374 to 3.13836 s
+(7/8, paired median saving 8.95 ms), cycles 11.8429B to 11.8189B,
+instructions 57.3713B to 57.2782B and memory accesses 20.8081B to
+20.8223B. Fold alone took 3.15801 s and won 3/8 in that run. Its
+instruction saving did not translate into a reliable timing gain.
+All variants matched GCC output and passed 4096 hits, 4096 misses and
+10169 signed products including 5070 overflows. Focused race tests and
+the full compile package passed on the combined implementation.
+
+Claude's review found no required code fixes and identified a gap in
+coverage of the last-record guard. A Set can assign the shift to a Var
+without emitting a move. The branch-set case reads that Var on both
+paths. Removing v+1 != blk.end folded the ASR into CMP and returned 1
+instead of 0 for inputs (1, 1). Both listing and execution tests caught
+the fault. Keep the fold for code size and instruction count.

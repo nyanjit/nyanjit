@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	n "github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/compile"
 	"github.com/nyanjit/nyanjit/ir"
 )
@@ -12,6 +13,7 @@ import (
 var checkedWordCases = []string{
 	"add", "sub", "mul", "shared", "shift", "select", "late", "clobber",
 	"product", "effect", "compound", "increment", "xor", "negate",
+	"branch-not", "branch-swapped", "branch-ordered", "branch-shared", "branch-store", "branch-set",
 }
 
 func checkedWord(t *testing.T, kind string) *ir.SealedProgram {
@@ -26,6 +28,42 @@ func checkedWord(t *testing.T, kind string) *ir.SealedProgram {
 		v = b.Sub(x, y)
 	default:
 		v = b.Mul(x, y)
+	}
+	if kind == "branch-set" {
+		target := b.NewLabel()
+		saved := b.Var(x)
+		high := b.MulHighSigned(x, y)
+		sign := b.ShiftRightArithmetic(v, 63)
+		// Set can emit no move, leaving ASR adjacent to CMP even though
+		// both successors still need its result through saved.
+		b.Set(saved, sign)
+		b.Branch(b.Compare(high, ir.BranchNotEqual, sign), target)
+		b.Return(b.Get(saved))
+		b.Bind(target)
+		b.Return(b.Add(b.Get(saved), y))
+		return finishBuild(t, b)
+	}
+	if strings.HasPrefix(kind, "branch-") {
+		target := b.NewLabel()
+		high := b.MulHighSigned(x, y)
+		sign := b.ShiftRightArithmetic(v, 63)
+		test := b.Compare(high, ir.BranchNotEqual, sign).Not()
+		switch kind {
+		case "branch-swapped":
+			test = b.Compare(sign, ir.BranchEqual, high)
+		case "branch-ordered":
+			test = b.Compare(sign, ir.BranchLess, high)
+		case "branch-shared":
+			test = test.Or(b.CompareImmediate(sign, ir.BranchEqual, 0))
+		case "branch-store":
+			b.Store64(p, y)
+		}
+		b.Branch(test, target)
+		b.Return(y)
+		b.Bind(target)
+		b.Store64(p, v)
+		b.Return(v)
+		return finishBuild(t, b)
 	}
 	if kind == "product" || kind == "effect" || kind == "compound" {
 		target := b.NewLabel()
@@ -168,6 +206,14 @@ func TestARM64CheckedWord(t *testing.T) {
 				}
 			}
 			switch kind {
+			case "branch-not", "branch-swapped":
+				if !strings.Contains(l, ", asr #63") || strings.Contains(l, "asr X") || !strings.Contains(l, "b.") {
+					t.Error("expected branch on shifted CMP")
+				}
+			case "branch-ordered", "branch-shared", "branch-store", "branch-set":
+				if strings.Contains(l, ", asr #63") || !strings.Contains(l, "asr X") {
+					t.Error("unexpected shift fold")
+				}
 			case "add", "sub":
 				if !strings.Contains(l, kind+"s ") || !strings.Contains(l, "cset W0, vs") || strings.Contains(l, "eor ") {
 					t.Error("expected flag-setting arithmetic and CSET VS")
@@ -195,6 +241,42 @@ func TestARM64CheckedWord(t *testing.T) {
 				if strings.Contains(l, ", asr #63") {
 					t.Error("folded shared shift")
 				}
+			}
+		})
+	}
+}
+
+func TestARM64BranchShiftEdges(t *testing.T) {
+	for _, kind := range []string{"true-arg", "false-arg", "true-live", "false-live"} {
+		t.Run(kind, func(t *testing.T) {
+			r := newRawIR()
+			pb := r.pb
+			entry := pb.Entry()
+			x, y := pb.Param(entry, abi.Word{Bits: 64}), pb.Param(entry, abi.Word{Bits: 64})
+			low := r.op(entry, ir.OpMul, 64, x, y)
+			high := r.op(entry, ir.OpMulHighSigned, 64, x, y)
+			sign := pb.Append(entry, ir.Instruction{Op: ir.OpShiftRightArithmetic, Bits: 64, A: low, Imm: 63})
+			p := &ir.PredicateExpr{Kind: ir.PredicateCompare, Condition: ir.BranchNotEqual, Value: high, WithValue: true, Other: sign}
+			arm := func(name string) (ir.Block, []int) {
+				if kind == name+"-arg" {
+					block := pb.NewBlock(ir.Scalar(64))
+					pb.Return(block, pb.BlockParam(block, 0))
+					return block, []int{sign}
+				}
+				block := pb.NewBlock()
+				if kind == name+"-live" {
+					pb.Return(block, sign)
+				} else {
+					pb.Return(block, low)
+				}
+				return block, nil
+			}
+			yes, yesArgs := arm("true")
+			no, noArgs := arm("false")
+			pb.Branch(entry, p, yes, yesArgs, no, noArgs)
+			l, err := lowerListing(r.seal(), compile.TargetSpec{Architecture: "arm64", Tier: compile.TierOptimized}, compile.Func{})
+			if err != nil || strings.Contains(l, ", asr #63") || !strings.Contains(l, "asr X") {
+				t.Fatalf("expected standalone ASR on live edge: %v\n%s", err, l)
 			}
 		})
 	}
