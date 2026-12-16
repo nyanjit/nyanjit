@@ -3063,3 +3063,16 @@ csel: a lead for if-conversion in the baseline engine.
 - [x] Fold a single-use signed 32-bit byte offset into an adjacent
   optimized arm64 halfword load. Keep other scales, big endian,
   hardening and address reuse on their existing paths.
+
+### 2026-12-16 — SQLite arm64 register sharing and confined locals
+
+- [x] Exclude dead entry initializers from pin spans, protect computed
+  initializers and share saved registers across disjoint switch cases.
+  Cover overlapping layout, clobbering calls and bitmap boundaries.
+- [x] Keep the sorter decode temporary out of memory before a terminal
+  C call. Test a successor that still needs the last value.
+- [ ] Establish nonvolatile access information with the frontend before
+  scalar replacement of stack areas. Check qualified fields, partial
+  overlaps, escapes and Kahan summation. For VdbeExec's rc, also prove
+  vdbeIndexKeyCompare cannot retain or alias the pointer and preserve
+  the old value when the callee skips its write.

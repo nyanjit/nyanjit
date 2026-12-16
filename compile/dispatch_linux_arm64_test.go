@@ -172,6 +172,84 @@ func TestDispatchCounter(t *testing.T) {
 		}
 		b.Return(sum)
 	}, 250)
+	t.Run("SharedEntryPins", func(t *testing.T) {
+		dispatchSharedEntryPins(t, callee)
+	})
+	t.Run("DisjointCases", func(t *testing.T) {
+		dispatchDisjointCases(t, callee)
+	})
+}
+
+// Lay out all case heads before their tails. The case values must
+// survive a clobbering call. Their layout spans overlap but their live
+// blocks are disjoint, so one saved register suffices for all of them.
+func dispatchDisjointCases(t *testing.T, callee uintptr) {
+	l := dispatchRun(t, func(b *n.Builder) {
+		count := b.Var(b.Param())
+		sum := b.Var(b.Const(0))
+		var values [16]n.Var
+		var heads, tails [16]n.Label
+		for i := range values {
+			values[i] = b.Var(b.Const(0))
+			heads[i], tails[i] = b.NewLabel(), b.NewLabel()
+		}
+		loop, done := b.NewLabel(), b.NewLabel()
+		b.Jump(loop)
+		b.Bind(loop)
+		b.Branch(b.IsZero(b.Get(count)), done)
+		v := b.Sub(b.Get(count), b.Const(1))
+		b.Set(count, v)
+		b.Switch(b.And(v, b.Const(15)), heads[:], done)
+		for i, head := range heads {
+			b.Bind(head)
+			b.Set(values[i], b.Add(b.Get(count), b.Const(uint64(i))))
+			b.CallC(b.ConstNative(uint64(callee)), b.Get(count))
+			b.Jump(tails[i])
+		}
+		for i, tail := range tails {
+			b.Bind(tail)
+			b.Set(sum, b.Add(b.Get(sum), b.Get(values[i])))
+			b.Jump(loop)
+		}
+		b.Bind(done)
+		b.Return(b.Get(sum))
+	}, 36*37/2+250)
+	if k := calleeSavedStores(l); k > 4 {
+		t.Fatalf("%d saved registers for count, sum and disjoint cases:\n%s", k, l)
+	}
+}
+
+// The first counter survives the entry block. The others reuse its pin
+// in successive loops. Computing their initial values must not overwrite
+// the first counter, even when an entry Get consumes the last value.
+func dispatchSharedEntryPins(t *testing.T, callee uintptr) {
+	l := dispatchRun(t, func(b *n.Builder) {
+		x := b.Param()
+		var counters [12]n.Var
+		counters[0] = b.Var(x)
+		for i := 1; i < len(counters); i++ {
+			counters[i] = b.Var(b.Add(x, b.Const(uint64(i))))
+		}
+		sum := b.Var(b.Get(counters[len(counters)-1]))
+		for i, counter := range counters {
+			if i != 0 {
+				b.Set(counter, b.Const(uint64(i)))
+			}
+			loop, done := b.NewLabel(), b.NewLabel()
+			b.Jump(loop)
+			b.Bind(loop)
+			b.Branch(b.IsZero(b.Get(counter)), done)
+			b.CallC(b.ConstNative(uint64(callee)), b.Get(counter))
+			b.Set(sum, b.Add(b.Get(sum), b.Const(1)))
+			b.Set(counter, b.Sub(b.Get(counter), b.Const(1)))
+			b.Jump(loop)
+			b.Bind(done)
+		}
+		b.Return(b.Get(sum))
+	}, (37+11)+37+11*12/2)
+	if k := calleeSavedStores(l); k > 4 {
+		t.Fatalf("%d saved registers for disjoint counters and sum:\n%s", k, l)
+	}
 }
 
 // The shift source is needed by another operation before the XOR.

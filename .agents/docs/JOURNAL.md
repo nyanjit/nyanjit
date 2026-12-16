@@ -15038,3 +15038,51 @@ Claude reviewed both changes and found no required fixes. The review
 checked clear coverage across stack layouts and fault addresses at
 guard pages. Following the review, the native halfword test also
 reads odd byte offsets and computes the expected value from bytes.
+
+## 2026-12-16 — SQLite arm64 register sharing across switch cases
+
+Both vdbeSorterCompareReal and sqlite3VdbeExec requested direct
+PC-relative C calls. Lower used the shared engine at d9f69da because
+lowerSSA rejects that option. The SSA promotion thresholds therefore
+played no role. resolveVars forwarded the sorter's temporary already.
+When a second Var took the same value, setVar wrote the old home
+before both decoded words moved to FP argument registers.
+
+Suppressing every such dead write cut 60M retired instructions but
+increased median cycles from 12.051B to 12.130B. Limit suppression to
+a next use by CallC in a return block without Go calls or checkpoints.
+This removes the two sorter stores without extending a live range.
+Treating hoisted home stores as clean on fallthrough also lost time.
+
+Under pressure with SkipDeadVarInitializers, ignore dead entry
+definitions when computing pin spans after part liveness. Suppress
+register hints for those Sets too. Removing the guard made the native
+counter test return 162 instead of 151. For wide switches inside loops
+compare the actual blocks each general register owner needs. Keep
+contiguous spans for loop swaps and as fallback above a 2 MiB temporary
+bitmap. Without the precise masks the disjoint-case test saved nine
+registers. No change to the call reserve.
+
+The private frontend snapshot included decoder output and append
+forwarding. All variants matched the 51,265,660-byte GCC verification
+output for seven size-80 sets. Six core 8 rotations gave CPU medians
+of 3.1843 s control, 3.1819 s sharing, 3.1682 s combined and 2.5749 s
+GCC. Combined user cycles fell from 12.0584B to 11.9957B and retired
+instructions from 57.5422B to 57.4614B. The simpler span change plus
+sorter fold retired fewer instructions at 57.3671B but used 12.0069B
+cycles. Individual effects are small and ranges overlap. VdbeExec
+static SP references fell from 1,084 to 980, including 70 fewer stores.
+Samples on SP loads and stores fell from 5,097 of 63,636 to 3,853 of
+62,742 in that function. This includes locals and frame traffic.
+
+Only 35 of 938 SQLite areas screened as direct disjoint reads and
+writes. These include three volatile locals in Kahan summation.
+Ordinary and volatile field probes serialized to identical sealed IR.
+Confinement alone cannot justify eliminating these accesses.
+
+An independent six-run confirmation measured 12.0463B to 11.9774B
+cycles, 57.5426B to 57.4622B instructions and median CPU 3.1833 s
+to 3.1707 s versus GCC 2.5738 s. Median compile wall time was 1.5965 s
+to 1.5915 s with overlapping ranges. The combined copy passed compile,
+scenariofuzz, focused race and allocation checks, scratch poisoning
+and compile vet.

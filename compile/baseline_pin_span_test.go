@@ -5,6 +5,7 @@ import "testing"
 // TestPinSpanBits checks spanFree and spanMark against a bit-by-bit model
 // for spans within and across words.
 func TestPinSpanBits(t *testing.T) {
+	t.Run("Sparse", sparsePinBlocks)
 	spans := [][2]int32{{0, 0}, {0, 63}, {63, 63}, {63, 64}, {1, 62}, {64, 64}, {60, 130}, {127, 128}, {0, 191}, {190, 191}}
 	for _, first := range spans {
 		for _, second := range spans {
@@ -20,5 +21,33 @@ func TestPinSpanBits(t *testing.T) {
 				t.Errorf("spanFree %v after %v = %v, want %v", second, first, got, want)
 			}
 		}
+	}
+}
+
+// The first two owners have intersecting layout spans but no common
+// block. A third owner writes where the second is live. Cross a word
+// boundary in both block numbers and part numbers.
+func sparsePinBlocks(t *testing.T) {
+	var e baselineEngine
+	e.blocks = make([]bBlock, 130)
+	e.partVar = make([]int32, 66)
+	a := &e.alloc
+	a.pwords, a.pinBW = 2, 3
+	n := len(e.blocks) * a.pwords
+	a.partIn = make([]uint64, 2*n)
+	a.partIn[n+2*1] = 1
+	a.partIn[2*129] = 1
+	a.partIn[n+2*63+1] = 1
+	a.partIn[2*64+1] = 1
+	a.partIn[n+2*64+1] = 2
+	a.pinOcc = make([]uint64, 2*a.pinBW)
+	a.pinReg = make([]int8, len(e.partVar))
+	e.partSpans()
+	blocks := e.pinBlockSets()
+	for _, p := range []int32{0, 64, 65} {
+		e.pinSparsePart(p, []int8{19, 20}, blocks)
+	}
+	if a.pinReg[0] != 19 || a.pinReg[64] != 19 || a.pinReg[65] != 20 {
+		t.Fatalf("got parts in %d, %d, %d", a.pinReg[0], a.pinReg[64], a.pinReg[65])
 	}
 }

@@ -190,6 +190,7 @@ type baselineAllocState struct {
 	// blocks its parts span, then per bank the blocks where every register
 	// is taken (pinPart).
 	spanLo, spanHi []int32
+	shareEntry     bool // dead initializers excluded from pin spans
 	pinOcc         []uint64
 	pinBW          int      // words per pinOcc row
 	pinFullOK      [2]bool  // per bank, whether pinOcc's full row is kept
@@ -585,6 +586,7 @@ func (e *baselineEngine) voteGetUses(r *bRec) {
 func (e *baselineEngine) pinVars() {
 	a := &e.alloc
 	a.pwords = 0
+	a.shareEntry = false
 	a.consts = a.consts[:0]
 	// Constants read in the FP bank inside loops compete with the Vars for
 	// pinned registers, which the entry block loads once (pinConsts).
@@ -643,6 +645,7 @@ func (e *baselineEngine) pinVars() {
 	// Otherwise only the sources of Sets vote, so a Var set from a constant
 	// and read by FP operations stays in a general register. Without FP
 	// operations nothing votes for the FP bank, and the rules agree.
+	dispatch := false
 	byUse := e.fpArith && !e.m.wide && (architecture == "arm64" || architecture == "amd64" || architecture == "loong64")
 	for b := range e.blocks {
 		blk := &e.blocks[b]
@@ -652,6 +655,7 @@ func (e *baselineEngine) pinVars() {
 		w := uint32(1) << (3 * min(uint32(blk.depth), 5))
 		partWeight := w
 		if blk.wideDispatch() && blk.depth != 0 && e.optimizeARM64() {
+			dispatch = true
 			// The dispatch runs on every iteration. Its mutually exclusive
 			// case paths can have much greater layout depth than the switch.
 			// Weigh the dispatch by the sum of its distinct successors.
@@ -754,13 +758,43 @@ func (e *baselineEngine) pinVars() {
 	// Where the candidates outnumber the registers, parts whose blocks do
 	// not overlap share one (pinPart).
 	share := live && pinShortage(keys, parts, a.fpVotes, len(pinGP)-reserve, len(pinFP)-reserve)
+	var blocks []uint64
 	if share {
 		e.partLiveness()
+		if e.skipInit && e.optimizeARM64() && e.hasCall && !e.entryLoops() {
+			// deadPinnedSets omits every entry Set of a pinned scalar
+			// that is dead on exit. Ignore those definitions when
+			// bounding pin spans, after liveness has consumed them.
+			a.shareEntry = true
+			pw := a.pwords
+			kill := a.partIn[len(e.blocks)*pw:][:pw]
+			var buf [2]int32
+			succ := e.successors(0, &buf)
+			for w, word := range kill {
+				if word == 0 {
+					continue
+				}
+				for _, t := range succ {
+					word &^= a.partIn[int(t)*pw+w]
+				}
+				for m := word; m != 0; m &= m - 1 {
+					p := w*64 + bits.TrailingZeros64(m)
+					if e.vars[e.partVar[p]].bits <= 64 {
+						kill[w] &^= 1 << (p % 64)
+					}
+				}
+			}
+		}
 		e.partSpans()
 		bw := (len(e.blocks) + 63) / 64
 		a.pinBW, a.pinFullOK = bw, [2]bool{}
 		a.pinOcc = growUint64(a.pinOcc, (len(pinGP)+len(pinFP)+2)*bw)
 		clear(a.pinOcc)
+		// Bound the transpose to 2 MiB of temporary storage. Larger
+		// functions use the usual contiguous spans.
+		if dispatch && a.shareEntry && !a.pinAround && parts <= (1<<18)/bw {
+			blocks = e.pinBlockSets()
+		}
 	}
 	for _, key := range keys {
 		p := int32(uint32(key))
@@ -785,6 +819,8 @@ func (e *baselineEngine) pinVars() {
 		}
 		if a.fpVotes[p] > 0 {
 			e.pinPart(p, pinFP, &fp, len(pinFP)-reserve, share, bankFP, len(pinGP))
+		} else if blocks != nil {
+			e.pinSparsePart(p, pinGP[:len(pinGP)-reserve], blocks)
 		} else {
 			e.pinPart(p, pinGP, &gp, len(pinGP)-reserve, share, bankGP, 0)
 		}
@@ -819,6 +855,49 @@ func pinShortage(keys []uint64, parts int, fpVotes []int32, gp, fp int) bool {
 		}
 	}
 	return gp < 0 || fp < 0
+}
+
+// pinBlockSets transposes block live-in and definition masks for the
+// switch cases. A case can reuse registers even when another case spans
+// it in layout order. Retain span bounds for conservative loop swaps.
+func (e *baselineEngine) pinBlockSets() []uint64 {
+	a := &e.alloc
+	pw, bw := a.pwords, a.pinBW
+	blocks := make([]uint64, len(e.partVar)*bw)
+	n := len(e.blocks) * pw
+	for b := range e.blocks {
+		for w := range pw {
+			i := b*pw + w
+			for m := a.partIn[i] | a.partIn[n+i]; m != 0; m &= m - 1 {
+				p := w*64 + bits.TrailingZeros64(m)
+				blocks[p*bw+b/64] |= 1 << (b % 64)
+			}
+		}
+	}
+	return blocks
+}
+
+// pinSparsePart assigns the first GP register whose current owners
+// are absent from every block that needs p.
+func (e *baselineEngine) pinSparsePart(p int32, regs []int8, blocks []uint64) {
+	a := &e.alloc
+	bw := a.pinBW
+	from, to := int(a.spanLo[p]/64), int(a.spanHi[p]/64)+1
+	active := blocks[int(p)*bw+from : int(p)*bw+to]
+next:
+	for j, r := range regs {
+		occ := a.pinOcc[j*bw+from : j*bw+to]
+		for k, m := range active {
+			if occ[k]&m != 0 {
+				continue next
+			}
+		}
+		for k, m := range active {
+			occ[k] |= m
+		}
+		a.pinReg[p] = r
+		return
+	}
 }
 
 // pinPart pins Var part p to the next of the bank's registers regs, *n of
@@ -3576,9 +3655,12 @@ func (e *baselineEngine) def(i uint32, bank uint8, lock uint64) int8 {
 	next := a.vs[i].next
 	if next < blk.end {
 		// Only a block with Vars has Sets.
+		// A computed initializer must not overwrite the active owner
+		// of a pin shared with a part dead on exit from this block.
 		if u := &e.recs[next]; blk.vars && u.op == ir.OpSet && u.a == i {
-			if p := e.vars[u.x].part + int32(u.imm); e.pinAt(p, a.block) >= 0 && regBank(e.pinAt(p, a.block)) == bank {
-				hint = e.pinAt(p, a.block)
+			p := e.vars[u.x].part + int32(u.imm)
+			if r := e.pinAt(p, a.block); r >= 0 && regBank(r) == bank && !(a.shareEntry && a.block == 0 && e.deadSet(next)) {
+				hint = r
 			}
 		}
 	} else if next == blk.end && blk.term == ir.TermReturn && blk.result == i && bank == bankGP {

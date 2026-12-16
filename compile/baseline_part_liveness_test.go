@@ -86,6 +86,7 @@ func TestBaselineDeadPartsOnEdges(t *testing.T) {
 	t.Run("cross-block live sets", checkCrossLiveness)
 	t.Run("loop summaries", checkLoopSummaries)
 	t.Run("part words", checkPartWords)
+	t.Run("shared Var homes", checkSharedVarHomes)
 	f := Func{ABI: abi.C, Context: ContextExternal, Stack: StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 8192}}
 	trapCall := regexp.MustCompile(`^([0-9a-f]+)\s+movz X16, #0x1000$`)
 	jump := regexp.MustCompile(`\sb 0x([0-9a-f]+)$`)
@@ -210,6 +211,66 @@ func checkPartWords(t *testing.T) {
 			if e.partLiveIn(int32(b), int32(p)) != want {
 				t.Fatalf("block %d part %d: want live %t", b, p, want)
 			}
+		}
+	}
+}
+
+// checkSharedVarHomes decodes two words through the same temporary Var.
+// The first snapshot must survive the second Set. If a successor reads
+// the temporary too, its final content must still be written back.
+func checkSharedVarHomes(t *testing.T) {
+	for _, live := range []bool{false, true} {
+		pb := ir.NewProgramBuilder()
+		b := pb.Entry()
+		word := abi.Word{Bits: 64}
+		a, c := pb.Param(b, word), pb.Param(b, word)
+		typ := ir.Scalar(64)
+		left, right := pb.Var(b, typ, a), pb.Var(b, typ, c)
+		local := func() int { return pb.Var(b, typ, pb.Append(b, ir.Instruction{Op: ir.OpConst, Bits: 64})) }
+		x, l, r := local(), local(), local()
+		get := func(v int) int {
+			return pb.Append(b, ir.Instruction{Op: ir.OpGet, Bits: 64, Type: typ, Variable: v})
+		}
+		set := func(v, src int) {
+			pb.Append(b, ir.Instruction{Op: ir.OpSet, Bits: 64, Type: typ, Variable: v, A: src})
+		}
+		decode := func(ptr, dst int) {
+			load := pb.Append(b, ir.Instruction{Op: ir.OpLoad64, A: get(ptr), ByteOrder: ir.ByteOrderLittleEndian})
+			set(x, pb.Append(b, ir.Instruction{Op: ir.OpReverseBytes, Bits: 64, A: load}))
+			set(dst, get(x))
+		}
+		decode(left, l)
+		decode(right, r)
+		u, v := get(l), get(r)
+		target := pb.Append(b, ir.Instruction{Op: ir.OpConst, Bits: ir.NativeWidth, Symbol: "cmp"})
+		fp := abi.Word{Kind: abi.WordFloat, Bits: 64}
+		sig := &abi.Signature{Params: []abi.Word{fp, fp}, Results: []abi.Word{word}}
+		call := pb.Append(b, ir.Instruction{Op: ir.OpCallC, Signature: sig, Args: []int{target, u, v}})
+		if live {
+			exit := pb.NewBlock()
+			pb.Jump(b, exit)
+			b = exit
+			call = get(x)
+		}
+		pb.Return(b, pb.Append(b, ir.Instruction{Op: ir.OpCastUnsigned, Bits: 32, A: call}))
+		p, err := pb.Seal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := Func{ABI: abi.C, Context: ContextExternal, PCRelativeSymbols: true, Stack: StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 8192}, SkipDeadVarInitializers: true}
+		listing, err := lowerListing(p, TargetSpec{Architecture: "arm64", Tier: TierOptimized}, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(listing, "rev X") != 2 || !strings.Contains(listing, "fmov D0, X0") || !strings.Contains(listing, "fmov D1, X") {
+			t.Fatalf("live=%t: missing decoded arguments:\n%s", live, listing)
+		}
+		if live {
+			if !strings.Contains(listing, "str X1, [SP,") {
+				t.Errorf("missing writeback of the live second word:\n%s", listing)
+			}
+		} else if strings.Contains(listing, "str X") || !strings.Contains(listing, "fmov D1, X1") {
+			t.Errorf("expected both decoded arguments directly from registers:\n%s", listing)
 		}
 	}
 }

@@ -455,7 +455,13 @@ func (e *baselineEngine) setVar(i uint32, r *bRec, k int) {
 	// Vars that one constant initializes stay dirty side by side.
 	if !e.fixedValue(v) {
 		if old := a.vs[v].vpart; old >= 0 && old != p && a.varCur[old] == v && a.varDirty[old] {
-			e.writeBack(old)
+			// All local Gets already read v, and a return has no successor.
+			if e.optimizeARM64() && !e.checkpointOps && !e.hasGoCall && e.blocks[a.block].term == ir.TermReturn &&
+				next < e.blocks[a.block].end && e.recs[next].op == ir.OpCallC {
+				a.varDirty[old] = false
+			} else {
+				e.writeBack(old)
+			}
 		}
 		a.vs[v].vpart = p
 	}
