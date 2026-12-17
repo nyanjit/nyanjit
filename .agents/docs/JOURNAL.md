@@ -15142,3 +15142,42 @@ without emitting a move. The branch-set case reads that Var on both
 paths. Removing v+1 != blk.end folded the ASR into CMP and returned 1
 instead of 0 for inputs (1, 1). Both listing and execution tests caught
 the fault. Keep the fold for code size and instruction count.
+
+## 2026-12-16 — ARM64 cold call pin liveness
+
+On optimized, unhardened ARM64, walk each cold call block backwards
+before resolveVars converts Gets to copies. Seed with the union of
+successor live-ins. Gets generate and Sets kill individual Var parts.
+Map every live owner to its pin, including parts that share a register.
+CallC has no third operand, so its record can hold the GP mask without
+growing the engine. Intersect once with the clobbered pins and use the
+same set for saves and restores. Leave argument moves and snapshots
+to the ordinary value allocator. Retain the full mask for missing or
+multiword liveness and fault handling. This bounds the cost without
+adding multiword scratch or changing which functions use coldCalls.
+
+The cold16/replay baseline at 9e1d9e1 matched nyancc's choicebase.o
+SHA256 305988942ed2 and the sealed sqlite3FpDecode input. The first
+conversion call keeps X9 and the other two keep X9, X14 and X15.
+Removing 17 of 24 save pairs reduced the frame from 176 to 128 bytes
+and the function from 1560 to 1400 bytes. SQLite .text fell from
+1024112 to 1017008 bytes. All 25600 formatting lines matched the
+baseline and both size-80 outputs matched GCC.
+
+Two eight-pair runs alternated the binaries on core 5 under heavy.lock
+with driver.o and the seven SQLite sets, reversing the initial order
+for confirmation. CPU medians went from 3.12615 to 3.11793 s and
+3.13113 to 3.12417 s. The trial won all 16 pairs, with paired median
+savings of 8.35 and 8.19 ms. Confirmation user PMU medians went from
+11.7813B to 11.7517B cycles, 57.2033B to 56.9546B instructions and
+20.7596B to 20.5259B memory accesses. These are whole-object effects,
+including other cold callers and layout changes.
+
+Eight alternating build pairs took 1.6604 to 1.6552 s median wall
+time for SQLite object generation. Lower and Template for the sealed
+function took 160.78 to 159.98 microseconds per iteration (4000 per
+sample), with 501 allocations unchanged and 110002 to 109234 bytes.
+Treat compile time as flat. Focused allocator-check and race runs passed.
+The compile, scenariofuzz and varfuzz suites passed. The sealed function
+kept eight ordered frame rows and return column 30. Its CFA offset
+followed the smaller frame and its last row moved from 1548 to 1388.

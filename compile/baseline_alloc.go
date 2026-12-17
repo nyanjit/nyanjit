@@ -1865,8 +1865,8 @@ const baselineColdCalls = 4
 // coldCalls reports whether the function's pinned general registers follow
 // pinOrder although it calls: on arm64, when it makes at most
 // baselineColdCalls C calls, all outside loops and none with its own
-// effect. Each call then stores the pinned registers it clobbers to their
-// Vars' homes and reloads them after it: at most one store and one reload
+// effect. Each call preserves the pins it clobbers in their Vars' homes,
+// omitting proven dead pins (markLiveCallPins): at most one store and one reload
 // per register for each call that runs, where callee-saved registers cost a
 // save and a restore in every invocation. Functions whose only calls are on
 // error paths call none of them in most invocations.
@@ -1892,6 +1892,50 @@ func (e *baselineEngine) coldCalls() bool {
 		}
 	}
 	return true
+}
+
+// markLiveCallPins walks a cold call block before resolveVars replaces
+// Gets with copies. Start with all successor reads, then a Set kills just
+// its part. A register shared by parts survives if any owner is live.
+// A Get before the call used after it is an ordinary value: call already
+// moves or evicts such snapshots independently of the pin saves.
+//
+// Bound the walk to one word of part liveness. Without it, leave the
+// call's unused third operand at noValue (all GP registers).
+func (e *baselineEngine) markLiveCallPins(b int32) {
+	a := &e.alloc
+	if a.pwords != 1 || !e.optimizeARM64() || e.fault.any {
+		return
+	}
+	var live uint64
+	var buf [2]int32
+	for _, t := range e.successors(int(b), &buf) {
+		live |= a.partIn[t]
+	}
+	blk := &e.blocks[b]
+	for i := blk.end; i > blk.first; i-- {
+		r := &e.recs[i-1]
+		switch r.op {
+		case ir.OpGet, ir.OpSet:
+			v := &e.vars[r.x]
+			if v.immutable {
+				continue
+			}
+			bit := uint64(1) << (v.part + int32(r.imm))
+			if r.op == ir.OpGet {
+				live |= bit
+			} else {
+				live &^= bit
+			}
+		case ir.OpCallC:
+			r.c = 0
+			for m := live; m != 0; m &= m - 1 {
+				if reg := a.pinReg[bits.TrailingZeros64(m)]; reg >= 0 {
+					r.c |= uint32(regBit(reg))
+				}
+			}
+		}
+	}
 }
 
 // pinOrder returns the registers of bank that may hold pinned Vars in a
@@ -2003,6 +2047,9 @@ func (e *baselineEngine) allocBlock(b int32) error {
 	}
 	if !blk.fixed && (b != 0 || e.entryLoops()) {
 		e.fixDefault(b)
+	}
+	if a.pinAround && blk.calls && a.pinned&bankMaskGP != 0 {
+		e.markLiveCallPins(b)
 	}
 	e.resolveVars(b)
 	a.castFor = noValue

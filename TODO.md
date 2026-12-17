@@ -3086,3 +3086,9 @@ csel: a lead for if-conversion in the baseline engine.
 - [ ] Before changing pin priorities again, attribute the remaining
   IndexMoveto lower-bound traffic and the increase in whole-run memory
   accesses. Compare with a second workload containing call-heavy loops.
+
+## 2026-12-16 ARM64 cold calls
+
+- [x] Filter GP pin saves and restores at each cold call using one word
+  of Var-part liveness. Check shared owners, overwrites, snapshots,
+  arguments and successor reads. Replay SQLite sqlite3FpDecode.

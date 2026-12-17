@@ -691,7 +691,7 @@ func (e *baselineEngine) call(i uint32, r *bRec) error {
 	// (coldCalls).
 	pinned := uint64(0)
 	if a.pinAround {
-		pinned = a.pinned & over & bankMaskGP
+		pinned = a.pinned & over & uint64(r.c) // markLiveCallPins
 		e.pinnedAround(pkSpill, pinned)
 	}
 	direct := uint64(0)
