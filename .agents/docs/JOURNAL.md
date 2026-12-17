@@ -15181,3 +15181,79 @@ Treat compile time as flat. Focused allocator-check and race runs passed.
 The compile, scenariofuzz and varfuzz suites passed. The sealed function
 kept eight ordered frame rows and return column 30. Its CFA offset
 followed the smaller frame and its last row moved from 1548 to 1388.
+
+## 2026-12-17 — ARM64 guarded countdown layout trial
+
+Scratch patch layout17/countdown.patch targets the optimized shared
+engine after allocation, before alignment. Preserve the signed entry
+guard. A positive 64-bit counter decremented by one is nonnegative,
+so SUBS and B.NE can return to the body. Place the decrement after the
+straight arm and move the other arm after the loop exit branch. Reject
+outside entries, unknown writes, calls and changes to the counter.
+Keep the trial separate from the pending cold-call work.
+
+The replay reproduced the cold-call baseline object 48dfe1f2d259.
+Core 5, size 80, seven SQLite sets, twelve balanced rounds with user PMU
+counters. Median CPU seconds were 3.12837 original, 3.12278 rotation
+alone and 3.11839 combined. The combined layout won 10/12 against
+each, with median paired savings of 8.49 and 2.81 ms respectively.
+Original to combined retired instructions fell from 56.955B to 56.628B,
+branches from 9.979B to 9.762B and mispredictions from 53.93M to 52.70M.
+These are whole-run counts. substrFunc grew from 864 to 876 bytes,
+with the same 96-byte frame and 31 static SP references. Alignment
+and placement can affect other functions.
+
+The compact version rewrites from the end using label scratch and
+produced the identical combined object. Six alternating compile pairs
+gave 43.12 to 43.84 microseconds per sealed substrFunc Lower and
+Template, both 37 allocations and 10592 bytes, and 1.63535 to 1.63826 s
+for the full SQLite build. The allocating prototype took 40 allocations.
+All three layouts matched GCC size-80 output and 13824 text and blob
+cases. Signed zero-trip, malformed and multibyte inputs, side entries,
+counter writes and table edges were covered. Focused race and allocation
+checks plus compile, scenariofuzz and varfuzz passed.
+
+## 2026-12-17 — ARM64 countdown tails and shared cold-call owners
+
+The new liveFirst case in TestColdCallPartMasks catches a dead later
+owner clearing a live X12 mask (M3). Cold-call emission is unchanged.
+
+In scratch layout18, pin the compare register with a sentinel scan and
+a selection test, check two and three loops in sequence and reject hot
+latch padding. F10 fails two tests, F4 both sequence subtests and F5
+the padding assertion. Both layouts passed 27,000 executions each.
+All 3,000 listing pairs were explained by 3,507 duplicated latches,
+branch offsets, alignment and randomized constant blinding.
+
+Replacing the long arm's rejoin with SUBS and B.NE reversed the shared
+latch regressions. Over 36 rotated core-5 rounds the 50% random split
+went from +21.8% to -5.4% versus the original scan, random bytes from
++8.5% to -7.7%, and mixed UTF-8 from +31.3% to -3.7%. One six-round
+text sample was +3.0%. All eight pooled medians improved.
+
+SQLite size 80 paired CPU fell 0.25% versus base and 0.26% versus
+rotation alone (11/12 wins each). Instructions fell 0.58% versus base.
+The two loops added 16 bytes to substrFunc. Isolated compile time rose
+2.16% and 512 B with 37 allocations unchanged. Full object build time
+rose 0.20%. GCC output and 13,824 UTF-8 cases matched. Both trees passed
+compile/... with and without nyanjit_alloc_check and go vet ./compile/.
+The countdown changes remain in scratch for review.
+
+## 2026-12-17 — ARM64 early branches to duplicated countdown latches
+
+The layout18 rewrite moved the latch label ahead of the slow arm. An
+early conditional branch to that label then looked like a back edge and
+aligned the hot decrement. Keep the label on the slow decrement instead.
+The straight path falls through, so no new label or special handling in
+loop alignment is needed. The new default-alignment test fails on layout18
+with three NOPs. F4, F10 and N1-N3 remain caught.
+
+The layout19 scratch trial removed hot padding in 460 of 2,347 default
+and 264 of 1,160 32-byte loops. No padded hot latches remain. Across
+3,000 listings, 838 branches in 745 programs changed targets and 470
+programs shrank by 6,840 bytes total. Hardened comparisons decoded
+randomized constants. All 27,000 executions agreed. SQLite object bytes
+and the text scan listing were unchanged, so timings were not repeated.
+
+The optimized arm64 shared engine now uses the layout19 rewrite after
+allocation. This supersedes the scratch-only status of the earlier trials.

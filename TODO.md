@@ -3092,3 +3092,20 @@ csel: a lead for if-conversion in the baseline engine.
 - [x] Filter GP pin saves and restores at each cold call using one word
   of Var-part liveness. Check shared owners, overwrites, snapshots,
   arguments and successor reads. Replay SQLite sqlite3FpDecode.
+
+## 2026-12-17 ARM64 loop placement and comparisons
+
+- [x] Trial guarded countdown rotation and straight-path fall-through in
+  both substrFunc loops. Review patch in layout17/countdown.patch.
+- [x] Measure long-arm and unpredictable splits. Duplicate the countdown
+  latch in layout18 and compare the listings against layout17.
+- [ ] Before enabling the countdown trial, check layout sensitivity on
+  independent workloads. Mixed UTF-8 results varied between scan runs.
+- [ ] For vdbeSorterMerge, prove a truncated C result has only a local
+  32-bit compare use before bypassing the Var. For pcache1FetchNoMutex,
+  prove the tested pointer is unchanged on both routes to the null test
+  and its Get has no escaping uses before redirecting those edges.
+
+- [x] Land the guarded countdown layout with the early latch label on
+  the slow path. The independent workload check above remains open for
+  the enabled layout.

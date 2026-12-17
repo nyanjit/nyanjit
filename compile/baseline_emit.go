@@ -347,6 +347,8 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	if e.options.Harden {
 		pro = e.insertBarriers(pro, a.epilogue, split.entry, split.slowLabel)
 	}
+	// Check the allocated stream before the target-specific CTR and
+	// guarded countdown rewrites. Their final layouts have separate tests.
 	if allocationCheckEnabled {
 		if checkErr := checkBaselineAllocationFrame(e, pro, slots); checkErr != nil {
 			return nil, checkErr
@@ -354,6 +356,13 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	}
 	if e.options.PreferCompactLoops && e.target.architecture == "ppc64le" {
 		pro = e.ctrLoops(pro)
+	}
+	if a.backEdge && e.optimizeARM64() && !e.fault.any && !e.async && !e.checkpoints {
+		before := &pro[0]
+		pro = e.arm64Countdown(pro)
+		if &pro[0] != before {
+			a.main = pro[:0]
+		}
 	}
 	loopPadding := false
 	// A function with no back edge between blocks (analyzeUses), jump table or
@@ -1053,4 +1062,127 @@ func baselinePoolBytes(e *baselineEngine, pc, base int, pool []uint64) []byte {
 	}
 	e.emit.poolBytes = buf
 	return buf
+}
+
+// arm64Countdown keeps a signed entry test but rotates a small countdown's
+// back edge to the first body label. A positive 64-bit counter decremented
+// once yields a nonnegative result. SUBS therefore produces the same NZCV
+// as comparing that result to zero, and NE is equivalent to GT. Place the
+// latch directly after the straight path that jumped over the longer arm.
+func (e *baselineEngine) arm64Countdown(ps []bPhys) []bPhys {
+	var at, incoming []int32
+	var pairs []int32
+	next := 0
+	for j := 2; j+1 < len(ps); j++ {
+		back, dec := ps[j], ps[j-1]
+		if back.k != pkJump || back.d != 0 || dec.k != pkOpImm || dec.sub != uint8(ir.OpSub) || dec.imm != 1 ||
+			dec.w != 64 || dec.a != dec.b || dec.d != 0 || dec.a < 0 || dec.a >= 31 || dec.a == arm64X16 || dec.a == arm64X17 {
+			continue
+		}
+		if at == nil {
+			// Borrow the label scratch before loop alignment assigns PCs.
+			n := int(e.alloc.labels)
+			e.emit.labels = growInt32(e.emit.labels, 3*n)
+			at, incoming = e.emit.labels[:n], e.emit.labels[n:2*n]
+			pairs = e.emit.labels[2*n : 2*n]
+			clear(at)
+			clear(incoming)
+			for i, p := range ps {
+				switch p.k {
+				case pkLabel:
+					at[p.imm] = int32(i)
+				case pkJump, pkJumpIf, pkJumpIfLong:
+					incoming[p.imm]++
+				case pkJumpTable:
+					for _, id := range jumpTableLabels(e.seqs, &p) {
+						incoming[id]++
+					}
+				}
+			}
+		}
+		h := int(at[back.imm])
+		if h < next || j-h < 9 || j-h > 64 || ps[h].k != pkLabel || ps[h].sub != 0 || ps[h].imm != back.imm {
+			continue
+		}
+		cmp, guard, body, exit := ps[h+1], ps[h+2], ps[h+3], ps[j+1]
+		if cmp.k != pkCmpImm || cmp.b != dec.a || cmp.w != 64 || cmp.d != 0 || cmp.imm != 0 ||
+			guard.k != pkJumpIf || guard.d != 0 || guard.sub != uint8(ir.BranchLessEqual) ||
+			body.k != pkLabel || exit.k != pkLabel || exit.imm != guard.imm {
+			continue
+		}
+
+		// Every explicit entry into the body (including a table edge) must
+		// originate inside it. Only admit operations with known destinations.
+		split, skip, entries := -1, -1, 0
+		valid := true
+		for i := h + 3; i < j-1 && valid; i++ {
+			p := ps[i]
+			switch p.k {
+			case pkLabel:
+				valid = p.sub == 0
+				entries += int(incoming[p.imm])
+			case pkJumpIf, pkJump:
+				to := int(at[p.imm])
+				if to >= h+3 && to < j-1 {
+					entries--
+				} else if to != j+1 {
+					valid = false
+				}
+				if p.k == pkJump {
+					valid = valid && p.d == 0 && skip < 0 && split == i+1 && to == j-2
+					skip = i
+				} else if skip < 0 {
+					valid = valid && split < 0
+					split = to
+				}
+			case pkCmp, pkCmpImm:
+			case pkConst, pkMove:
+				valid = p.a != dec.a
+			case pkOp, pkOpImm:
+				switch ir.Opcode(p.sub) {
+				case ir.OpLoad8, ir.OpLoad16, ir.OpLoad32, ir.OpLoad64, ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor:
+					valid = p.a != dec.a
+				default:
+					valid = false
+				}
+			default:
+				valid = false
+			}
+		}
+		if !valid || entries != 0 || skip < 0 || split >= j-2 {
+			continue
+		}
+		// Each match owns at least two distinct labels, so the final
+		// third of label scratch holds all non-overlapping edits.
+		pairs = append(pairs, int32(skip), int32(j))
+		next = j + 1
+	}
+	if len(pairs) == 0 {
+		return ps
+	}
+	// Each edit adds a jump and a second decrement. Move the suffix and the slow arm
+	// backwards once, preserving source positions for earlier edits.
+	end := len(ps)
+	ps = slices.Grow(ps, len(pairs))[:end+len(pairs)]
+	for k := len(pairs); k > 0; k -= 2 {
+		skip, j := int(pairs[k-2]), int(pairs[k-1])
+		latch, dec, back := ps[j-2], ps[j-1], ps[j]
+		h := int(at[back.imm])
+		dec.d = arm64SetFlags
+		back.k, back.sub, back.imm = pkJumpIf, uint8(ir.BranchNotEqual), ps[h+3].imm
+		offset := k
+		dst := skip + offset - 2
+		copy(ps[j+1+offset:], ps[j+1:end])
+		// The long path counts down directly instead of jumping to the
+		// short path's latch. Its zero case falls through to the exit.
+		ps[j+offset-1], ps[j+offset] = dec, back
+		// Keep the latch label with the slow arm so its early branches
+		// stay forward. A backward edge would align the hot decrement.
+		ps[j+offset-2] = latch
+		copy(ps[dst+3:], ps[skip+1:j-2])
+		ps[dst], ps[dst+1] = dec, back
+		ps[dst+2] = bPhys{k: pkJump, imm: ps[h+2].imm, sz: 4}
+		end = skip
+	}
+	return ps
 }
