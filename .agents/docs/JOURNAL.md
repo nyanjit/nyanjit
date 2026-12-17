@@ -15280,3 +15280,27 @@ listing checks and native execution tests caught acceptance of an 8-bit
 sign extension (B1), reversed branch polarity (B2) and acceptance of
 a halfword (B3). Execution checks both tiers against Go, including a
 signed side store before the branch and the original value on both exits.
+
+The optimized arm64 engine also folds a single-use scale-2 address into
+LDRH or LDRSH with an X index shifted left by one. This removes one ADD
+at each of 12 SQLite sites. We landed it as an instruction cleanup.
+CPU fell 0.24% in the first eight pairs and 0.12% in replication (7/12
+wins), too small to establish a speedup. Retired instructions fell
+0.023%. The initial full compile slowdown did not recur in eight
+rotated pairs. Parser allocations stayed at 615. GCC output matched
+on the seven sets, UTF cases and 1,211 lines of parser probes.
+
+The listing tests fail without the fold for unsigned, signed W and
+signed X results. They require separate ADDs for shared addresses,
+stores, big-endian loads, signed W indices and scale 4. Native execution
+covers negative and large indices. The public optimized listing missed
+the scale-4 mutation (I1) because Lower could retry with SSA. Calling
+lowerBaseline directly exposed the unsupported encoding.
+
+We rejected reduce. Its backward scan of up to 64 records changed only
+yy_reduce and CPU rose 0.041% (2/8 wins). The combined experiment (both)
+added only that change to idx, with no convincing incremental benefit.
+We also rejected clamp. It widened a shared compare in place, missed
+readers outside the three operand fields and changed 177 functions.
+Despite 0.71% fewer retired instructions and 393,252 passing reference
+checks per binary, CPU was flat and the direct probe slowed 2.99%.

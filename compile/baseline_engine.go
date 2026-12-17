@@ -1140,7 +1140,7 @@ func (e *baselineEngine) markAddress(id int, r *bRec, b int32) {
 		q := &e.recs[p]
 		if q.op == ir.OpAdd || q.op == ir.OpAddScaled && (q.imm == 1 ||
 			e.archID == archARM64 && e.target.spec.Tier == TierOptimized &&
-				(r.op == ir.OpLoad32 && q.imm == 4 || r.op == ir.OpLoad64 && q.imm == 8)) {
+				(r.op == ir.OpLoad16 && q.imm == 2 || r.op == ir.OpLoad32 && q.imm == 4 || r.op == ir.OpLoad64 && q.imm == 8)) {
 			q.fl |= rfAddress
 		}
 	}

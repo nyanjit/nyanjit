@@ -3115,3 +3115,8 @@ csel: a lead for if-conversion in the baseline engine.
 - [ ] When revisiting byte threshold branches, investigate the replicated
   0.26% rise in memory accesses across 12 pairs. The changed sites add no
   loads or stores. Isolate code layout and speculative traffic.
+- [ ] Expose shared-engine encoding failures in test builds. Lower in
+  compile/unit.go can silently retry with SSA, hiding an unsupported
+  encoding behind a successful but slower compile. Consider failing
+  under nyanjit_alloc_check or counting these retries. Keep intentional
+  fallback paths distinguishable.
