@@ -2345,6 +2345,29 @@ func (e *baselineEngine) signTests(b int32) {
 		case ir.PredicateCompare:
 			if e.optimizeARM64() {
 				e.forwardFloatTest(p, blk)
+				if !p.hasAnchor && !p.flagOnly && p.bit == 0 && p.signBits == 0 && (p.cond == ir.BranchLess || p.cond == ir.BranchGreaterEqual) && (p.withValue && e.isConst(p.other) && e.recs[p.other].fl&rfSymbol == 0 && e.recs[p.other].imm == 128 || !p.withValue && p.imm == 128) {
+					v := p.value
+					for v >= blk.first && v < blk.end {
+						r := e.recs[v]
+						if (r.op == ir.OpSignExtend && r.imm == 32 || r.op == ir.OpCastUnsigned && r.bits == 32) && r.a < v {
+							v = r.a
+							continue
+						}
+						if r.op == ir.OpLoad8 {
+							if p.cond == ir.BranchLess {
+								p.cond = ir.BranchEqual
+							} else {
+								p.cond = ir.BranchNotEqual
+							}
+							p.value, p.bit, p.withValue, p.imm, p.word = v, 8, false, 0, false
+						}
+						break
+					}
+					if p.bit != 0 {
+						continue
+					}
+				}
+
 			}
 			if e.bitTest(p, blk) {
 				continue

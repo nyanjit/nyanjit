@@ -15257,3 +15257,26 @@ and the text scan listing were unchanged, so timings were not repeated.
 
 The optimized arm64 shared engine now uses the layout19 rewrite after
 allocation. This supersedes the scratch-only status of the earlier trials.
+
+## 2026-12-18 — SQLite sets17b arm64 byte branches and halfword loads
+
+The optimized shared engine now tests bit 7 with TBZ or TBNZ for signed
+comparisons of a zero-extended byte against 128. The proof follows local
+32-bit casts and extensions that preserve the byte. An extension from
+8 bits can make the value negative and must stop the search.
+
+We measured SQLite speedtest1 size 80 across seven sets on core 5 using
+the same GCC driver within each rotated comparison. The byte trial used
+a fresh matched pair after a frontend change. The sealed TableMoveto
+input stayed identical. GCC output and 13,824 UTF cases matched. Median
+paired CPU time fell 0.33% in eight rounds. In the independent repeat,
+CPU fell 0.37% (9/12 wins) and retired instructions fell 0.071% (12/12).
+Memory accesses rose 0.26% in all 12 pairs. The 32 compare/branch
+replacements in 12 functions added no loads, stores or stack traffic.
+The cause remains unexplained. The totals cover the whole workload.
+
+The existing suite missed all three planted byte faults. Both the new
+listing checks and native execution tests caught acceptance of an 8-bit
+sign extension (B1), reversed branch polarity (B2) and acceptance of
+a halfword (B3). Execution checks both tiers against Go, including a
+signed side store before the branch and the original value on both exits.

@@ -3109,3 +3109,9 @@ csel: a lead for if-conversion in the baseline engine.
 - [x] Land the guarded countdown layout with the early latch label on
   the slow path. The independent workload check above remains open for
   the enabled layout.
+
+## 2026-12-18 — Optimized arm64 SQLite follow-ups
+
+- [ ] When revisiting byte threshold branches, investigate the replicated
+  0.26% rise in memory accesses across 12 pairs. The changed sites add no
+  loads or stores. Isolate code layout and speculative traffic.
