@@ -341,8 +341,10 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		// The epilogue or the stubs outgrew main: keep the larger buffer.
 		a.main = pro[:0]
 	}
+	// main owns pro until inlineEpilogue explicitly hands off ownership.
+	spare := &a.inlined
 	if a.returns != 0 {
-		pro = e.inlineEpilogue(pro, body)
+		pro, spare = e.inlineEpilogue(pro, body)
 	}
 	if e.options.Harden {
 		pro = e.insertBarriers(pro, a.epilogue, split.entry, split.slowLabel)
@@ -358,11 +360,10 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		pro = e.ctrLoops(pro)
 	}
 	if a.backEdge && e.optimizeARM64() && !e.fault.any && !e.async && !e.checkpoints {
-		before := &pro[0]
-		pro = e.arm64Countdown(pro)
-		if &pro[0] != before {
-			a.main = pro[:0]
-		}
+		pro, spare = e.countdownBuffers(pro, spare)
+	}
+	if e.wrapFrame(frame, saved) {
+		pro = e.wrapColdCalls(pro, spare)
 	}
 	loopPadding := false
 	// A function with no back edge between blocks (analyzeUses), jump table or
@@ -562,7 +563,7 @@ const baselineInlineEpilogue = 36
 // inlineEpilogue gives each return that jumps to the epilogue, which starts
 // at pro[body], its own copy when the epilogue is small, and drops the
 // shared one when no block falls into it.
-func (e *baselineEngine) inlineEpilogue(pro []bPhys, body int) []bPhys {
+func (e *baselineEngine) inlineEpilogue(pro []bPhys, body int) ([]bPhys, *[]bPhys) {
 	a := &e.alloc
 	end, size := body+1, 0
 	for ; pro[end].k != pkRet; end++ {
@@ -570,7 +571,7 @@ func (e *baselineEngine) inlineEpilogue(pro []bPhys, body int) []bPhys {
 	}
 	end++
 	if size += int(pro[end-1].sz); size > baselineInlineEpilogue {
-		return pro
+		return pro, &a.inlined
 	}
 	epi := pro[body+1 : end]
 	out := a.inlined[:0]
@@ -583,7 +584,7 @@ func (e *baselineEngine) inlineEpilogue(pro []bPhys, body int) []bPhys {
 		}
 	}
 	a.inlined = out
-	return out
+	return out, &a.main
 }
 
 // calleeSaves adds the stores (k pkSpill) or loads (pkReload) of the saved
@@ -1064,6 +1065,19 @@ func baselinePoolBytes(e *baselineEngine, pc, base int, pool []uint64) []byte {
 	return buf
 }
 
+// Countdown growth hands the new buffer to main. If inlineEpilogue
+// returned &a.main as the spare, it now names the input instead.
+func (e *baselineEngine) countdownBuffers(pro []bPhys, spare *[]bPhys) ([]bPhys, *[]bPhys) {
+	a := &e.alloc
+	before := &pro[0]
+	pro = e.arm64Countdown(pro)
+	if &pro[0] != before {
+		a.main = pro[:0]
+		spare = &a.inlined
+	}
+	return pro, spare
+}
+
 // arm64Countdown keeps a signed entry test but rotates a small countdown's
 // back edge to the first body label. A positive 64-bit counter decremented
 // once yields a nonnegative result. SUBS therefore produces the same NZCV
@@ -1185,4 +1199,130 @@ func (e *baselineEngine) arm64Countdown(ps []bPhys) []bPhys {
 		end = skip
 	}
 	return ps
+}
+
+// Only a record-only frame can disappear from the entry. No slots or
+// callee saves may depend on its SP adjustment.
+func (e *baselineEngine) wrapFrame(frame int, saved uint64) bool {
+	a := &e.alloc
+	return frame == 32 && a.hasCall && saved == 0 && a.nslots == e.stack.first
+}
+
+// Keep the entry and every return frameless. Only the call needs FP/LR.
+// spare is supplied by the producer, never inferred from slice lengths.
+func (e *baselineEngine) wrapColdCalls(pro []bPhys, spare *[]bPhys) []bPhys {
+	// Safety and scope: only external object calls. Gateway and Go entries
+	// retain their frame contracts. Exclude stack arguments, nonlocal edges,
+	// special frame observers and hardening. frameValues is also covered by
+	// the physical record allowlist below.
+	if !e.optimizeARM64() || e.f.Context != ContextExternal || !e.frameRecord || !e.f.PCRelativeSymbols ||
+		e.frameValues || e.async || e.fault.any || e.checkpoints || e.hasTailCall || e.hasTable ||
+		len(e.params) > 8 || len(e.scopes) != 1 || len(pro) < 4 || pro[0].k != pkFrameEnter || pro[0].sub != 1 || pro[0].imm != 32 {
+		return pro
+	}
+	// The back-edge guard is only a cost limit. countdownBuffers keeps the
+	// input and spare distinct even for loops. The 64-block limit also bounds
+	// the bitsets below. Only consider cold calls with a call-free return.
+	if e.alloc.backEdge || len(e.blocks) > 64 || !e.coldCalls() {
+		return pro
+	}
+	// Propagate both possible path states. A call on a previously called
+	// path would transact the frame twice.
+	var seen [2]uint64
+	var work = [2]uint64{1, 0}
+	fast := false
+	for state := 0; state < 2; state++ {
+		for work[state] != 0 {
+			b := bits.TrailingZeros64(work[state])
+			bit := uint64(1) << b
+			work[state] &^= bit
+			if seen[state]&bit != 0 {
+				continue
+			}
+			seen[state] |= bit
+			next := state
+			blk := &e.blocks[b]
+			if blk.calls {
+				if state != 0 {
+					return pro
+				}
+				next = 1
+				calls := 0
+				for i := blk.first; i < blk.end; i++ {
+					if r := e.recs[i]; r.op == ir.OpCallC {
+						calls++
+						// Cost: at most one call. Safety: target plus at most
+						// eight register arguments, no outgoing stack operands.
+						if calls > 1 || r.n > 9 {
+							return pro
+						}
+					}
+				}
+				if calls != 1 {
+					return pro
+				}
+			}
+			if next == 0 && blk.term == ir.TermReturn {
+				fast = true
+			}
+			var buf [2]int32
+			for _, t := range e.successors(b, &buf) {
+				work[next] |= uint64(1) << t
+			}
+		}
+	}
+	if !fast {
+		return pro
+	}
+	// Safety: move only ordinary C calls. No SP-relative accesses,
+	// saves or frame observers. Replace only matching leaves before RET.
+	var leave bPhys
+	calls := 0
+	for i := 1; i < len(pro); i++ {
+		p := pro[i]
+		switch p.k {
+		case pkFrameLeave:
+			if p.sub != 1 || p.imm != 32 || i+1 == len(pro) || pro[i+1].k != pkRet {
+				return pro
+			}
+			leave = p
+		case pkCall:
+			if p.sub != uint8(ir.OpCallC) {
+				return pro
+			}
+			calls++
+		case pkLabel, pkMove, pkConst, pkSymbol, pkOp, pkOpImm, pkCmp, pkCmpImm, pkJump, pkJumpIf, pkRet, pkLiteral, pkFloatABI, pkMemory, pkSetCond:
+		default:
+			return pro
+		}
+	}
+	if leave.sz == 0 || calls == 0 {
+		return pro
+	}
+	if allocationCheckEnabled && cap(*spare) > 0 {
+		// Either slice can start partway through a backing array.
+		dst := (*spare)[:cap(*spare)]
+		for i := range dst {
+			if &dst[i] == &pro[0] {
+				panic("shrink wrap: overlapping buffers")
+			}
+		}
+		for i := range pro {
+			if &pro[i] == &dst[0] {
+				panic("shrink wrap: overlapping buffers")
+			}
+		}
+	}
+	out := (*spare)[:0]
+	for _, p := range pro[1:] {
+		switch p.k {
+		case pkFrameLeave:
+		case pkCall:
+			out = append(out, pro[0], p, leave)
+		default:
+			out = append(out, p)
+		}
+	}
+	*spare = out[:0]
+	return out
 }

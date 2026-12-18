@@ -125,9 +125,18 @@ no Go calls) opens with the AAPCS64 frame record at its bottom, at both tiers
 and in both the baseline engine and the SSA pipeline: up to 496 bytes
 `STP X29, X30, [SP, #-N]!; MOV X29, SP`, left with one LDP; above that SP moves
 first (`SUB SP` steps), then `STP X29, X30, [SP]; MOV X29, SP`, left with
-`LDP X29, X30, [SP]` and `ADD SP` steps. Every return and tail call leaves it
-that way, and X29 points at the record inside the frame, so frame-pointer
-unwinders walk through it. Go-ABI and Go-managed frames keep Go's layout,
+`LDP X29, X30, [SP]` and `ADD SP` steps. While the frame is open, X29 points at the
+record so frame-pointer unwinders can walk through it.
+
+For optimized arm64 `ContextExternal` C code with `PCRelativeSymbols`, the
+engine can open this record immediately before an ordinary C call and
+close it immediately afterward. A path that returns without calling then
+runs without a frame. This requires a record-only frame, register arguments
+and at most one call on each path. Hardening, frame observers and fault
+handlers retain the ordinary prologue. Use `Unit.FrameTable` to locate
+the transitions at instruction boundaries.
+
+Go-ABI and Go-managed frames keep Go's layout,
 which saves X29 below SP; Linux arm64 has no red zone, so a signal handled on
 the same stack, or a native callee's frame, could overwrite that word, which
 Go avoids by handling signals on a separate stack and calling no native code
