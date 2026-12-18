@@ -589,6 +589,10 @@ func (u *baselineUnit) frameTable() (FrameTable, error) {
 			st.kind, st.form = fsLeave, p.sub
 		case pkTailCall:
 			st.kind, st.form = fsTail, p.sub
+			// Direct tails carry a symbol reference. Any leave is separate.
+			if u.architecture == "arm64" && p.sub == arm64DirectTail {
+				st.frame = 0
+			}
 		case pkRet:
 			st.kind = fsReturn
 		case pkSpill:

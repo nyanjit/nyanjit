@@ -15316,3 +15316,7 @@ The stride18b SQLite size-80 replay matched the linked diagnostic. Ordinary and 
 Use the reviewed shrink18d version. Keep gateway and managed entries unchanged. Restrict placement to small acyclic external bodies with a call-free return, no other stack users and at most one call per path. The frame table tracks both sides of the call. Pass the spare buffer explicitly through epilogue inlining and countdown growth. A fixture forces reallocation and catches input corruption otherwise hidden by the loop cost guard.
 
 SQLite saved about 10 and 18 ms across two layouts with mixed PMU results. Reusing existing storage avoided the extra allocation. Warm compile time in the reuse trial increased 1.01%. These observations are workload-specific.
+
+## 2026-12-18 — Direct arm64 tail symbols in frame metadata
+
+A direct tail immediate is a symbol index plus one. Treating it as a frame size produced out-of-order unwind rows for large indices. Both variants of the 600-symbol regression failed on the old walker. With leaf elision the checked build also detected a spurious lost LR when the checker correction alone was removed. This fix changes no instructions.

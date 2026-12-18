@@ -235,6 +235,11 @@ func checkBaselineAllocationFrame(e *baselineEngine, code []bPhys, slots int) er
 			o.ins.Op = machine.OpReturn
 			o.terminal = true
 		case pkTailCall:
+			// A direct ARM64 tail holds the symbol index plus one, never a
+			// frame size. A required leave was already emitted separately.
+			if e.archID == archARM64 && p.sub == arm64DirectTail {
+				o.ins.Imm = 0
+			}
 			o.ins.Op = machine.OpTailCall
 			o.terminal = true
 		case pkJump:
