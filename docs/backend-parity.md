@@ -136,6 +136,12 @@ and at most one call on each path. Hardening, frame observers and fault
 handlers retain the ordinary prologue. Use `Unit.FrameTable` to locate
 the transitions at instruction boundaries.
 
+An optimized arm64 external C function whose only calls are register-only
+scalar tail calls can also omit the record entirely if it has no other
+frame users. Argument moves precede the final branch. A path that returns
+normally still executes a return. Call reporting and the scalar result
+contract are unchanged.
+
 Go-ABI and Go-managed frames keep Go's layout,
 which saves X29 below SP; Linux arm64 has no red zone, so a signal handled on
 the same stack, or a native callee's frame, could overwrite that word, which

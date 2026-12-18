@@ -15320,3 +15320,9 @@ SQLite saved about 10 and 18 ms across two layouts with mixed PMU results. Reusi
 ## 2026-12-18 — Direct arm64 tail symbols in frame metadata
 
 A direct tail immediate is a symbol index plus one. Treating it as a frame size produced out-of-order unwind rows for large indices. Both variants of the 600-symbol regression failed on the old walker. With leaf elision the checked build also detected a spurious lost LR when the checker correction alone was removed. This fix changes no instructions.
+
+## 2026-12-18 — Frameless arm64 scalar leaf tails
+
+Redirect unconditional exits after the allocator completes argument moves. Keep ordinary returns and reject other frame users, including saved registers, fault handling and stack arguments. The native Linux test links the direct branch and generated sink together and binds a foreign C caller. A wrong move during argument swapping passed the listing tests and failed all three native cases. The strict scalar SQLite trial saved 6.772 and 28.472 ms paired CPU across layouts with substantial layout sensitivity. No void result convention was introduced.
+
+Profile-driven placement stays experimental. The chains18d trial saved 78.637 and 96.526 ms across layouts but increased object replay time by 4.289%. It used workload counts and skipped wrapped bodies. A reusable design needs a versioned match to the pre-layout graph and a default path for missing or stale data. Pin and join changes, clamp widening, cache rewrites and two-word symbol slots remain excluded. Experimental combined frontend timings do not describe the shipped backend.

@@ -233,7 +233,12 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		// Only the reserved slot: no frame needed.
 		used = 0
 	}
-	frame, err := e.arch.frame(e, used, a.hasCall)
+	// A tail transfer does not write LR. Keep a.hasCall for the ABI report.
+	leafTails := e.hasTailCall && e.arm64LeafTails(saved)
+	if leafTails {
+		used = 0
+	}
+	frame, err := e.arch.frame(e, used, a.hasCall && !leafTails)
 	if err != nil {
 		return nil, err
 	}
@@ -300,13 +305,19 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	if e.async {
 		outOfLine = bLabelOutOfLine
 	}
-	add(bPhys{k: pkLabel, sub: outOfLine, imm: uint64(a.epilogue)})
-	e.calleeSaves(add, pkReload, saved, uint64(saveBase))
-	if frame > 0 {
-		add(bPhys{k: pkFrameLeave, sub: form, imm: uint64(frame)})
+	if !leafTails || a.returns != 0 || a.fallRet {
+		add(bPhys{k: pkLabel, sub: outOfLine, imm: uint64(a.epilogue)})
+		e.calleeSaves(add, pkReload, saved, uint64(saveBase))
+		if frame > 0 {
+			add(bPhys{k: pkFrameLeave, sub: form, imm: uint64(frame)})
+		}
+		add(bPhys{k: pkRet})
 	}
-	add(bPhys{k: pkRet})
-	for _, tail := range a.tails {
+	tails := a.tails
+	if leafTails {
+		tails = nil
+	}
+	for _, tail := range tails {
 		// A tail-call epilogue restores as the epilogue does, then leaves
 		// the frame and jumps to the callee (§9).
 		add(bPhys{k: pkLabel, sub: outOfLine, imm: uint64(tail.label)})
@@ -352,6 +363,9 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	// Check the allocated stream before the target-specific CTR and
 	// guarded countdown rewrites. Their final layouts have separate tests.
 	if allocationCheckEnabled {
+		if leafTails {
+			e.checkDroppedTailLabels(pro)
+		}
 		if checkErr := checkBaselineAllocationFrame(e, pro, slots); checkErr != nil {
 			return nil, checkErr
 		}
@@ -1325,4 +1339,84 @@ func (e *baselineEngine) wrapColdCalls(pro []bPhys, spare *[]bPhys) []bPhys {
 	}
 	*spare = out[:0]
 	return out
+}
+
+// arm64LeafTails redirects the allocator's unconditional exit jumps in
+// place. The target and argument permutation is already complete here.
+func (e *baselineEngine) arm64LeafTails(saved uint64) bool {
+	a := &e.alloc
+	// Safety: only external AAPCS64 code without other frame users.
+	if !e.optimizeARM64() || !e.frameRecord || e.f.Context != ContextExternal || e.f.ABI != abi.C ||
+		e.hasCall || e.hasGoCall || e.hasSyscall || e.frameValues || e.fault.any ||
+		e.async || e.checkpoints || e.hasTable || len(e.scopes) != 1 || len(e.params) > 8 ||
+		saved != 0 || a.nslots != e.stack.first || len(e.stack.areas) != 0 || len(a.stubs) != 0 || len(a.tails) == 0 {
+		return false
+	}
+	// Cost: bound the per-branch search for the shared tail labels.
+	if len(a.tails) > 16 {
+		return false
+	}
+	for _, tail := range a.tails {
+		if tail.symbol != 0 && !e.f.PCRelativeSymbols {
+			return false
+		}
+	}
+	for _, b := range e.blocks {
+		if b.term == ir.TermTailCall && b.nArgs > 9 {
+			return false
+		}
+	}
+	body := a.main[a.reserve:]
+	for _, p := range body {
+		switch p.k {
+		case pkJumpIf:
+			// A conditional transfer cannot replace the unconditional tail.
+			for _, tail := range a.tails {
+				if p.imm == uint64(tail.label) {
+					return false
+				}
+			}
+		case pkLabel, pkMove, pkConst, pkSymbol, pkOp, pkOpImm, pkCmp, pkCmpImm, pkJump, pkLiteral, pkFloatABI, pkMemory, pkSetCond:
+		default:
+			return false
+		}
+	}
+	for i, p := range body {
+		if p.k != pkJump {
+			continue
+		}
+		for _, tail := range a.tails {
+			if p.imm != uint64(tail.label) {
+				continue
+			}
+			q := bPhys{k: pkTailCall, sz: 4}
+			if tail.symbol != 0 {
+				q.sub, q.imm = arm64DirectTail, tail.symbol
+			}
+			body[i] = q
+			break
+		}
+	}
+	return true
+}
+
+// Check the final stream, including any labels introduced by exit layout.
+func (e *baselineEngine) checkDroppedTailLabels(pro []bPhys) {
+	check := func(label uint64) {
+		for _, tail := range e.alloc.tails {
+			if label == uint64(tail.label) {
+				panic("arm64 leaf tail: branch to dropped label")
+			}
+		}
+	}
+	for _, p := range pro {
+		switch p.k {
+		case pkJump, pkJumpIf, pkJumpIfLong:
+			check(p.imm)
+		case pkJumpTable:
+			for _, id := range jumpTableLabels(e.seqs, &p) {
+				check(uint64(id))
+			}
+		}
+	}
 }

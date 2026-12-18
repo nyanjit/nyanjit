@@ -3120,3 +3120,11 @@ csel: a lead for if-conversion in the baseline engine.
   encoding behind a successful but slower compile. Consider failing
   under nyanjit_alloc_check or counting these retries. Keep intentional
   fallback paths distinguishable.
+
+## 2026-12-18 — Profile-guided arm64 block placement
+
+- Assess opt-in edge weights keyed by a stable function and pre-layout graph
+  fingerprint. Reject mismatches before moving blocks. Keep the default path
+  independent of profiles. Validate switch legs, labels, literals, loop padding,
+  frame transitions and fault ranges after final layout. Measure compile cost
+  and held-out workloads separately. Seek API approval before exposing options.
