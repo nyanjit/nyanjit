@@ -260,12 +260,13 @@ func (e *ByteAssembler) Scaled(dst, base, index backend.Register, scale, disp ui
 }
 
 // scaledOperations are the 32-bit base words and mnemonics of OpScaled's
-// operations with a shifted register (LSL): ADD, and the logical AND, ORR
+// operations with a shifted register (LSL): ADD, X-only SUB and logical AND, ORR
 // and EOR; bit 31 selects the X form.
 var scaledOperations = map[op.Opcode]struct {
 	word     uint32
 	mnemonic string
 }{
+	op.OpSub: {0x4B000000, "sub"},
 	op.OpAdd: {0x0B000000, "add"}, op.OpAnd: {0x0A000000, "and"}, op.OpOr: {0x2A000000, "orr"}, op.OpXor: {0x4A000000, "eor"},
 }
 
@@ -277,7 +278,7 @@ func scaledOperation(i *machine.Instruction) (op.Opcode, bool) {
 		o = op.OpAdd
 	}
 	_, ok := scaledOperations[o]
-	return o, ok
+	return o, ok && (o != op.OpSub || i.Bits != 32)
 }
 
 // signedIndexWord encodes ADD with an extended register or LDR with
@@ -320,7 +321,7 @@ func validScaled(i *machine.Instruction) bool {
 }
 
 // ScaledInstruction encodes OpScaled i: A = B op (C << log2(Imm)), Imm a
-// power of two, as ADD, AND, ORR or EOR with a shifted register
+// power of two, as ADD, X-only SUB, AND, ORR or EOR with a shifted register
 // (Arithmetic; unset is ADD). Bits 32 is the W form, whose result is
 // zero-extended; Bits 0 or 64 is the X form. SignedIndex selects ADD
 // or OpLoadAddress with a sign-extended W index (signedIndexWord).

@@ -15304,3 +15304,9 @@ We also rejected clamp. It widened a shared compare in place, missed
 readers outside the three operand fields and changed 177 functions.
 Despite 0.71% fewer retired instructions and 393,252 passing reference
 checks per binary, CPU was flat and the direct probe slowed 2.99%.
+
+## 2026-12-18 — Shifted arithmetic for arm64 strides
+
+The optimized engine factors suitable 64-bit strides into two X-register operations using reserved X16. A negative partial product handles 24 and 56 without materializing a multiplier. Keep the existing paths for narrow inputs, hardening, baseline, signed indexing and X16 source conflicts. The encoder rejects shifted W SUB.
+
+The stride18b SQLite size-80 replay matched the linked diagnostic. Ordinary and padded layouts saved 19.012 and 14.040 ms paired CPU (11/12 and 10/12 wins). Separate cycles fell 0.452% and 0.500% with essentially unchanged instruction counts. Factor, encoding, listing and native tests cover overflow, shared operands and fallback.

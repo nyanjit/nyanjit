@@ -2,6 +2,7 @@ package compile
 
 import (
 	"fmt"
+	"math/bits"
 	"strconv"
 	"sync"
 
@@ -208,6 +209,7 @@ func arm64Scaled(a arm64Encoder, w uint8, d, b, c backend.Register, scale uint64
 
 // arm64SignedIndex in a scaled add or indexed load selects SXTW.
 const arm64SignedIndex = -2
+const arm64StridePair = -3
 
 // arm64SetFlags in the d of an OpAnd record selects ANDS: a branch or select
 // reads its flags (fusedCompare).
@@ -253,6 +255,13 @@ func (x arm64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]in
 	}
 	p := bPhys{k: pkOp, sub: uint8(r.op), w: r.bits, a: dst, b: src[0], c: src[1], d: src[2], imm: r.imm}
 	switch r.op {
+	case ir.OpAddScaled:
+		if p.w == 64 && p.d == 0 && p.b != arm64X16 && p.c != arm64X16 && e.optimizeARM64() {
+			if power, _, _ := arm64Stride(p.imm); power != 0 {
+				p.d = arm64StridePair
+				p.sz = 8
+			}
+		}
 	case ir.OpCastUnsigned, ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned, ir.OpFCompare:
 		p.d = int8(e.sourceBits(r))
 	case ir.OpLoad64, ir.OpStore64:
@@ -824,6 +833,17 @@ func arm64EncodeOp(a arm64Encoder, p *bPhys) error {
 			a.Narrow(d, d, w)
 		}
 	case ir.OpAddScaled:
+		if p.d == arm64StridePair {
+			power, low, sub := arm64Stride(p.imm)
+			// Two SUBs negate the negative partial product. Neither writes NZCV.
+			operation := op.OpAdd
+			if sub {
+				operation = op.OpSub
+			}
+			a.ScaledInstruction(machine.Instruction{Op: machine.OpScaled, Arithmetic: operation, Bits: 64, A: x16, B: s1, C: s1, Imm: power})
+			a.ScaledInstruction(machine.Instruction{Op: machine.OpScaled, Arithmetic: operation, Bits: 64, A: d, B: s0, C: x16, Imm: low})
+			return nil
+		}
 		if p.d == arm64SignedIndex {
 			a.ScaledInstruction(machine.Instruction{Op: machine.OpScaled, Bits: w, A: d, B: s0, C: s1, Imm: p.imm, SignedIndex: true})
 			return nil
@@ -1222,3 +1242,20 @@ func (arm64BaselineArch) jumpTableRegisters(e *baselineEngine, sel int8) (int8, 
 }
 
 const arm64DirectTail = 0xff // pkTailCall after a separate frame leave, imm is the symbol index + 1
+
+// Factor scale as (2^n +/- 1) << k. Prefer subtraction for 3.
+// A shift by 64 cannot be encoded, including when odd+1 wraps.
+func arm64Stride(scale uint64) (power, low uint64, sub bool) {
+	if scale&(scale-1) == 0 {
+		return 0, 0, false
+	}
+	low = scale & -scale
+	odd := scale >> bits.TrailingZeros64(scale)
+	if n := odd + 1; n != 0 && n&(n-1) == 0 {
+		return n, low, true
+	}
+	if n := odd - 1; n&(n-1) == 0 {
+		return n, low, false
+	}
+	return 0, 0, false
+}

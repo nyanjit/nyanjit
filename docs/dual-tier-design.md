@@ -26,6 +26,10 @@ comparison directly, even through an unsigned cast of the Boolean. Other
 uses of the Boolean keep their value. The engine can also skip a 32-bit
 reload after a store to the same address when the preceding unsigned
 narrowing already cleared the upper half of the same register.
+For 64-bit `AddScaled` with a stride of the form `(2^n ± 1) × 2^k`,
+the engine can use two shifted adds or two shifted subtracts. For example,
+a stride of 56 uses two subtracts with a shift of three each. Neither
+instruction changes the condition flags.
 These optimizations are disabled under `Func.Harden`.
 
 Stack areas start zeroed regardless of `Func.SkipDeadVarInitializers`.
