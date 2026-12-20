@@ -2,6 +2,7 @@ package compile
 
 import (
 	"errors"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -209,6 +210,7 @@ func TestCheckpointSavesEveryCalleeSaved(t *testing.T) {
 // in ContextForeign or ContextExternal with a platform stack, at both
 // tiers; elsewhere Lower returns ErrUnsupported.
 func TestCheckpointContexts(t *testing.T) {
+	t.Run("remap", checkCheckpointRemap)
 	platform := StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 1 << 16}
 	refused := map[string]Func{
 		"Go ABI":           {ABI: abi.Go, Stack: platform},
@@ -281,5 +283,72 @@ func TestCheckpointTailCallRestores(t *testing.T) {
 		if !strings.Contains(tail, text) {
 			t.Errorf("the tail call's epilogue has no %q:\n%s", text, tail)
 		}
+	}
+}
+
+func checkCheckpointRemap(t *testing.T) {
+	withVarPromotion(t)
+	pb := ir.NewProgramBuilder()
+	entry, start := pb.Entry(), pb.NewBlock()
+	record := pb.Param(entry, abi.Word{Bits: 64})
+	value := pb.Param(entry, abi.Word{Bits: 64})
+	key := pb.Param(entry, abi.Word{Bits: 64})
+	v := pb.Var(entry, ir.Scalar(64), record)
+	get := pb.Append(entry, ir.Instruction{Op: ir.OpGet, Variable: v, Bits: 64})
+	pb.Jump(entry, start)
+	pb.Append(start, ir.Instruction{Op: ir.OpCheckpointStart, Args: []int{get, value, value, key}})
+	pb.Resume(start, get, value, key)
+	sealed, err := pb.Seal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, facts, err := validatedSource(sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := p.Clone()
+	check := func(t *testing.T, q *ir.Program, want []int) {
+		t.Helper()
+		ins := q.Instructions[len(q.Instructions)-1]
+		if ins.Op != ir.OpCheckpointStart || !slices.Equal(ins.Args, want) {
+			t.Errorf("CheckpointStart args %v, want %v", ins.Args, want)
+		}
+		step := q.Control.Steps[len(q.Control.Steps)-1]
+		if step.Term != ir.TermResume || !slices.Equal(step.Args, []int{want[0], want[1], want[3]}) {
+			t.Errorf("Resume args %v", step.Args)
+		}
+		if err := q.Validate(); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Run("uses", func(t *testing.T) {
+		q := p.Clone()
+		remapUses(q, func(id int) int {
+			if id == get {
+				return record
+			}
+			return id
+		}, nil)
+		check(t, q, []int{record, value, value, key})
+	})
+	t.Run("promotion", func(t *testing.T) {
+		q := promoteVariables(p, facts, promotionPolicies["all"])
+		if len(q.Variables) != 0 {
+			t.Fatal("expected promoted record")
+		}
+		check(t, q, []int{0, 1, 1, 2})
+	})
+	t.Run("threading", func(t *testing.T) {
+		q, err := threadCrossBlockValues(p, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Sorted live IDs are value, key, get.
+		base := q.Control.Steps[len(q.Control.Steps)-1].Start
+		check(t, q, []int{base + 2, base, base, base + 1})
+		checkThreadOwned(t, p)
+	})
+	if !reflect.DeepEqual(before, p.Clone()) {
+		t.Error("source changed")
 	}
 }

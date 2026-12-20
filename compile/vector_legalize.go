@@ -330,7 +330,7 @@ func legalizeVectorsWithStorage(source *ir.Program, options compileOptions, byte
 			}
 			if step.Term == ir.TermSwitch {
 				step.Selector = scalar(step.Selector)
-			} else if step.Term != ir.TermJump && step.Term != ir.TermResume && step.Term != ir.TermAccess {
+			} else if step.Term == ir.TermReturn || step.Term == ir.TermBranch {
 				step.Result = scalar(step.Result)
 			}
 			for j, id := range step.ResultParts {

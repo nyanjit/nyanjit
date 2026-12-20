@@ -44,7 +44,7 @@ func hasCrossBlockUses(p *ir.Program) bool {
 			}
 		}
 		if outside(step.Values, step.Start) || outside(step.Args, step.Start) || outside(step.OtherArgs, step.Start) ||
-			outside(step.ResultParts, step.Start) || step.Term != ir.TermJump && step.Term != ir.TermTailCall && step.Term != ir.TermSwitch && step.Result < step.Start ||
+			outside(step.ResultParts, step.Start) || (step.Term == ir.TermReturn || step.Term == ir.TermBranch) && step.Result < step.Start ||
 			step.Term == ir.TermSwitch && step.Selector < step.Start {
 			return true
 		}
@@ -162,10 +162,9 @@ func threadCrossBlockValues(p *ir.Program, owned bool, storage *threadedStorage)
 		add(step.OtherArgs...)
 		add(step.ResultParts...)
 		switch step.Term {
-		case ir.TermJump, ir.TermTailCall:
 		case ir.TermSwitch:
 			add(step.Selector)
-		default:
+		case ir.TermBranch, ir.TermReturn:
 			add(step.Result)
 		}
 		for _, exit := range p.ScopeExits[step.LeaveStart:step.LeaveEnd] {
@@ -501,23 +500,7 @@ func threadCrossBlockValues(p *ir.Program, owned bool, storage *threadedStorage)
 			if !owned && (ins.Args != nil || ins.Data != nil || ins.Effect != nil) {
 				ins = ins.Clone()
 			}
-			switch ins.Op {
-			case ir.OpScopeEnter, ir.OpScopeLeave, ir.OpSyscall, ir.OpCallC, ir.OpCallGo, ir.OpIntrinsic:
-				for i, id := range ins.Args {
-					ins.Args[i] = local(b, id)
-				}
-			default:
-				switch len(ins.InputsInto(buffer[:0])) {
-				case 3:
-					ins.C = local(b, ins.C)
-					fallthrough
-				case 2:
-					ins.B = local(b, ins.B)
-					fallthrough
-				case 1:
-					ins.A = local(b, ins.A)
-				}
-			}
+			remapInputs(&ins, func(id int) int { return local(b, id) })
 			out.Instructions[index+shiftBefore[b+1]] = ins
 		}
 		at := block.firstInsert
@@ -557,7 +540,7 @@ func threadCrossBlockValues(p *ir.Program, owned bool, storage *threadedStorage)
 	idCount := 0
 	for _, step := range control.Steps {
 		idCount += len(step.ResultParts) + len(step.Values) + len(step.Args) + len(step.OtherArgs)
-		if !step.IsLabel && step.Term != ir.TermReturn && step.Term != ir.TermTailCall {
+		if !step.IsLabel && step.Term != ir.TermReturn && step.Term != ir.TermTailCall && step.Term != ir.TermResume {
 			idCount += len(blocks[labelBlock[step.To]].live)
 		}
 		if !step.IsLabel && step.Term == ir.TermBranch {
@@ -614,15 +597,14 @@ func threadCrossBlockValues(p *ir.Program, owned bool, storage *threadedStorage)
 		next.Start = block.start + shiftBefore[b]
 		next.End = block.end + shiftBefore[b+1]
 		switch step.Term {
-		case ir.TermJump, ir.TermTailCall:
 		case ir.TermSwitch:
 			next.Selector = local(b, step.Selector)
-		default:
+		case ir.TermBranch, ir.TermReturn:
 			next.Result = local(b, step.Result)
 		}
 		next.ResultParts = mapIDs(b, step.ResultParts)
 		next.Values = mapIDs(b, step.Values)
-		if step.Term == ir.TermTailCall {
+		if step.Term == ir.TermTailCall || step.Term == ir.TermResume {
 			next.Args = mapIDs(b, step.Args)
 		} else if step.Term != ir.TermReturn {
 			next.Args = edgeArgs(b, step.Args, step.To)

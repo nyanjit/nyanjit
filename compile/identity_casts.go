@@ -63,6 +63,28 @@ func forwardIdentityCasts(p *ir.SealedProgram) *ir.SealedProgram {
 	return sealed
 }
 
+// remapInputs rewrites the value operands of a validated instruction.
+// The caller owns Args. When present it holds the entire operand list.
+func remapInputs(ins *ir.Instruction, remap func(int) int) {
+	if len(ins.Args) != 0 {
+		for k, id := range ins.Args {
+			ins.Args[k] = remap(id)
+		}
+		return
+	}
+	var buffer [3]int
+	switch len(ins.InputsInto(buffer[:0])) {
+	case 3:
+		ins.C = remap(ins.C)
+		fallthrough
+	case 2:
+		ins.B = remap(ins.B)
+		fallthrough
+	case 1:
+		ins.A = remap(ins.A)
+	}
+}
+
 // remapUses updates readers in an owned graph. A non-nil alias marks
 // identity casts to rewrite in place. Definition positions stay unchanged.
 func remapUses(q *ir.Program, fwd func(int) int, alias []int32) {
@@ -71,7 +93,6 @@ func remapUses(q *ir.Program, fwd func(int) int, alias []int32) {
 			values[k] = fwd(v)
 		}
 	}
-	var buffer [4]int
 	for i := range q.Instructions {
 		ins := &q.Instructions[i]
 		if alias != nil && alias[i] >= 0 {
@@ -80,22 +101,7 @@ func remapUses(q *ir.Program, fwd func(int) int, alias []int32) {
 			ins.Op, ins.Imm, ins.A = ir.OpCastUnsigned, 0, int(alias[i])
 			continue
 		}
-		inputs := ins.InputsInto(buffer[:0])
-		if len(ins.Args) != 0 && len(inputs) == len(ins.Args) && &inputs[0] == &ins.Args[0] {
-			list(ins.Args)
-			continue
-		}
-		// InputsInto lists A, B and C in order.
-		switch len(inputs) {
-		case 3:
-			ins.C = fwd(ins.C)
-			fallthrough
-		case 2:
-			ins.B = fwd(ins.B)
-			fallthrough
-		case 1:
-			ins.A = fwd(ins.A)
-		}
+		remapInputs(ins, fwd)
 	}
 	for i := range q.Variables {
 		list(q.Variables[i].Initial)
@@ -120,7 +126,9 @@ func remapUses(q *ir.Program, fwd func(int) int, alias []int32) {
 			list(step.ResultParts)
 			// A branch's Result names the value its segment ends with,
 			// which selection keeps.
-			step.Result = fwd(step.Result)
+			if step.Term == ir.TermReturn || step.Term == ir.TermBranch {
+				step.Result = fwd(step.Result)
+			}
 			if step.Term == ir.TermSwitch {
 				step.Selector = fwd(step.Selector)
 			}

@@ -15332,3 +15332,11 @@ Profile-driven placement stays experimental. The chains18d trial saved 78.637 an
 Online now rejects a fixed register that conflicts with a call argument, first call result or first return use. Matching constraints remain valid. Both allocators require a use at a position marked Returns, including when the layout has no result. An ordinary exit without a result can use an unmarked position. Online still omits dominance analysis.
 
 Before the fix, TestAllocatorsRejectInvalidFunctions accepted six malformed cases with Online and rejected all six with Batch. TestVerifyCatchesFaults now replays an ordinary exit as a required return to check the verifier independently of allocator validation.
+
+## 2026-12-20 — Share instruction operand remapping
+
+Identity forwarding, variable promotion and cross-block threading now remap owned instruction operands through one helper. Validated instructions with nonempty Args store all inputs there. For other instructions InputsInto supplies the number of fixed operands. Scope entry during promotion still filters captures first. Compact math rows keep their decoded arity and vector legalization retains its lane mapping.
+
+A direct pass test exposed two gaps that ordinary lowering tests missed because checkpoint programs use the shared engine. Promotion kept the old Get ID in CheckpointStart after removing that Get. Threading indexed label -1 for Resume. Resume consumes Args and has no outgoing edge. Only returns and branches read the Result field. TestCheckpointContexts/remap checks repeated operands, promotion, borrowed and owned threading, and source preservation.
+
+Review found that vector legalization still read a tail call's ignored Result as an instruction ID. After promotion removed a final Get, TestPromoteSnapshot/tail_argument reproduced an index 4 panic with three instructions left. Legalization now remaps Result only for branches and returns. The test forces both passes and checks the actual tail arguments.

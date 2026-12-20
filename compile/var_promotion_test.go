@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/builder"
 	"github.com/nyanjit/nyanjit/instrument/irinterp"
 	"github.com/nyanjit/nyanjit/ir"
@@ -177,6 +178,7 @@ func TestPromoteLoop(t *testing.T) {
 
 // A Get is a snapshot: a later Set does not change it, on every path.
 func TestPromoteSnapshot(t *testing.T) {
+	t.Run("tail argument", checkPromotedTailArgument)
 	b := builder.NewBuilder()
 	a := must(b.Param())
 	x := must(b.Var(a))
@@ -386,5 +388,38 @@ func TestPromoteVectorVar(t *testing.T) {
 		if n != 0 {
 			t.Errorf("%s: straight-line vector Var stays in its home", name)
 		}
+	}
+}
+
+// Promotion removes the final Get. Its ID is still legal in a tail call's
+// ignored Result field, even though it now lies beyond the instruction list.
+func checkPromotedTailArgument(t *testing.T) {
+	withVarPromotion(t)
+	pb := ir.NewProgramBuilder()
+	entry := pb.Entry()
+	target := pb.Param(entry, abi.Word{Bits: 64})
+	x := pb.Param(entry, abi.Word{Bits: 64})
+	// MinUnsigned forces legalization after promotion.
+	m := pb.Append(entry, ir.Instruction{Op: ir.OpMinUnsigned, A: x, B: x, Bits: 64})
+	v := pb.Var(entry, ir.Scalar(64), m)
+	get := pb.Append(entry, ir.Instruction{Op: ir.OpGet, Variable: v, Bits: 64})
+	pb.TailCall(entry, target, get)
+	sealed, err := pb.Seal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := sealed.Clone()
+	p.Control.Steps[len(p.Control.Steps)-1].Result = get
+	in, err := inputForLowering(p, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.release()
+	if !in.promoted || in.fallbackSource == in.source || len(in.fallbackSource.Instructions) > get {
+		t.Fatal("expected promotion to remove the Get before legalization")
+	}
+	tail := in.control.Steps[len(in.control.Steps)-1]
+	if tail.Term != ir.TermTailCall || !slices.Equal(tail.Args, []int{target, len(in.code) - 1}) {
+		t.Fatalf("unexpected tail after legalization: %+v", tail)
 	}
 }

@@ -1104,7 +1104,6 @@ func (pr *variablePromoter) emit() *ir.Program {
 			captures[p.Variables[v].Region] = append(captures[p.Variables[v].Region], v)
 		}
 	}
-	var buffer [4]int
 	var paramBase []int
 	if p.Control != nil {
 		labelBlock := make([]int, len(p.Control.Labels))
@@ -1163,21 +1162,8 @@ func (pr *variablePromoter) emit() *ir.Program {
 					}
 				}
 				ins.Args = args
-			case ir.OpScopeLeave, ir.OpSyscall, ir.OpCallC, ir.OpCallGo, ir.OpIntrinsic:
-				for i, id := range ins.Args {
-					ins.Args[i] = mapRef(id)
-				}
 			default:
-				switch len(ins.InputsInto(buffer[:0])) {
-				case 3:
-					ins.C = mapRef(ins.C)
-					fallthrough
-				case 2:
-					ins.B = mapRef(ins.B)
-					fallthrough
-				case 1:
-					ins.A = mapRef(ins.A)
-				}
+				remapInputs(&ins, mapRef)
 			}
 			if ins.Op == ir.OpGet || ins.Op == ir.OpSet {
 				ins.Variable = keptVar[ins.Variable]
@@ -1371,12 +1357,12 @@ func (pr *variablePromoter) emit() *ir.Program {
 		step := control.Steps[pr.blocks[b].step]
 		next := step
 		next.Start, next.End = starts[b], starts[b+1]
-		if step.Term != ir.TermJump && step.Result >= 0 {
+		if (step.Term == ir.TermReturn || step.Term == ir.TermBranch) && step.Result >= 0 {
 			next.Result = mapRef(step.Result)
 		}
 		next.ResultParts = mapIDs(step.ResultParts)
 		next.Values = mapIDs(step.Values)
-		if step.Term == ir.TermTailCall {
+		if step.Term == ir.TermTailCall || step.Term == ir.TermResume {
 			next.Args = mapIDs(step.Args)
 		} else if step.Term != ir.TermReturn {
 			// A jump's target keeps its original label, unless forwarded.
