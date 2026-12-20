@@ -570,6 +570,9 @@ func (o *Online) read() error {
 					if g, ok, err := o.resolve(firstLocation(effect.ResultLocations)); err != nil {
 						return err
 					} else if ok {
+						if target.Words != 0 && target != g {
+							return invalid("position %d operand %d fixed twice", p, x.Value)
+						}
 						target = g
 					}
 				}
@@ -579,12 +582,18 @@ func (o *Online) read() error {
 					if g, ok, err := o.resolve(effect.ArgumentLocations[use]); err != nil {
 						return err
 					} else if ok {
+						if target.Words != 0 && target != g {
+							return invalid("position %d operand %d fixed twice", p, x.Value)
+						}
 						target = g
 					}
 				}
 				if returns && use == 0 {
 					if o.result.Words == 0 {
 						return invalid("result location %v", firstLocation(f.layout.Results))
+					}
+					if target.Words != 0 && target != o.result {
+						return invalid("position %d operand %d fixed twice", p, x.Value)
 					}
 					target = o.result
 				}
@@ -604,6 +613,9 @@ func (o *Online) read() error {
 			if target.Words != 0 {
 				o.targets[n+i] = target
 			}
+		}
+		if returns && use == 0 {
+			return invalid("return at %d has no use", p)
 		}
 		if targets > 1 {
 			for i := range ops {

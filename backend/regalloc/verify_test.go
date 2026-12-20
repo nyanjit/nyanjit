@@ -1,6 +1,9 @@
 package regalloc
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // faultyMover forwards to a Mover but drops the moves drop selects.
 type faultyMover struct {
@@ -84,6 +87,20 @@ func (f *faulty) Operand(position, index int) Group {
 // misreporting an operand does not always matter (the value may be dead or
 // still there), so it must catch most faults rather than every one.
 func TestVerifyCatchesFaults(t *testing.T) {
+	t.Run("missing return use", func(t *testing.T) {
+		// Record an ordinary exit, then require a return at the same position.
+		g := swapLoop()
+		g.ops[2] = nil
+		g.returns[2] = false
+		w, err := recordWalk(g.config, g.function(), &Batch{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		g.returns[2] = true
+		if err := newVerifier(g.config, g.function(), w).run(); err == nil || !strings.Contains(err.Error(), "return has no use") {
+			t.Fatalf("missing return use: %v", err)
+		}
+	})
 	never := func(recordedKind, int) bool { return false }
 	only := func(kind recordedKind) func(recordedKind, int) bool {
 		return func(k recordedKind, _ int) bool { return k == kind }

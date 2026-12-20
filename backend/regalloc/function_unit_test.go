@@ -279,11 +279,38 @@ func TestAllocatorsRejectInvalidFunctions(t *testing.T) {
 			g.ops[1][0].Memory = true
 			g.ops[1] = append(g.ops[1], Operand{Value: 4, Def: true, Tied: true, TiedUse: 0})
 		}, backend.ErrInvalidFunction},
+		{"call argument fixed against ABI", func(g *genFunction) {
+			g.calls[1] = &abi.CallEffect{ArgumentLocations: []abi.ValueLocation{registerLoc("r0")}}
+			g.ops[1][0].Fixed = SingleRegister(1)
+		}, backend.ErrInvalidFunction},
+		{"call result fixed against ABI", func(g *genFunction) {
+			g.calls[1] = &abi.CallEffect{ResultLocations: []abi.ValueLocation{registerLoc("r0")}}
+			g.values = append(g.values, Value{})
+			g.ops[1] = append(g.ops[1], Operand{Value: 4, Def: true, Fixed: SingleRegister(1)})
+		}, backend.ErrInvalidFunction},
+		{"return fixed against ABI", func(g *genFunction) { g.ops[2][0].Fixed = SingleRegister(1) }, backend.ErrInvalidFunction},
+		{"return without use", func(g *genFunction) { g.ops[2] = nil }, backend.ErrInvalidFunction},
+		{"return without result layout", func(g *genFunction) { g.ops[2] = nil; g.layout.Results = nil }, backend.ErrInvalidFunction},
+		{"return with only a definition", func(g *genFunction) {
+			g.values = append(g.values, Value{})
+			g.ops[2] = []Operand{{Value: 4, Def: true}}
+		}, backend.ErrInvalidFunction},
 		{"returned value read from memory", func(g *genFunction) { g.ops[2][0].Memory = true }, backend.ErrInvalidFunction},
 		{"tie to a definition", func(g *genFunction) {
 			g.values = append(g.values, Value{}, Value{})
 			g.ops[1] = append(g.ops[1], Operand{Value: 4, Def: true}, Operand{Value: 5, Def: true, Tied: true, TiedUse: 2})
 		}, backend.ErrInvalidFunction},
+	}
+	for _, a := range testAllocators() {
+		g := base()
+		g.calls[1] = &abi.CallEffect{ArgumentLocations: []abi.ValueLocation{registerLoc("r0")}, ResultLocations: []abi.ValueLocation{registerLoc("r1")}}
+		g.values = append(g.values, Value{})
+		g.ops[1][0].Fixed = SingleRegister(0)
+		g.ops[1] = append(g.ops[1], Operand{Value: 4, Def: true, Fixed: SingleRegister(1)})
+		g.ops[2][0].Fixed = SingleRegister(0)
+		if err := Verify(g.config, g.function(), a.a); err != nil {
+			t.Errorf("%s: matching ABI constraints: %v", a.name, err)
+		}
 	}
 	for _, a := range testAllocators() {
 		for _, c := range cases {

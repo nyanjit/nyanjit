@@ -500,6 +500,9 @@ func (v *verifier) position(s cells, p int) {
 			}
 			constrained[i] = c
 		}
+		if returns && use == 0 {
+			v.fail("%s: return has no use", where)
+		}
 		for i, o := range v.ops {
 			if o.Def && o.Tied && o.TiedUse >= 0 && o.TiedUse < len(v.ops) && constrained[o.TiedUse] {
 				constrained[i] = true

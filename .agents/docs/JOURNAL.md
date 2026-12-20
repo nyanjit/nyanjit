@@ -15326,3 +15326,9 @@ A direct tail immediate is a symbol index plus one. Treating it as a frame size 
 Redirect unconditional exits after the allocator completes argument moves. Keep ordinary returns and reject other frame users, including saved registers, fault handling and stack arguments. The native Linux test links the direct branch and generated sink together and binds a foreign C caller. A wrong move during argument swapping passed the listing tests and failed all three native cases. The strict scalar SQLite trial saved 6.772 and 28.472 ms paired CPU across layouts with substantial layout sensitivity. No void result convention was introduced.
 
 Profile-driven placement stays experimental. The chains18d trial saved 78.637 and 96.526 ms across layouts but increased object replay time by 4.289%. It used workload counts and skipped wrapped bodies. A reusable design needs a versioned match to the pre-layout graph and a default path for missing or stale data. Pin and join changes, clamp widening, cache rewrites and two-word symbol slots remain excluded. Experimental combined frontend timings do not describe the shipped backend.
+
+## 2026-12-20 — Allocator ABI validation
+
+Online now rejects a fixed register that conflicts with a call argument, first call result or first return use. Matching constraints remain valid. Both allocators require a use at a position marked Returns, including when the layout has no result. An ordinary exit without a result can use an unmarked position. Online still omits dominance analysis.
+
+Before the fix, TestAllocatorsRejectInvalidFunctions accepted six malformed cases with Online and rejected all six with Batch. TestVerifyCatchesFaults now replays an ordinary exit as a required return to check the verifier independently of allocator validation.
