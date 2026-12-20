@@ -115,6 +115,7 @@ func lowerEngine(t *testing.T, arch string, p ir.Input) (*baselineEngine, *Unit)
 // TestCheckpointPinsNothing checks that a function with a Checkpoint pins no
 // Var, loop pin or constant, where the same loop without one pins some.
 func TestCheckpointPinsNothing(t *testing.T) {
+	t.Run("late entry", checkCheckpointLateEntry)
 	for _, arch := range checkpointArchitectures() {
 		e, _ := lowerEngine(t, arch, checkpointLoop(t, arch, false))
 		if e.alloc.pinned == 0 {
@@ -350,5 +351,30 @@ func checkCheckpointRemap(t *testing.T) {
 	})
 	if !reflect.DeepEqual(before, p.Clone()) {
 		t.Error("source changed")
+	}
+}
+
+// The later block fixes the earlier block's entry from its cached Var.
+// A checkpoint disables pinning and the first-read masks.
+func checkCheckpointLateEntry(t *testing.T) {
+	b := builder.NewBuilder()
+	r := must(b.ParamNative())
+	n := must(b.ParamNative())
+	must(b.Checkpoint(r, n))
+	v := must(b.Var(n))
+	early, later := b.NewLabel(), b.NewLabel()
+	mustDo(b.Jump(later))
+	mustDo(b.Bind(early))
+	mustDo(b.Return(must(b.Get(v))))
+	mustDo(b.Bind(later))
+	mustDo(b.Set(v, must(b.Add(must(b.Get(v)), must(b.ConstNative(1))))))
+	mustDo(b.Jump(early))
+	p := must(b.Finish())
+
+	for _, arch := range checkpointArchitectures() {
+		_, u := lowerEngine(t, arch, p)
+		if _, err := u.Listing(); err != nil {
+			t.Fatalf("%s: %v", arch, err)
+		}
 	}
 }

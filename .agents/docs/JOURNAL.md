@@ -15340,3 +15340,11 @@ Identity forwarding, variable promotion and cross-block threading now remap owne
 A direct pass test exposed two gaps that ordinary lowering tests missed because checkpoint programs use the shared engine. Promotion kept the old Get ID in CheckpointStart after removing that Get. Threading indexed label -1 for Resume. Resume consumes Args and has no outgoing edge. Only returns and branches read the Result field. TestCheckpointContexts/remap checks repeated operands, promotion, borrowed and owned threading, and source preservation.
 
 Review found that vector legalization still read a tail call's ignored Result as an instruction ID. After promotion removed a final Get, TestPromoteSnapshot/tail_argument reproduced an index 4 panic with three instructions left. Legalization now remaps Result only for branches and returns. The test forces both passes and checks the actual tail arguments.
+
+## 2026-12-20 — Separate Var-part liveness from pinning scratch
+
+Keep partIn limited to live-in words. Pass the definition masks explicitly through pin selection and reuse their storage for local first reads only after pin selection finishes. resetPartLiveness reserves both halves together so the allocator needs no extra retained slice or allocation. The first-read view relies on that reserved capacity.
+
+TestBaselineDeadPartsOnEdges checks the transition for calls and late entries, including read-before-write order and reuse from three words per block down to one. Against 24080c2, the loop fixture with 4, 63, 64, 65, 127, 128, 129 and 5 Vars produced identical bytes across all six targets at both tiers (96 comparisons). ARM64 Lower stayed at 13 allocations per run in all 16 cases.
+
+Review exposed an existing late-entry panic on 24080c2 and in the refactor. A later predecessor can query first reads when checkpoint operations or Go calls have disabled part liveness. TestBaselineDeadPartsOnEdges/skipped_liveness caught a nil mask on a fresh allocator and a stale false bit after reuse. partReadFirst now conservatively returns true when pwords is zero, matching partLiveIn. TestCheckpointPinsNothing/late_entry exercises checkpoint lowering for all six targets. The mask tests also check both slice lengths before and after reuse.

@@ -32,18 +32,17 @@ func sparsePinBlocks(t *testing.T) {
 	e.blocks = make([]bBlock, 130)
 	e.partVar = make([]int32, 66)
 	a := &e.alloc
-	a.pwords, a.pinBW = 2, 3
-	n := len(e.blocks) * a.pwords
-	a.partIn = make([]uint64, 2*n)
-	a.partIn[n+2*1] = 1
+	a.pinBW = 3
+	defs := a.resetPartLiveness(len(e.blocks), 2)
+	defs[2*1] = 1
 	a.partIn[2*129] = 1
-	a.partIn[n+2*63+1] = 1
+	defs[2*63+1] = 1
 	a.partIn[2*64+1] = 1
-	a.partIn[n+2*64+1] = 2
+	defs[2*64+1] = 2
 	a.pinOcc = make([]uint64, 2*a.pinBW)
 	a.pinReg = make([]int8, len(e.partVar))
-	e.partSpans()
-	blocks := e.pinBlockSets()
+	e.partSpans(defs)
+	blocks := e.pinBlockSets(defs)
 	for _, p := range []int32{0, 64, 65} {
 		e.pinSparsePart(p, []int8{19, 20}, blocks)
 	}

@@ -117,11 +117,9 @@ type baselineAllocState struct {
 	endCur   []uint32
 	weight   []uint32
 	fpVotes  []int32
-	// partIn holds, per block, the Var parts some path from its entry
-	// reads before setting (pwords words each); with pwords 0 every part
-	// counts as live. Its second half holds, per block, the parts the
-	// block sets while pinVars marks them, then those the block itself
-	// reads before setting (partLiveness, partReadFirst).
+	// partIn holds live-in Var parts, pwords words per block. With pwords
+	// zero every part counts as live. resetPartLiveness reserves an equally
+	// sized scratch mask after the live words in the same allocation.
 	pwords      int
 	partIn      []uint64
 	partExposed []int32 // partLiveness's (block, part) pairs
@@ -632,12 +630,9 @@ func (e *baselineEngine) pinVars() {
 	noParts := len(e.partVar) == 0
 	// Part liveness (partLiveness) matters only where edges carry parts.
 	live := len(a.rpo) > 1 && !noParts
+	var defs []uint64
 	if live {
-		pw := (len(e.partVar) + 63) / 64
-		a.partIn = growUint64(a.partIn, 2*len(e.blocks)*pw)
-		clear(a.partIn)
-		a.partExposed = a.partExposed[:0]
-		a.pwords = pw
+		defs = a.resetPartLiveness(len(e.blocks), (len(e.partVar)+63)/64)
 	}
 	architecture := targetArchitecture(e.options)
 	// Where enabled, a part's bank follows its uses too: each Get votes for
@@ -703,7 +698,7 @@ func (e *baselineEngine) pinVars() {
 				}
 			}
 			if live {
-				e.markPart(int32(b), p, r.op == ir.OpSet)
+				a.markPart(defs, int32(b), p, r.op == ir.OpSet)
 			}
 			if r.op == ir.OpSet {
 				if src := &e.recs[r.a]; src.fl&rfDefFP != 0 {
@@ -760,14 +755,14 @@ func (e *baselineEngine) pinVars() {
 	share := live && pinShortage(keys, parts, a.fpVotes, len(pinGP)-reserve, len(pinFP)-reserve)
 	var blocks []uint64
 	if share {
-		e.partLiveness()
+		e.partLiveness(defs)
 		if e.skipInit && e.optimizeARM64() && e.hasCall && !e.entryLoops() {
 			// deadPinnedSets omits every entry Set of a pinned scalar
 			// that is dead on exit. Ignore those definitions when
 			// bounding pin spans, after liveness has consumed them.
 			a.shareEntry = true
 			pw := a.pwords
-			kill := a.partIn[len(e.blocks)*pw:][:pw]
+			kill := defs[:pw]
 			var buf [2]int32
 			succ := e.successors(0, &buf)
 			for w, word := range kill {
@@ -785,7 +780,7 @@ func (e *baselineEngine) pinVars() {
 				}
 			}
 		}
-		e.partSpans()
+		e.partSpans(defs)
 		bw := (len(e.blocks) + 63) / 64
 		a.pinBW, a.pinFullOK = bw, [2]bool{}
 		a.pinOcc = growUint64(a.pinOcc, (len(pinGP)+len(pinFP)+2)*bw)
@@ -793,7 +788,7 @@ func (e *baselineEngine) pinVars() {
 		// Bound the transpose to 2 MiB of temporary storage. Larger
 		// functions use the usual contiguous spans.
 		if dispatch && a.shareEntry && !a.pinAround && parts <= (1<<18)/bw {
-			blocks = e.pinBlockSets()
+			blocks = e.pinBlockSets(defs)
 		}
 	}
 	for _, key := range keys {
@@ -837,7 +832,7 @@ func (e *baselineEngine) pinVars() {
 	}
 	if live {
 		if !share {
-			e.partLiveness()
+			e.partLiveness(defs)
 		}
 		e.partFirstReads()
 	}
@@ -860,15 +855,14 @@ func pinShortage(keys []uint64, parts int, fpVotes []int32, gp, fp int) bool {
 // pinBlockSets transposes block live-in and definition masks for the
 // switch cases. A case can reuse registers even when another case spans
 // it in layout order. Retain span bounds for conservative loop swaps.
-func (e *baselineEngine) pinBlockSets() []uint64 {
+func (e *baselineEngine) pinBlockSets(defs []uint64) []uint64 {
 	a := &e.alloc
 	pw, bw := a.pwords, a.pinBW
 	blocks := make([]uint64, len(e.partVar)*bw)
-	n := len(e.blocks) * pw
 	for b := range e.blocks {
 		for w := range pw {
 			i := b*pw + w
-			for m := a.partIn[i] | a.partIn[n+i]; m != 0; m &= m - 1 {
+			for m := a.partIn[i] | defs[i]; m != 0; m &= m - 1 {
 				p := w*64 + bits.TrailingZeros64(m)
 				blocks[p*bw+b/64] |= 1 << (b % 64)
 			}
@@ -968,7 +962,7 @@ func (e *baselineEngine) pinWhole(j int) {
 // live into, or that set it, by the lowest and highest block index. A
 // part's pinned register is in use only there. A part in no block spans
 // them all.
-func (e *baselineEngine) partSpans() {
+func (e *baselineEngine) partSpans(defs []uint64) {
 	a := &e.alloc
 	parts := len(e.partVar)
 	pw, n := a.pwords, len(e.blocks)
@@ -977,7 +971,7 @@ func (e *baselineEngine) partSpans() {
 	for p := range parts {
 		a.spanLo[p], a.spanHi[p] = 0, int32(n-1)
 	}
-	live, kill := a.partIn[:n*pw], a.partIn[n*pw:]
+	live := a.partIn
 	// Each bound is the first block, from that end, whose bits name the
 	// part; seen holds the parts already bounded.
 	seen := growUint64(a.spanSeen, pw)
@@ -989,7 +983,7 @@ func (e *baselineEngine) partSpans() {
 				b = n - 1 - i
 			}
 			for w := range pw {
-				in := live[b*pw+w] | kill[b*pw+w]
+				in := live[b*pw+w] | defs[b*pw+w]
 				for m := in &^ seen[w]; m != 0; m &= m - 1 {
 					p := w*64 + bits.TrailingZeros64(m)
 					if hi {
@@ -1621,16 +1615,32 @@ func (e *baselineEngine) pinConsts() {
 	}
 }
 
+// resetPartLiveness returns the definition masks used during pin selection.
+// partFirstReads reuses their storage once all definition readers are done.
+func (a *baselineAllocState) resetPartLiveness(blocks, words int) []uint64 {
+	n := blocks * words
+	masks := growUint64(a.partIn, 2*n)
+	clear(masks)
+	a.pwords = words
+	a.partIn = masks[:n]
+	a.partExposed = a.partExposed[:0]
+	return masks[n:]
+}
+
+// firstReadMasks is valid after partFirstReads for calls and late entries.
+func (a *baselineAllocState) firstReadMasks() []uint64 {
+	n := len(a.partIn)
+	return a.partIn[n : 2*n]
+}
+
 // markPart records an access to Var part p in block b for partLiveness:
 // a Set kills the part, and a Get before any Set exposes it.
-func (e *baselineEngine) markPart(b, p int32, set bool) {
-	a := &e.alloc
+func (a *baselineAllocState) markPart(defs []uint64, b, p int32, set bool) {
 	pw := a.pwords
-	n := len(e.blocks) * pw
 	at, bit := int(b)*pw+int(p/64), uint64(1)<<(p%64)
 	if set {
-		a.partIn[n+at] |= bit
-	} else if a.partIn[n+at]&bit == 0 && a.partIn[at]&bit == 0 {
+		defs[at] |= bit
+	} else if defs[at]&bit == 0 && a.partIn[at]&bit == 0 {
 		a.partIn[at] |= bit
 		a.partExposed = append(a.partExposed, b, p)
 	}
@@ -1645,10 +1655,10 @@ func (e *baselineEngine) markPart(b, p int32, set bool) {
 // stored on edges, but their liveness tells which of the entry block's Sets
 // of them nothing reads (deadPinnedSets). With a Go call, which may read Var
 // homes, pinVars leaves every part live.
-func (e *baselineEngine) partLiveness() {
+func (e *baselineEngine) partLiveness(defs []uint64) {
 	a := &e.alloc
 	pw, n := a.pwords, len(e.blocks)
-	live, kill := a.partIn[:n*pw], a.partIn[n*pw:]
+	live := a.partIn
 	exposed := a.partExposed
 	work := a.stack[:0]
 	// Sparse walks are cheap for short ranges. Switch to word propagation
@@ -1662,14 +1672,14 @@ func (e *baselineEngine) partLiveness() {
 			budget--
 			if budget == 0 {
 				a.stack = work[:0]
-				e.propagatePartWords()
+				e.propagatePartWords(defs)
 				return
 			}
 			b := work[len(work)-1]
 			work = work[:len(work)-1]
 			for _, q := range a.preds[a.predStart[b]:a.predStart[b+1]] {
 				at := int(q)*pw + w
-				if kill[at]&bit != 0 || live[at]&bit != 0 {
+				if defs[at]&bit != 0 || live[at]&bit != 0 {
 					continue
 				}
 				live[at] |= bit
@@ -1684,17 +1694,17 @@ func (e *baselineEngine) partLiveness() {
 // propagated by partLiveness. In reverse layout order, a predecessor with
 // a lower index will still get its turn. Queue only the words that change
 // after their turn, then propagate those to a fixed point.
-func (e *baselineEngine) propagatePartWords() {
+func (e *baselineEngine) propagatePartWords(defs []uint64) {
 	a := &e.alloc
 	pw, n := a.pwords, len(e.blocks)
-	live, kill := a.partIn[:n*pw], a.partIn[n*pw:]
+	live := a.partIn
 	work := a.stack[:0]
 	for b := n - 1; b >= 0; b-- {
 		src := live[b*pw : (b+1)*pw]
 		for _, q := range a.preds[a.predStart[b]:a.predStart[b+1]] {
 			start := int(q) * pw
 			dst := live[start : start+pw]
-			stop := kill[start : start+pw]
+			stop := defs[start : start+pw]
 			if int(q) < b {
 				for w, bits := range src {
 					dst[w] |= bits &^ stop[w]
@@ -1715,7 +1725,7 @@ func (e *baselineEngine) propagatePartWords() {
 		bits := live[int(b)*pw+w]
 		for _, q := range a.preds[a.predStart[b]:a.predStart[b+1]] {
 			at := int(q)*pw + w
-			if add := bits &^ (kill[at] | live[at]); add != 0 {
+			if add := bits &^ (defs[at] | live[at]); add != 0 {
 				live[at] |= add
 				work = append(work, q, int32(w))
 			}
@@ -1775,20 +1785,17 @@ func (e *baselineEngine) deadSet(i uint32) bool {
 	return a.deadSets[k/64]&(1<<(k%64)) != 0
 }
 
-// partFirstReads ends partLiveness's use of partExposed: with a call, or a
-// block that only later blocks reach (lateEntry), the second half of partIn
-// then holds the parts each block reads first.
+// partFirstReads replaces the definition masks with local reads before
+// the first Set. Propagated live-in bits stay intact.
 func (e *baselineEngine) partFirstReads() {
 	a := &e.alloc
-	pw, n := a.pwords, len(e.blocks)
-	kill := a.partIn[n*pw:]
 	exposed := a.partExposed
 	if e.hasCall || e.lateEntry() {
-		// The parts each block reads first, for callJoin's entry states.
-		clear(kill)
+		first := a.firstReadMasks()
+		clear(first)
 		for x := 0; x < len(exposed); x += 2 {
 			p := exposed[x+1]
-			kill[int(exposed[x])*pw+int(p/64)] |= 1 << (p % 64)
+			first[int(exposed[x])*a.pwords+int(p/64)] |= 1 << (p % 64)
 		}
 	}
 	a.partExposed = exposed[:0]
@@ -1826,7 +1833,10 @@ func (e *baselineEngine) lateEntry() bool {
 // a Set.
 func (e *baselineEngine) partReadFirst(t, p int32) bool {
 	a := &e.alloc
-	return a.partIn[(len(e.blocks)+int(t))*a.pwords+int(p/64)]&(1<<(p%64)) != 0
+	if a.pwords == 0 {
+		return true // A late entry can still ask when pinVars skipped liveness.
+	}
+	return a.firstReadMasks()[int(t)*a.pwords+int(p/64)]&(1<<(p%64)) != 0
 }
 
 // partLiveIn reports whether unpinned Var part p may be read in block t

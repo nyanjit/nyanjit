@@ -86,6 +86,7 @@ func TestBaselineDeadPartsOnEdges(t *testing.T) {
 	t.Run("cross-block live sets", checkCrossLiveness)
 	t.Run("loop summaries", checkLoopSummaries)
 	t.Run("part words", checkPartWords)
+	t.Run("skipped liveness", checkSkippedPartLiveness)
 	t.Run("shared Var homes", checkSharedVarHomes)
 	f := Func{ABI: abi.C, Context: ContextExternal, Stack: StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 8192}}
 	trapCall := regexp.MustCompile(`^([0-9a-f]+)\s+movz X16, #0x1000$`)
@@ -189,6 +190,37 @@ func checkLoopSummaries(t *testing.T) {
 	}
 }
 
+// A later predecessor can ask about first reads even when pinVars
+// skipped liveness. Neither missing nor stale masks answer that query.
+func checkSkippedPartLiveness(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		reuse bool
+	}{
+		{"reused", true}, {"fresh", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := baselineEngine{blocks: make([]bBlock, 3), partVar: []int32{0, 1}}
+			if tc.reuse {
+				defs := e.alloc.resetPartLiveness(len(e.blocks), 1)
+				e.hasCall = true
+				e.alloc.markPart(defs, 0, 0, false)
+				e.partFirstReads()
+			}
+			e.hasGoCall = true
+			e.pinVars()
+			if e.alloc.pwords != 0 {
+				t.Fatal("expected skipped liveness")
+			}
+			for p := range int32(2) {
+				if !e.partReadFirst(1, p) {
+					t.Errorf("part %d must conservatively count as read", p)
+				}
+			}
+		})
+	}
+}
+
 // Block 1 propagates into the later block 3, which must then propagate
 // through 2. Kill different parts on either side of the back edge.
 func checkPartWords(t *testing.T) {
@@ -196,22 +228,56 @@ func checkPartWords(t *testing.T) {
 	a := &e.alloc
 	a.predStart = []int32{0, 0, 2, 3, 4}
 	a.preds = []int32{0, 3, 1, 2}
-	a.pwords = 3
-	a.partIn = make([]uint64, 24)
-	for p := range 129 {
-		a.partExposed = append(a.partExposed, 1, int32(p))
-		a.partIn[3+p/64] |= 1 << (p % 64)
+	reset := func(words int) []uint64 {
+		t.Helper()
+		defs := a.resetPartLiveness(len(e.blocks), words)
+		if len(a.partIn) != len(e.blocks)*words || len(defs) != len(a.partIn) {
+			t.Fatalf("%d words per block: live length %d, definitions length %d", words, len(a.partIn), len(defs))
+		}
+		return defs
 	}
-	a.partIn[12+9] = 1 << 63
-	a.partIn[12+6+1] = 1
-	e.partLiveness()
+	defs := reset(3)
+	for p := range int32(129) {
+		a.markPart(defs, 1, p, false)
+	}
+	a.markPart(defs, 3, 63, true)
+	a.markPart(defs, 2, 64, true)
+	e.partLiveness(defs)
+	e.hasCall = true
+	e.partFirstReads()
 	for b := range 4 {
 		for p := range 129 {
 			want := !(b >= 2 && p == 63 || b == 2 && p == 64)
+			if e.partReadFirst(int32(b), int32(p)) != (b == 1) {
+				t.Fatalf("block %d part %d: wrong first read", b, p)
+			}
 			if e.partLiveIn(int32(b), int32(p)) != want {
 				t.Fatalf("block %d part %d: want live %t", b, p, want)
 			}
 		}
+	}
+	// Reuse the same allocation with a shorter stride. Block 1 has only a
+	// later predecessor, so it needs first reads even without a call.
+	start := &a.partIn[0]
+	defs = reset(1)
+	if &a.partIn[0] != start {
+		t.Fatal("lost reusable mask storage")
+	}
+	for i, word := range a.partIn {
+		if word != 0 || defs[i] != 0 {
+			t.Fatalf("stale masks in block %d", i)
+		}
+	}
+	e.hasCall = false
+	e.blocks[1].reach, e.blocks[3].reach = true, true
+	a.markPart(defs, 1, 63, false)
+	a.markPart(defs, 1, 63, true)
+	a.markPart(defs, 1, 0, true)
+	a.markPart(defs, 1, 0, false)
+	e.partLiveness(defs)
+	e.partFirstReads()
+	if !e.partReadFirst(1, 63) || e.partReadFirst(1, 0) || !e.partLiveIn(3, 63) || e.partReadFirst(3, 63) {
+		t.Fatal("late entry lost local read order or propagated liveness")
 	}
 }
 
