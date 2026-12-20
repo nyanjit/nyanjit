@@ -267,9 +267,8 @@ const (
 	cfLoad64
 	cfLoad8
 	cfVarAccess
-	cfLabelParam
+	cfBlock
 	cfParam
-	cfFaultAddress
 )
 
 // checkSimple marks the integer operations of two same-width operands and
@@ -277,87 +276,6 @@ const (
 var checkSimple = func() (t [256]bool) {
 	for _, o := range []ir.Opcode{ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor} {
 		t[o] = true
-	}
-	return
-}()
-
-var checkFieldRules = func() (rules [256]checkFields) {
-	for o := ir.Opcode(0); o < checkOpcodeEnd; o++ {
-		flags := cfA
-		switch o {
-		case ir.OpParam, ir.OpLabelParam, ir.OpConst, ir.OpGet, ir.OpScopeEnter, ir.OpScopeLeave, ir.OpVConst, ir.OpVZero, ir.OpSyscall, ir.OpCallC, ir.OpCallGo, ir.OpFence, ir.OpVZeroUpper, ir.OpVZeroAll, ir.OpCheckpointStart,
-			ir.OpReturnAddress, ir.OpFrameAddress, ir.OpFaultAddress:
-			flags &^= cfA
-		case ir.OpStackAddress, ir.OpHint:
-			flags = cfImm
-		}
-		switch o {
-		case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpAddScaled, ir.OpSelect, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMA, ir.OpFProductError, ir.OpMulHigh, ir.OpMulHighSigned, ir.OpFCompare, ir.OpCarryAdd, ir.OpBorrowSub, ir.OpAddWithCarry, ir.OpSubWithBorrow, ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy, ir.OpStore64, ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpVStore, ir.OpVInsert, ir.OpVInsertZero, ir.OpVCompare,
-			ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned,
-			ir.OpVShuffle, ir.OpCompare, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap,
-			ir.OpFMin, ir.OpFMax, ir.OpVFCompare, ir.OpVNarrowSigned, ir.OpVNarrowUnsigned, ir.OpMinSigned, ir.OpMinUnsigned, ir.OpMaxSigned, ir.OpMaxUnsigned,
-			ir.OpCheckpoint, ir.OpStorePointer:
-			flags |= cfB
-		}
-		switch o {
-		case ir.OpSelect, ir.OpFMA, ir.OpFProductError, ir.OpAddWithCarry, ir.OpSubWithBorrow, ir.OpAtomicCompareSwap:
-			flags |= cfC
-		}
-		switch o {
-		case ir.OpConst, ir.OpLabelParam, ir.OpGet, ir.OpSet, ir.OpScopeEnter, ir.OpScopeLeave, ir.OpAddScaled, ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight, ir.OpSignExtend, ir.OpVExtract, ir.OpVInsert, ir.OpVInsertZero, ir.OpVCompare,
-			ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned, ir.OpFToSigned, ir.OpFToUnsigned, ir.OpFCompare,
-			ir.OpVExtendUnsigned, ir.OpVExtendSigned, ir.OpCompare, ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap, ir.OpFence,
-			ir.OpPrefetch, ir.OpVFCompare, ir.OpCallResult:
-			flags |= cfImm
-		}
-		switch o {
-		case ir.OpFAdd:
-			flags |= cfContract
-		case ir.OpLabelParam:
-			flags |= cfEntryReg
-		case ir.OpGet, ir.OpSet:
-			flags |= cfVariable
-		case ir.OpVConst, ir.OpVShuffle:
-			flags |= cfData
-		case ir.OpConst:
-			flags |= cfSymbol
-		}
-		switch o {
-		case ir.OpCallC, ir.OpCallGo:
-			flags |= cfEffect | cfSignature | cfArgs
-		case ir.OpSyscall:
-			flags |= cfEffect | cfArgs
-		case ir.OpScopeEnter, ir.OpScopeLeave:
-			flags |= cfArgs | cfScope
-		case ir.OpCheckpointStart:
-			flags |= cfArgs
-		}
-		switch o {
-		case ir.OpLoad64, ir.OpStore64, ir.OpLoad8, ir.OpStore8:
-			flags |= cfOrder
-		case ir.OpLoad16, ir.OpStore16, ir.OpLoad32, ir.OpStore32:
-			flags |= cfOrder | cfAligned
-		}
-		switch o {
-		case ir.OpConst:
-			flags |= cfConstant
-		case ir.OpLoad64:
-			flags |= cfLoad64
-		case ir.OpLoad8:
-			flags |= cfLoad8
-		case ir.OpGet, ir.OpSet, ir.OpScopeEnter, ir.OpScopeLeave:
-			flags |= cfVarAccess
-		case ir.OpLabelParam:
-			flags |= cfLabelParam
-		case ir.OpParam:
-			flags |= cfParam
-		case ir.OpFaultAddress:
-			flags |= cfFaultAddress
-		}
-		if isIntrinsic(o) {
-			flags = cfArgs | cfImm
-		}
-		rules[o] = flags
 	}
 	return
 }()
@@ -804,7 +722,7 @@ func (c *streamChecker) instruction(index int, ins *ir.Instruction, b int32) err
 		}
 	}
 	switch {
-	case fields&(cfLabelParam|cfFaultAddress) != 0:
+	case fields&cfBlock != 0:
 		if o == ir.OpFaultAddress {
 			return c.faultAddress(index, ins, width, b)
 		}

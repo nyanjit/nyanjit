@@ -15348,3 +15348,13 @@ Keep partIn limited to live-in words. Pass the definition masks explicitly throu
 TestBaselineDeadPartsOnEdges checks the transition for calls and late entries, including read-before-write order and reuse from three words per block down to one. Against 24080c2, the loop fixture with 4, 63, 64, 65, 127, 128, 129 and 5 Vars produced identical bytes across all six targets at both tiers (96 comparisons). ARM64 Lower stayed at 13 allocations per run in all 16 cases.
 
 Review exposed an existing late-entry panic on 24080c2 and in the refactor. A later predecessor can query first reads when checkpoint operations or Go calls have disabled part liveness. TestBaselineDeadPartsOnEdges/skipped_liveness caught a nil mask on a fresh allocator and a stale false bit after reuse. partReadFirst now conservatively returns true when pwords is zero, matching partLiveIn. TestCheckpointPinsNothing/late_entry exercises checkpoint lowering for all six targets. The mask tests also check both slice lengths before and after reuse.
+
+## 2026-12-20 — Generate Stream field permissions from IR
+
+Stream validation now uses a dense table generated from ir.instructionFieldRules by go generate ./ir. This keeps the existing lookup and avoids exporting validator internals across packages. The two block flags became one because Stream already dispatched both through the same opcode check. Stream retains its control-flow checks and fast path for simple arithmetic.
+
+A scratch comparison matched every entry of the previous table after mapping both block flags to cfBlock. TestInstructionRuleInputsMatchPublicInputs detected a deliberately stale file and regeneration reproduced the original bytes.
+
+Review caught a failure when the e2e harness ran the IR test binary outside the package directory. Skip only the source freshness comparison when the test source is absent. The operand parity check still runs. The standalone test passed from the repository root, the IR directory and an empty directory.
+
+The generated file owns the table and checks its opcode count against checkOpcodeEnd at compile time. A generator-only build tag lets external IR tests import compile during regeneration. Normal builds failed as expected with the table removed or its count changed to 112. Regeneration recovered both cases.
