@@ -15425,3 +15425,16 @@ Astra confirmed the paired medians and found no correctness blockers.
 Added a direct check of checkInputs against InputsInto for every opcode
 and documented the bootstrap restriction beside the table declaration.
 Focused default, tagged, race and bootstrap checks passed on main.
+
+## 2026-12-21 — Stream scalar input bounds
+
+Removed the duplicate fixed-operand opcode list at the end of scalar
+validation. The recorder checks preceding IDs before calling next. When
+the checker owns its values, instruction checks IDs using the generated
+rules. Kept operation-specific guards and diagnostics in place.
+
+Compared recorder operand counts with IR inputs for ordinary source
+opcodes. Call projections and rewritten intrinsics have distinct recording
+rules. A scratch change making OpSelect record two inputs failed this test.
+Stream checks against Seal, focused forced-SSA and race runs, default and
+tagged compile and ir suites passed. All 18 StackVM listings matched 979e261.

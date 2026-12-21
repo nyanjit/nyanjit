@@ -42,6 +42,16 @@ func testControlSegmentOperands(t *testing.T) {
 			t.Errorf("opcode %d: checkInputs = %v, InputsInto = %v", op, inputs, expected)
 		}
 
+		// The Stream checker relies on the recorder checking every fixed
+		// input. Call projections name their call separately and intrinsics
+		// are rewritten from Args before recording.
+		if shape := baselineShapes[op]; shape.ok && op != ir.OpCallResult && !isIntrinsic(op) {
+			probe.Args = nil
+			if n := len(probe.InputsInto(other[:0])); int(shape.operands) != n {
+				t.Errorf("opcode %d: recorder checks %d fixed inputs, want %d", op, shape.operands, n)
+			}
+		}
+
 		src, want := instruction{Op: op}, instruction{Op: op}
 		if fields&cfA != 0 {
 			src.A, want.A = 4, 0

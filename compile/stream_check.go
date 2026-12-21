@@ -912,6 +912,8 @@ func (c *streamChecker) firstTerm(b int32, step *ir.ControlStep) {
 }
 
 // scalar checks the rules of a scalar instruction (ir's validateProgram).
+// Fixed input IDs already precede index. The recording engine checks them
+// before next, or instruction checks them itself when c.e is nil.
 func (c *streamChecker) scalar(index int, ins *ir.Instruction, width uint8) error {
 	o := ins.Op
 	bad := func(format string, args ...any) error { return checkInvalid(index, o, format, args...) }
@@ -1065,20 +1067,6 @@ func (c *streamChecker) scalar(index int, ins *ir.Instruction, width uint8) erro
 		return bad("variable shift needs a %d-bit input and a scalar unsigned count", width)
 	}
 	switch o {
-	case ir.OpCarryAdd, ir.OpBorrowSub, ir.OpMulHigh, ir.OpMulHighSigned, ir.OpFCompare, ir.OpCompare, ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned, ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy, ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpAddScaled, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpStore64, ir.OpStore8, ir.OpStore16, ir.OpStore32,
-		ir.OpFMin, ir.OpFMax, ir.OpMinSigned, ir.OpMinUnsigned, ir.OpMaxSigned, ir.OpMaxUnsigned:
-		if !in(ins.A) || !in(ins.B) {
-			return bad("needs two preceding inputs")
-		}
-	case ir.OpSelect, ir.OpAddWithCarry, ir.OpSubWithBorrow, ir.OpFMA, ir.OpFProductError:
-		if !in(ins.A) || !in(ins.B) || !in(ins.C) {
-			return bad("needs three preceding inputs")
-		}
-	case ir.OpSet, ir.OpLeadingZeros, ir.OpTrailingZeros, ir.OpOnesCount, ir.OpReverseBytes, ir.OpFConvert, ir.OpFSqrt, ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned, ir.OpLoad64, ir.OpLoad8, ir.OpLoad16, ir.OpLoad32, ir.OpShiftRight, ir.OpCastUnsigned, ir.OpSignExtend,
-		ir.OpShiftLeft, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight:
-		if !in(ins.A) {
-			return bad("needs a preceding input")
-		}
 	case ir.OpCheckpoint, ir.OpCheckpointStart:
 		return c.checkpoint(index, ins, width)
 	case ir.OpReturnAddress, ir.OpFrameAddress:
