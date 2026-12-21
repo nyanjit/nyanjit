@@ -125,6 +125,7 @@ func atomicArgument(w uint8, x uint64) any {
 // offset of a word: the old value, zero-extended, and the bytes in memory,
 // with compare-and-swap succeeding and failing.
 func TestAtomicOperations(t *testing.T) {
+	t.Run("word compare", checkAtomicWordCompare)
 	edges := []uint64{0, 1, 0x7f, 0x80, 0xff, 0x8000, 0xffff, 0x7fffffff, 0x80000000, 0xffffffff, 0x8000000000000000, ^uint64(0), 0x0123456789abcdef}
 	for _, tier := range atomicTiers {
 		for _, w := range []uint8{8, 16, 32, 64} {
@@ -518,5 +519,60 @@ func TestAtomicLoopVarHomes(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// A narrowed comparison still produces a 64-bit value for the store.
+// Negative constants also exercise targets that compare full registers.
+func checkAtomicWordCompare(t *testing.T) {
+	for _, c := range []int64{0, -1, -5, -1 << 31} {
+		for _, reverse := range []bool{false, true} {
+			for _, cond := range []ir.BranchCondition{ir.BranchEqual, ir.BranchBelow} {
+				runAtomicWordCompare(t, c, reverse, cond)
+			}
+		}
+	}
+}
+
+func runAtomicWordCompare(t *testing.T, c int64, reverse bool, cond ir.BranchCondition) {
+	t.Helper()
+	pb := ir.NewProgramBuilder()
+	e := pb.Entry()
+	addr := pb.Param(e, abi.Word{Bits: uint8(strconv.IntSize)})
+	x := pb.Param(e, abi.Word{Bits: 32})
+	a := pb.Append(e, ir.Instruction{Op: ir.OpSignExtend, Bits: 64, A: x, Imm: 32})
+	b := pb.Append(e, ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: uint64(c)})
+	if reverse {
+		a, b = b, a
+	}
+	v := pb.Append(e, ir.Instruction{Op: ir.OpCompare, Bits: 64, A: a, B: b, Imm: uint64(cond)})
+	pb.Append(e, ir.Instruction{Op: ir.OpAtomicStore, Bits: 64, A: addr, B: v})
+	pb.Return(e, v)
+	p, err := pb.Seal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tier := range atomicTiers {
+		code, err := n.Compile(p, compile.TargetSpec{Tier: tier}, compile.Func{ABI: abi.C})
+		if err != nil {
+			t.Fatal(err)
+		}
+		buf := atomicBuffer(1)
+		for _, input := range []uint32{0, 1, 1 << 31, uint32(c), ^uint32(0)} {
+			l, r := uint64(int32(input)), uint64(c)
+			if reverse {
+				l, r = r, l
+			}
+			var want uint64
+			if cond == ir.BranchEqual && l == r || cond == ir.BranchBelow && l < r {
+				want = 1
+			}
+			buf[0] = ^uint64(0)
+			lo, hi, err := code.CallPair(execution.Words(atomicNative(unsafe.Pointer(&buf[0])), input)...)
+			if got := execution.Wide(lo, hi); err != nil || got != want || buf[0] != want {
+				t.Errorf("tier %v %#x %v %#x: return %d, store %d, %v; want %d", tier, l, cond, r, got, buf[0], err, want)
+			}
+		}
+		code.Close()
 	}
 }

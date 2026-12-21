@@ -1472,9 +1472,9 @@ func (e *baselineEngine) wordValueCompare(r *bRec, b int32) {
 	switch {
 	case ok && oky:
 		r.a, r.b = x, y
-	case ok && e.int32Const(r.b):
+	case ok && e.wordCompareConst(r.b):
 		r.a = x
-	case oky && e.int32Const(r.a):
+	case oky && e.wordCompareConst(r.a):
 		r.b = y
 	default:
 		return
@@ -1513,11 +1513,13 @@ func (e *baselineEngine) wordOperand(v uint32, b int32) (uint32, bool) {
 	return r.a, true
 }
 
-// int32Const reports whether v is a constant, not a symbol, that is the
-// sign extension of its low 32 bits.
-func (e *baselineEngine) int32Const(v uint32) bool {
+// wordCompareConst reports whether v can stay unchanged in a narrowed
+// comparison. Without a word compare the other operand is zero-extended,
+// so a negative literal would disagree in the upper 32 bits.
+func (e *baselineEngine) wordCompareConst(v uint32) bool {
 	c := &e.recs[v]
-	return c.op == ir.OpConst && c.fl&(rfSymbol|rfDefFP) == 0 && int64(int32(c.imm)) == int64(c.imm)
+	return c.op == ir.OpConst && c.fl&(rfSymbol|rfDefFP) == 0 &&
+		int64(int32(c.imm)) == int64(c.imm) && (int64(c.imm) >= 0 || e.hasWordCompare())
 }
 
 // foldConstExtension turns r, a narrowing OpCastUnsigned or an OpSignExtend

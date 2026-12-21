@@ -15504,3 +15504,17 @@ Covered explicit and inferred results, true word comparisons, labels, pairs
 on arm64 and checker ownership. Default and allocation-check plus crypto
 compile and IR suites passed, as did focused forced-SSA and race tests.
 All 18 StackVM listings matched the preceding patch across six targets.
+
+## 2026-12-21 — Negative literals in materialized word comparisons
+
+Review of the Stream width patch exposed an existing miscompile on riscv64
+and loong64. The equality and unsigned forms compare full registers. Dropping
+a word's sign extension left a zero-extended operand opposite a negative
+64-bit literal. Keep the extension for those literals on targets without a
+word compare. Rewriting the literal itself could change another use.
+
+The branch tests and comparison against zero missed this value-producing
+case. TestAtomicOperations/word_compare checks both operand orders, equality
+and unsigned ordering, returning and atomically storing the 64-bit result.
+Before the fix both tiers failed on both affected targets under QEMU. After
+the fix the execution test passed on all six targets.
