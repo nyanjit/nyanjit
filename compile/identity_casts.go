@@ -126,7 +126,7 @@ func remapUses(q *ir.Program, fwd func(int) int, alias []int32) {
 			list(step.ResultParts)
 			// A branch's Result names the value its segment ends with,
 			// which selection keeps.
-			if step.Term == ir.TermReturn || step.Term == ir.TermBranch {
+			if termUsesResult(step.Term) {
 				step.Result = fwd(step.Result)
 			}
 			if step.Term == ir.TermSwitch {

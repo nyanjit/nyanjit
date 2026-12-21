@@ -44,7 +44,7 @@ func hasCrossBlockUses(p *ir.Program) bool {
 			}
 		}
 		if outside(step.Values, step.Start) || outside(step.Args, step.Start) || outside(step.OtherArgs, step.Start) ||
-			outside(step.ResultParts, step.Start) || (step.Term == ir.TermReturn || step.Term == ir.TermBranch) && step.Result < step.Start ||
+			outside(step.ResultParts, step.Start) || termUsesResult(step.Term) && step.Result < step.Start ||
 			step.Term == ir.TermSwitch && step.Selector < step.Start {
 			return true
 		}
@@ -161,10 +161,9 @@ func threadCrossBlockValues(p *ir.Program, owned bool, storage *threadedStorage)
 		add(step.Args...)
 		add(step.OtherArgs...)
 		add(step.ResultParts...)
-		switch step.Term {
-		case ir.TermSwitch:
+		if step.Term == ir.TermSwitch {
 			add(step.Selector)
-		case ir.TermBranch, ir.TermReturn:
+		} else if termUsesResult(step.Term) {
 			add(step.Result)
 		}
 		for _, exit := range p.ScopeExits[step.LeaveStart:step.LeaveEnd] {
@@ -596,10 +595,9 @@ func threadCrossBlockValues(p *ir.Program, owned bool, storage *threadedStorage)
 		next := step
 		next.Start = block.start + shiftBefore[b]
 		next.End = block.end + shiftBefore[b+1]
-		switch step.Term {
-		case ir.TermSwitch:
+		if step.Term == ir.TermSwitch {
 			next.Selector = local(b, step.Selector)
-		case ir.TermBranch, ir.TermReturn:
+		} else if termUsesResult(step.Term) {
 			next.Result = local(b, step.Result)
 		}
 		next.ResultParts = mapIDs(b, step.ResultParts)

@@ -5,6 +5,12 @@ import (
 	"github.com/nyanjit/nyanjit/ir"
 )
 
+// termUsesResult reports when ControlStep.Result names a value.
+// In particular, jumps and tail calls may leave any ID in this field.
+func termUsesResult(term ir.ControlTerm) bool {
+	return term == ir.TermBranch || term == ir.TermReturn
+}
+
 // segmentArena backs the relocated copies controlSegment makes. The segments
 // live until the control program is lowered, so their copies share chunks.
 type segmentArena struct {

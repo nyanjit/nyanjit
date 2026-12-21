@@ -315,7 +315,7 @@ func (pr *variablePromoter) loopHomePlan(b *loweringInput, fpBank []physReg, lab
 		reject(s.Args)
 		reject(s.OtherArgs)
 		reject(s.ResultParts)
-		if (s.Term == ir.TermBranch || s.Term == ir.TermReturn) && s.Result >= 0 {
+		if termUsesResult(s.Term) && s.Result >= 0 {
 			info[s.Result].count = -1
 		}
 	}

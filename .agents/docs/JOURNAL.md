@@ -15358,3 +15358,9 @@ A scratch comparison matched every entry of the previous table after mapping bot
 Review caught a failure when the e2e harness ran the IR test binary outside the package directory. Skip only the source freshness comparison when the test source is absent. The operand parity check still runs. The standalone test passed from the repository root, the IR directory and an empty directory.
 
 The generated file owns the table and checks its opcode count against checkOpcodeEnd at compile time. A generator-only build tag lets external IR tests import compile during regeneration. Normal builds failed as expected with the table removed or its count changed to 112. Regeneration recovered both cases.
+
+## 2026-12-21 — Control-step result operands during legalization
+
+The compiler uses termUsesResult to distinguish branches and returns from terminators whose Result field is ignored. Native mask selection previously counted an ignored jump or tail-call Result as a mask consumer. Check Selector only on switches. Keep the separate IR validator as a reference for the compiler rule.
+
+TestBaselineNativeVectorsReportNative/ignored_result reproduced the difference on 7627379 at both ARM64 tiers. Naming the compare mask in an ignored field grew the jump case from 60 to 164 bytes and the tail-call case from 92 to 196 bytes. The test compares the emitted bytes for both spellings.

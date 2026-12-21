@@ -1357,7 +1357,7 @@ func (pr *variablePromoter) emit() *ir.Program {
 		step := control.Steps[pr.blocks[b].step]
 		next := step
 		next.Start, next.End = starts[b], starts[b+1]
-		if (step.Term == ir.TermReturn || step.Term == ir.TermBranch) && step.Result >= 0 {
+		if termUsesResult(step.Term) && step.Result >= 0 {
 			next.Result = mapRef(step.Result)
 		}
 		next.ResultParts = mapIDs(step.ResultParts)

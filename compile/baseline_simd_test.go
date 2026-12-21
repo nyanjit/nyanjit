@@ -18,6 +18,7 @@ import (
 // allocation checker; and that the optimized tier lowers them natively on
 // every target but riscv64, ppc64le through the engine.
 func TestBaselineNativeVectorsReportNative(t *testing.T) {
+	t.Run("ignored result", checkMaskIgnoredResult)
 	p := vectorAddProgram()
 	for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
 		for _, arch := range []string{"arm64", "amd64", "386", "riscv64", "ppc64le", "loong64"} {
@@ -382,6 +383,67 @@ func TestBaselineUnpackPerBlock(t *testing.T) {
 		}
 		if _, err := compile.Lower(target, p, compile.Func{ABI: abi.C}); err != nil {
 			t.Errorf("%v: %v", tier, err)
+		}
+	}
+}
+
+// A jump or tail call can leave an arbitrary ID in Result. Naming a mask
+// there must not force a local vector compare to be scalarized.
+func checkMaskIgnoredResult(t *testing.T) {
+	for _, tail := range []bool{false, true} {
+		pb := ir.NewProgramBuilder()
+		b := pb.Entry()
+		addr := pb.Param(b, abi.Word{Bits: 64})
+		v := pb.Append(b, ir.Instruction{Op: ir.OpVLoad, Type: ir.Vec(4, 32), Bits: 32, A: addr})
+		mask := pb.Append(b, ir.Instruction{Op: ir.OpVCompare, Type: ir.Mask(4), Bits: 32, A: v, B: v, Imm: uint64(ir.BranchEqual)})
+		bits := pb.Append(b, ir.Instruction{Op: ir.OpVMaskBits, Bits: 8, A: mask})
+		if tail {
+			pb.TailCall(b, addr, bits)
+		} else {
+			end := pb.NewBlock(ir.Scalar(8))
+			pb.Jump(b, end, bits)
+			pb.Return(end, pb.BlockParam(end, 0))
+		}
+		p, err := pb.Seal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := p.Clone()
+		q.Control.Steps[1].Result = mask
+		modified, err := ir.SealOwned(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
+			spec := compile.TargetSpec{Architecture: "arm64", Tier: tier}
+			f := compile.Func{ABI: abi.C, Context: compile.ContextExternal, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 1 << 16}}
+			code := func(program ir.Input) []byte {
+				t.Helper()
+				u, err := lowerUnit(program, spec, f)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tier == compile.TierBaseline && !compile.AllocationCheckEnabled {
+					if !slices.ContainsFunc(u.Report().VectorOperations(), func(op abi.VectorOperation) bool {
+						return op.Position == mask && op.Operation == uint8(ir.OpVCompare) && op.Lowering == abi.Native
+					}) {
+						t.Fatalf("tail %t: expected a native vector comparison", tail)
+					}
+				}
+				tmpl, err := u.Template()
+				if err != nil {
+					t.Fatal(err)
+				}
+				data, err := tmpl.Bytes(nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return data
+			}
+			want, got := code(p), code(modified)
+			if !slices.Equal(want, got) {
+				t.Errorf("tail %t tier %v: ignored Result changed code (%d vs %d bytes)", tail, tier, len(want), len(got))
+			}
 		}
 	}
 }

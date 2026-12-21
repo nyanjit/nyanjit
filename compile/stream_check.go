@@ -1470,7 +1470,7 @@ func (c *streamChecker) step(step *ir.ControlStep, b int32, parameters int) erro
 			return checkInvalid(step.Selector, 0, "segment %d: switch selector must be a scalar of at most 64 bits or native", b)
 		}
 	}
-	if step.Term == ir.TermBranch || step.Term == ir.TermReturn {
+	if termUsesResult(step.Term) {
 		if err := value(step.Result, "Result"); err != nil {
 			return err
 		}
