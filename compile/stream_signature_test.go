@@ -2,6 +2,7 @@ package compile_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/nyanjit/nyanjit/backend/abi"
@@ -52,6 +53,7 @@ func buildFloatEntry(t *testing.T, b *builder.Builder) {
 // TestStreamCarriesEntrySignature streams a float entry at both tiers and
 // checks the code and report equal Lower's of the finished program.
 func TestStreamCarriesEntrySignature(t *testing.T) {
+	t.Run("word comparison", checkWordCompareSignature)
 	for _, arch := range []string{"amd64", "arm64", "386", "riscv64", "loong64", "ppc64le"} {
 		for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
 			for _, check := range []bool{false, true} {
@@ -171,4 +173,81 @@ func buildFloatEntryLenient(b *builder.Builder) {
 	_ = b.Bind(less)
 	difference, _ := b.FSub(x, m)
 	_ = b.Return(difference)
+}
+
+// Comparing a sign extension with zero can use a word compare. Its result
+// still has the width specified by the source, including at the ABI boundary.
+func checkWordCompareSignature(t *testing.T) {
+	for _, arch := range []string{"arm64", "amd64", "386", "loong64", "ppc64le", "riscv64"} {
+		t.Run(arch, func(t *testing.T) { checkWordCompareTarget(t, arch) })
+	}
+}
+
+func checkWordCompareTarget(t *testing.T, arch string) {
+	f := compile.Func{ABI: abi.C, Context: compile.ContextExternal, CheckSegments: true}
+	for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
+		target, err := compile.NewTarget(compile.TargetSpec{Architecture: arch, Tier: tier})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, labels := range [][]ir.Label{nil, {0}} {
+			for _, tc := range []struct {
+				name   string
+				bits   uint8
+				words  []abi.Word
+				parts  []int
+				reject bool
+			}{
+				{"inferred", 64, nil, nil, false},
+				{"explicit", 64, []abi.Word{{Bits: 64}}, nil, false},
+				{"word", 32, []abi.Word{{Bits: 32}}, nil, false},
+				{"wrong", 64, []abi.Word{{Bits: 32}}, nil, true},
+				{"pair inferred", 64, nil, []int{3, 2}, false},
+				{"pair explicit", 64, []abi.Word{{Bits: 64}, {Bits: 64}}, []int{3, 2}, false},
+			} {
+				if len(tc.parts) != 0 && arch != "arm64" {
+					continue
+				}
+				seg := ir.Segment{Labels: labels, Signature: abi.Signature{Results: tc.words}, Code: []ir.Instruction{
+					{Op: ir.OpParam, Bits: 32},
+					{Op: ir.OpSignExtend, A: 0, Imm: 32, Bits: 64},
+					{Op: ir.OpConst, Bits: 64},
+					{Op: ir.OpCompare, A: 1, B: 2, Bits: 64, Imm: uint64(ir.BranchEqual)},
+				}, Step: ir.ControlStep{Arity: 1, End: 4, Term: ir.TermReturn, Result: 3, ResultParts: tc.parts}}
+				if tc.bits == 32 {
+					seg.Code[2].Bits = 32
+					seg.Code[3].A, seg.Code[3].Bits = 0, 32
+				}
+				sealed := compile.SealSegmentsAt([]ir.Segment{copySegment(&seg)}, 64)
+				s, err := compile.NewStream(target, f)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var u *compile.Unit
+				if err = s.Segment(&seg); err == nil {
+					u, err = s.Unit()
+				}
+				if tc.reject {
+					if !errors.Is(sealed, compile.ErrInvalidFunction) || !errors.Is(err, compile.ErrInvalidFunction) {
+						t.Errorf("tier %v labels %v %s: Seal %v, Stream %v", tier, labels, tc.name, sealed, err)
+					}
+					continue
+				}
+				if sealed != nil || err != nil {
+					t.Errorf("tier %v labels %v %s: Seal %v, Stream %v", tier, labels, tc.name, sealed, err)
+					continue
+				}
+				words := u.Report().Signature().Results
+				if len(words) != max(1, len(tc.parts)) || words[0].Bits != tc.bits {
+					t.Errorf("tier %v labels %v %s: results %v", tier, labels, tc.name, words)
+				}
+				if arch == "arm64" && tier == compile.TierBaseline && tc.name == "inferred" {
+					listing, err := u.Listing()
+					if err != nil || !strings.Contains(listing, "cmp W") {
+						t.Errorf("lost word comparison: %v\n%s", err, listing)
+					}
+				}
+			}
+		}
+	}
 }

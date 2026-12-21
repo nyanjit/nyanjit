@@ -24,7 +24,7 @@ func (e *baselineEngine) atomic(id int, ins *ir.Instruction) error {
 		return baselineInvalid(id, ins.Op, "atomic operation needs a 32- or 64-bit address")
 	}
 	for _, x := range [2]uint32{r.b, r.c} {
-		if x != noValue && e.recs[x].bits != r.bits {
+		if x != noValue && e.recs[x].resultBits() != r.bits {
 			return baselineInvalid(id, ins.Op, "atomic operation needs %d-bit operands", r.bits)
 		}
 	}

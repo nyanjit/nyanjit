@@ -14,6 +14,38 @@ import (
 // Compare with eager recording, including noncanonical fields that the
 // validator must still see when an engine refusal sends us to Seal.
 func checkStreamSource(t *testing.T) {
+	t.Run("owned comparison widths", func(t *testing.T) {
+		target, err := NewTarget(TargetSpec{Architecture: "arm64", Tier: TierBaseline})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e, err := newBaselineEngine(target.resolved(), Func{ABI: abi.C})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer e.recycle()
+		code := []ir.Instruction{
+			{Op: ir.OpParam, Bits: 32},
+			{Op: ir.OpSignExtend, A: 0, Imm: 32, Bits: 64},
+			{Op: ir.OpConst, Bits: 64},
+			{Op: ir.OpCompare, A: 1, B: 2, Bits: 64},
+			{Op: ir.OpConst, Bits: 32},
+			{Op: ir.OpCompare, A: 0, B: 4, Bits: 32},
+		}
+		seg := ir.Segment{Code: code, Step: ir.ControlStep{Arity: 1, End: len(code), Term: ir.TermReturn, Result: 3}}
+		if err := e.segment(&seg); err != nil {
+			t.Fatal(err)
+		}
+		if e.recs[3].bits != 32 {
+			t.Fatal("comparison was not narrowed")
+		}
+		c := streamChecker{e: e, n: len(code)}
+		c.own()
+		if c.val(3).width != 64 || c.val(5).width != 32 {
+			t.Fatalf("owned comparison widths %d, %d", c.val(3).width, c.val(5).width)
+		}
+	})
+
 	t.Run("owned arithmetic inputs", func(t *testing.T) {
 		// Check the simple arithmetic path without a recording engine,
 		// as after scalarization takes ownership of the source values.
@@ -27,7 +59,9 @@ func checkStreamSource(t *testing.T) {
 			},
 			Step: ir.ControlStep{End: 3, Term: ir.TermReturn, Result: 2},
 		}
-		if err := c.segment(&seg); !errors.Is(err, ErrInvalidFunction) || !strings.Contains(err.Error(), "lists no result") {
+		var v *ir.ValidationError
+		if err := c.segment(&seg); !errors.Is(err, ErrInvalidFunction) || !errors.As(err, &v) ||
+			v.Index != 1 || v.Op != ir.OpCallGo || !strings.Contains(v.Rule, "lists no result") {
 			t.Fatalf("using an unspecified Go call result: %v", err)
 		}
 	})

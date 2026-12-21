@@ -319,7 +319,7 @@ func validateUnspecifiedCallUses(p *Program) error {
 		if step.IsLabel {
 			continue
 		}
-		if step.Term == TermReturn {
+		if step.Term == TermBranch || step.Term == TermReturn {
 			if err := used(step.Result); err != nil {
 				return err
 			}

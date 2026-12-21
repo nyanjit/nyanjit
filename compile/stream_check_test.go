@@ -150,6 +150,7 @@ func TestStreamCheckSegmentsCaptures(t *testing.T) {
 func TestStreamCheckSegmentsMatchesSeal(t *testing.T) {
 	t.Run("unspecified call result", checkUnspecifiedCallResult)
 	t.Run("scope exports", checkScopeCallExports)
+	t.Run("result signatures", checkStreamResultSignatures)
 	mutations := 4
 	if testing.Short() {
 		mutations = 1
@@ -732,10 +733,10 @@ func checkUnspecifiedCallResult(t *testing.T) {
 				sealed := compile.SealSegmentsAt(copySegments(segs), 64)
 				got := checkedStream(target, f, segs, true)
 				if sig != nil && (tc.use != nil || tc.result == 1 || len(tc.parts) != 0) {
-					if !errors.Is(sealed, compile.ErrInvalidFunction) || !strings.Contains(sealed.Error(), "lists no result") {
+					if !unspecifiedCallError(sealed, 1) {
 						t.Fatalf("%s: expected Seal to reject the call use, got %v", tc.name, sealed)
 					}
-					if !errors.Is(got, compile.ErrInvalidFunction) || !strings.Contains(got.Error(), "lists no result") {
+					if !unspecifiedCallError(got, 1) {
 						t.Errorf("tier %v %s: expected invalid function, got %v", tier, tc.name, got)
 					}
 				} else if sealed != nil || got != nil {
@@ -780,7 +781,7 @@ func checkScopeCallExports(t *testing.T) {
 				got := checkedStream(target, f, segs, true)
 				for path, err := range map[string]error{"Seal": sealed, "Stream": got} {
 					if tc.reject {
-						if errors.Is(err, compile.ErrInvalidFunction) && strings.Contains(err.Error(), "lists no result") {
+						if unspecifiedCallError(err, 2) {
 							continue
 						}
 					} else if err == nil {
@@ -788,6 +789,97 @@ func checkScopeCallExports(t *testing.T) {
 					}
 					t.Errorf("%s tier %v labels %v %s: reject=%t, got %v", path, tier, labels, tc.name, tc.reject, err)
 				}
+			}
+		}
+	}
+}
+
+func unspecifiedCallError(err error, id int) bool {
+	var v *ir.ValidationError
+	return errors.Is(err, compile.ErrInvalidFunction) && errors.As(err, &v) &&
+		v.Index == id && v.Op == ir.OpCallC && strings.Contains(v.Rule, "lists no result")
+}
+
+func checkStreamResultSignatures(t *testing.T) {
+	f := compile.Func{ABI: abi.C, Context: compile.ContextExternal, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 65536}}
+	for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
+		target, err := compile.NewTarget(compile.TargetSpec{Architecture: "arm64", Tier: tier})
+		if err != nil {
+			t.Fatal(err)
+		}
+		call := []ir.Instruction{
+			{Op: ir.OpConst, Bits: 64, Imm: 1234},
+			{Op: ir.OpCallC, Args: []int{0}, Signature: &abi.Signature{}, Bits: 64},
+		}
+		// Jumps and tail calls ignore Result, even when it names the call.
+		for _, term := range []ir.ControlTerm{ir.TermJump, ir.TermTailCall} {
+			segs := []ir.Segment{{Code: call, Step: ir.ControlStep{End: 2, Term: term, Result: 1}}}
+			if term == ir.TermJump {
+				segs = append(segs, ir.Segment{Labels: []ir.Label{0}, Base: 2, Code: []ir.Instruction{{Op: ir.OpConst}}, Step: ir.ControlStep{Start: 2, End: 3, Term: ir.TermReturn, Result: 2}})
+			} else {
+				segs[0].Step.Args = []int{0}
+			}
+			if err := compile.SealSegmentsAt(copySegments(segs), 64); err != nil {
+				t.Errorf("ignored Result on %v: Seal %v", term, err)
+			}
+			if err := checkedStream(target, f, segs, true); err != nil {
+				t.Errorf("tier %v ignored Result on %v: Stream %v", tier, term, err)
+			}
+		}
+		// Only Result names the call. Predicate and Values read the constant.
+		for _, result := range []int{0, 1} {
+			segs := []ir.Segment{
+				{Code: call,
+					Step: ir.ControlStep{End: 2, Term: ir.TermBranch, Result: result, Values: []int{0}, Predicate: &ir.PredicateExpr{Kind: ir.PredicateCompare, Condition: ir.BranchEqual, Value: 0}, To: 0, Other: 1}},
+				{Labels: []ir.Label{0}, Base: 2, Code: []ir.Instruction{{Op: ir.OpConst, Bits: 64}}, Step: ir.ControlStep{Start: 2, End: 3, Term: ir.TermReturn, Result: 2}},
+				{Labels: []ir.Label{1}, Base: 3, Code: []ir.Instruction{{Op: ir.OpConst, Bits: 64}}, Step: ir.ControlStep{Start: 3, End: 4, Term: ir.TermReturn, Result: 3}},
+			}
+			sealed := compile.SealSegmentsAt(copySegments(segs), 64)
+			got := checkedStream(target, f, segs, true)
+			if result == 1 && (!unspecifiedCallError(sealed, 1) || !unspecifiedCallError(got, 1)) || result == 0 && (sealed != nil || got != nil) {
+				t.Errorf("tier %v branch result %d: Seal %v, Stream %v", tier, result, sealed, got)
+			}
+		}
+		for _, tc := range []struct {
+			name   string
+			words  []abi.Word
+			bits   uint8
+			parts  []int
+			reject bool
+		}{
+			{"implicit", nil, 64, nil, false},
+			{"empty", []abi.Word{}, 64, nil, true},
+			{"width", []abi.Word{{Bits: 32}}, 64, nil, true},
+			{"native", []abi.Word{{Bits: 64}}, ir.NativeWidth, nil, true},
+			{"matching", []abi.Word{{Bits: 64}}, 64, nil, false},
+			{"pair", []abi.Word{{Bits: 64}, {Bits: 64}}, 64, []int{0, 1}, false},
+			{"short signature", []abi.Word{{Bits: 64}}, 64, []int{0, 1}, true},
+			{"second width", []abi.Word{{Bits: 64}, {Bits: 32}}, 64, []int{0, 1}, true},
+		} {
+			for _, labels := range [][]ir.Label{nil, {0}} {
+				segs := []ir.Segment{{
+					Labels: labels, Signature: abi.Signature{Results: tc.words},
+					Code: []ir.Instruction{{Op: ir.OpConst, Bits: tc.bits}, {Op: ir.OpConst, Bits: 64}},
+					Step: ir.ControlStep{End: 2, Term: ir.TermReturn, Result: 0, ResultParts: tc.parts},
+				}}
+				sealed := compile.SealSegmentsAt(copySegments(segs), 64)
+				got := checkedStream(target, f, segs, true)
+				if tc.reject {
+					if errors.Is(sealed, compile.ErrInvalidFunction) && errors.Is(got, compile.ErrInvalidFunction) {
+						continue
+					}
+				} else if sealed == nil && got == nil {
+					continue
+				}
+				t.Errorf("tier %v labels %v %s: Seal %v, Stream %v", tier, labels, tc.name, sealed, got)
+			}
+		}
+		// As in Seal, report a malformed single return before checking
+		// whether the result is an unspecified call value.
+		segs := []ir.Segment{{Signature: abi.Signature{Results: []abi.Word{}}, Code: call, Step: ir.ControlStep{End: 2, Term: ir.TermReturn, Result: 1}}}
+		for _, err := range []error{compile.SealSegmentsAt(copySegments(segs), 64), checkedStream(target, f, segs, true)} {
+			if !errors.Is(err, compile.ErrInvalidFunction) || !strings.Contains(err.Error(), "does not match the 0 result words") {
+				t.Errorf("tier %v: wrong signature diagnostic: %v", tier, err)
 			}
 		}
 	}

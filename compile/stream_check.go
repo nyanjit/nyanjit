@@ -124,7 +124,7 @@ func (c *streamChecker) val(id int) checkValue {
 		if r.lane == laneNative {
 			return checkValue{width: ir.NativeWidth, op: r.op}
 		}
-		return checkValue{width: r.bits, op: r.op}
+		return checkValue{width: r.resultBits(), op: r.op}
 	}
 	return c.vals[id]
 }
@@ -1520,15 +1520,8 @@ func (c *streamChecker) step(step *ir.ControlStep, b int32, parameters int) erro
 		if len(values) == 0 {
 			values = []int{step.Result}
 		}
-		if results := c.sig.Results; results != nil {
-			if len(values) != len(results) {
-				return checkInvalid(-1, 0, "a return of %d values does not match the %d result words of Signature", len(values), len(results))
-			}
-			for k, id := range values {
-				if c.val(id).width != results[k].Bits {
-					return checkInvalid(-1, 0, "returned value %d's width differs from the %d-bit result word %d of Signature", id, results[k].Bits, k)
-				}
-			}
+		if err := c.checkReturnSignature(values); err != nil {
+			return err
 		}
 		if c.returnCount != 0 && len(values) != c.returnCount {
 			return checkInvalid(-1, 0, "segment %d: returns %d values where an earlier return returns %d; every return returns as many", b, len(values), c.returnCount)
@@ -1862,6 +1855,24 @@ func (c *streamChecker) faultEdges(block func(int32) int32, incoming []int) erro
 	return nil
 }
 
+// checkReturnSignature compares validated result IDs with the entry signature.
+// A nil result list leaves the signature implicit. An empty list is explicit.
+func (c *streamChecker) checkReturnSignature(values []int) error {
+	results := c.sig.Results
+	if results == nil {
+		return nil
+	}
+	if len(values) != len(results) {
+		return checkInvalid(-1, 0, "a return of %d values does not match the %d result words of Signature", len(values), len(results))
+	}
+	for k, id := range values {
+		if c.val(id).width != results[k].Bits {
+			return checkInvalid(-1, 0, "returned value %d's width differs from the %d-bit result word %d of Signature", id, results[k].Bits, k)
+		}
+	}
+	return nil
+}
+
 // finishSingle checks a function of one returning segment, which has no
 // control: its step gives only the Result.
 func (c *streamChecker) finishSingle() error {
@@ -1869,9 +1880,6 @@ func (c *streamChecker) finishSingle() error {
 	r := c.result
 	if r < 0 || r >= n || !c.val(r).value() {
 		return checkInvalid(-1, 0, "Result %d must produce a value", r)
-	}
-	if err := c.checkResult(r); err != nil {
-		return err
 	}
 	if parts := c.parts; len(parts) != 0 {
 		if len(parts) < 2 || len(parts) > 32 || parts[0] != r {
@@ -1881,9 +1889,6 @@ func (c *streamChecker) finishSingle() error {
 			if id < 0 || id >= n || !c.val(id).value() {
 				return checkInvalid(-1, 0, "ResultParts operand %d must be a value in range", id)
 			}
-			if err := c.checkResult(id); err != nil {
-				return err
-			}
 			if t := c.val(id).valueType(); !checkIntegerScalar(t) {
 				return checkInvalid(id, 0, "ResultParts operand must be a scalar of at most 64 bits or native")
 			}
@@ -1891,6 +1896,18 @@ func (c *streamChecker) finishSingle() error {
 	}
 	if c.val(r).valueType().Kind != ir.ScalarKind {
 		return checkInvalid(r, 0, "program Result must be a scalar")
+	}
+	values := c.parts
+	if len(values) == 0 {
+		values = []int{r}
+	}
+	if err := c.checkReturnSignature(values); err != nil {
+		return err
+	}
+	for _, id := range values {
+		if err := c.checkResult(id); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -2216,13 +2233,13 @@ func checkSegmentSignature(seg *ir.Segment) error {
 			return checkInvalid(-1, 0, "Signature lists %d parameter words for %d parameters", len(sig.Params), n)
 		}
 	}
+	if len(sig.Results) > 32 {
+		return checkInvalid(-1, 0, "Signature lists %d result words; a function returns at most 32", len(sig.Results))
+	}
 	for i, w := range sig.Results {
 		if !validIRWord(w) {
 			return checkInvalid(-1, 0, "Signature result %d (kind %d, %d bits) is not a valid word", i, w.Kind, w.Bits)
 		}
-	}
-	if len(sig.Results) > 32 {
-		return checkInvalid(-1, 0, "Signature lists %d result words; a function returns at most 32", len(sig.Results))
 	}
 	return nil
 }

@@ -3400,7 +3400,7 @@ func (e *baselineEngine) advance(v, next uint32) {
 // whose register banks represent narrow values differently.
 func (e *baselineEngine) valueBits(v uint32) uint8 {
 	if n := uint32(len(e.recs)); v < n {
-		return e.recs[v].bits
+		return e.recs[v].resultBits()
 	} else {
 		return e.vars[e.partVar[v-n]].bits
 	}

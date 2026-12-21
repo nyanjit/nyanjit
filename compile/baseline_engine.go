@@ -744,7 +744,7 @@ const castIdentity = 1
 // move, and a native program still lowers as its resolution does. A cast of
 // a constant stays: it keeps the register the cast gives it (castWidens).
 func (e *baselineEngine) identityCast(r *bRec) {
-	if s := &e.recs[r.a]; s.bits == r.bits && s.op != ir.OpConst && !isVectorRecord(s.op) {
+	if s := &e.recs[r.a]; s.resultBits() == r.bits && s.op != ir.OpConst && !isVectorRecord(s.op) {
 		r.x, e.aliases = castIdentity, true
 	}
 }
@@ -1001,7 +1001,7 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 			}
 			e.args = append(e.args, e.alias(v))
 		}
-		if err := e.checkpointWidth(id, ins.Op, e.recs[e.args[r.x]].bits); err != nil {
+		if err := e.checkpointWidth(id, ins.Op, e.recs[e.args[r.x]].resultBits()); err != nil {
 			return err
 		}
 		e.checkpointOps = true
@@ -1061,7 +1061,7 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		// all division policies. Only discard a local literal so a
 		// cross-block operand still goes through dominance checking.
 		if d := &e.recs[r.b]; e.optimizeARM64() && d.op == ir.OpConst && d.fl&rfSymbol == 0 && d.imm == 1 &&
-			e.vblock[r.b] == uint32(b) && d.bits == bits && e.recs[r.a].bits == bits {
+			e.vblock[r.b] == uint32(b) && d.bits == bits && e.recs[r.a].resultBits() == bits {
 			r.op, r.imm = ir.OpCastUnsigned, 0
 			e.identityCast(r)
 		}
@@ -1107,7 +1107,7 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		// An extension from at least its width of a value of its width
 		// (SignExtend(x32, 32) to a native result on 386, which
 		// Builder.Compare emits) is an identity cast.
-		if r.imm >= uint64(bits) && e.recs[r.a].bits == bits {
+		if r.imm >= uint64(bits) && e.recs[r.a].resultBits() == bits {
 			r.op, r.imm = ir.OpCastUnsigned, 0
 			e.identityCast(r)
 		}
@@ -1119,7 +1119,7 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		e.markAddress(id, r, b)
 	case ir.OpStorePointer:
 		// Its slow path also loads the old pointer (store_pointer.go).
-		if bits != 64 || e.recs[r.b].bits != 64 {
+		if bits != 64 || e.recs[r.b].resultBits() != 64 {
 			return baselineInvalid(id, ins.Op, "StorePointer needs Bits 64 and a 64-bit value")
 		}
 		e.storePointers = true
@@ -1209,7 +1209,7 @@ func (e *baselineEngine) terminator(b int32, step *ir.ControlStep) error {
 			}
 			e.args = append(e.args, v)
 		}
-		if err := e.checkpointWidth(-1, 0, e.recs[e.args[blk.argStart]].bits); err != nil {
+		if err := e.checkpointWidth(-1, 0, e.recs[e.args[blk.argStart]].resultBits()); err != nil {
 			return err
 		}
 		e.checkpointOps = true
@@ -1479,7 +1479,17 @@ func (e *baselineEngine) wordValueCompare(r *bRec, b int32) {
 	default:
 		return
 	}
-	r.bits = 32
+	r.x, r.bits = uint32(r.bits), 32
+}
+
+// resultBits returns the resolved width of the value. A narrowed integer
+// comparison uses bits for the comparison itself and x for its IR result.
+// Keep laneNative independent so the checker can recover NativeWidth.
+func (r *bRec) resultBits() uint8 {
+	if r.op == ir.OpCompare && r.x != 0 {
+		return uint8(r.x)
+	}
+	return r.bits
 }
 
 // wordOperand returns the 32-bit value that v, a 64-bit sign extension in
@@ -1497,7 +1507,7 @@ func (e *baselineEngine) wordOperand(v uint32, b int32) (uint32, bool) {
 		}
 		return 0, false
 	}
-	if e.recs[r.a].bits != 32 {
+	if e.recs[r.a].resultBits() != 32 {
 		return 0, false
 	}
 	return r.a, true

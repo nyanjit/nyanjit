@@ -22,7 +22,7 @@ func (e *baselineEngine) lowerCrypto(r *bRec, dst int8, src [3]int8) {
 			e.put(bPhys{k: pkMove, w: 32, a: dst, b: a})
 			a = dst
 		}
-		e.put(bPhys{k: pkVector, sub: uint8(intrinsicOpcode), w: e.recs[r.b].bits, a: dst, b: a, c: b, d: noReg, imm: r.imm})
+		e.put(bPhys{k: pkVector, sub: uint8(intrinsicOpcode), w: e.recs[r.b].resultBits(), a: dst, b: a, c: b, d: noReg, imm: r.imm})
 		return
 	}
 	n := int(r.op-bOpIntrinsic1) + 1

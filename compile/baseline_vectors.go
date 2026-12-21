@@ -142,7 +142,7 @@ func (e *baselineEngine) startVectors(mathFirst bool) {
 	for id := range e.recs {
 		// Only the type of an earlier value is read: as an address, or
 		// as a scalar operand of a vector operation.
-		t := ir.Instruction{Bits: e.recs[id].bits}
+		t := ir.Instruction{Bits: e.recs[id].resultBits()}
 		v.source.Instructions[id], v.out.Instructions[id] = t, t
 		v.l.values[id] = legalizedValue{lanes: v.l.lane(id)}
 		v.l.boundary[id] = id

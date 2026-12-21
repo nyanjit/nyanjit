@@ -15472,3 +15472,35 @@ The reproducer failed before the fix with and without an entry label.
 Both tiers now agree with Seal, including controls for a hidden no-result
 call and an exported ordinary word. Default and tagged compile and ir,
 focused forced-SSA and race tests passed. All 18 StackVM listings matched.
+
+## 2026-12-21 — Branch uses and single-segment signatures
+
+Astra found two discrepancies. Seal missed a branch Result naming an
+unspecified call when the predicate used another value. Checked Streams
+could drop a signature mismatch on an unlabeled single return. Both
+reproduced on both arm64 tiers. Check branch and return Results in Seal,
+leaving jump and tail call Results ignored. Share the result count and
+width checks between control flow and the single return. Replaying the
+entire deferred error would also enforce step fields discarded by Seal.
+
+Claude reviewed the changes and found no blockers. Tests check the
+offending call index and opcode, nil and explicit empty signatures,
+native widths, pairs, labeled and unlabeled returns and ignored Results.
+Removing the single-return signature check broke both tiers. Default and
+tagged compile and ir tests, focused forced-SSA and race tests passed.
+All 18 StackVM listings matched the preceding scope patch.
+
+## 2026-12-21 — Preserve Stream comparison result widths
+
+Review found that folding a 64-bit comparison of sign-extended words to a
+32-bit comparison also narrowed the result seen by Stream signature checks.
+This affected labeled returns and the new single-segment check. The arm64
+probe reproduced rejection of valid 64-bit results and acceptance of an
+incorrect 32-bit signature. Keep the original width in the integer compare
+record's unused x field. Result consumers and checker copies use that width,
+while instruction selection keeps the word comparison without growing bRec.
+
+Covered explicit and inferred results, true word comparisons, labels, pairs
+on arm64 and checker ownership. Default and allocation-check plus crypto
+compile and IR suites passed, as did focused forced-SSA and race tests.
+All 18 StackVM listings matched the preceding patch across six targets.
