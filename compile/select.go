@@ -66,8 +66,8 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 	refs := resetBufferTracked(&buffers.refs, &buffers.history.refs, len(ops))
 	// Scalar scope exits carry handoff inputs for reachability. Validate them
 	// like other inputs, but keep them out of single-use folding counts.
-	checkInputs := func(id int, ins *ir.Instruction, count bool) bool {
-		for _, input := range ins.InputsInto(inputBuffer[:0]) {
+	checkRefs := func(id int, inputs []int, count bool) bool {
+		for _, input := range inputs {
 			if input < 0 || input >= id {
 				return false
 			}
@@ -95,7 +95,7 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 			} else if ins.Bits == 64 && target.RegisterBits() == 32 {
 				program.Values[id].Words = 2
 			}
-			if !checkInputs(id, &ins, true) {
+			if !checkRefs(id, ins.InputsInto(inputBuffer[:0]), true) {
 				return machine.SelectedProgram{}, backend.ErrInvalidFunction
 			}
 			continue
@@ -318,7 +318,8 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 		default:
 			return machine.SelectedProgram{}, backend.ErrInvalidFunction
 		}
-		if !checkInputs(id, &ins, ins.Op != ir.OpScopeLeave) {
+		inputs := checkInputs(checkFieldRules[ins.Op], &ins, inputBuffer[:0])
+		if !checkRefs(id, inputs, ins.Op != ir.OpScopeLeave) {
 			return machine.SelectedProgram{}, backend.ErrInvalidFunction
 		}
 	}

@@ -15399,3 +15399,29 @@ Astra found no correctness or ownership issues. The arm64 build inlined
 the selection closure without copying the full instruction. The compile-time
 cost of calling the operand walker for ordinary scalar operations was
 not measured.
+
+## 2026-12-21 — Scalar selector operand cost
+
+Measured ten alternating pairs per comparison on arm64 core 5 with
+GOMAXPROCS=1. A scratch benchmark reused selection buffers for mixed
+Add/Xor/Sub/And chains. Against 245542d, 1be1c7a increased median paired
+selection time by 0.98%, 0.25% and 0.22% for 8, 128 and 1024 operations.
+All ten pairs slowed at each size. Forced-SSA BenchmarkPrepare/chain
+slowed 1.00% (9/10).
+
+Reused the generated field rules after scalar opcode validation and kept
+InputsInto for the earlier vector path. Against 1be1c7a selection fell
+1.15%, 0.47% and 0.71% respectively (10/10 each, zero steady-state
+allocations). Forced-SSA Prepare changed by +0.27% tiny, -0.08% small,
+-0.43% chain and -0.79% loops. Only 6/10 loop pairs improved. These are
+small effects on this host and do not establish a default-tier speedup.
+
+The generator reproduced the table exactly. Default and tagged compile
+and ir suites, focused SSA and race checks and 18 StackVM listing
+comparisons passed. The generation-only bootstrap tag omits the table
+and is intended solely for the IR generator, which skips selection.
+
+Astra confirmed the paired medians and found no correctness blockers.
+Added a direct check of checkInputs against InputsInto for every opcode
+and documented the bootstrap restriction beside the table declaration.
+Focused default, tagged, race and bootstrap checks passed on main.

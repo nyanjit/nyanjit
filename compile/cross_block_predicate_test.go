@@ -34,6 +34,14 @@ func testControlSegmentOperands(t *testing.T) {
 	step := ir.ControlStep{Start: 4, End: 8, Term: ir.TermReturn, Result: 7}
 	for op := ir.Opcode(0); op < checkOpcodeEnd; op++ {
 		fields := checkFieldRules[op]
+		// Populate even unused fields to detect accidental extra inputs.
+		probe := instruction{Op: op, A: 1, B: 2, C: 3, Args: []int{4, 5, 4}}
+		var a, other [3]int
+		inputs := checkInputs(fields, &probe, a[:0])
+		if expected := probe.InputsInto(other[:0]); !slices.Equal(inputs, expected) {
+			t.Errorf("opcode %d: checkInputs = %v, InputsInto = %v", op, inputs, expected)
+		}
+
 		src, want := instruction{Op: op}, instruction{Op: op}
 		if fields&cfA != 0 {
 			src.A, want.A = 4, 0
