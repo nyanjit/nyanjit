@@ -217,6 +217,10 @@ func (s *Stream) optimizedUnit() (*Unit, error) {
 		u, err := s.baseline.unit()
 		s.baseline.recycle()
 		s.baseline = nil
+		// Defensive for a future engine path without a Stream checker.
+		if baselineCheckFailure(err) {
+			return nil, err
+		}
 		if err == nil && !u.baseline.exceedsGoroutineStack(s.f) {
 			u.baseline.program = ir.Input(program)
 			if len(s.f.Constants) != 0 {
@@ -256,6 +260,9 @@ func (s *Stream) checkedUnit() (*Unit, error) {
 	u, err := s.baseline.unit()
 	s.baseline.recycle()
 	s.baseline = nil
+	if baselineCheckFailure(err) {
+		return nil, err
+	}
 	if err == nil && !u.baseline.exceedsGoroutineStack(s.f) {
 		u.baseline.source, u.baseline.constants = source, s.f.Constants
 		return u, nil

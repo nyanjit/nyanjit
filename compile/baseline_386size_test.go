@@ -22,7 +22,7 @@ func TestI386BaselineSizes(t *testing.T) {
 			check := func(p bPhys) {
 				t.Helper()
 				want := x.size(e, &p) // may mark p, as finish's layout does
-				if e.emit.sizeErr {
+				if e.emit.sizeErr != nil {
 					t.Fatalf("%+v: does not encode", p)
 				}
 				enc.reset(flavor)

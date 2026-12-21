@@ -15532,3 +15532,53 @@ entry signature mismatch that sealing reported first. Check availability
 and record cross-block uses as before, then check the signature and call
 results in the same order for both return paths. The focused regression
 failed on both issues before these changes and passed with both tiers.
+
+## 2026-12-21 — Expose rejected machine instructions before SSA retry
+
+Replaying the arm64 scale-4 halfword mutation made lowerBaseline fail
+while TestARM64HalfwordIndexListing/scale4 passed through Lower. The
+encoder reported machine.ErrUnsupportedOperation wrapped in ErrBackendLimit.
+Checking only machine.ErrInvalidInstruction would miss this case.
+
+Mark both rejection causes at baselineEncodeError in nyanjit_alloc_check
+builds. Lower and both optimized Stream completion paths preserve checked
+failures before retry. Earlier lowering refusals and explicit LimitError
+values remain eligible for fallback. A global retry count would lose the
+cause and make concurrent failures harder to attribute.
+
+The planted fault now fails the public listing test in a checked build
+and still retries normally in the default build. An injected arm64
+encoder tests both rejections, branch range limits and ErrUnsupported
+through Stream.Unit. The full allocation-check plus crypto compiler
+suite passed without the mutation.
+
+## 2026-12-22 — Trial encoding and oversized register-clear frames
+
+Review found two gaps. An invalid arm64 sign extension measured by the
+trial assembler reached finish as an unclassified backend limit. The
+checked build now retains the machine rejection from either the direct
+return or the assembler's sticky error across all six sizers. A later
+limit cannot overwrite it. Frame-value sizing and late layout also check
+for failures, and engine reset clears stale errors. Ordinary refusals
+and the default build keep their existing limit classification.
+
+An amd64 AVX register clear with a 1024-byte stack area reproduced a nil
+dereference in Lower. The stack-budget retry can re-enter the shared
+engine for VZeroUpper and VZeroAll. Only inspect an SSA report if the
+retry returned an SSA unit. Keep the original unit otherwise, except
+that a checked failure must propagate. TestBaselineEncodeErrorClassification
+covers both clears, a real sticky sizing error, a direct error, limits
+and reset. Both regressions failed before the changes.
+
+With a planted arm64 SignExtend sizing rejection, public Lower silently
+retried before the fix. It now reports machine.ErrInvalidInstruction in
+the checked build while the default still succeeds. The scale-4 mutation
+also remained visible only in checked builds. Default and tagged compiler
+suites and focused allocation-check race tests passed.
+
+Claude's review identified intervening returns that could hide a late
+sizing rejection. Check after relaxation before the range scan and at
+the allocation and layout boundary for early exits. Keep the first
+machine rejection even when later sizing attempts also fail. The concern
+that the stack test could pass on the previous code was disproved by
+the captured Lower panic at unit.go:134.

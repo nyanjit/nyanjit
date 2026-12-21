@@ -113,9 +113,8 @@ func (e *baselineEngine) fixFrameValues(ps []bPhys, frame int, form uint8) error
 		}
 		p.sz = uint8(e.arch.size(e, p))
 	}
-	if e.emit.sizeErr {
-		e.emit.sizeErr = false
-		return fmt.Errorf("baseline: a frame value does not encode: %w", ErrBackendLimit)
+	if e.emit.sizeErr != nil {
+		return e.emit.takeSizeError("a frame value")
 	}
 	return nil
 }

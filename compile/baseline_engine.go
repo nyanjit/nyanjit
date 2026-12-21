@@ -372,6 +372,7 @@ func newBaselineEngine(t *resolvedTarget, f Func) (*baselineEngine, error) {
 
 func (e *baselineEngine) reset() {
 	e.emit.armCPUReady = false
+	e.emit.sizeErr = nil
 	e.recs, e.vblock, e.blocks, e.args, e.preds = e.recs[:0], e.vblock[:0], e.blocks[:0], e.args[:0], e.preds[:0]
 	e.cases = e.cases[:0]
 	e.vars, e.partVar, e.scopes, e.scopeStack = e.vars[:0], e.partVar[:0], e.scopes[:0], e.scopeStack[:0]

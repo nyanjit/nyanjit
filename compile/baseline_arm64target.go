@@ -392,7 +392,7 @@ func (x arm64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 	asm := e.emit.scratch(e)
 	asm.Reset()
 	if err := arm64EncodeOne(e, asm, p, 0, nil); err != nil || asm.Err() != nil {
-		e.emit.sizeErr = true
+		e.emit.recordSizeError(err, asm.Err())
 		return 4
 	}
 	return asm.AssembledSize()

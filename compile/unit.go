@@ -131,15 +131,16 @@ func Lower(t Target, program ir.Input, f Func) (*Unit, error) {
 		}
 		if err == nil && u.baseline.exceedsGoroutineStack(f) {
 			s, err := lowerSSA(t, program, f)
-			if err == nil && !exceedsGoroutineStack(f, u.baseline.architecture, s.report.StackBytes+s.report.CallStackBytes) {
+			// Register clears route lowerSSA back to the shared engine.
+			if err == nil && s.baseline == nil && !exceedsGoroutineStack(f, u.baseline.architecture, s.report.StackBytes+s.report.CallStackBytes) {
 				return s, nil
 			}
-			if err != nil && allocationCheckEnabled && allocationCheckFailure(err) {
+			if baselineCheckFailure(err) {
 				return nil, err
 			}
 			return u, nil
 		}
-		if err == nil || allocationCheckEnabled && allocationCheckFailure(err) {
+		if err == nil || baselineCheckFailure(err) {
 			return u, err
 		}
 	}

@@ -297,7 +297,7 @@ func (loong64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 	asm := loong64State(e).scratch(e)
 	asm.Reset()
 	if err := loong64EncodeOne(e, asm, p, 0, nil); err != nil || asm.Err() != nil {
-		e.emit.sizeErr = true
+		e.emit.recordSizeError(err, asm.Err())
 		return 4
 	}
 	return asm.AssembledSize()

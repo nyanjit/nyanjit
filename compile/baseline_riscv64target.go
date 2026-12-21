@@ -309,7 +309,7 @@ func (x riscv64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 	asm := st.sizer
 	asm.Reset()
 	if err := rvEncodeOne(e, st, asm, p, 0, nil); err != nil || asm.Err() != nil {
-		e.emit.sizeErr = true
+		e.emit.recordSizeError(err, asm.Err())
 		return 4
 	}
 	return asm.AssembledSize()

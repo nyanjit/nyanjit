@@ -28,7 +28,7 @@ type baselineEmitState struct {
 	sizer       *targetarm64.ByteAssembler
 	sizerStack  abi.StackPractice
 	sizerHomes  int
-	sizeErr     bool
+	sizeErr     error
 	phys        []bPhys
 	labels      []int32
 	// ppc is the ppc64le emitter for the function's options, which
@@ -136,10 +136,16 @@ func (e *baselineEngine) unit() (*Unit, error) {
 	if err := e.prepareHarden(); err != nil {
 		return nil, err
 	}
-	if err := e.allocate(); err != nil {
-		return nil, err
+	var u *Unit
+	err := e.allocate()
+	if err == nil {
+		u, err = e.finish()
 	}
-	return e.finish()
+	// An early allocation or layout error can bypass the sizing checks.
+	if allocationCheckEnabled && baselineCheckFailure(e.emit.sizeErr) {
+		return nil, e.emit.takeSizeError("an operation")
+	}
+	return u, err
 }
 
 // checkCallable applies Lower's context checks.
@@ -212,9 +218,8 @@ func (e *baselineEngine) shortBranchBody(size int) bool {
 func (e *baselineEngine) finish() (*Unit, error) {
 	a := &e.alloc
 	s := &e.emit
-	if s.sizeErr {
-		s.sizeErr = false
-		return nil, fmt.Errorf("baseline: an operation does not encode: %w", ErrBackendLimit)
+	if s.sizeErr != nil {
+		return nil, s.takeSizeError("an operation")
 	}
 	e.resolveDeclarationStores()
 	// The register asyncPreempt clobbers counts as written: a C entry
@@ -344,6 +349,9 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		}
 	}
 	if e.frameValues {
+		if allocationCheckEnabled && baselineCheckFailure(s.sizeErr) {
+			return nil, s.takeSizeError("an operation")
+		}
 		if err := e.fixFrameValues(pro, frame, form); err != nil {
 			return nil, err
 		}
@@ -476,6 +484,10 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	}
 	if loopPadding {
 		size = baselineTrimLoopPadding(pro, s.labels, int(e.options.LoopAlignment))
+	}
+	// Relaxation can size more records. Report rejections before range limits.
+	if allocationCheckEnabled && baselineCheckFailure(s.sizeErr) {
+		return nil, s.takeSizeError("an operation")
 	}
 	if size >= 1<<27 {
 		for i, pc := 0, 0; i < len(pro); i++ {
@@ -656,9 +668,45 @@ type baselineFacts struct {
 	saved, saveBase uint64
 }
 
+// Trial encoders can reject a record directly or through a sticky error.
+// A later limit must not hide a machine rejection from a checked build.
+func (s *baselineEmitState) recordSizeError(direct, sticky error) {
+	if allocationCheckEnabled && !baselineCheckFailure(s.sizeErr) {
+		for _, cause := range []error{direct, sticky} {
+			if cause != nil {
+				if err := baselineEncodeError(cause); baselineCheckFailure(err) {
+					s.sizeErr = err
+					return
+				}
+			}
+		}
+	}
+	if s.sizeErr == nil {
+		s.sizeErr = ErrBackendLimit
+	}
+}
+
+func (s *baselineEmitState) takeSizeError(what string) error {
+	err := s.sizeErr
+	s.sizeErr = nil
+	return fmt.Errorf("baseline: %s does not encode: %w", what, err)
+}
+
+// In checked builds, a rejected machine instruction must survive the
+// optimized tier's SSA retry. Mark it here, since earlier lowering stages
+// can deliberately decline operations with the same machine errors.
+var errBaselineEncoding = errors.New("shared engine rejected instruction")
+
+func baselineCheckFailure(err error) bool {
+	return allocationCheckEnabled && err != nil && (allocationCheckFailure(err) || errors.Is(err, errBaselineEncoding))
+}
+
 func baselineEncodeError(err error) error {
 	if errors.Is(err, ErrInvalidFunction) || errors.Is(err, ErrUnsupported) || errors.Is(err, ErrBackendLimit) {
 		return err
+	}
+	if allocationCheckEnabled && (errors.Is(err, machine.ErrInvalidInstruction) || errors.Is(err, machine.ErrUnsupportedOperation)) {
+		err = fmt.Errorf("%w: %w", errBaselineEncoding, err)
 	}
 	if errors.Is(err, machine.ErrInvalidInstruction) {
 		// The engine handed the encoder an operand it cannot encode for a

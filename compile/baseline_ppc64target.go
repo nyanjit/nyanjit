@@ -353,7 +353,7 @@ func (x ppc64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 	// Measure the rest by expanding them without encoding.
 	var o ppcOut
 	if err := ppc64EncodeOne(e, &o, unsafe.Slice(p, 1), 0, 0, nil); err != nil || o.err != nil {
-		e.emit.sizeErr = true
+		e.emit.recordSizeError(err, o.err)
 		return 4
 	}
 	return o.pc

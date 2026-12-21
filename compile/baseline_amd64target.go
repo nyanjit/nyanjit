@@ -580,7 +580,7 @@ func (x amd64BaselineArch) size(e *baselineEngine, p *bPhys) int {
 	asm := e.emit.amd64.scratch(e)
 	asm.Reset()
 	if err := amd64EncodeOne(e, asm, p, 0, nil); err != nil || asm.Err() != nil {
-		e.emit.sizeErr = true
+		e.emit.recordSizeError(err, asm.Err())
 		return 1
 	}
 	return asm.AssembledSize()

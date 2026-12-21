@@ -3115,11 +3115,10 @@ csel: a lead for if-conversion in the baseline engine.
 - [ ] When revisiting byte threshold branches, investigate the replicated
   0.26% rise in memory accesses across 12 pairs. The changed sites add no
   loads or stores. Isolate code layout and speculative traffic.
-- [ ] Expose shared-engine encoding failures in test builds. Lower in
-  compile/unit.go can silently retry with SSA, hiding an unsupported
-  encoding behind a successful but slower compile. Consider failing
-  under nyanjit_alloc_check or counting these retries. Keep intentional
-  fallback paths distinguishable.
+- [x] Expose shared-engine instruction rejections in checked builds.
+  Under nyanjit_alloc_check, Lower and optimized Streams report invalid
+  instructions and unsupported machine operations at encoding time.
+  Keep deliberate refusals and resource limits eligible for retry.
 
 ## 2026-12-18 — Profile-guided arm64 block placement
 
@@ -3140,3 +3139,12 @@ csel: a lead for if-conversion in the baseline engine.
   on control-flow returns, matching sealing and straight-line returns.
 - [x] Reject unused terminator fields on a single unlabeled return before
   converting it to a straight-line program.
+
+## 2026-12-22 — Shared-engine layout diagnostics
+
+- [ ] Assess rejecting late trial-sizing errors in ordinary builds too.
+  Verify legitimate speculative sizes and branch relaxation before
+  changing production fallback behavior.
+- [ ] Check whether the loop-padding invariant failure under
+  nyanjit_alloc_check can be lost on SSA retry. Pin with a mutation
+  before changing its error classification.

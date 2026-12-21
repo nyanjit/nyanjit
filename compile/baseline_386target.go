@@ -960,7 +960,7 @@ func (i386BaselineArch) size(e *baselineEngine, p *bPhys) int {
 	m := i386State(e).measurer(e)
 	m.measure = true
 	if err := m.one(e, p, 0, nil); err != nil || m.a.Err() != nil {
-		e.emit.sizeErr = true
+		e.emit.recordSizeError(err, m.a.Err())
 		return 1
 	}
 	return m.a.AssembledSize()
