@@ -371,6 +371,12 @@ func (r *segmentRecorder) segment(seg *ir.Segment) error {
 		return segmentError(-1, "segment %d step coordinates disagree with its code and scope exits", r.segments)
 	}
 	if r.segments == 0 {
+		// A lone unlabeled return loses its step during assembly.
+		if len(seg.Labels) == 0 && seg.Step.Term == ir.TermReturn {
+			if rule := stepRule(&seg.Step); rule != "" {
+				return segmentError(-1, "segment 0: %s", rule)
+			}
+		}
 		r.paramTypes = append([]reflect.Type(nil), seg.ParameterTypes...)
 		r.signature = seg.Signature.Clone()
 		r.firstLabels = len(seg.Labels) != 0

@@ -3136,9 +3136,7 @@ csel: a lead for if-conversion in the baseline engine.
 
 ## 2026-12-21 — Stream validation follow-ups
 
-- Decide whether to align diagnostic order for control-flow returns with
-  both an entry signature mismatch and an unspecified call result. Both
-  validators reject the program, but Stream can report the call use first.
-- Clarify how unused step fields should be handled when a single unlabeled
-  return is converted to a straight-line program. Both paths currently
-  discard the step. Check the segment contract before changing acceptance.
+- [x] Check entry signatures before reporting an unspecified call result
+  on control-flow returns, matching sealing and straight-line returns.
+- [x] Reject unused terminator fields on a single unlabeled return before
+  converting it to a straight-line program.

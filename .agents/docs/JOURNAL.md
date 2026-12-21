@@ -15518,3 +15518,17 @@ case. TestAtomicOperations/word_compare checks both operand orders, equality
 and unsigned ordering, returning and atomically storing the 64-bit result.
 Before the fix both tiers failed on both affected targets under QEMU. After
 the fix the execution test passed on all six targets.
+
+## 2026-12-21 — Validate return fields before dropping control
+
+Segment applies the Program rules to the submitted step. Both recording
+and checked streaming used to discard unused fields on a single unlabeled
+return during conversion to straight-line code. Apply the existing field
+rule before that conversion. This leaves the straight-line result and
+parameter conventions unchanged.
+
+A control-flow return could also report a call with no result before the
+entry signature mismatch that sealing reported first. Check availability
+and record cross-block uses as before, then check the signature and call
+results in the same order for both return paths. The focused regression
+failed on both issues before these changes and passed with both tiers.

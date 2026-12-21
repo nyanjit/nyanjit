@@ -474,6 +474,10 @@ func (c *streamChecker) segmentEnd(seg *ir.Segment) error {
 	if err := c.leaves(seg, b); err != nil {
 		return err
 	}
+	// Field errors still apply when finishSingle discards the step.
+	if rule := stepRule(step); rule != "" {
+		return checkInvalid(-1, 0, "segment %d: %s", b, rule)
+	}
 	c.firstTerm(b, step)
 	c.segments++
 	if step.Term == ir.TermAccess {
@@ -657,6 +661,12 @@ func (c *streamChecker) input(id, at int, b int32) error {
 	if err := c.checkResult(id); err != nil {
 		return err
 	}
+	return c.available(id, at, b)
+}
+
+// available checks the definition and records cross-block uses. Returns
+// defer the call-result check until after entry signature validation.
+func (c *streamChecker) available(id, at int, b int32) error {
 	blk := &c.blocks[b]
 	if id >= int(blk.start) && id < int(blk.end) {
 		return nil
@@ -1438,9 +1448,6 @@ func (c *streamChecker) step(step *ir.ControlStep, b int32, parameters int) erro
 	if step.Term > ir.TermAccess {
 		return checkInvalid(-1, 0, "segment %d does not end with a jump, branch, return, switch, tail call, resume or access", b)
 	}
-	if rule := stepRule(step); rule != "" {
-		return checkInvalid(-1, 0, "segment %d: %s", b, rule)
-	}
 	work, err := c.predicateWork(step.Predicate)
 	if err != nil {
 		return err
@@ -1452,7 +1459,12 @@ func (c *streamChecker) step(step *ir.ControlStep, b int32, parameters int) erro
 		return checkInvalid(-1, 0, "segment %d: arity %d differs from segment parameter count %d", b, step.Arity, parameters)
 	}
 	value := func(id int, what string) error {
-		if err := c.input(id, -1, b); err != nil {
+		if step.Term != ir.TermReturn {
+			if err := c.checkResult(id); err != nil {
+				return err
+			}
+		}
+		if err := c.available(id, -1, b); err != nil {
 			return err
 		}
 		if !c.val(id).value() {
@@ -1520,7 +1532,7 @@ func (c *streamChecker) step(step *ir.ControlStep, b int32, parameters int) erro
 		if len(values) == 0 {
 			values = []int{step.Result}
 		}
-		if err := c.checkReturnSignature(values); err != nil {
+		if err := c.checkReturnedValues(values); err != nil {
 			return err
 		}
 		if c.returnCount != 0 && len(values) != c.returnCount {
@@ -1901,6 +1913,10 @@ func (c *streamChecker) finishSingle() error {
 	if len(values) == 0 {
 		values = []int{r}
 	}
+	return c.checkReturnedValues(values)
+}
+
+func (c *streamChecker) checkReturnedValues(values []int) error {
 	if err := c.checkReturnSignature(values); err != nil {
 		return err
 	}

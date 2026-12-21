@@ -874,12 +874,28 @@ func checkStreamResultSignatures(t *testing.T) {
 				t.Errorf("tier %v labels %v %s: Seal %v, Stream %v", tier, labels, tc.name, sealed, got)
 			}
 		}
-		// As in Seal, report a malformed single return before checking
+		// Converting a lone return to straight-line code must not discard
+		// invalid terminator fields.
+		for _, step := range []ir.ControlStep{
+			{To: 2}, {Other: 2}, {Args: []int{0}}, {OtherArgs: []int{0}},
+			{Values: []int{0}}, {Predicate: &ir.PredicateExpr{}}, {Selector: 1},
+		} {
+			step.Term, step.End = ir.TermReturn, 1
+			segs := []ir.Segment{{Code: []ir.Instruction{{Op: ir.OpConst, Bits: 64}}, Step: step}}
+			for _, err := range []error{compile.SealSegmentsAt(copySegments(segs), 64), checkedStream(target, f, segs, true)} {
+				if !errors.Is(err, compile.ErrInvalidFunction) {
+					t.Errorf("tier %v accepted unused return fields %+v: %v", tier, step, err)
+				}
+			}
+		}
+		// As in Seal, report a malformed return before checking
 		// whether the result is an unspecified call value.
-		segs := []ir.Segment{{Signature: abi.Signature{Results: []abi.Word{}}, Code: call, Step: ir.ControlStep{End: 2, Term: ir.TermReturn, Result: 1}}}
-		for _, err := range []error{compile.SealSegmentsAt(copySegments(segs), 64), checkedStream(target, f, segs, true)} {
-			if !errors.Is(err, compile.ErrInvalidFunction) || !strings.Contains(err.Error(), "does not match the 0 result words") {
-				t.Errorf("tier %v: wrong signature diagnostic: %v", tier, err)
+		for _, labels := range [][]ir.Label{nil, {0}} {
+			segs := []ir.Segment{{Labels: labels, Signature: abi.Signature{Results: []abi.Word{}}, Code: call, Step: ir.ControlStep{End: 2, Term: ir.TermReturn, Result: 1}}}
+			for _, err := range []error{compile.SealSegmentsAt(copySegments(segs), 64), checkedStream(target, f, segs, true)} {
+				if !errors.Is(err, compile.ErrInvalidFunction) || !strings.Contains(err.Error(), "does not match the 0 result words") {
+					t.Errorf("tier %v labels %v: wrong signature diagnostic: %v", tier, labels, err)
+				}
 			}
 		}
 	}
