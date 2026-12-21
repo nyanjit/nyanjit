@@ -393,9 +393,8 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	// header: skip the scan. The checked build verifies that.
 	scanLoops := a.backEdge || e.hasTable || splitManaged(&e.options)
 	if e.options.LoopAlignment != 0 && !scanLoops && allocationCheckEnabled {
-		s.labels = growInt32(s.labels, 3*int(a.labels))[:a.labels]
-		if _, padded := baselineReserveLoopPaddingScratch(slices.Clone(pro), int(a.labels), e.target.architecture, int(e.options.LoopAlignment), e.seqs, s.labels); padded {
-			return nil, fmt.Errorf("baseline loop padding: a header without a back edge: %w", ErrInvalidFunction)
+		if err := e.checkSkippedLoopPadding(pro); err != nil {
+			return nil, err
 		}
 	}
 	if e.options.LoopAlignment != 0 && scanLoops {

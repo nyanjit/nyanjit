@@ -90,3 +90,5 @@ func (*onlineSetup) checkExtract(int, int, physReg, physReg) {}
 func (*onlineSetup) imageError() error                       { return nil }
 
 func (*physicalProgram) checkOnlineCalls(machineTarget, *machineProgram) error { return nil }
+
+func (*baselineEngine) checkSkippedLoopPadding([]bPhys) error { return nil }

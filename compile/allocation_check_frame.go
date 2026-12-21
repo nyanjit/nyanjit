@@ -645,3 +645,14 @@ func checkBaselineResolved(e *baselineEngine) error {
 	}
 	return nil
 }
+
+// The fast path skips alignment when analysis found no back edge. Check
+// that decision against the physical branches without changing the code.
+func (e *baselineEngine) checkSkippedLoopPadding(pro []bPhys) error {
+	n := int(e.alloc.labels)
+	e.emit.labels = growInt32(e.emit.labels, 3*n)[:n]
+	if _, padded := baselineReserveLoopPaddingScratch(slices.Clone(pro), n, e.target.architecture, int(e.options.LoopAlignment), e.seqs, e.emit.labels); padded {
+		return fmt.Errorf("%w: %s: baseline loop padding: a header without a back edge", errAllocationCheck, e.target.architecture)
+	}
+	return nil
+}

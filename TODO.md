@@ -3145,6 +3145,6 @@ csel: a lead for if-conversion in the baseline engine.
 - [ ] Assess rejecting late trial-sizing errors in ordinary builds too.
   Verify legitimate speculative sizes and branch relaxation before
   changing production fallback behavior.
-- [ ] Check whether the loop-padding invariant failure under
-  nyanjit_alloc_check can be lost on SSA retry. Pin with a mutation
-  before changing its error classification.
+- [x] Keep missing loop back edges visible under nyanjit_alloc_check
+  across optimized Lower and Stream retries. TestLoopAlignmentEmittedTargets
+  clears the analysis flag after allocation in a checked Stream.

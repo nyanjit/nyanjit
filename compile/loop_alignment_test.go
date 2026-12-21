@@ -3,6 +3,7 @@ package compile
 import (
 	"errors"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/nyanjit/nyanjit/backend/abi"
@@ -116,6 +117,9 @@ func TestLoopAlignmentEmittedTargets(t *testing.T) {
 	p, err := pb.Seal()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if allocationCheckEnabled && !optimizedSSA {
+		t.Run("missing back edge", func(t *testing.T) { checkMissingBackEdge(t, p) })
 	}
 	checked := 0
 	for _, arch := range []string{"arm64", "amd64", "386", "riscv64", "loong64", "ppc64le"} {
@@ -436,4 +440,33 @@ func TestLoopAlignmentHardenedBarriers(t *testing.T) {
 		}
 	}
 	t.Logf("checked %d hardened target/tier cases", checked)
+}
+
+// Drop the analysis flag after allocation while retaining the physical loop.
+type missingBackEdgeArch struct{ arm64BaselineArch }
+
+func (a missingBackEdgeArch) frame(e *baselineEngine, slots int, call bool) (int, error) {
+	e.alloc.backEdge = false
+	return a.arm64BaselineArch.frame(e, slots, call)
+}
+
+func checkMissingBackEdge(t *testing.T, p *ir.SealedProgram) {
+	target := mustTarget(t, TargetSpec{Architecture: "arm64", Tier: TierOptimized, LoopAlignment: 32})
+	if target.resolved().ssa {
+		t.Skip("shared engine disabled")
+	}
+	s, err := NewStream(target, Func{ABI: abi.C, Context: ContextExternal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := programSegments(p.Clone(), s.Segment); err != nil {
+		t.Fatal(err)
+	}
+	if s.baseline == nil {
+		t.Fatal("loop bypassed the shared engine")
+	}
+	s.baseline.arch = missingBackEdgeArch{}
+	if u, err := s.Unit(); u != nil || !allocationCheckFailure(err) || !strings.Contains(err.Error(), "arm64: baseline loop padding") {
+		t.Fatalf("missing back edge escaped the loop padding check: %v", err)
+	}
 }

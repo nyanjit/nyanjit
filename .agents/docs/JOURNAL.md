@@ -15582,3 +15582,22 @@ the allocation and layout boundary for early exits. Keep the first
 machine rejection even when later sizing attempts also fail. The concern
 that the stack test could pass on the previous code was disproved by
 the captured Lower panic at unit.go:134.
+
+## 2026-12-22 — Preserve skipped loop-padding failures on retry
+
+Clearing backEdge in analyzeUses let the checked optimized tier pass
+TestLoopAlignmentEmittedTargets on arm64 through SSA. The first failure
+was at TierBaseline. The same mutation now fails at TierOptimized with
+alignment 16. Report the physical loop that contradicts analysis through
+the allocation checker. Invalid input is a different failure class and
+can trigger a retry.
+
+The permanent Stream regression clears the flag during frame selection,
+after allocation. Before the fix Unit returned success. The checker now
+rejects the missing back edge while the ordinary six-target alignment
+cases still pass. The check remains disabled in normal builds.
+
+Astra and Claude found no blocking issues. The diagnostic now identifies
+the architecture. The mutation failed at arm64/0/16 as expected and the
+focused default, checked, checked plus crypto and checked race runs passed.
+The direct Lower mutation remains a scratch check.
