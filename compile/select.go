@@ -64,6 +64,19 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 		supportsFloat = capability.SupportsFloat()
 	}
 	refs := resetBufferTracked(&buffers.refs, &buffers.history.refs, len(ops))
+	// Scalar scope exits carry handoff inputs for reachability. Validate them
+	// like other inputs, but keep them out of single-use folding counts.
+	checkInputs := func(id int, ins *ir.Instruction, count bool) bool {
+		for _, input := range ins.InputsInto(inputBuffer[:0]) {
+			if input < 0 || input >= id {
+				return false
+			}
+			if count {
+				refs[input]++
+			}
+		}
+		return true
+	}
 	// callResults are the further result registers of the calls of several
 	// result words, by call (ssa_results.go).
 	var callResults map[int][]physReg
@@ -82,11 +95,8 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 			} else if ins.Bits == 64 && target.RegisterBits() == 32 {
 				program.Values[id].Words = 2
 			}
-			for _, input := range ins.InputsInto(inputBuffer[:0]) {
-				if input < 0 || input >= id {
-					return machine.SelectedProgram{}, backend.ErrInvalidFunction
-				}
-				refs[input]++
+			if !checkInputs(id, &ins, true) {
+				return machine.SelectedProgram{}, backend.ErrInvalidFunction
 			}
 			continue
 		}
@@ -219,26 +229,12 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 		program.Values[id].Param = -1
 		program.Values[id].EntrySlot = -1
 		program.Values[id].EntryReg = -1
-		var inputs []int
 		switch ins.Op {
-		case ir.OpGet:
 		case ir.OpStackAddress:
 			// Lowering legalizes stack areas to one per slot (stack_areas.go).
 			if selectedInstructionBits(ins) != target.RegisterBits() {
 				return machine.SelectedProgram{}, backend.ErrBackendLimit
 			}
-		case ir.OpScopeLeave:
-			// Reachability also follows handoff inputs. Check them before that
-			// walk, even when this low-level API is called without IR validation.
-			for _, input := range ins.Args {
-				if input < 0 || input >= id {
-					return machine.SelectedProgram{}, backend.ErrInvalidFunction
-				}
-			}
-		case ir.OpSet:
-			inputs = append(inputBuffer[:0], ins.A)
-		case ir.OpScopeEnter:
-			inputs = ins.Args
 		case ir.OpParam:
 			program.Values[id].Param = params
 			params++
@@ -255,25 +251,22 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 			} else {
 				program.Values[id].EntrySlot = int(ins.Imm)
 			}
-		case ir.OpCarryAdd, ir.OpBorrowSub, ir.OpMulHigh, ir.OpMulHighSigned, ir.OpFCompare, ir.OpCompare, ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned, ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy, ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpAddScaled:
-			inputs = append(inputBuffer[:0], ins.A, ins.B)
-		case ir.OpAddWithCarry, ir.OpSubWithBorrow, ir.OpFMA, ir.OpFProductError:
-			inputs = append(inputBuffer[:0], ins.A, ins.B, ins.C)
-		case ir.OpLeadingZeros, ir.OpTrailingZeros, ir.OpOnesCount, ir.OpFConvert, ir.OpFSqrt, ir.OpCastUnsigned, ir.OpSignExtend, ir.OpReverseBytes,
-			ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned:
-			inputs = append(inputBuffer[:0], ins.A)
-		case ir.OpLoad64, ir.OpLoad8, ir.OpLoad16, ir.OpLoad32:
-			inputs = append(inputBuffer[:0], ins.A)
-		case ir.OpShiftRight, ir.OpShiftLeft, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight:
-			inputs = append(inputBuffer[:0], ins.A)
-		case ir.OpStore64, ir.OpStore8, ir.OpStore16, ir.OpStore32:
-			inputs = append(inputBuffer[:0], ins.A, ins.B)
+		case ir.OpGet, ir.OpSet, ir.OpScopeEnter, ir.OpScopeLeave, ir.OpSelect, ir.OpCarryAdd,
+			ir.OpBorrowSub, ir.OpMulHigh, ir.OpMulHighSigned, ir.OpFCompare, ir.OpCompare, ir.OpDiv,
+			ir.OpDivSigned, ir.OpRem, ir.OpRemSigned, ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy,
+			ir.OpRotateLeftBy, ir.OpRotateRightBy, ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr,
+			ir.OpXor, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpAddScaled, ir.OpAddWithCarry,
+			ir.OpSubWithBorrow, ir.OpFMA, ir.OpFProductError, ir.OpLeadingZeros, ir.OpTrailingZeros,
+			ir.OpOnesCount, ir.OpFConvert, ir.OpFSqrt, ir.OpCastUnsigned, ir.OpSignExtend, ir.OpReverseBytes,
+			ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned, ir.OpLoad64, ir.OpLoad8,
+			ir.OpLoad16, ir.OpLoad32, ir.OpShiftRight, ir.OpShiftLeft, ir.OpShiftRightArithmetic,
+			ir.OpRotateLeft, ir.OpRotateRight, ir.OpStore64, ir.OpStore8, ir.OpStore16, ir.OpStore32:
+			// These scalar operations need only the common input walk here.
 		case ir.OpStorePointer:
 			// Lowering decides where the barrier exists (store_pointer.go).
 			if ins.A < 0 || ins.A >= id || ins.B < 0 || ins.B >= id || selectedInstructionBits(ops[ins.B]) != 64 {
 				return machine.SelectedProgram{}, backend.ErrInvalidFunction
 			}
-			inputs = append(inputBuffer[:0], ins.A, ins.B)
 		case ir.OpPrefetch:
 			if ins.A < 0 || ins.A >= id || ins.Imm > 0xff || !ir.PrefetchKind(ins.Imm).Valid() {
 				return machine.SelectedProgram{}, backend.ErrInvalidFunction
@@ -281,14 +274,12 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 			if addressBits := selectedInstructionBits(ops[ins.A]); addressBits != 32 && addressBits != 64 {
 				return machine.SelectedProgram{}, backend.ErrInvalidFunction
 			}
-			inputs = append(inputBuffer[:0], ins.A)
 		case ir.OpHint:
 			if ins.Imm > 0xff || !ir.HintKind(ins.Imm).Valid() {
 				return machine.SelectedProgram{}, backend.ErrInvalidFunction
 			}
-			inputs = nil
 		case ir.OpSyscall, ir.OpCallC, ir.OpCallGo:
-			inputs = ins.Args
+			inputs := ins.Args
 			limit := 7
 			if ins.Op == ir.OpCallC {
 				limit = maxArgs + 1
@@ -316,26 +307,19 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 				}
 				callResults[id] = regs
 			}
-		case ir.OpSelect:
-			inputs = append(inputBuffer[:0], ins.A, ins.B, ins.C)
 		case ir.OpCallResult:
 			if ins.A < 0 || ins.A >= id || ops[ins.A].Op != ir.OpCallC && ops[ins.A].Op != ir.OpCallGo {
 				return machine.SelectedProgram{}, backend.ErrInvalidFunction
 			}
-			inputs = append(inputBuffer[:0], ins.A)
 		case ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap, ir.OpFence:
 			if err := checkAtomicSelection(ops, id, target); err != nil {
 				return machine.SelectedProgram{}, err
 			}
-			inputs = ins.InputsInto(inputBuffer[:0])
 		default:
 			return machine.SelectedProgram{}, backend.ErrInvalidFunction
 		}
-		for _, input := range inputs {
-			if input < 0 || input >= id {
-				return machine.SelectedProgram{}, backend.ErrInvalidFunction
-			}
-			refs[input]++
+		if !checkInputs(id, &ins, ins.Op != ir.OpScopeLeave) {
+			return machine.SelectedProgram{}, backend.ErrInvalidFunction
 		}
 	}
 	if params != arity {

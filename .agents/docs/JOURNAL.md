@@ -15381,3 +15381,21 @@ passed. StackVM listings matched for online, batch and IR on all six targets.
 Astra found no correctness or ownership issues. Moved the regression
 subtest to the platform-independent cross-block remapping tests so it
 also runs outside Linux amd64 and arm64.
+
+## 2026-12-21 — Selector operand validation and reference counts
+
+Shared the IR InputsInto walk between scalar and vector selection. Kept
+the explicit scalar opcode allowlist and operation-specific checks because
+input shape alone cannot determine target support. Scalar scope exits
+still validate their handoff IDs before reachability without increasing
+folding reference counts. The new subtest checks entry and exit counts,
+repeated operands and the third select input.
+
+Against 245542d, compile and ir passed normally and with nyanjit_alloc_check
+and nyanjit_crypto. Focused forced-SSA and race tests passed. StackVM
+listings matched in online, batch and IR modes across all six targets.
+
+Astra found no correctness or ownership issues. The arm64 build inlined
+the selection closure without copying the full instruction. The compile-time
+cost of calling the operand walker for ordinary scalar operations was
+not measured.
