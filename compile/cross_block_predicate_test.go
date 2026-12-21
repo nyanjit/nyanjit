@@ -2,10 +2,13 @@ package compile
 
 import (
 	"github.com/nyanjit/nyanjit/ir"
+	"slices"
 	"testing"
 )
 
 func TestThreadedPredicateRemapsAnchorsAndSharing(t *testing.T) {
+	t.Run("segment operands", testControlSegmentOperands)
+
 	leaf := &ir.PredicateExpr{Kind: ir.PredicateCompare, Condition: ir.BranchNotEqual, Value: 3, Other: 5, WithValue: true, Anchor: 7, HasAnchor: true}
 	memo := map[*ir.PredicateExpr]*ir.PredicateExpr{leaf: leaf}
 	remap := func(id int) int { return id + 20 }
@@ -20,5 +23,37 @@ func TestThreadedPredicateRemapsAnchorsAndSharing(t *testing.T) {
 	copied := remapPredicate(graph, memo, remap)
 	if copied == graph || copied.Left == leaf || copied.Left != copied.Right || *copied.Left != *got {
 		t.Fatalf("lost shared predicate identity or operands: %+v", copied)
+	}
+}
+
+// Check relocation against the generated field rules, including operations
+// normally expanded before control lowering.
+func testControlSegmentOperands(t *testing.T) {
+	var arena segmentArena
+	b := loweringInput{code: make([]instruction, 8)}
+	step := ir.ControlStep{Start: 4, End: 8, Term: ir.TermReturn, Result: 7}
+	for op := ir.Opcode(0); op < checkOpcodeEnd; op++ {
+		fields := checkFieldRules[op]
+		src, want := instruction{Op: op}, instruction{Op: op}
+		if fields&cfA != 0 {
+			src.A, want.A = 4, 0
+		}
+		if fields&cfB != 0 {
+			src.B, want.B = 5, 1
+		}
+		if fields&cfC != 0 {
+			src.C, want.C = 6, 2
+		}
+		if fields&cfArgs != 0 {
+			src.Args, want.Args = []int{6, 4, 5}, []int{2, 0, 1}
+		}
+		b.code[7] = src
+		got := b.controlSegment(step, nil, &arena).ops[3]
+		if got.A != want.A || got.B != want.B || got.C != want.C || !slices.Equal(got.Args, want.Args) {
+			t.Errorf("opcode %d: relocated operands (%d,%d,%d,%v), want (%d,%d,%d,%v)", op, got.A, got.B, got.C, got.Args, want.A, want.B, want.C, want.Args)
+		}
+		if fields&cfArgs != 0 && (!slices.Equal(src.Args, []int{6, 4, 5}) || len(got.Args) > 0 && &src.Args[0] == &got.Args[0]) {
+			t.Errorf("opcode %d: borrowed or changed source arguments", op)
+		}
 	}
 }

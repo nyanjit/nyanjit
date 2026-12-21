@@ -15364,3 +15364,20 @@ The generated file owns the table and checks its opcode count against checkOpcod
 The compiler uses termUsesResult to distinguish branches and returns from terminators whose Result field is ignored. Native mask selection previously counted an ignored jump or tail-call Result as a mask consumer. Check Selector only on switches. Keep the separate IR validator as a reference for the compiler rule.
 
 TestBaselineNativeVectorsReportNative/ignored_result reproduced the difference on 7627379 at both ARM64 tiers. Naming the compare mask in an ignored field grew the jump case from 60 to 164 bytes and the tail-call case from 92 to 196 bytes. The test compares the emitted bytes for both spellings.
+
+## 2026-12-21 — Control segment operand relocation
+
+Reused remapInputs after copying Args into the segment arena. Maintaining
+another opcode switch here had left 26 opcode slots with unrelocated inputs
+in a direct helper test, including OpCheckpointStart and OpIntrinsic with
+borrowed Args. The test uses the generated field rules as an independent
+check. It includes operations normally expanded earlier and reserved slots.
+No end-to-end miscompile was established.
+
+Against fd11694, compile and ir passed both normally and with
+nyanjit_alloc_check plus nyanjit_crypto. Focused forced-SSA and race tests
+passed. StackVM listings matched for online, batch and IR on all six targets.
+
+Astra found no correctness or ownership issues. Moved the regression
+subtest to the platform-independent cross-block remapping tests so it
+also runs outside Linux amd64 and arm64.

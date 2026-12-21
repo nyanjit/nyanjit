@@ -21,38 +21,10 @@ type segmentArena struct {
 
 func (b *loweringInput) controlSegment(step ir.ControlStep, predicate *ir.PredicateExpr, arena *segmentArena) builderSegment {
 	ops := carve(&arena.ops, step.End-step.Start+1)
+	local := func(id int) int { return id - step.Start }
 	for _, ins := range b.code[step.Start:step.End] {
-		switch ins.Op {
-		case ir.OpCarryAdd, ir.OpBorrowSub, ir.OpMulHigh, ir.OpMulHighSigned, ir.OpFCompare, ir.OpCompare, ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned, ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy, opAdd, opSub, opMul, opAnd, opOr, opXor, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, opAddScaled, opStore64, opStore8, opStore16, opStore32, ir.OpStorePointer:
-			ins.A -= step.Start
-			ins.B -= step.Start
-		case opSelect:
-			ins.A -= step.Start
-			ins.B -= step.Start
-			ins.C -= step.Start
-		case ir.OpAddWithCarry, ir.OpSubWithBorrow, ir.OpFMA, ir.OpFProductError:
-			ins.A -= step.Start
-			ins.B -= step.Start
-			ins.C -= step.Start
-		case ir.OpSet, ir.OpLeadingZeros, ir.OpTrailingZeros, ir.OpOnesCount, ir.OpReverseBytes, ir.OpFConvert, ir.OpFSqrt, ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned, opLoad64, opLoad8, opLoad16, opLoad32, opShiftRight, opShiftLeft, opShiftRightArithmetic, opRotateLeft, opRotateRight, opCastUnsigned, opSignExtend:
-			ins.A -= step.Start
-		case ir.OpPrefetch, ir.OpCallResult:
-			ins.A -= step.Start
-		case ir.OpAtomicLoad:
-			ins.A -= step.Start
-		case ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap:
-			ins.A -= step.Start
-			ins.B -= step.Start
-		case ir.OpAtomicCompareSwap:
-			ins.A -= step.Start
-			ins.B -= step.Start
-			ins.C -= step.Start
-		case ir.OpScopeEnter, ir.OpScopeLeave, opSyscall, opCallC, opCallGo:
-			ins.Args = carveCopy(&arena.ints, ins.Args)
-			for i := range ins.Args {
-				ins.Args[i] -= step.Start
-			}
-		}
+		ins.Args = carveCopy(&arena.ints, ins.Args)
+		remapInputs(&ins, local)
 		ops = append(ops, ins)
 	}
 	leaves := carveCopy(&arena.leaves, b.leaves[step.LeaveStart:step.LeaveEnd])
