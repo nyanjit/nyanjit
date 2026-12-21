@@ -302,6 +302,13 @@ func validateUnspecifiedCallUses(p *Program) error {
 			return err
 		}
 	}
+	// Lowering materializes exports at the scope boundary, even when
+	// no later instruction reads them. Hidden IDs are metadata only.
+	for _, exit := range p.ScopeExits {
+		if err := used(exit.Exports...); err != nil {
+			return err
+		}
+	}
 	if p.Control == nil {
 		if err := used(p.Result); err != nil {
 			return err

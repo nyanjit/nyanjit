@@ -1,7 +1,9 @@
 package compile
 
 import (
+	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/nyanjit/nyanjit/backend/abi"
@@ -12,6 +14,24 @@ import (
 // Compare with eager recording, including noncanonical fields that the
 // validator must still see when an engine refusal sends us to Seal.
 func checkStreamSource(t *testing.T) {
+	t.Run("owned arithmetic inputs", func(t *testing.T) {
+		// Check the simple arithmetic path without a recording engine,
+		// as after scalarization takes ownership of the source values.
+		c := getStreamChecker()
+		defer putStreamChecker(c)
+		seg := ir.Segment{
+			Code: []ir.Instruction{
+				{Op: ir.OpConst, Bits: 64},
+				{Op: ir.OpCallGo, Bits: 64, Args: []int{0}, Signature: &abi.Signature{}},
+				{Op: ir.OpAdd, Bits: 64, A: 0, B: 1},
+			},
+			Step: ir.ControlStep{End: 3, Term: ir.TermReturn, Result: 2},
+		}
+		if err := c.segment(&seg); !errors.Is(err, ErrInvalidFunction) || !strings.Contains(err.Error(), "lists no result") {
+			t.Fatalf("using an unspecified Go call result: %v", err)
+		}
+	})
+
 	code := []ir.Instruction{
 		{Op: ir.OpAdd, Type: ir.Scalar(32), A: -1 << 31, B: 1<<31 - 1, C: -1, Variable: -32768, Imm: ^uint64(0), Aligned: true, Contract: true, ByteOrder: 2, Bits: 64},
 		{Op: ir.OpConst, Symbol: "late", EntryReg: -1, Variable: 1 << 16},

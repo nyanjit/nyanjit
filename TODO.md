@@ -3128,3 +3128,8 @@ csel: a lead for if-conversion in the baseline engine.
   independent of profiles. Validate switch legs, labels, literals, loop padding,
   frame transitions and fault ranges after final layout. Measure compile cost
   and held-out workloads separately. Seek API approval before exposing options.
+
+## 2026-12-21 — Scope exit validation
+
+- [x] Reject a no-result call listed only in ScopeExit.Exports during
+  sealing, matching checked Streams. Keep Hidden metadata valid.

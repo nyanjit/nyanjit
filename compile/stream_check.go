@@ -638,12 +638,24 @@ func (c *streamChecker) blockOf(id int) int {
 	return lo
 }
 
+// A call without a result still has an instruction ID. Its signature
+// rules out using that ID as a value, even on paths that skip input.
+func (c *streamChecker) checkResult(id int) error {
+	if len(c.noResult) != 0 && uint(id) < uint(c.n) {
+		// Calls are recorded in increasing instruction order.
+		if _, found := slices.BinarySearch(c.noResult, int32(id)); found {
+			return checkInvalid(id, c.val(id).op, "the call's Signature lists no result, but its value is used")
+		}
+	}
+	return nil
+}
+
 // input checks that value id is available to the instruction at (a step
 // for at < 0) of block b: earlier in b, or in an earlier block, which Unit
 // checks dominates b.
 func (c *streamChecker) input(id, at int, b int32) error {
-	if len(c.noResult) != 0 && slices.Contains(c.noResult, int32(id)) {
-		return checkInvalid(id, 0, "the call's Signature lists no result, but its value is used")
+	if err := c.checkResult(id); err != nil {
+		return err
 	}
 	blk := &c.blocks[b]
 	if id >= int(blk.start) && id < int(blk.end) {
@@ -687,6 +699,15 @@ func (c *streamChecker) instruction(index int, ins *ir.Instruction, b int32) err
 		c.vals = append(c.vals, checkValue{typ: ins.Type, width: width, op: o})
 	}
 	c.n++
+	// Both the simple arithmetic path and the recorder can skip the
+	// ordinary input walk. The recorder checks IDs, not call signatures.
+	if len(c.noResult) != 0 && fields&cfA != 0 && (c.e != nil || checkSimple[o]) {
+		for _, id := range checkInputs(fields, ins, c.inputs[:0]) {
+			if err := c.checkResult(id); err != nil {
+				return err
+			}
+		}
+	}
 	if checkSimple[o] && ins.Type == (ir.Type{}) && (ins.Bits == 0 || ins.Bits == 8 || ins.Bits == 16 || ins.Bits == 32 || ins.Bits == 64 || ins.Bits == ir.NativeWidth) && len(c.pending) == 0 {
 		// Plain integer arithmetic, which accepts native widths: two
 		// preceding scalar values of its width, the rules scalar applies
@@ -1849,6 +1870,9 @@ func (c *streamChecker) finishSingle() error {
 	if r < 0 || r >= n || !c.val(r).value() {
 		return checkInvalid(-1, 0, "Result %d must produce a value", r)
 	}
+	if err := c.checkResult(r); err != nil {
+		return err
+	}
 	if parts := c.parts; len(parts) != 0 {
 		if len(parts) < 2 || len(parts) > 32 || parts[0] != r {
 			return checkInvalid(-1, 0, "ResultParts must be 2 to 32 values starting with Result, outside control flow")
@@ -1856,6 +1880,9 @@ func (c *streamChecker) finishSingle() error {
 		for _, id := range parts {
 			if id < 0 || id >= n || !c.val(id).value() {
 				return checkInvalid(-1, 0, "ResultParts operand %d must be a value in range", id)
+			}
+			if err := c.checkResult(id); err != nil {
+				return err
 			}
 			if t := c.val(id).valueType(); !checkIntegerScalar(t) {
 				return checkInvalid(id, 0, "ResultParts operand must be a scalar of at most 64 bits or native")

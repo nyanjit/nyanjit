@@ -634,7 +634,7 @@ Values cross blocks by dominance.
 
 `Analysis.Dominates(a, b)` answers the same question for any two instructions (§1).
 
-**Scope expiry.** The Builder makes values defined inside a scope expire at its `Leave` unless they are exported, and rejects later uses. `ir` validation does not enforce expiry. It checks only that `Hidden` and `Exports` entries are earlier values, and that `Exports` follow the dominance rule at the leaving segment. `Hidden` is descriptive metadata that lowering doesn't use.
+**Scope expiry.** The Builder makes values defined inside a scope expire at its `Leave` unless they are exported, and rejects later uses. `ir` validation does not enforce expiry. Both `Hidden` and `Exports` must name earlier values. Exports must dominate the leaving segment or be defined earlier in it. Exporting a call whose signature lists no result counts as a use of its unspecified value and is rejected. `Hidden` is descriptive metadata that lowering doesn't use.
 
 ## 7. Scopes and variables
 

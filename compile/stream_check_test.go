@@ -148,6 +148,8 @@ func TestStreamCheckSegmentsCaptures(t *testing.T) {
 // may report ErrUnsupported or a backend limit first: the engine meets a
 // gap before the checker reaches the violation.
 func TestStreamCheckSegmentsMatchesSeal(t *testing.T) {
+	t.Run("unspecified call result", checkUnspecifiedCallResult)
+	t.Run("scope exports", checkScopeCallExports)
 	mutations := 4
 	if testing.Short() {
 		mutations = 1
@@ -685,4 +687,108 @@ func mutateShape(rng *rand.Rand, segs []ir.Segment) ([]ir.Segment, string) {
 		return segs, "arity"
 	}
 	return segs, fmt.Sprintf("noop%d", kind)
+}
+
+// An explicit empty signature leaves the call's value unspecified. A nil
+// signature still describes the ordinary single-word result.
+func checkUnspecifiedCallResult(t *testing.T) {
+	f := compile.Func{ABI: abi.C, Context: compile.ContextExternal, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 65536}}
+	for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
+		target, err := compile.NewTarget(compile.TargetSpec{Architecture: "arm64", Tier: tier})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			name   string
+			use    *ir.Instruction
+			result int
+			parts  []int
+		}{
+			{"unused", nil, 0, nil},
+			{"direct", nil, 1, nil},
+			{"second word", nil, 0, []int{0, 1}},
+			{"add", &ir.Instruction{Op: ir.OpAdd, A: 1, B: 0}, 2, nil},
+			{"select", &ir.Instruction{Op: ir.OpSelect, A: 0, B: 0, C: 1}, 2, nil},
+			{"capture", &ir.Instruction{Op: ir.OpScopeEnter, Imm: 1, Args: []int{1}}, 0, nil},
+			{"initializer", &ir.Instruction{Op: ir.OpSet, A: 1, Bits: 64}, 0, nil},
+		} {
+			for _, sig := range []*abi.Signature{nil, {}} {
+				code := []ir.Instruction{{Op: ir.OpConst, Imm: 1234, Bits: 64}, {Op: ir.OpCallC, Args: []int{0}, Signature: sig, Bits: 64}}
+				if tc.use != nil {
+					code = append(code, *tc.use)
+				}
+				seg := ir.Segment{Code: code, Step: ir.ControlStep{End: len(code), Term: ir.TermReturn, Result: tc.result, ResultParts: tc.parts}}
+				if tc.use != nil && tc.use.Op == ir.OpSet {
+					seg.Variables = []ir.Variable{{Type: ir.Scalar(64), Declaration: 2, Initial: []int{1}}}
+				}
+				if tc.use != nil && tc.use.Op == ir.OpScopeEnter {
+					seg.Code = append(seg.Code, ir.Instruction{Op: ir.OpScopeLeave, Imm: 1})
+					seg.Step.End = len(seg.Code)
+					seg.Variables = []ir.Variable{{Type: ir.Scalar(64), Declaration: 2, Region: 1, Immutable: true, Initial: []int{1}}}
+					seg.ScopeExits = []ir.ScopeExit{{ID: 1, Enter: 2, Position: 4}}
+					seg.Step.LeaveEnd = len(seg.ScopeExits)
+				}
+				segs := []ir.Segment{seg}
+				sealed := compile.SealSegmentsAt(copySegments(segs), 64)
+				got := checkedStream(target, f, segs, true)
+				if sig != nil && (tc.use != nil || tc.result == 1 || len(tc.parts) != 0) {
+					if !errors.Is(sealed, compile.ErrInvalidFunction) || !strings.Contains(sealed.Error(), "lists no result") {
+						t.Fatalf("%s: expected Seal to reject the call use, got %v", tc.name, sealed)
+					}
+					if !errors.Is(got, compile.ErrInvalidFunction) || !strings.Contains(got.Error(), "lists no result") {
+						t.Errorf("tier %v %s: expected invalid function, got %v", tier, tc.name, got)
+					}
+				} else if sealed != nil || got != nil {
+					t.Errorf("tier %v %s signature %v: Seal %v, Stream %v", tier, tc.name, sig, sealed, got)
+				}
+			}
+		}
+	}
+}
+
+// Only the exit names the call. In particular, OpScopeLeave.Args is empty.
+func checkScopeCallExports(t *testing.T) {
+	f := compile.Func{ABI: abi.C, Context: compile.ContextExternal, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 65536}}
+	for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
+		target, err := compile.NewTarget(compile.TargetSpec{Architecture: "arm64", Tier: tier})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, labels := range [][]ir.Label{nil, {0}} {
+			for _, tc := range []struct {
+				name            string
+				sig             *abi.Signature
+				hidden, exports []int
+				reject          bool
+			}{
+				{"hidden", &abi.Signature{}, []int{2}, nil, false},
+				{"word", nil, nil, []int{2}, false},
+				{"unspecified", &abi.Signature{}, nil, []int{2}, true},
+			} {
+				segs := []ir.Segment{{
+					Labels: labels,
+					Code: []ir.Instruction{
+						{Op: ir.OpConst, Bits: 64, Imm: 1234},
+						{Op: ir.OpScopeEnter, Imm: 1},
+						{Op: ir.OpCallC, Args: []int{0}, Signature: tc.sig, Bits: 64},
+						{Op: ir.OpScopeLeave, Imm: 1},
+					},
+					ScopeExits: []ir.ScopeExit{{ID: 1, Enter: 1, Position: 4, Hidden: tc.hidden, Exports: tc.exports}},
+					Step:       ir.ControlStep{End: 4, LeaveEnd: 1, Term: ir.TermReturn, Result: 0},
+				}}
+				sealed := compile.SealSegmentsAt(copySegments(segs), 64)
+				got := checkedStream(target, f, segs, true)
+				for path, err := range map[string]error{"Seal": sealed, "Stream": got} {
+					if tc.reject {
+						if errors.Is(err, compile.ErrInvalidFunction) && strings.Contains(err.Error(), "lists no result") {
+							continue
+						}
+					} else if err == nil {
+						continue
+					}
+					t.Errorf("%s tier %v labels %v %s: reject=%t, got %v", path, tier, labels, tc.name, tc.reject, err)
+				}
+			}
+		}
+	}
 }

@@ -15438,3 +15438,37 @@ opcodes. Call projections and rewritten intrinsics have distinct recording
 rules. A scratch change making OpSelect record two inputs failed this test.
 Stream checks against Seal, focused forced-SSA and race runs, default and
 tagged compile and ir suites passed. All 18 StackVM listings matched 979e261.
+
+## 2026-12-21 — Reject unspecified call results in checked Streams
+
+Astra identified a pre-existing Stream versus Seal discrepancy while
+reviewing the bounds refactor. Checked Streams accepted use of a call
+with an explicit zero-result signature through simple arithmetic, recorded
+fixed operands and single-segment returns. The last path validates the
+result separately from the deferred control step. Direct and second-word
+returns, Add, Select and mutable initialization all reproduced on both
+arm64 tiers before the fix. The mutation corpus had missed these cases.
+
+Check the sorted no-result IDs on those paths, leaving nil signatures
+and unused calls alone. Use the actual call opcode for diagnostics.
+Claude reviewed the initial fix in pane %7 and suggested stronger tests.
+The final tests include an immutable capture and an engine-independent
+Go call on the simple arithmetic path. Mutable initializers and captures
+already pass through Set and scope arguments, so no duplicate declaration
+check is needed.
+
+Default and tagged compile and ir tests, focused forced-SSA and race
+checks passed. The 18 StackVM listings matched the bounds refactor.
+
+## 2026-12-21 — Scope exports consume call results
+
+Claude flagged a difference between Seal and checked Streams. With
+OpScopeLeave.Args empty, Seal accepted a no-result call named only in
+ScopeExit.Exports. Both Stream tiers rejected it. Selection materializes
+exports at the boundary, so check them in validateUnspecifiedCallUses
+before the straight-line return. Hidden remains descriptive metadata.
+
+The reproducer failed before the fix with and without an entry label.
+Both tiers now agree with Seal, including controls for a hidden no-result
+call and an exported ordinary word. Default and tagged compile and ir,
+focused forced-SSA and race tests passed. All 18 StackVM listings matched.
