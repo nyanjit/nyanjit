@@ -15966,3 +15966,48 @@ baseline tiny kernel, which binds no label and whose own repeats differ by
 come with +0.03% and +0.13% more instructions, so they are code layout,
 not label work. The synthetic two-block cost does not show on these
 functions.
+
+## 2026-12-23 — Scope exit placement and unmarked scopes
+
+Seal accepted a ScopeExit whose Position lay outside the segment step
+that listed it, while the Stream checker and recorder rejected it.
+Listed one step late, such a program lowered correctly on both tiers.
+Listed one step early, optimized Lower failed with a bare
+ErrInvalidFunction from selection, which rebases exits into their
+segment. No producer found emits either form: the Builder,
+programSegments, the compiler's own program rewrites, nyancc and wao keep
+each exit with its Leave. The user chose a Seal rule: a segment lists
+exactly the exits whose leave, the instruction at Position - 1, it holds.
+Rejected: rejecting only early listings, and better errors alone, which
+both leave Seal and Streams disagreeing.
+
+Unmarked exits, valid in Seal unless AsyncSafe, lowered on the optimized
+tier but the baseline engine and the Stream checker rejected every one,
+so baseline Lower, checked Streams and optimized Streams refused valid
+programs. The user chose engine support over ErrUnsupported. The engine
+records an unmarked exit as a scope with no Var and no blocks, keeping
+its exports for the dominance and narrowing checks, and still rejects a
+nonpositive ID, a mark, reversed bounds and a repeated exit. The checker
+keeps unmarked exits apart from its scope table, so Var regions and
+capture checks are unchanged, and applies Seal's rules itself:
+duplicates, AsyncSafe, an OpScopeEnter reusing the ID, placement, and
+nesting in a parent that may arrive later, in exit order.
+
+Mutating each new check, the Seal rule, the engine's acceptance, mark
+and repeat checks and the checker's duplicate, AsyncSafe, reentry,
+placement, mismatch and parent checks, fails a test. The checker cases
+run on a bare checker because the engine behind it also rejects most of
+them. Normal and allocation-check plus crypto compile and ir suites, the
+root and Builder packages, focused forced-SSA and race tests passed.
+
+Per-compile instruction counts from perf stat with GC off, against
+ea4b7e0, changed by -0.77% to +0.59% across the jitbench kernels on both
+tiers through Streams and through Seal and Lower, and on a function of
+32 scopes in 4 blocks. Repeats differ by up to 1.1%. Twenty alternating
+pairs on core 5 measured the scoped function at -0.02% and -0.03% on the
+baseline tier and -0.54% through optimized Seal, but +1.25% through an
+optimized Stream, with equal instructions and about 1% more cycles and
+L1 instruction cache misses. A control binary with only the Seal rule,
+whose code does not run on that path, measured +0.87% against
+ea4b7e0, and the full change +0.39% against the control, so code layout
+accounts for most of the shift.

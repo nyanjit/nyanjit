@@ -69,13 +69,18 @@ type streamChecker struct {
 	vars    []checkVar
 	scopes  []checkScope  // entered scopes in order; 0 is the root
 	scopeOf map[int]int32 // scope ID: index in scopes, for IDs past dense
-	dense   []int32       // scope ID: index in scopes + 1, or 0
-	stack   []int32
-	left    []int32 // scopes the current segment leaves
-	waiting []int32 // Vars whose declaration is yet to come, by Declaration
-	exitPos int     // the Position of the last ScopeExit
-	exits   int
-	pending []checkSet
+	// unmarkedExits holds the exits without OpScopeEnter and OpScopeLeave,
+	// in order, and unmarked their indices by ID. They hold no Var and no
+	// blocks, so scopes leaves them out.
+	unmarkedExits []checkScope
+	unmarked      map[int]int32
+	dense         []int32 // scope ID: index in scopes + 1, or 0
+	stack         []int32
+	left          []int32 // scopes the current segment leaves
+	waiting       []int32 // Vars whose declaration is yet to come, by Declaration
+	exitPos       int     // the Position of the last ScopeExit
+	exits         int
+	pending       []checkSet
 
 	cur       int32 // the current segment's block
 	segParams int   // its OpParams
@@ -226,6 +231,8 @@ func putStreamChecker(c *streamChecker) {
 	clear(c.vars)
 	c.vars = c.vars[:0]
 	clear(c.scopeOf)
+	clear(c.unmarked)
+	c.unmarkedExits = c.unmarkedExits[:0]
 	clear(c.dense)
 	c.dense = c.dense[:0]
 	clear(c.state)
@@ -834,7 +841,7 @@ func (c *streamChecker) access(index int, ins *ir.Instruction) error {
 		if id <= 0 {
 			return checkInvalid(index, ins.Op, "scope %d entry does not match its ScopeExit or the enclosing scope", ins.Imm)
 		}
-		if c.scopeIndex(id) >= 0 {
+		if c.scopeIndex(id) >= 0 || len(c.unmarkedExits) != 0 && c.unmarkedEntered(id) {
 			return checkInvalid(index, ins.Op, "scope %d entry does not match its ScopeExit or the enclosing scope", ins.Imm)
 		}
 		parent := c.scopes[c.stack[len(c.stack)-1]].id
@@ -902,9 +909,12 @@ func (c *streamChecker) leaves(seg *ir.Segment, b int32) error {
 		c.exitPos = x.Position
 		s := c.scope(x.ID)
 		if s == nil || s.exited || s.enter != x.Enter || s.position != x.Position || s.parent != x.Parent || x.Position <= int(c.blocks[b].start) {
-			return checkInvalid(-1, 0, "scope %d: its exit does not match its entry and leave in this segment", x.ID)
+			if err := c.unmarkedExit(x, s, b); err != nil {
+				return err
+			}
+		} else {
+			s.exited = true
 		}
-		s.exited = true
 		for f, ids := range [2][]int{x.Hidden, x.Exports} {
 			for _, id := range ids {
 				if id < 0 || id >= x.Position {
@@ -928,6 +938,57 @@ func (c *streamChecker) leaves(seg *ir.Segment, b int32) error {
 		}
 	}
 	c.left = c.left[:0]
+	return nil
+}
+
+// unmarkedEntered reports whether an unmarked exit has used scope id.
+func (c *streamChecker) unmarkedEntered(id int) bool {
+	_, ok := c.unmarked[id]
+	return ok
+}
+
+// unmarkedExit records an exit without OpScopeEnter and OpScopeLeave in
+// block b, which must hold its Position (ir's ScopeExit rules). s is the
+// entered scope of x's ID, whose exit does not match.
+func (c *streamChecker) unmarkedExit(x *ir.ScopeExit, s *checkScope, b int32) error {
+	if s != nil {
+		return checkInvalid(-1, 0, "scope %d: its exit does not match its entry and leave in this segment", x.ID)
+	}
+	if _, dup := c.unmarked[x.ID]; dup {
+		return checkInvalid(-1, 0, "scope %d: duplicate ID", x.ID)
+	}
+	if x.AsyncSafe {
+		return checkInvalid(-1, 0, "scope %d: an AsyncSafe scope needs its OpScopeEnter at Enter and its OpScopeLeave before Position", x.ID)
+	}
+	if x.Position <= int(c.blocks[b].start) {
+		return checkInvalid(-1, 0, "scope %d: its exit does not match its entry and leave in this segment", x.ID)
+	}
+	if c.unmarked == nil {
+		c.unmarked = make(map[int]int32)
+	}
+	c.unmarked[x.ID] = int32(len(c.unmarkedExits))
+	c.unmarkedExits = append(c.unmarkedExits, checkScope{id: x.ID, parent: x.Parent, enter: x.Enter, position: x.Position, exited: true})
+	return nil
+}
+
+// unmarkedParents checks, in exit order, that each unmarked exit nests in
+// its parent, which may arrive after it.
+func (c *streamChecker) unmarkedParents() error {
+	for _, x := range c.unmarkedExits {
+		if x.parent == 0 {
+			continue
+		}
+		var p checkScope
+		k, ok := c.unmarked[x.parent]
+		if ok {
+			p = c.unmarkedExits[k]
+		} else if s := c.scope(x.parent); s != nil {
+			p, ok = *s, true
+		}
+		if !ok || x.enter < p.enter || x.position > p.position {
+			return checkInvalid(-1, 0, "scope %d: not nested in parent scope %d", x.id, x.parent)
+		}
+	}
 	return nil
 }
 
@@ -1757,6 +1818,11 @@ func (c *streamChecker) finish() error {
 	}
 	if len(c.stack) != 1 {
 		return checkInvalid(-1, 0, "scope entered without a matching leave")
+	}
+	if len(c.unmarkedExits) != 0 {
+		if err := c.unmarkedParents(); err != nil {
+			return err
+		}
 	}
 	if err := c.captures(); err != nil {
 		return err

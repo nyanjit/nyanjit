@@ -708,8 +708,11 @@ func (e *baselineEngine) segment(seg *ir.Segment) error {
 	for i := range seg.ScopeExits {
 		x := &seg.ScopeExits[i]
 		index, ok := e.scopeIndex[x.ID]
-		if !ok || e.scopes[index].position != int32(x.Position) || e.scopes[index].enter != int32(x.Enter) {
-			return baselineInvalid(-1, 0, "scope exit %d does not match the scope's entry and leave", x.ID)
+		if !ok || e.scopes[index].block >= 0 || e.scopes[index].position != int32(x.Position) || e.scopes[index].enter != int32(x.Enter) {
+			var err error
+			if index, err = e.unmarkedScope(x, ok); err != nil {
+				return err
+			}
 		}
 		s := &e.scopes[index]
 		s.exportsStart, s.nx, s.block = uint32(len(e.args)), uint32(len(x.Exports)), b
@@ -730,6 +733,22 @@ func (e *baselineEngine) segment(seg *ir.Segment) error {
 		return e.accessTerminator(b, step, access)
 	}
 	return e.terminator(b, step)
+}
+
+// unmarkedScope records exit x of a scope without OpScopeEnter and
+// OpScopeLeave, which holds no Var and no blocks and only names its
+// handoffs. entered reports that x's ID names a scope already.
+func (e *baselineEngine) unmarkedScope(x *ir.ScopeExit, entered bool) (int32, error) {
+	if entered {
+		return 0, baselineInvalid(-1, 0, "scope exit %d does not match the scope's entry and leave", x.ID)
+	}
+	if x.ID <= 0 || x.AsyncSafe || x.Enter < 0 || x.Enter > x.Position {
+		return 0, baselineInvalid(-1, 0, "scope exit %d has no markers, a nonpositive ID, a mark or reversed bounds", x.ID)
+	}
+	index := int32(len(e.scopes))
+	e.scopeIndex[x.ID] = index
+	e.scopes = append(e.scopes, bScope{id: x.ID, parent: e.scopeIndex[x.Parent], enter: int32(x.Enter), position: int32(x.Position), block: -1})
+	return index, nil
 }
 
 func (e *baselineEngine) variable(v *ir.Variable) error {

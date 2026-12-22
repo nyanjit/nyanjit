@@ -3169,9 +3169,12 @@ csel: a lead for if-conversion in the baseline engine.
   Measure peak allocation and keep dense-ID compilation costs stable.
 - [x] Check capture reads, stack addresses and scope exit placement before
   optimized recording loses segment boundaries.
-- [ ] Assess whether raw Program validation should also require each
+- [x] Assess whether raw Program validation should also require each
   ScopeExit in the control step containing its Leave. Check existing
-  markerless programs before changing Seal acceptance.
+  markerless programs before changing Seal acceptance. Seal now requires
+  it, and both tiers and every Stream accept unmarked exits.
+- [ ] Reconcile docs/ir.md, which gives `Enter < Position`, with Seal,
+  which accepts an unmarked exit with `Enter == Position`.
 - [x] Release the recorder on terminal Stream errors and test scope
   exits listed before the segment containing their Leave.
 - [x] Compare sparse label storage on large reverse-order layouts across

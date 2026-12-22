@@ -539,6 +539,7 @@ Each `ControlStep` is either a label or a segment.
 
 **A segment step** covers instructions `[Start, End)` and scope exits `[LeaveStart, LeaveEnd)`, then ends with a terminator:
 - Segments are contiguous: the first starts at 0, each starts where the previous ended, and together they cover every instruction and every `ScopeExit`.
+- A segment lists exactly the exits whose leave, the instruction at `Position - 1`, lies in `[Start, End)`, whether or not that instruction is an `OpScopeLeave`.
 - Every segment follows at least one label step, and several labels may precede the same segment. Such labels name one block, so they must declare the same parameters.
 - Every label is bound exactly once.
 
@@ -652,7 +653,9 @@ A `ScopeExit{ID, Parent, Enter, Position, Hidden, Exports, AsyncSafe}` describes
 | `Exports` | Values that stay usable after the exit. Lowering materializes them at the leave boundary. |
 | `AsyncSafe` | In a `ContextGoManaged` function, lets the Go runtime preempt the scope's code asynchronously; nested scopes inherit it. Lowering makes safe the code of each block that lies wholly inside the scope, except frame entry and exit, write-barrier fast paths and out-of-line paths, and may leave the rest unsafe (see README, Go runtime contract). Ignored in other contexts, so no faulting access (§4.13), which `ContextGoManaged` refuses, is in an async-safe range. A marked scope's `Enter` and `Position - 1` must hold its `OpScopeEnter` and `OpScopeLeave`. |
 
-**Nesting.** `OpScopeEnter`/`OpScopeLeave` pairs must nest properly in instruction order: an enter's scope has the current innermost scope as its parent, a leave closes the innermost scope, and every scope is closed by the end. Leaving a scope belongs to the segment whose `[LeaveStart, LeaveEnd)` covers its `ScopeExit`.
+**Nesting.** `OpScopeEnter`/`OpScopeLeave` pairs must nest properly in instruction order: an enter's scope has the current innermost scope as its parent, a leave closes the innermost scope, and every scope is closed by the end. Leaving a scope belongs to the segment that holds the instruction at `Position - 1` and lists the `ScopeExit`.
+
+**Unmarked scopes.** A `ScopeExit` that is not `AsyncSafe` may have neither marker: no `OpScopeEnter` or `OpScopeLeave` carries its `ID`. Such a scope is never active, so no Var belongs to it. It only carries `Hidden` and `Exports`. Both tiers and every Stream accept it.
 
 **Active scope.** The scope active at position p (`Analysis.ScopeAt`) is the innermost scope with `Enter < p < Position`.
 

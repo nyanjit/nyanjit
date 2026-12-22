@@ -71,7 +71,7 @@ Create `compile.NewStream(target, functionOptions)`, send `*ir.Segment` blocks t
 
 List each mutable Var in `Segment.Variables` by the segment containing its initializing Sets. You can list Vars earlier, including all of them on the first segment. An immutable capture can arrive after its scope entry, up to and including the segment that first reads it. In that case the consumer adds its initial values to the entry's arguments.
 
-List each stack area by the segment containing its first `OpStackAddress`. Put each `ScopeExit` in the segment that contains its `OpScopeLeave`.
+List each stack area by the segment containing its first `OpStackAddress`. Put each `ScopeExit` in the segment that contains its leave, the instruction at `Position - 1`, even when the scope has no `OpScopeLeave`.
 
 Bind every jump destination explicitly, including the entry if an edge returns to it. Stream label IDs range from 0 through 2^24 inclusive. Use consecutive IDs starting at zero. Checked and optimized Streams require every ID through the highest binding to be bound by the end of the function. Label tables grow with the number of labels bound, not with the highest ID, so a layout may bind IDs in any order. Front ends that accept untrusted input should still bound the number of labels and segments.
 

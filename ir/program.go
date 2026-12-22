@@ -675,6 +675,13 @@ func validateProgram(spec *Program, regionsOut *[]int, nativeOut *bool) error {
 				step.LeaveStart != leavePosition || step.LeaveStart > step.LeaveEnd || step.LeaveEnd > len(spec.ScopeExits) {
 				return invalidRule("step %d: segment does not follow a label, or its terminator, instruction range or leave range is out of order", stepIndex)
 			}
+			// A segment lists the exits whose Leave, the instruction before
+			// Position, it holds, whether or not the Leave is an OpScopeLeave.
+			for _, exit := range spec.ScopeExits[step.LeaveStart:step.LeaveEnd] {
+				if exit.Position <= step.Start || exit.Position > step.End {
+					return invalidRule("step %d: scope %d leaves at %d, outside the segment's instructions %d..%d", stepIndex, exit.ID, exit.Position-1, step.Start, step.End)
+				}
+			}
 			active = false
 			position, leavePosition = step.End, step.LeaveEnd
 			block++
