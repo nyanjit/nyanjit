@@ -2,6 +2,7 @@ package compile_test
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -108,24 +109,30 @@ func TestStreamCarriesEntrySignature(t *testing.T) {
 	}
 }
 
-// TestStreamRejectsLateSignature rejects a Signature on a segment other than
-// the first, and a first-segment Signature that does not describe the entry.
+// TestStreamRejectsLateSignature checks that entry metadata is confined to
+// the first segment and describes the entry.
 func TestStreamRejectsLateSignature(t *testing.T) {
+	testStreamEntryMetadata(t)
+	t.Run("recording", func(t *testing.T) {
+		compile.WithSSAPipeline(t)
+		testStreamEntryMetadata(t)
+	})
+}
+
+func testStreamEntryMetadata(t *testing.T) {
 	for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
 		for _, check := range []bool{false, true} {
-			for name, edit := range map[string]func(index int, seg *ir.Segment){
-				"later segment": func(index int, seg *ir.Segment) {
-					if index == 1 {
-						seg.Signature = abi.Signature{Results: []abi.Word{{Kind: abi.WordFloat, Bits: 64}}}
-					}
-				},
-				"parameter width": func(index int, seg *ir.Segment) {
-					if index == 0 {
-						seg.Signature.Params = []abi.Word{{Kind: abi.WordFloat, Bits: 32}, {Bits: 64}, {Kind: abi.WordFloat, Bits: 32}}
-					}
-				},
+			for _, tc := range []struct {
+				name, rule                string
+				types, signature, noLabel bool
+			}{
+				{name: "late types", types: true, rule: "ParameterTypes on segment 1"},
+				{name: "late signature", signature: true, rule: "Signature on segment 1"},
+				{name: "types before signature", types: true, signature: true, rule: "ParameterTypes on segment 1"},
+				{name: "label before metadata", noLabel: true, types: true, signature: true, rule: "segment 1 binds no label"},
+				{name: "parameter width"},
 			} {
-				if name == "parameter width" && tier == compile.TierBaseline && !check {
+				if tc.rule == "" && tier == compile.TierBaseline && !check {
 					continue // the engine checks only what it relies on
 				}
 				target, err := compile.NewTarget(compile.TargetSpec{Tier: tier})
@@ -138,17 +145,41 @@ func TestStreamRejectsLateSignature(t *testing.T) {
 				}
 				index := 0
 				segments := builder.NewSegmentBuilder(func(seg *ir.Segment) error {
-					edit(index, seg)
 					index++
-					return stream.Segment(seg)
+					if index == 1 && tc.rule == "" {
+						seg.Signature.Params = []abi.Word{{Kind: abi.WordFloat, Bits: 32}, {Bits: 64}, {Kind: abi.WordFloat, Bits: 32}}
+					}
+					if index != 2 || tc.rule == "" {
+						return stream.Segment(seg)
+					}
+					wantIndex := -1
+					if tc.noLabel {
+						seg.Labels = nil
+						wantIndex = seg.Base
+					}
+					if tc.types {
+						seg.ParameterTypes = []reflect.Type{reflect.TypeOf((*int)(nil))}
+					}
+					if tc.signature {
+						seg.Signature = abi.Signature{Results: []abi.Word{{Kind: abi.WordFloat, Bits: 64}}}
+					}
+					err := stream.Segment(seg)
+					var detail *ir.ValidationError
+					if !errors.Is(err, compile.ErrInvalidFunction) || !errors.As(err, &detail) || detail.Index != wantIndex || detail.Rule != tc.rule {
+						t.Errorf("tier %d check=%v %s: got %v, want index %d rule %q", tier, check, tc.name, err, wantIndex, tc.rule)
+					}
+					return err
 				})
 				buildFloatEntryLenient(segments)
 				err = segments.End()
+				if tc.rule != "" && index < 2 {
+					t.Errorf("tier %d check=%v %s: second segment never reached: %v", tier, check, tc.name, err)
+				}
 				if err == nil {
 					_, err = stream.Unit()
 				}
 				if !errors.Is(err, compile.ErrInvalidFunction) && !errors.Is(err, ir.ErrInvalidProgram) {
-					t.Errorf("%d check=%v %s: %v, want an invalid function", tier, check, name, err)
+					t.Errorf("%d check=%v %s: %v, want an invalid function", tier, check, tc.name, err)
 				}
 			}
 		}

@@ -370,14 +370,8 @@ func (c *streamChecker) next(index int, ins *ir.Instruction) error {
 func (c *streamChecker) begin(seg *ir.Segment) error {
 	base := c.n
 	step := &seg.Step
-	if seg.Base != base {
-		return checkInvalid(seg.Base, 0, "segment base %d does not continue at %d", seg.Base, base)
-	}
-	if step.IsLabel {
-		return checkInvalid(-1, 0, "segment step is a label step")
-	}
-	if step.Start != base || step.End != base+len(seg.Code) || step.LeaveStart != c.exits || step.LeaveEnd != c.exits+len(seg.ScopeExits) {
-		return checkInvalid(-1, 0, "segment %d step coordinates disagree with its code and scope exits", c.segments)
+	if err := checkSegmentCoordinates(seg, c.segments, base, c.exits); err != nil {
+		return err
 	}
 	if c.deferred != nil {
 		return c.deferred
@@ -398,10 +392,8 @@ func (c *streamChecker) begin(seg *ir.Segment) error {
 			return err
 		}
 		c.sig = seg.Signature.Clone()
-	} else if len(seg.Labels) == 0 {
-		return checkInvalid(seg.Base, 0, "segment %d binds no label", c.segments)
-	} else if seg.Signature.Params != nil || seg.Signature.Results != nil {
-		return checkInvalid(-1, 0, "Signature on segment %d", c.segments)
+	} else if err := checkLaterSegment(seg, c.segments); err != nil {
+		return err
 	}
 	scope := int32(c.scopes[c.stack[len(c.stack)-1]].id)
 	labels := int32(len(c.ints))

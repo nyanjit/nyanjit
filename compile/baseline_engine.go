@@ -600,12 +600,8 @@ func (e *baselineEngine) segment(seg *ir.Segment) error {
 		e.paramTypes = append([]reflect.Type(nil), seg.ParameterTypes...)
 		e.entry = seg.Signature.Clone()
 		resolveSignatureWords(&e.entry, e.ptrBits)
-	} else if len(seg.Labels) == 0 {
-		return baselineInvalid(base, 0, "segment %d binds no label", b)
-	} else if len(seg.ParameterTypes) != 0 {
-		return baselineInvalid(-1, 0, "ParameterTypes on segment %d", b)
-	} else if seg.Signature.Params != nil || seg.Signature.Results != nil {
-		return baselineInvalid(-1, 0, "Signature on segment %d", b)
+	} else if err := checkLaterSegment(seg, int(b)); err != nil {
+		return err
 	}
 	e.finalizers = appendFinalizers(e.finalizers, seg.Finalizers)
 	for _, l := range seg.Labels {

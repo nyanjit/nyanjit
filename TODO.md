@@ -3148,3 +3148,8 @@ csel: a lead for if-conversion in the baseline engine.
 - [x] Preserve encoded-size mismatches across optimized retries in
   checked builds. Cover total, record, table and sequence byte counts
   in TestBaselineEncodeErrorClassification/size_mismatch.
+
+## 2026-12-22 — Stream entry metadata
+
+- [x] Reject nonempty ParameterTypes after the first segment in both
+  optimized Stream paths, matching the baseline engine.

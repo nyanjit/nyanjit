@@ -367,15 +367,39 @@ func recorded[T any](table *[]T) []T {
 	return src[:len(src):len(src)]
 }
 
-func (r *segmentRecorder) segment(seg *ir.Segment) error {
-	if seg.Base != r.length() {
-		return segmentError(seg.Base, "segment base %d does not continue at %d", seg.Base, r.length())
+// checkSegmentCoordinates runs before the checker or recorder appends source data.
+func checkSegmentCoordinates(seg *ir.Segment, number, base, exits int) error {
+	if seg.Base != base {
+		return segmentError(seg.Base, "segment base %d does not continue at %d", seg.Base, base)
 	}
-	if seg.Step.IsLabel {
+	step := &seg.Step
+	if step.IsLabel {
 		return segmentError(-1, "segment step is a label step")
 	}
-	if seg.Step.Start != seg.Base || seg.Step.End != seg.Base+len(seg.Code) || seg.Step.LeaveStart != len(r.exits) || seg.Step.LeaveEnd != len(r.exits)+len(seg.ScopeExits) {
-		return segmentError(-1, "segment %d step coordinates disagree with its code and scope exits", r.segments)
+	if step.Start != base || step.End != base+len(seg.Code) || step.LeaveStart != exits || step.LeaveEnd != exits+len(seg.ScopeExits) {
+		return segmentError(-1, "segment %d step coordinates disagree with its code and scope exits", number)
+	}
+	return nil
+}
+
+// checkLaterSegment rejects entry metadata before a recorder can discard
+// it. The baseline engine may fall back to that recording at TierOptimized.
+func checkLaterSegment(seg *ir.Segment, number int) error {
+	if len(seg.Labels) == 0 {
+		return segmentError(seg.Base, "segment %d binds no label", number)
+	}
+	if len(seg.ParameterTypes) != 0 {
+		return segmentError(-1, "ParameterTypes on segment %d", number)
+	}
+	if seg.Signature.Params != nil || seg.Signature.Results != nil {
+		return segmentError(-1, "Signature on segment %d", number)
+	}
+	return nil
+}
+
+func (r *segmentRecorder) segment(seg *ir.Segment) error {
+	if err := checkSegmentCoordinates(seg, r.segments, r.length(), len(r.exits)); err != nil {
+		return err
 	}
 	if r.segments == 0 {
 		// A lone unlabeled return loses its step during assembly.
@@ -388,10 +412,8 @@ func (r *segmentRecorder) segment(seg *ir.Segment) error {
 		r.signature = seg.Signature.Clone()
 		r.firstLabels = len(seg.Labels) != 0
 		r.scopes = append(r.scopes[:0], 0)
-	} else if len(seg.Labels) == 0 {
-		return segmentError(seg.Base, "segment %d binds no label", r.segments)
-	} else if seg.Signature.Params != nil || seg.Signature.Results != nil {
-		return segmentError(-1, "Signature on segment %d", r.segments)
+	} else if err := checkLaterSegment(seg, r.segments); err != nil {
+		return err
 	}
 	scope := r.scopes[len(r.scopes)-1]
 	for _, l := range seg.Labels {

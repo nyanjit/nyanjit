@@ -15735,3 +15735,22 @@ time changes of tiny -0.71%, small -0.15%, loops +0.55%, scopes +0.46%,
 deep-scopes -1.53%, deep-scope-loops +1.04% and nested-loops -0.06%.
 Deep-scope-loops median allocations rose from 17146 to 17151.5 per operation,
 but matched at equal iteration counts. Treat this as a consistency change.
+
+## 2026-12-22 — Check entry metadata before Stream fallback
+
+On 54c09a3 the baseline engine rejected late ParameterTypes, but optimized
+Streams could discard that error and lower a recording that had already
+dropped the field. The recording-only path also accepted it. Extending
+TestStreamRejectsLateSignature reproduced both cases with CheckSegments
+on and off. Checking only the assembled program cannot recover the field.
+
+Share the later-segment label and entry metadata checks across all three
+consumers. Share the checker and recorder coordinate checks separately
+to preserve the checker's deferred error order and the baseline engine's
+own coordinate diagnostics. The new test checks the Segment error, rule
+and index. Normal and alloc-check plus crypto compile and ir suites,
+forced-SSA Stream tests and focused race tests passed.
+
+Astra and Claude found no blocker. The revised test requires the second
+callback and checks error precedence at Segment for missing labels, late
+types and late signatures. All gates passed again after review.
