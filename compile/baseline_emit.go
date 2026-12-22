@@ -349,7 +349,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		}
 	}
 	if e.frameValues {
-		if allocationCheckEnabled && baselineCheckFailure(s.sizeErr) {
+		if s.sizeErr != nil {
 			return nil, s.takeSizeError("an operation")
 		}
 		if err := e.fixFrameValues(pro, frame, form); err != nil {
@@ -481,12 +481,14 @@ func (e *baselineEngine) finish() (*Unit, error) {
 			}
 		}
 	}
+	// Frame construction and relaxation size additional records. A
+	// placeholder size cannot establish label PCs, even if the total
+	// encoded length would happen to match.
+	if s.sizeErr != nil {
+		return nil, s.takeSizeError("an operation")
+	}
 	if loopPadding {
 		size = baselineTrimLoopPadding(pro, s.labels, int(e.options.LoopAlignment))
-	}
-	// Relaxation can size more records. Report rejections before range limits.
-	if allocationCheckEnabled && baselineCheckFailure(s.sizeErr) {
-		return nil, s.takeSizeError("an operation")
 	}
 	if size >= 1<<27 {
 		for i, pc := 0, 0; i < len(pro); i++ {
@@ -668,21 +670,19 @@ type baselineFacts struct {
 }
 
 // Trial encoders can reject a record directly or through a sticky error.
-// A later limit must not hide a machine rejection from a checked build.
+// Keep the first recorded machine rejection, even after a bare limit.
+// Machine rejections use final encoding's classification.
 func (s *baselineEmitState) recordSizeError(direct, sticky error) {
-	if allocationCheckEnabled && !baselineCheckFailure(s.sizeErr) {
-		for _, cause := range []error{direct, sticky} {
-			if cause != nil {
-				if err := baselineEncodeError(cause); baselineCheckFailure(err) {
-					s.sizeErr = err
-					return
-				}
-			}
+	if s.sizeErr != nil && s.sizeErr != ErrBackendLimit {
+		return
+	}
+	for _, cause := range []error{direct, sticky} {
+		if errors.Is(cause, machine.ErrInvalidInstruction) || errors.Is(cause, machine.ErrUnsupportedOperation) {
+			s.sizeErr = baselineEncodeError(cause)
+			return
 		}
 	}
-	if s.sizeErr == nil {
-		s.sizeErr = ErrBackendLimit
-	}
+	s.sizeErr = ErrBackendLimit
 }
 
 func (s *baselineEmitState) takeSizeError(what string) error {

@@ -3142,9 +3142,9 @@ csel: a lead for if-conversion in the baseline engine.
 
 ## 2026-12-22 — Shared-engine layout diagnostics
 
-- [ ] Assess rejecting late trial-sizing errors in ordinary builds too.
-  Verify legitimate speculative sizes and branch relaxation before
-  changing production fallback behavior.
+- [x] Reject late trial-sizing failures before encoding in ordinary
+  builds. Preserve the optimized retry and checked failure distinction.
+  TestBaselineEncodeErrorClassification covers an epilogue failure.
 - [x] Keep missing loop back edges visible under nyanjit_alloc_check
   across optimized Lower and Stream retries. TestLoopAlignmentEmittedTargets
   clears the analysis flag after allocation in a checked Stream.

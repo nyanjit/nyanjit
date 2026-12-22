@@ -15601,3 +15601,69 @@ Astra and Claude found no blocking issues. The diagnostic now identifies
 the architecture. The mutation failed at arm64/0/16 as expected and the
 focused default, checked, checked plus crypto and checked race runs passed.
 The direct Lower mutation remains a scratch check.
+
+## 2026-12-22 — Reject late placeholder sizes before encoding
+
+The first size check in finish precedes frame construction. A trial
+encoder can still reject a record during layout. In ordinary builds a
+synthetic arm64 RET sizing failure with a four-byte placeholder passed
+the final byte count and produced a baseline Unit. This demonstrates
+an unchecked failure path. No naturally occurring miscompile was found.
+
+Check pending errors before sizing frame values and after relaxation,
+before trimming alignment or accepting final PCs. Frame additions,
+hardening barriers and CTR rewrites size records for the output. The
+literal and table passes choose long forms before measuring them. The
+long conditional branch sizes on arm64, loong64, ppc64le and riscv64
+are fixed for each form. RISC-V relaxation updates sizes directly.
+Neither x86 target requests a long conditional through this loop.
+No deliberate trial rejection was found in these late paths.
+
+The regression substitutes an invalid sign extension only for sizing
+the epilogue. It checks that the rejected layout never reaches encoding,
+that ordinary optimized Streams retry and that checked builds expose the
+machine cause. Baseline retains the existing early sizing limit class.
+
+Default and allocation-check plus crypto compiler suites passed, as did
+focused branch, alignment and race tests. All 18 StackVM listings matched
+53b2657 across six targets and online, batch and IR inputs.
+
+## 2026-12-22 — Preserve invalid instruction errors during sizing
+
+Review superseded the initial choice to classify all ordinary sizing
+failures as limits. Both early and late sizing now retain the first
+machine rejection and use final encoding's classification. An invalid
+instruction remains an internal error, while an unsupported machine
+operation retains its cause and ErrBackendLimit. Only checked builds
+mark these errors to stop optimized retries. The new assertions failed
+against the first patch on both early and late invalid instructions.
+
+The late sizing inventory also includes resolveDeclarationStores, which
+sizes memory records after the initial check. The check before
+fixFrameValues prevents a pending epilogue error from being attributed
+to a frame value. That path already rejected pending errors at the end
+of fixFrameValues. Reverting the precheck in a scratch overlay made both
+ordinary tiers reach frame-value sizing with an earlier failure, caught
+by the new OpReturnAddress test.
+
+## 2026-12-22 — Sizing precedence and baseline IR conformance
+
+The first recorded machine rejection takes precedence over a pending bare
+limit. Within one sizing call the direct machine error wins over a sticky
+machine error. This is recording order, which can differ from final PC
+order. Non-machine sizing refusals retain the generic limit classification.
+
+The Stream regression injects a failure into one engine. The optimized
+retry succeeds by calling Lower with a fresh engine. It does not demonstrate
+an SSA fallback. Frame-value programs require the shared engine and a
+persistent failure there would also fail optimized compilation.
+
+TestConformance ran tier-baseline and tier-baseline-cpu natively on arm64
+and under QEMU on amd64, 386, loong64, riscv64 and ppc64le (POWER8 and
+POWER10). Across 14 runs there were 41,416 passes, 10 expected baseline
+gaps and no failures. The amd64 baseline CPU lacks FMA (two cases).
+Both 386 profiles lack FMA and skip two 128-bit result cases each.
+
+The precedence tests caught both mutations, retaining the first bare
+limit and reversing the direct and sticky checks. Focused default,
+allocation-check plus crypto and allocation-check race tests passed.
