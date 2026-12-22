@@ -626,7 +626,7 @@ func (ppc64BaselineArch) encode(e *baselineEngine, enc baselineEncoder, ps []bPh
 		}
 		pc += int(p.sz)
 		if o.pc != pc {
-			return pc, fmt.Errorf("baseline ppc64le: record kind %d op %d encoded %d bytes, sized %d: %w", p.k, p.sub, o.pc-pc+int(p.sz), p.sz, ErrInvalidFunction)
+			return pc, fmt.Errorf("baseline ppc64le: record kind %d op %d encoded %d bytes, sized %d: %w", p.k, p.sub, o.pc-pc+int(p.sz), p.sz, baselineSizeMismatch())
 		}
 	}
 	return pc, nil
@@ -1000,7 +1000,7 @@ func ppc64EncodeOne(e *baselineEngine, o *ppcOut, ps []bPhys, i int, pc int, lab
 		}
 		o.expand(e, ins)
 		if want := pc + int(p.sz) + 4*len(ins.Table); o.err == nil && o.pc != want {
-			return fmt.Errorf("baseline ppc64le: a jump table encoded %d bytes, sized %d: %w", o.pc-pc, want-pc, ErrInvalidFunction)
+			return fmt.Errorf("baseline ppc64le: a jump table encoded %d bytes, sized %d: %w", o.pc-pc, want-pc, baselineSizeMismatch())
 		}
 		o.pc = pc + int(p.sz)
 	case pkData:

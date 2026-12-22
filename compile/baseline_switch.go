@@ -205,7 +205,7 @@ func encodeJumpTable(e *baselineEngine, a machine.Assembler, p *bPhys, pc int, l
 		}
 	}
 	if n, want := a.AssembledSize()-before, int(p.sz)+4*len(ins.Table); n != want {
-		return fmt.Errorf("baseline: a jump table encoded %d bytes, sized %d: %w", n, want, ErrInvalidFunction)
+		return fmt.Errorf("baseline: a jump table encoded %d bytes, sized %d: %w", n, want, baselineSizeMismatch())
 	}
 	return nil
 }

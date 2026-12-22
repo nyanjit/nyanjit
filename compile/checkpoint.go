@@ -427,7 +427,7 @@ func encodeSequence(seqs []bSequence, a machine.Assembler, p *bPhys, pc int) err
 		}
 	}
 	if n := a.AssembledSize() - before; n != int(p.sz) {
-		return fmt.Errorf("baseline: a checkpoint sequence encoded %d bytes, sized %d: %w", n, p.sz, ErrInvalidFunction)
+		return fmt.Errorf("baseline: a sequence encoded %d bytes, sized %d: %w", n, p.sz, baselineSizeMismatch())
 	}
 	return nil
 }

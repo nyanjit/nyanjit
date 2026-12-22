@@ -3148,3 +3148,6 @@ csel: a lead for if-conversion in the baseline engine.
 - [x] Keep missing loop back edges visible under nyanjit_alloc_check
   across optimized Lower and Stream retries. TestLoopAlignmentEmittedTargets
   clears the analysis flag after allocation in a checked Stream.
+- [x] Preserve encoded-size mismatches across optimized retries in
+  checked builds. Cover total, record, table and sequence byte counts
+  in TestBaselineEncodeErrorClassification/size_mismatch.

@@ -539,7 +539,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		return nil, baselineEncodeError(err)
 	}
 	if enc.AssembledSize() != size {
-		return nil, fmt.Errorf("baseline: encoded %d bytes, laid out %d: %w", enc.AssembledSize(), size, ErrInvalidFunction)
+		return nil, fmt.Errorf("baseline: encoded %d bytes, laid out %d: %w", enc.AssembledSize(), size, baselineSizeMismatch())
 	}
 	out := enc.(interface {
 		Bytes() []byte
@@ -695,6 +695,15 @@ func (s *baselineEmitState) takeSizeError(what string) error {
 // optimized tier's SSA retry. Mark it here, since earlier lowering stages
 // can deliberately decline operations with the same machine errors.
 var errBaselineEncoding = errors.New("shared engine rejected instruction")
+
+// A layout mismatch is an encoder failure on already validated input.
+// Preserve the ordinary error class and stop retries in checked builds.
+func baselineSizeMismatch() error {
+	if allocationCheckEnabled {
+		return fmt.Errorf("%w: %w", errBaselineEncoding, ErrInvalidFunction)
+	}
+	return ErrInvalidFunction
+}
 
 func baselineCheckFailure(err error) bool {
 	return allocationCheckEnabled && err != nil && (allocationCheckFailure(err) || errors.Is(err, errBaselineEncoding))

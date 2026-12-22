@@ -15667,3 +15667,46 @@ Both 386 profiles lack FMA and skip two 128-bit result cases each.
 The precedence tests caught both mutations, retaining the first bare
 limit and reversing the direct and sticky checks. Focused default,
 allocation-check plus crypto and allocation-check race tests passed.
+
+## 2026-12-22 — Encoded-size mismatches across optimized retries
+
+A successful trial size can still disagree with final emission. Five
+checks reported ErrInvalidFunction alone, so a checked optimized Stream
+could retry and hide the disagreement. Mark these errors at the point
+where expected and actual lengths differ. Keep ErrInvalidFunction in
+both builds and leave unrelated input errors eligible for normal retry.
+
+The regression changes the epilogue size or the jump-table record in
+the Stream's engine only. On 6c0eeb8 all six optimized cases returned
+success on retry. Baseline reported the disagreement without the checked
+marker. The test covers the whole body on arm64, individual records on
+riscv64 and ppc64le, and the shared and ppc64le jump-table checks.
+Ordinary optimized Streams still recover through a fresh engine. No
+naturally occurring mismatch was observed.
+
+Default and allocation-check plus crypto compiler suites passed. Focused
+default, checked and checked race runs passed.
+
+## 2026-12-22 — Include sequences in encoded-size diagnostics
+
+Review found a sixth check in encodeSequence. It handles checkpoints,
+split prologues and write-barrier calls. The shared diagnostic now says
+sequence, since the mismatch need not involve a checkpoint. The invalid
+sequence index check remains an ordinary validation error.
+
+Retain ErrInvalidFunction on mismatches so existing callers that classify
+errors with errors.Is see the same result. Reclassifying them as internal
+errors alone would change ordinary caller behavior beyond the checked-build
+diagnostic change. A disagreement on validated input indicates a compiler
+bug. The additional checked marker prevents retry from concealing it.
+
+The test wrappers embed concrete targets to retain optional methods,
+including RISC-V branch relaxation. They deliberately corrupt only the
+Stream's engine. An ordinary optimized retry can therefore succeed in a
+fresh engine even for a checkpoint, which cannot lower through SSA.
+
+Before the sequence change, the arm64 test measured 56 bytes against
+60 and got an unmarked baseline error and an optimized success. Forcing
+the marker on in ordinary builds failed all seven baseline cases.
+The corrected patch passed the full default and allocation-check plus
+crypto compiler suites and focused checked race tests.

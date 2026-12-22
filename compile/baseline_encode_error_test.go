@@ -19,6 +19,7 @@ func TestBaselineEncodeErrorClassification(t *testing.T) {
 	t.Run("sizing", checkSizingRetry)
 	t.Run("sizing state", checkSizeErrorState)
 	t.Run("late sizing", checkLateSizing)
+	t.Run("size mismatch", checkEncodedSizeMismatch)
 	err := baselineEncodeError(fmt.Errorf("loong64 addi immediate 2048: %w", machine.ErrInvalidInstruction))
 	if errors.Is(err, ErrBackendLimit) || errors.Is(err, ErrInvalidFunction) || errors.Is(err, ErrUnsupported) {
 		t.Fatalf("invalid operand classified as a user-facing error: %v", err)
@@ -199,6 +200,142 @@ func checkLateSizingOp(t *testing.T, op ir.Opcode) {
 			}
 		case u == nil || err != nil:
 			t.Errorf("optimized retry failed: %v", err)
+		}
+	}
+}
+
+// Embed each concrete target so injection preserves optional interfaces,
+// including RISC-V branch relaxation. Only the Stream's engine is faulty.
+type sizeFault struct {
+	kind     uint8
+	injected bool
+}
+
+func (f *sizeFault) corrupt(ps []bPhys) {
+	for i := range ps {
+		if ps[i].k == f.kind {
+			ps[i].sz += 4
+			f.injected = true
+			return
+		}
+	}
+}
+
+type mismatchARM64 struct {
+	arm64BaselineArch
+	fault *sizeFault
+}
+
+// The arm64 encoder checks total size. Change RET during layout so the
+// predicted total differs from the number of bytes actually emitted.
+func (a mismatchARM64) size(e *baselineEngine, p *bPhys) int {
+	n := a.arm64BaselineArch.size(e, p)
+	if a.fault.kind == pkRet && p.k == pkRet {
+		a.fault.injected = true
+		return n + 4
+	}
+	return n
+}
+
+func (a mismatchARM64) encode(e *baselineEngine, enc baselineEncoder, ps []bPhys, pc int, labels []int32) (int, error) {
+	if a.fault.kind != pkRet {
+		a.fault.corrupt(ps)
+	}
+	return a.arm64BaselineArch.encode(e, enc, ps, pc, labels)
+}
+
+type mismatchRISCV64 struct {
+	riscv64BaselineArch
+	fault *sizeFault
+}
+
+func (a mismatchRISCV64) encode(e *baselineEngine, enc baselineEncoder, ps []bPhys, pc int, labels []int32) (int, error) {
+	a.fault.corrupt(ps)
+	return a.riscv64BaselineArch.encode(e, enc, ps, pc, labels)
+}
+
+type mismatchPPC64 struct {
+	ppc64BaselineArch
+	fault *sizeFault
+}
+
+func (a mismatchPPC64) encode(e *baselineEngine, enc baselineEncoder, ps []bPhys, pc int, labels []int32) (int, error) {
+	a.fault.corrupt(ps)
+	return a.ppc64BaselineArch.encode(e, enc, ps, pc, labels)
+}
+
+func checkEncodedSizeMismatch(t *testing.T) {
+	pb := ir.NewProgramBuilder()
+	entry := pb.Entry()
+	x := pb.Param(entry, abi.Word{Bits: 64})
+	cases := make([]ir.Block, 10)
+	for i := range cases {
+		cases[i] = pb.NewBlock()
+	}
+	other := pb.NewBlock()
+	pb.Switch(entry, x, cases, other)
+	for i, b := range cases {
+		pb.Return(b, pb.Append(b, ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: uint64(i + 1)}))
+	}
+	pb.Return(other, x)
+	p, err := pb.Seal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, arch := range []string{"arm64", "riscv64", "ppc64le"} {
+		t.Run(arch+"/return", func(t *testing.T) { checkSizeFault(t, arch, pkRet, p) })
+		t.Run(arch+"/table", func(t *testing.T) { checkSizeFault(t, arch, pkJumpTable, p) })
+	}
+	t.Run("arm64/sequence", func(t *testing.T) {
+		pb := ir.NewProgramBuilder()
+		entry := pb.Entry()
+		a, b := pb.Param(entry, abi.Word{Bits: 64}), pb.Param(entry, abi.Word{Bits: 64})
+		pb.Return(entry, pb.Append(entry, ir.Instruction{Op: ir.OpCheckpoint, A: a, B: b, Bits: 64}))
+		p, err := pb.Seal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkSizeFault(t, "arm64", pkSequence, p)
+	})
+}
+
+func checkSizeFault(t *testing.T, arch string, kind uint8, p *ir.SealedProgram) {
+	for _, tier := range []Tier{TierBaseline, TierOptimized} {
+		target := mustTarget(t, TargetSpec{Architecture: arch, Tier: tier})
+		if tier == TierOptimized && (optimizedSSA || target.resolved().ssa) {
+			continue
+		}
+		s, err := NewStream(target, Func{ABI: abi.C, Context: ContextExternal, Stack: StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := programSegments(p.Clone(), s.Segment); err != nil {
+			t.Fatal(err)
+		}
+		if s.baseline == nil {
+			t.Fatal("expected shared engine")
+		}
+		fault := &sizeFault{kind: kind}
+		switch a := s.baseline.arch.(type) {
+		case arm64BaselineArch:
+			s.baseline.arch = mismatchARM64{a, fault}
+		case riscv64BaselineArch:
+			s.baseline.arch = mismatchRISCV64{a, fault}
+		case ppc64BaselineArch:
+			s.baseline.arch = mismatchPPC64{a, fault}
+		default:
+			t.Fatalf("unexpected architecture %T", a)
+		}
+		u, err := s.Unit()
+		if !fault.injected {
+			t.Fatalf("tier %v: fault did not fire: %v", tier, err)
+		}
+		if tier == TierOptimized && !allocationCheckEnabled {
+			if err != nil || u == nil {
+				t.Errorf("optimized retry failed: %v", err)
+			}
+		} else if u != nil || !errors.Is(err, ErrInvalidFunction) || errors.Is(err, errBaselineEncoding) != allocationCheckEnabled || baselineCheckFailure(err) != allocationCheckEnabled {
+			t.Errorf("tier %v: size mismatch lost: %v", tier, err)
 		}
 	}
 }

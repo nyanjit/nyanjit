@@ -518,7 +518,7 @@ func (riscv64BaselineArch) encode(e *baselineEngine, enc baselineEncoder, ps []b
 		}
 		// A jump table encodes its pkData records' bytes too.
 		if n, want := a.AssembledSize()-before, rvRecordBytes(e, p); n != want && a.Err() == nil {
-			return pc, fmt.Errorf("baseline riscv64: record %d (kind %d, op %d) encoded %d bytes, sized %d: %w", i, p.k, p.sub, n, want, ErrInvalidFunction)
+			return pc, fmt.Errorf("baseline riscv64: record %d (kind %d, op %d) encoded %d bytes, sized %d: %w", i, p.k, p.sub, n, want, baselineSizeMismatch())
 		}
 		pc += int(p.sz)
 	}
