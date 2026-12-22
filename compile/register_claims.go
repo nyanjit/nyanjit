@@ -37,6 +37,24 @@ func (c *functionClaims) edgeTemporary(r physReg, loop *loopConstantHomes) bool 
 	return !c.varHomes.contains(r) && !(c.noUse && r == c.workspace) && !loop.reserves(r)
 }
 
+// edgeCandidates filters a private register buffer in target order.
+// When scratch holds the workspace base, use the first free register instead.
+func (c *functionClaims) edgeCandidates(registers []physReg, scratch physReg) ([]physReg, physReg, bool) {
+	free := registers[:0]
+	for _, r := range registers {
+		if c.edgeTemporary(r, nil) {
+			free = append(free, r)
+		}
+	}
+	if c.noUse && scratch == c.workspace {
+		if len(free) == 0 {
+			return nil, scratch, false
+		}
+		scratch = free[0]
+	}
+	return free, scratch, true
+}
+
 // blockClaims are the registers claimed while one block is allocated: the
 // active scope region's Var homes and the block's constant homes. Every
 // chooser in the block asks it, through home or holdsResult.

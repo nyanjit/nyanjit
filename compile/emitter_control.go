@@ -381,7 +381,7 @@ func (e *Emitter) lower(options compileOptions, kind emissionKind) (emissionArti
 
 func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emissionArtifact, abi.EmissionReport, error) {
 	var edgeRegisterBuffer [64]physReg
-	var allRegisterBuffer, edgeAvailableBuffer [64]int
+	var edgeAvailableBuffer [64]int
 	// The temps are large; only a pass without a scratch workspace makes its
 	// own.
 	var allocationBuffers *allocationTemps
@@ -434,8 +434,17 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		return emissionArtifact{}, abi.EmissionReport{}, ErrUnsupported
 	}
 	immediates := predicateImmediates{target: target, size: emitter.(*physicalEmitter).size, homes: e.homePlan, stack: options.Stack, harden: options.Harden}
-	// edgeCanUseHomes plans with every register.
-	allRegisters := edgeRegisterNumbers(allRegisterBuffer[:0], target.Registers().AppendTo(edgeRegisterBuffer[:0]))
+	// Edge temporaries must never borrow a variable home or the workspace
+	// base. The same candidate list is used for planning and emission.
+	// A standalone Emitter has no program-level claims.
+	claims := e.claims
+	claims.noUse, claims.workspace = options.Stack == abi.StackNoUse, target.WorkspaceRegister()
+	edgeRegisters, edgeScratch, ok := claims.edgeCandidates(
+		target.Registers().AppendTo(edgeRegisterBuffer[:0]), target.ScratchRegister())
+	if !ok {
+		return emissionArtifact{}, abi.EmissionReport{}, fmt.Errorf("control edges need a register outside the workspace and variable homes: %w", ErrBackendLimit)
+	}
+	edgeAvailable := edgeRegisterNumbers(edgeAvailableBuffer[:0], edgeRegisters)
 	wideReturn, scalarReturn := false, false
 	maxLogicalSlots := 0
 	// Label slots are written by edges even when the destination fragment never
@@ -875,7 +884,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		}
 		if directJump && (err != nil ||
 			!edgeCanUseHomes(e.steps[id+1].args, e.entry(e.steps[id+1].label).registers, e.entry(e.steps[id+1].label).slots,
-				program.Exports, physical.exportHomes, allRegisters, target.ScratchRegister())) {
+				program.Exports, physical.exportHomes, edgeAvailable, edgeScratch)) {
 			s := step.segment
 			program, err = selectProgramExits(s.ops, s.leaves, s.arity, s.result, s.exports, s.wordExits, target, e.scratch)
 			if err != nil {
@@ -897,9 +906,9 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 			(options.Harden || len(e.steps[id+1].predicateForms) != 0 || !predicateFullyDecidedByFlags(e.steps[id+1].predicate, stepOps(step), physical.flags, target.Architecture())) &&
 				!predicateCanUseRegisterHomes(e.steps[id+1].predicate, program.Exports, physical.exportHomes, immediates) ||
 			!edgeCanUseHomes(e.steps[id+1].args, e.entry(e.steps[id+1].label).registers, e.entry(e.steps[id+1].label).slots,
-				program.Exports, physical.exportHomes, allRegisters, target.ScratchRegister()) ||
+				program.Exports, physical.exportHomes, edgeAvailable, edgeScratch) ||
 			!edgeCanUseHomes(e.steps[id+1].otherArgs, e.entry(e.steps[id+1].other).registers, e.entry(e.steps[id+1].other).slots,
-				program.Exports, physical.exportHomes, allRegisters, target.ScratchRegister())) {
+				program.Exports, physical.exportHomes, edgeAvailable, edgeScratch)) {
 			s := step.segment
 			program, err = selectProgramExits(s.ops, s.leaves, s.arity, s.result, s.exports, s.wordExits, target, e.scratch)
 			if err != nil {
@@ -1054,23 +1063,6 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	if options.Stack == abi.StackPlatform && maxLogicalSlots > 0 {
 		frame = max(frame, stream.frameBytes(maxLogicalSlots, hasCall))
 	}
-	// Edge temporaries must never borrow a variable home or the workspace
-	// base. The same candidate list is used for planning and emission.
-	edgeRegisters := []physReg{}
-	var availableScanBuffer [64]physReg
-	for _, r := range target.Registers().AppendTo(availableScanBuffer[:0]) {
-		if e.claims.edgeTemporary(r, nil) {
-			edgeRegisters = append(edgeRegisters, r)
-		}
-	}
-	edgeScratch := target.ScratchRegister()
-	if options.Stack == abi.StackNoUse && edgeScratch == target.WorkspaceRegister() {
-		if len(edgeRegisters) == 0 {
-			return emissionArtifact{}, abi.EmissionReport{}, fmt.Errorf("control edges need a register outside the workspace and variable homes: %w", ErrBackendLimit)
-		}
-		edgeScratch = edgeRegisters[0]
-	}
-	edgeAvailable := edgeRegisterNumbers(edgeAvailableBuffer[:0], edgeRegisters)
 	// Sizing plans each direct edge and keeps the plan for emission, at
 	// 2*id+side.
 	edgePlans := resetBufferTracked(&buffers.edgePlans, &buffers.history.edgePlans, 2*len(e.steps))

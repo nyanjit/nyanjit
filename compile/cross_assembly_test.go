@@ -243,6 +243,32 @@ func TestCrossAssemblyEmitterAndBindings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("standalone workspace", func(t *testing.T) {
+		e := compile.NewEmitter()
+		yes, no := e.NewLabel(), e.NewLabel()
+		if err := e.AppendProgram(program); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.Branch(0, ir.BranchEqual, yes, no); err != nil {
+			t.Fatal(err)
+		}
+		for _, label := range []ir.Label{yes, no} {
+			if err := e.Bind(label); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.AppendProgram(program); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.Exit(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f := compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackNoUse}}
+		text, err := e.EmitAssembly(amd64Target, f)
+		if err != nil || strings.Count(text, "<answer>") != 3 || strings.Contains(text, "R10") {
+			t.Fatalf("standalone branch with reserved R10: %v\n%s", err, text)
+		}
+	})
 	assembly, err = emitter.EmitAssembly(amd64Target, compile.Func{})
 	if err != nil || !strings.Contains(assembly, "movabs RAX, <answer>") {
 		t.Fatalf("emitter target listing: %v\n%s", err, assembly)

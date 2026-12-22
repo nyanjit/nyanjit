@@ -2111,11 +2111,8 @@ From the block-entry/ledger round (JOURNAL 2026-11-24 "Block-entry records
 and a reservation ledger"; design `.agents/docs/block-entry-and-reservations-design.md`).
 Files: `.agents-workspace/tmp/ledger-20261124/` (`report.txt`).
 
-- [ ] `edgeCanUseHomes` plans a block's direct exports with the full
-  register list and `ScratchRegister` (`emitter_control.go`, the
-  directJump/directBranch retries), while the edge code uses the
-  claims-filtered `edgeRegisters` and `edgeScratch`. Make planning use the
-  same list (stage 5; may change listings, so measure it on its own).
+- [x] Use the same claims-filtered registers and scratch for direct jump
+  and branch export retries, edge sizing and emission (stage 5, 2026-12-22).
 - [ ] Two replanted fault classes are caught only under QEMU: a call-argument
   cycle temporary in a Var home (f818, amd64/ppc64le; arm64 always has a
   spare register) and an unconverted binary32 edge transfer

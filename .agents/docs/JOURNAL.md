@@ -15710,3 +15710,28 @@ Before the sequence change, the arm64 test measured 56 bytes against
 the marker on in ordinary builds failed all seven baseline cases.
 The corrected patch passed the full default and allocation-check plus
 crypto compiler suites and focused checked race tests.
+
+## 2026-12-22 — Share SSA edge register selection
+
+Direct export retries used every register and the target scratch even when
+edge sizing and emission excluded Var homes or replaced a workspace scratch.
+Filter the private buffer once in target order before all three retry checks.
+Take workspace policy from lowering options for standalone Emitters. This
+keeps planning consistent. For valid transfers each snapshot uses a distinct
+slot source, a scratch save uses a register source, and a register cycle uses
+other register sources. These slots fit the export budget, so no change to
+the retry decision is expected. Scratch exhaustion is checked earlier, before
+block lowering. The tests cover candidate order, exhaustion, dedicated scratch,
+saving a borrowed register under pressure and a standalone amd64 branch.
+Astra and Claude identified the gap between testing candidate selection and
+testing the transfer plan. No miscompile was demonstrated.
+
+Against db7b9d7, all 216 listing hashes matched with SSA requested across six
+targets, both stack policies and 18 nonforeign non-SIMD workloads capped at
+size 128. Normal and alloc-check plus crypto compile and regalloc tests passed,
+as did focused SSA edge race tests. Eight alternating arm64 core 5 pairs of
+BenchmarkPrepare (250 ms, one Go processor, SSA requested) gave paired median
+time changes of tiny -0.71%, small -0.15%, loops +0.55%, scopes +0.46%,
+deep-scopes -1.53%, deep-scope-loops +1.04% and nested-loops -0.06%.
+Deep-scope-loops median allocations rose from 17146 to 17151.5 per operation,
+but matched at equal iteration counts. Treat this as a consistency change.

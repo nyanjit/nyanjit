@@ -38,6 +38,34 @@ func TestPlanEdgeTransferSnapshotsStackSwap(t *testing.T) {
 }
 
 func TestPlanEdgeTransferPreservesScratchSource(t *testing.T) {
+	t.Run("filtered candidates", func(t *testing.T) {
+		claims := functionClaims{workspace: 2, noUse: true}
+		claims.varHomes.add(1)
+		regs, scratch, ok := claims.edgeCandidates([]physReg{1, 2, 4, 3}, 2)
+		if !ok || len(regs) != 2 || regs[0] != 4 || regs[1] != 3 || scratch != 4 {
+			t.Fatalf("candidates %v scratch %v ok %v", regs, scratch, ok)
+		}
+		// Both free registers are sources. The slot copy must save the
+		// borrowed scratch instead of using the Var home or workspace.
+		homes := map[int]exportLocation{
+			0: {Register: 4, Slot: -1},
+			1: {Register: 3, Slot: -1},
+			2: {Register: -1, Slot: 0},
+		}
+		plan, err := planEdgeTransfer([]int{0, 1, 2}, []int{4, 3, -1}, []int{-1, -1, 1},
+			homes, edgeRegisterNumbers(nil, regs), scratch)
+		requireControlOK(t, err)
+		if plan.scratch != 4 || plan.scratchSave < 0 || plan.slots != 1 {
+			t.Fatalf("filtered edge plan = %+v, want register 4 saved", plan)
+		}
+		if _, _, ok := claims.edgeCandidates([]physReg{1, 2}, 2); ok {
+			t.Fatal("found scratch among reserved registers")
+		}
+		if _, scratch, ok := claims.edgeCandidates([]physReg{1, 2}, 5); !ok || scratch != 5 {
+			t.Fatal("lost dedicated scratch")
+		}
+	})
+
 	target := newMachineTarget(controlOptions)
 	registers := target.Registers().AppendTo(nil)
 	ids := make([]int, len(registers)+1)
