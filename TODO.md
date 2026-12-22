@@ -3173,8 +3173,11 @@ csel: a lead for if-conversion in the baseline engine.
   ScopeExit in the control step containing its Leave. Check existing
   markerless programs before changing Seal acceptance. Seal now requires
   it, and both tiers and every Stream accept unmarked exits.
-- [ ] Reconcile docs/ir.md, which gives `Enter < Position`, with Seal,
-  which accepts an unmarked exit with `Enter == Position`.
+- [x] Reconcile docs/ir.md, which gives `Enter < Position`, with Seal,
+  which accepts an unmarked exit with `Enter == Position`. Seal rejects
+  it; the checker and the baseline engine accepted it, and now reject it.
+- [x] Reject a Var whose region is an unmarked scope. Seal accepted a
+  never-read capture there, which the checker rejects.
 - [x] Release the recorder on terminal Stream errors and test scope
   exits listed before the segment containing their Leave.
 - [x] Compare sparse label storage on large reverse-order layouts across

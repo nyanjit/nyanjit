@@ -11,12 +11,17 @@ Scopes express lexical live-out boundaries, while allocation manages deferred ex
 - Address-exposed homes must reload after calls that can mutate them.
 - Pair ownership, pinning, eviction and spill scheduling must account for every word.
 - Historical direct Var lowering used fixed homes; the optimized dual-tier design later promotes Vars to SSA.
+- A scope with control flow takes its entry values from Vars declared before `Enter` (user decision, 2026-10-16). A Var's region must be the root or an entered scope.
 
 ## Details
 
 `AddScaled` can fold into memory addressing, form an address or materialize at its use. Fixed-register hints and parallel moves avoid unconditional call staging; the early `elfwrite` listings became frameless 28-byte functions on amd64 and arm64 (instruction observations, not timing results).
 
 Vars require initial values in their scope's entry sequence before any branch. The original implementation deliberately avoided SSA: Get borrowed a home, Set updated it, captures were immutable outer Vars, and scope lookahead reserved room for ordinary temporaries. Slots were reserved without stores; preserved registers became available under pressure; argument-less jumps dropped bookkeeping results. The later optimized tier uses Braun promotion, while Vars remain the Builder's path-dependent-value interface.
+
+Vars declared before `Enter` follow a user decision of 2026-10-16, made in a Codex session and not journaled at the time (source: `~/.codex/sessions/2026/10/16/rollout-2026-10-16T13-31-24-01a142fa-a43f-7cf1-9b32-58d4ca6a3605.jsonl`). Codex asked whether `Enter` should end the preceding block immediately, with loop Vars initialized before it, or open an entry terminator that also covers initialization between `Enter` and the first `Bind`. The user chose the first, "as long as the following block contains any branch op". So `Builder.Enter` terminates the preceding block when the scope contains a jump or branch, `Bind` may follow `Enter` directly, and such a scope's entry parameters are Vars declared before `Enter`. Values from before the entry reach the scope only as captures: the `Args` of its `OpScopeEnter`.
+
+Since 2026-12-23 Seal also requires a Var's region to be the root or a scope with its `OpScopeEnter` at `Enter`. An unmarked scope (neither marker; allowed unless `AsyncSafe`) is never entered. A mutable Var there already failed at its declaring `Set`, but a never-read capture passed Seal, because capture `Args` are checked only at an `OpScopeEnter`, while the Stream checker rejected it.
 
 Add/subtract of zero lowers as a copy. Parameter lookup is fallible: `ParamRegister` returns `(Register, bool)` rather than indexing an ABI table unconditionally. amd64 parameters seven and eight with a scoped Var previously panicked against a six-register table; the RISC-V Go bank also initially listed only nine of its sixteen registers. Test both register-backed and stack-backed ABI parameter boundaries.
 
@@ -75,3 +80,5 @@ Consolidated from these headings in `.agents/docs/JOURNAL.md`:
 - 2026-11-07 — Scope-relative Var slots: stage 1 rejected by report gate
 
 - 2026-11-08 — Scope-relative retry: out-of-preorder code growth counterexample
+
+- 2026-12-23 — Var regions and empty unmarked scopes (with the 2026-10-16 Codex session above)

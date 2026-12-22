@@ -27,6 +27,7 @@ func TestUnmarkedScopeExitChecker(t *testing.T) {
 	}{
 		{"valid", "", segments([]ir.ScopeExit{{ID: 1, Position: 2, Exports: []int{1}}}, nil)},
 		{"parent after child", "", segments([]ir.ScopeExit{{ID: 2, Parent: 1, Enter: 1, Position: 2}}, []ir.ScopeExit{{ID: 1, Position: 3}})},
+		{"empty", "scope 1 has invalid instruction bounds", segments([]ir.ScopeExit{{ID: 1, Enter: 1, Position: 1}}, nil)},
 		{"repeated", "scope 1: duplicate ID", segments([]ir.ScopeExit{{ID: 1, Position: 2}, {ID: 1, Position: 2}}, nil)},
 		{"AsyncSafe", "an AsyncSafe scope needs its OpScopeEnter", segments([]ir.ScopeExit{{ID: 1, Position: 2, AsyncSafe: true}}, nil)},
 		{"entered later", "scope 1 entry does not match", segments([]ir.ScopeExit{{ID: 1, Position: 2}}, nil, ir.Instruction{Op: ir.OpScopeEnter, Imm: 1}, ir.Instruction{Op: ir.OpScopeLeave, Imm: 1})},

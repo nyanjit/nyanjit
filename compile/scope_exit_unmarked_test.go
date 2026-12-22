@@ -29,6 +29,9 @@ func TestUnmarkedScopeExits(t *testing.T) {
 	f := compile.Func{ABI: abi.C}
 	valid := unmarkedSegments([]ir.ScopeExit{{ID: 1, Enter: 0, Position: 2, Exports: []int{1}}}, nil)
 	nested := unmarkedSegments([]ir.ScopeExit{{ID: 2, Parent: 1, Enter: 1, Position: 2}}, []ir.ScopeExit{{ID: 1, Enter: 0, Position: 3}})
+	// No Var belongs to an unmarked scope, not even a capture never read.
+	capture := unmarkedSegments([]ir.ScopeExit{{ID: 1, Enter: 1, Position: 2}}, nil)
+	capture[0].Variables = []ir.Variable{{Type: ir.Scalar(64), Region: 1, Declaration: 1, Initial: []int{0}, Immutable: true}}
 	for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
 		target, err := compile.NewTarget(compile.TargetSpec{Architecture: "arm64", Tier: tier})
 		if err != nil {
@@ -45,6 +48,7 @@ func TestUnmarkedScopeExits(t *testing.T) {
 		for name, segs := range map[string][]ir.Segment{
 			"repeated": unmarkedSegments([]ir.ScopeExit{{ID: 1, Position: 2}, {ID: 1, Position: 2}}, nil),
 			"marked":   unmarkedSegments([]ir.ScopeExit{{ID: 1, Position: 2, AsyncSafe: true}}, nil),
+			"empty":    unmarkedSegments([]ir.ScopeExit{{ID: 1, Enter: 1, Position: 1}}, nil),
 		} {
 			if err := checkedStream(target, f, segs, false); !errors.Is(err, compile.ErrInvalidFunction) {
 				t.Errorf("tier %v unchecked %s: %v", tier, name, err)
@@ -63,6 +67,8 @@ func TestUnmarkedScopeExits(t *testing.T) {
 		{"valid", valid, true},
 		{"parent after child", nested, true},
 		{"not nested", unmarkedSegments([]ir.ScopeExit{{ID: 2, Parent: 1, Enter: 0, Position: 2}}, []ir.ScopeExit{{ID: 1, Enter: 1, Position: 3}}), false},
+		{"empty", unmarkedSegments([]ir.ScopeExit{{ID: 1, Enter: 1, Position: 1}}, nil), false},
+		{"capture", capture, false},
 		{"missing parent", unmarkedSegments([]ir.ScopeExit{{ID: 2, Parent: 1, Enter: 0, Position: 2}}, nil), false},
 		{"repeated in a segment", unmarkedSegments([]ir.ScopeExit{{ID: 1, Position: 2}, {ID: 1, Position: 2}}, nil), false},
 		{"repeated across segments", unmarkedSegments([]ir.ScopeExit{{ID: 1, Position: 2}}, []ir.ScopeExit{{ID: 1, Enter: 2, Position: 3}}), false},

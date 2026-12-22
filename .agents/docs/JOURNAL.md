@@ -16011,3 +16011,32 @@ L1 instruction cache misses. A control binary with only the Seal rule,
 whose code does not run on that path, measured +0.87% against
 ea4b7e0, and the full change +0.39% against the control, so code layout
 accounts for most of the shift.
+
+## 2026-12-23 — Var regions and empty unmarked scopes
+
+After 5f96a93 two gaps remained between Seal and the Stream checker.
+
+An unmarked exit with Enter == Position, which Seal rejects with "invalid
+instruction bounds", passed the checker and the baseline engine. Both now
+reject it; the engine's bound test was `Enter > Position`. TODO's item
+claiming Seal accepted the form was wrong and is closed.
+
+A never-read immutable Var whose region is an unmarked scope passed Seal
+and lowered on both tiers, while the checker rejected it. Seal checks a
+capture's values only at its scope's OpScopeEnter, and catches mutable
+Vars and reads because they need the scope active, so a capture nothing
+reads in a scope nothing enters slipped through. Seal now requires a
+Var's region to be the root or a scope whose OpScopeEnter is at its
+Enter, with the checker's message. Rejected: letting the checker accept
+such Vars, which gives storage to a scope that is never entered.
+
+The rule follows a decision the user made on 2026-10-16 in a Codex
+session that was never journaled: Enter ends the preceding block when the
+scope contains a jump or branch, and such a scope's entry values are Vars
+declared before Enter, reaching it through its OpScopeEnter's Args. It is
+now in LTM (scopes-and-register-allocation.md) with the session file as
+its source.
+
+Each fix's test fails without it: the checker and engine "empty" cases,
+TestVariableNeedsEnteredRegion and the "capture" cross-check in
+TestUnmarkedScopeExits.

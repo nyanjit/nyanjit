@@ -742,7 +742,7 @@ func (e *baselineEngine) unmarkedScope(x *ir.ScopeExit, entered bool) (int32, er
 	if entered {
 		return 0, baselineInvalid(-1, 0, "scope exit %d does not match the scope's entry and leave", x.ID)
 	}
-	if x.ID <= 0 || x.AsyncSafe || x.Enter < 0 || x.Enter > x.Position {
+	if x.ID <= 0 || x.AsyncSafe || x.Enter < 0 || x.Enter >= x.Position {
 		return 0, baselineInvalid(-1, 0, "scope exit %d has no markers, a nonpositive ID, a mark or reversed bounds", x.ID)
 	}
 	index := int32(len(e.scopes))

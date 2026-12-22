@@ -655,7 +655,7 @@ A `ScopeExit{ID, Parent, Enter, Position, Hidden, Exports, AsyncSafe}` describes
 
 **Nesting.** `OpScopeEnter`/`OpScopeLeave` pairs must nest properly in instruction order: an enter's scope has the current innermost scope as its parent, a leave closes the innermost scope, and every scope is closed by the end. Leaving a scope belongs to the segment that holds the instruction at `Position - 1` and lists the `ScopeExit`.
 
-**Unmarked scopes.** A `ScopeExit` that is not `AsyncSafe` may have neither marker: no `OpScopeEnter` or `OpScopeLeave` carries its `ID`. Such a scope is never active, so no Var belongs to it. It only carries `Hidden` and `Exports`. Both tiers and every Stream accept it.
+**Unmarked scopes.** A `ScopeExit` that is not `AsyncSafe` may have neither marker: no `OpScopeEnter` or `OpScopeLeave` carries its `ID`. Such a scope is never entered, so no Var may have it as its `Region`, though `Analysis.ScopeAt` still reports it. It only carries `Hidden` and `Exports`. Both tiers and every Stream accept it.
 
 **Active scope.** The scope active at position p (`Analysis.ScopeAt`) is the innermost scope with `Enter < p < Position`.
 
@@ -664,7 +664,7 @@ A `ScopeExit{ID, Parent, Enter, Position, Hidden, Exports, AsyncSafe}` describes
 A `Variable{Type, Scope, Region, Declaration, Initial, Immutable}` is mutable storage for its region's lifetime. Its semantics are those of one home: loops need no merge copies. How a tier stores it is the compiler's choice; the baseline engine, which both tiers use, keeps them in homes, and the SSA pipeline promotes most of them to SSA values.
 
 - **`Type`.** Any valid type. A 128-bit scalar Var has two 64-bit parts.
-- **`Region`.** The scope whose lifetime the Var has. `Declaration` lies inside it.
+- **`Region`.** The scope whose lifetime the Var has: the root, or a scope whose `OpScopeEnter` is at its `Enter`. `Declaration` lies inside it.
 - **`Initial`.** Required: one value per part, each of the part's type, defined before `Declaration`.
 - **Mutable Vars** (`Immutable == false`):
   - `Scope == Region`;

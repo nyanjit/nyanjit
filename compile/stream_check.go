@@ -957,6 +957,9 @@ func (c *streamChecker) unmarkedExit(x *ir.ScopeExit, s *checkScope, b int32) er
 	if _, dup := c.unmarked[x.ID]; dup {
 		return checkInvalid(-1, 0, "scope %d: duplicate ID", x.ID)
 	}
+	if x.Enter >= x.Position {
+		return checkInvalid(-1, 0, "scope %d has invalid instruction bounds", x.ID)
+	}
 	if x.AsyncSafe {
 		return checkInvalid(-1, 0, "scope %d: an AsyncSafe scope needs its OpScopeEnter at Enter and its OpScopeLeave before Position", x.ID)
 	}

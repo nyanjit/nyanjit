@@ -4,6 +4,7 @@ import (
 	"errors"
 	n "github.com/nyanjit/nyanjit"
 	"github.com/nyanjit/nyanjit/ir"
+	"strings"
 	"testing"
 )
 
@@ -55,5 +56,39 @@ func TestCaptureInitializationCannotBeRemoved(t *testing.T) {
 	p.Instructions[p.Variables[0].Declaration].Args = nil
 	if e := p.Validate(); !errors.Is(e, ir.ErrInvalidProgram) {
 		t.Fatalf("missing capture initializer:%v", e)
+	}
+}
+
+// TestVariableNeedsEnteredRegion checks that a Var's region is the root or a
+// scope its OpScopeEnter opens. A scope without markers is never active: a
+// mutable Var there fails at its declaring Set, but a never-read capture
+// would pass every access check.
+func TestVariableNeedsEnteredRegion(t *testing.T) {
+	k := func(v uint64) ir.Instruction { return ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: v} }
+	for _, tc := range []struct {
+		name string
+		p    *ir.Program
+		want string
+	}{
+		{"capture in an unmarked scope", &ir.Program{
+			Instructions: []ir.Instruction{k(5), k(6), k(7)}, Result: 2,
+			ScopeExits: []ir.ScopeExit{{ID: 1, Enter: 1, Position: 3}},
+			Variables:  []ir.Variable{{Type: ir.Scalar(64), Region: 1, Declaration: 1, Initial: []int{0}, Immutable: true}},
+		}, "Var 0 has invalid declaration or region"},
+		{"mutable Var in an unmarked scope", &ir.Program{
+			Instructions: []ir.Instruction{k(5), {Op: ir.OpSet, Bits: 64, Variable: 0, A: 0}, k(7)}, Result: 2,
+			ScopeExits: []ir.ScopeExit{{ID: 1, Enter: 0, Position: 3}},
+			Variables:  []ir.Variable{{Type: ir.Scalar(64), Scope: 1, Region: 1, Declaration: 1, Initial: []int{0}}},
+		}, "Var 0 has invalid declaration or region"},
+		{"capture in an entered scope", &ir.Program{
+			Instructions: []ir.Instruction{k(5), {Op: ir.OpScopeEnter, Imm: 1, Args: []int{0}}, k(7), {Op: ir.OpScopeLeave, Imm: 1}, k(8)}, Result: 4,
+			ScopeExits: []ir.ScopeExit{{ID: 1, Enter: 1, Position: 4}},
+			Variables:  []ir.Variable{{Type: ir.Scalar(64), Region: 1, Declaration: 1, Initial: []int{0}, Immutable: true}},
+		}, ""},
+	} {
+		err := tc.p.Validate()
+		if tc.want == "" && err != nil || tc.want != "" && (!errors.Is(err, ir.ErrInvalidProgram) || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
+		}
 	}
 }

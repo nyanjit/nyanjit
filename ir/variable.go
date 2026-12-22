@@ -105,9 +105,15 @@ func validateVariables(p *Program, regions []int) error {
 		s := scopes.at(region)
 		return s != nil && pos >= s.exit.Enter && pos < s.exit.Position
 	}
+	// entered reports whether region is the root or a scope its OpScopeEnter
+	// opens; an unmarked scope is never active, so no Var belongs to it.
+	entered := func(region int) bool {
+		enter := scopes.exit(region).Enter
+		return region == 0 || enter >= 0 && enter < len(p.Instructions) && p.Instructions[enter].Op == OpScopeEnter && int(p.Instructions[enter].Imm) == region
+	}
 	for id := range p.Variables {
 		v := &p.Variables[id]
-		if !v.Type.Valid() || v.Declaration < 0 || v.Declaration >= len(p.Instructions) || !inside(v.Region, v.Declaration) || len(v.Initial) == 0 {
+		if !v.Type.Valid() || v.Declaration < 0 || v.Declaration >= len(p.Instructions) || !inside(v.Region, v.Declaration) || !entered(v.Region) || len(v.Initial) == 0 {
 			return invalidRule("Var %d has invalid declaration or region", id)
 		}
 		region := scopes.exit(v.Region)
