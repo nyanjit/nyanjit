@@ -14,6 +14,30 @@ import (
 // Compare with eager recording, including noncanonical fields that the
 // validator must still see when an engine refusal sends us to Seal.
 func checkStreamSource(t *testing.T) {
+	t.Run("failed recording releases borrowed data", func(t *testing.T) {
+		WithSSAPipeline(t)
+		target := mustTarget(t, TargetSpec{Architecture: "arm64", Tier: TierOptimized})
+		for _, op := range []ir.Opcode{ir.OpGet, ir.OpStackAddress} {
+			s, err := NewStream(target, Func{ABI: abi.C})
+			if err != nil {
+				t.Fatal(err)
+			}
+			code := []ir.Instruction{{Op: op, Bits: 64}, {Op: ir.OpConst, Data: []byte{42}}}
+			err = s.Segment(&ir.Segment{Code: code, Step: ir.ControlStep{Term: ir.TermReturn, End: 2, Result: 1}})
+			if !errors.Is(err, ErrInvalidFunction) {
+				t.Fatalf("%v: %v", op, err)
+			}
+			if s.recorder != nil {
+				t.Errorf("%v: failed Stream retained the recorder", op)
+			}
+			if again := s.Segment(nil); again != err {
+				t.Errorf("%v: Segment lost error: %v", op, again)
+			}
+			if _, again := s.Unit(); again != err {
+				t.Errorf("%v: Unit lost error: %v", op, again)
+			}
+		}
+	})
 	t.Run("binding limit", func(t *testing.T) {
 		const limit = 1 << 24
 		if err := checkStreamBinding(limit); err != nil {

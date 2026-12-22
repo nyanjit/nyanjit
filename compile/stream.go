@@ -117,12 +117,10 @@ func (s *Stream) Segment(seg *ir.Segment) error {
 	if s.done {
 		return fmt.Errorf("Segment after Unit: %w", ErrInvalidFunction)
 	}
-	if seg == nil {
-		s.err = fmt.Errorf("nil segment: %w", ErrInvalidFunction)
-		return s.err
-	}
 	var err error
-	if s.check != nil {
+	if seg == nil {
+		err = fmt.Errorf("nil segment: %w", ErrInvalidFunction)
+	} else if s.check != nil {
 		err = s.check.begin(seg)
 	}
 	if err == nil && s.recorder != nil {
@@ -145,6 +143,12 @@ func (s *Stream) Segment(seg *ir.Segment) error {
 			s.baseline = nil
 		}
 		s.releaseCheck()
+		if s.recorder != nil {
+			// Eager recording may still hold borrowed payloads from
+			// instructions after the one that failed validation.
+			putSegmentRecorder(s.recorder)
+			s.recorder = nil
+		}
 	}
 	return err
 }
@@ -468,7 +472,17 @@ func (r *segmentRecorder) segment(seg *ir.Segment) error {
 		} else {
 			r.own(&r.instructions[seg.Base+i])
 		}
+		// Concatenation would let a later segment supply a missing
+		// capture or stack area. Count this segment's listings too.
 		switch ins.Op {
+		case ir.OpGet:
+			if ins.Variable < 0 || ins.Variable >= len(r.variables)+len(seg.Variables) {
+				return checkInvalid(seg.Base+i, ins.Op, "Var %d out of range", ins.Variable)
+			}
+		case ir.OpStackAddress:
+			if ins.Imm >= uint64(len(r.stackAreas)+len(seg.StackAreas)) {
+				return checkInvalid(seg.Base+i, ins.Op, "stack area %d is not declared", ins.Imm)
+			}
 		case ir.OpScopeEnter:
 			r.scopes = append(r.scopes, int(ins.Imm))
 		case ir.OpScopeLeave:
@@ -488,6 +502,11 @@ func (r *segmentRecorder) segment(seg *ir.Segment) error {
 		r.varSegment = append(r.varSegment, r.segments)
 	}
 	for _, x := range seg.ScopeExits {
+		// Position is one past the Leave. A later segment can otherwise
+		// claim the exit while keeping the global exit table unchanged.
+		if x.Position <= seg.Base || x.Position > seg.Step.End {
+			return segmentError(-1, "scope %d: exit outside segment %d", x.ID, r.segments)
+		}
 		x.Hidden = r.ownedInts(x.Hidden)
 		x.Exports = r.ownedInts(x.Exports)
 		r.exits = append(r.exits, x)

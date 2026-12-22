@@ -69,7 +69,9 @@ Raw IR front ends retain block parameters and edge arguments as specified in [th
 
 Create `compile.NewStream(target, functionOptions)`, send `*ir.Segment` blocks to `Stream.Segment`, then finish with `Stream.Unit`. IDs are program-wide coordinates and the complete stream follows Program's type, scope, dominance and control-flow rules. The first segment carries the function's `ParameterTypes` and its entry `Signature` (as `Program.Signature`, nil lists derived); a later segment that lists either is invalid, so a segment Builder declares `Results` before its entry block ends. `builder.NewSegmentBuilder(stream.Segment)` provides Builder recording; call End before requesting the Stream's Unit.
 
-List each mutable Var in `Segment.Variables` by the segment containing its initializing Sets. You can list Vars earlier, including all of them on the first segment. An immutable capture can arrive after its scope entry. In that case the consumer adds its initial values to the entry's arguments.
+List each mutable Var in `Segment.Variables` by the segment containing its initializing Sets. You can list Vars earlier, including all of them on the first segment. An immutable capture can arrive after its scope entry, up to and including the segment that first reads it. In that case the consumer adds its initial values to the entry's arguments.
+
+List each stack area by the segment containing its first `OpStackAddress`. Put each `ScopeExit` in the segment that contains its `OpScopeLeave`.
 
 Bind every jump destination explicitly, including the entry if an edge returns to it. Stream label IDs range from 0 through 2^24 inclusive. Both tiers check the upper bound before growing their label tables. Use dense IDs starting at zero. A single sparse ID near the limit can still require hundreds of megabytes of table storage. Front ends that accept untrusted input should bound or renumber IDs before submitting segments.
 

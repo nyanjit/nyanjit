@@ -1021,6 +1021,34 @@ func checkLateMutable(t *testing.T) {
 	}
 	capture[0].Code[v.Declaration].Args = nil
 	capture[1].Variables, capture[0].Variables = capture[0].Variables, nil
+	// Split off the return so the Get and Leave each have a later
+	// segment to which we can move just their metadata.
+	last := &capture[1]
+	end, leaves := last.Step.End, last.Step.LeaveEnd
+	ret := ir.Segment{
+		Base: end, Labels: []ir.Label{2},
+		Step: ir.ControlStep{Term: ir.TermReturn, Start: end, End: end,
+			LeaveStart: leaves, LeaveEnd: leaves, Result: last.Step.Result},
+	}
+	last.Step.Term, last.Step.To, last.Step.Result = ir.TermJump, 2, -1
+	capture = append(capture, ret)
+	afterGet := copySegments(capture)
+	afterGet[2].Variables, afterGet[1].Variables = afterGet[1].Variables, nil
+	earlyExit := copySegments(capture)
+	earlyExit[0].ScopeExits, earlyExit[1].ScopeExits = earlyExit[1].ScopeExits, nil
+	earlyExit[0].Step.LeaveEnd, earlyExit[1].Step.LeaveStart = leaves, leaves
+	delayedExit := copySegments(capture)
+	delayedExit[2].ScopeExits, delayedExit[1].ScopeExits = delayedExit[1].ScopeExits, nil
+	delayedExit[1].Step.LeaveEnd, delayedExit[2].Step.LeaveStart = 0, 0
+
+	stack := []ir.Segment{
+		{StackAreas: []ir.StackArea{{Bytes: 8, Align: 8}}, Code: []ir.Instruction{{Op: ir.OpStackAddress, Bits: 64}},
+			Step: ir.ControlStep{Term: ir.TermJump, End: 1}},
+		{Base: 1, Labels: []ir.Label{0}, Code: []ir.Instruction{{Op: ir.OpConst, Bits: 64}},
+			Step: ir.ControlStep{Term: ir.TermReturn, Start: 1, End: 2, Result: 1}},
+	}
+	afterAddress := copySegments(stack)
+	afterAddress[1].StackAreas, afterAddress[0].StackAreas = afterAddress[0].StackAreas, nil
 	for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
 		target, err := compile.NewTarget(compile.TargetSpec{Architecture: "arm64", Tier: tier})
 		if err != nil {
@@ -1028,9 +1056,33 @@ func checkLateMutable(t *testing.T) {
 		}
 		for _, check := range []bool{false, true} {
 			f := compile.Func{ABI: abi.C, CheckSegments: check}
-			for name, valid := range map[string][]ir.Segment{"on time": segs, "early": early, "late capture": capture} {
+			for name, valid := range map[string][]ir.Segment{"on time": segs, "early": early, "late capture": capture, "stack": stack} {
 				if err := checkedStream(target, f, valid, check); err != nil {
 					t.Errorf("tier %v check=%v %s: %v", tier, check, name, err)
+				}
+			}
+			if tier == compile.TierOptimized || check {
+				// Check at Segment: Seal could reject the moved exports later
+				// even if the recorder missed the misplaced exit.
+				s, err := compile.NewStream(target, f)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := s.Segment(&earlyExit[0]); !errors.Is(err, compile.ErrInvalidFunction) {
+					t.Errorf("tier %v check=%v early exit: %v", tier, check, err)
+				}
+				if err := checkedStream(target, f, delayedExit, check); !errors.Is(err, compile.ErrInvalidFunction) {
+					t.Errorf("tier %v check=%v delayed exit: %v", tier, check, err)
+				}
+			}
+			for _, tc := range []struct {
+				segs []ir.Segment
+				op   ir.Opcode
+			}{{afterGet, ir.OpGet}, {afterAddress, ir.OpStackAddress}} {
+				err := checkedStream(target, f, tc.segs, check)
+				var detail *ir.ValidationError
+				if !errors.Is(err, compile.ErrInvalidFunction) || !errors.As(err, &detail) || detail.Op != tc.op {
+					t.Errorf("tier %v check=%v: use before declaration at %v: %v", tier, check, tc.op, err)
 				}
 			}
 			s, err := compile.NewStream(target, f)

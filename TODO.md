@@ -3158,7 +3158,7 @@ csel: a lead for if-conversion in the baseline engine.
 
 - [x] Apply the existing inclusive label limit before growing Stream
   binding tables and before narrowing edge destinations to int32.
-- [ ] Audit remaining engine-only segment and variable checks for errors
+- [x] Audit remaining engine-only segment and variable checks for errors
   that optimized fallback cannot reconstruct from the recorded program.
 - [x] Share destination validation with fault access continuations and handlers.
 - [x] Reject late mutable Var declarations before recording loses their
@@ -3167,3 +3167,10 @@ csel: a lead for if-conversion in the baseline engine.
   recorder. Preserve edges to explicitly labeled entries.
 - [ ] Evaluate sparse storage for Stream labels near the inclusive limit.
   Measure peak allocation and keep dense-ID compilation costs stable.
+- [x] Check capture reads, stack addresses and scope exit placement before
+  optimized recording loses segment boundaries.
+- [ ] Assess whether raw Program validation should also require each
+  ScopeExit in the control step containing its Leave. Check existing
+  markerless programs before changing Seal acceptance.
+- [x] Release the recorder on terminal Stream errors and test scope
+  exits listed before the segment containing their Leave.

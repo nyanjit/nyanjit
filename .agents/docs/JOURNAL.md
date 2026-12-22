@@ -15823,3 +15823,43 @@ by Seal. Require ErrInvalidFunction in the integration tests. The
 positive control now targets an explicit entry with the same ID that
 fails when the entry is implicit. Normal and tagged compile and ir
 suites and focused forced-SSA and race tests passed.
+
+## 2026-12-22 — Stream declarations at first use
+
+The optimized engine could decline an undeclared Get or StackAddress
+and let a later segment supply the missing immutable capture or area
+when sealing the recording. Forced SSA accepted both directly. Check
+the available indices in the recorder's existing instruction loop,
+including declarations from the current segment. A capture may still
+arrive after scope entry. Mutable Set timing is covered by the listing
+check and Seal's verification of the initializing Sets.
+
+The checker also requires each ScopeExit in the segment containing its
+Leave, but a recorder-only stream accepted an exit shifted one segment
+later with adjusted control coordinates. Check Position against the
+segment's instruction interval when copying exits. Keep unchecked
+baseline and raw Program validation unchanged. TestStreamCheckSegmentsMatchesSeal
+moves each listing independently while retaining valid controls.
+
+## 2026-12-22 — Stream declaration review and failed recording cleanup
+
+The fallback audit covered entry metadata, label bindings and edge
+destinations, mutable Var listings, capture reads, stack area listings
+and scope exit placement. Unchecked baseline still accepts delayed
+exits. Its validation covers engine requirements only. Forced SSA and
+checked Streams still differ on markerless exits, as they did before
+these changes.
+
+In eager recording, a shallow copy of the segment precedes ownership
+of each instruction's payload. A validation error within that loop
+left the unvisited suffix pointing into caller storage. Release the
+recorder on terminal Segment errors, including nil input. Preserve
+the original error for later Segment and Unit calls and keep the
+recorder alive on recoverable optimized fallback. Forced SSA tests
+reproduced retention for both Get and StackAddress before the fix.
+
+Checking only the final error missed a removed ScopeExit upper bound
+because Seal rejected the moved exports later. Checking the first
+Segment call caught the mutation under forced SSA with both values of
+CheckSegments. Normal and tagged compile and ir suites, focused SSA,
+race and Builder checks passed.

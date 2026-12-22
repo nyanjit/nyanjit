@@ -33,7 +33,8 @@ type Segment struct {
 	// Variables extend the table in index order. A mutable Variable must
 	// be listed by the segment containing its initializing Sets. All
 	// Variables may be listed early, including on the first segment.
-	// Immutable captures may arrive after scope entry as described above.
+	// Immutable captures may arrive after scope entry, but must be
+	// listed by the segment containing their first Get.
 	Variables []Variable
 	// ScopeExits whose Leave lies in this segment, in order.
 	ScopeExits []ScopeExit
@@ -48,7 +49,8 @@ type Segment struct {
 	// the entry's parameter and result words, nil lists derived.
 	Signature abi.Signature
 	// StackAreas declared in this segment. Their indices continue the
-	// table of earlier segments.
+	// table of earlier segments. List each area by the segment containing
+	// its first OpStackAddress.
 	StackAreas []StackArea
 	// Finalizers registered in this segment. The function's list, as for
 	// Program.Finalizers, appends those of every segment in order. A

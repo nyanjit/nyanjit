@@ -292,7 +292,7 @@ These representation differences are invisible at the IR level.
 - **Races.** A plain access that races with another access to the same bytes gives an unspecified value, byte by byte. It never faults on that account.
 - **Lowering.** Every target encodes every width; there is no software fallback. Each atomic is one target expansion, so a load-reserved/store-conditional loop never contains a spill. Selection returns `ErrBackendLimit` for a form a target's `Policy.CanAtomic` rejects.
 
-**Stack areas.** `Program.StackAreas` lists fixed-size storage that lives for one invocation of the function. A `Segment` declares its own areas in `Segment.StackAreas`, and their indices continue those of earlier segments.
+**Stack areas.** `Program.StackAreas` lists fixed-size storage that lives for one invocation of the function. A `Segment` declares its own areas in `Segment.StackAreas`, and their indices continue those of earlier segments. List each area by the segment containing its first `OpStackAddress`.
 
 | Opcode | Operands | Semantics |
 |---|---|---|
