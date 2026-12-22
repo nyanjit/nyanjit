@@ -3153,3 +3153,17 @@ csel: a lead for if-conversion in the baseline engine.
 
 - [x] Reject nonempty ParameterTypes after the first segment in both
   optimized Stream paths, matching the baseline engine.
+
+## 2026-12-22 — Stream label validation
+
+- [x] Apply the existing inclusive label limit before growing Stream
+  binding tables and before narrowing edge destinations to int32.
+- [ ] Audit remaining engine-only segment and variable checks for errors
+  that optimized fallback cannot reconstruct from the recorded program.
+- [x] Share destination validation with fault access continuations and handlers.
+- [x] Reject late mutable Var declarations before recording loses their
+  segment boundaries. Keep late immutable captures and early Var listings.
+- [x] Reject incoming edges to the synthetic entry in the checker and
+  recorder. Preserve edges to explicitly labeled entries.
+- [ ] Evaluate sparse storage for Stream labels near the inclusive limit.
+  Measure peak allocation and keep dense-ID compilation costs stable.

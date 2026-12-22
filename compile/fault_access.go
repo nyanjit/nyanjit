@@ -165,19 +165,6 @@ func (e *baselineEngine) accessTerminator(b int32, step *ir.ControlStep, source 
 	blk := &e.blocks[b]
 	blk.term = step.Term
 	blk.scopeEnd = e.scopeStack[len(e.scopeStack)-1]
-	edge := func(label int, args []int) (int32, uint32, error) {
-		if label < 0 {
-			return 0, 0, baselineInvalid(-1, 0, "segment %d jumps to label %d", b, label)
-		}
-		start := uint32(len(e.args))
-		for _, x := range args {
-			if x < 0 || x >= int(blk.end) || !baselineShapes[e.recs[x].op].value {
-				return 0, 0, baselineInvalid(-1, 0, "segment %d edge argument %d is not a preceding value", b, x)
-			}
-			e.args = append(e.args, e.alias(uint32(x)))
-		}
-		return int32(label), start, nil
-	}
 	if blk.end == blk.first || !faultAccessOp(e.recs[blk.end-1].op) {
 		if source == ir.OpVLoad || source == ir.OpVStore {
 			return splitAccessError(source)
@@ -188,11 +175,11 @@ func (e *baselineEngine) accessTerminator(b int32, step *ir.ControlStep, source 
 		return unsupportedf("faulting accesses in a Go-managed function")
 	}
 	var err error
-	if blk.to, blk.argStart, err = edge(step.To, step.Args); err != nil {
+	if blk.to, blk.argStart, err = e.recordEdge(b, step.To, step.Args); err != nil {
 		return err
 	}
 	blk.nArgs = uint32(len(step.Args))
-	if blk.other, blk.argOther, err = edge(step.Other, step.OtherArgs); err != nil {
+	if blk.other, blk.argOther, err = e.recordEdge(b, step.Other, step.OtherArgs); err != nil {
 		return err
 	}
 	blk.nOther = uint32(len(step.OtherArgs))

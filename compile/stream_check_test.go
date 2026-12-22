@@ -148,6 +148,13 @@ func TestStreamCheckSegmentsCaptures(t *testing.T) {
 // may report ErrUnsupported or a backend limit first: the engine meets a
 // gap before the checker reaches the violation.
 func TestStreamCheckSegmentsMatchesSeal(t *testing.T) {
+	t.Run("label bounds", checkStreamLabelBounds)
+	t.Run("late mutable", checkLateMutable)
+	t.Run("recorded late mutable", func(t *testing.T) { compile.WithSSAPipeline(t); checkLateMutable(t) })
+	t.Run("recorded label bounds", func(t *testing.T) {
+		compile.WithSSAPipeline(t)
+		checkStreamLabelBounds(t)
+	})
 	t.Run("unspecified call result", checkUnspecifiedCallResult)
 	t.Run("scope exports", checkScopeCallExports)
 	t.Run("result signatures", checkStreamResultSignatures)
@@ -896,6 +903,152 @@ func checkStreamResultSignatures(t *testing.T) {
 				if !errors.Is(err, compile.ErrInvalidFunction) || !strings.Contains(err.Error(), "does not match the 0 result words") {
 					t.Errorf("tier %v labels %v: wrong signature diagnostic: %v", tier, labels, err)
 				}
+			}
+		}
+	}
+}
+
+func checkStreamLabelBounds(t *testing.T) {
+	const beyond = 1<<24 + 1
+	for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
+		target, err := compile.NewTarget(compile.TargetSpec{Architecture: "arm64", Tier: tier})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, check := range []bool{false, true} {
+			f := compile.Func{ABI: abi.C, CheckSegments: check, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
+			s, err := compile.NewStream(target, f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ret := ir.Segment{Labels: []ir.Label{beyond}, Code: []ir.Instruction{{Op: ir.OpConst, Bits: 64}}, Step: ir.ControlStep{Term: ir.TermReturn, End: 1}}
+			err = s.Segment(&ret)
+			var detail *ir.ValidationError
+			if !errors.Is(err, compile.ErrInvalidFunction) || !errors.As(err, &detail) || detail.Index != -1 || detail.Rule != "label 16777217 out of range" {
+				t.Errorf("tier %d check=%v: oversized binding: %v", tier, check, err)
+			}
+			if err != nil {
+				if _, again := s.Unit(); again != err {
+					t.Errorf("Unit lost label error: %v", again)
+				}
+			}
+			// Destination zero is valid. On 64-bit hosts also test an ID
+			// that becomes zero when truncated to the engine's int32.
+			ret.Labels[0] = 0
+			ret.Base, ret.Step.Start, ret.Step.End, ret.Step.Result = 1, 1, 2, 1
+			// A backedge to 1 is valid only when the entry binds it explicitly.
+			entry := ir.Segment{
+				Labels: []ir.Label{1}, Code: []ir.Instruction{{Op: ir.OpConst, Bits: 64}},
+				Step: ir.ControlStep{
+					Term: ir.TermBranch, End: 1, To: 0, Other: 1,
+					Predicate: &ir.PredicateExpr{Kind: ir.PredicateCompare, Value: 0}, Values: []int{0},
+				},
+			}
+			if err := checkedStream(target, f, []ir.Segment{entry, ret}, check); err != nil {
+				t.Errorf("explicit backedge tier %v check %v: %v", tier, check, err)
+			}
+			ids := []int{0, 1, beyond}
+			if wide := uint64(1) << 32; uint64(int(wide)) == wide {
+				ids = append(ids, int(wide))
+			}
+			for _, id := range ids {
+				for _, step := range []ir.ControlStep{
+					{Term: ir.TermJump, To: id},
+					{Term: ir.TermBranch, To: 0, Other: id, Predicate: &ir.PredicateExpr{Kind: ir.PredicateCompare, Value: 0}, Values: []int{0}},
+					{Term: ir.TermSwitch, To: 0, Cases: []int{id}},
+				} {
+					step.End = 1
+					first := ir.Segment{Code: []ir.Instruction{{Op: ir.OpConst, Bits: 64}}, Step: step}
+					err := checkedStream(target, f, []ir.Segment{first, ret}, check)
+					if id == 0 && err != nil || id != 0 && !errors.Is(err, compile.ErrInvalidFunction) {
+						t.Errorf("tier %d check=%v term=%d target=%d: %v", tier, check, step.Term, id, err)
+					}
+				}
+			}
+		}
+	}
+}
+
+func checkLateMutable(t *testing.T) {
+	segments := func(build func(*nyanjit.Builder)) []ir.Segment {
+		t.Helper()
+		p := finished(t, build)
+		var segs []ir.Segment
+		if err := compile.ProgramSegments(sealedView(p), func(s *ir.Segment) error {
+			segs = append(segs, copySegment(s))
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(segs) != 2 || len(segs[0].Variables) != 1 {
+			t.Fatal("expected a Var in the first of two segments")
+		}
+		return segs
+	}
+	segs := segments(func(b *nyanjit.Builder) {
+		v := b.Var(b.Const(42))
+		done := b.NewLabel()
+		b.Jump(done)
+		b.Bind(done)
+		b.Return(b.Get(v))
+	})
+	late := copySegments(segs)
+	late[1].Variables, late[0].Variables = late[0].Variables, nil
+	// ProgramSegments lists even the second block's Var at entry.
+	early := segments(func(b *nyanjit.Builder) {
+		done := b.NewLabel()
+		b.Jump(done)
+		b.Bind(done)
+		b.Enter()
+		v := b.Var(b.Const(42))
+		y := b.Get(v)
+		b.Leave(y)
+		b.Return(y)
+	})
+	capture := segments(func(b *nyanjit.Builder) {
+		x := b.Param()
+		b.Enter()
+		done := b.NewLabel()
+		b.Jump(done)
+		b.Bind(done)
+		y := b.Add(x, b.Const(1))
+		b.Leave(y)
+		b.Return(y)
+	})
+	v := capture[0].Variables[0]
+	if !v.Immutable || v.Declaration >= capture[1].Base {
+		t.Fatal("expected an entry capture")
+	}
+	capture[0].Code[v.Declaration].Args = nil
+	capture[1].Variables, capture[0].Variables = capture[0].Variables, nil
+	for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
+		target, err := compile.NewTarget(compile.TargetSpec{Architecture: "arm64", Tier: tier})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, check := range []bool{false, true} {
+			f := compile.Func{ABI: abi.C, CheckSegments: check}
+			for name, valid := range map[string][]ir.Segment{"on time": segs, "early": early, "late capture": capture} {
+				if err := checkedStream(target, f, valid, check); err != nil {
+					t.Errorf("tier %v check=%v %s: %v", tier, check, name, err)
+				}
+			}
+			s, err := compile.NewStream(target, f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = s.Segment(&late[0])
+			want := "Var 0 out of range"
+			if tier == compile.TierOptimized {
+				if err != nil {
+					t.Fatalf("entry before fallback: %v", err)
+				}
+				err = s.Segment(&late[1])
+				want = "Var 0 is declared before its segment"
+			}
+			var detail *ir.ValidationError
+			if !errors.Is(err, compile.ErrInvalidFunction) || !errors.As(err, &detail) || detail.Rule != want {
+				t.Errorf("tier %v check=%v: late Var: %v, want %q", tier, check, err, want)
 			}
 		}
 	}

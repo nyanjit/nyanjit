@@ -15754,3 +15754,72 @@ forced-SSA Stream tests and focused race tests passed.
 Astra and Claude found no blocker. The revised test requires the second
 callback and checks error precedence at Segment for missing labels, late
 types and late signatures. All gates passed again after review.
+
+## 2026-12-22 — Check Stream label IDs before allocation and narrowing
+
+Claude found that the recorder and checker grew dense binding tables
+before the engine checked the label limit. On b18ff46, Segment at the
+optimized tier accepted a binding one past 2^24, with and without
+CheckSegments and with SSA requested. Checking only in Unit is too late
+to bound that allocation. Both consumers now check before appending.
+Keep the existing inclusive bound and negative-label diagnostics. Sparse
+IDs within the bound can still require large tables.
+
+The destination audit also found integer truncation. On a 64-bit host,
+both tiers using the engine accepted 2^32 as label zero for jumps,
+conditional branches and switch cases. Validate before the checker or
+engine converts the ID to int32. Recording alone preserves the full ID
+for sealing. The tests check valid zero controls, the inclusive upper
+bound without allocating a full table, rejection before table growth
+and sticky errors. Normal and alloc-check plus crypto compile and ir
+suites, forced-SSA Stream tests and focused race tests passed.
+
+## 2026-12-22 — Fault access edge validation
+
+The separate fault access recorder still narrowed destinations to int32.
+TestFaultAccessStreams reproduced acceptance of both a continuation and
+a handler offset by 2^32 in unchecked baseline on a 64-bit host. Route
+both through the ordinary edge recorder so range and argument checks
+stay aligned. Normal and checked allocation plus crypto compile and ir
+tests passed, as did forced SSA fault stream tests.
+
+## 2026-12-22 — Mutable declarations in recorded Streams
+
+When a mutable Var listing moved from the entry to the return block,
+the engine rejected the Set in the first segment. Optimized fallback
+released the checker before the second segment and the recorder lost
+the declaration boundary. Forced SSA used that recorder directly.
+Both accepted the concatenated program. Share the declaration timing
+check with the recorder while the segment base is available. The
+regression tests check the error at the first segment on baseline and
+at the second on optimized, plus early Vars and late immutable captures.
+
+## 2026-12-22 — Explicit Stream destinations
+
+Review exposed an unbound destination that acquired the synthetic
+entry label during reconstruction. With only label 0 bound after an
+unlabeled entry, jumps, branches and switches to 1 passed optimized
+validation on main and in the initial patch. Check the original binding
+count during edge processing in the recorder and checker. An explicitly
+bound entry remains targetable. The small reproducer also covers the
+off-by-one case without allocating the maximum label tables.
+
+Keep the existing inclusive label limit for compatibility. Sparse IDs
+can still demand hundreds of megabytes, so document the cost and
+recommend dense numbering.
+
+Normal and alloc-check plus crypto compile and ir suites passed, as
+did focused forced-SSA and race tests. nyancc TestLocalELFCalls passed
+on both tiers for arm64 and amd64. wao still imports the former module
+path. With that path restored in scratch, its lower package reported
+identical Param and CallSpec build errors on main and the patch.
+
+## 2026-12-22 — Stream edge diagnostic review
+
+The recorder overwrote the first invalid branch destination when both
+were invalid. Four regression cases failed before the fix. Return the
+first error with the reconstructed step number and the edge role used
+by Seal. Require ErrInvalidFunction in the integration tests. The
+positive control now targets an explicit entry with the same ID that
+fails when the entry is implicit. Normal and tagged compile and ir
+suites and focused forced-SSA and race tests passed.

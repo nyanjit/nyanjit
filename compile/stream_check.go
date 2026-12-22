@@ -398,8 +398,8 @@ func (c *streamChecker) begin(seg *ir.Segment) error {
 	scope := int32(c.scopes[c.stack[len(c.stack)-1]].id)
 	labels := int32(len(c.ints))
 	for _, l := range seg.Labels {
-		if l < 0 {
-			return checkInvalid(-1, 0, "negative label %d", l)
+		if err := checkStreamBinding(l); err != nil {
+			return err
 		}
 		for int(l) >= len(c.binding) {
 			c.binding = append(c.binding, 0)
@@ -494,16 +494,15 @@ func (c *streamChecker) segmentEnd(seg *ir.Segment) error {
 // declare records Var v, listed in the segment at base.
 func (c *streamChecker) declare(v *ir.Variable, base int) error {
 	k := len(c.vars)
+	if err := checkVariableSegment(v, k, base); err != nil {
+		return err
+	}
 	c.vars = append(c.vars, checkVar{v: *v, initial: int32(len(c.ints)), nInitial: int32(len(v.Initial)), segment: int32(c.segments)})
 	c.vars[k].v.Initial = nil
 	for _, x := range v.Initial {
 		c.ints = append(c.ints, int32(x))
 	}
 	if !v.Immutable {
-		// The declaring Sets would already be gone.
-		if v.Declaration < base {
-			return checkInvalid(-1, 0, "Var %d is declared before its segment", k)
-		}
 		for n, x := range v.Initial {
 			p := checkSet{pos: v.Declaration + n, variable: k, part: n, value: x}
 			at := len(c.pending)
@@ -1508,12 +1507,16 @@ func (c *streamChecker) step(step *ir.ControlStep, b int32, parameters int) erro
 			}
 		}
 	}
-	edge := func(label int, args []int) {
+	edge := func(label int, args []int) error {
+		if label < 0 || label > maxStreamLabel {
+			return checkInvalid(-1, 0, "segment %d: jump target %d out of range", b, label)
+		}
 		start := int32(len(c.ints))
 		for _, a := range args {
 			c.ints = append(c.ints, int32(a))
 		}
 		c.edges = append(c.edges, checkEdge{label: int32(label), block: b, args: start, n: int32(len(args))})
+		return nil
 	}
 	switch step.Term {
 	case ir.TermReturn:
@@ -1556,20 +1559,25 @@ func (c *streamChecker) step(step *ir.ControlStep, b int32, parameters int) erro
 			return err
 		}
 	case ir.TermJump:
-		edge(step.To, step.Args)
-	case ir.TermBranch:
-		edge(step.To, step.Args)
-		edge(step.Other, step.OtherArgs)
-	case ir.TermSwitch:
-		edge(step.To, step.Args)
-		for _, l := range step.Cases {
-			edge(l, step.Args)
+		return edge(step.To, step.Args)
+	case ir.TermBranch, ir.TermAccess:
+		if err := edge(step.To, step.Args); err != nil {
+			return err
 		}
-	default:
+		if err := edge(step.Other, step.OtherArgs); err != nil {
+			return err
+		}
 		if step.Term == ir.TermAccess {
-			edge(step.To, step.Args)
-			edge(step.Other, step.OtherArgs)
 			c.accesses = append(c.accesses, checkAccess{block: b, value: int32(step.End - 1), to: int32(step.To), other: int32(step.Other)})
+		}
+	case ir.TermSwitch:
+		if err := edge(step.To, step.Args); err != nil {
+			return err
+		}
+		for _, l := range step.Cases {
+			if err := edge(l, step.Args); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -1747,7 +1755,9 @@ func (c *streamChecker) finish() error {
 			return checkInvalid(-1, 0, "a function of one segment must return")
 		}
 	}
-	labels := len(c.binding)
+	// Only explicit labels can be targeted by incoming edges.
+	bound := len(c.binding)
+	labels := bound
 	entry := c.entryLabel
 	if !c.firstLabels {
 		entry = labels
@@ -1788,7 +1798,7 @@ func (c *streamChecker) finish() error {
 	incoming := make([]int, len(c.blocks))
 	for _, e := range c.edges {
 		l := e.label
-		if l < 0 || int(l) >= labels {
+		if l < 0 || int(l) >= bound {
 			return checkInvalid(-1, 0, "segment %d: jump target %d out of range", e.block, l)
 		}
 		if len(c.vars) > 0 && c.bindScope[l] != c.blocks[e.block].endScope {

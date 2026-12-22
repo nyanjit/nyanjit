@@ -12,6 +12,10 @@ import (
 	"github.com/nyanjit/nyanjit/ir"
 )
 
+// Label bindings index dense slices. Check the engine's inclusive limit
+// before growing them or narrowing edge destinations to int32.
+const maxStreamLabel = 1 << 24
+
 // Stream lowers one function for a Target as its front end produces it, one
 // ir.Segment at a time. A Builder from nyanjit.NewBuilderFor drives a Stream;
 // raw-IR front ends may drive one directly.
@@ -367,6 +371,16 @@ func recorded[T any](table *[]T) []T {
 	return src[:len(src):len(src)]
 }
 
+func checkStreamBinding(l ir.Label) error {
+	if l < 0 {
+		return segmentError(-1, "negative label %d", l)
+	}
+	if l > maxStreamLabel {
+		return segmentError(-1, "label %d out of range", l)
+	}
+	return nil
+}
+
 // checkSegmentCoordinates runs before the checker or recorder appends source data.
 func checkSegmentCoordinates(seg *ir.Segment, number, base, exits int) error {
 	if seg.Base != base {
@@ -378,6 +392,15 @@ func checkSegmentCoordinates(seg *ir.Segment, number, base, exits int) error {
 	}
 	if step.Start != base || step.End != base+len(seg.Code) || step.LeaveStart != exits || step.LeaveEnd != exits+len(seg.ScopeExits) {
 		return segmentError(-1, "segment %d step coordinates disagree with its code and scope exits", number)
+	}
+	return nil
+}
+
+// Mutable declarations must arrive before their initializing Sets are
+// consumed. Immutable captures can arrive after their scope entry.
+func checkVariableSegment(v *ir.Variable, k, base int) error {
+	if !v.Immutable && v.Declaration < base {
+		return segmentError(-1, "Var %d is declared before its segment", k)
 	}
 	return nil
 }
@@ -417,8 +440,8 @@ func (r *segmentRecorder) segment(seg *ir.Segment) error {
 	}
 	scope := r.scopes[len(r.scopes)-1]
 	for _, l := range seg.Labels {
-		if l < 0 {
-			return segmentError(-1, "negative label %d", l)
+		if err := checkStreamBinding(l); err != nil {
+			return err
 		}
 		for int(l) >= len(r.bindings) {
 			r.bindings = append(r.bindings, 0)
@@ -457,6 +480,9 @@ func (r *segmentRecorder) segment(seg *ir.Segment) error {
 	r.stackAreas = append(r.stackAreas, seg.StackAreas...)
 	r.finalizers = appendFinalizers(r.finalizers, seg.Finalizers)
 	for _, v := range seg.Variables {
+		if err := checkVariableSegment(&v, len(r.variables), seg.Base); err != nil {
+			return err
+		}
 		v.Initial = r.ownedInts(v.Initial)
 		r.variables = append(r.variables, v)
 		r.varSegment = append(r.varSegment, r.segments)
@@ -547,7 +573,9 @@ func (r *segmentRecorder) assemble(p *ir.Program) error {
 		p.Result, p.ResultParts = step.Result, step.ResultParts
 		return nil
 	}
-	n := len(r.bindings)
+	// The synthetic entry below is private to the reconstructed Program.
+	bound := len(r.bindings)
+	n := bound
 	var steps []ir.ControlStep
 	if !r.firstLabels {
 		entry := n
@@ -614,9 +642,9 @@ func (r *segmentRecorder) assemble(p *ir.Program) error {
 		}
 		blockLabels = blockLabels[:0]
 	}
-	edge := func(l int, args []int) {
-		if l < 0 || l >= n {
-			return
+	edge := func(step int, role string, l int, args []int) error {
+		if l < 0 || l >= bound {
+			return segmentError(-1, "step %d: %s target %d out of range", step, role, l)
 		}
 		for i, a := range args {
 			if a >= 0 && a < r.length() {
@@ -628,6 +656,7 @@ func (r *segmentRecorder) assemble(p *ir.Program) error {
 				setType(l, i, ir.Scalar(64), false)
 			}
 		}
+		return nil
 	}
 	for i := range steps {
 		step := &steps[i]
@@ -635,20 +664,27 @@ func (r *segmentRecorder) assemble(p *ir.Program) error {
 			continue
 		}
 		switch step.Term {
-		case ir.TermJump:
-			edge(step.To, step.Args)
-		case ir.TermBranch:
-			edge(step.To, step.Args)
-			edge(step.Other, step.OtherArgs)
-		case ir.TermSwitch:
-			edge(step.To, step.Args)
-			for _, l := range step.Cases {
-				edge(l, step.Args)
+		case ir.TermJump, ir.TermBranch, ir.TermAccess, ir.TermSwitch:
+			if err := edge(i, "jump", step.To, step.Args); err != nil {
+				return err
 			}
 		default:
+			continue
+		}
+		switch step.Term {
+		case ir.TermBranch, ir.TermAccess:
+			role := "false branch"
 			if step.Term == ir.TermAccess {
-				edge(step.To, step.Args)
-				edge(step.Other, step.OtherArgs)
+				role = "fault"
+			}
+			if err := edge(i, role, step.Other, step.OtherArgs); err != nil {
+				return err
+			}
+		case ir.TermSwitch:
+			for _, l := range step.Cases {
+				if err := edge(i, "switch case", l, step.Args); err != nil {
+					return err
+				}
 			}
 		}
 	}

@@ -23,15 +23,17 @@ import (
 // storage.
 type Segment struct {
 	// Labels are bound at the start of the segment, in binding order. The
-	// first segment is the function entry and binds none.
+	// first segment may omit labels unless an edge targets the entry.
 	Labels []Label
 	// Base is the ID of Code[0].
 	Base int
 	// Code holds the segment's instructions. OpParam appears only in the
 	// first segment.
 	Code []Instruction
-	// Variables declared in this segment. Their indices continue the
-	// table of earlier segments.
+	// Variables extend the table in index order. A mutable Variable must
+	// be listed by the segment containing its initializing Sets. All
+	// Variables may be listed early, including on the first segment.
+	// Immutable captures may arrive after scope entry as described above.
 	Variables []Variable
 	// ScopeExits whose Leave lies in this segment, in order.
 	ScopeExits []ScopeExit

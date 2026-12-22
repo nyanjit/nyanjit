@@ -14,6 +14,85 @@ import (
 // Compare with eager recording, including noncanonical fields that the
 // validator must still see when an engine refusal sends us to Seal.
 func checkStreamSource(t *testing.T) {
+	t.Run("binding limit", func(t *testing.T) {
+		const limit = 1 << 24
+		if err := checkStreamBinding(limit); err != nil {
+			t.Fatalf("inclusive label limit: %v", err)
+		}
+		seg := ir.Segment{Labels: []ir.Label{limit + 1}}
+		c := getStreamChecker()
+		defer putStreamChecker(c)
+		if err := c.begin(&seg); !errors.Is(err, ErrInvalidFunction) || len(c.binding) != 0 || len(c.bindScope) != 0 {
+			t.Fatalf("checker grew label tables to %d/%d: %v", len(c.binding), len(c.bindScope), err)
+		}
+		var r segmentRecorder
+		if err := r.segment(&seg); !errors.Is(err, ErrInvalidFunction) || len(r.bindings) != 0 || len(r.labelScope) != 0 {
+			t.Fatalf("recorder grew label tables to %d/%d: %v", len(r.bindings), len(r.labelScope), err)
+		}
+	})
+
+	t.Run("explicit destinations", func(t *testing.T) {
+		wantRule := func(err error, rule string) {
+			t.Helper()
+			var detail *ir.ValidationError
+			if !errors.Is(err, ErrInvalidFunction) || !errors.As(err, &detail) || detail.Rule != rule {
+				t.Fatalf("got %v, want %q", err, rule)
+			}
+		}
+		first := ir.Segment{Code: []ir.Instruction{{Op: ir.OpConst, Bits: 64}}, Step: ir.ControlStep{Term: ir.TermJump, End: 1, To: 1}}
+		last := ir.Segment{Base: 1, Labels: []ir.Label{0}, Code: []ir.Instruction{{Op: ir.OpConst, Bits: 64}}, Step: ir.ControlStep{Term: ir.TermReturn, Start: 1, End: 2, Result: 1}}
+		// Check independently of the engine, which rejects the missing label too.
+		c := getStreamChecker()
+		defer putStreamChecker(c)
+		for _, seg := range []*ir.Segment{&first, &last} {
+			if err := c.segment(seg); err != nil {
+				t.Fatal(err)
+			}
+		}
+		wantRule(c.finish(), "segment 0: jump target 1 out of range")
+		first.Step.To = 1<<24 + 1
+		checker := getStreamChecker()
+		defer putStreamChecker(checker)
+		wantRule(checker.segment(&first), "segment 0: jump target 16777217 out of range")
+		var e baselineEngine
+		_, _, err := e.recordEdge(0, first.Step.To, nil)
+		wantRule(err, "segment 0 jumps to label 16777217")
+	})
+	t.Run("recorded edge diagnostics", func(t *testing.T) {
+		for _, tc := range []struct {
+			step ir.ControlStep
+			rule string
+		}{
+			{ir.ControlStep{Term: ir.TermBranch, To: 2, Other: 3}, "step 1: jump target 2 out of range"},
+			{ir.ControlStep{Term: ir.TermBranch, Other: 1}, "step 1: false branch target 1 out of range"},
+			{ir.ControlStep{Term: ir.TermAccess, Other: 1}, "step 1: fault target 1 out of range"},
+			{ir.ControlStep{Term: ir.TermSwitch, Cases: []int{0, 1, 2}}, "step 1: switch case target 1 out of range"},
+		} {
+			var r segmentRecorder
+			// Reconstruction inserts a label at step 0. Only label 0 is explicit.
+			tc.step.End = 1
+			if err := r.segment(&ir.Segment{Code: []ir.Instruction{{Op: ir.OpConst, Bits: 64}}, Step: tc.step}); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.segment(&ir.Segment{Base: 1, Labels: []ir.Label{0}, Step: ir.ControlStep{Term: ir.TermReturn, Start: 1, End: 1}}); err != nil {
+				t.Fatal(err)
+			}
+			_, err := r.program()
+			var detail *ir.ValidationError
+			if !errors.Is(err, ErrInvalidFunction) || !errors.As(err, &detail) || detail.Rule != tc.rule {
+				t.Errorf("got %v, want %q", err, tc.rule)
+			}
+		}
+	})
+	t.Run("late mutable declaration", func(t *testing.T) {
+		c := getStreamChecker()
+		defer putStreamChecker(c)
+		err := c.declare(&ir.Variable{Declaration: 0}, 1)
+		var detail *ir.ValidationError
+		if !errors.As(err, &detail) || detail.Rule != "Var 0 is declared before its segment" {
+			t.Fatalf("late declaration: %v", err)
+		}
+	})
 	t.Run("owned comparison widths", func(t *testing.T) {
 		target, err := NewTarget(TargetSpec{Architecture: "arm64", Tier: TierBaseline})
 		if err != nil {

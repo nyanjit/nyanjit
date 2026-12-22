@@ -605,7 +605,7 @@ func (e *baselineEngine) segment(seg *ir.Segment) error {
 	}
 	e.finalizers = appendFinalizers(e.finalizers, seg.Finalizers)
 	for _, l := range seg.Labels {
-		if l < 0 || l > 1<<24 {
+		if l < 0 || l > maxStreamLabel {
 			return baselineInvalid(-1, 0, "label %d out of range", l)
 		}
 		for int(l) >= len(e.labelBlock) {
@@ -1143,6 +1143,30 @@ func (e *baselineEngine) markAddress(id int, r *bRec, b int32) {
 	}
 }
 
+func (e *baselineEngine) terminatorValue(b int32, x int, what string) (uint32, error) {
+	if x < 0 || x >= int(e.blocks[b].end) || !baselineShapes[e.recs[x].op].value {
+		return 0, baselineInvalid(-1, 0, "segment %d %s %d is not a preceding value", b, what, x)
+	}
+	return e.alias(uint32(x)), nil
+}
+
+// recordEdge checks ordinary and fault destinations before narrowing
+// them to block labels, then records the argument IDs.
+func (e *baselineEngine) recordEdge(b int32, label int, args []int) (int32, uint32, error) {
+	if label < 0 || label > maxStreamLabel {
+		return 0, 0, baselineInvalid(-1, 0, "segment %d jumps to label %d", b, label)
+	}
+	start := uint32(len(e.args))
+	for _, a := range args {
+		v, err := e.terminatorValue(b, a, "edge argument")
+		if err != nil {
+			return 0, 0, err
+		}
+		e.args = append(e.args, v)
+	}
+	return int32(label), start, nil
+}
+
 // terminator records the segment's step.
 func (e *baselineEngine) terminator(b int32, step *ir.ControlStep) error {
 	blk := &e.blocks[b]
@@ -1150,39 +1174,22 @@ func (e *baselineEngine) terminator(b int32, step *ir.ControlStep) error {
 	blk.scopeEnd = e.scopeStack[len(e.scopeStack)-1]
 	end := int(blk.end)
 	value := func(x int, what string) (uint32, error) {
-		if x < 0 || x >= end || !baselineShapes[e.recs[x].op].value {
-			return 0, baselineInvalid(-1, 0, "segment %d %s %d is not a preceding value", b, what, x)
-		}
-		return e.alias(uint32(x)), nil
-	}
-	edge := func(label int, args []int) (int32, uint32, error) {
-		if label < 0 {
-			return 0, 0, baselineInvalid(-1, 0, "segment %d jumps to label %d", b, label)
-		}
-		start := uint32(len(e.args))
-		for _, a := range args {
-			v, err := value(a, "edge argument")
-			if err != nil {
-				return 0, 0, err
-			}
-			e.args = append(e.args, v)
-		}
-		return int32(label), start, nil
+		return e.terminatorValue(b, x, what)
 	}
 	var err error
 	switch step.Term {
 	case ir.TermJump:
-		blk.to, blk.argStart, err = edge(step.To, step.Args)
+		blk.to, blk.argStart, err = e.recordEdge(b, step.To, step.Args)
 		blk.nArgs = uint32(len(step.Args))
 	case ir.TermBranch:
 		if step.Predicate == nil {
 			return baselineInvalid(-1, 0, "segment %d branches without a predicate", b)
 		}
-		if blk.to, blk.argStart, err = edge(step.To, step.Args); err != nil {
+		if blk.to, blk.argStart, err = e.recordEdge(b, step.To, step.Args); err != nil {
 			return err
 		}
 		blk.nArgs = uint32(len(step.Args))
-		if blk.other, blk.argOther, err = edge(step.Other, step.OtherArgs); err != nil {
+		if blk.other, blk.argOther, err = e.recordEdge(b, step.Other, step.OtherArgs); err != nil {
 			return err
 		}
 		blk.nOther = uint32(len(step.OtherArgs))
@@ -1218,7 +1225,7 @@ func (e *baselineEngine) terminator(b int32, step *ir.ControlStep) error {
 		if len(step.Cases) > ir.MaxPredicateNodes {
 			return predicateLimitError("switch")
 		}
-		if blk.to, blk.argStart, err = edge(step.To, step.Args); err != nil {
+		if blk.to, blk.argStart, err = e.recordEdge(b, step.To, step.Args); err != nil {
 			return err
 		}
 		blk.nArgs = uint32(len(step.Args))
@@ -1227,7 +1234,7 @@ func (e *baselineEngine) terminator(b int32, step *ir.ControlStep) error {
 		}
 		blk.caseStart, blk.nCases = uint32(len(e.cases)), uint32(len(step.Cases))
 		for _, label := range step.Cases {
-			if label < 0 {
+			if label < 0 || label > maxStreamLabel {
 				return baselineInvalid(-1, 0, "segment %d switches to label %d", b, label)
 			}
 			e.cases = append(e.cases, int32(label))

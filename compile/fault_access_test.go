@@ -176,6 +176,11 @@ func TestFaultAccessStreams(t *testing.T) {
 			p.Instructions[7] = ir.Instruction{Op: ir.OpCastUnsigned, A: 6, Bits: 64}
 		},
 	}
+	// The low 32 bits alone name the valid continuation and handler.
+	if high := uint64(1) << 32; uint64(int(high)) == high {
+		cases["wrapped continuation"] = func(p *ir.Program) { p.Control.Steps[1].To += int(high) }
+		cases["wrapped handler"] = func(p *ir.Program) { p.Control.Steps[1].Other += int(high) }
+	}
 	valid := faultTestProgram(nil)
 	for _, tier := range []Tier{TierBaseline, TierOptimized} {
 		for _, check := range []bool{false, true} {
