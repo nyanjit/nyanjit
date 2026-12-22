@@ -15948,3 +15948,21 @@ never drain, always drain, skip the turn index, skip the reverse or sort,
 drop the sticky overflow rule or skip the vector retry's unbind all fail.
 Normal and allocation-check plus crypto compile and ir suites, focused
 forced-SSA, race, root and Builder tests passed.
+
+## 2026-12-23 — Sparse Stream labels on real small functions
+
+The jitbench NyanJIT kernels compiled through NewBuilderFor and Lower at
+9fab19f and 820b2b2, ten alternating process pairs per kernel and tier
+twice on core 5 with GOMAXPROCS=1. Pooled median compile time changes
+were +0.95% tiny, +0.51% chain100, +0.55% loop, +0.63% pressure, +0.81%
+collatz and +0.25% fp on the baseline tier, and -0.06%, -1.16%, +0.06%,
++1.26%, +0.84% and +0.67% optimized. Single pairs ranged from -5.4% to
++8.2%. Results matched.
+
+Instruction counts per compile, from perf stat at two fixed iteration
+counts with GC off, changed by -0.63% to +0.39%, and by +0.90% for the
+baseline tiny kernel, which binds no label and whose own repeats differ by
+1.5%. The consistent timing shifts of chain100 and optimized pressure
+come with +0.03% and +0.13% more instructions, so they are code layout,
+not label work. The synthetic two-block cost does not show on these
+functions.

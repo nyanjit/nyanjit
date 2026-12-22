@@ -3176,5 +3176,5 @@ csel: a lead for if-conversion in the baseline engine.
   exits listed before the segment containing their Leave.
 - [x] Compare sparse label storage on large reverse-order layouts across
   multiple segments and on the two-block optimized Stream.
-- [ ] Check the two-block optimized Stream compile cost on real small
-  functions. The synthetic dense chain still measures about +0.5%.
+- [x] Check the two-block optimized Stream compile cost on real small
+  functions. The jitbench kernels show no cost beyond layout noise.
