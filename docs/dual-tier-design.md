@@ -73,7 +73,7 @@ List each mutable Var in `Segment.Variables` by the segment containing its initi
 
 List each stack area by the segment containing its first `OpStackAddress`. Put each `ScopeExit` in the segment that contains its `OpScopeLeave`.
 
-Bind every jump destination explicitly, including the entry if an edge returns to it. Stream label IDs range from 0 through 2^24 inclusive. Both tiers check the upper bound before growing their label tables. Use dense IDs starting at zero. A single sparse ID near the limit can still require hundreds of megabytes of table storage. Front ends that accept untrusted input should bound or renumber IDs before submitting segments.
+Bind every jump destination explicitly, including the entry if an edge returns to it. Stream label IDs range from 0 through 2^24 inclusive. Use consecutive IDs starting at zero. Checked and optimized Streams require every ID through the highest binding to be bound by the end of the function. Label tables grow with the number of labels bound, not with the highest ID, so a layout may bind IDs in any order. Front ends that accept untrusted input should still bound the number of labels and segments.
 
 A TierOptimized Stream rejects what Seal rejects. A TierBaseline Stream checks what the baseline engine relies on; with Func.CheckSegments it checks every Program rule as the segments arrive, at 1.02 to 1.5 times its compile time, and rejects what Seal would. It may report ErrUnsupported or a backend limit for a gap it meets before a violation later in the function. Front ends whose segments may break the rules, such as raw-IR front ends fed by end users, set CheckSegments or seal the program and call Lower; Builders produce valid segments.
 

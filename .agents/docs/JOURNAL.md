@@ -15863,3 +15863,88 @@ because Seal rejected the moved exports later. Checking the first
 Segment call caught the mutation under forced SSA with both values of
 CheckSegments. Normal and tagged compile and ir suites, focused SSA,
 race and Builder checks passed.
+
+## 2026-12-22 — Sparse Stream label storage
+
+Against 9fab19f, a fresh arm64 optimized Stream bound label 2^24,
+then failed on an undeclared Get in the next segment. With one Go
+processor, cumulative allocation through the first segment was
+2,655,057 KiB, peak process RSS 987,280 KiB and the heap delta after
+one GC with the target live 531,769 KiB. Guarding label table capacities
+at pool return reduced the last figure to 6 KiB but still allocated
+the same amount up front. GC may evict pool entries independently.
+
+Keep small gaps dense through 4095. A higher ID beyond the dense
+prefix goes into a map when the current segment has too few labels
+to fill the gap. Keep subsequent high bindings there until completion.
+Checked and optimized paths rebuild contiguous tables in ID order,
+reject holes before adding the synthetic entry and preserve scope and
+block ownership. Unchecked baseline still resolves sparse edges without
+requiring intervening labels. Drop maps on recycling and cap pooled
+label buffers at the existing per-buffer limit. The optimized probe
+used 9 KiB cumulatively, about 8 MiB peak process RSS and 9 KiB after GC.
+These are single-process diagnostic samples, not a general memory bound.
+
+Ten alternating pairs per case on core 5, GOMAXPROCS=1, arm64 Stream
+creation through Unit. Median paired time changes on sequential chains
+of 2, 64 and 512 blocks were -0.66/-1.07/-2.13% baseline,
++0.78/-0.71/-1.81% checked baseline and +2.43/-0.16/-0.41% optimized.
+A second two-block run gave +1.44% optimized. Allocation counts stayed
+flat. A first version that mapped a whole reverse-order batch of 8192
+aliases nearly doubled optimized time and cost baseline over 17x.
+Counting the current batch and keeping dense binding in the caller
+reduced the paired changes for that case to +0.12% optimized, -0.46%
+baseline and -1.74% checked baseline. This batch test does not model
+a large reverse-order layout spread across individual segments.
+
+Normal and allocation-check plus crypto compile and ir suites passed,
+along with focused forced-SSA, race, root and Builder tests. Coverage
+includes the inclusive maximum, duplicate high labels, completion across
+segments, stack analysis and the vector scalarization retry.
+
+## 2026-12-22 — Sparse Stream labels across segments
+
+The map-based overflow cost every later binding a hash insertion once
+one far label had started it, in each of the checker, recorder and
+engine. Chains of one-label segments bound in reverse ID order measured
++31%, +37% and +17% at 8192 blocks and +63%, +93% and +54% at 65536
+blocks (baseline, checked baseline, optimized; six alternating pairs on
+core 5, GOMAXPROCS=1). A zigzag of far and near labels matched the
+reverse chain.
+
+Replace the map with an overflow list in binding order. A strictly
+monotone list cannot repeat a label, so it needs no index until its
+direction turns; then a set detects repeats at the Segment that binds
+them, as before. Each consumer counts the labels it has bound and drains
+the list into its dense table once the highest listed label is below the
+dense prefix plus twice that count, which keeps table storage linear in
+the labels bound. A valid checked stream therefore always drains at its
+last segment, and completion only has to report the lowest hole. The
+unchecked engine sorts what remains and binary searches it.
+
+Rejected: draining only at completion, which leaves a reordered large
+function in the list; deferring repeat detection to completion, which
+would move "bound twice" errors from Segment to Unit; and a bitmap
+beyond the dense prefix, which still allocates 2 MiB for the maximum ID.
+
+Instruction counts showed the remaining two-block optimized cost was
+executed work, not layout: about 375 more instructions per Stream.
+Restoring the base's inline append for the next consecutive label,
+calling the overflow helpers only when the list is nonempty, keeping the
+unbound scan inline and splitting the engine's label lookup into an
+inlinable dense path halved it. Ten alternating pairs then measured
+-0.8% to +0.6% on 2-, 64- and 512-block chains in every mode.
+Reverse and zigzag chains of 8192 to 65536 blocks ranged from -8.2% to
++3.8% of 9fab19f with no consistent sign. Twelve more pairs of the
+65536-block reverse chain gave -2.1%, -1.5% and -0.1%. Allocation counts matched 9fab19f, and the maximum-ID probe
+kept about 8 MiB peak RSS and 9 KiB after GC.
+
+Tests now drive reverse, zigzag and block-reversed chains through every
+tier and check combination and forced SSA, bounding each table after
+every segment. They cover repeats after the list turns, repeats that a
+later batch would otherwise cover, undrained lists that the engine
+searches, and holes that draining moves into the table. Mutants that
+never drain, always drain, skip the turn index, skip the reverse or sort,
+drop the sticky overflow rule or skip the vector retry's unbind all fail.
+Normal and allocation-check plus crypto compile and ir suites, focused
+forced-SSA, race, root and Builder tests passed.

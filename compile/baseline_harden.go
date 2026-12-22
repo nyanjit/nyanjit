@@ -88,7 +88,7 @@ func (e *baselineEngine) prepareHarden() error {
 	if !e.options.Harden {
 		return nil
 	}
-	if len(e.blocks) > 1 || slices.Contains(e.labelBlock, 0) || e.blocks[0].term == ir.TermTailCall || e.checkpoints {
+	if len(e.blocks) > 1 || len(e.labelOver.entries) != 0 || slices.Contains(e.labelBlock, 0) || e.blocks[0].term == ir.TermTailCall || e.checkpoints {
 		// The optimized tier's rule: a function with labels, or with the
 		// control program a tail call needs, needs a speculation barrier.
 		if _, err := hardeningBarrier(newMachineTarget(e.options)); err != nil {

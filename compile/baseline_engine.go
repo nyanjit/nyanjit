@@ -187,6 +187,7 @@ type baselineEngine struct {
 	scopeIndex map[int]int32
 	scopeStack []int32
 	labelBlock []int32
+	labelOver  labelOverflow[int32]
 	symbols    []string
 	// vconsts holds the data of vector constant records (bOpVConst) and
 	// of pinned splats of constants (pinVectors), low word first.
@@ -376,6 +377,7 @@ func (e *baselineEngine) reset() {
 	e.recs, e.vblock, e.blocks, e.args, e.preds = e.recs[:0], e.vblock[:0], e.blocks[:0], e.args[:0], e.preds[:0]
 	e.cases = e.cases[:0]
 	e.vars, e.partVar, e.scopes, e.scopeStack = e.vars[:0], e.partVar[:0], e.scopes[:0], e.scopeStack[:0]
+	e.labelOver.reset()
 	e.labelBlock, e.symbols, e.effects, e.params = e.labelBlock[:0], e.symbols[:0], e.effects[:0], e.params[:0]
 	e.signedCalls = e.signedCalls[:0]
 	clear(e.multiCalls)
@@ -423,6 +425,10 @@ func (e *baselineEngine) recycle() {
 		return
 	}
 	t := e.target
+	e.labelOver.reset()
+	if bufferBytes(e.labelBlock) > scratchBufferLimit {
+		e.labelBlock = nil
+	}
 	e.demand -= e.demand / 16
 	e.demand = max(e.demand, len(e.recs))
 	if c := cap(e.recs); c > 1<<20 || c > baselineDecayRecords && c > 4*e.demand {
@@ -560,6 +566,22 @@ var baselineValue = func() (v [256]bool) {
 	return
 }()
 
+func (e *baselineEngine) labelTarget(label int32) int32 {
+	if uint32(label) < uint32(len(e.labelBlock)) {
+		return e.labelBlock[label]
+	}
+	return e.overflowTarget(label)
+}
+
+func (e *baselineEngine) overflowTarget(label int32) int32 {
+	if label >= 0 && len(e.labelOver.entries) != 0 {
+		if b, ok := e.labelOver.find(ir.Label(label)); ok {
+			return b
+		}
+	}
+	return -1
+}
+
 // segment converts one segment to records.
 func (e *baselineEngine) segment(seg *ir.Segment) error {
 	e.stack.declare(len(e.blocks), seg.StackAreas, stackSlotBytes(e.target.architecture))
@@ -604,9 +626,20 @@ func (e *baselineEngine) segment(seg *ir.Segment) error {
 		return err
 	}
 	e.finalizers = appendFinalizers(e.finalizers, seg.Finalizers)
+	denseEnd := len(e.labelBlock) + len(seg.Labels)
 	for _, l := range seg.Labels {
 		if l < 0 || l > maxStreamLabel {
 			return baselineInvalid(-1, 0, "label %d out of range", l)
+		}
+		if int(l) == len(e.labelBlock) && len(e.labelOver.entries) == 0 {
+			e.labelBlock = append(e.labelBlock, b)
+			continue
+		}
+		if sparseLabel(l, len(e.labelBlock), denseEnd, len(e.labelOver.entries) != 0) {
+			if err := e.labelOver.add(l, b, 0); err != nil {
+				return err
+			}
+			continue
 		}
 		for int(l) >= len(e.labelBlock) {
 			e.labelBlock = append(e.labelBlock, -1)
@@ -615,6 +648,9 @@ func (e *baselineEngine) segment(seg *ir.Segment) error {
 			return baselineInvalid(-1, 0, "label %d bound twice", l)
 		}
 		e.labelBlock[l] = b
+	}
+	if e.labelOver.bound += len(seg.Labels); len(e.labelOver.entries) != 0 {
+		e.labelOver.settle(&e.labelBlock, nil, -1)
 	}
 	for i := range seg.Variables {
 		if err := e.variable(&seg.Variables[i]); err != nil {

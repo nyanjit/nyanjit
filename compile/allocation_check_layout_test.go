@@ -73,6 +73,7 @@ type originalBaselineEngine struct {
 	scopeIndex  map[int]int32
 	scopeStack  []int32
 	labelBlock  []int32
+	labelOver   labelOverflow[int32]
 	symbols     []string
 	vconsts     [][2]uint64
 	vshuffles   [][2]uint64

@@ -64,9 +64,17 @@ func (e *baselineEngine) scalarSegment(seg *ir.Segment, declared int) error {
 	if e.vectors != nil || e.wholeProgram {
 		return baselineUnsupported("vector or mask Var")
 	}
+	over := 0
 	for _, l := range seg.Labels {
-		e.labelBlock[l] = -1
+		if int(l) < len(e.labelBlock) {
+			e.labelBlock[l] = -1
+		} else {
+			over++
+		}
 	}
+	// The segment's overflow bindings are the list's last entries.
+	e.labelOver.unbind(over)
+	e.labelOver.bound -= len(seg.Labels)
 	if declared > 0 {
 		k := len(e.vars) - declared
 		e.partVar = e.partVar[:e.vars[k].part]

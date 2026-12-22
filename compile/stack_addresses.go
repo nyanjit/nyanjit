@@ -1181,10 +1181,7 @@ func (s *baselineStackSource) stackValue(id int, inputs []int32) (stackValue, []
 }
 
 func (s *baselineStackSource) block(label int32) int {
-	if label < 0 || int(label) >= len(s.e.labelBlock) {
-		return -1
-	}
-	return int(s.e.labelBlock[label])
+	return int(s.e.labelTarget(label))
 }
 
 func (s *baselineStackSource) stackBlock(b int, c *stackAddressCheck) (int, int) {

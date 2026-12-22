@@ -54,6 +54,7 @@ type streamChecker struct {
 	projNext    int
 	projResults []abi.Word
 
+	over      labelOverflow[int32]
 	binding   []int32 // label: its block + 1, or 0 while unbound
 	bindScope []int32 // label: the innermost scope where it is bound
 	blocks    []checkBlock
@@ -214,12 +215,13 @@ func getStreamChecker() *streamChecker {
 }
 
 func putStreamChecker(c *streamChecker) {
-	if cap(c.vals) > 1<<20 {
+	if cap(c.vals) > 1<<20 || bufferBytes(c.binding) > scratchBufferLimit || bufferBytes(c.bindScope) > scratchBufferLimit {
 		return
 	}
 	c.vals, c.blocks, c.edges, c.lparams, c.ints, c.uses = c.vals[:0], c.blocks[:0], c.edges[:0], c.lparams[:0], c.ints[:0], c.uses[:0]
 	c.noResult = c.noResult[:0]
 	c.accesses, c.faultReads = c.accesses[:0], c.faultReads[:0]
+	c.over.reset()
 	c.binding, c.bindScope, c.pending, c.left, c.waiting = c.binding[:0], c.bindScope[:0], c.pending[:0], c.left[:0], c.waiting[:0]
 	clear(c.vars)
 	c.vars = c.vars[:0]
@@ -397,19 +399,32 @@ func (c *streamChecker) begin(seg *ir.Segment) error {
 	}
 	scope := int32(c.scopes[c.stack[len(c.stack)-1]].id)
 	labels := int32(len(c.ints))
+	denseEnd := len(c.binding) + len(seg.Labels)
 	for _, l := range seg.Labels {
 		if err := checkStreamBinding(l); err != nil {
 			return err
 		}
-		for int(l) >= len(c.binding) {
-			c.binding = append(c.binding, 0)
-			c.bindScope = append(c.bindScope, 0)
+		if int(l) == len(c.binding) && len(c.over.entries) == 0 {
+			c.binding = append(c.binding, b+1)
+			c.bindScope = append(c.bindScope, scope)
+		} else if sparseLabel(l, len(c.binding), denseEnd, len(c.over.entries) != 0) {
+			if err := c.over.add(l, b+1, scope); err != nil {
+				return err
+			}
+		} else {
+			for int(l) >= len(c.binding) {
+				c.binding = append(c.binding, 0)
+				c.bindScope = append(c.bindScope, 0)
+			}
+			if c.binding[l] != 0 {
+				return segmentError(-1, "label %d bound twice", l)
+			}
+			c.binding[l], c.bindScope[l] = b+1, scope
 		}
-		if c.binding[l] != 0 {
-			return checkInvalid(-1, 0, "label %d bound twice", l)
-		}
-		c.binding[l], c.bindScope[l] = b+1, scope
 		c.ints = append(c.ints, int32(l))
+	}
+	if c.over.bound += len(seg.Labels); len(c.over.entries) != 0 {
+		c.over.settle(&c.binding, &c.bindScope, 0)
 	}
 	c.blocks = append(c.blocks, checkBlock{start: int32(base), end: int32(step.End), labels: labels, nLabels: int32(len(seg.Labels)), term: step.Term})
 	for _, a := range seg.StackAreas {
@@ -1756,6 +1771,11 @@ func (c *streamChecker) finish() error {
 		}
 	}
 	// Only explicit labels can be targeted by incoming edges.
+	if len(c.over.entries) != 0 {
+		if err := c.over.complete(&c.binding, &c.bindScope); err != nil {
+			return err
+		}
+	}
 	bound := len(c.binding)
 	labels := bound
 	entry := c.entryLabel

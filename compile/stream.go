@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"cmp"
 	"fmt"
 	"reflect"
 	"slices"
@@ -12,8 +13,7 @@ import (
 	"github.com/nyanjit/nyanjit/ir"
 )
 
-// Label bindings index dense slices. Check the engine's inclusive limit
-// before growing them or narrowing edge destinations to int32.
+// Check the inclusive limit before narrowing edge destinations to int32.
 const maxStreamLabel = 1 << 24
 
 // Stream lowers one function for a Target as its front end produces it, one
@@ -310,6 +310,7 @@ type segmentRecorder struct {
 	firstLabels bool
 	// bindings[l] is the segment index binding label l, plus one.
 	bindings []int
+	over     labelOverflow[int]
 	// segmentStart[i] is the base of segment i; labelScope[l] its scope.
 	segmentStart []int
 	labelScope   []int
@@ -328,10 +329,13 @@ func getSegmentRecorder() *segmentRecorder { return segmentRecorders.Get().(*seg
 // putSegmentRecorder clears r's references into the finished program and
 // pools its tables, unless one has grown past scratchBufferLimit.
 func putSegmentRecorder(r *segmentRecorder) {
-	if bufferBytes(r.rows) > scratchBufferLimit || bufferBytes(r.full) > scratchBufferLimit || bufferBytes(r.instructions) > scratchBufferLimit || bufferBytes(r.steps) > scratchBufferLimit ||
+	if bufferBytes(r.bindings) > scratchBufferLimit || bufferBytes(r.labelScope) > scratchBufferLimit ||
+		bufferBytes(r.types) > scratchBufferLimit || bufferBytes(r.known) > scratchBufferLimit ||
+		bufferBytes(r.rows) > scratchBufferLimit || bufferBytes(r.full) > scratchBufferLimit || bufferBytes(r.instructions) > scratchBufferLimit || bufferBytes(r.steps) > scratchBufferLimit ||
 		bufferBytes(r.variables) > scratchBufferLimit || bufferBytes(r.exits) > scratchBufferLimit {
 		return
 	}
+	r.over.reset()
 	clear(r.full)
 	clear(r.instructions)
 	clear(r.variables)
@@ -347,6 +351,7 @@ func putSegmentRecorder(r *segmentRecorder) {
 		rows: r.rows[:0], full: r.full[:0], instructions: r.instructions[:0], variables: r.variables[:0], exits: r.exits[:0], steps: r.steps[:0],
 		bindings: r.bindings[:0], segmentStart: r.segmentStart[:0], labelScope: r.labelScope[:0],
 		scopes: r.scopes[:0], varSegment: r.varSegment[:0], stackAreas: r.stackAreas[:0], types: r.types, known: r.known,
+		over: labelOverflow[int]{entries: r.over.entries},
 	}
 	segmentRecorders.Put(r)
 }
@@ -373,6 +378,167 @@ func recorded[T any](table *[]T) []T {
 	}
 	*table = nil
 	return src[:len(src):len(src)]
+}
+
+// Keep ordinary forward gaps dense. Beyond this prefix a gap starts an
+// overflow list, so one high label cannot force a large allocation. Stay
+// dense when the current segment already supplies enough labels to cover
+// the gap, including a large batch of aliases in reverse order.
+const denseLabelPrefix = 4096
+
+func sparseLabel(l ir.Label, n, denseEnd int, sparse bool) bool {
+	return l >= denseLabelPrefix && int(l) >= n && (sparse || int(l) >= denseEnd && int(l) > n)
+}
+
+type labelEntry[T int | int32] struct {
+	label        ir.Label
+	block, scope T
+}
+
+// labelOverflow holds the bindings beyond a dense label table, in binding
+// order. Its labels all lie at or beyond the table's end: while it is
+// nonempty, the table grows only below denseLabelPrefix. A strictly
+// monotone list cannot repeat a label, so index exists only once the order
+// turns. When the bindings so far could fill the gap twice over, settle
+// moves the list into the table, keeping table storage linear in the labels
+// bound.
+type labelOverflow[T int | int32] struct {
+	entries []labelEntry[T]
+	index   map[ir.Label]struct{}
+	dir     int8 // +1 ascending, -1 descending, 0 below two entries
+	max     ir.Label
+	bound   int // labels bound so far, in the table and here
+}
+
+func (o *labelOverflow[T]) add(l ir.Label, block, scope T) error {
+	if n := len(o.entries); n != 0 && o.index == nil {
+		last, d := o.entries[n-1].label, int8(1)
+		if l < last {
+			d = -1
+		}
+		switch {
+		case l == last:
+			return segmentError(-1, "label %d bound twice", l)
+		case o.dir == 0:
+			o.dir = d
+		case d != o.dir:
+			o.index = make(map[ir.Label]struct{}, 2*n)
+			for _, e := range o.entries {
+				o.index[e.label] = struct{}{}
+			}
+		}
+	}
+	if o.index != nil {
+		if _, ok := o.index[l]; ok {
+			return segmentError(-1, "label %d bound twice", l)
+		}
+		o.index[l] = struct{}{}
+	}
+	o.entries = append(o.entries, labelEntry[T]{label: l, block: block, scope: scope})
+	o.max = max(o.max, l)
+	return nil
+}
+
+// settle drains a nonempty list into the table when that keeps the table
+// within twice the labels bound. Callers count the labels first.
+func (o *labelOverflow[T]) settle(blocks, scopes *[]T, hole T) {
+	if int(o.max) < denseLabelPrefix+2*o.bound {
+		o.drain(blocks, scopes, hole)
+	}
+}
+
+func (o *labelOverflow[T]) drain(blocks, scopes *[]T, hole T) {
+	extendLabels(blocks, int(o.max)+1, hole)
+	if scopes != nil {
+		extendLabels(scopes, int(o.max)+1, 0)
+	}
+	for _, e := range o.entries {
+		(*blocks)[e.label] = e.block
+		if scopes != nil {
+			(*scopes)[e.label] = e.scope
+		}
+	}
+	o.clear()
+}
+
+func extendLabels[T int | int32](s *[]T, n int, hole T) {
+	old := len(*s)
+	if n <= old {
+		return
+	}
+	*s = slices.Grow(*s, n-old)[:n]
+	for i := old; i < n; i++ {
+		(*s)[i] = hole
+	}
+}
+
+// clear empties the list, keeping its storage and the count of labels.
+func (o *labelOverflow[T]) clear() {
+	o.entries, o.index, o.dir, o.max = o.entries[:0], nil, 0, 0
+}
+
+// reset prepares the list for another function.
+func (o *labelOverflow[T]) reset() {
+	o.clear()
+	o.bound = 0
+	if bufferBytes(o.entries) > scratchBufferLimit {
+		o.entries = nil
+	}
+}
+
+// sort orders the list by label.
+func (o *labelOverflow[T]) sort() {
+	switch {
+	case o.index != nil:
+		slices.SortFunc(o.entries, func(a, b labelEntry[T]) int { return cmp.Compare(a.label, b.label) })
+	case o.dir < 0:
+		slices.Reverse(o.entries)
+	}
+	o.index, o.dir = nil, 1
+	if len(o.entries) < 2 {
+		o.dir = 0
+	}
+}
+
+// find returns the block bound to l in the list.
+func (o *labelOverflow[T]) find(l ir.Label) (T, bool) {
+	if o.dir < 0 || o.index != nil {
+		o.sort()
+	}
+	i, ok := slices.BinarySearchFunc(o.entries, l, func(e labelEntry[T], l ir.Label) int { return cmp.Compare(e.label, l) })
+	if !ok {
+		return 0, false
+	}
+	return o.entries[i].block, true
+}
+
+// unbind removes the last n entries, which a segment being recorded again
+// added.
+func (o *labelOverflow[T]) unbind(n int) {
+	for _, e := range o.entries[len(o.entries)-n:] {
+		delete(o.index, e.label)
+	}
+	o.entries = o.entries[:len(o.entries)-n]
+}
+
+// complete reports the lowest unbound label of a nonempty list and its
+// table, for streams that bind every label below the highest, before they
+// add a synthetic entry. Without a hole, settle has already drained the
+// list, so the table stays within the labels bound.
+func (o *labelOverflow[T]) complete(blocks, scopes *[]T) error {
+	for l, block := range *blocks {
+		if block == 0 {
+			return fmt.Errorf("label %d is unbound: %w", l, ErrInvalidFunction)
+		}
+	}
+	o.sort()
+	for i, e := range o.entries {
+		if l := len(*blocks) + i; int(e.label) != l {
+			return fmt.Errorf("label %d is unbound: %w", l, ErrInvalidFunction)
+		}
+	}
+	o.drain(blocks, scopes, 0)
+	return nil
 }
 
 func checkStreamBinding(l ir.Label) error {
@@ -443,20 +609,32 @@ func (r *segmentRecorder) segment(seg *ir.Segment) error {
 		return err
 	}
 	scope := r.scopes[len(r.scopes)-1]
+	denseEnd := len(r.bindings) + len(seg.Labels)
 	for _, l := range seg.Labels {
 		if err := checkStreamBinding(l); err != nil {
 			return err
 		}
-		for int(l) >= len(r.bindings) {
-			r.bindings = append(r.bindings, 0)
-			r.labelScope = append(r.labelScope, 0)
+		if int(l) == len(r.bindings) && len(r.over.entries) == 0 {
+			r.bindings = append(r.bindings, r.segments+1)
+			r.labelScope = append(r.labelScope, scope)
+		} else if sparseLabel(l, len(r.bindings), denseEnd, len(r.over.entries) != 0) {
+			if err := r.over.add(l, r.segments+1, scope); err != nil {
+				return err
+			}
+		} else {
+			for int(l) >= len(r.bindings) {
+				r.bindings = append(r.bindings, 0)
+				r.labelScope = append(r.labelScope, 0)
+			}
+			if r.bindings[l] != 0 {
+				return segmentError(-1, "label %d bound twice", l)
+			}
+			r.bindings[l], r.labelScope[l] = r.segments+1, scope
 		}
-		if r.bindings[l] != 0 {
-			return segmentError(-1, "label %d bound twice", l)
-		}
-		r.bindings[l] = r.segments + 1
-		r.labelScope[l] = scope
 		r.steps = append(r.steps, ir.ControlStep{IsLabel: true, Label: int(l)})
+	}
+	if r.over.bound += len(seg.Labels); len(r.over.entries) != 0 {
+		r.over.settle(&r.bindings, &r.labelScope, 0)
 	}
 	r.segmentStart = append(r.segmentStart, seg.Base)
 	if r.compact {
@@ -593,6 +771,11 @@ func (r *segmentRecorder) assemble(p *ir.Program) error {
 		return nil
 	}
 	// The synthetic entry below is private to the reconstructed Program.
+	if len(r.over.entries) != 0 {
+		if err := r.over.complete(&r.bindings, &r.labelScope); err != nil {
+			return err
+		}
+	}
 	bound := len(r.bindings)
 	n := bound
 	var steps []ir.ControlStep

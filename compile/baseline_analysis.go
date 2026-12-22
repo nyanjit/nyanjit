@@ -27,10 +27,10 @@ func (e *baselineEngine) analyze() error {
 		blk.nparams = -1
 	}
 	resolve := func(b int, label int32, nargs uint32) (int32, error) {
-		if int(label) >= len(e.labelBlock) || e.labelBlock[label] < 0 {
+		t := e.labelTarget(label)
+		if t < 0 {
 			return 0, baselineInvalid(-1, 0, "label %d is unbound", label)
 		}
-		t := e.labelBlock[label]
 		tb := &e.blocks[t]
 		if tb.nparams >= 0 && tb.nparams != int32(nargs) {
 			return 0, baselineInvalid(-1, 0, "label %d receives %d arguments; another edge passes %d", label, nargs, tb.nparams)

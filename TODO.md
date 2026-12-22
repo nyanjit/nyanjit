@@ -3165,7 +3165,7 @@ csel: a lead for if-conversion in the baseline engine.
   segment boundaries. Keep late immutable captures and early Var listings.
 - [x] Reject incoming edges to the synthetic entry in the checker and
   recorder. Preserve edges to explicitly labeled entries.
-- [ ] Evaluate sparse storage for Stream labels near the inclusive limit.
+- [x] Evaluate sparse storage for Stream labels near the inclusive limit.
   Measure peak allocation and keep dense-ID compilation costs stable.
 - [x] Check capture reads, stack addresses and scope exit placement before
   optimized recording loses segment boundaries.
@@ -3174,3 +3174,7 @@ csel: a lead for if-conversion in the baseline engine.
   markerless programs before changing Seal acceptance.
 - [x] Release the recorder on terminal Stream errors and test scope
   exits listed before the segment containing their Leave.
+- [x] Compare sparse label storage on large reverse-order layouts across
+  multiple segments and on the two-block optimized Stream.
+- [ ] Check the two-block optimized Stream compile cost on real small
+  functions. The synthetic dense chain still measures about +0.5%.
