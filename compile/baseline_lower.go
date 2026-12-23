@@ -2072,7 +2072,7 @@ func baselineEncodeMemory(a baselineMemoryEncoder, p *bPhys) error {
 		return nil
 	case ir.OpStore64:
 		if indexed {
-			a.StoreAddress(b, c, d, 1, 0)
+			a.StoreAddress(b, c, d, max(1, p.imm), 0)
 		} else {
 			a.StoreOffset(b, d, p.imm)
 		}
@@ -2097,7 +2097,7 @@ func baselineEncodeMemory(a baselineMemoryEncoder, p *bPhys) error {
 	default:
 		i.Op, i.A, i.B = machine.OpStoreOffset, b, d
 		if indexed {
-			i.Op, i.B, i.C, i.Disp = machine.OpStoreAddress, c, d, 0
+			i.Op, i.B, i.C, i.Disp, i.Imm = machine.OpStoreAddress, c, d, 0, max(1, p.imm)
 		}
 	}
 	return a.NarrowMemory(i)

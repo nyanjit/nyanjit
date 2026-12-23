@@ -43,7 +43,7 @@ func TestARM64HalfwordIndexListing(t *testing.T) {
 		{"signed32", "ldrsh W", ""},
 		{"signed64", "ldrsh X", ""},
 		{"secondReader", "ldrh W", "lsl #1"},
-		{"store", "strh W", "lsl #1"},
+		{"store", "strh W", ""},
 		{"bigEndian", "ldr[bh] W", "lsl #1"},
 		{"signedIndex", "ldrh W", "sxtw #1"},
 		{"scale4", "ldrh W", "lsl #2"},

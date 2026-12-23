@@ -25,7 +25,7 @@ var extendShapes = []struct {
 	{"cmp", true},       // a signed 64-bit Compare cast to 32 bits
 	{"fcmp", true},      // an FCompare of binary64 values cast to 32 bits
 	{"cmp8", true},      // a Compare cast to 8 bits
-	{"wide", false},     // a 64-bit Sub cast to 32 bits narrows
+	{"wide", true},      // a 64-bit Sub cast to 32 bits is a 32-bit SUB
 	{"extend32", false}, // SignExtend 64 <- 32 of a SignExtend 32 <- 32 of a narrowed parameter
 	{"narrower", true},  // SignExtend 64 <- 8 of a SignExtend 32 <- 16 (SXTH W)
 }

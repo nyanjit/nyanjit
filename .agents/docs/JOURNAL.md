@@ -16210,3 +16210,86 @@ Three were killed only by existing random tests
 (`TestBaselineVectorControlRandom`), and the sparse-sharing path only by
 the internal unit test: no Builder test reaches `pinSparsePart` with a
 pinned constant.
+
+## 2026-12-24 — Match finder selection: scaled stores and 32-bit operations
+
+nyancc's match finder (`testdata/perf/match_finder.c`, function `find`)
+left three selections behind GCC. Two are fixed in the baseline engine:
+
+- Scaled stores (arm64, optimized tier): `markAddress` now folds an
+  `OpAddScaled` whose scale is the access size into the next store as it
+  already did for loads (`arm64AccessSize`: 2, 4 and 8 for the 16, 32 and
+  64-bit accesses), so `add x, base, index, lsl #2` and `str w, [x]`
+  become `str w14, [x2, x20, lsl #2]`, the FP `str S` and `str D` too.
+  `baselineEncodeMemory` passes the scale for indexed stores as for loads.
+  Not on the baseline tier, not hardened, not in big-endian order
+  (`memoryFold`), not when the stored value is the address, and not for a
+  zero scale, whose size would match a byte access's 0.
+- 32-bit operations through casts (arm64 and amd64, both tiers, not
+  hardened): a narrowing cast to 32 bits (`castNarrows`) of the record just
+  before it, a 64-bit Add, Sub, Mul, And, Or or Xor of two non-constant
+  operands, computes the operation itself at 32 bits (`narrowOperation`,
+  in `forwardCasts`). The 32-bit forms zero-extend, which is the cast's
+  register image: `sub` and `ubfx` become `sub w14, w19, w25`, and amd64
+  drops a `mov ECX, ECX`. A cast whose readers all read its operand
+  (`markLowCasts`) keeps that form. Constant operands are left out: the
+  32-bit immediate would need its own foldability check.
+
+The third, `cmp`, `ccmp`, `b.ne` for `(o1 > 0) & (x == y)`, needed an API:
+the user approved `machine.OpCompareIf` (arm64 CCMP). It was implemented
+and fully gated in scratch (`.agents-workspace/tmp/sel-20261223/r-ccmp`,
+`ccmp.patch`): an And or Or of two compares tested against zero becomes a
+predicate And or Or, emitted as CMP, CCMP and one branch. Not landed: on
+`find` it is -4.9% instructions but +3.1% cycles over the selection
+changes alone, with equal branch and icache misses. CCMP hand-patched into
+the selection-only build's code is -0.6%, so the loss comes from the
+allocation and layout around it: the first compare, moved to the branch,
+keeps `o1` live longer and reloads it twice (about 0.7%); the remaining
+~2.6% is unexplained. The scratch tree still has the self-review's bug
+below.
+
+The range guard on `x >> (64 - bits)` is nyancc's: C leaves counts of 64
+or more undefined, so it can emit `(64 - b) & 63`, which b72a1c6 compiles
+to one shift.
+
+Measurement (core 5, alternating, `find` linked behind 0, 16, 32 and 48
+bytes of padding, since placement moves this loop by about 4% with a
+32-byte period; output `adebbc23 50138 seq 0 rest` in every build):
+cycles 203.4 M to 193.2 M (-5.0%, mean of the four offsets; 202.7 to
+189.5 at one), instructions 1189.4 M to 1139.7 M (-4.2%).
+
+Self-review found a bug class no test caught: `narrowOperation` also
+fired when the 64-bit result had other readers, so both forms ran: one
+more instruction on amd64 (`mov RDX, RDI; sub EDX, ESI` in place of
+`mov EDX, ECX`, the 32-bit form copying its first operand first) and an
+operand live one record longer on arm64. `TestNarrowOperationKept` had
+pinned the doubled form as expected. Found by comparing listings. The cast
+must now be the operation's only reader (`blockReads`, counted once per
+block over records, call and edge arguments, results and the branch
+predicate, as `markLowCasts` enumerates them) and the operation must not
+be live out. The `find` object is byte-identical before and after the
+fix, and so are nyancc's other ten perf programs and all 37 zlib, lz4 and
+zstd sources; selection itself changes 7 of those 11 programs and 21 of
+the 37 sources. So the measurement above stands.
+
+Tests: `TestARM64IndexedStoreListing` (h, w, x, s, d),
+`TestARM64IndexedStoreFallback` (baseline, hardened, big-endian, other
+scale, stored address, zero scale before a byte store),
+`TestARM64IndexedStoreRun` (neighbouring bytes keep their fill),
+`TestNarrowOperationListing` (arm64 and amd64, both tiers, operands from
+parameters, another block and a loop Var), `TestNarrowOperationKept`
+(constant, hardened, and the 64-bit result read by another record, the
+branch, a call, a later block, an edge argument and the result; arm64 and
+amd64) and `TestNarrowOperationRun` (whole 64-bit results against a model,
+both tiers, every target). Two old controls changed because they had
+pinned the previous forms for scope only: the "wide" case of the
+extension-merge test and the halfword "store" case. Mutants: 10 of the
+selection (N1-N5, S1-S5) all killed, N3 (any architecture) only under QEMU
+on riscv64, loong64 and ppc64le; 6 of the reader count, 5 killed, the
+sixth equivalent (the per-block cache key, which is reset before every
+block anyway). Gates: vet, the `nyanjit_alloc_check nyanjit_crypto`
+compile and backend suites, the whole module, and the new tests under
+QEMU for the other five targets (ppc64le on POWER10 and POWER8). Under
+forced SSA only `TestZeroExtendedNarrowRun` and
+`TestZeroExtendedNarrowListing` fail, as they do on 0e72ef6. Compile time
+not measured.

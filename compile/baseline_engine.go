@@ -1208,11 +1208,24 @@ func (e *baselineEngine) markAddress(id int, r *bRec, b int32) {
 	if p := r.a; e.folder != nil && p+1 == uint32(id) && e.vblock[p] == uint32(b) {
 		q := &e.recs[p]
 		if q.op == ir.OpAdd || q.op == ir.OpAddScaled && (q.imm == 1 ||
-			e.archID == archARM64 && e.target.spec.Tier == TierOptimized &&
-				(r.op == ir.OpLoad16 && q.imm == 2 || r.op == ir.OpLoad32 && q.imm == 4 || r.op == ir.OpLoad64 && q.imm == 8)) {
+			e.archID == archARM64 && e.target.spec.Tier == TierOptimized && q.imm > 1 && q.imm == arm64AccessSize(r.op)) {
 			q.fl |= rfAddress
 		}
 	}
+}
+
+// arm64AccessSize is the size in bytes of general load or store o, which
+// LDR and STR scale a register index by, or 0 for other records.
+func arm64AccessSize(o ir.Opcode) uint64 {
+	switch o {
+	case ir.OpLoad16, ir.OpStore16:
+		return 2
+	case ir.OpLoad32, ir.OpStore32:
+		return 4
+	case ir.OpLoad64, ir.OpStore64:
+		return 8
+	}
+	return 0
 }
 
 func (e *baselineEngine) terminatorValue(b int32, x int, what string) (uint32, error) {

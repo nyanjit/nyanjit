@@ -76,7 +76,11 @@ type baselineAllocState struct {
 	// is read only through its low 32 bits.
 	lowVar  []bool
 	castFor uint32
-	argNu   []uint32 // parallel to engine args
+	// reads, for the block starting at readsFor, is blockReads' count of
+	// each record's reads, at most 2.
+	reads    []uint8
+	readsFor uint32
+	argNu    []uint32 // parallel to engine args
 
 	rpo, order, predStart, preds, children, cursor, depth, stack []int32
 	predStack                                                    []int32 // predicate callbacks may build dominators using stack
@@ -2194,7 +2198,7 @@ func (e *baselineEngine) allocBlock(b int32) error {
 		e.markLiveCallPins(b)
 	}
 	e.resolveVars(b)
-	a.castFor = noValue
+	a.castFor, a.readsFor = noValue, noValue
 	if blk.casts && !e.options.Harden {
 		// Hardened bounds checks find their clamp by the compared value's
 		// identity (clampsIndex).
@@ -2432,6 +2436,9 @@ func (e *baselineEngine) forwardCasts(b int32) {
 				r.a = low(r, 0, r.a)
 			}
 		case ir.OpCastUnsigned:
+			if e.narrowOperation(blk, i, r, narrow) {
+				break
+			}
 			r.a = src(r.a)
 			if narrow {
 				r.a = low(r, 0, r.a)
@@ -4530,6 +4537,108 @@ func (e *baselineEngine) swapsReg(k int32, r int8) bool {
 // 64-bit registers (arm64, amd64, ppc64le).
 func (e *baselineEngine) hasWordCompare() bool {
 	return e.archID == archARM64 || e.archID == archAMD64 || e.target.architecture == "ppc64le"
+}
+
+// narrowOperation makes record i (r), a narrowing cast (castNarrows) of
+// the record just before it, a 64-bit OpAdd, OpSub, OpMul, OpAnd, OpOr or
+// OpXor of two non-constant operands, compute that operation at 32 bits
+// itself, and reports whether it did. On arm64 and amd64 the 32-bit form
+// zero-extends its result, which is the cast's register image, so the
+// cast's UBFX or MOV goes, and the 64-bit operation dies. The cast must be
+// the operation's only reader (blockReads), or both forms would run: one
+// more instruction on amd64, where the 32-bit form first copies its first
+// operand, and an operand live one record longer on arm64. The operands
+// are those the operation read, already forwarded, with no record between
+// that could change them. A cast whose readers all read the operand
+// instead (markLowCasts) keeps that.
+func (e *baselineEngine) narrowOperation(blk *bBlock, i uint32, r *bRec, narrow bool) bool {
+	if e.archID != archARM64 && e.archID != archAMD64 || i == blk.first || r.a != i-1 || !e.castNarrows(r) ||
+		narrow && e.alloc.castOK[i-blk.first] == 1 {
+		return false
+	}
+	s := &e.recs[r.a]
+	switch s.op {
+	case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor:
+	default:
+		return false
+	}
+	if s.fl&(rfAddress|rfFlagOnly) != 0 || e.isConst(s.a) || e.isConst(s.b) ||
+		e.alloc.words != 0 && e.alloc.liveOutHas(r.a) || e.blockReads(blk, r.a) != 1 {
+		return false
+	}
+	r.op, r.a, r.b, r.imm = s.op, s.a, s.b, s.imm
+	return true
+}
+
+// blockReads returns how many times, at most 2, record v of block blk is
+// read in the block: by its records, call arguments, edge arguments,
+// results and branch predicate, as markLowCasts enumerates them. It counts
+// every record of the block on its first call for the block. The count
+// stays valid while narrowOperation rewrites the block: a rewritten cast
+// stops reading the record before it, and reads only records before that,
+// which no later cast can narrow.
+func (e *baselineEngine) blockReads(blk *bBlock, v uint32) uint8 {
+	a := &e.alloc
+	if a.readsFor != blk.first {
+		a.readsFor = blk.first
+		n := int(blk.end - blk.first)
+		a.reads = slices.Grow(a.reads[:0], n)[:n]
+		clear(a.reads)
+		count := func(x uint32) {
+			if x >= blk.first && x < blk.end && a.reads[x-blk.first] < 2 {
+				a.reads[x-blk.first]++
+			}
+		}
+		for i := blk.first; i < blk.end; i++ {
+			r := &e.recs[i]
+			shape := &baselineShapes[r.op]
+			for k, x := range [3]uint32{r.a, r.b, r.c} {
+				if k < int(shape.operands) {
+					count(x)
+				}
+			}
+			if shape.call {
+				for _, x := range e.args[r.x : r.x+uint32(r.n)] {
+					count(x)
+				}
+			}
+		}
+		for _, x := range e.args[blk.argStart : blk.argStart+blk.nArgs] {
+			count(x)
+		}
+		for _, x := range e.args[blk.argOther : blk.argOther+blk.nOther] {
+			count(x)
+		}
+		if blk.term != ir.TermBranch && blk.term != ir.TermJump {
+			count(blk.result)
+			for _, x := range e.args[blk.resStart : blk.resStart+uint32(blk.nRes)] {
+				count(x)
+			}
+		}
+		if blk.term == ir.TermBranch {
+			work := append(a.stack[:0], blk.pred)
+			for len(work) != 0 {
+				p := &e.preds[work[len(work)-1]]
+				work = work[:len(work)-1]
+				switch p.kind {
+				case ir.PredicateCompare:
+					count(p.value)
+					if p.withValue {
+						count(p.other)
+					}
+					if p.hasAnchor {
+						count(p.anchor)
+					}
+				case ir.PredicateNot:
+					work = append(work, p.left)
+				default:
+					work = append(work, p.right, p.left)
+				}
+			}
+			a.stack = work[:0]
+		}
+	}
+	return a.reads[v-blk.first]
 }
 
 // castNarrows reports whether r is an OpCastUnsigned to 32 bits of a

@@ -3201,3 +3201,20 @@ csel: a lead for if-conversion in the baseline engine.
 - [ ] Consider general constant pinning for riscv64, loong64 and ppc64,
   where 64-bit constants take up to five or six instructions. Needs a
   build-cost function per target and its own measurement.
+
+## 2026-12-24 — Match finder selection
+
+- [ ] Decide on `machine.OpCompareIf` (approved API, arm64 CCMP), built in
+  `.agents-workspace/tmp/sel-20261223/r-ccmp`: +3.1% cycles on nyancc's
+  match finder over the landed selection changes despite -4.9%
+  instructions. Find the allocation or layout cause, or have nyancc time
+  its codecs and SQLite with it. Port the `narrowOperation` sole-reader
+  fix first.
+- [ ] Tell nyancc that masking the count, `(64 - b) & 63`, removes the
+  range guard on `x >> (64 - bits)` in the match finder (b72a1c6).
+- [ ] Match finder allocation defects: dead spill stores, repeated
+  reloads, re-stores before calls, and the loop-edge block.
+- [ ] `TestZeroExtendedNarrowRun` and `TestZeroExtendedNarrowListing` fail
+  under `NYANJIT_INTERNAL_OPTIMIZED=ssa` (seen on 0e72ef6).
+- [ ] Measure the compile time of the scaled-store and 32-bit operation
+  selection with jitbench.
