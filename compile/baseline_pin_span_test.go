@@ -49,4 +49,15 @@ func sparsePinBlocks(t *testing.T) {
 	if a.pinReg[0] != 19 || a.pinReg[64] != 19 || a.pinReg[65] != 20 {
 		t.Fatalf("got parts in %d, %d, %d", a.pinReg[0], a.pinReg[64], a.pinReg[65])
 	}
+	// General constants take the registers no part has, one each, while
+	// there are any.
+	a.pinOcc = append(a.pinOcc, make([]uint64, 2*a.pinBW)...)
+	consts := []bConst{{reg: noReg}, {reg: noReg}, {reg: noReg}}
+	n := 0
+	for k := range consts {
+		e.pinIntConst(&consts[k], []int8{19, 20, 21, 22}, &n, 4, true, true)
+	}
+	if consts[0].reg != 21 || consts[1].reg != 22 || consts[2].reg != noReg {
+		t.Fatalf("got constants in %d, %d, %d", consts[0].reg, consts[1].reg, consts[2].reg)
+	}
 }

@@ -239,6 +239,7 @@ type baselineEngine struct {
 	branches        bool // a conditional branch was emitted
 	hasFunctionCall bool
 	fpArith         bool
+	wideConsts      bool // a constant may take more than one instruction to build (pinVars)
 	literals        bool // the architecture loads FP constants from a literal pool
 	vectorConsts    bool // a vector record builds a constant: a VConst or a splat of a constant (pinVectors)
 	// async: a reachable block lies wholly inside an async-safe scope
@@ -404,7 +405,7 @@ func (e *baselineEngine) reset() {
 	e.hasVector, e.hasGoCall, e.hasCall, e.hasTailCall, e.hasSyscall, e.hasTable = false, false, false, false, false, false
 	e.async = false
 	e.frameRecord = false
-	e.memRead, e.memWrite, e.fpArith = false, false, false
+	e.memRead, e.memWrite, e.fpArith, e.wideConsts = false, false, false, false
 	e.loads, e.stores, e.branches, e.hasFunctionCall = false, false, false, false
 	e.vectors, e.wholeProgram, e.check, e.nativeVectors = nil, false, nil, false
 	e.resolver = nil
@@ -955,6 +956,9 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		if ins.Bits == ir.NativeWidth && bits == 32 {
 			// It fits: checked with its width above.
 			r.imm = uint64(uint32(r.imm))
+		}
+		if x := r.imm; ins.Symbol == "" && x>>16 != 0 && ^x>>16 != 0 {
+			e.wideConsts = true
 		}
 		if ins.Symbol != "" {
 			if value, ok := e.f.Constants[ins.Symbol]; ok {

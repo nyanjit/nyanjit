@@ -3186,3 +3186,18 @@ csel: a lead for if-conversion in the baseline engine.
   multiple segments and on the two-block optimized Stream.
 - [x] Check the two-block optimized Stream compile cost on real small
   functions. The jitbench kernels show no cost beyond layout noise.
+
+## 2026-12-23 — General constants pinned in loops
+
+- [ ] Decide whether a C-ABI function in ContextExternal may allocate
+  arm64 X28 (Go's g). nyancc's match finder leaves it unused while its
+  second hash multiplier is still rebuilt in every round. A contract
+  question for the owner.
+- [ ] Time lz4 decompress on a quiet host: +1.4..+2.1% cycles with equal
+  instructions and branch misses after pinning general constants. Check
+  the code addresses for placement.
+- [ ] Measure the size of the zstd compress gain on a quiet host
+  (-1.1..-3.6% under load).
+- [ ] Consider general constant pinning for riscv64, loong64 and ppc64,
+  where 64-bit constants take up to five or six instructions. Needs a
+  build-cost function per target and its own measurement.

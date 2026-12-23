@@ -16140,3 +16140,73 @@ the engine never gives a narrow modulo shift a count of the width or more.
 Narrow results are widened inside the tested function, since masking a
 narrow result in the harness hid a missing zero-extension. Not
 benchmarked: nyancc will time its codecs.
+
+## 2026-12-23 — General constants pinned in loops on arm64
+
+nyancc's match finder (`testdata/perf/match_finder.c`, from zstd's
+doubleFast) rebuilt two hash multipliers with MOVZ and two or three MOVK
+in every round. The baseline engine (both tiers) now treats general
+constants like the FP ones `pinVars` already pinned: a non-symbol
+constant read from a general register inside a loop (block weight 8 or
+more), that takes two or more MOVZ/MOVK and that the operation does not
+encode as an immediate (`foldable`), weighs its block weight times the
+instructions saved beyond one. The entry block builds it once
+(`pinConsts`), and uses, moves and spills read the register; a constant
+read outside the loops is found by value. arm64 only, not hardened, not
+386-style wide words, and not with cold calls (`pinAround` would store
+and reload the register).
+
+Rules, each from a measurement that rejected the simpler one:
+
+- First version: constants competed with Var parts by weight. In `find`
+  the multiplier took the register of `base`, which then went to the
+  stack inside the inner loop: 2.86 against 2.46 ns/byte in one run.
+  Rejected: constants now take only the registers the parts leave.
+- Second version: those include the register arm64 reserves for values
+  live across a call. `find` -1.4% cycles (205.3-205.8 M to 202.2-202.8 M,
+  7 alternating runs, core 5), -3.6% instructions. nyancc measured zstd
+  compress -2.3/-4.1%, but SQLite +0.5% in 7 of 8 samples, memory
+  accesses +2.05%: sqlite3VdbeExec 855 to 1040 stack accesses, 74
+  functions changed. Constants used on rare paths of call-heavy loops took
+  the register values live across calls used. Also, constants whose uses
+  were immediates (logical masks) were pinned for nothing.
+- Final: in a function with calls a constant needs more weight than a
+  store and a load at every C call by the call block's weight
+  (`callCost`, with the pinVectors weight that drops a call block reached
+  through a branch whose other side stays in the loop one level), for any
+  register, since unpinned callee-saved registers also hold values live
+  across calls. Immediate operands do not count. SQLite: 11 functions
+  change, stack accesses +15 (saves of a newly used callee-saved register),
+  MOVK -10, the large functions identical. `find` unchanged from the
+  second version.
+
+nyancc on the final tree (b72a1c6 base, load 8 to 10, diagnostic, outputs
+identical): zstd compress -1.1/-3.6% (instructions -3.7%), zstd
+decompress -1.5/-1.5% with equal instructions, zlib within 0.5%, SQLite
+neutral (means -0.59/+0.14% over four offsets), lz4 HC compress
++0.3/+0.4% (instructions -0.2%), lz4 decompress +1.4..+2.1% with equal
+instructions and branch misses, not explained; placement is likely but
+unchecked.
+
+Only one multiplier gets a register in `find`: x19-x27 are then all
+taken, and X28 is never allocatable in the arm64 model (Go's g). Compile
+time (jitbench, core 5, alternating, against base and against the same
+code with the pinning forced off): within ±2% with both signs. An early
+version cost `tiny` +5.6% by running `pinVars` in every function; the
+`wideConsts` record flag (set at a constant outside 16 bits of zeros or
+ones) gates it.
+
+Tests: `TestBaselinePinnedIntConstListing` (arm64 listings, both tiers:
+no MOVK in the loop with Vars, Literals, a rare call, an entry-headed
+loop; MOVK left with hardening and with a call in every round),
+`TestBaselineFoldedIntConstListing`, `TestBaselinePinnedIntConsts` and
+`TestBaselinePinnedIntConstVars` (results against Go models, up to 40
+constants, 20 Vars in two loops, a callee writing most general
+registers in every round, on a rare branch or after the loop; six
+targets, POWER8 too), and pinIntConst in `TestPinSpanBits/Sparse`.
+Mutants: 12 run, 10 killed; 2 are equivalent (a GP-to-FP move source and
+the bank check of the by-value lookup, which every caller checks again).
+Three were killed only by existing random tests
+(`TestBaselineVectorControlRandom`), and the sparse-sharing path only by
+the internal unit test: no Builder test reaches `pinSparsePart` with a
+pinned constant.

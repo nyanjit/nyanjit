@@ -132,10 +132,12 @@ type baselineAllocState struct {
 	pinGP              []int8  // pinOrder's buffers
 	pinAround          bool    // calls store and reload the pinned registers they clobber (coldCalls)
 	pinFP              []int8
-	// consts are the constants read in the FP bank inside loops, by value
-	// (at most maxPinConsts). pinVars tags each counted OpConst record's x
-	// with 1 + its index.
+	// consts are the constants read inside loops, in the FP bank or, where
+	// a constant takes more than one instruction to build, the general one,
+	// by value and bank (at most maxPinConsts). pinVars tags each counted
+	// OpConst record's x with 1 + its index.
 	consts    []bConst
+	intPins   bool                   // a general constant is pinned
 	pinKeys   []uint64               // pinVars's candidates
 	constHash [2 * maxPinConsts]int8 // 1 + consts index by imm, open addressing
 	// vpins are the 128-bit constants that vector records build inside
@@ -252,14 +254,15 @@ type baselineAllocState struct {
 	cmpCond              ir.BranchCondition
 }
 
-// bConst is a constant that FP operations read inside loops: its value,
-// its weight from those uses, a record that defines it, and the register
-// pinVars pinned it to.
+// bConst is a constant that operations read inside loops: its value, its
+// weight from those uses, a record that defines it, the bank the uses read
+// it in, and the register pinVars pinned it to.
 type bConst struct {
 	imm    uint64
 	weight uint32
 	rec    uint32
 	bits   uint8
+	bank   uint8
 	reg    int8
 }
 
@@ -585,17 +588,25 @@ func (e *baselineEngine) pinVars() {
 	a := &e.alloc
 	a.pwords = 0
 	a.shareEntry = false
-	a.consts = a.consts[:0]
+	a.consts, a.intPins = a.consts[:0], false
 	// Constants read in the FP bank inside loops compete with the Vars for
 	// pinned registers, which the entry block loads once (pinConsts).
 	consts := e.archID == archARM64 && e.fpArith && !e.options.Harden && !e.m.wide
+	// So do the general constants that take more than one instruction to
+	// build, except where calls store and reload the pinned registers.
+	intConsts := e.archID == archARM64 && e.wideConsts && !e.options.Harden && !e.m.wide
+	cold, coldKnown := false, false
+	if intConsts && e.hasCall {
+		cold, coldKnown = e.coldCalls(), true
+		intConsts = !cold
+	}
 	// So do vector constants, which the engines with a literal pool load
 	// once and reload after calls (pinVectors).
 	a.vpins, a.vpinned = a.vpins[:0], 0
 	vectors := e.vectorConsts && (e.archID == archARM64 || e.archID == archAMD64)
 	a.lparts, a.lloops = a.lparts[:0], false
 	a.nswaps = 0
-	if len(e.partVar) == 0 && !consts && !vectors || e.hasGoCall || e.checkpointOps {
+	if len(e.partVar) == 0 && !consts && !intConsts && !vectors || e.hasGoCall || e.checkpointOps {
 		// A checkpointing function pins nothing: a resumed return finds
 		// every register clobbered (checkpoint.go).
 		return
@@ -623,7 +634,7 @@ func (e *baselineEngine) pinVars() {
 			clear(a.lset)
 		}
 	}
-	if consts {
+	if consts || intConsts {
 		a.constHash = [2 * maxPinConsts]int8{}
 	}
 	// Without parts only the constants inside loops count.
@@ -676,8 +687,8 @@ func (e *baselineEngine) pinVars() {
 				if byUse {
 					e.voteGetUses(r)
 				}
-				if consts && r.fpu != 0 && w >= 8 {
-					e.countConsts(r, w)
+				if (consts && r.fpu != 0 || intConsts) && w >= 8 {
+					e.countConsts(r, w, consts, intConsts)
 				}
 				if vectors && blk.depth != 0 && (r.op == bOpVConst || r.op == bOpVSplat) {
 					e.countVector(r, e.vectorWeight(int32(b)))
@@ -734,7 +745,10 @@ func (e *baselineEngine) pinVars() {
 	a.pinAround = false
 	if e.hasCall {
 		reserve = 3
-		if e.coldCalls() {
+		if !coldKnown {
+			cold = e.coldCalls()
+		}
+		if cold {
 			// As without calls, but no argument register: the calls' own
 			// moves fill them.
 			a.pinGP = e.pinOrder(bankGP, e.m.calleeSavedGP, a.pinGP)
@@ -752,7 +766,7 @@ func (e *baselineEngine) pinVars() {
 	}
 	// Where the candidates outnumber the registers, parts whose blocks do
 	// not overlap share one (pinPart).
-	share := live && pinShortage(keys, parts, a.fpVotes, len(pinGP)-reserve, len(pinFP)-reserve)
+	share := live && pinShortage(keys, parts, a.fpVotes, a.consts, len(pinGP)-reserve, len(pinFP)-reserve)
 	var blocks []uint64
 	if share {
 		e.partLiveness(defs)
@@ -793,6 +807,9 @@ func (e *baselineEngine) pinVars() {
 	}
 	for _, key := range keys {
 		p := int32(uint32(key))
+		if int(p) >= parts && a.consts[int(p)-parts].bank == bankGP {
+			continue
+		}
 		if int(p) >= parts {
 			// The pinned register must not receive an FP argument.
 			for fp < len(pinFP)-reserve && e.floatEntry.floats != 0 && slices.Contains(e.floatEntry.params, pinFP[fp]) {
@@ -823,6 +840,27 @@ func (e *baselineEngine) pinVars() {
 			a.pinned |= regBit(r)
 		}
 	}
+	// General constants take the registers the parts leave, those reserved
+	// for values live across a call too. With calls, which those values
+	// take the registers for, a constant must weigh more than the calls
+	// (callCost).
+	cost := ^uint64(0)
+	for _, key := range keys {
+		p := int(uint32(key))
+		if p < parts || a.consts[p-parts].bank != bankGP {
+			continue
+		}
+		c := &a.consts[p-parts]
+		if e.hasCall {
+			if cost == ^uint64(0) {
+				cost = e.callCost()
+			}
+			if uint64(c.weight) <= cost {
+				continue
+			}
+		}
+		e.pinIntConst(c, pinGP, &gp, len(pinGP), share, blocks != nil)
+	}
 	if share {
 		// Without a shortage every part a loop weighs is pinned already.
 		e.loopPins(pinGP, len(pinGP)-reserve)
@@ -840,16 +878,75 @@ func (e *baselineEngine) pinVars() {
 
 // pinShortage reports whether the Var parts and constants among keys that
 // pinVars would place in a bank outnumber its gp or fp registers.
-func pinShortage(keys []uint64, parts int, fpVotes []int32, gp, fp int) bool {
+func pinShortage(keys []uint64, parts int, fpVotes []int32, consts []bConst, gp, fp int) bool {
 	for _, key := range keys {
 		p := int(uint32(key))
-		if p >= parts || fpVotes[p] > 0 {
+		switch {
+		case p >= parts && consts[p-parts].bank == bankGP:
+			// General constants take only the registers the parts leave.
+		case p >= parts || fpVotes[p] > 0:
 			fp--
-		} else {
+		default:
 			gp--
 		}
 	}
 	return gp < 0 || fp < 0
+}
+
+// callCost weighs what a callee-saved register saves the values live across
+// calls: a store and a load at each C call, by its block's weight for
+// pinVectors.
+func (e *baselineEngine) callCost() uint64 {
+	var cost uint64
+	for b := range e.blocks {
+		blk := &e.blocks[b]
+		if !blk.calls || !blk.reach {
+			continue
+		}
+		w := e.vectorWeight(int32(b))
+		if w == 0 || w > 1<<15 {
+			w = 1 << 15
+		}
+		for i := blk.first; i < blk.end; i++ {
+			if e.recs[i].op == ir.OpCallC {
+				cost += 2 * w
+			}
+		}
+	}
+	return cost
+}
+
+// pinIntConst pins general constant c to a register of regs no part
+// shares: the next one, *n of which are taken, while fewer than limit are,
+// or with sparse sharing (pinSparsePart) the first that no part has taken.
+func (e *baselineEngine) pinIntConst(c *bConst, regs []int8, n *int, limit int, share, sparse bool) {
+	a := &e.alloc
+	j := -1
+	if sparse {
+		bw := a.pinBW
+	next:
+		for k := range limit {
+			for _, m := range a.pinOcc[k*bw : (k+1)*bw] {
+				if m != 0 {
+					continue next
+				}
+			}
+			j = k
+			break
+		}
+	} else if *n < limit {
+		j = *n
+		*n++
+	}
+	if j < 0 {
+		return
+	}
+	c.reg = regs[j]
+	a.pinned |= regBit(c.reg)
+	a.intPins = true
+	if share {
+		e.pinWhole(j)
+	}
 }
 
 // pinBlockSets transposes block live-in and definition masks for the
@@ -1029,19 +1126,34 @@ func spanMask(w, lo, hi int32) uint64 {
 }
 
 // countConsts tags the non-symbol constants that r, inside a loop, reads
-// in the FP bank with their entries in a.consts and adds w to their
-// weights.
-func (e *baselineEngine) countConsts(r *bRec, w uint32) {
+// with their entries in a.consts and adds w to their weights: with fp, those
+// read in the FP bank, and with gp, those read from a general register that
+// take more than one instruction to build, by the instructions a pinned
+// register saves beyond one.
+func (e *baselineEngine) countConsts(r *bRec, w uint32, fp, gp bool) {
 	a := &e.alloc
 	ops := [3]uint32{r.a, r.b, r.c}
 	for k := range int(baselineShapes[r.op].operands) {
 		v := ops[k]
-		if r.fpu&(1<<k) == 0 || v >= a.nrec {
+		bank := bankGP
+		if r.fpu&(1<<k) != 0 {
+			bank = bankFP
+		}
+		if bank == bankFP && !fp || bank == bankGP && !gp || v >= a.nrec {
 			continue
 		}
 		c := &e.recs[v]
 		if c.op != ir.OpConst || c.fl&rfSymbol != 0 {
 			continue
+		}
+		weight := w
+		if bank == bankGP {
+			n := arm64ImmediateWords(c.imm)
+			if n < 2 || e.foldable(r, k, c.imm) {
+				// It is built at once or encoded in r.
+				continue
+			}
+			weight *= uint32(n - 1)
 		}
 		if c.x == 0 {
 			h := (c.imm * 0x9e3779b97f4a7c15) >> 58
@@ -1051,12 +1163,12 @@ func (e *baselineEngine) countConsts(r *bRec, w uint32) {
 					if len(a.consts) == maxPinConsts {
 						break
 					}
-					a.consts = append(a.consts, bConst{imm: c.imm, rec: v, bits: c.bits, reg: noReg})
+					a.consts = append(a.consts, bConst{imm: c.imm, rec: v, bits: c.bits, bank: bank, reg: noReg})
 					a.constHash[h] = int8(len(a.consts))
 					c.x = uint32(len(a.consts))
 					break
 				}
-				if k := &a.consts[x-1]; k.imm == c.imm && k.bits == c.bits {
+				if k := &a.consts[x-1]; k.imm == c.imm && k.bits == c.bits && k.bank == bank {
 					c.x = uint32(x)
 					break
 				}
@@ -1066,7 +1178,9 @@ func (e *baselineEngine) countConsts(r *bRec, w uint32) {
 				continue
 			}
 		}
-		a.consts[c.x-1].weight += w
+		if k := &a.consts[c.x-1]; k.bank == bank {
+			k.weight += weight
+		}
 	}
 }
 
@@ -1593,11 +1707,29 @@ func (e *baselineEngine) validVector(v uint32, mark bool) int8 {
 }
 
 // pinnedConst returns the register pinVars pinned constant v to, or noReg.
+// A general constant read outside the loops, which pinVars did not tag, is
+// found by its value.
 func (e *baselineEngine) pinnedConst(v uint32) int8 {
-	if v < e.alloc.nrec {
-		if c := &e.recs[v]; c.op == ir.OpConst && c.x != 0 {
-			return e.alloc.consts[c.x-1].reg
+	a := &e.alloc
+	if v >= a.nrec {
+		return noReg
+	}
+	c := &e.recs[v]
+	if c.op != ir.OpConst {
+		return noReg
+	}
+	if c.x == 0 && a.intPins && c.fl&rfSymbol == 0 {
+		for h := (c.imm * 0x9e3779b97f4a7c15) >> 58; a.constHash[h] != 0; h = (h + 1) % (2 * maxPinConsts) {
+			if k := &a.consts[a.constHash[h]-1]; k.imm == c.imm && k.bits == c.bits && k.bank == bankGP {
+				if k.reg >= 0 {
+					c.x = uint32(a.constHash[h])
+				}
+				break
+			}
 		}
+	}
+	if c.x != 0 {
+		return a.consts[c.x-1].reg
 	}
 	return noReg
 }
@@ -3612,8 +3744,8 @@ func (e *baselineEngine) use(v uint32, bank uint8, lock *uint64) int8 {
 		*lock |= regBit(t)
 		return t
 	}
-	if bank == bankFP && len(a.consts) != 0 {
-		if r := e.pinnedConst(v); r >= 0 {
+	if bank == bankFP && len(a.consts) != 0 || bank == bankGP && a.intPins {
+		if r := e.pinnedConst(v); r >= 0 && regBank(r) == bank {
 			*lock |= regBit(r)
 			return r
 		}
@@ -3640,6 +3772,14 @@ func (e *baselineEngine) load(r int8, v uint32) {
 			e.put(bPhys{k: pkMove, w: e.valueBits(v), a: r, b: s.reg})
 		}
 	case e.isConst(v):
+		if a.intPins && r < fpBase {
+			if pr := e.pinnedConst(v); pr >= 0 && pr < fpBase {
+				if pr != r {
+					e.put(bPhys{k: pkMove, w: e.valueBits(v), a: r, b: pr})
+				}
+				break
+			}
+		}
 		e.constant(r, v)
 	case e.fixedValue(v):
 		if pr := e.validVector(v, false); pr != r {
@@ -3810,6 +3950,12 @@ func (e *baselineEngine) location(v uint32) int16 {
 
 func (e *baselineEngine) addMove(dst int16, v uint32) {
 	src := e.location(v)
+	if src == bConstLoc && e.alloc.intPins && (dst < fpBase || dst >= bSlotLoc) {
+		// A pinned general constant is never a move's destination.
+		if r := e.pinnedConst(v); r >= 0 && r < fpBase {
+			src = int16(r)
+		}
+	}
 	if src == dst {
 		return
 	}
