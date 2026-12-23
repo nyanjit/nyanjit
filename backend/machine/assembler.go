@@ -384,6 +384,18 @@ func Visit(ins Instruction, assembler Assembler) error {
 			return ErrUnsupportedOperation
 		}
 		target.ShiftBy(ins.Arithmetic, ins.Bits, ins.A, ins.B, ins.C)
+	case OpShiftByModulo:
+		if target, ok := assembler.(interface{ ShiftByInstruction(Instruction) }); ok {
+			target.ShiftByInstruction(ins)
+			break
+		}
+		target, ok := assembler.(interface {
+			ShiftByModulo(op.Opcode, uint8, backend.Register, backend.Register, backend.Register)
+		})
+		if !ok {
+			return ErrUnsupportedOperation
+		}
+		target.ShiftByModulo(ins.Arithmetic, ins.Bits, ins.A, ins.B, ins.C)
 	case OpBinaryImmediate:
 		if ins.PreserveFlags {
 			a, ok := assembler.(interface {

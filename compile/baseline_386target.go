@@ -155,6 +155,7 @@ func (x i386BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]int
 		return nil
 	}
 	p := bPhys{k: pkOp, sub: uint8(r.op), w: r.bits, a: dst, b: src[0], c: src[1], d: src[2], imm: r.imm}
+	moduloShift(r, &p)
 	var pool [4]int32
 	n := 0
 	scratch := func() uint64 {
@@ -1692,7 +1693,11 @@ func (x *i386Enc) op(e *baselineEngine, p *bPhys, pc int) error {
 			a.Move(gECX, s1)
 			a.Constant(gEBX, 0)
 		}
-		a.ShiftByInstruction(machine.Instruction{Op: machine.OpShiftBy, Arithmetic: i386ShiftBy[o], Bits: w})
+		shift := machine.OpShiftBy
+		if p.d == bModuloShift {
+			shift = machine.OpShiftByModulo
+		}
+		a.ShiftByInstruction(machine.Instruction{Op: shift, Arithmetic: i386ShiftBy[o], Bits: w})
 		a.Reload(gEBX, save)
 		if w == 64 {
 			x.fromPair(d)

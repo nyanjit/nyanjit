@@ -17,8 +17,11 @@ type shiftByInstruction struct {
 
 // Fixed inputs: EAX:EDX = value, EBX:ECX = unsigned count. Outputs EAX:EDX.
 // Private local branches implement >=width saturation and the 32-bit crossing.
+// OpShiftByModulo masks ECX to the width instead of saturating; SHL, SHR,
+// SAR, SHLD and SHRD take CL modulo 32 themselves.
 func shiftByPlan(ins machine.Instruction, text bool) []shiftByInstruction {
 	width, operation := ins.Bits, ins.Arithmetic
+	modulo := ins.Op == machine.OpShiftByModulo
 	var out []shiftByInstruction
 	label := func(s string) { out = append(out, shiftByInstruction{text: s + ":"}) }
 	emit := func(code []byte) { out = append(out, shiftByInstruction{code: code}) }
@@ -120,7 +123,14 @@ func shiftByPlan(ins machine.Instruction, text bool) []shiftByInstruction {
 		shift(0, operation, width)
 		mask()
 	} else {
-		if !rotate {
+		if modulo {
+			if width != 32 {
+				emit([]byte{0x83, 0xe1, width - 1})
+				if text {
+					describe("and ECX, %d", width-1)
+				}
+			}
+		} else if !rotate {
 			emit([]byte{0x85, 0xdb})
 			if text {
 				describe("test EBX, EBX")
@@ -136,7 +146,9 @@ func shiftByPlan(ins machine.Instruction, text bool) []shiftByInstruction {
 			}
 			shift(0, operation, 32)
 			mask()
-			jump("end")
+			if !modulo {
+				jump("end")
+			}
 		} else {
 			if rotate {
 				emit([]byte{0x83, 0xe1, 63})
@@ -190,9 +202,11 @@ func shiftByPlan(ins machine.Instruction, text bool) []shiftByInstruction {
 					zero(2)
 				}
 			}
-			jump("end")
+			if !modulo {
+				jump("end")
+			}
 		}
-		if !rotate {
+		if !rotate && !modulo {
 			label("overflow")
 			if operation == op.OpShiftRightArithmetic {
 				if width <= 32 {
@@ -235,7 +249,7 @@ func shiftByPlan(ins machine.Instruction, text bool) []shiftByInstruction {
 	return out
 }
 func (e *ByteAssembler) ShiftByInstruction(ins machine.Instruction) {
-	if !e.require(validInstructionRegisters(ins)) {
+	if !e.require(validInstructionRegisters(ins) && validShiftBy(ins)) {
 		return
 	}
 
@@ -244,7 +258,7 @@ func (e *ByteAssembler) ShiftByInstruction(ins machine.Instruction) {
 	}
 }
 func (e *TextAssembler) ShiftByInstruction(ins machine.Instruction) {
-	if !e.require(validInstructionRegisters(ins)) {
+	if !e.require(validInstructionRegisters(ins) && validShiftBy(ins)) {
 		return
 	}
 
@@ -272,4 +286,15 @@ func branchSuffix(cc byte) string {
 		return "ae"
 	}
 	return ""
+}
+
+// validShiftBy accepts OpShiftBy, and OpShiftByModulo of a shift.
+func validShiftBy(ins machine.Instruction) bool {
+	switch ins.Op {
+	case machine.OpShiftBy:
+		return true
+	case machine.OpShiftByModulo:
+		return ins.Arithmetic == op.OpShiftLeft || ins.Arithmetic == op.OpShiftRight || ins.Arithmetic == op.OpShiftRightArithmetic
+	}
+	return false
 }

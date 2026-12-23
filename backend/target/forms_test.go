@@ -118,7 +118,7 @@ var opcodeNames = []string{
 	"OpCompareRegister", "OpJump", "OpJumpIf", "OpBranchZero", "OpBranchBit", "OpLoop",
 	"OpMulWide", "OpSaveCFloat", "OpRestoreCFloat", "OpSaveCVector", "OpRestoreCVector",
 	"OpSaveCondition", "OpRestoreCondition", "OpFloatBinary", "OpFloatFMA", "OpFloatUnary",
-	"OpSetCount", "OpShiftBy", "OpMulHigh", "OpCarryBit", "OpWordCarry", "OpVector",
+	"OpSetCount", "OpShiftBy", "OpShiftByModulo", "OpMulHigh", "OpCarryBit", "OpWordCarry", "OpVector",
 	"OpVectorMove", "OpVectorSpill", "OpVectorReload", "OpCountZeros", "OpAndNot",
 	"OpFloatMove", "OpLiteralLoad", "OpLiteralData", "OpFloatSpill", "OpFloatReload",
 	"OpFloatBits", "OpLoad16", "OpStore16", "OpLoad32", "OpStore32", "OpBarrier",

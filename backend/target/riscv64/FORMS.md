@@ -151,6 +151,10 @@ view or native vector register class.
 | `OpShiftBy` | `A=10 B=11 C=12 Bits=8 Arith=OpRotateLeft` | 44 | 8/16-bit sources are replicated to 32 bits first |
 | `OpShiftBy` | `A=10 B=11 C=12 Bits=12 Arith=OpShiftLeft` | rejected | Bits is 8, 16, 32 or 64; uses x30 and x31; A may alias B or C |
 | `OpShiftBy` | `A=10 B=11 C=12 Bits=64 Arith=OpAdd` | rejected | Arith is a shift or rotate |
+| `OpShiftByModulo` | `A=10 B=11 C=12 Bits=64 Arith=OpShiftLeft` | 4 | register count C modulo Bits: `sll` (`srl`, `sra`) |
+| `OpShiftByModulo` | `A=10 B=11 C=12 Bits=32 Arith=OpShiftRight` | 12 | the W form, then a 2-word zero-extension of A |
+| `OpShiftByModulo` | `A=10 B=11 C=12 Bits=16 Arith=OpShiftRightArithmetic` | 24 | Bits < 32 mask the count into x30 (`andi`); arithmetic shifts sign-extend into x31 and shifts other than a logical right one zero-extend A |
+| `OpShiftByModulo` | `A=10 B=11 C=12 Bits=8 Arith=OpShiftRight` | 8 | |
 
 ## Addressing and selection
 

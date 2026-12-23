@@ -162,6 +162,7 @@ func (loong64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]in
 		return nil
 	}
 	p := bPhys{k: pkOp, sub: uint8(r.op), w: r.bits, a: dst, b: src[0], c: src[1], d: src[2], imm: r.imm}
+	moduloShift(r, &p)
 	switch r.op {
 	case ir.OpFToSigned, ir.OpFToUnsigned:
 		// ftintrz converts into F0.
@@ -340,10 +341,27 @@ func loong64OpSize(p *bPhys) int {
 			return 8
 		}
 		return 16
-	case ir.OpShiftLeftBy, ir.OpShiftRightBy:
+	case ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy:
+		if p.d == bModuloShift {
+			// The shift, a narrow below 64, and below 32 the mask, a
+			// sign extension for arithmetic shifts and no narrow for
+			// logical right ones.
+			switch {
+			case w == 64:
+				return 4
+			case w == 32:
+				return 8
+			case o == ir.OpShiftRightArithmeticBy:
+				return 16
+			case o == ir.OpShiftRightBy:
+				return 8
+			}
+			return 12
+		}
+		if o == ir.OpShiftRightArithmeticBy {
+			return 16 + 2*narrow
+		}
 		return 12 + narrow
-	case ir.OpShiftRightArithmeticBy:
-		return 16 + 2*narrow
 	case ir.OpCastUnsigned:
 		if w >= uint8(p.d) {
 			if p.a == p.b {
@@ -829,7 +847,11 @@ func loong64EncodeOp(a *targetloong64.ByteAssembler, p *bPhys) error {
 			a.Narrow(d, d, w)
 		}
 	case ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy:
-		a.ShiftBy(loong64ShiftBy[o], w, d, s0, s1)
+		if p.d == bModuloShift {
+			a.ShiftByModulo(loong64ShiftBy[o], w, d, s0, s1)
+		} else {
+			a.ShiftBy(loong64ShiftBy[o], w, d, s0, s1)
+		}
 	case ir.OpCastUnsigned:
 		if w >= uint8(p.d) {
 			a.Move(d, s0)

@@ -104,6 +104,8 @@ func PhysicalSizeWithCPU(ins machine.Instruction, stack abi.StackPractice, profi
 		return splitSize(&ins)
 	case machine.OpShiftBy:
 		return len(shiftByCPUWords(ins.Arithmetic, ins.Bits, ins.A, ins.B, ins.C, profile)) * 4
+	case machine.OpShiftByModulo:
+		return len(shiftByModuloWords(ins.Arithmetic, ins.Bits, ins.A, ins.B, ins.C)) * 4
 	case machine.OpConst:
 		return len(ConstantWords(ins.A, ins.Imm)) * 4
 	case machine.OpSymbol:
@@ -302,7 +304,7 @@ func ImplicitWrites(ins machine.Instruction, stack abi.StackPractice, goHomes in
 		}
 	}
 	switch ins.Op {
-	case machine.OpCarryBit, machine.OpWordCarry, machine.OpShiftBy:
+	case machine.OpCarryBit, machine.OpWordCarry, machine.OpShiftBy, machine.OpShiftByModulo:
 		x30, x31 = true, true
 	case machine.OpDivide:
 		x30, x31 = divideScratch(ins)

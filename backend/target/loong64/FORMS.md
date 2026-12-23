@@ -158,6 +158,10 @@ and size queries use the table without formatting or allocating names.
 | `OpShiftBy` | `A=4 B=5 C=6 Bits=16 Arith=OpRotateRight` | 20 | Bits 8/16 replicate the value to 32 bits in r19 first |
 | `OpShiftBy` | `A=4 B=5 C=6 Bits=8 Arith=OpRotateLeft` | 32 | |
 | `OpShiftBy` | `A=4 B=5 C=6 Bits=12 Arith=OpShiftLeft` | rejected | Bits is 8, 16, 32 or 64 |
+| `OpShiftByModulo` | `A=4 B=5 C=6 Bits=64 Arith=OpShiftLeft` | 4 | Count C modulo Bits (`sll.d`, `srl.d`, `sra.d`) |
+| `OpShiftByModulo` | `A=4 B=5 C=6 Bits=32 Arith=OpShiftRight` | 8 | The `.w` form, then `bstrpick.d` |
+| `OpShiftByModulo` | `A=4 B=5 C=6 Bits=16 Arith=OpShiftRightArithmetic` | 16 | Bits < 32 mask the count into r19 (`andi`); arithmetic shifts sign-extend into r20 and shifts other than a logical right one narrow A |
+| `OpShiftByModulo` | `A=4 B=5 C=6 Bits=8 Arith=OpShiftRight` | 8 | |
 | `OpScaled` | `A=0 B=1 C=2 Imm=4 Bits=64 SignedIndex` | unsupported | SignedIndex requires arm64. |
 | `OpScaled` | `A=4 B=5 C=6 Imm=1` | 4 | A = B + C*Imm + Disp; Imm=1 is `add.d` |
 | `OpScaled` | `A=4 B=5 C=6 Imm=8` | 4 | Imm 2/4/8/16: `alsl.d` |

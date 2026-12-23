@@ -268,7 +268,7 @@ func touchesPPCRegister(ins machine.Instruction, reg backend.Register) bool {
 	case machine.OpMove, machine.OpInc, machine.OpDec, machine.OpNarrow, machine.OpSignExtend, machine.OpReverseBytes, machine.OpShift, machine.OpLoad64, machine.OpLoad8, machine.OpLoad16, machine.OpLoad32, machine.OpLoadOffset, machine.OpFloatUnary,
 		machine.OpIntToFloat, machine.OpFloatToInt:
 		return ins.A == reg || ins.B == reg
-	case machine.OpCarryBit, machine.OpMulHigh, machine.OpMulHighSigned, machine.OpShiftBy, machine.OpBinary, machine.OpBinaryCarry, machine.OpScaled, machine.OpLoadAddress, machine.OpStoreAddress, machine.OpFloatBinary, machine.OpDivide,
+	case machine.OpCarryBit, machine.OpMulHigh, machine.OpMulHighSigned, machine.OpShiftBy, machine.OpShiftByModulo, machine.OpBinary, machine.OpBinaryCarry, machine.OpScaled, machine.OpLoadAddress, machine.OpStoreAddress, machine.OpFloatBinary, machine.OpDivide,
 		machine.OpFloatCompare, machine.OpCompareSet:
 		return ins.A == reg || ins.B == reg || ins.C == reg
 	case machine.OpBinaryImmediate:

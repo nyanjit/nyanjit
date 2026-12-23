@@ -647,6 +647,8 @@ func (p *expansion) operation(ins machine.Instruction, pc int) error {
 		}
 	case machine.OpShiftBy:
 		return p.shiftBy(ins.Arithmetic, ins.Bits, ins.A, ins.B, ins.C)
+	case machine.OpShiftByModulo:
+		return p.shiftByModulo(ins.Arithmetic, ins.Bits, ins.A, ins.B, ins.C)
 	case machine.OpDivide:
 		return p.divide(ins)
 	case machine.OpIntToFloat:

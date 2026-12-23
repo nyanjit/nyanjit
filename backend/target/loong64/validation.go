@@ -189,6 +189,8 @@ func validSizeFields(i machine.Instruction) bool {
 		return validWidth(i.Bits) && validShift(i.Arithmetic) && i.Imm < uint64(i.Bits)
 	case machine.OpShiftBy:
 		return validWidth(i.Bits) && validShift(i.Arithmetic)
+	case machine.OpShiftByModulo:
+		return validWidth(i.Bits) && validModuloShift(i.Arithmetic)
 	case machine.OpNarrow, machine.OpSignExtend:
 		return i.Imm >= 1 && i.Imm <= 64 && (i.Op != machine.OpNarrow || i.Disp <= 64-i.Imm)
 	case machine.OpCountZeros:

@@ -88,6 +88,7 @@ type amd64Encoder interface {
 	MulHighSigned(uint8, backend.Register, backend.Register, backend.Register)
 	WordCarry(machine.Instruction)
 	ShiftBy(op.Opcode, uint8, backend.Register, backend.Register, backend.Register)
+	ShiftByModulo(op.Opcode, uint8, backend.Register, backend.Register, backend.Register)
 	CountZeros(op.Opcode, uint8, backend.Register, backend.Register)
 	OnesCount(uint8, backend.Register, backend.Register)
 	CompareImmediate(backend.Register, int64)
@@ -319,6 +320,7 @@ func (x amd64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]in
 		return nil
 	}
 	p := bPhys{k: pkOp, sub: uint8(r.op), w: r.bits, a: dst, b: src[0], c: src[1], d: src[2], imm: r.imm}
+	moduloShift(r, &p)
 	switch r.op {
 	case ir.OpCastUnsigned, ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned, ir.OpFCompare:
 		p.d = int8(e.sourceBits(r))
@@ -1204,8 +1206,12 @@ func amd64EncodeOp(e *baselineEngine, a amd64Encoder, p *bPhys) error {
 		a.Shift(o, w, d, s0, uint8(p.imm))
 	case ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy:
 		so := amd64ShiftBy[o]
+		shift := a.ShiftBy
+		if p.d == bModuloShift {
+			shift = a.ShiftByModulo
+		}
 		if amd64BMIShift(e.emit.amd64.features(e), so, w) {
-			a.ShiftBy(so, w, d, s0, s1)
+			shift(so, w, d, s0, s1)
 			return nil
 		}
 		// The count goes to CL first, so the source must not be RCX
@@ -1218,7 +1224,7 @@ func amd64EncodeOp(e *baselineEngine, a amd64Encoder, p *bPhys) error {
 		if d == rcx {
 			out = cyc
 		}
-		a.ShiftBy(so, w, out, src, s1)
+		shift(so, w, out, src, s1)
 		if out != d {
 			a.Move(d, out)
 		}

@@ -65,6 +65,14 @@ func SelectProgram(ops []ir.Instruction, leaves []ir.ScopeExit, arity, result in
 	return selectProgramBuffers(ops, leaves, arity, result, exports, maxArgs, target, nil)
 }
 
+// WithModuloShifts lowers every shift by a count modulo its width for the
+// rest of t, a semantics IR does not have, to test the targets' modulo
+// shifts at any count. Tests that use it must not run in parallel.
+func WithModuloShifts(t interface{ Cleanup(func()) }) {
+	moduloShifts = true
+	t.Cleanup(func() { moduloShifts = false })
+}
+
 // WithoutVarPromotion lowers Vars through their homes for the rest of t, for
 // tests of home storage and its limits. Tests that use it must not run in
 // parallel.

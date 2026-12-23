@@ -181,6 +181,10 @@ without constructing names.
 | `OpShiftBy` | `A=0 B=0 C=1 Bits=16 Arith=OpRotateRight` | 8 | A 16-bit rotate (0x66) is followed by `MOVZX`. |
 | `OpShiftBy` | `A=0 B=0 C=1 Bits=64 Arith=OpAdd` | rejected | Arith must be a shift or rotate. |
 | `OpShiftBy` | `A=0 B=0 C=1 Arith=OpShiftLeft` | rejected | Bits must be 8, 16, 32 or 64. |
+| `OpShiftByModulo` | `A=0 B=0 C=1 Bits=64 Arith=OpShiftLeft` | 3 | `A = B shift C` modulo Bits. C is copied to RCX and `SHL/SHR/SAR A, CL` takes it modulo 64 (the 32-bit form modulo 32). No R11. Writes the flags unless the count is 0. |
+| `OpShiftByModulo` | `A=0 B=2 C=3 Bits=32 Arith=OpShiftRight` | 8 | Adds `MOV RCX, C` and `MOV A, B`; the 32-bit shift zero-extends. B must be zero-extended. |
+| `OpShiftByModulo` | `A=0 B=0 C=1 Bits=8 Arith=OpShiftRightArithmetic` | 13 | Below 32, `AND ECX, Bits-1` masks the count; arithmetic shifts sign-extend first, and shifts other than a logical right one zero-extend the result. |
+| `OpShiftByModulo` | `A=0 B=0 C=1 Bits=64 Arith=OpRotateRight` | rejected | Arith must be a shift. |
 
 ## Selection
 

@@ -110,6 +110,8 @@ func FlagFacts(ins machine.Instruction) (s machine.FlagState) {
 		if convertWritesFlags(ins) {
 			s.Modified = all
 		}
+	case machine.OpShiftByModulo:
+		s.Modified = all
 	case machine.OpShiftBy:
 		s.Modified = all
 		if (ins.Arithmetic == op.OpRotateLeft || ins.Arithmetic == op.OpRotateRight) && ins.Bits == 32 {
@@ -140,7 +142,7 @@ var flagForms = [256]bool{
 	machine.OpBinary: true, machine.OpBinaryImmediate: true, machine.OpInc: true, machine.OpDec: true,
 	machine.OpNarrow: true, machine.OpSignExtend: true, machine.OpBinaryCarry: true, machine.OpWordCarry: true,
 	machine.OpCarryBit: true, machine.OpShift: true, machine.OpIntToFloat: true, machine.OpFloatToInt: true,
-	machine.OpShiftBy: true, machine.OpAtomic: true, machine.OpReverseBytes: true,
+	machine.OpShiftBy: true, machine.OpShiftByModulo: true, machine.OpAtomic: true, machine.OpReverseBytes: true,
 	machine.OpOnesCount: true, machine.OpMulWide: true, machine.OpMulHigh: true, machine.OpMulHighSigned: true, machine.OpDivide: true, machine.OpSelect: true,
 	machine.OpCompareImmediate: true, machine.OpCompareRegister: true, machine.OpFloatCompare: true, machine.OpCompareSet: true, machine.OpJumpTable: true,
 	machine.OpFrameEnter: true, machine.OpFrameLeave: true, machine.OpCallSymbol: true, machine.OpCallC: true, machine.OpCallGo: true, machine.OpSyscall: true, machine.OpTailCall: true,

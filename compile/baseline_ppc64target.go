@@ -191,6 +191,7 @@ func (x ppc64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]in
 		return nil
 	}
 	p := bPhys{k: pkOp, sub: uint8(r.op), w: r.bits, a: dst, b: src[0], c: src[1], d: src[2], imm: r.imm}
+	moduloShift(r, &p)
 	switch r.op {
 	case ir.OpCastUnsigned, ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned, ir.OpFCompare:
 		p.d = int8(e.sourceBits(r))
@@ -1326,7 +1327,11 @@ func ppc64EncodeOp(e *baselineEngine, o *ppcOut, p *bPhys) error {
 			ppcNarrow(o, d, d, w)
 		}
 	case ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy:
-		o.expand(e, machine.Instruction{Op: machine.OpShiftBy, Arithmetic: ppcShiftBy[opc], Bits: w, A: d, B: s0, C: s1})
+		shift := machine.OpShiftBy
+		if p.d == bModuloShift {
+			shift = machine.OpShiftByModulo
+		}
+		o.expand(e, machine.Instruction{Op: shift, Arithmetic: ppcShiftBy[opc], Bits: w, A: d, B: s0, C: s1})
 	case ir.OpCastUnsigned:
 		if w >= uint8(p.d) {
 			ppcNarrow(o, d, s0, 64)

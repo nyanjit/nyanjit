@@ -100,6 +100,10 @@ const (
 	// OpShiftBy writes A from B using unsigned count C. Arithmetic names the
 	// corresponding immediate shift/rotate; Bits is the semantic value width.
 	OpShiftBy
+	// OpShiftByModulo writes A from B shifted by count C modulo Bits.
+	// Arithmetic is op.OpShiftLeft, op.OpShiftRight or
+	// op.OpShiftRightArithmetic.
+	OpShiftByModulo
 	// OpMulHigh writes the high Bits of unsigned B*C to A.
 	OpMulHigh
 	OpCarryBit

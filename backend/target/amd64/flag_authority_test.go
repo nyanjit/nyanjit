@@ -14,7 +14,7 @@ func legacyWritesFlags(ins machine.Instruction) bool {
 		return false // integer SIMD and MOVZX preserve scalar arithmetic flags
 	case machine.OpBinary, machine.OpBinaryImmediate, machine.OpInc, machine.OpDec:
 		return !ins.PreserveFlags // LEA
-	case machine.OpCarryBit, machine.OpWordCarry, machine.OpMulHigh, machine.OpMulHighSigned, machine.OpDivide, machine.OpShiftBy, machine.OpShift, machine.OpSelect, machine.OpSyscall, machine.OpCallSymbol, machine.OpCallC, machine.OpCallGo, machine.OpFrameEnter, machine.OpFrameLeave, machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpFloatCompare,
+	case machine.OpCarryBit, machine.OpWordCarry, machine.OpMulHigh, machine.OpMulHighSigned, machine.OpDivide, machine.OpShiftBy, machine.OpShiftByModulo, machine.OpShift, machine.OpSelect, machine.OpSyscall, machine.OpCallSymbol, machine.OpCallC, machine.OpCallGo, machine.OpFrameEnter, machine.OpFrameLeave, machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpFloatCompare,
 		machine.OpJumpTable, machine.OpCompareSet:
 		return true
 	case machine.OpOnesCount:

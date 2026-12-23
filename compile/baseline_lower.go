@@ -115,6 +115,17 @@ func forwardStub(from, to int32) int8 {
 	return 0
 }
 
+// bModuloShift in the d of a pkOp shift by a count makes it take the count
+// modulo the width (bModuloCount, moduloShift).
+const bModuloShift int8 = 1
+
+// moduloShift moves the bModuloCount mark of r into p, its pkOp.
+func moduloShift(r *bRec, p *bPhys) {
+	if r.imm == bModuloCount && (r.op == ir.OpShiftLeftBy || r.op == ir.OpShiftRightBy || r.op == ir.OpShiftRightArithmeticBy) {
+		p.d, p.imm = bModuloShift, 0
+	}
+}
+
 // bSignedLoad in the d of a narrow load (pkOp or pkMemory of OpLoad8, 16 or
 // 32) makes it sign-extend to the register: 64 bits, or 32 on 386.
 const bSignedLoad int8 = 1

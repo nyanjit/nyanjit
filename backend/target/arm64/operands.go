@@ -101,6 +101,7 @@ var operandFields = [...]operandField{
 	machine.OpFloatUnary:       fieldsAB | fieldBits | fieldArithmetic,
 	machine.OpSetCount:         fieldA,
 	machine.OpShiftBy:          fieldsABC | fieldBits | fieldArithmetic,
+	machine.OpShiftByModulo:    fieldsABC | fieldBits | fieldArithmetic,
 	machine.OpMulHigh:          fieldsABC | fieldBits,
 	machine.OpCarryBit:         fieldsABC | fieldBits | fieldArithmetic | fieldCarryMode,
 	machine.OpWordCarry:        fieldsABC | fieldD | fieldE | fieldBits | fieldArithmetic | fieldCarryMode,

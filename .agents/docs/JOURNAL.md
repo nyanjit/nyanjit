@@ -16097,3 +16097,46 @@ legalizer, the whole-program legalizer, the source expansion's rows or
 guard, the binding path and the validation. The Stream legalizer was
 missed at first and found by the Stream path; dropping the source
 expansion's guard survived until every function ran on the bound path.
+
+## 2026-12-23 — Shifts by masked counts
+
+nyancc asked for variable shifts whose count is `n & 63` (or `& 31`) to drop
+the saturation guard every shift by a count carries (IR shifts give 0 or the
+sign fill for counts of the width or more). On arm64 `v >> (n & 63)` was
+UBFX, AND, CMP, LSRV, CSEL; nyancc measured the guards at 3.6% of zlib
+inflate_fast cycles. No target method or machine opcode could express an
+unguarded shift: ShiftBy saturates shifts and reduces only rotates.
+
+The user approved new API for all six targets: machine.OpShiftByModulo
+(count modulo Bits) and ShiftByModulo on the arm64, amd64, riscv64 and
+loong64 assemblers; ppc64 and 386 take the opcode through their
+machine.Instruction paths. Rejected: an IR opcode for C's masked shifts,
+which would move the proof to every front end, and starting with arm64 and
+amd64 only.
+
+At record time the baseline engine (both tiers) marks a shift whose count
+is an And with a constant below the width, through unsigned casts, which
+keep the bound. A mask of exactly width-1 at 32 or 64 bits, with the And
+and its casts in the block, is also skipped: the shift reads the unmasked
+value, and the And dies when nothing else reads it. The mark travels in
+the record's imm and the pkOp's d, since 386 uses the pkOp's imm for a
+spill slot. The SSA pipeline keeps the saturating form. `v >> (n & 63)` is
+now UBFM and LSRV on arm64 (the UBFM is the C ABI extension of the 32-bit
+parameter), and the guard is gone from all six targets' listings;
+`n & 127` and unmasked counts keep it.
+
+TestMaskedShiftCounts checks 192 shapes (three shifts, four widths, four
+masks, two count widths, with and without another use of the And) at 858
+inputs on both tiers; TestMaskedShiftListings checks the listings on every
+target; TestModuloShiftPlans forces the modulo form (WithModuloShifts) to
+run each target's plan at counts up to three times the width, which the
+engine never emits. Each passed natively, under QEMU for the other five
+targets (ppc64le on POWER10 and POWER8, amd64 with and without BMI2) and
+with forced SSA, where the listing and plan tests skip the optimized
+tier, which keeps the saturating form there. Mutants of the analysis (off, no width bound, rewriting
+any mask, no casts) and of the arm64 plan (width, narrow, sign extension,
+mask) each fail a test, the last only once TestModuloShiftPlans existed:
+the engine never gives a narrow modulo shift a count of the width or more.
+Narrow results are widened inside the tested function, since masking a
+narrow result in the harness hid a missing zero-extension. Not
+benchmarked: nyancc will time its codecs.

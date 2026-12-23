@@ -62,6 +62,17 @@ bits above the machine's masked count field. Arithmetic right shifts saturate to
 sign fill. Rotates reduce the count modulo the logical width. Narrow rotations
 repeat the source pattern when the ISA has a wider native rotation.
 
+When the count is an `And` with a constant below the logical width, possibly
+widened by unsigned casts, the baseline engine (both tiers) uses
+`machine.OpShiftByModulo`, which takes the count modulo the width and needs no
+saturation: one LSLV/LSRV/ASRV on arm64, `SHL/SHR/SAR r, CL` or BMI2
+SHLX/SHRX/SARX on amd64, SLL/SRL/SRA (W forms at 32 bits) on riscv64 and
+loong64, an `rldicl` mask and the native shift on ppc64le, and on 386 the
+32-bit crossing without the overflow branches. 8- and 16-bit shifts mask the
+count first. A mask of exactly width-1 at 32 or 64 bits is not emitted when
+nothing else reads it, since the shift reads only the count's low bits. A wider
+mask, such as `n & 127` on a 64-bit shift, keeps the saturating form.
+
 amd64 instruction-local CL/RAX/RDX/R11 constraints relocate live values or spill
 through the allocator. R10's workspace role is preserved. On 386, paired shifts
 load their fixed operands from scheduler-managed homes or incoming argument

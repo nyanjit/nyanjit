@@ -182,6 +182,9 @@ arithmetic with an r0 source continues to use `addic` instead of `addi`.
 | `OpShiftBy` | `A=3 B=4 C=5 Bits=8 Arith=OpRotateLeft` | 20 | 8/16 bits replicate the value into r12 with `rlwimi`. |
 | `OpShiftBy` | `A=3 B=4 C=5 Bits=12 Arith=OpShiftLeft` | rejected | Bits must be 8, 16, 32 or 64 (0 means 64). |
 | `OpShiftBy` | `A=3 B=4 C=5 Bits=64 Arith=OpAdd` | rejected | Shift and rotate opcodes only. |
+| `OpShiftByModulo` | `A=3 B=4 C=5 Bits=64 Arith=OpShiftLeft` | 8 | Count C modulo Bits: `rldicl r11, C, 0, 64-log2(Bits)`, then `sld` (`srd`, `srad`; `slw`, `srw`, `sraw` at 32). CR0 is unchanged. A may alias B or C. |
+| `OpShiftByModulo` | `A=3 B=4 C=5 Bits=32 Arith=OpShiftRight` | 12 | Widths below 64 zero-extend the result (`clrldi`). |
+| `OpShiftByModulo` | `A=3 B=4 C=5 Bits=16 Arith=OpShiftRightArithmetic` | 16 | 8/16-bit arithmetic shifts sign-extend into r12 first and use `srad`. |
 | `OpScaled` | `A=0 B=1 C=2 Imm=4 Bits=64 SignedIndex` | unsupported | SignedIndex requires arm64. |
 | `OpScaled` | `A=3 B=4 C=5 Imm=1` | 4 | A = B + C*Imm + Disp. With Imm=1 and Disp=0 it is one `add`. |
 | `OpScaled` | `A=3 B=4 C=5 Imm=8` | 8 | A power-of-two scale uses `sldi r11`. |

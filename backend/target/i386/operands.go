@@ -99,6 +99,7 @@ var operandFields = [...]operandField{
 	machine.OpFloatUnary:       fieldsAB | fieldHighB | fieldBits | fieldArithmetic,
 	machine.OpSetCount:         fieldA,
 	machine.OpShiftBy:          fieldsABC | fieldHighA | fieldHighB | fieldHighC | fieldBits | fieldArithmetic,
+	machine.OpShiftByModulo:    fieldsABC | fieldHighA | fieldHighB | fieldHighC | fieldBits | fieldArithmetic,
 	machine.OpMulHigh:          fieldsABC | fieldBits,
 	machine.OpCarryBit:         fieldsABC | fieldBits | fieldArithmetic | fieldCarryMode,
 	machine.OpWordCarry:        fieldsABC | fieldD | fieldE | fieldBits | fieldArithmetic | fieldCarryMode,

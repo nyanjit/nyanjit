@@ -77,6 +77,7 @@ type arm64Encoder interface {
 	MulHighSigned(uint8, backend.Register, backend.Register, backend.Register)
 	WordCarry(machine.Instruction)
 	ShiftBy(op.Opcode, uint8, backend.Register, backend.Register, backend.Register)
+	ShiftByModulo(op.Opcode, uint8, backend.Register, backend.Register, backend.Register)
 	CountZeros(op.Opcode, uint8, backend.Register, backend.Register)
 	OnesCount(uint8, backend.Register, backend.Register)
 	CompareImmediate(backend.Register, int64)
@@ -254,6 +255,7 @@ func (x arm64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]in
 		return nil
 	}
 	p := bPhys{k: pkOp, sub: uint8(r.op), w: r.bits, a: dst, b: src[0], c: src[1], d: src[2], imm: r.imm}
+	moduloShift(r, &p)
 	switch r.op {
 	case ir.OpAddScaled:
 		if p.w == 64 && p.d == 0 && p.b != arm64X16 && p.c != arm64X16 && e.optimizeARM64() {
@@ -906,7 +908,11 @@ func arm64EncodeOp(a arm64Encoder, p *bPhys) error {
 		a.Binary(op.OpOr, 32, d, d, x17)
 		a.Narrow(d, d, w)
 	case ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy:
-		a.ShiftBy(arm64ShiftBy[o], w, d, s0, s1)
+		if p.d == bModuloShift {
+			a.ShiftByModulo(arm64ShiftBy[o], w, d, s0, s1)
+		} else {
+			a.ShiftBy(arm64ShiftBy[o], w, d, s0, s1)
+		}
 	case ir.OpCastUnsigned:
 		if w >= uint8(p.d) {
 			a.Move(d, s0)

@@ -401,6 +401,11 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 			return 0
 		}
 		return len(shiftByPlan(ins.Arithmetic, ins.Bits, ins.A, ins.B, ins.C, false)) * 4
+	case machine.OpShiftByModulo:
+		if !validRegister(xn, uint32(ins.C)) {
+			return 0
+		}
+		return len(shiftByModuloPlan(ins.Arithmetic, ins.Bits, ins.A, ins.B, ins.C, false)) * 4
 	case machine.OpConst:
 		return immediateCount(ins.Imm) * 4
 	case machine.OpCallSymbol:
@@ -494,7 +499,7 @@ func ImplicitWrites(ins machine.Instruction) []backend.Register {
 	// Other operations have no implicit arithmetic temporaries, regardless of
 	// operand validity. Avoid validating instructions whose result is always nil.
 	switch ins.Op {
-	case machine.OpLiteralLoad, machine.OpShiftBy, machine.OpCountZeros, machine.OpCarryBit, machine.OpWordCarry, machine.OpDivide, machine.OpMulHighSigned, machine.OpAtomic:
+	case machine.OpLiteralLoad, machine.OpShiftBy, machine.OpShiftByModulo, machine.OpCountZeros, machine.OpCarryBit, machine.OpWordCarry, machine.OpDivide, machine.OpMulHighSigned, machine.OpAtomic:
 	case machine.OpVector:
 		// A shuffle longer than one instruction builds its TBL table from X16.
 		if ins.Arithmetic == op.OpVShuffle && VectorSize(ins, abi.StackNoUse, 0) > 4 {
@@ -543,6 +548,8 @@ func ImplicitWrites(ins machine.Instruction) []backend.Register {
 		}
 	case machine.OpShiftBy:
 		plan = shiftByPlan(ins.Arithmetic, ins.Bits, ins.A, ins.B, ins.C, false)
+	case machine.OpShiftByModulo:
+		plan = shiftByModuloPlan(ins.Arithmetic, ins.Bits, ins.A, ins.B, ins.C, false)
 	case machine.OpCountZeros:
 		plan = countZerosPlan(ins.Arithmetic, ins.Bits, ins.A, ins.B, false)
 	case machine.OpDivide:

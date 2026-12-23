@@ -177,6 +177,12 @@ func PhysicalSizeWithCPU(ins machine.Instruction, stack abi.StackPractice, profi
 			size += len(i.code)
 		}
 		return size
+	case machine.OpShiftByModulo:
+		size := 0
+		for _, i := range shiftByModuloCPUPlan(ins.Arithmetic, ins.Bits, ins.A, ins.B, ins.C, profile, false) {
+			size += len(i.code)
+		}
+		return size
 	case machine.OpConst:
 		return ConstantSize(ins.A, ins.Imm)
 	case machine.OpCallSymbol:

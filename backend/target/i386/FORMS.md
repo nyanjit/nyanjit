@@ -146,6 +146,10 @@ This does not introduce an allocatable x87 or MMX register class.
 | `OpShiftBy` | `A=0 HighA=2 B=0 HighB=2 C=1 HighC=3 Bits=64 Arith=OpShiftLeft` | 60 | 64-bit shifts handle the counts below 32 and the counts of 32 or more separately. |
 | `OpShiftBy` | `A=0 HighA=2 B=0 HighB=2 C=1 HighC=3 Bits=64 Arith=OpRotateRight` | 39 | 64-bit rotates mask the count with 63. |
 | `OpShiftBy` | `A=8 B=0 C=1 Bits=32 Arith=OpShiftLeft` | rejected | The operands must still be GP registers. |
+| `OpShiftByModulo` | `A=0 B=0 C=1 Bits=32 Arith=OpShiftLeft` | 2 | Fixed registers as for `OpShiftBy`. The count is taken modulo Bits: SHL, SHR and SAR take CL modulo 32. |
+| `OpShiftByModulo` | `A=0 B=0 C=1 Bits=8 Arith=OpShiftRightArithmetic` | 14 | 8/16-bit forms add `and ECX, Bits-1` and the sign-extend and mask steps. |
+| `OpShiftByModulo` | `A=0 HighA=2 B=0 HighB=2 C=1 HighC=3 Bits=64 Arith=OpShiftRight` | 31 | `and ECX, 63`, then the 32-bit crossing of `OpShiftBy` without its overflow branches. |
+| `OpShiftByModulo` | `A=0 B=0 C=1 Bits=32 Arith=OpRotateLeft` | rejected | Arith must be a shift. |
 
 ## Wide multiply and carries
 

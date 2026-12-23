@@ -150,6 +150,7 @@ func (x riscv64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]
 		return nil
 	}
 	p := bPhys{k: pkOp, sub: uint8(r.op), w: r.bits, a: dst, b: src[0], c: src[1], d: src[2], imm: r.imm}
+	moduloShift(r, &p)
 	switch r.op {
 	case ir.OpCastUnsigned, ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned, ir.OpFCompare:
 		p.d = int8(e.sourceBits(r))
@@ -739,7 +740,11 @@ func rvEncodeOp(st *riscv64EmitState, a *targetriscv64.ByteAssembler, p *bPhys, 
 			rvNarrow(a, d, d, w)
 		}
 	case ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy, ir.OpRotateLeftBy, ir.OpRotateRightBy:
-		a.ShiftBy(rvShiftBy[o], w, d, s0, s1)
+		if p.d == bModuloShift {
+			a.ShiftByModulo(rvShiftBy[o], w, d, s0, s1)
+		} else {
+			a.ShiftBy(rvShiftBy[o], w, d, s0, s1)
+		}
 	case ir.OpCastUnsigned:
 		if w >= uint8(p.d) {
 			a.Move(d, s0)

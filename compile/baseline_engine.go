@@ -43,6 +43,15 @@ const bOpCopy ir.Opcode = 250
 // cast or an extension.
 const bFoldedConst = 255
 
+// bModuloCount in the imm of a shift by a count (OpShiftLeftBy,
+// OpShiftRightBy, OpShiftRightArithmeticBy) lets it take the count modulo
+// its width: moduloCount proved the count below the width.
+const bModuloCount = 1
+
+// moduloShifts marks every shift by a count bModuloCount, for tests of the
+// targets' modulo shifts at counts of the width or more.
+var moduloShifts = false
+
 // Record flags.
 const (
 	rfAligned  uint8 = 1 << iota
@@ -1121,6 +1130,10 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		if !e.options.Harden {
 			e.maskedExtension(r, b)
 		}
+	case ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy:
+		if !e.options.Harden {
+			e.moduloCount(r, b)
+		}
 	case ir.OpCompare:
 		if r.bits == 64 && !e.options.Harden {
 			e.wordValueCompare(r, b)
@@ -1508,6 +1521,48 @@ func (e *baselineEngine) maskedExtension(r *bRec, b int32) {
 			r.a = x.a
 		default:
 			r.b = x.a
+		}
+		return
+	}
+}
+
+// moduloCount marks r, a shift in block b, bModuloCount when its count is an
+// And with a constant of at most r.bits-1, possibly through unsigned casts,
+// which keep a value at most the constant: the shift then cannot saturate.
+// A mask of exactly r.bits-1 at 32 or 64 bits, with the And and its casts
+// in this block, is skipped as well: a shift modulo the width reads only the
+// count's low bits, so r reads the unmasked value, and the And dies when
+// nothing else reads it.
+func (e *baselineEngine) moduloCount(r *bRec, b int32) {
+	if moduloShifts {
+		r.imm = bModuloCount
+		return
+	}
+	x, local := r.b, true
+	for int(x) < len(e.recs) && e.recs[x].op == ir.OpCastUnsigned {
+		local = local && e.vblock[x] == uint32(b)
+		x = e.recs[x].a
+	}
+	if int(x) >= len(e.recs) || e.recs[x].op != ir.OpAnd {
+		return
+	}
+	m := &e.recs[x]
+	local = local && e.vblock[x] == uint32(b)
+	for _, pair := range [2][2]uint32{{m.a, m.b}, {m.b, m.a}} {
+		v, c := pair[0], pair[1]
+		if int(c) >= len(e.recs) || e.recs[c].op != ir.OpConst || e.recs[c].fl&rfSymbol != 0 {
+			continue
+		}
+		mask := e.recs[c].imm
+		if m.bits < 64 {
+			mask &= 1<<m.bits - 1
+		}
+		if mask >= uint64(r.bits) {
+			continue
+		}
+		r.imm = bModuloCount
+		if local && mask == uint64(r.bits)-1 && (r.bits == 32 || r.bits == 64) {
+			r.b = v
 		}
 		return
 	}

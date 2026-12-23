@@ -168,6 +168,11 @@ reject 31 with an `overlaid register` error naming the `xn` field.
 | `OpShiftBy` | `A=0 B=1 C=2 Bits=64 Arith=OpRotateLeft` | 8 | NEG X17, then RORV. Clobbers X17. |
 | `OpShiftBy` | `A=0 B=1 C=2 Bits=8 Arith=OpRotateLeft` | 24 | Below 32, the value is replicated into W16 (a MOV plus one ORR per doubling) and narrowed after the rotate. Clobbers X16 and X17. |
 | `OpShiftBy` | `A=0 B=1 C=2 Bits=24 Arith=OpShiftLeft` | rejected | Bits must be 8, 16, 32 or 64. |
+| `OpShiftByModulo` | `A=0 B=1 C=2 Bits=64 Arith=OpShiftLeft` | 4 | A = B shifted by register C modulo Bits. LSLV (LSRV, ASRV), which takes the count modulo 64. Flags are unchanged. A may alias B or C. |
+| `OpShiftByModulo` | `A=0 B=1 C=2 Bits=32 Arith=OpShiftRightArithmetic` | 4 | The W form takes the count modulo 32 and zero-extends the result. |
+| `OpShiftByModulo` | `A=0 B=1 C=2 Bits=8 Arith=OpShiftRightArithmetic` | 16 | Below 32, `AND W17, C, #Bits-1` masks the count; arithmetic shifts sign-extend into X16 first, and shifts other than a logical right one narrow the result. Clobbers X16 and X17. |
+| `OpShiftByModulo` | `A=0 B=1 C=2 Bits=16 Arith=OpShiftRight` | 8 | B must be zero-extended. |
+| `OpShiftByModulo` | `A=0 B=1 C=2 Bits=64 Arith=OpRotateLeft` | rejected | Arith must be a shift. |
 
 ## Selects
 

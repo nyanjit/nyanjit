@@ -73,3 +73,54 @@ func (p *expansion) shiftBy(operation op.Opcode, width uint8, dst, source, count
 	p.emit(Instruction{Op: native, A: dst, B: source, C: 11})
 	return p.narrow(dst, dst, width)
 }
+
+// shiftByModulo shifts by count modulo width. POWER shifts read one count
+// bit more than modulo needs, so the count is masked into R11 first; a
+// narrow shift uses the doubleword form on a zero- or sign-extended source.
+func (p *expansion) shiftByModulo(operation op.Opcode, width uint8, dst, source, count backend.Register) error {
+	if width == 0 {
+		width = 64
+	}
+	var keep uint8
+	switch width {
+	case 64:
+		keep = 6
+	case 32:
+		keep = 5
+	case 16:
+		keep = 4
+	case 8:
+		keep = 3
+	default:
+		return machine.ErrUnsupportedOperation
+	}
+	var native Opcode
+	switch operation {
+	case op.OpShiftLeft:
+		native = Sld
+		if width == 32 {
+			native = Slw
+		}
+	case op.OpShiftRight:
+		native = Srd
+		if width == 32 {
+			native = Srw
+		}
+	case op.OpShiftRightArithmetic:
+		native = Srad
+		if width == 32 {
+			native = Sraw
+		}
+	default:
+		return machine.ErrUnsupportedOperation
+	}
+	p.emit(Instruction{Op: Rldicl, A: 11, B: count, Shift: 0, Mask: 64 - keep})
+	if operation == op.OpShiftRightArithmetic && width < 32 {
+		if err := p.signExtend(12, source, width); err != nil {
+			return err
+		}
+		source = 12
+	}
+	p.emit(Instruction{Op: native, A: dst, B: source, C: 11})
+	return p.narrow(dst, dst, width)
+}
