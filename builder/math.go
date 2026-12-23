@@ -180,8 +180,12 @@ func (b *Builder) expandMath(expand func(*mathEmitter) Value) (result Value, err
 }
 
 // mathEmitter appends binary64 operations and stops the expansion at the
-// first construction error.
-type mathEmitter struct{ b *Builder }
+// first construction error. quiet emits the variant for compile.MathNaNQuiet,
+// whose NaN results are quiet (special).
+type mathEmitter struct {
+	b     *Builder
+	quiet bool
+}
 
 const (
 	signBit  = uint64(1) << 63
@@ -256,6 +260,15 @@ func (m *mathEmitter) abs(x Value) Value   { return m.andc(x, absMask) }
 func (m *mathEmitter) sign(x Value) Value  { return m.shr(x, 63) }
 func (m *mathEmitter) isNaN(x Value) Value { return m.gtc(m.abs(x), infBits) }
 func (m *mathEmitter) isInf(x Value) Value { return m.eqc(m.abs(x), infBits) }
+
+// special is x returned on a special-value path: unchanged, as Go's math
+// does, or as x + x, which keeps zeros and infinities and quiets a NaN.
+func (m *mathEmitter) special(x Value) Value {
+	if m.quiet {
+		return m.fadd(x, x)
+	}
+	return x
+}
 func (m *mathEmitter) withSign(x, s Value) Value {
 	return m.or(x, m.shl(s, 63))
 }

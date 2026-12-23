@@ -171,7 +171,7 @@ func lowerSSA(t Target, program ir.Input, f Func) (*Unit, error) {
 	// Expand portable math before any SSA rewrite or symbol binding.
 	if hasMath {
 		q := resolved.Clone()
-		if err := expandMathSource(q); err != nil {
+		if err := expandMathSource(q, f.MathNaN); err != nil {
 			return nil, err
 		}
 		resolved, err = ir.SealOwned(q)
@@ -181,7 +181,7 @@ func lowerSSA(t Target, program ir.Input, f Func) (*Unit, error) {
 	}
 	program = forwardIdentityCasts(foldConstExtensions(resolved))
 	if len(f.Constants) != 0 {
-		bound, err := bindSymbols(program, f.Constants, pointerBits)
+		bound, err := bindSymbols(program, f.Constants, pointerBits, f.MathNaN)
 		if err != nil {
 			return nil, err
 		}
@@ -410,7 +410,7 @@ func (u *Unit) RegisterScopes() ([]ScopeRegisterUsage, error) {
 			return nil, err
 		}
 		if len(u.baseline.constants) != 0 {
-			bound, err := bindSymbols(program, u.baseline.constants, architecturePointerBits(u.baseline.architecture))
+			bound, err := bindSymbols(program, u.baseline.constants, architecturePointerBits(u.baseline.architecture), u.options.MathNaN)
 			if err != nil {
 				return nil, err
 			}

@@ -77,7 +77,7 @@ func TestHyperbolicRecipes(t *testing.T) {
 }
 
 func TestLazyMathPlans(t *testing.T) {
-	var cache mathPlanCache
+	cache := mathPlanCache{graph: mathPlans.graph}
 	for _, bad := range []intrinsic.ID{0, intrinsic.FNeg, intrinsic.FSin | 1<<63} {
 		if _, err := cache.get(bad); !errors.Is(err, ErrInvalidFunction) {
 			t.Fatalf("%v: %v", bad, err)
@@ -94,7 +94,7 @@ func TestLazyMathPlans(t *testing.T) {
 	}
 	group.Wait()
 	for id := intrinsic.FSin; id <= intrinsic.FHypot; id++ {
-		if id != intrinsic.FCeil && cache[id-intrinsic.FSin].rows != nil {
+		if id != intrinsic.FCeil && cache.slots[id-intrinsic.FSin].rows != nil {
 			t.Fatalf("FCeil warmed %v", id)
 		}
 	}

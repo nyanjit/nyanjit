@@ -271,7 +271,7 @@ func (e *Emitter) EmitAssembly(t Target, f Func) (string, error) {
 }
 
 func (e *Emitter) emitterOptions(t Target, f Func) (compileOptions, error) {
-	if t == nil || t.resolved() == nil || len(f.Constants) != 0 || f.LateBlockSearchDepth < 0 ||
+	if t == nil || t.resolved() == nil || len(f.Constants) != 0 || f.LateBlockSearchDepth < 0 || f.MathNaN > MathNaNQuiet ||
 		f.Context != ContextNative && f.Context != ContextGoManaged {
 		return compileOptions{}, ErrInvalidFunction
 	}

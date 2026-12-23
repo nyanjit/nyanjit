@@ -14,6 +14,7 @@ var (
 	HostBackend       = hostBackend
 	PinCompileScratch = pinCompileScratch
 	AssertUnitOffsets = assertUnitOffsets
+	MathTableAddress  = mathTableAddress
 
 	CheckGiantTinyScratchAlternation              = checkGiantTinyScratchAlternation
 	CheckSealedLoweringBorrowsFactsWithoutCloning = checkSealedLoweringBorrowsFactsWithoutCloning

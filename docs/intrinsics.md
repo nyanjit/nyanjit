@@ -25,6 +25,13 @@ Each name below is both a Builder method and a constant in the intrinsic package
 
 The rounding functions preserve the sign of zero and return a quiet NaN for a signaling NaN input. NaN payloads and signs can vary by target.
 
+#### NaN rules
+
+`compile.Func.MathNaN` chooses what these functions do with a signaling NaN. Both rules give the same results for every other input, including quiet NaNs, signed zeros and subnormals.
+
+- `compile.MathNaNGo`, the zero value, gives the results of Go's `math` package. At binary64, FSin, FTan, FAsinh, FExp, FExp2, FExpm1, FLog, FLog2, FLog1p and FCbrt can return a signaling NaN input unchanged, as can FPow(x, 1). FPow(x, ±0) and FPow(1, y) are 1, and FHypot(±Inf, y) and FHypot(y, ±Inf) are +Inf, for any NaN. Binary32 inputs widen to binary64, which quiets them, so the other binary32 results are quiet.
+- `compile.MathNaNQuiet` follows IEEE 754, and C with `FE_SNANS_ALWAYS_SIGNAL`: every NaN result is quiet, and a signaling NaN operand of FPow or FHypot gives a quiet NaN in the cases above, while a quiet NaN still gives 1 or +Inf. It adds 1 to 8 instructions to the binary64 functions that would return their input, and about 18 to 40 to FPow and FHypot at either width (up to 88 on 386 at binary64), which test their operands for a signaling NaN before widening.
+
 The randomized binary64 unary math tests allow up to 4 ulp relative to
 Go math. They exclude Acos inputs with absolute value above 0.9 and
 Log2 inputs within 0.25 of 1 to avoid cancellation in the reference.

@@ -357,6 +357,7 @@ func (t *resolvedTarget) options(f Func) compileOptions {
 		external: f.Context == ContextExternal, ZeroExtendedNarrow: f.ZeroExtendedNarrow,
 		minJumpTableRanges:      int16(min(f.MinJumpTableRanges, ir.MaxPredicateNodes+1)),
 		SkipDeadVarInitializers: f.SkipDeadVarInitializers, LateBlockSearchDepth: uint8(min(f.LateBlockSearchDepth, 255)),
+		MathNaN: f.MathNaN,
 	}
 }
 
@@ -381,6 +382,8 @@ type compileOptions struct {
 	ZeroExtendedNarrow bool
 	// SkipDeadVarInitializers is Func.SkipDeadVarInitializers.
 	SkipDeadVarInitializers bool
+	// MathNaN is Func.MathNaN.
+	MathNaN MathNaN
 	// Floats is the float passing of the entry Signature (setEntry).
 	Floats floatPassing
 	// signature is the entry's Signature with nil lists derived, which the
@@ -419,8 +422,25 @@ func (f Func) checkSwitchOptions() error {
 	if f.MinJumpTableRanges < -1 || f.MinValueTableCases < -1 {
 		return fmt.Errorf("switch table thresholds must be at least -1: %w", ErrInvalidFunction)
 	}
+	if f.MathNaN > MathNaNQuiet {
+		return fmt.Errorf("unknown math NaN rules %d: %w", f.MathNaN, ErrInvalidFunction)
+	}
 	return nil
 }
+
+// MathNaN selects the NaN rules of the portable math functions.
+type MathNaN uint8
+
+const (
+	// MathNaNGo gives the results of Go's math package. A function may
+	// return a signaling NaN input unchanged; Pow(x, ±0) and Pow(1, y)
+	// are 1 and Hypot(±Inf, y) is +Inf for every NaN.
+	MathNaNGo MathNaN = iota
+	// MathNaNQuiet follows IEEE 754 and C's FE_SNANS_ALWAYS_SIGNAL: every
+	// NaN result is quiet, and a signaling NaN operand gives a quiet NaN
+	// in the Pow and Hypot cases above.
+	MathNaNQuiet
+)
 
 // Func describes how one function is entered and what it may do.
 type Func struct {
@@ -506,6 +526,9 @@ type Func struct {
 	// CallEffect sets ZeroExtendedNarrow does; other upper bits make the
 	// function's behavior undefined.
 	ZeroExtendedNarrow bool
+	// MathNaN selects the NaN rules of the portable math functions
+	// (docs/intrinsics.md). The zero value, MathNaNGo, gives Go's results.
+	MathNaN MathNaN
 }
 
 // StackPolicy says where a function may keep spills and call frames.

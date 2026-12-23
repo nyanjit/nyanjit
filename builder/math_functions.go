@@ -86,7 +86,7 @@ func (m *mathEmitter) expLimits(x Value, overflow, underflow float64, expand fun
 	r := expand(m.sel(m.or(nan, m.or(over, under)), m.f(0), x))
 	r = m.sel(under, m.f(0), r)
 	r = m.sel(over, m.c(infBits), r)
-	return m.sel(nan, x, r)
+	return m.sel(nan, m.special(x), r)
 }
 
 func (m *mathEmitter) exp(x Value) Value {
@@ -146,7 +146,7 @@ func (m *mathEmitter) expm1(x Value) Value {
 	r = m.sel(m.ltc(ax, 0x3c90000000000000), x, r)
 	r = m.sel(toMinusOne, m.f(-1), r)
 	r = m.sel(toInf, m.c(infBits), r)
-	return m.sel(nan, x, r)
+	return m.sel(nan, m.special(x), r)
 }
 
 // Logarithms.
@@ -183,7 +183,7 @@ func (m *mathEmitter) logSpecial(x, r Value) Value {
 	zero := m.isZero(ax)
 	r = m.sel(zero, m.c(infBits|signBit), r)
 	r = m.sel(m.and(s, m.not(zero)), m.c(nanBits), r)
-	return m.sel(m.and(m.not(s), m.gtc(ax, infBits-1)), x, r)
+	return m.sel(m.and(m.not(s), m.gtc(ax, infBits-1)), m.special(x), r)
 }
 
 func (m *mathEmitter) log(x Value) Value { return m.logSpecial(x, m.logFinite(x)) }
@@ -214,7 +214,7 @@ func (m *mathEmitter) log1p(x Value) Value {
 	r := m.log1pOf(x, u, m.logFinite(u))
 	r = m.sel(m.eqc(x, oneBits|signBit), m.c(infBits|signBit), r)
 	r = m.sel(m.and(s, m.gtc(ax, oneBits)), m.c(nanBits), r)
-	return m.sel(m.or(m.isNaN(x), m.eqc(x, infBits)), x, r)
+	return m.sel(m.or(m.isNaN(x), m.eqc(x, infBits)), m.special(x), r)
 }
 
 // Powers and roots.
@@ -239,7 +239,7 @@ func (m *mathEmitter) cbrt(x Value) Value {
 	w := m.fadd(t, t)
 	r = m.fdiv(m.fsub(r, t), m.fadd(w, r))
 	t = m.or(m.fadd(t, m.fmul(t, r)), m.andc(x, signBit))
-	return m.sel(m.or(m.isZero(ax), m.not(m.ltc(ax, infBits))), x, t)
+	return m.sel(m.or(m.isZero(ax), m.not(m.ltc(ax, infBits))), m.special(x), t)
 }
 
 func (m *mathEmitter) hypot(p, q Value) Value {
@@ -303,7 +303,7 @@ func (m *mathEmitter) asinh(x Value) Value {
 	r := m.sel(overTwo, m.fadd(l, m.sel(large, m.f(math.Ln2), m.f(0))), m.log1pOf(y, u, l))
 	r = m.sel(m.ltc(ax, math.Float64bits(1.0/(1<<28))), ax, r)
 	r = m.or(r, m.andc(x, signBit))
-	return m.sel(m.not(m.ltc(ax, infBits)), x, r)
+	return m.sel(m.not(m.ltc(ax, infBits)), m.special(x), r)
 }
 
 func (m *mathEmitter) acosh(x Value) Value {
@@ -416,7 +416,7 @@ func (m *mathEmitter) sin(x Value) Value {
 	zz := m.fmul(z, z)
 	useCos := m.xor(m.andc(j, 1), m.shr(j, 1))
 	r := m.xor(m.sel(useCos, m.cosPoly(zz), m.sinPoly(z, zz)), m.shl(negative, 63))
-	r = m.sel(m.or(m.isZero(ax), m.isNaN(x)), x, r)
+	r = m.sel(m.or(m.isZero(ax), m.isNaN(x)), m.special(x), r)
 	return m.sel(m.eqc(ax, infBits), m.c(nanBits), r)
 }
 
@@ -441,7 +441,7 @@ func (m *mathEmitter) tan(x Value) Value {
 	y := m.sel(m.gtc(zz, math.Float64bits(1e-14)), m.fadd(z, m.fmul(z, m.fdiv(m.fmul(zz, p), q))), z)
 	y = m.sel(m.andc(j, 2), m.fdiv(m.f(-1), y), y)
 	r := m.xor(y, m.andc(x, signBit))
-	r = m.sel(m.or(m.isZero(ax), m.isNaN(x)), x, r)
+	r = m.sel(m.or(m.isZero(ax), m.isNaN(x)), m.special(x), r)
 	return m.sel(m.eqc(ax, infBits), m.c(nanBits), r)
 }
 

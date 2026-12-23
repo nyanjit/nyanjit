@@ -2,6 +2,7 @@ package compile
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 
@@ -88,31 +89,75 @@ func (g mathGraph) flatten(root intrinsic.ID) ([]mathRow, error) {
 
 // A first call prepares only its own dependency tree. Child visits stay
 // inside flatten so cycles cannot reenter a sync.Once or reset the budget.
-type mathPlanCache [intrinsic.FHypot - intrinsic.FSin + 1]struct {
-	once sync.Once
-	rows []mathRow
-	err  error
+type mathPlanCache struct {
+	graph func() mathGraph
+	slots [intrinsic.FHypot - intrinsic.FSin + 1]struct {
+		once sync.Once
+		rows []mathRow
+		err  error
+	}
 }
 
 func (c *mathPlanCache) get(id intrinsic.ID) ([]mathRow, error) {
 	index := id - intrinsic.FSin
-	if index >= intrinsic.ID(len(c)) {
+	if index >= intrinsic.ID(len(c.slots)) {
 		return nil, ErrInvalidFunction
 	}
-	slot := &c[index]
+	slot := &c.slots[index]
 	slot.once.Do(func() {
-		recipe := mathRecipes[id]
+		g := c.graph()
+		recipe := g[id]
 		// Generated leaf rows already use the caller-independent numbering.
 		if len(recipe) > 0 && len(recipe) <= maxMathRows-mathArity(id)-1 && !slices.ContainsFunc(recipe, func(i mathRow) bool { return i.op == ir.OpIntrinsic }) {
 			slot.rows = recipe
 			return
 		}
-		slot.rows, slot.err = mathRecipes.flatten(id)
+		slot.rows, slot.err = g.flatten(id)
 	})
 	return slot.rows, slot.err
 }
 
-var mathPlans mathPlanCache
+var (
+	mathPlans = mathPlanCache{graph: func() mathGraph { return mathRecipes }}
+	// mathQuietPlans use the MathNaNQuiet variants, children included.
+	mathQuietPlans = mathPlanCache{graph: sync.OnceValue(func() mathGraph {
+		g := maps.Clone(mathRecipes)
+		maps.Copy(g, mathQuietRecipes)
+		return g
+	})}
+)
+
+// mathPlan returns the rows expanding a math call of width bits under the
+// NaN rules mode. A binary32 input widens to a quiet NaN, so only binary64
+// calls need the quiet variants.
+func mathPlan(id intrinsic.ID, bits uint8, mode MathNaN) ([]mathRow, error) {
+	if mode == MathNaNQuiet && bits == 64 {
+		return mathQuietPlans.get(id)
+	}
+	return mathPlans.get(id)
+}
+
+// mathGuarded reports whether a call ends with the signaling-NaN guard of
+// appendMathGuard: under MathNaNQuiet, Pow and Hypot have results that
+// ignore a quiet NaN operand, and a widened binary32 operand is quiet.
+func mathGuarded(id intrinsic.ID, mode MathNaN) bool {
+	return mode == MathNaNQuiet && (id == intrinsic.FPow || id == intrinsic.FHypot)
+}
+
+// mathGuardRows is the length of appendMathGuard's code for two operands.
+const mathGuardRows = 11
+
+// mathCallRows is the number of instructions appendMath emits for a call.
+func mathCallRows(id intrinsic.ID, rows []mathRow, args int, bits uint8, mode MathNaN) int {
+	n := len(rows)
+	if bits == 32 {
+		n += args + 1
+	}
+	if mathGuarded(id, mode) {
+		n += mathGuardRows
+	}
+	return n
+}
 
 func isMath(i *ir.Instruction) bool {
 	return i.Op == ir.OpIntrinsic && intrinsic.ID(i.Imm) >= intrinsic.FSin && intrinsic.ID(i.Imm) <= intrinsic.FHypot
@@ -142,7 +187,7 @@ func (l *vectorLegalizer) mathOperation(id int, i ir.Instruction) error {
 		}
 		args[k] = l.values[x].lanes[0]
 	}
-	rows, err := mathPlans.get(intrinsic.ID(i.Imm))
+	rows, err := mathPlan(intrinsic.ID(i.Imm), i.Bits, l.mathNaN)
 	if err != nil {
 		return err
 	}
@@ -152,6 +197,9 @@ func (l *vectorLegalizer) mathOperation(id int, i ir.Instruction) error {
 	}
 	start := len(l.out.Instructions)
 	appendMath(l.out, rows, args[:len(i.Args)], i.Bits)
+	if mathGuarded(intrinsic.ID(i.Imm), l.mathNaN) {
+		appendMathGuard(l.out, args[:len(i.Args)], i.Bits)
+	}
 	result := len(l.out.Instructions) - 1
 	l.values[id] = legalizedValue{lanes: l.lane(result)}
 	// Keep the original vector limit for unrelated operations. Each math
@@ -208,25 +256,51 @@ func appendMath(out *ir.Program, rows []mathRow, args []int, bits uint8) {
 	}
 }
 
+// appendMathGuard follows appendMath for a guarded call (mathGuarded). It
+// selects x + y, a quiet NaN, over the result, the last instruction, when x
+// or y is a signaling NaN, testing the operands at their source width. Without its
+// sign, a signaling NaN's pattern lies between infinity's, exclusive, and
+// the first quiet NaN's.
+func appendMathGuard(out *ir.Program, args []int, bits uint8) {
+	result := len(out.Instructions) - 1
+	emit := func(row ir.Instruction) int {
+		out.Instructions = append(out.Instructions, row)
+		return len(out.Instructions) - 1
+	}
+	inf, quiet := uint64(0x7ff0000000000000), uint64(1)<<51
+	if bits == 32 {
+		inf, quiet = 0x7f800000, 1<<22
+	}
+	low := emit(ir.Instruction{Op: ir.OpConst, Bits: bits, Imm: inf<<1 + 1})
+	span := emit(ir.Instruction{Op: ir.OpConst, Bits: bits, Imm: quiet<<1 - 1})
+	var signaling [2]int
+	for k, x := range args {
+		magnitude := emit(ir.Instruction{Op: ir.OpShiftLeft, Bits: bits, A: x, Imm: 1})
+		offset := emit(ir.Instruction{Op: ir.OpSub, Bits: bits, A: magnitude, B: low})
+		signaling[k] = emit(ir.Instruction{Op: ir.OpCompare, Bits: bits, A: offset, B: span, Imm: uint64(ir.BranchBelow)})
+	}
+	either := emit(ir.Instruction{Op: ir.OpOr, Bits: bits, A: signaling[0], B: signaling[1]})
+	quieted := emit(ir.Instruction{Op: ir.OpFAdd, Bits: bits, A: args[0], B: args[1]})
+	emit(ir.Instruction{Op: ir.OpSelect, Bits: bits, A: either, B: quieted, C: result})
+}
+
 // expandMathSource runs on an owned, validated program. Compute boundaries
 // before rewriting uses so even a non-layout-order edge maps correctly.
-func expandMathSource(p *ir.Program) error {
+func expandMathSource(p *ir.Program, mode MathNaN) error {
 	code := p.Instructions
 	boundary := make([]int, len(code)+1)
 	for k := range code {
 		n := 1
 		if isMath(&code[k]) {
-			rows, err := mathPlans.get(intrinsic.ID(code[k].Imm))
+			id := intrinsic.ID(code[k].Imm)
+			rows, err := mathPlan(id, code[k].Bits, mode)
 			if err != nil {
 				return err
 			}
-			n = len(rows)
-			if n == 0 {
+			if len(rows) == 0 {
 				return ErrInvalidFunction
 			}
-			if code[k].Bits == 32 {
-				n += len(code[k].Args) + 1
-			}
+			n = mathCallRows(id, rows, len(code[k].Args), code[k].Bits, mode)
 		}
 		boundary[k+1] = boundary[k] + n
 		if boundary[k+1] < boundary[k] {
@@ -262,8 +336,12 @@ func expandMathSource(p *ir.Program) error {
 	p.Instructions = make([]ir.Instruction, 0, boundary[len(code)])
 	for _, i := range code {
 		if isMath(&i) {
-			rows, _ := mathPlans.get(intrinsic.ID(i.Imm)) // checked in the boundary pass
+			id := intrinsic.ID(i.Imm)
+			rows, _ := mathPlan(id, i.Bits, mode) // checked in the boundary pass
 			appendMath(p, rows, i.Args, i.Bits)
+			if mathGuarded(id, mode) {
+				appendMathGuard(p, i.Args, i.Bits)
+			}
 		} else {
 			p.Instructions = append(p.Instructions, i)
 		}

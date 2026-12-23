@@ -75,6 +75,7 @@ type vectorLegalizer struct {
 	// multiply is native.
 	power10     bool
 	byteMemory  bool
+	mathNaN     MathNaN
 	info        VectorInfo
 	reports     []abi.VectorOperation
 	variableIDs [][]int
@@ -180,7 +181,7 @@ func legalizeVectorsWithStorage(source *ir.Program, options compileOptions, byte
 	indexes.values = indexes.values[:n]
 	indexes.boundary = indexes.boundary[:n+1]
 	defer indexes.release()
-	l := &vectorLegalizer{source: source, out: &ir.Program{Result: -1}, values: indexes.values, boundary: indexes.boundary, arch: arch, bits: bits, native: native, engine: engine, byteMemory: byteMemory, info: info}
+	l := &vectorLegalizer{source: source, out: &ir.Program{Result: -1}, values: indexes.values, boundary: indexes.boundary, arch: arch, bits: bits, native: native, engine: engine, byteMemory: byteMemory, info: info, mathNaN: options.MathNaN}
 	if cryptoEnabled && engine {
 		l.enableCrypto(options)
 	}

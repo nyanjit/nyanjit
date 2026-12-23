@@ -143,7 +143,7 @@ func (e *baselineEngine) startVectors(mathFirst bool) {
 		v.out.Instructions = make([]ir.Instruction, n, 4*n+256)
 	}
 	v.l.source, v.l.out = &v.source, &v.out
-	v.l.arch, v.l.bits, v.l.info = arch, bits, vectorInfo(options)
+	v.l.arch, v.l.bits, v.l.info, v.l.mathNaN = arch, bits, vectorInfo(options), options.MathNaN
 	if cryptoEnabled {
 		v.l.streamCrypto(e)
 	}

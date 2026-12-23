@@ -2983,9 +2983,11 @@ csel: a lead for if-conversion in the baseline engine.
 
 ### 2026-12-15 — Review follow-ups
 
-- [ ] Decide whether non-rounding scalar math recipes must quiet
+- [x] Decide whether non-rounding scalar math recipes must quiet
   signaling NaNs. Test the chosen behavior at both precisions, including
-  signed zero, subnormals and the existing rounding guarantees.
+  signed zero, subnormals and the existing rounding guarantees. Both:
+  compile.Func.MathNaN selects Go's results (the zero value) or quiet
+  NaNs (2026-12-23).
 - [x] Cover immediate selection, incoming ABI0 homes, provider-free
   builds, crypto interpretation and optimized dispatch regressions.
 

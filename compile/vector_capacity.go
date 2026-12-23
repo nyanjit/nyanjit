@@ -46,8 +46,8 @@ func (l *vectorLegalizer) instructionCapacity() int {
 			} else if isSign(ins) {
 				add(5)
 			} else if isMath(ins) {
-				rows, _ := mathPlans.get(intrinsic.ID(ins.Imm))
-				add(len(rows) + len(ins.Args) + 1)
+				rows, _ := mathPlan(intrinsic.ID(ins.Imm), ins.Bits, l.mathNaN)
+				add(mathCallRows(intrinsic.ID(ins.Imm), rows, len(ins.Args), 32, l.mathNaN))
 			} else if isCRC(ins) {
 				add(8 + 5*int(l.source.Instructions[ins.Args[1]].ValueType().LaneBits))
 			} else {

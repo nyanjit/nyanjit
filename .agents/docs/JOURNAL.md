@@ -16040,3 +16040,60 @@ its source.
 Each fix's test fails without it: the checker and engine "empty" cases,
 TestVariableNeedsEnteredRegion and the "capture" cross-check in
 TestUnmarkedScopeExits.
+
+## 2026-12-23 — NaN rules for the portable math functions
+
+The 2026-12-15 review left open whether math recipes must quiet a
+signaling NaN. There was no earlier decision on the functions: the only
+rule was docs/ir.md's "A NaN result is a quiet NaN" for IR operations. A
+raw-bit probe found the same results on all six targets and both tiers.
+At binary64, Sin, Tan, Asinh, Exp, Exp2, Expm1, Log and Log2 (positive
+sign), Log1p, Cbrt and Pow(x, 1) return a signaling NaN unchanged,
+because their special-value arms select the input bits. Binary32 inputs
+widen, which quiets them. Pow(sNaN, 0), Pow(1, sNaN) and Hypot(inf, sNaN)
+give 1, 1 and +Inf at both widths. Go's math package, which the recipes
+port, gives the same results, except that its Log2 and Log1p quiet.
+
+The user chose to support both, as both C and Go ABIs are: a new
+compile.Func.MathNaN with MathNaNGo, the zero value and the old
+behavior, and MathNaNQuiet, IEEE 754 and C with FE_SNANS_ALWAYS_SIGNAL.
+Rejected: deriving the rule from Func.ABI, a quiet default, quiet only,
+and a final subtraction of zero on every path (the review's candidate:
+work on every path, and FTZ flushes subnormal results).
+
+MathNaNQuiet uses generated quiet variants of ten binary64 recipes,
+whose special-value arms return x + x: exact for zeros and infinities,
+quiet for a NaN. Children follow the mode, so Log10 uses the quiet Log.
+Binary32 keeps the Go recipes. Pow and Hypot end with a guard at the
+source width, since widening loses a binary32 signaling NaN: shifting
+out the sign, an offset from infinity's pattern below the quiet bit's
+span is an unsigned compare per operand, and x + y replaces the result.
+An integer quiet-bit OR on the arms cost 3 to 10 instructions instead
+of 2 to 4, and a first guard built from shifts and subtractions 18 IR
+rows instead of 11.
+
+Go-mode listings are byte-identical to e8f9b36 for every function,
+width and tier on all six targets (672 listings). MathNaNQuiet adds 1 to
+8 instructions to the eleven changed binary64 functions (+0.1% to
++5.3%), 18 to 42 to Pow and Hypot (88 for binary64 on 386), which is
++2.4% to +4.8% on Pow and +16% to +39% on the short Hypot. Runtime was
+not measured. The generated recipe source grew from 98 to 146 KB.
+
+Go-mode compilation through a Stream costs -0.03% to +0.03% user
+instructions per compile of Exp and Pow at both tiers (perf stat, five
+runs, GOMAXPROCS=1; core 5 was busy, so no timing). A first version,
+which passed a guard flag into appendMath and called the guard from it,
+cost +0.2% to +0.3%, about four instructions per recipe row: the row
+loop compiled worse. appendMath is now unchanged and its callers append
+the guard. Without GOMAXPROCS=1, idle runtime threads made the counts
+vary by up to 17%.
+
+TestMathNaNRules compares both modes bit for bit on every portable
+function, both widths and tiers, through Lower, a Stream and a bound math
+table, which expands the source. Thirteen mutants each fail it: dropping
+the quiet plans, the guard, Hypot's guard, either half of the signaling
+test, the second operand, the option's copy, the Stream's segment
+legalizer, the whole-program legalizer, the source expansion's rows or
+guard, the binding path and the validation. The Stream legalizer was
+missed at first and found by the Stream path; dropping the source
+expansion's guard survived until every function ran on the bound path.

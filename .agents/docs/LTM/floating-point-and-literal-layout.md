@@ -11,6 +11,7 @@ FP lowering preserves semantic operations until selection, keeps results in FP r
 - XMM15 is Go's zero register; ARM V8-V15 are excluded because partial preservation is insufficient.
 - Scalar 4/8-byte literals became naturally aligned after initial 16-byte pool alignment.
 - ARM literal promotion and branch promotion must reach a joint monotone fixed point.
+- Portable math functions have two NaN rules, chosen by `compile.Func.MathNaN` (user decision, 2026-12-23): Go's results by default, or every NaN result quiet.
 
 ## Details
 
@@ -43,6 +44,8 @@ ARM literal LDR has a signed 19-bit word offset. Far loads use ADR/MOVZ/MOVK/ADD
 
 Scalar literal packing later reduced FP code 24% on arm64 and 21% on amd64 with only 0-1% compile-time change near noise. No packed-SSE literal operand required 16-byte alignment in the reviewed tree. FP branch fusion consumes FCMP flags (arm64 suppresses CSET with WZR destination 31) or UCOMIS flags on amd64. ARM FP code fell 256 -> 240 bytes, runtime reportedly improved 3.3%, and the measured Cranelift gap narrowed 6.7% -> 3.2%. Chain kernels compiled 13-15% faster and generated about 20% smaller code; native arm64 chain1000 ran 20% faster and Collatz 8.7% faster in that round. These are separate historical comparisons, not multiplicative gains.
 
+Signaling NaNs in the portable math functions: `MathNaNGo` (zero value) keeps the results of Go's math package, which the recipes port; at binary64 several functions return a signaling NaN input unchanged, and Pow(sNaN, 0), Pow(1, sNaN) and Hypot(inf, sNaN) give 1, 1 and +Inf. `MathNaNQuiet` uses generated quiet variants of ten binary64 recipes (x + x on the special-value arm) and, for Pow and Hypot, a guard at the source width, because widening already quiets a binary32 signaling NaN. Its cost is 1-8 instructions on the changed binary64 functions and 18-42 on Pow and Hypot (88 on 386 at binary64). Go-mode code is byte-identical to before. The user rejected tying the rule to `Func.ABI`, a quiet default and quiet only. `TestMathNaNRules` covers both modes through Lower, a Stream and a bound math table.
+
 ## Files
 
 - [FP architecture](../ARCHITECTURE.md#floating-point-lowering), `compile/math_budget_test.go`: expansion design and budgets.
@@ -66,3 +69,4 @@ Consolidated from these headings in `.agents/docs/JOURNAL.md`:
 - 2026-10-15 to 2026-10-16 — 386 floating point (P0-P4) and native SSE2 SIMD (P5)
 - 2026-11-01 — Optimized-tier takeover: FP branches and literal packing
 - 2026-11-04 — Reviewing Codex's amends
+- 2026-12-23 — NaN rules for the portable math functions

@@ -46,80 +46,17 @@ func (r mathRow) decodeInto(i *ir.Instruction) {
  if r.op==ir.OpIntrinsic{i.Args=[]int{i.A};i.A=0}
 }
 var mathRecipes = mathGraph{`)
-	for _, name := range []string{"Sin", "Cos", "Log", "Log10", "Exp", "Sinh", "Cosh", "Tanh", "Atan", "Atan2", "Tan", "Asin", "Acos", "Asinh", "Acosh", "Atanh", "Exp2", "Expm1", "Log2", "Log1p", "Cbrt", "Floor", "Ceil", "Trunc", "Round", "RoundToEven", "Pow", "Hypot"} {
-		b := NewBuilder()
-		x, err := b.ParamBits(64)
-		if err != nil {
-			t.Fatal(err)
+	names := []string{"Sin", "Cos", "Log", "Log10", "Exp", "Sinh", "Cosh", "Tanh", "Atan", "Atan2", "Tan", "Asin", "Acos", "Asinh", "Acosh", "Atanh", "Exp2", "Expm1", "Log2", "Log1p", "Cbrt", "Floor", "Ceil", "Trunc", "Round", "RoundToEven", "Pow", "Hypot"}
+	for _, name := range names {
+		buf.WriteString(mathRecipeSource(t, name, false))
+	}
+	fmt.Fprintln(&buf, `}
+// mathQuietRecipes are the recipes that differ under MathNaNQuiet.
+var mathQuietRecipes = mathGraph{`)
+	for _, name := range names {
+		if quiet := mathRecipeSource(t, name, true); quiet != mathRecipeSource(t, name, false) {
+			buf.WriteString(quiet)
 		}
-		args := []Value{x}
-		if name == "Pow" || name == "Hypot" || name == "Atan2" {
-			second, err := b.ParamBits(64)
-			if err != nil {
-				t.Fatal(err)
-			}
-			args = append(args, second)
-		}
-		y, err := b.expandMath(func(m *mathEmitter) Value {
-			v, ok := expandMathFunction(m, name, args)
-			if !ok {
-				t.Fatal(name)
-			}
-			return v
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = b.Return(y); err != nil {
-			t.Fatal(err)
-		}
-		p, err := b.Finish()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if p.Result() != p.Len()-1 {
-			t.Fatal(name, "result is not last")
-		}
-		fmt.Fprintf(&buf, "intrinsic.F%s:{\n", name)
-		for _, i := range p.Instructions()[len(args):] {
-			inputs := i.Inputs()
-			if len(inputs) > 3 {
-				t.Fatal(i)
-			}
-			flags := fmt.Sprint(len(inputs))
-			r := ir.Instruction{Op: i.Op, Bits: 64, Imm: i.Imm, A: i.A, B: i.B, C: i.C}
-			if i.Bits == 0 {
-				flags += "|mathImplicit"
-				r.Bits = 0
-			}
-			if i.Type == ir.Scalar(64) {
-				flags += "|mathTyped"
-				r.Type = i.Type
-			}
-			if i.Symbol == ir.MathPi4Symbol {
-				flags += "|mathTable"
-				r.Symbol = i.Symbol
-			}
-			imm := fmt.Sprintf("%#x", i.Imm)
-			if i.Imm == 0 {
-				imm = "0"
-			}
-			a := i.A
-			if i.Op == ir.OpIntrinsic {
-				child := intrinsic.ID(i.Imm)
-				if len(inputs) != 1 || child < intrinsic.FSin || child > intrinsic.FHypot || i.A != 0 {
-					t.Fatal(i)
-				}
-				r.Args = i.Args
-				a = i.Args[0]
-				imm = fmt.Sprintf("uint64(intrinsic.%s)", child)
-			}
-			fmt.Fprintf(&buf, "{ir.%s,%s,%d,%d,%d,%s},\n", i.Op, flags, a, i.B, i.C, imm)
-			if !reflect.DeepEqual(i, r) {
-				t.Fatalf("unhandled recipe fields %+v", i)
-			}
-		}
-		fmt.Fprintln(&buf, "},")
 	}
 	fmt.Fprintln(&buf, "}")
 	data, err := format.Source(buf.Bytes())
@@ -142,4 +79,84 @@ var mathRecipes = mathGraph{`)
 			t.Fatal("run go generate ./builder")
 		}
 	}
+}
+
+// mathRecipeSource returns the generated rows of one recipe.
+func mathRecipeSource(t *testing.T, name string, quiet bool) string {
+	var buf bytes.Buffer
+	b := NewBuilder()
+	x, err := b.ParamBits(64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []Value{x}
+	if name == "Pow" || name == "Hypot" || name == "Atan2" {
+		second, err := b.ParamBits(64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, second)
+	}
+	y, err := b.expandMath(func(m *mathEmitter) Value {
+		m.quiet = quiet
+		v, ok := expandMathFunction(m, name, args)
+		if !ok {
+			t.Fatal(name)
+		}
+		return v
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = b.Return(y); err != nil {
+		t.Fatal(err)
+	}
+	p, err := b.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Result() != p.Len()-1 {
+		t.Fatal(name, "result is not last")
+	}
+	fmt.Fprintf(&buf, "intrinsic.F%s:{\n", name)
+	for _, i := range p.Instructions()[len(args):] {
+		inputs := i.Inputs()
+		if len(inputs) > 3 {
+			t.Fatal(i)
+		}
+		flags := fmt.Sprint(len(inputs))
+		r := ir.Instruction{Op: i.Op, Bits: 64, Imm: i.Imm, A: i.A, B: i.B, C: i.C}
+		if i.Bits == 0 {
+			flags += "|mathImplicit"
+			r.Bits = 0
+		}
+		if i.Type == ir.Scalar(64) {
+			flags += "|mathTyped"
+			r.Type = i.Type
+		}
+		if i.Symbol == ir.MathPi4Symbol {
+			flags += "|mathTable"
+			r.Symbol = i.Symbol
+		}
+		imm := fmt.Sprintf("%#x", i.Imm)
+		if i.Imm == 0 {
+			imm = "0"
+		}
+		a := i.A
+		if i.Op == ir.OpIntrinsic {
+			child := intrinsic.ID(i.Imm)
+			if len(inputs) != 1 || child < intrinsic.FSin || child > intrinsic.FHypot || i.A != 0 {
+				t.Fatal(i)
+			}
+			r.Args = i.Args
+			a = i.Args[0]
+			imm = fmt.Sprintf("uint64(intrinsic.%s)", child)
+		}
+		fmt.Fprintf(&buf, "{ir.%s,%s,%d,%d,%d,%s},\n", i.Op, flags, a, i.B, i.C, imm)
+		if !reflect.DeepEqual(i, r) {
+			t.Fatalf("unhandled recipe fields %+v", i)
+		}
+	}
+	fmt.Fprintln(&buf, "},")
+	return buf.String()
 }
