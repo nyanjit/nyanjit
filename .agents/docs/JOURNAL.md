@@ -16385,3 +16385,56 @@ ir.md now say so; the encodings were already right. Also fixed: the
 SelectedBarrier comment still said OpFence lowers only to BarrierMemory,
 and backend/README.md did not list the two new barriers or the x86
 zero-size exception.
+
+## 2026-12-25 — amd64 scaled-add LEA and Sub destination, timed natively
+
+The amd64 half of the madd-20261224 work, without the arm64 MADD: a
+64-bit `ShiftLeft(x, 1..3)` whose only reader is the next 64-bit add
+becomes one scaled LEA at both tiers, and a 64-bit subtraction avoids
+its second operand's register when another is free (`Sub(z, Mul(x, y))`
+was IMUL, `mov r11, rax; mov rax, rcx; sub rax, r11`; now IMUL, SUB).
+The rule was to land only if faster.
+
+Code: nyancc (x86_64-linux-gnu objects) changed 0 of 11 perf programs and
+26 of 37 codec sources; every changed object is smaller, 4,279 bytes
+(-0.36%) of 1,178,851 in all (zstd_lazy -960, zstd_opt -784, lz4 -288).
+
+Timing: the Windows amd64 host (Ryzen 7 8745HS) has WSL2 Ubuntu 24.04
+with gcc and x86_64 headers. nyancc was cross-built for linux/amd64
+(`-tags nyanjit_no_fakecgo`: purego's fakecgo and NyanJIT's both define
+`_cgo_init`) against 403eb88 and the change, the codecs compiled in WSL
+and linked by gcc, then run alternating on one vCPU (WSL load about 1.2).
+Without layout control, XXH64 was +2.6% slower although its hot function
+is byte-identical: it moved 16 bytes when `XXH64_update` shrank. With a
+0/16/32/48-byte pad object linked first (mean of per-offset medians, 5
+rounds): zlib c -0.02%, zlib d +0.03%, lz4 c -0.31%, lz4 d -0.44%, XXH64
+(control) +0.41%; per-offset spreads were up to ±3.7%. Neutral within
+noise, so not landed.
+
+zstd, where the code changed most, first crashed with both trees:
+nyancc's amd64 zstd segfaulted in `HUF_closeCStream` while gcc -O2 of the
+same sources ran. Not a NyanJIT bug. Object bisection (one nyancc object
+among gcc objects) pinned `huf_compress.o`; a gdb watchpoint on
+`bitC->ptr` found the exit block of
+`HUF_compress1X_usingCTable_internal_body_loop` storing zeros over the
+caller's whole `HUF_CStream_t`. nyancc's KeepFields (field variables of an
+Exclusive record parameter, loaded at entry and stored before returns)
+seeded address bases only from OpParam. On amd64 this 7-argument function
+has a stack argument, so its `$body$` reads the parameters from the
+adapter's argument block: no base, so no field was kept and the entry loads
+were removed, but the stores before the returns were never recorded and
+stayed, storing the removed variables' zeros. arm64 passes all seven in
+registers, so its parameters are OpParams and it was correct. nyancc had
+already fixed this in 418cdd6 (2026-12-23 22:04), after the snapshot used
+here (intconst-20261223/nyancc).
+
+With nyancc HEAD (cd845aa) against 403eb88 and the change, zstd's output
+matches gcc's (c=1543331, fnv 2b922d9fbe3e97df). Same method, 5 rounds:
+zlib c +0.02%, zlib d -0.12%, lz4 c +0.84%, lz4 d +8.20% (+5.9 to +12.2% at
+every offset), zstd c -0.52% (-4.1 to +5.7), zstd d -0.90% (all offsets
+faster), XXH64 +0.08%. lz4.o has the same scaled LEA and SHL counts in both
+builds, so its change is the Sub destination rule alone: it renames
+registers through `LZ4_decompress_generic` (1,036 against 1,041 lines, 9
+fewer register moves) and is still slower; without perf in WSL the cause
+was not found. Neither part is landed: the LEA fold is neutral and the
+Sub rule regresses lz4 decompression.

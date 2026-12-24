@@ -3228,9 +3228,13 @@ csel: a lead for if-conversion in the baseline engine.
   morder-20261224, BenchmarkZZOrderCopy and mixed/).
 - [ ] An atomic load whose result register equals its address register
   is computed in a spare register and moved (`ldapr X5; mov X4, X5`).
-- [ ] Time the amd64 scaled-add LEA fold and the `Sub(z, Mul(x, y))`
+- [x] Time the amd64 scaled-add LEA fold and the `Sub(z, Mul(x, y))`
   register choice (madd-20261224) on the Windows amd64 host; land only if
-  faster.
+  faster. 2026-12-25: the LEA fold is neutral, the Sub rule makes lz4
+  decompression 8% slower (journal); neither landed.
+- [ ] Find why the amd64 Sub destination rule (fewer moves) makes nyancc's
+  lz4 decompression 8% slower on a Ryzen 7 8745HS (scratch lea-20261225;
+  needs perf, which WSL lacks).
 - [ ] MADD might pay where the addend is not loop-carried; it lost on XXH64.
 - [ ] Seen during the madd work: amd64 results land in RCX and then move to
   RAX; XXH64's rotate is `lsl; lsr; orr` on arm64, not `ror`; a 32-bit
