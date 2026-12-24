@@ -540,6 +540,8 @@ the instruction set or also on host configuration.
 | `OpBarrier` | `Barrier=Speculation` | 3 | `lfence`. Platform: the host must make LFENCE dispatch-serializing. |
 | `OpBarrier` | `Barrier=Memory` | 3 | `mfence`. |
 | `OpBarrier` | `Barrier=Instruction` | unsupported | Code written by another thread needs a serializing instruction, and none leaves registers intact. |
+| `OpBarrier` | `Barrier=Load` | 0 | No instruction: x86 keeps loads before later loads and stores. |
+| `OpBarrier` | `Barrier=Store` | 0 | No instruction: x86 keeps stores before later stores. |
 | `OpBarrier` | — | rejected | Barrier must name a guarantee. |
 
 ## Hints
@@ -677,9 +679,11 @@ clobbers.
 
 `OpAtomic` performs the atomic `Arith` (`OpAtomicLoad` … `OpAtomicCompareSwap`)
 at a naturally aligned address, `Bits` (8, 16, 32 or 64) wide, with the
-`op.MemoryOrder` in Imm (only `MemoryOrderSequential`, 0). Locked
+`op.MemoryOrder` in Imm: a load also takes `MemoryOrderAcquire` (1) and a store `MemoryOrderRelease` (2); read-modify-writes and compare-and-swap take only `MemoryOrderSequential` (0). Locked
 instructions, `XCHG` with memory included, are full barriers, so every form is
-sequentially consistent.
+sequentially consistent. x86 loads acquire and stores release, so an acquire
+load is the same form and a release store a plain `MOV` (a 64-bit one drops
+the `MFENCE`).
 
 Up to 32 bits, B is the address, C the operand (the value of a store, the
 expected value of a compare-and-swap) and D the replacement. A receives the
@@ -711,9 +715,13 @@ expansion, so their sizes do not depend on the PC.
 | `OpAtomic` | `A=3 B=6 Bits=16 Arith=OpAtomicLoad` | 3 | `movzx A, word [B]`. |
 | `OpAtomic` | `A=3 B=6 Bits=32 Arith=OpAtomicLoad` | 2 | `mov A, [B]`. |
 | `OpAtomic` | `A=3 B=5 Bits=32 Arith=OpAtomicLoad` | 3 | An EBP base adds a zero disp8. |
+| `OpAtomic` | `A=3 B=6 Bits=32 Imm=1 Arith=OpAtomicLoad` | 2 | Acquire: the same `mov A, [B]`. |
 | `OpAtomic` | `B=6 C=7 Bits=8 Arith=OpAtomicStore` | 4 | `mov EDX, C; xchg byte [B], DL`. |
 | `OpAtomic` | `B=6 C=7 Bits=16 Arith=OpAtomicStore` | 5 | `mov EDX, C; xchg word [B], DX`. |
 | `OpAtomic` | `B=6 C=7 Bits=32 Arith=OpAtomicStore` | 4 | `mov EDX, C; xchg [B], EDX`. |
+| `OpAtomic` | `B=6 C=7 Bits=8 Imm=2 Arith=OpAtomicStore` | 4 | Release: `mov EDX, C; mov byte [B], DL`. |
+| `OpAtomic` | `B=6 C=7 Bits=16 Imm=2 Arith=OpAtomicStore` | 5 | `mov EDX, C; mov word [B], DX`. |
+| `OpAtomic` | `B=6 C=7 Bits=32 Imm=2 Arith=OpAtomicStore` | 4 | `mov EDX, C; mov [B], EDX`. |
 | `OpAtomic` | `A=3 B=6 C=7 Bits=8 Arith=OpAtomicAdd` | 9 | `mov EDX, C; lock xadd byte [B], DL; movzx A, DL`. |
 | `OpAtomic` | `A=3 B=6 C=7 Bits=16 Arith=OpAtomicAdd` | 10 | `mov EDX, C; lock xadd word [B], DX; movzx A, DX`. |
 | `OpAtomic` | `A=3 B=6 C=7 Bits=32 Arith=OpAtomicAdd` | 8 | `mov EDX, C; lock xadd [B], EDX; mov A, EDX`. |
@@ -728,6 +736,7 @@ expansion, so their sizes do not depend on the PC.
 | `OpAtomic` | `A=3 B=6 C=7 D=1 Bits=32 Arith=OpAtomicCompareSwap` | 10 | `mov A, EAX` at the end. |
 | `OpAtomic` | `A=0 HighA=2 Bits=64 Slot=2 Arith=OpAtomicLoad` | 24 | `mov ESI, [slot]; movq xmm0, [ESI]; movd EAX, xmm0; psrlq xmm0, 32; movd EDX, xmm0`. |
 | `OpAtomic` | `Bits=64 Slot=2 Arith=OpAtomicStore` | 23 | `mov ESI, [slot]; movq xmm0, [slot+1]; movq [ESI], xmm0; mfence`. |
+| `OpAtomic` | `Bits=64 Slot=2 Imm=2 Arith=OpAtomicStore` | 20 | Release: without the `mfence`. |
 | `OpAtomic` | `A=0 HighA=2 Bits=64 Slot=2 Arith=OpAtomicAdd` | 36 | `mov ESI, [slot]; mov EAX, [ESI]; mov EDX, [ESI+4]; L: mov EBX, EAX; mov ECX, EDX; add EBX, [slot+1]; adc ECX, [slot+2]; lock cmpxchg8b [ESI]; jne L`. |
 | `OpAtomic` | `A=0 HighA=2 Bits=64 Slot=2 Arith=OpAtomicAnd` | 36 | The same loop with `and` on both words. |
 | `OpAtomic` | `A=0 HighA=2 Bits=64 Slot=2 Arith=OpAtomicOr` | 36 | `or`. |
@@ -737,7 +746,10 @@ expansion, so their sizes do not depend on the PC.
 | `OpAtomic` | `A=3 HighA=2 Bits=64 Slot=2 Arith=OpAtomicAdd` | rejected | The 64-bit result is EDX:EAX: A=0 and HighA=2. |
 | `OpAtomic` | `A=3 B=6 C=7 Bits=12 Arith=OpAtomicAdd` | rejected | Bits must be 8, 16, 32 or 64. |
 | `OpAtomic` | `A=3 B=8 C=7 Bits=32 Arith=OpAtomicAdd` | rejected | The address must be a GP register. |
-| `OpAtomic` | `A=3 B=6 C=7 Bits=32 Imm=1 Arith=OpAtomicAdd` | rejected | Imm must be a defined `op.MemoryOrder`. |
+| `OpAtomic` | `A=3 B=6 C=7 Bits=32 Imm=1 Arith=OpAtomicAdd` | rejected | Read-modify-writes take only `MemoryOrderSequential`. |
+| `OpAtomic` | `A=3 B=6 Bits=64 Imm=2 Arith=OpAtomicLoad` | rejected | A load takes Sequential or Acquire. |
+| `OpAtomic` | `B=6 C=7 Bits=32 Imm=1 Arith=OpAtomicStore` | rejected | A store takes Sequential or Release. |
+| `OpAtomic` | `A=3 B=6 Bits=64 Imm=4 Arith=OpAtomicLoad` | rejected | Imm must be a defined `op.MemoryOrder`. |
 | `OpAtomic` | `A=6 B=6 C=7 Bits=32 Arith=OpAtomicAdd` | 8 | A may equal an input: it is written last. |
 | `OpAtomic` | `A=3 B=6 C=2 Bits=32 Arith=OpAtomicAdd` | rejected | EDX is the temporary. |
 | `OpAtomic` | `A=3 B=0 C=7 D=1 Bits=32 Arith=OpAtomicCompareSwap` | rejected | EAX holds the expected value. |

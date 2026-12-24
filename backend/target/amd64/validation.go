@@ -203,7 +203,7 @@ func validSizeFields(i *machine.Instruction) bool {
 	}
 	switch i.Op {
 	case machine.OpBarrier:
-		return BarrierSize(i.Barrier) > 0
+		return (Policy{}).Barrier(i.Barrier) != machine.BarrierUnavailable
 	case machine.OpPrefetch:
 		return validPrefetch(*i)
 	case machine.OpHint:

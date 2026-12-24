@@ -25,6 +25,7 @@ type ByteAssembler struct {
 	pc          int
 	err         error
 	lse         bool // encode OpAtomic with FEAT_LSE instead of exclusives
+	rcpc        bool // encode acquire loads as FEAT_LRCPC LDAPR instead of LDAR
 }
 
 func (e *ByteAssembler) Constant(dst backend.Register, value uint64) {

@@ -609,6 +609,8 @@ the instruction set or also on host configuration.
 | `OpBarrier` | `Barrier=Speculation` | 3 | `LFENCE`. Platform: the host must make LFENCE dispatch-serializing. |
 | `OpBarrier` | `Barrier=Memory` | 3 | `MFENCE`. |
 | `OpBarrier` | `Barrier=Instruction` | unsupported | Code written by another thread needs a serializing instruction, and none leaves registers intact. |
+| `OpBarrier` | `Barrier=Load` | 0 | No instruction: x86 keeps loads before later loads and stores. |
+| `OpBarrier` | `Barrier=Store` | 0 | No instruction: x86 keeps stores before later stores. |
 | `OpBarrier` | — | rejected | Barrier must name a guarantee. |
 
 ## Hints
@@ -741,11 +743,13 @@ it writes the flags and every register the runtime clobbers.
 
 `OpAtomic` performs the atomic `Arith` (`OpAtomicLoad` … `OpAtomicCompareSwap`)
 at the naturally aligned address in B, `Bits` (8, 16, 32 or 64) wide, with the
-`op.MemoryOrder` in Imm (only `MemoryOrderSequential`, 0). C is the operand (the
+`op.MemoryOrder` in Imm: a load also takes `MemoryOrderAcquire` (1) and a store `MemoryOrderRelease` (2); read-modify-writes and compare-and-swap take only `MemoryOrderSequential` (0). C is the operand (the
 value of a store, the expected value of a compare-and-swap) and D the
 replacement. A receives the old value zero-extended to 64 bits; a store does
 not read A. Locked instructions, `XCHG` with memory included, are full
-barriers, so every form is sequentially consistent. Every form writes A only
+barriers, so every form is sequentially consistent. x86 loads acquire and
+stores release, so an acquire load is the same `MOV` and a release store a
+plain `MOV`, which does not write R11. Every form writes A only
 in its last instruction, after reading its inputs, so A may equal B, C or D.
 Neither A nor an input may be a fixed temporary of the form:
 
@@ -767,11 +771,16 @@ zero-extended at `Bits`.
 | `OpAtomic` | `A=3 B=6 Bits=32 Arith=OpAtomicLoad` | 2 | `mov A32, [B]` zero-extends. |
 | `OpAtomic` | `A=3 B=6 Bits=64 Arith=OpAtomicLoad` | 3 | `mov A, [B]`. |
 | `OpAtomic` | `A=3 B=12 Bits=64 Arith=OpAtomicLoad` | 4 | An R12 base adds a SIB byte. |
+| `OpAtomic` | `A=3 B=6 Bits=64 Imm=1 Arith=OpAtomicLoad` | 3 | Acquire: the same `mov A, [B]`. |
 | `OpAtomic` | `A=3 B=13 Bits=32 Arith=OpAtomicLoad` | 4 | An R13 base adds REX and a zero disp8. |
 | `OpAtomic` | `B=6 C=7 Bits=8 Arith=OpAtomicStore` | 6 | `mov R11, C; xchg byte [B], R11B`. A is not read. |
 | `OpAtomic` | `B=6 C=7 Bits=16 Arith=OpAtomicStore` | 7 | `mov R11, C; xchg word [B], R11W`. |
 | `OpAtomic` | `B=6 C=7 Bits=32 Arith=OpAtomicStore` | 6 | `mov R11, C; xchg dword [B], R11D`. |
 | `OpAtomic` | `B=6 C=7 Bits=64 Arith=OpAtomicStore` | 6 | `mov R11, C; xchg [B], R11`. |
+| `OpAtomic` | `B=6 C=7 Bits=8 Imm=2 Arith=OpAtomicStore` | 3 | Release: `mov byte [B], C8`, with REX for DIL. R11 is not written. |
+| `OpAtomic` | `B=6 C=7 Bits=16 Imm=2 Arith=OpAtomicStore` | 3 | `mov word [B], C16`. |
+| `OpAtomic` | `B=6 C=7 Bits=32 Imm=2 Arith=OpAtomicStore` | 2 | `mov dword [B], C32`. |
+| `OpAtomic` | `B=6 C=7 Bits=64 Imm=2 Arith=OpAtomicStore` | 3 | `mov [B], C`. |
 | `OpAtomic` | `A=3 B=6 C=7 Bits=8 Arith=OpAtomicAdd` | 12 | `mov R11, C; lock xadd byte [B], R11B; movzx A32, R11B`. |
 | `OpAtomic` | `A=6 B=3 C=7 Bits=8 Arith=OpAtomicAdd` | 12 | Any A: the `movzx` reads R11B. |
 | `OpAtomic` | `A=6 B=6 C=7 Bits=64 Arith=OpAtomicAdd` | 11 | A may equal B, C or D: it is written last. |
@@ -794,7 +803,10 @@ zero-extended at `Bits`.
 | `OpAtomic` | `A=3 B=6 C=7 D=8 Bits=64 Arith=OpAtomicCompareSwap` | 11 | `mov RAX, C; lock cmpxchg [B], D; mov A, RAX`. |
 | `OpAtomic` | `A=3 B=6 C=7 Bits=12 Arith=OpAtomicAdd` | rejected | Bits must be 8, 16, 32 or 64. |
 | `OpAtomic` | `A=3 B=16 C=7 Bits=64 Arith=OpAtomicAdd` | rejected | The address must be a GP register. |
-| `OpAtomic` | `A=3 B=6 C=7 Bits=64 Imm=1 Arith=OpAtomicAdd` | rejected | Imm must be a defined `op.MemoryOrder`. |
+| `OpAtomic` | `A=3 B=6 C=7 Bits=64 Imm=1 Arith=OpAtomicAdd` | rejected | Read-modify-writes take only `MemoryOrderSequential`. |
+| `OpAtomic` | `A=3 B=6 Bits=64 Imm=2 Arith=OpAtomicLoad` | rejected | A load takes Sequential or Acquire. |
+| `OpAtomic` | `B=6 C=7 Bits=32 Imm=1 Arith=OpAtomicStore` | rejected | A store takes Sequential or Release. |
+| `OpAtomic` | `A=3 B=6 Bits=64 Imm=4 Arith=OpAtomicLoad` | rejected | Imm must be a defined `op.MemoryOrder`. |
 | `OpAtomic` | `A=3 B=6 C=7 Bits=64 Arith=OpAdd` | rejected | Arith must be an atomic operation. |
 | `OpAtomic` | `A=3 B=6 C=11 Bits=64 Arith=OpAtomicAdd` | rejected | R11 is the temporary of Add and Swap. |
 | `OpAtomic` | `B=6 C=11 Bits=64 Arith=OpAtomicStore` | rejected | R11 is the store's temporary. |

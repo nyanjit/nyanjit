@@ -9,7 +9,8 @@ import (
 // Sequentially consistent atomics follow the RVWMO mapping of the
 // unprivileged specification (Table A.6): loads are fence rw,rw; l; fence
 // r,rw, stores fence rw,w; s, read-modify-writes amo<op>.aqrl, and
-// compare-and-swap an lr.aqrl/sc.rl loop. A naturally aligned byte or
+// compare-and-swap an lr.aqrl/sc.rl loop. An acquire load is l; fence r,rw
+// and a release store fence rw,w; s, as in the same table. A naturally aligned byte or
 // halfword load or store is single-copy atomic, so those need no word access.
 // Byte and halfword read-modify-writes work on the aligned word: And, Or and
 // Xor in one word AMO with the other bytes masked to the identity, Add, Swap
@@ -69,6 +70,21 @@ func clearUnusedAtomic(ins *machine.Instruction) {
 	}
 }
 
+// atomicOrder reports whether atomic operation o takes the op.MemoryOrder
+// order: loads also take Acquire and stores Release, read-modify-writes only
+// Sequential.
+func atomicOrder(o op.Opcode, order uint64) bool {
+	switch {
+	case order == uint64(op.MemoryOrderSequential):
+		return true
+	case order == uint64(op.MemoryOrderAcquire):
+		return o == op.OpAtomicLoad
+	case order == uint64(op.MemoryOrderRelease):
+		return o == op.OpAtomicStore
+	}
+	return false
+}
+
 // validAtomic checks an OpAtomic: a defined operation, width and order, GP
 // operands, a destination distinct from the inputs, and no operand in a
 // temporary of the expansion.
@@ -76,7 +92,7 @@ func validAtomic(ins machine.Instruction) bool {
 	clearUnusedAtomic(&ins)
 	if ins.Op != machine.OpAtomic || !validInstructionRegisters(&ins) || !validWidth(ins.Bits) ||
 		ins.Arithmetic < op.OpAtomicLoad || ins.Arithmetic > op.OpAtomicCompareSwap ||
-		ins.Imm > 0xff || !op.MemoryOrder(ins.Imm).Valid() || ins.ByteOrder != op.ByteOrderNative {
+		!atomicOrder(ins.Arithmetic, ins.Imm) || ins.ByteOrder != op.ByteOrderNative {
 		return false
 	}
 	inputs := [3]backend.Register{ins.B, ins.C, ins.D}
@@ -172,7 +188,10 @@ func atomicWords(ins machine.Instruction) []uint32 {
 	switch ins.Arithmetic {
 	case op.OpAtomicLoad:
 		load := map[uint8]uint32{8: 4, 16: 5, 32: 6, 64: 3}[w] // lbu, lhu, lwu, ld
-		emit(0x0330000f, iWord(0, a, load, d, 0x03), 0x0230000f)
+		if ins.Imm != uint64(op.MemoryOrderAcquire) {
+			emit(0x0330000f)
+		}
+		emit(iWord(0, a, load, d, 0x03), 0x0230000f)
 		return out
 	case op.OpAtomicStore:
 		store := map[uint8]uint32{8: 0, 16: 1, 32: 2, 64: 3}[w]

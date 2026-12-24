@@ -17,7 +17,8 @@ import (
 // branches back. Compare-and-swap leaves the loop with bne- when the old
 // value differs, still through the isync. lbarx and lharx are ISA 2.06, so
 // POWER8 has every width. Each reservation load zero-extends; mr copies the
-// old value to A last.
+// old value to A last. An acquire load drops the leading sync, and a release
+// store is lwsync, then the store, as in the same tables.
 
 // CanAtomic reports whether the target encodes atomic operation at width.
 func (Policy) CanAtomic(operation op.Opcode, width uint8) bool {
@@ -39,6 +40,21 @@ func atomicForms(w uint8) (load, store, reserve, conditional Opcode) {
 	return Ld, Std, ldarx, stdcx
 }
 
+// atomicOrder reports whether atomic operation o takes the op.MemoryOrder
+// order: loads also take Acquire and stores Release, read-modify-writes only
+// Sequential.
+func atomicOrder(o op.Opcode, order uint64) bool {
+	switch {
+	case order == uint64(op.MemoryOrderSequential):
+		return true
+	case order == uint64(op.MemoryOrderAcquire):
+		return o == op.OpAtomicLoad
+	case order == uint64(op.MemoryOrderRelease):
+		return o == op.OpAtomicStore
+	}
+	return false
+}
+
 // atomic expands OpAtomic. r0 cannot be the D-form address base, and r11 and
 // r12 are the loop temporaries, so no operand may name them; A, when
 // written, differs from every input.
@@ -48,7 +64,7 @@ func (p *expansion) atomic(ins machine.Instruction) error {
 	}
 	w, o := ins.Bits, ins.Arithmetic
 	if w != 8 && w != 16 && w != 32 && w != 64 || o < op.OpAtomicLoad || o > op.OpAtomicCompareSwap ||
-		ins.Imm > 0xff || !op.MemoryOrder(ins.Imm).Valid() {
+		!atomicOrder(o, ins.Imm) {
 		return machine.ErrUnsupportedOperation
 	}
 	inputs := []backend.Register{ins.B}
@@ -82,7 +98,12 @@ func (p *expansion) atomic(ins machine.Instruction) error {
 	if w == 64 {
 		compareBits = 64
 	}
-	p.emit(Instruction{Op: Sync})
+	switch {
+	case o == op.OpAtomicStore && ins.Imm == uint64(op.MemoryOrderRelease):
+		p.emit(Instruction{Op: lwsync})
+	case o != op.OpAtomicLoad || ins.Imm != uint64(op.MemoryOrderAcquire):
+		p.emit(Instruction{Op: Sync})
+	}
 	switch o {
 	case op.OpAtomicLoad:
 		p.emit(Instruction{Op: load, A: ins.A, B: ins.B})

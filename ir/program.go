@@ -1141,6 +1141,9 @@ func validateAtomic(ins *Instruction, index int, ops []Instruction) error {
 	if ins.Imm > 0xff || !MemoryOrder(ins.Imm).Valid() {
 		return invalidAt(ops, index, "memory order %d is not defined", ins.Imm)
 	}
+	if !memoryOrderAllowed(ins.Op, ins.Imm) {
+		return invalidAt(ops, index, "%v does not take memory order %d", ins.Op, ins.Imm)
+	}
 	if ins.Op == OpFence {
 		if ins.Bits != 0 || ins.Type != (Type{}) {
 			return invalidAt(ops, index, "Fence has no width or type")

@@ -562,6 +562,8 @@ the instruction set or also on host configuration.
 | `OpBarrier` | `Barrier=Speculation` | 8 | `DSB SY; ISB`. |
 | `OpBarrier` | `Barrier=Memory` | 4 | `DMB ISH`. |
 | `OpBarrier` | `Barrier=Instruction` | 4 | `ISB`. |
+| `OpBarrier` | `Barrier=Load` | 4 | `DMB ISHLD`. |
+| `OpBarrier` | `Barrier=Store` | 4 | `DMB ISHST`. |
 | `OpBarrier` | — | rejected | Barrier must name a guarantee. |
 
 ## Hints
@@ -687,11 +689,14 @@ flags and every register the runtime clobbers.
 
 ## Atomics
 
-`OpAtomic` performs the sequentially consistent atomic `Arith` (`OpAtomicLoad`
+`OpAtomic` performs the atomic `Arith` (`OpAtomicLoad`
 … `OpAtomicCompareSwap`) at width `Bits` on the naturally aligned address in
 B. A receives the old value, zero-extended; C is the operand (the value of a
 store, the expected value of a compare-and-swap) and D the replacement. `Imm`
-is the `op.MemoryOrder`, of which only `MemoryOrderSequential` (0) exists. A
+is the `op.MemoryOrder`: a load also takes `MemoryOrderAcquire` (1) and a store `MemoryOrderRelease` (2); read-modify-writes and compare-and-swap take only `MemoryOrderSequential` (0). A
+release store is the same `STLR`. An acquire load is `LDAPR{B,H}` when
+`WithCPU` selects a profile with `lrcpc` (FEAT_LRCPC), and `LDAR{B,H}`
+otherwise (`CPU=lrcpc` in an example selects that profile). A
 store reads no A. B, C and D are GP registers 0..30 other than X16 and X17,
 and A, where it is written, differs from every input.
 
@@ -714,10 +719,17 @@ queries remain conservative for an LSE encoder.
 | `OpAtomic` | `A=3 B=4 Bits=16 Arith=OpAtomicLoad` | 4 | `LDARH`. |
 | `OpAtomic` | `A=3 B=4 Bits=32 Arith=OpAtomicLoad` | 4 | `LDAR W3`. |
 | `OpAtomic` | `A=3 B=4 Bits=64 Arith=OpAtomicLoad` | 4 | `LDAR X3`. |
+| `OpAtomic` | `A=3 B=4 Bits=64 Imm=1 Arith=OpAtomicLoad` | 4 | Acquire without FEAT_LRCPC: `LDAR X3`. |
+| `OpAtomic` | `CPU=lrcpc A=3 B=4 Bits=8 Imm=1 Arith=OpAtomicLoad` | 4 | Acquire with FEAT_LRCPC: `LDAPRB W3, [X4]`; zero-extends. |
+| `OpAtomic` | `CPU=lrcpc A=3 B=4 Bits=16 Imm=1 Arith=OpAtomicLoad` | 4 | `LDAPRH`. |
+| `OpAtomic` | `CPU=lrcpc A=3 B=4 Bits=32 Imm=1 Arith=OpAtomicLoad` | 4 | `LDAPR W3`. |
+| `OpAtomic` | `CPU=lrcpc A=3 B=4 Bits=64 Imm=1 Arith=OpAtomicLoad` | 4 | `LDAPR X3`. |
+| `OpAtomic` | `CPU=lrcpc A=3 B=4 Bits=64 Arith=OpAtomicLoad` | 4 | Sequential stays `LDAR`. |
 | `OpAtomic` | `B=4 C=5 Bits=8 Arith=OpAtomicStore` | 4 | `STLRB W5, [X4]`. |
 | `OpAtomic` | `B=4 C=5 Bits=16 Arith=OpAtomicStore` | 4 | `STLRH`. |
 | `OpAtomic` | `B=4 C=5 Bits=32 Arith=OpAtomicStore` | 4 | `STLR W5`. |
 | `OpAtomic` | `A=4 B=4 C=5 Bits=64 Arith=OpAtomicStore` | 4 | `STLR X5`. A is not read, so it may name an input. |
+| `OpAtomic` | `B=4 C=5 Bits=64 Imm=2 Arith=OpAtomicStore` | 4 | Release: the same `STLR X5`. |
 | `OpAtomic` | `A=3 B=4 C=5 Bits=8 Arith=OpAtomicAdd` | 20 | `LDAXRB W16; ADD W17, W16, W5; STLXRB W3, W17; CBNZ W3; MOV X3, X16`. |
 | `OpAtomic` | `A=3 B=4 C=5 Bits=16 Arith=OpAtomicAdd` | 20 | Halfword exclusives. |
 | `OpAtomic` | `A=3 B=4 C=5 Bits=32 Arith=OpAtomicAdd` | 20 | Word exclusives. |
@@ -737,7 +749,10 @@ queries remain conservative for an LSE encoder.
 | `OpAtomic` | `A=3 B=4 C=5 D=6 Bits=32 Arith=OpAtomicCompareSwap` | 24 | `CMP W16, W5`. |
 | `OpAtomic` | `A=3 B=4 C=5 D=6 Bits=64 Arith=OpAtomicCompareSwap` | 24 | `CMP X16, X5`. |
 | `OpAtomic` | `A=3 B=4 C=5 Bits=12 Arith=OpAtomicAdd` | rejected | Bits must be 8, 16, 32 or 64. |
-| `OpAtomic` | `A=3 B=4 C=5 Bits=32 Imm=1 Arith=OpAtomicAdd` | rejected | Imm must be a defined `MemoryOrder`. |
+| `OpAtomic` | `A=3 B=4 C=5 Bits=32 Imm=1 Arith=OpAtomicAdd` | rejected | Read-modify-writes take only `MemoryOrderSequential`. |
+| `OpAtomic` | `A=3 B=4 Bits=64 Imm=2 Arith=OpAtomicLoad` | rejected | A load takes Sequential or Acquire. |
+| `OpAtomic` | `B=4 C=5 Bits=32 Imm=1 Arith=OpAtomicStore` | rejected | A store takes Sequential or Release. |
+| `OpAtomic` | `A=3 B=4 Bits=64 Imm=4 Arith=OpAtomicLoad` | rejected | Imm must be a defined `op.MemoryOrder`. |
 | `OpAtomic` | `A=3 B=4 C=5 Bits=32 Arith=OpAdd` | rejected | Arith must be an atomic operation. |
 | `OpAtomic` | `A=3 V=B:1 Bits=64 Arith=OpAtomicLoad` | rejected | The address must be a GP register. |
 | `OpAtomic` | `A=5 B=4 C=5 Bits=32 Arith=OpAtomicAdd` | rejected | A must differ from the inputs. |
@@ -754,7 +769,7 @@ queries remain conservative for an LSE encoder.
 The zero profile restores the ARMv8.0 forms. `Reset` retains the selected profile;
 changing it updates subsequent instructions and a text assembler's validator.
 A profile resolved for another architecture panics before changing the assembler.
-Operands and sequentially consistent memory ordering have the same contracts
+Operands and memory orders have the same contracts
 as the baseline forms. Only atomic AND needs X16 as a temporary; other LSE
 forms write no implicit general register. AND and CAS have two instructions;
 the other LSE forms have one.

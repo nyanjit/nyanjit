@@ -48,6 +48,20 @@ const (
 	// threads have one total order consistent with each thread's program
 	// order; loads acquire and stores release, as Go's sync/atomic does.
 	MemoryOrderSequential MemoryOrder = iota
+	// MemoryOrderAcquire: on OpAtomicLoad, later loads and stores of this
+	// thread are ordered after the load; unlike Sequential it may be ordered
+	// before an earlier store to another address, whatever that store's
+	// order. On OpFence, earlier loads are ordered before later loads and
+	// stores.
+	MemoryOrderAcquire
+	// MemoryOrderRelease: on OpAtomicStore, earlier loads and stores of this
+	// thread are ordered before the store; unlike Sequential, a later load
+	// from another address, whatever its order, may be ordered before it.
+	// Not valid on other operations.
+	MemoryOrderRelease
+	// MemoryOrderStoreStore: on OpFence only, earlier stores are ordered
+	// before later stores.
+	MemoryOrderStoreStore
 
 	memoryOrderEnd
 )

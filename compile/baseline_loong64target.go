@@ -1000,7 +1000,7 @@ func loong64EncodeOp(a *targetloong64.ByteAssembler, p *bPhys) error {
 	case ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap:
 		return a.Atomic(atomicInstruction(p, breg))
 	case ir.OpFence:
-		return a.Barrier(machine.BarrierMemory)
+		return a.Barrier(fenceBarrier(p.imm))
 	default:
 		return unsupportedf("baseline loong64: %v", o)
 	}

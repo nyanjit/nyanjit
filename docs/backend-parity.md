@@ -387,7 +387,17 @@ entry's own parameters. Floating-point arguments are a later extension.
 `machine.OpAtomic` expansion, so no spill can enter a reservation loop; the
 registers beyond its operands are the target's expansion temporaries and the
 fixed registers below, which the allocators keep free (`FixedClobbers` and
-`ImplicitWrites`). `Fence` is `OpBarrier` with `BarrierMemory`.
+`ImplicitWrites`). `Fence` is `OpBarrier` with `BarrierMemory`; an acquire fence is `BarrierLoad` and a store-store fence `BarrierStore`.
+
+The one-way orders (`MemoryOrderAcquire` loads and fences, `MemoryOrderRelease` stores, `MemoryOrderStoreStore` fences) use the weaker forms below; read-modify-writes stay sequentially consistent.
+
+| Target | Acquire load | Release store | `BarrierLoad` | `BarrierStore` |
+| --- | --- | --- | --- | --- |
+| amd64, 386 | as sequential (MOV/MOVZX; 386 64-bit MOVQ) | MOV (386 64-bit: MOVQ without MFENCE) | none | none |
+| arm64 | LDAPR with `lrcpc`, else LDAR | STLR | DMB ISHLD | DMB ISHST |
+| riscv64 | l*; fence r,rw | fence rw,w; s* (as sequential) | fence r,rw | fence w,w |
+| ppc64le | l*z; cmp; bne; isync | lwsync; st* | lwsync | lwsync |
+| loong64 | ld.*; dbar 0x14 | dbar 0x12; st.* | dbar 0x14 | dbar 0x1a |
 
 | Target | Load / store | Read-modify-write | Compare-and-swap | Fixed allocatable registers |
 | --- | --- | --- | --- | --- |

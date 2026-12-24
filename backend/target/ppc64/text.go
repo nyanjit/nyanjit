@@ -355,6 +355,8 @@ func instructionText(ins Instruction) string {
 		return fmt.Sprintf("dcbtst 0, %s", registerName(gpr, uint32(ins.B)))
 	case Sync:
 		return "sync"
+	case lwsync:
+		return "lwsync"
 	case Isync:
 		return "isync"
 	case SpeculationBarrier:

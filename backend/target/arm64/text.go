@@ -25,6 +25,7 @@ type TextAssembler struct {
 	goHomes int
 	check   *ByteAssembler
 	lse     bool // as ByteAssembler.lse
+	rcpc    bool // as ByteAssembler.rcpc
 }
 
 func (e *TextAssembler) SetPC(pc int) {
@@ -42,7 +43,7 @@ func (e *TextAssembler) Err() error { return e.encoder().Err() }
 func (e *TextAssembler) encoder() *ByteAssembler {
 	if e.check == nil {
 		e.check = NewByteAssembler(e.stack, e.goHomes)
-		e.check.lse = e.lse
+		e.check.lse, e.check.rcpc = e.lse, e.rcpc
 		e.check.crypto = e.crypto
 	}
 	return e.check

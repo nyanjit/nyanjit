@@ -8,7 +8,9 @@ import (
 	"github.com/nyanjit/nyanjit/backend/op"
 )
 
-// Atomics are sequentially consistent. Loads are LDAR and stores STLR. The
+// Sequentially consistent loads are LDAR and stores STLR. A release store is
+// STLR as well, and an acquire load LDAPR with FEAT_LRCPC selected by WithCPU
+// (LDAR otherwise). Read-modify-writes are sequentially consistent. The
 // ARMv8.0 read-modify-writes are LDAXR/STLXR loops in X16 (the old value) and
 // X17 (the new value), with the store-exclusive status in A, which is written
 // last with the old value. No memory access sits between the exclusive pair,
@@ -32,7 +34,7 @@ func atomicReadsD(operation op.Opcode) bool { return operation == op.OpAtomicCom
 // X17, and a destination distinct from every input it outlives.
 func validAtomic(ins *machine.Instruction) bool {
 	clearUnused(ins)
-	if ins.Op != machine.OpAtomic || !validWidth(ins.Bits) || ins.Imm > 0xff || !op.MemoryOrder(ins.Imm).Valid() ||
+	if ins.Op != machine.OpAtomic || !validWidth(ins.Bits) || !atomicOrder(ins.Arithmetic, ins.Imm) ||
 		ins.Arithmetic < op.OpAtomicLoad || ins.Arithmetic > op.OpAtomicCompareSwap || ins.ByteOrder != op.ByteOrderNative {
 		return false
 	}
@@ -47,8 +49,24 @@ func validAtomic(ins *machine.Instruction) bool {
 	return usable(ins.A) && ins.A != ins.B && (!atomicReadsC(o) || ins.A != ins.C) && (!atomicReadsD(o) || ins.A != ins.D)
 }
 
-// atomicPlan expands a valid OpAtomic; text adds the listing.
-func atomicPlan(ins machine.Instruction, lse, text bool) concretePlan {
+// atomicOrder reports whether atomic operation o takes the op.MemoryOrder
+// order: loads also take Acquire and stores Release, read-modify-writes only
+// Sequential.
+func atomicOrder(o op.Opcode, order uint64) bool {
+	switch {
+	case order == uint64(op.MemoryOrderSequential):
+		return true
+	case order == uint64(op.MemoryOrderAcquire):
+		return o == op.OpAtomicLoad
+	case order == uint64(op.MemoryOrderRelease):
+		return o == op.OpAtomicStore
+	}
+	return false
+}
+
+// atomicPlan expands a valid OpAtomic; text adds the listing. rcpc selects
+// LDAPR for an acquire load.
+func atomicPlan(ins machine.Instruction, lse, rcpc, text bool) concretePlan {
 	var out concretePlan
 	if !validAtomic(&ins) {
 		return out
@@ -71,6 +89,13 @@ func atomicPlan(ins machine.Instruction, lse, text bool) concretePlan {
 	o := ins.Arithmetic
 	switch o {
 	case op.OpAtomicLoad:
+		if rcpc && ins.Imm == uint64(op.MemoryOrderAcquire) {
+			emit(sz | 0x38BFC000 | b<<5 | a)
+			if text {
+				listing("ldapr%s %s, [%s]", suffix, registerNameFor(r, uint32(a)), registerName(xnOrZR, uint32(b), 64))
+			}
+			return out
+		}
 		emit(sz | 0x08DFFC00 | b<<5 | a)
 		if text {
 			listing("ldar%s %s, [%s]", suffix, registerNameFor(r, uint32(a)), registerName(xnOrZR, uint32(b), 64))
@@ -180,14 +205,16 @@ func atomicWritesFlags(ins machine.Instruction) bool {
 }
 
 // atomicSize is the byte size of an OpAtomic, or 0 when it is rejected.
-func atomicSize(ins machine.Instruction, lse bool) int { return 4 * atomicPlan(ins, lse, false).n }
+func atomicSize(ins machine.Instruction, lse bool) int {
+	return 4 * atomicPlan(ins, lse, false, false).n
+}
 
 // Atomic implements OpAtomic.
 func (e *ByteAssembler) Atomic(ins machine.Instruction) error {
 	if ins.Arithmetic != op.OpAtomicStore && !e.requireRegister(xn, uint32(ins.A)) || !e.requireRegister(xn, uint32(ins.B)) || atomicReadsC(ins.Arithmetic) && !e.requireRegister(xn, uint32(ins.C)) || atomicReadsD(ins.Arithmetic) && !e.requireRegister(xn, uint32(ins.D)) {
 		return e.err
 	}
-	p := atomicPlan(ins, e.lse, false)
+	p := atomicPlan(ins, e.lse, e.rcpc, false)
 	if !e.require(p.n != 0) {
 		return e.err
 	}
@@ -202,7 +229,7 @@ func (e *TextAssembler) Atomic(ins machine.Instruction) error {
 	if err := e.validErr(func(enc *ByteAssembler) error { return enc.Atomic(ins) }); err != nil {
 		return err
 	}
-	p := atomicPlan(ins, e.lse, true)
+	p := atomicPlan(ins, e.lse, e.rcpc, true)
 	for _, i := range p.parts[:p.n] {
 		e.line("%s", i.text)
 	}

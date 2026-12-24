@@ -157,6 +157,8 @@ var barrierNames = map[string]machine.Barrier{
 	"Speculation": machine.BarrierSpeculation,
 	"Memory":      machine.BarrierMemory,
 	"Instruction": machine.BarrierInstruction,
+	"Load":        machine.BarrierLoad,
+	"Store":       machine.BarrierStore,
 }
 
 var conditionNames = map[string]op.BranchCondition{

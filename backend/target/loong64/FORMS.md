@@ -478,6 +478,8 @@ the instruction set or also on host configuration.
 | `OpBarrier` | `Barrier=Speculation` | unsupported | LoongArch defines no speculation barrier. |
 | `OpBarrier` | `Barrier=Memory` | 4 | `dbar 0` |
 | `OpBarrier` | `Barrier=Instruction` | 4 | `ibar 0` |
+| `OpBarrier` | `Barrier=Load` | 4 | `dbar 0x14`: earlier loads before later loads and stores. A core without the hint executes `dbar 0`. |
+| `OpBarrier` | `Barrier=Store` | 4 | `dbar 0x1a`: earlier stores before later stores. |
 | `OpBarrier` | — | rejected | Barrier must name a guarantee. |
 
 ## Hints
@@ -604,11 +606,13 @@ ADDI.D subtracts; larger frames take the large class. `OpMoreStack` is
 
 ## Atomics
 
-`OpAtomic` performs the sequentially consistent atomic `Arith`
+`OpAtomic` performs the atomic `Arith`
 (`OpAtomicLoad` … `OpAtomicCompareSwap`) at width `Bits` on the naturally
 aligned address in B. A receives the old value, zero-extended; C is the
 operand (the expected value for compare-and-swap) and D the replacement. `Imm`
-is the `op.MemoryOrder` (only 0, sequential). A store reads no A and a load
+is the `op.MemoryOrder`: a load also takes `MemoryOrderAcquire` (1) and a store `MemoryOrderRelease` (2); read-modify-writes and compare-and-swap take only `MemoryOrderSequential` (0). An
+acquire load is the load, then `dbar 0x14`, and a release store `dbar 0x12`,
+then the store; a core without these hints executes `dbar 0`. A store reads no A and a load
 no C. A must differ from every input and must not be r0; `am*` requires it.
 Loads and stores sit between two `dbar 0` barriers, and naturally aligned
 bytes and halfwords use `ld.bu`/`ld.hu`/`st.b`/`st.h` directly. 32- and 64-bit
@@ -633,10 +637,14 @@ register an expansion writes besides A from `Arith` and `Bits` alone.
 | `OpAtomic` | `A=8 B=9 Bits=16 Arith=OpAtomicLoad` | 12 | `ld.hu`. |
 | `OpAtomic` | `A=8 B=9 Bits=32 Arith=OpAtomicLoad` | 12 | `ld.wu`. |
 | `OpAtomic` | `A=8 B=9 Bits=64 Arith=OpAtomicLoad` | 12 | `ld.d`. |
+| `OpAtomic` | `A=8 B=9 Bits=8 Imm=1 Arith=OpAtomicLoad` | 8 | Acquire: `ld.bu A, B, 0; dbar 0x14`. |
+| `OpAtomic` | `A=8 B=9 Bits=64 Imm=1 Arith=OpAtomicLoad` | 8 | `ld.d`. |
 | `OpAtomic` | `B=9 C=10 Bits=8 Arith=OpAtomicStore` | 12 | `dbar 0; st.b C, B, 0; dbar 0`. |
 | `OpAtomic` | `B=9 C=10 Bits=16 Arith=OpAtomicStore` | 12 | `st.h`. |
 | `OpAtomic` | `B=9 C=10 Bits=32 Arith=OpAtomicStore` | 12 | `st.w`. |
 | `OpAtomic` | `B=9 C=10 Bits=64 Arith=OpAtomicStore` | 12 | `st.d`. |
+| `OpAtomic` | `B=9 C=10 Bits=8 Imm=2 Arith=OpAtomicStore` | 8 | Release: `dbar 0x12; st.b C, B, 0`. |
+| `OpAtomic` | `B=9 C=10 Bits=64 Imm=2 Arith=OpAtomicStore` | 8 | `st.d`. |
 | `OpAtomic` | `A=8 B=9 C=10 Bits=8 Arith=OpAtomicAdd` | 80 | Masked `ll.w`/`sc.w` loop. Writes r12, r13, r19, r20. |
 | `OpAtomic` | `A=8 B=9 C=10 Bits=16 Arith=OpAtomicAdd` | 84 | As 8-bit; the halfword mask takes `lu12i.w`/`addi.w`. |
 | `OpAtomic` | `A=8 B=9 C=10 Bits=32 Arith=OpAtomicAdd` | 8 | `amadd_db.w`, then `bstrpick.d A, A, 31, 0`. |
@@ -662,7 +670,10 @@ register an expansion writes besides A from `Arith` and `Bits` alone.
 | `OpAtomic` | `A=8 B=9 C=10 D=11 Bits=32 Arith=OpAtomicCompareSwap` | 36 | `addi.w r20, C, 0; dbar 0; ll.w r12; bne r12, r20; or r19, D, r0; sc.w r19; beqz r19; dbar 0; bstrpick.d A, r12, 31, 0`. |
 | `OpAtomic` | `A=8 B=9 C=10 D=11 Bits=64 Arith=OpAtomicCompareSwap` | 32 | As 32-bit with `ll.d`/`sc.d`, comparing with C directly. Writes r12, r19. |
 | `OpAtomic` | `A=8 B=9 C=10 Bits=12 Arith=OpAtomicAdd` | rejected | Bits must be 8, 16, 32 or 64. |
-| `OpAtomic` | `A=8 B=9 C=10 Bits=32 Imm=1 Arith=OpAtomicAdd` | rejected | Imm must be a defined `op.MemoryOrder`. |
+| `OpAtomic` | `A=8 B=9 C=10 Bits=32 Imm=1 Arith=OpAtomicAdd` | rejected | Read-modify-writes take only `MemoryOrderSequential`. |
+| `OpAtomic` | `A=8 B=9 Bits=64 Imm=2 Arith=OpAtomicLoad` | rejected | A load takes Sequential or Acquire. |
+| `OpAtomic` | `B=9 C=10 Bits=32 Imm=1 Arith=OpAtomicStore` | rejected | A store takes Sequential or Release. |
+| `OpAtomic` | `A=8 B=9 Bits=64 Imm=4 Arith=OpAtomicLoad` | rejected | Imm must be a defined `op.MemoryOrder`. |
 | `OpAtomic` | `A=8 B=9 C=10 Bits=32 Arith=OpAdd` | rejected | `Arith` must be an atomic operation. |
 | `OpAtomic` | `V=B:1 A=8 C=10 Bits=32 Arith=OpAtomicAdd` | rejected | The address must be a GP register. |
 | `OpAtomic` | `A=10 B=9 C=10 Bits=64 Arith=OpAtomicAdd` | rejected | A must differ from the inputs. |

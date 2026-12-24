@@ -14,6 +14,9 @@ func (e *baselineEngine) atomic(id int, ins *ir.Instruction) error {
 	if ins.Imm > 0xff || !ir.MemoryOrder(ins.Imm).Valid() {
 		return baselineInvalid(id, ins.Op, "memory order %d is not defined", ins.Imm)
 	}
+	if !memoryOrderAllowed(ins.Op, ins.Imm) {
+		return baselineInvalid(id, ins.Op, "%v does not take memory order %d", ins.Op, ins.Imm)
+	}
 	if ins.Op == ir.OpFence {
 		if ins.Bits != 0 {
 			return baselineInvalid(id, ins.Op, "Fence has no width")
@@ -184,7 +187,7 @@ func i386LowerAtomic(e *baselineEngine, r *bRec, dst int8, src [3]int8) {
 func (x *i386Enc) atomic(p *bPhys) error {
 	a := x.a
 	if ir.Opcode(p.sub) == ir.OpFence {
-		return a.Barrier(machine.BarrierMemory)
+		return a.Barrier(fenceBarrier(p.imm))
 	}
 	ins := atomicInstruction(p, rx)
 	if p.w < 64 {

@@ -1425,7 +1425,7 @@ func amd64EncodeOp(e *baselineEngine, a amd64Encoder, p *bPhys) error {
 	case ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap:
 		return a.Atomic(atomicInstruction(p, breg))
 	case ir.OpFence:
-		return a.Barrier(machine.BarrierMemory)
+		return a.Barrier(fenceBarrier(p.imm))
 	default:
 		return unsupportedf("baseline amd64: %v", o)
 	}

@@ -19,7 +19,15 @@ func TestAtomicValidation(t *testing.T) {
 		{"load 32-bit address", load(param(32), ir.Instruction{Op: ir.OpAtomicLoad, Bits: 64, A: 0}), true},
 		{"load 16-bit address", load(param(16), ir.Instruction{Op: ir.OpAtomicLoad, Bits: 16, A: 0}), false},
 		{"load 12 bits", load(param(64), ir.Instruction{Op: ir.OpAtomicLoad, Bits: 12, A: 0}), false},
-		{"load undefined order", load(param(64), ir.Instruction{Op: ir.OpAtomicLoad, Bits: 32, A: 0, Imm: 1}), false},
+		{"load undefined order", load(param(64), ir.Instruction{Op: ir.OpAtomicLoad, Bits: 32, A: 0, Imm: 4}), false},
+		{"load order beyond a byte", load(param(64), ir.Instruction{Op: ir.OpAtomicLoad, Bits: 32, A: 0, Imm: 0x100}), false},
+		{"load acquire", load(param(64), ir.Instruction{Op: ir.OpAtomicLoad, Bits: 32, A: 0, Imm: uint64(ir.MemoryOrderAcquire)}), true},
+		{"load release", load(param(64), ir.Instruction{Op: ir.OpAtomicLoad, Bits: 32, A: 0, Imm: uint64(ir.MemoryOrderRelease)}), false},
+		{"load store-store", load(param(64), ir.Instruction{Op: ir.OpAtomicLoad, Bits: 32, A: 0, Imm: uint64(ir.MemoryOrderStoreStore)}), false},
+		{"store release", load(param(64), param(16), ir.Instruction{Op: ir.OpAtomicStore, Bits: 16, A: 0, B: 1, Imm: uint64(ir.MemoryOrderRelease)}, param(64)), true},
+		{"store acquire", load(param(64), param(16), ir.Instruction{Op: ir.OpAtomicStore, Bits: 16, A: 0, B: 1, Imm: uint64(ir.MemoryOrderAcquire)}, param(64)), false},
+		{"add acquire", load(param(64), param(8), ir.Instruction{Op: ir.OpAtomicAdd, Bits: 8, A: 0, B: 1, Imm: uint64(ir.MemoryOrderAcquire)}), false},
+		{"cas release", load(param(64), param(32), param(32), ir.Instruction{Op: ir.OpAtomicCompareSwap, Bits: 32, A: 0, B: 1, C: 2, Imm: uint64(ir.MemoryOrderRelease)}), false},
 		{"load aligned flag", load(param(64), ir.Instruction{Op: ir.OpAtomicLoad, Bits: 32, A: 0, Aligned: true}), false},
 		{"load little endian", load(param(64), ir.Instruction{Op: ir.OpAtomicLoad, Bits: 32, A: 0, ByteOrder: ir.ByteOrderLittleEndian}), false},
 		{"load with B", load(param(64), param(64), ir.Instruction{Op: ir.OpAtomicLoad, Bits: 64, A: 0, B: 1}), false},
@@ -32,7 +40,10 @@ func TestAtomicValidation(t *testing.T) {
 		{"store typed", load(param(64), param(16), ir.Instruction{Op: ir.OpAtomicStore, Bits: 16, A: 0, B: 1, Type: ir.Scalar(16)}, param(64)), false},
 		{"fence", load(param(64), ir.Instruction{Op: ir.OpFence}, param(64)), true},
 		{"fence width", load(param(64), ir.Instruction{Op: ir.OpFence, Bits: 64}, param(64)), false},
-		{"fence order", load(param(64), ir.Instruction{Op: ir.OpFence, Imm: 1}, param(64)), false},
+		{"fence order", load(param(64), ir.Instruction{Op: ir.OpFence, Imm: 4}, param(64)), false},
+		{"fence acquire", load(param(64), ir.Instruction{Op: ir.OpFence, Imm: uint64(ir.MemoryOrderAcquire)}, param(64)), true},
+		{"fence store-store", load(param(64), ir.Instruction{Op: ir.OpFence, Imm: uint64(ir.MemoryOrderStoreStore)}, param(64)), true},
+		{"fence release", load(param(64), ir.Instruction{Op: ir.OpFence, Imm: uint64(ir.MemoryOrderRelease)}, param(64)), false},
 		{"fence operand", load(param(64), param(64), ir.Instruction{Op: ir.OpFence, A: 1}, param(64)), false},
 	}
 	for _, c := range cases {
@@ -56,7 +67,7 @@ func TestAtomicValidation(t *testing.T) {
 			t.Errorf("%v produces a value", op)
 		}
 	}
-	if !ir.MemoryOrderSequential.Valid() || ir.MemoryOrder(1).Valid() {
+	if !ir.MemoryOrderSequential.Valid() || !ir.MemoryOrderStoreStore.Valid() || ir.MemoryOrder(4).Valid() {
 		t.Error("MemoryOrder.Valid")
 	}
 }

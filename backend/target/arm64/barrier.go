@@ -12,6 +12,8 @@ var barriers = [...]struct {
 	machine.BarrierSpeculation: {machine.BarrierArchitectural, []uint32{0xd5033f9f, 0xd5033fdf}, []string{"dsb sy", "isb"}},
 	machine.BarrierMemory:      {machine.BarrierArchitectural, []uint32{0xd5033bbf}, []string{"dmb ish"}},
 	machine.BarrierInstruction: {machine.BarrierArchitectural, []uint32{0xd5033fdf}, []string{"isb"}},
+	machine.BarrierLoad:        {machine.BarrierArchitectural, []uint32{0xd50339bf}, []string{"dmb ishld"}},
+	machine.BarrierStore:       {machine.BarrierArchitectural, []uint32{0xd5033abf}, []string{"dmb ishst"}},
 }
 
 // Barrier reports what the target's barrier for kind rests on.

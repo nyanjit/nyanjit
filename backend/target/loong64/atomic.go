@@ -16,7 +16,10 @@ import (
 // with the other bytes at the identity, Add, Swap and compare-and-swap in a
 // masked ll.w/sc.w loop. ll.w and am*.w sign-extend, so 32-bit results are
 // zero-extended, and the 32-bit compare-and-swap compares with a
-// sign-extended copy of the expected value.
+// sign-extended copy of the expected value. An acquire load is the load
+// then dbar 0x14 (earlier loads before later accesses), and a release store
+// dbar 0x12 (earlier accesses before later stores) then the store, the hints
+// Linux and Go use; a core that does not implement a hint executes dbar 0.
 //
 // R12, R19 and R20 are scratch. The masked loops also use the fixed
 // allocatable temporaries atomicTemporaries lists.
@@ -74,6 +77,21 @@ func clearUnusedAtomic(ins *machine.Instruction) {
 	}
 }
 
+// atomicOrder reports whether atomic operation o takes the op.MemoryOrder
+// order: loads also take Acquire and stores Release, read-modify-writes only
+// Sequential.
+func atomicOrder(o op.Opcode, order uint64) bool {
+	switch {
+	case order == uint64(op.MemoryOrderSequential):
+		return true
+	case order == uint64(op.MemoryOrderAcquire):
+		return o == op.OpAtomicLoad
+	case order == uint64(op.MemoryOrderRelease):
+		return o == op.OpAtomicStore
+	}
+	return false
+}
+
 // validAtomic checks an OpAtomic: a defined operation, width and order, GP
 // operands, a destination distinct from the inputs (AM* requires it), and
 // no operand in a temporary of the expansion.
@@ -81,7 +99,7 @@ func validAtomic(ins machine.Instruction) bool {
 	clearUnusedAtomic(&ins)
 	if ins.Op != machine.OpAtomic || !validInstructionRegisters(ins) || !validWidth(ins.Bits) ||
 		ins.Arithmetic < op.OpAtomicLoad || ins.Arithmetic > op.OpAtomicCompareSwap ||
-		ins.Imm > 0xff || !op.MemoryOrder(ins.Imm).Valid() || ins.ByteOrder != op.ByteOrderNative {
+		!atomicOrder(ins.Arithmetic, ins.Imm) || ins.ByteOrder != op.ByteOrderNative {
 		return false
 	}
 	inputs := [3]backend.Register{ins.B, ins.C, ins.D}
@@ -141,6 +159,12 @@ func (e *ByteAssembler) Atomic(ins machine.Instruction) error {
 		e.emit(code | n<<10 | reg(rj)<<5 | reg(rd))
 		if e.listing {
 			e.describe("%s %s, %s, %d", name, registerSpelling(rd), registerSpelling(rj), n)
+		}
+	}
+	dbarHint := func(hint uint32) {
+		e.emit(0x38720000 | hint)
+		if e.listing {
+			e.describe("dbar 0x%x", hint)
 		}
 	}
 	dbar := func() {
@@ -214,6 +238,11 @@ func (e *ByteAssembler) Atomic(ins machine.Instruction) error {
 	case op.OpAtomicLoad:
 		code := map[uint8]uint32{8: 0x2a000000, 16: 0x2a400000, 32: 0x2a800000, 64: 0x28c00000}[w]
 		name := map[uint8]string{8: "ld.bu", 16: "ld.hu", 32: "ld.wu", 64: "ld.d"}[w]
+		if ins.Imm == uint64(op.MemoryOrderAcquire) {
+			imm12(code, name, d, a, 0)
+			dbarHint(0x14)
+			return nil
+		}
 		dbar()
 		imm12(code, name, d, a, 0)
 		dbar()
@@ -221,6 +250,11 @@ func (e *ByteAssembler) Atomic(ins machine.Instruction) error {
 	case op.OpAtomicStore:
 		code := map[uint8]uint32{8: 0x29000000, 16: 0x29400000, 32: 0x29800000, 64: 0x29c00000}[w]
 		name := map[uint8]string{8: "st.b", 16: "st.h", 32: "st.w", 64: "st.d"}[w]
+		if ins.Imm == uint64(op.MemoryOrderRelease) {
+			dbarHint(0x12)
+			imm12(code, name, c, a, 0)
+			return nil
+		}
 		dbar()
 		imm12(code, name, c, a, 0)
 		dbar()

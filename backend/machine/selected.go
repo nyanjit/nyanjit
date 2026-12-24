@@ -110,7 +110,8 @@ const (
 	// value. Imm holds the op.MemoryOrder.
 	SelectedAtomic
 	// SelectedBarrier emits the machine.Barrier in Imm (OpFence lowers to
-	// BarrierMemory).
+	// BarrierMemory, BarrierLoad for an acquire fence and BarrierStore for a
+	// store-store fence).
 	SelectedBarrier
 	// SelectedStorePointer stores pointer B at address A with Go's write
 	// barrier (op.OpStorePointer). It defines no value.

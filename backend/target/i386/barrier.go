@@ -6,7 +6,9 @@ import "github.com/nyanjit/nyanjit/backend/machine"
 // when the processor is configured for it (some AMD parts need an MSR set by
 // the operating system). Code modified by another thread needs a serializing
 // instruction, and none of those leaves registers untouched in the supported
-// baseline, so x86 offers no BarrierInstruction.
+// baseline, so x86 offers no BarrierInstruction. x86 keeps every load
+// before later loads and stores and every store before later stores, so
+// BarrierLoad and BarrierStore are no instruction.
 var barriers = [...]struct {
 	contract machine.BarrierContract
 	code     []byte
@@ -14,6 +16,8 @@ var barriers = [...]struct {
 }{
 	machine.BarrierSpeculation: {machine.BarrierPlatform, []byte{0x0f, 0xae, 0xe8}, "lfence"},
 	machine.BarrierMemory:      {machine.BarrierArchitectural, []byte{0x0f, 0xae, 0xf0}, "mfence"},
+	machine.BarrierLoad:        {machine.BarrierArchitectural, nil, ""},
+	machine.BarrierStore:       {machine.BarrierArchitectural, nil, ""},
 }
 
 // Barrier reports what the target's barrier for kind rests on.
@@ -24,7 +28,8 @@ func (Policy) Barrier(kind machine.Barrier) machine.BarrierContract {
 	return barriers[kind].contract
 }
 
-// BarrierSize is the encoded size of kind's barrier, or 0 when unavailable.
+// BarrierSize is the encoded size of kind's barrier: 0 when unavailable, and
+// for BarrierLoad and BarrierStore, which encode as no instruction.
 func BarrierSize(kind machine.Barrier) int {
 	if (Policy{}).Barrier(kind) == machine.BarrierUnavailable {
 		return 0
@@ -36,7 +41,7 @@ func (e *ByteAssembler) Barrier(kind machine.Barrier) error {
 	if !e.require(kind.Valid()) {
 		return e.err
 	}
-	if BarrierSize(kind) == 0 {
+	if (Policy{}).Barrier(kind) == machine.BarrierUnavailable {
 		return machine.ErrUnsupportedOperation
 	}
 	e.code = append(e.code, barriers[kind].code...)
@@ -47,6 +52,8 @@ func (e *TextAssembler) Barrier(kind machine.Barrier) error {
 	if err := e.ByteAssembler.Barrier(kind); err != nil {
 		return err
 	}
-	e.record("%s", barriers[kind].text)
+	if text := barriers[kind].text; text != "" {
+		e.record("%s", text)
+	}
 	return nil
 }

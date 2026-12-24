@@ -195,6 +195,11 @@ const (
 	// register; they stay unexported, and Expand names them for OpHint.
 	yieldHint
 	nopHint
+	// lwsync is the lightweight sync (sync 1): it orders every earlier
+	// access before every later one except earlier stores before later
+	// loads. It stays unexported; Barrier names it for BarrierLoad and
+	// BarrierStore, and Atomic uses it for acquire and release orders.
+	lwsync
 )
 
 // Instruction is a concrete instruction selected by Emitter. A is the

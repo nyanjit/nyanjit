@@ -81,7 +81,8 @@ func ConstantSize(dst backend.Register, value uint64) int {
 // PhysicalSize measures instructions for the stack policy and number of Go
 // argument homes. Zero goHomes selects an unmanaged layout.
 // It reports 0 for an instruction the byte assembler rejects, except for a
-// branch or literal target out of reach, which only layout can see. Fields
+// branch or literal target out of reach, which only layout can see, and for
+// OpBarrier BarrierLoad and BarrierStore, which encode as no instruction. Fields
 // the opcode does not read are ignored (see operandFields).
 func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int) int {
 	return PhysicalSizeWithCPU(ins, stack, abi.ResolvedCPU{}, goHomes)

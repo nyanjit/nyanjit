@@ -17,7 +17,9 @@ func (Policy) CanAtomic(operation op.Opcode, width uint8) bool {
 // expansions go through EDX, whose DL view exists for any operand, and
 // CMPXCHG's fixed EAX (atomicTemporaries). A 64-bit access reads its
 // operands from slots and uses CMPXCHG8B, which fixes EDX:EAX and ECX:EBX,
-// or an SSE2 MOVQ, which is atomic for an 8-aligned address.
+// or an SSE2 MOVQ, which is atomic for an 8-aligned address. x86 loads
+// already acquire and stores release, so an acquire load is the same form
+// and a release store a plain MOV (a 64-bit one without the MFENCE).
 
 const (
 	eax backend.Register = 0
@@ -44,13 +46,28 @@ func atomicTemporaries(operation op.Opcode) []backend.Register {
 // stores also write XMM0.
 var atomic64Clobbers = []backend.Register{eax, ecx, edx, ebx, esi}
 
+// atomicOrder reports whether atomic operation o takes the op.MemoryOrder
+// order: loads also take Acquire and stores Release, read-modify-writes only
+// Sequential.
+func atomicOrder(o op.Opcode, order uint64) bool {
+	switch {
+	case order == uint64(op.MemoryOrderSequential):
+		return true
+	case order == uint64(op.MemoryOrderAcquire):
+		return o == op.OpAtomicLoad
+	case order == uint64(op.MemoryOrderRelease):
+		return o == op.OpAtomicStore
+	}
+	return false
+}
+
 // validAtomic checks an OpAtomic. Up to 32 bits: GP operands and none in a
 // temporary; every form writes A only in its last instruction, so A may
 // equal an input. At 64 bits: A=EAX and HighA=EDX (unless a store) and a
 // slot base; B, C and D are not read.
 func validAtomic(ins machine.Instruction) bool {
 	if ins.Op != machine.OpAtomic || ins.Arithmetic < op.OpAtomicLoad || ins.Arithmetic > op.OpAtomicCompareSwap ||
-		ins.Imm > 0xff || !op.MemoryOrder(ins.Imm).Valid() || ins.ByteOrder != op.ByteOrderNative {
+		!atomicOrder(ins.Arithmetic, ins.Imm) || ins.ByteOrder != op.ByteOrderNative {
 		return false
 	}
 	switch ins.Bits {
@@ -183,6 +200,13 @@ func atomic32(x *expansion, ins machine.Instruction) {
 		load(a)
 	case op.OpAtomicStore:
 		x.mov(edx, c)
+		if ins.Imm == uint64(op.MemoryOrderRelease) {
+			x.emit(atomicMemory(append([]byte(nil), size...), edx, b, rm(0x89)...))
+			if x.text {
+				x.describe("mov %s ptr %s, %s", ptr, mem, atomicRegisterName(edx, w))
+			}
+			break
+		}
 		x.emit(atomicMemory(append([]byte(nil), size...), edx, b, rm(0x87)...))
 		if x.text {
 			x.describe("xchg %s ptr %s, %s", ptr, mem, atomicRegisterName(edx, w))
@@ -255,6 +279,9 @@ func atomic64(x *expansion, ins machine.Instruction) {
 		x.emit([]byte{0x66, 0x0f, 0xd6, modRM(0, 0, byte(esi))})
 		if x.text {
 			x.describe("movq qword ptr [ESI], xmm0")
+		}
+		if ins.Imm == uint64(op.MemoryOrderRelease) {
+			return
 		}
 		x.emit([]byte{0x0f, 0xae, 0xf0})
 		if x.text {

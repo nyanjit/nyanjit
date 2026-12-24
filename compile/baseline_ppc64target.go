@@ -1647,7 +1647,7 @@ func ppc64EncodeOp(e *baselineEngine, o *ppcOut, p *bPhys) error {
 	case ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap:
 		o.expand(e, atomicInstruction(p, gr))
 	case ir.OpFence:
-		o.expand(e, machine.Instruction{Op: machine.OpBarrier, Barrier: machine.BarrierMemory})
+		o.expand(e, machine.Instruction{Op: machine.OpBarrier, Barrier: fenceBarrier(p.imm)})
 	default:
 		return unsupportedf("baseline ppc64le: %v", opc)
 	}

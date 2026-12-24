@@ -8,7 +8,7 @@ it in `EmissionReport.CPU`.
 | --- | --- | --- | --- |
 | amd64 | x86-64-v1 | x86-64-v2, x86-64-v3, x86-64-v4 | bmi1, bmi2, lzcnt, popcnt, fma, pclmulqdq, AVX families |
 | 386 | i686 + SSE2 | — | bmi1, bmi2, lzcnt, popcnt, pclmulqdq; explicit sse2 accepted |
-| arm64 | armv8.0-a | — | lse, pmull, sve, sve2 |
+| arm64 | armv8.0-a | — | lrcpc, lse, pmull, sve, sve2 |
 | riscv64 | rv64gc | rva20u64, rva22u64, rva23u64 | zba, zbb, zbs, v and profile mandates |
 | loong64 | la64v1.0 | — | lsx (128-bit integer SIMD), lasx (implies lsx; no 256-bit lowering) |
 | ppc64le | power8 | power9, power10 | vsx, maddld, ca32 |
@@ -95,6 +95,10 @@ of LDADD, LDCLR, LDSET, LDEOR, SWP and CAS. All four widths (8, 16, 32, 64)
 keep sequentially consistent ordering and return zero-extended old values.
 LSE instructions preserve NZCV. AND and CAS use two instructions; the other
 LSE atomic operations use one.
+
+With `lrcpc` (FEAT_LRCPC) in the profile, both tiers encode a
+`MemoryOrderAcquire` load as LDAPR; without it, as LDAR. Host discovery
+reports `lrcpc` when the processor does.
 
 Backend consumers select the same profile with arm64 ByteAssembler.WithCPU
 or TextAssembler.WithCPU and measure with PhysicalSizeWithCPU. The zero

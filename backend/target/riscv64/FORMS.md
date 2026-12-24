@@ -388,6 +388,8 @@ the instruction set or also on host configuration.
 | `OpBarrier` | `Barrier=Speculation` | unsupported | No ratified instruction stops speculation. |
 | `OpBarrier` | `Barrier=Memory` | 4 | `fence rw, rw` |
 | `OpBarrier` | `Barrier=Instruction` | 4 | `fence.i` (Zifencei, part of RV64G) |
+| `OpBarrier` | `Barrier=Load` | 4 | `fence r, rw` |
+| `OpBarrier` | `Barrier=Store` | 4 | `fence w, w` |
 | `OpBarrier` | — | rejected | Barrier must name a guarantee. |
 
 ## Hints
@@ -509,11 +511,13 @@ into the slow path, and RA keeps the caller's.
 
 ## Atomics
 
-`OpAtomic` performs the sequentially consistent atomic `Arith`
+`OpAtomic` performs the atomic `Arith`
 (`OpAtomicLoad` … `OpAtomicCompareSwap`) at width `Bits` on the naturally
 aligned address in B. A receives the old value, zero-extended; C is the
 operand (the expected value for compare-and-swap) and D the replacement. `Imm`
-is the `op.MemoryOrder` (only 0, sequential). A store reads no A and a load
+is the `op.MemoryOrder`: a load also takes `MemoryOrderAcquire` (1) and a store `MemoryOrderRelease` (2); read-modify-writes and compare-and-swap take only `MemoryOrderSequential` (0). An
+acquire load is `l; fence r, rw` and a release store the same `fence rw, w; s`
+as a sequentially consistent one. A store reads no A and a load
 no C. A must differ from every input it is not, and must not be x0. The
 mappings follow the RVWMO table (unprivileged spec, Table A.6): loads are
 `fence rw, rw; l; fence r, rw`, stores `fence rw, w; s`, 32- and 64-bit
@@ -537,10 +541,13 @@ x30/x31) from `Arith` and `Bits` alone.
 | `OpAtomic` | `A=17 B=14 Bits=16 Arith=OpAtomicLoad` | 12 | `lhu`. |
 | `OpAtomic` | `A=17 B=14 Bits=32 Arith=OpAtomicLoad` | 12 | `lwu`. |
 | `OpAtomic` | `A=17 B=14 Bits=64 Arith=OpAtomicLoad` | 12 | `ld`. |
+| `OpAtomic` | `A=17 B=14 Bits=8 Imm=1 Arith=OpAtomicLoad` | 8 | Acquire: `lbu; fence r, rw`. |
+| `OpAtomic` | `A=17 B=14 Bits=64 Imm=1 Arith=OpAtomicLoad` | 8 | `ld`. |
 | `OpAtomic` | `B=14 C=15 Bits=8 Arith=OpAtomicStore` | 8 | `fence rw, w; sb`. |
 | `OpAtomic` | `B=14 C=15 Bits=16 Arith=OpAtomicStore` | 8 | `sh`. |
 | `OpAtomic` | `B=14 C=15 Bits=32 Arith=OpAtomicStore` | 8 | `sw`. |
 | `OpAtomic` | `B=14 C=15 Bits=64 Arith=OpAtomicStore` | 8 | `sd`. |
+| `OpAtomic` | `B=14 C=15 Bits=64 Imm=2 Arith=OpAtomicStore` | 8 | Release: the same `fence rw, w; sd`. |
 | `OpAtomic` | `A=17 B=14 C=15 Bits=8 Arith=OpAtomicAdd` | 68 | Masked `lr.w`/`sc.w` loop. Writes x5, x6, x7, x30, x31. |
 | `OpAtomic` | `A=17 B=14 C=15 Bits=16 Arith=OpAtomicAdd` | 72 | As 8-bit; the halfword mask takes `lui`/`addiw`. |
 | `OpAtomic` | `A=17 B=14 C=15 Bits=32 Arith=OpAtomicAdd` | 12 | `amoadd.w.aqrl`, then zero-extension. |
@@ -566,7 +573,10 @@ x30/x31) from `Arith` and `Bits` alone.
 | `OpAtomic` | `A=17 B=14 C=15 D=16 Bits=32 Arith=OpAtomicCompareSwap` | 28 | `addiw x31, C, 0; lr.w.aqrl x30; bne x30, x31; sc.w.rl A, D; bnez A`; then zero-extends x30 into A. |
 | `OpAtomic` | `A=17 B=14 C=15 D=16 Bits=64 Arith=OpAtomicCompareSwap` | 20 | `lr.d.aqrl x30; bne x30, C; sc.d.rl x31, D; bnez x31; mv A, x30`. |
 | `OpAtomic` | `A=17 B=14 C=15 Bits=12 Arith=OpAtomicAdd` | rejected | Bits must be 8, 16, 32 or 64. |
-| `OpAtomic` | `A=17 B=14 C=15 Bits=32 Imm=1 Arith=OpAtomicAdd` | rejected | Imm must be a defined `op.MemoryOrder`. |
+| `OpAtomic` | `A=17 B=14 C=15 Bits=32 Imm=1 Arith=OpAtomicAdd` | rejected | Read-modify-writes take only `MemoryOrderSequential`. |
+| `OpAtomic` | `A=17 B=14 Bits=64 Imm=2 Arith=OpAtomicLoad` | rejected | A load takes Sequential or Acquire. |
+| `OpAtomic` | `B=14 C=15 Bits=32 Imm=1 Arith=OpAtomicStore` | rejected | A store takes Sequential or Release. |
+| `OpAtomic` | `A=17 B=14 Bits=64 Imm=4 Arith=OpAtomicLoad` | rejected | Imm must be a defined `op.MemoryOrder`. |
 | `OpAtomic` | `A=17 B=14 C=15 Bits=32 Arith=OpAdd` | rejected | `Arith` must be an atomic operation. |
 | `OpAtomic` | `V=B:1 A=17 C=15 Bits=32 Arith=OpAtomicAdd` | rejected | The address must be a GP register. |
 | `OpAtomic` | `A=15 B=14 C=15 Bits=32 Arith=OpAtomicAdd` | rejected | A must differ from the inputs. |

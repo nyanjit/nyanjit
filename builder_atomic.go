@@ -1,5 +1,7 @@
 package nyanjit
 
+import "github.com/nyanjit/nyanjit/ir"
+
 // AtomicLoad atomically loads a bits-wide (8, 16, 32 or 64) zero-extended value
 // from naturally aligned address. Memory order is sequentially consistent.
 func (b *Builder) AtomicLoad(address Value, bits uint8) Value {
@@ -9,10 +11,27 @@ func (b *Builder) AtomicLoad(address Value, bits uint8) Value {
 	return b.okValue(b.inner.AtomicLoad(address, bits))
 }
 
+// AtomicLoadOrder is AtomicLoad with memory order order:
+// ir.MemoryOrderSequential or ir.MemoryOrderAcquire.
+func (b *Builder) AtomicLoadOrder(address Value, bits uint8, order ir.MemoryOrder) Value {
+	if !b.ready() {
+		return Value{}
+	}
+	return b.okValue(b.inner.AtomicLoadOrder(address, bits, order))
+}
+
 // AtomicStore atomically stores value (8, 16, 32 or 64 bits) at address.
 func (b *Builder) AtomicStore(address, value Value) {
 	if b.ready() {
 		b.okDo(b.inner.AtomicStore(address, value))
+	}
+}
+
+// AtomicStoreOrder is AtomicStore with memory order order:
+// ir.MemoryOrderSequential or ir.MemoryOrderRelease.
+func (b *Builder) AtomicStoreOrder(address, value Value, order ir.MemoryOrder) {
+	if b.ready() {
+		b.okDo(b.inner.AtomicStoreOrder(address, value, order))
 	}
 }
 
@@ -72,5 +91,14 @@ func (b *Builder) AtomicCompareSwap(address, expected, replacement Value) Value 
 func (b *Builder) Fence() {
 	if b.ready() {
 		b.okDo(b.inner.Fence())
+	}
+}
+
+// FenceOrder is a fence with memory order order: ir.MemoryOrderSequential
+// (Fence), ir.MemoryOrderAcquire (earlier loads before later loads and
+// stores) or ir.MemoryOrderStoreStore (earlier stores before later stores).
+func (b *Builder) FenceOrder(order ir.MemoryOrder) {
+	if b.ready() {
+		b.okDo(b.inner.FenceOrder(order))
 	}
 }

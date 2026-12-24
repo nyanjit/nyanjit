@@ -20,10 +20,16 @@ const (
 	// visible to fetch may also need the writer's cache maintenance, which
 	// this barrier does not perform.
 	BarrierInstruction
+	// BarrierLoad: every earlier load is ordered before every later load and
+	// store, as observed by other threads.
+	BarrierLoad
+	// BarrierStore: every earlier store is ordered before every later store,
+	// as observed by other threads.
+	BarrierStore
 )
 
 // Valid reports whether b names a known guarantee.
-func (b Barrier) Valid() bool { return b >= BarrierSpeculation && b <= BarrierInstruction }
+func (b Barrier) Valid() bool { return b >= BarrierSpeculation && b <= BarrierStore }
 
 // BarrierContract says what a target's barrier for a guarantee rests on.
 type BarrierContract uint8

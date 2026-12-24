@@ -10,7 +10,7 @@ import (
 )
 
 // Atomic operations select to one SelectedAtomic each, and OpFence to a
-// SelectedBarrier for machine.BarrierMemory. Each atomic is one machine.OpAtomic
+// SelectedBarrier for the machine.Barrier of its order (fenceBarrier). Each atomic is one machine.OpAtomic
 // expansion: its retry loops are inside it, so no spill or reload can land
 // between a load-reserve and its store-conditional. The registers an expansion
 // needs beyond its operands are the target's never-allocated temporaries plus
@@ -136,7 +136,7 @@ func homeAtomicExpansion(i *ir.Instruction) machine.Instruction {
 // software fallback.
 func checkAtomicSelection(ops []ir.Instruction, id int, target selectionTarget) error {
 	ins := &ops[id]
-	if ins.Imm > 0xff || !ir.MemoryOrder(ins.Imm).Valid() {
+	if !memoryOrderAllowed(ins.Op, ins.Imm) {
 		return backend.ErrInvalidFunction
 	}
 	if ins.Op == ir.OpFence {
@@ -146,7 +146,7 @@ func checkAtomicSelection(ops []ir.Instruction, id int, target selectionTarget) 
 		barriers, ok := target.(interface {
 			Barrier(machine.Barrier) machine.BarrierContract
 		})
-		if !ok || barriers.Barrier(machine.BarrierMemory) == machine.BarrierUnavailable {
+		if !ok || barriers.Barrier(fenceBarrier(ins.Imm)) == machine.BarrierUnavailable {
 			return fmt.Errorf("Fence at value %d is unavailable on %s: %w", id, target.Architecture(), backend.ErrBackendLimit)
 		}
 		return nil
@@ -173,10 +173,43 @@ func checkAtomicSelection(ops []ir.Instruction, id int, target selectionTarget) 
 	return nil
 }
 
+// memoryOrderAllowed is ir's rule for the memory order in an atomic
+// operation's or OpFence's Imm: every one takes Sequential, OpAtomicLoad and
+// OpFence also Acquire, OpAtomicStore Release and OpFence StoreStore.
+func memoryOrderAllowed(operation ir.Opcode, order uint64) bool {
+	if order > 0xff {
+		return false
+	}
+	switch ir.MemoryOrder(order) {
+	case ir.MemoryOrderSequential:
+		return true
+	case ir.MemoryOrderAcquire:
+		return operation == ir.OpAtomicLoad || operation == ir.OpFence
+	case ir.MemoryOrderRelease:
+		return operation == ir.OpAtomicStore
+	case ir.MemoryOrderStoreStore:
+		return operation == ir.OpFence
+	}
+	return false
+}
+
+// fenceBarrier is the machine.Barrier of an OpFence with memory order order:
+// BarrierLoad for Acquire, BarrierStore for StoreStore and BarrierMemory for
+// Sequential.
+func fenceBarrier(order uint64) machine.Barrier {
+	switch ir.MemoryOrder(order) {
+	case ir.MemoryOrderAcquire:
+		return machine.BarrierLoad
+	case ir.MemoryOrderStoreStore:
+		return machine.BarrierStore
+	}
+	return machine.BarrierMemory
+}
+
 // selectAtomic selects atomic operation or fence id.
 func selectAtomic(ins ir.Instruction, id int) machine.SelectedInstruction {
 	if ins.Op == ir.OpFence {
-		return machine.SelectedInstruction{Op: machine.SelectedBarrier, Dst: -1, A: -1, B: -1, C: -1, Imm: uint64(machine.BarrierMemory)}
+		return machine.SelectedInstruction{Op: machine.SelectedBarrier, Dst: -1, A: -1, B: -1, C: -1, Imm: uint64(fenceBarrier(ins.Imm))}
 	}
 	selected := machine.SelectedInstruction{Op: machine.SelectedAtomic, Arithmetic: ins.Op, Bits: selectedInstructionBits(ins), Dst: id, A: ins.A, B: -1, C: -1, Imm: ins.Imm}
 	switch ins.Op {

@@ -10,6 +10,8 @@ var barriers = [...]struct {
 }{
 	machine.BarrierMemory:      {machine.BarrierArchitectural, 0x0330000f}, // fence rw, rw
 	machine.BarrierInstruction: {machine.BarrierArchitectural, 0x0000100f}, // fence.i
+	machine.BarrierLoad:        {machine.BarrierArchitectural, 0x0230000f}, // fence r, rw
+	machine.BarrierStore:       {machine.BarrierArchitectural, 0x0110000f}, // fence w, w
 }
 
 // Barrier reports what the target's barrier for kind rests on.

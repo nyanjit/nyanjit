@@ -32,6 +32,9 @@ func detect() {
 		if cpu.ARM64.HasATOMICS {
 			p.Extensions = append(p.Extensions, "lse")
 		}
+		if cpu.ARM64.HasLRCPC {
+			p.Extensions = append(p.Extensions, "lrcpc")
+		}
 		if cpu.ARM64.HasPMULL {
 			p.Extensions = append(p.Extensions, "pmull")
 		}

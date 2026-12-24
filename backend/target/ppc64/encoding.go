@@ -436,6 +436,8 @@ func Encode(ins Instruction) (word uint32, err error) {
 		return x(246, 0, 0, b), nil
 	case Sync:
 		return 0x7c0004ac, nil
+	case lwsync:
+		return 0x7c2004ac, nil
 	case Isync:
 		return 0x4c00012c, nil
 	case SpeculationBarrier:

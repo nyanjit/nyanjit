@@ -3218,3 +3218,20 @@ csel: a lead for if-conversion in the baseline engine.
   under `NYANJIT_INTERNAL_OPTIMIZED=ssa` (seen on 0e72ef6).
 - [ ] Measure the compile time of the scaled-store and 32-bit operation
   selection with jitbench.
+
+## 2026-12-24 — Memory orders and multiply-add
+
+- [ ] In some processes of the arena copy benchmark, JIT ordered loops ran
+  up to 35x slower (acquire/release 8650 ns, normally 248) with code
+  identical to fast runs, while the reference assembly was not slowed. Find
+  the cause before nyanheft relies on the numbers (scratch
+  morder-20261224, BenchmarkZZOrderCopy and mixed/).
+- [ ] An atomic load whose result register equals its address register
+  is computed in a spare register and moved (`ldapr X5; mov X4, X5`).
+- [ ] Time the amd64 scaled-add LEA fold and the `Sub(z, Mul(x, y))`
+  register choice (madd-20261224) on the Windows amd64 host; land only if
+  faster.
+- [ ] MADD might pay where the addend is not loop-carried; it lost on XXH64.
+- [ ] Seen during the madd work: amd64 results land in RCX and then move to
+  RAX; XXH64's rotate is `lsl; lsr; orr` on arm64, not `ror`; a 32-bit
+  `(x << 2) + z` through a cast is not folded at the baseline tier.

@@ -896,7 +896,7 @@ func rvEncodeOp(st *riscv64EmitState, a *targetriscv64.ByteAssembler, p *bPhys, 
 	case ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap:
 		return a.Atomic(atomicInstruction(p, breg))
 	case ir.OpFence:
-		return a.Barrier(machine.BarrierMemory)
+		return a.Barrier(fenceBarrier(p.imm))
 	default:
 		return unsupportedf("baseline riscv64: %v", o)
 	}

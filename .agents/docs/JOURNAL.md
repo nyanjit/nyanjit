@@ -16293,3 +16293,95 @@ QEMU for the other five targets (ppc64le on POWER10 and POWER8). Under
 forced SSA only `TestZeroExtendedNarrowRun` and
 `TestZeroExtendedNarrowListing` fail, as they do on 0e72ef6. Compile time
 not measured.
+
+## 2026-12-24 — One-way memory orders for nyanheft
+
+nyanheft lifts x86 code to arm64 and put `dmb ish` around every guest
+access, since `MemoryOrderSequential` was the only order. Its hand-written
+512-word copy took 1714 ns with a full barrier per element and 139 ns with
+`ldapr`/`stlr`. The user approved the API (exact signatures in the design
+discussion; memory note memory-order-api):
+
+- `op.MemoryOrderAcquire` (1), `MemoryOrderRelease` (2) and
+  `MemoryOrderStoreStore` (3), re-exported by ir. Acquire is valid on
+  `OpAtomicLoad` and `OpFence`, Release on `OpAtomicStore`, StoreStore on
+  `OpFence`; read-modify-writes and CAS stay Sequential only.
+- `AtomicLoadOrder`, `AtomicStoreOrder` and `FenceOrder` on builder.Builder
+  (with errors) and nyanjit.Builder.
+- `machine.BarrierLoad` and `machine.BarrierStore`, approved when it turned
+  out that `machine.Barrier` could not express the two fences. Rejected
+  alternatives: carrying fences in `machine.OpAtomic` (changes its contract
+  on six targets) and lowering both to `BarrierMemory` for now.
+
+Atomics keep the natural-alignment rule: nyanheft tests the address itself
+and falls back to a plain access and `Fence`. nyanjit does no SIGBUS handling.
+
+Lowering: arm64 LDAPR with the new `lrcpc` CPU extension (host discovery
+from `cpu.ARM64.HasLRCPC`, LDAR otherwise), STLR, `dmb ishld`, `dmb ishst`;
+x86 plain MOV for acquire loads and release stores (386 64-bit drops the
+MFENCE) and no instruction for both fences; riscv64 `l; fence r,rw`, the
+same `fence rw,w; s` store, `fence r,rw`, `fence w,w`; ppc64le the load
+without the leading `sync`, `lwsync; st`, and `lwsync` for both fences (an
+unexported `lwsync` opcode); loong64 `ld; dbar 0x14`, `dbar 0x12; st`,
+`dbar 0x14` and `dbar 0x1a`, the hints Go's runtime uses (a core without
+hints runs `dbar 0`). Every order stays a full compiler barrier: the tiers
+classify atomics by opcode, so nothing moves across them.
+
+The x86 fences encode as zero bytes, while 0 from `PhysicalSize` otherwise
+means rejected. BarrierSize and amd64 PhysicalSize now document the
+exception, and x86 `Barrier` and validation check the contract, not the
+size. Both tiers compiled the empty fences without other changes.
+
+Tests: TestAtomicOrderListings (six targets, both tiers, required and
+forbidden instructions, lrcpc on and off), TestAtomicOrderRejected, ir
+pairing cases, FORMS rows and barrier encodings for every target,
+TestAtomicOrderOperations (all widths, both tiers) and
+TestAtomicOrderLitmusMessagePassing. On the Cortex-X925 host the plain MP
+variant showed flag-without-data 2280 and 170 times in 10^6 iterations, and
+the release/acquire and fence variants 0, at both tiers. Mutants: 8 of 8
+killed (ldapr without lrcpc, swapped fence kinds, ir and target pairing
+rules, x86 release via XCHG, the riscv64 leading fence, the loong64 hint,
+and the compiler's own order check, which TestStreamCheckSegmentsMatchesSeal
+kills with random orders).
+
+Measurement (core 5, same process and buffers as the reference assembly,
+quiet run): JIT full fence 1742 ns against assembly 1722, JIT
+acquire/release 248 against 138.7; the difference is the call boundary,
+which the plain loop also pays (210 against 139). So the JIT keeps the
+hardware's 7x. Two disturbances: in some processes both the assembly and
+the JIT ran about 2x slower (288 ns assembly acquire/release), consistent
+with a core 5 clock change; and in some processes of the arena benchmark
+only the JIT ordered loops ran up to 35x slower (acquire/release 8650 ns)
+with identical code. Buffer distance and touching the pages first did not
+explain it; it is in TODO.
+
+Gates: vet; the whole module; the `nyanjit_alloc_check nyanjit_crypto`
+compile and backend suites; the atomic tests under QEMU for amd64, 386,
+riscv64, loong64 and ppc64le (POWER10 and POWER8).
+
+### Baseline multiply-add and scaled add (not landed)
+
+nyanheft also noted `mul; add` instead of MADD on arm64 and `mov; shl; add`
+instead of LEA on amd64. A 64-bit MADD fold and an amd64 scaled-add LEA
+fold were built with existing machine forms (scratch madd-20261224, patch
+madd.patch, with tests and 10 of 12 mutants killed; the two survivors look
+equivalent). The rule was to land only if faster. MADD changed no nyancc
+perf program and 10 of 37 codec files; XXH64 had 1.57% fewer instructions
+but +0.64% cycles (spread -0.52% to +1.85%), zstd and zlib within noise. In
+XXH64 the folded add is the running total, so MADD puts the multiply on
+the loop-carried chain that `mul; add` kept off it. Compile time +1.4% on
+BaselineLowerChain1000. Not landed. The amd64 LEA and a register-choice fix
+for `Sub(z, Mul(x, y))` (5 instructions to 3) cannot be timed on this host
+and are not landed either.
+
+### Self-review
+
+The first wording of the Acquire contract said an acquire load may pass an
+earlier release store. It may pass an earlier store of any order (arm64
+`STLR; LDAPR`, riscv64 with no fence between), and a release store may be
+passed by a later load of any order (x86: a release store and a
+sequentially consistent load are two plain moves). The op doc comments and
+ir.md now say so; the encodings were already right. Also fixed: the
+SelectedBarrier comment still said OpFence lowers only to BarrierMemory,
+and backend/README.md did not list the two new barriers or the x86
+zero-size exception.

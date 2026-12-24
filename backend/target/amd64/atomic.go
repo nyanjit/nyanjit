@@ -12,7 +12,9 @@ func (Policy) CanAtomic(operation op.Opcode, width uint8) bool {
 
 // Every x86 locked instruction, XCHG with memory included, is a full
 // barrier, and plain loads are ordered after earlier locked operations, so
-// all of these forms are sequentially consistent. R11 and RAX are the fixed
+// all of these forms are sequentially consistent. x86 loads already acquire
+// and stores release, so an acquire load is the same MOV and a release store
+// is a plain MOV. R11 and RAX are the fixed
 // temporaries (atomicTemporaries). Each form writes A only in its last
 // instruction, after reading every input.
 const atomicTemporary = 11
@@ -43,12 +45,27 @@ func atomicOperands(ins machine.Instruction) []uint8 {
 	return []uint8{uint8(ins.B), uint8(ins.C)}
 }
 
+// atomicOrder reports whether atomic operation o takes the op.MemoryOrder
+// order: loads also take Acquire and stores Release, read-modify-writes only
+// Sequential.
+func atomicOrder(o op.Opcode, order uint64) bool {
+	switch {
+	case order == uint64(op.MemoryOrderSequential):
+		return true
+	case order == uint64(op.MemoryOrderAcquire):
+		return o == op.OpAtomicLoad
+	case order == uint64(op.MemoryOrderRelease):
+		return o == op.OpAtomicStore
+	}
+	return false
+}
+
 // validAtomic checks an OpAtomic: a known operation and width, a defined
 // memory order, GP operands and nothing in a fixed temporary. Every form
 // writes A only in its last instruction, so A may equal an input.
 func validAtomic(ins machine.Instruction) bool {
 	if ins.Op != machine.OpAtomic || ins.Arithmetic < op.OpAtomicLoad || ins.Arithmetic > op.OpAtomicCompareSwap ||
-		!validWidth(ins.Bits) || ins.Imm > 0xff || !op.MemoryOrder(ins.Imm).Valid() || !ins.ByteOrder.Valid() || ins.ByteOrder != op.ByteOrderNative {
+		!validWidth(ins.Bits) || !atomicOrder(ins.Arithmetic, ins.Imm) || !ins.ByteOrder.Valid() || ins.ByteOrder != op.ByteOrderNative {
 		return false
 	}
 	operands := atomicOperands(ins)
@@ -162,6 +179,10 @@ func atomicPlan(ins machine.Instruction) []expansionStep {
 	case op.OpAtomicLoad:
 		load(a)
 	case op.OpAtomicStore:
+		if ins.Imm == uint64(op.MemoryOrderRelease) {
+			x.emit(atomicMemory(size, wide, c, b, w == 8, rmOpcode(0x89)...), "mov %s ptr %s, %s", ptr, mem, atomicRegisterName(c, w))
+			break
+		}
 		move(atomicTemporary, c)
 		x.emit(atomicMemory(size, wide, atomicTemporary, b, true, rmOpcode(0x87)...), "xchg %s ptr %s, %s", ptr, mem, atomicRegisterName(atomicTemporary, w))
 	case op.OpAtomicAdd, op.OpAtomicSwap:

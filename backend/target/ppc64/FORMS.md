@@ -520,6 +520,8 @@ the instruction set or also on host configuration.
 | `OpBarrier` | `Barrier=Speculation` | 4 | `ori r31, r31, 0`, leaving r31 unchanged. Platform: a barrier only with updated firmware, otherwise a no-op. |
 | `OpBarrier` | `Barrier=Memory` | 4 | `sync` (hwsync). |
 | `OpBarrier` | `Barrier=Instruction` | 4 | `isync`. |
+| `OpBarrier` | `Barrier=Load` | 4 | `lwsync`. |
+| `OpBarrier` | `Barrier=Store` | 4 | `lwsync`. |
 | `OpBarrier` | — | rejected | Barrier must name a guarantee. |
 
 ## Hints
@@ -643,11 +645,13 @@ every register the runtime clobbers.
 
 ## Atomics
 
-`OpAtomic` performs the sequentially consistent atomic `Arith` (`OpAtomicLoad`
+`OpAtomic` performs the atomic `Arith` (`OpAtomicLoad`
 … `OpAtomicCompareSwap`) at width `Bits` on the naturally aligned address in
 B. A receives the old value, zero-extended; C is the operand (the value of a
 store, the expected value of a compare-and-swap) and D the replacement. `Imm`
-is the `op.MemoryOrder`, of which only `MemoryOrderSequential` (0) exists. A
+is the `op.MemoryOrder`: a load also takes `MemoryOrderAcquire` (1) and a store `MemoryOrderRelease` (2); read-modify-writes and compare-and-swap take only `MemoryOrderSequential` (0). An
+acquire load drops the leading `sync`, and a release store is `lwsync`, then
+the store. A
 store reads no A. No operand may be r0, r1, r11 or r12, and A, where it is
 written, differs from every input.
 
@@ -668,10 +672,14 @@ store writes CR0.
 | `OpAtomic` | `A=3 B=4 Bits=16 Arith=OpAtomicLoad` | 20 | `lhz`. |
 | `OpAtomic` | `A=3 B=4 Bits=32 Arith=OpAtomicLoad` | 20 | `lwz`. |
 | `OpAtomic` | `A=3 B=4 Bits=64 Arith=OpAtomicLoad` | 20 | `ld`, `cmpd`. |
+| `OpAtomic` | `A=3 B=4 Bits=8 Imm=1 Arith=OpAtomicLoad` | 16 | Acquire: `lbz; cmpw r3, r3; bne- .+4; isync`, without the leading `sync`. |
+| `OpAtomic` | `A=3 B=4 Bits=64 Imm=1 Arith=OpAtomicLoad` | 16 | `ld`, `cmpd`. |
 | `OpAtomic` | `B=4 C=5 Bits=8 Arith=OpAtomicStore` | 8 | `sync; stb r5, 0(r4)`. |
 | `OpAtomic` | `B=4 C=5 Bits=16 Arith=OpAtomicStore` | 8 | `sth`. |
 | `OpAtomic` | `B=4 C=5 Bits=32 Arith=OpAtomicStore` | 8 | `stw`. |
 | `OpAtomic` | `A=4 B=4 C=5 Bits=64 Arith=OpAtomicStore` | 8 | `std`. A is not read, so it may name an input. |
+| `OpAtomic` | `B=4 C=5 Bits=8 Imm=2 Arith=OpAtomicStore` | 8 | Release: `lwsync; stb r5, 0(r4)`. |
+| `OpAtomic` | `B=4 C=5 Bits=64 Imm=2 Arith=OpAtomicStore` | 8 | `std`. |
 | `OpAtomic` | `A=3 B=4 C=5 Bits=8 Arith=OpAtomicAdd` | 28 | `sync; lbarx r11; add r12, r11, r5; stbcx. r12; bne-; isync; mr r3, r11`. |
 | `OpAtomic` | `A=3 B=4 C=5 Bits=16 Arith=OpAtomicAdd` | 28 | `lharx`/`sthcx.`. |
 | `OpAtomic` | `A=3 B=4 C=5 Bits=32 Arith=OpAtomicAdd` | 28 | `lwarx`/`stwcx.`. |
@@ -691,7 +699,10 @@ store writes CR0.
 | `OpAtomic` | `A=3 B=4 C=5 D=6 Bits=32 Arith=OpAtomicCompareSwap` | 32 | |
 | `OpAtomic` | `A=3 B=4 C=5 D=6 Bits=64 Arith=OpAtomicCompareSwap` | 32 | `cmpd`. |
 | `OpAtomic` | `A=3 B=4 C=5 Bits=12 Arith=OpAtomicAdd` | rejected | Bits must be 8, 16, 32 or 64. |
-| `OpAtomic` | `A=3 B=4 C=5 Bits=32 Imm=1 Arith=OpAtomicAdd` | rejected | Imm must be a defined `MemoryOrder`. |
+| `OpAtomic` | `A=3 B=4 C=5 Bits=32 Imm=1 Arith=OpAtomicAdd` | rejected | Read-modify-writes take only `MemoryOrderSequential`. |
+| `OpAtomic` | `A=3 B=4 Bits=64 Imm=2 Arith=OpAtomicLoad` | rejected | A load takes Sequential or Acquire. |
+| `OpAtomic` | `B=4 C=5 Bits=32 Imm=1 Arith=OpAtomicStore` | rejected | A store takes Sequential or Release. |
+| `OpAtomic` | `A=3 B=4 Bits=64 Imm=4 Arith=OpAtomicLoad` | rejected | Imm must be a defined `op.MemoryOrder`. |
 | `OpAtomic` | `A=3 B=4 C=5 Bits=32 Arith=OpAdd` | rejected | Arith must be an atomic operation. |
 | `OpAtomic` | `A=3 V=B:4 Bits=64 Arith=OpAtomicLoad` | rejected | The address must be a GP register. |
 | `OpAtomic` | `A=3 B=0 Bits=64 Arith=OpAtomicLoad` | rejected | r0 reads as zero in the address field. |

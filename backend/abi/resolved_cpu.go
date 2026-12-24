@@ -74,7 +74,7 @@ func normalizeCPUName(name string) string {
 	return name
 }
 
-var cpuExtensionNames = [...]string{"a", "avx", "avx2", "avx512bw", "avx512cd", "avx512dq", "avx512f", "avx512vl", "bmi1", "bmi2", "c", "ca32", "crc32", "cx16", "d", "f", "f16c", "fma", "fp", "i", "lahf", "lasx", "lse", "lsx", "lzcnt", "m", "maddld", "movbe", "neon", "pclmulqdq", "pmull", "popcnt", "sha", "sha1", "sha2", "sse2", "sse3", "sse4.1", "sse4.2", "ssse3", "supm", "sve", "sve2", "v", "vsx", "xsave", "za128rs", "za64rs", "zawrs", "zba", "zbb", "zbs", "zcb", "zcmop", "zfa", "zfhmin", "zic64b", "zicbom", "zicbop", "zicboz", "ziccamoa", "ziccif", "zicclsm", "ziccrse", "zicntr", "zicond", "zicsr", "zifencei", "zihintntl", "zihintpause", "zihpm", "zimop", "zkt", "zvbb", "zvfhmin", "zvkt"}
+var cpuExtensionNames = [...]string{"a", "avx", "avx2", "avx512bw", "avx512cd", "avx512dq", "avx512f", "avx512vl", "bmi1", "bmi2", "c", "ca32", "crc32", "cx16", "d", "f", "f16c", "fma", "fp", "i", "lahf", "lasx", "lrcpc", "lse", "lsx", "lzcnt", "m", "maddld", "movbe", "neon", "pclmulqdq", "pmull", "popcnt", "sha", "sha1", "sha2", "sse2", "sse3", "sse4.1", "sse4.2", "ssse3", "supm", "sve", "sve2", "v", "vsx", "xsave", "za128rs", "za64rs", "zawrs", "zba", "zbb", "zbs", "zcb", "zcmop", "zfa", "zfhmin", "zic64b", "zicbom", "zicbop", "zicboz", "ziccamoa", "ziccif", "zicclsm", "ziccrse", "zicntr", "zicond", "zicsr", "zifencei", "zihintntl", "zihintpause", "zihpm", "zimop", "zkt", "zvbb", "zvfhmin", "zvkt"}
 
 // Supports reports whether this contract meets all requested features and POWER level.
 func (p ResolvedCPU) Supports(request ResolvedCPU) bool {

@@ -563,7 +563,7 @@ func ImplicitWrites(ins machine.Instruction) []backend.Register {
 		}
 		return nil
 	case machine.OpAtomic:
-		p := atomicPlan(ins, false, false)
+		p := atomicPlan(ins, false, false, false)
 		for _, i := range p.parts[:p.n] {
 			plan = append(plan, shiftByInstruction{word: i.word})
 		}

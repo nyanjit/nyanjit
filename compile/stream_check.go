@@ -1220,6 +1220,9 @@ func (c *streamChecker) atomic(index int, ins *ir.Instruction, width uint8) erro
 	if ins.Imm > 0xff || !ir.MemoryOrder(ins.Imm).Valid() {
 		return bad("memory order %d is not defined", ins.Imm)
 	}
+	if !memoryOrderAllowed(ins.Op, ins.Imm) {
+		return bad("%v does not take memory order %d", ins.Op, ins.Imm)
+	}
 	if ins.Op == ir.OpFence {
 		if ins.Bits != 0 || ins.Type != (ir.Type{}) {
 			return bad("Fence has no width or type")

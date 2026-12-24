@@ -12,11 +12,14 @@ func profileLSE(p abi.ResolvedCPU) bool {
 	return p.Has("lse")
 }
 
+func profileRCPC(p abi.ResolvedCPU) bool { return p.Has("lrcpc") }
+
 // WithCPU selects an immutable arm64 contract, or the zero baseline.
 // It panics before changing the assembler if profile belongs to another
 // architecture. Reset retains the selected contract.
 func (e *ByteAssembler) WithCPU(profile abi.ResolvedCPU) *ByteAssembler {
 	e.lse = profileLSE(profile)
+	e.rcpc = profileRCPC(profile)
 	e.crypto.set(profile)
 	return e
 }
@@ -26,7 +29,7 @@ func (e *ByteAssembler) WithCPU(profile abi.ResolvedCPU) *ByteAssembler {
 // changing either encoder if profile belongs to another architecture.
 func (e *TextAssembler) WithCPU(profile abi.ResolvedCPU) *TextAssembler {
 	lse := profileLSE(profile)
-	e.lse = lse
+	e.lse, e.rcpc = lse, profileRCPC(profile)
 	e.crypto.set(profile)
 	if e.check != nil {
 		e.check.WithCPU(profile)

@@ -11,6 +11,8 @@ var barriers = [...]struct {
 	machine.BarrierSpeculation: {machine.BarrierPlatform, SpeculationBarrier},
 	machine.BarrierMemory:      {machine.BarrierArchitectural, Sync},
 	machine.BarrierInstruction: {machine.BarrierArchitectural, Isync},
+	machine.BarrierLoad:        {machine.BarrierArchitectural, lwsync},
+	machine.BarrierStore:       {machine.BarrierArchitectural, lwsync},
 }
 
 // Barrier reports what the target's barrier for kind rests on.

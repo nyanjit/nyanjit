@@ -35,33 +35,78 @@ func (b *Builder) atomicOperands(name string, address Value, operands ...Value) 
 // appendAtomic emits an atomic operation. Like a call, it may change memory
 // that indexed Data views were derived from, so it expires them.
 func (b *Builder) appendAtomic(operation instruction) Value {
+	return b.appendAtomicOrder(operation, ir.MemoryOrderSequential)
+}
+
+// appendAtomicOrder emits an atomic operation or fence with memory order
+// order.
+func (b *Builder) appendAtomicOrder(operation instruction, order ir.MemoryOrder) Value {
 	b.dataEpoch++
-	operation.Imm = uint64(ir.MemoryOrderSequential)
+	operation.Imm = uint64(order)
 	return b.append(operation)
+}
+
+// checkOrder reports an error unless order is Sequential or one of allowed.
+func checkOrder(name string, order ir.MemoryOrder, allowed ...ir.MemoryOrder) error {
+	if order == ir.MemoryOrderSequential {
+		return nil
+	}
+	for _, o := range allowed {
+		if order == o {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s: memory order %d is not Sequential or one of %v: %w", name, order, allowed, ErrInvalidFunction)
 }
 
 // AtomicLoad atomically loads a bits-wide (8, 16, 32 or 64, or ir.NativeWidth
 // for the target's pointer width) zero-extended value from naturally aligned
 // address. Memory order is sequentially consistent.
 func (b *Builder) AtomicLoad(address Value, bits uint8) (Value, error) {
-	address, _, err := b.atomicOperands("AtomicLoad", address)
+	return b.atomicLoad("AtomicLoad", address, bits, ir.MemoryOrderSequential)
+}
+
+// AtomicLoadOrder is AtomicLoad with memory order order:
+// ir.MemoryOrderSequential or ir.MemoryOrderAcquire.
+func (b *Builder) AtomicLoadOrder(address Value, bits uint8, order ir.MemoryOrder) (Value, error) {
+	if err := checkOrder("AtomicLoadOrder", order, ir.MemoryOrderAcquire); err != nil {
+		return Value{}, err
+	}
+	return b.atomicLoad("AtomicLoadOrder", address, bits, order)
+}
+
+func (b *Builder) atomicLoad(name string, address Value, bits uint8, order ir.MemoryOrder) (Value, error) {
+	address, _, err := b.atomicOperands(name, address)
 	if err != nil {
 		return Value{}, err
 	}
 	if !integerBits(bits) {
-		return Value{}, fmt.Errorf("AtomicLoad: width %d is not 8, 16, 32, 64 or NativeWidth: %w", bits, ErrInvalidFunction)
+		return Value{}, fmt.Errorf("%s: width %d is not 8, 16, 32, 64 or NativeWidth: %w", name, bits, ErrInvalidFunction)
 	}
-	return b.appendAtomic(instruction{Op: ir.OpAtomicLoad, A: address.id, Bits: bits}), nil
+	return b.appendAtomicOrder(instruction{Op: ir.OpAtomicLoad, A: address.id, Bits: bits}, order), nil
 }
 
 // AtomicStore atomically stores value (8, 16, 32 or 64 bits, or native) at
 // address.
 func (b *Builder) AtomicStore(address, value Value) error {
-	address, operands, err := b.atomicOperands("AtomicStore", address, value)
+	return b.atomicStore("AtomicStore", address, value, ir.MemoryOrderSequential)
+}
+
+// AtomicStoreOrder is AtomicStore with memory order order:
+// ir.MemoryOrderSequential or ir.MemoryOrderRelease.
+func (b *Builder) AtomicStoreOrder(address, value Value, order ir.MemoryOrder) error {
+	if err := checkOrder("AtomicStoreOrder", order, ir.MemoryOrderRelease); err != nil {
+		return err
+	}
+	return b.atomicStore("AtomicStoreOrder", address, value, order)
+}
+
+func (b *Builder) atomicStore(name string, address, value Value, order ir.MemoryOrder) error {
+	address, operands, err := b.atomicOperands(name, address, value)
 	if err != nil {
 		return err
 	}
-	b.appendAtomic(instruction{Op: ir.OpAtomicStore, A: address.id, B: operands[0].id, Bits: operands[0].Type().LaneBits})
+	b.appendAtomicOrder(instruction{Op: ir.OpAtomicStore, A: address.id, B: operands[0].id, Bits: operands[0].Type().LaneBits}, order)
 	return nil
 }
 
@@ -114,9 +159,19 @@ func (b *Builder) AtomicCompareSwap(address, expected, replacement Value) (Value
 // Fence orders every earlier memory operation before every later one, as a
 // sequentially consistent fence.
 func (b *Builder) Fence() error {
+	return b.FenceOrder(ir.MemoryOrderSequential)
+}
+
+// FenceOrder is a fence with memory order order: ir.MemoryOrderSequential
+// (Fence), ir.MemoryOrderAcquire (earlier loads before later loads and
+// stores) or ir.MemoryOrderStoreStore (earlier stores before later stores).
+func (b *Builder) FenceOrder(order ir.MemoryOrder) error {
 	if b == nil || !b.canAppend() {
 		return ErrInvalidFunction
 	}
-	b.appendAtomic(instruction{Op: ir.OpFence})
+	if err := checkOrder("FenceOrder", order, ir.MemoryOrderAcquire, ir.MemoryOrderStoreStore); err != nil {
+		return err
+	}
+	b.appendAtomicOrder(instruction{Op: ir.OpFence}, order)
 	return nil
 }

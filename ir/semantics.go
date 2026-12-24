@@ -26,3 +26,32 @@ type MemoryOrder = op.MemoryOrder
 // MemoryOrderSequential is the sequentially consistent order of Go's
 // sync/atomic; see op.MemoryOrderSequential.
 const MemoryOrderSequential = op.MemoryOrderSequential
+
+// MemoryOrderAcquire, MemoryOrderRelease and MemoryOrderStoreStore are the
+// one-way orders; see op.MemoryOrderAcquire, op.MemoryOrderRelease and
+// op.MemoryOrderStoreStore for the operations that take each.
+const (
+	MemoryOrderAcquire    = op.MemoryOrderAcquire
+	MemoryOrderRelease    = op.MemoryOrderRelease
+	MemoryOrderStoreStore = op.MemoryOrderStoreStore
+)
+
+// memoryOrderAllowed reports whether atomic operation or OpFence operation
+// takes memory order order: every one takes Sequential, OpAtomicLoad and
+// OpFence also Acquire, OpAtomicStore Release and OpFence StoreStore.
+func memoryOrderAllowed(operation Opcode, order uint64) bool {
+	if order > 0xff {
+		return false
+	}
+	switch MemoryOrder(order) {
+	case MemoryOrderSequential:
+		return true
+	case MemoryOrderAcquire:
+		return operation == OpAtomicLoad || operation == OpFence
+	case MemoryOrderRelease:
+		return operation == OpAtomicStore
+	case MemoryOrderStoreStore:
+		return operation == OpFence
+	}
+	return false
+}
