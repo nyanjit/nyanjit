@@ -1864,17 +1864,19 @@ func (e *baselineEngine) lowerSignedIndex(i uint32, r *bRec, k int) error {
 // OpAdd, OpOr, OpXor or OpAnd of its width that reads it once and a
 // non-constant once, and (an add) that does not fold into the memory access
 // after it (foldsIntoNext): the operation becomes ADD, ORR, EOR or AND with
-// a shifted register (lowerShiftedAdd).
+// a shifted register (lowerShiftedAdd). On amd64 a 64-bit shift by 1, 2 or
+// 3 folds into such an OpAdd only, as one LEA.
 func (e *baselineEngine) shiftFoldsIntoUse(i uint32, r *bRec) bool {
 	a := &e.alloc
 	blk := &e.blocks[a.block]
 	c := a.vs[i].next
-	if e.archID != archARM64 || r.bits != 32 && r.bits != 64 || r.imm == 0 || r.imm >= uint64(r.bits) ||
+	amd64 := e.archID == archAMD64 && r.bits == 64 && r.imm <= 3
+	if e.archID != archARM64 && !amd64 || r.bits != 32 && r.bits != 64 || r.imm == 0 || r.imm >= uint64(r.bits) ||
 		c >= blk.end || e.options.Harden || e.m.wide {
 		return false
 	}
 	m := &e.recs[c]
-	if m.op != ir.OpAdd && m.op != ir.OpOr && m.op != ir.OpXor && m.op != ir.OpAnd ||
+	if m.op != ir.OpAdd && (amd64 || m.op != ir.OpOr && m.op != ir.OpXor && m.op != ir.OpAnd) ||
 		m.bits != r.bits || (m.a == i) == (m.b == i) || a.vs[c].next == noValue || m.fl&rfAddress != 0 && e.foldsIntoNext(c, m) {
 		return false
 	}

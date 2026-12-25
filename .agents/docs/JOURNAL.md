@@ -16531,3 +16531,23 @@ Wide listing differential against 20285f1 (fresh seeds: work 350, rand 3000, var
 Gates: the vet matrix; the whole module and the backend module; the `nyanjit_alloc_check nyanjit_crypto` compile and backend suites; the allocation checker sweep (`TestAllocationCheckerSweep`); the compile suite under QEMU for amd64, 386, riscv64, loong64 and ppc64le (POWER10 and POWER8) and the varfuzz suite under QEMU on the same five targets. Under QEMU only `TestLeafTailListing` fails, as on 20285f1.
 
 **Seen on the way.** ppc64le baseline panics "baseline: no register to evict" on 17 of 3000 pscope seeds (0-2999) and 13 of 3000 (10000-12999), in every ppc64le configuration, on ca62e13 and 20285f1 too (TODO).
+
+## 2026-12-25 — amd64 scaled-add LEA lands; the Sub destination rule stays out
+
+Re-timed on top of 20285f1 and a02c0c3, as the TODO asked. Setup: nyancc cd845aa, zlib, lz4, zstd and XXH64, four pad offsets, ms in WSL on the Ryzen 7 8745HS, against a02c0c3.
+
+**Sub destination rule** (an amd64 subtraction avoids its second operand's register): its lz4 regression is gone (lz4 d -0.78%, every offset faster or equal), because the bail-out reloads it used to expose now stay in stubs (20285f1). The rest:
+- 8 rounds: zstd c +3.14% (+5.8 +3.9 +5.1 -2.2), zlib d +0.60%.
+- 12 rounds, the same three specs: zstd c +0.64% (+1.5 -0.1 +0.7 +0.5), zlib d -0.30% (every offset faster), zstd d +0.01% (mixed).
+
+Neutral, not faster, so per the user's rule ("land only if faster") it is not landed.
+
+**Scaled-add LEA** (`shiftFoldsIntoUse` on amd64: a 64-bit shift by 1, 2 or 3 whose only reader is an OpAdd becomes one `LEA A, [B + C*2^k]`, the documented `OpScaled` form). None of the 42 amd64 codec objects change, so the codecs cannot show it. A builder microbenchmark (baseline tier, 10000 iterations, six alternating runs, core 6 in WSL) shows it where it fires:
+- `acc ^ (acc + (i << 3))`: 4642-4684 -> 4125-4405 ns (about -11%); the loop body is `lea RCX, [R8 + R9*8]` instead of `mov; shl; add`.
+- `(acc << 2) + i`, a loop-carried chain: unchanged at about 4150 ns. There the shift stays and the add becomes an unscaled `lea R8, [RCX + R9*1]`; the fold did not fire (TODO).
+
+The user chose to land it on the microbenchmark. `TestScaledAddListing` (both tiers, amd64 and arm64) fails on a02c0c3 for the four fold forms at both tiers; `TestScaledAddKept` covers the readers that keep the shift, hardening and 32 bits; `TestScaledAddRun` executes the forms.
+
+Wide listing differential against a02c0c3 (work 350, rand 3000, varfuzz 2000, scope 1500, pscope 3000 fresh seeds): no listing changes and no flips; the generators never build the shape. The allocation checker sweep gives the same status as a02c0c3 on all 248628 rows (findings 0).
+
+Gates: the vet matrix (after the same fix as 51e8c49: `scaled_add_linux_test.go` calls `hardensControl`, so it is limited to the supported targets); the whole module and the backend module; the `nyanjit_alloc_check nyanjit_crypto` compile and backend suites; the compile suite under QEMU for amd64, 386, riscv64, loong64 and ppc64le (POWER10 and POWER8); the varfuzz suite under QEMU on the same five targets. Under QEMU only `TestLeafTailListing` fails, as on a02c0c3. One gate run was stopped by Claude Code when another session's tests used about 98 GB of the host's 121 GB; the remaining stages waited for 30 GB free.

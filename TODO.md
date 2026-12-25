@@ -3240,8 +3240,13 @@ csel: a lead for if-conversion in the baseline engine.
   stack slot in their stubs. 2026-12-25: on forward edges, reloads stay in
   stubs and home stores still hoist (journal: arm64 neutral, amd64 zstd d
   -1.2%).
-- [ ] Re-time the amd64 Sub destination rule and the scaled-add LEA fold
+- [x] Re-time the amd64 Sub destination rule and the scaled-add LEA fold
   (scratch lea-20261225) on top of the forward-edge reload rule.
+  2026-12-25: the Sub rule is neutral and stays out; the LEA fold landed on
+  a microbenchmark (journal).
+- [ ] amd64 `(acc << 2) + i` with a loop-carried `acc` keeps `mov; shl` and
+  an unscaled LEA: the scaled-add fold does not fire (scratch
+  retime-20261225/leabench, shape "chain").
 - [ ] MADD might pay where the addend is not loop-carried; it lost on XXH64.
 - [ ] Seen during the madd work: amd64 results land in RCX and then move to
   RAX; XXH64's rotate is `lsl; lsr; orr` on arm64, not `ror`; a 32-bit
