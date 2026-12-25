@@ -3259,11 +3259,17 @@ csel: a lead for if-conversion in the baseline engine.
   every ppc64le configuration, since at least ca62e13. Reproduce with the
   review harness's `TestZZDiff` (`ZZDIFF_GEN=pscope`, for example seed 251).
   Fixed: FP pins leave `pinFree` vector-capable registers free (journal).
-- [ ] The one-block loop entry rule leaves a loop-invariant SSA value (a
-  pointer parameter in a slot) reloaded on every iteration; multi-block
-  loops (decoder goto loops, a software page table's branches) do not get
-  the rule, and widening it slowed amd64 zlib and lz4 decompression
-  (journal).
+- [x] The one-block loop entry rule leaves a loop-invariant SSA value (a
+  pointer parameter in a slot) reloaded on every iteration. Fixed: such a
+  value is loaded once on entry (`loadLoopValues`, journal).
+- [ ] Multi-block loops (decoder goto loops, a software page table's
+  branches) do not get the one-block loop entry rule, and widening it
+  slowed amd64 zlib and lz4 decompression (journal).
+- [ ] `blockDemand` does not count constants, so where a loop body
+  materializes a 64-bit constant (arm64 `movz`/`movk`), the body can reuse
+  the register a kept loop value entered in and the back edge reloads it:
+  5 of 23 changed one-block loops in a varfuzz sample moved the load
+  rather than removing it (for example varfuzz 32333, arm64 C/Plat).
 - [x] `TestLeafTailListing` fails under QEMU user mode on every non-arm64
   target (it needs native execution on the host); skip it there.
   The cause was its `foreign` subtest asking for an arm64 template, which

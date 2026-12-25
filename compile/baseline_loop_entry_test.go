@@ -21,6 +21,15 @@ var loopEntryStackStore = map[string]*regexp.Regexp{
 	"ppc64le": regexp.MustCompile(`^stw?d?u? .*\(r1\)`),
 }
 
+// loopEntryStackLoad matches, per 64-bit target, a load from the stack.
+var loopEntryStackLoad = map[string]*regexp.Regexp{
+	"arm64":   regexp.MustCompile(`^ld[rp]\S* .*\[SP`),
+	"amd64":   regexp.MustCompile(`^mov \S+, \S+ ptr \[RSP`),
+	"riscv64": regexp.MustCompile(`^l[dw] .*\(x2\)`),
+	"loong64": regexp.MustCompile(`^ld\.[dw] .*\(r3\)`),
+	"ppc64le": regexp.MustCompile(`^(ld|lwz) .*\(r1\)`),
+}
+
 var loopEntryLine = regexp.MustCompile(`^\s*([0-9a-f]{4,}):?\s+(.*)$`)
 
 // loopEntryBody returns the instructions from the target of the listing's
@@ -64,10 +73,12 @@ func loopEntryBody(listing string) []string {
 }
 
 // TestBaselineLoopEntryFreesRegisters checks that a one-block copy loop,
-// entered with every register holding a Var it never reads, stores nothing
-// to the stack per iteration: those Vars go to their homes once, before
-// the loop, instead of the body storing them and the back edge reloading
-// them on every iteration (nyanheft's lifted REP MOVSQ).
+// entered with every register holding a Var it never reads, touches no
+// stack per iteration: those Vars go to their homes once, before the loop,
+// instead of the body storing them and the back edge reloading them on
+// every iteration (nyanheft's lifted REP MOVSQ), and the pointer parameter
+// the loop reads, which waits in its home, is loaded once on entry rather
+// than in every iteration.
 func TestBaselineLoopEntryFreesRegisters(t *testing.T) {
 	for _, arch := range []string{"arm64", "amd64", "riscv64", "loong64", "ppc64le"} {
 		tg, err := compile.NewTarget(compile.TargetSpec{Architecture: arch, Tier: compile.TierBaseline})
@@ -117,6 +128,12 @@ func TestBaselineLoopEntryFreesRegisters(t *testing.T) {
 		for _, l := range body {
 			if loopEntryStackStore[arch].MatchString(l) {
 				t.Errorf("%s: the loop stores to the stack: %q in\n%s", arch, l, strings.Join(body, "\n"))
+				break
+			}
+		}
+		for _, l := range body {
+			if loopEntryStackLoad[arch].MatchString(l) {
+				t.Errorf("%s: the loop loads from the stack: %q in\n%s", arch, l, strings.Join(body, "\n"))
 				break
 			}
 		}

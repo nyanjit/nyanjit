@@ -3292,8 +3292,10 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 	// reloading them on every iteration. A larger loop is often entered
 	// far more often than it repeats (a decoder's goto loop), and its
 	// paths need fewer registers than its busiest block.
-	if len(a.lparts) != 0 && a.loopHead[t] == t && a.loopEnd[t] == t && a.block < t && !a.loopCalls[t] {
-		e.freeLoopEntry(t, tb.stateStart, taken)
+	oneBlock := len(a.lparts) != 0 && a.loopHead[t] == t && a.loopEnd[t] == t && a.block < t && !a.loopCalls[t]
+	var demand [2]int
+	if oneBlock {
+		demand = e.freeLoopEntry(t, tb.stateStart, taken)
 	}
 	// The parts a loop reads enter it in registers: those this edge has in
 	// none are loaded once, here, into free ones, leaving pinFree per bank.
@@ -3332,21 +3334,27 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 			a.states = append(a.states, bEntry{kind: ePart, id: uint32(p), loc: int16(r), stored: !vector && a.loopSets[t]&a.lbit[p] == 0})
 		}
 	}
+	if oneBlock {
+		e.loadLoopValues(t, tb.stateStart, demand)
+	}
 	tb.stateN = int32(len(a.states)) - tb.stateStart
 	tb.fixed = true
 }
 
 // freeLoopEntry drops from one-block loop t's entry state, listed from
 // start, the parts the loop does not read, clean ones first, until each
-// bank has as many free registers as the block holds values at once
-// (blockDemand), at most pinFree, or no such part is left.
-func (e *baselineEngine) freeLoopEntry(t, start int32, taken uint64) {
+// bank has a free register for every value the block holds at once
+// (blockDemand) and every value it keeps (loopValues), at most pinFree, or
+// no such part is left. It returns the demand.
+func (e *baselineEngine) freeLoopEntry(t, start int32, taken uint64) [2]int {
 	a := &e.alloc
 	states := a.states[start:]
 	demand := e.blockDemand(t)
+	want := demand
+	e.loopValues(t, func(_ uint32, bank uint8) { want[bank]++ })
 	for bank := range uint8(2) {
 		mask := e.m.allocatable &^ a.pinned & bankMask(bank)
-		need := min(demand[bank], pinFree) - bits.OnesCount64(mask&^taken)
+		need := min(want[bank], pinFree) - bits.OnesCount64(mask&^taken)
 		for pass := 0; pass < 2 && need > 0; pass++ {
 			for i := len(states) - 1; i >= 0 && need > 0; i-- {
 				en := states[i]
@@ -3361,6 +3369,57 @@ func (e *baselineEngine) freeLoopEntry(t, start int32, taken uint64) {
 		}
 	}
 	a.states = a.states[:int(start)+len(states)]
+	return demand
+}
+
+// loopValues calls f, with its bank, for each live-in value one-block loop
+// t reads that waits in its home: a register could keep it through every
+// iteration. It relies on blockDemand's marks of t's reads.
+func (e *baselineEngine) loopValues(t int32, f func(v uint32, bank uint8)) {
+	a := &e.alloc
+	if a.words == 0 {
+		return
+	}
+	in := a.liveIn[int(t)*a.words : (int(t)+1)*a.words]
+	for w, word := range in {
+		for word != 0 {
+			x := w*64 + bits.TrailingZeros64(word)
+			word &= word - 1
+			v := a.cross[x]
+			s := &a.vs[v]
+			if a.demandMark[v] != a.demandStamp || s.reg >= 0 || e.fixedValue(v) || e.isVector(v) || s.fl&(vfStored|vfHome) != vfStored|vfHome {
+				continue
+			}
+			bank := bankGP
+			if e.defFP(v) {
+				bank = bankFP
+			}
+			f(v, bank)
+		}
+	}
+}
+
+// loadLoopValues gives each value one-block loop t keeps (loopValues) a
+// register, while its bank has more free registers than the loop's demand:
+// the entering edge loads it once, rather than every iteration reloading
+// it. The entry state is listed from start.
+func (e *baselineEngine) loadLoopValues(t, start int32, demand [2]int) {
+	a := &e.alloc
+	taken := uint64(0)
+	for _, en := range a.states[start:] {
+		if en.loc >= 0 && en.loc < bSlotLoc {
+			taken |= regBit(int8(en.loc))
+		}
+	}
+	e.loopValues(t, func(v uint32, bank uint8) {
+		free := e.m.allocatable &^ a.pinned &^ taken & bankMask(bank)
+		if bits.OnesCount64(free) <= demand[bank] {
+			return
+		}
+		r := int8(bits.TrailingZeros64(free))
+		taken |= regBit(r)
+		a.states = append(a.states, bEntry{kind: eValue, id: v, loc: int16(r), stored: true})
+	})
 }
 
 // blockDemand estimates, per bank, the registers block b needs at once: the
