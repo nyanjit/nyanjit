@@ -173,6 +173,10 @@ type baselineAllocState struct {
 	loopCalls                  []bool
 	loopMark, loopWork         []int32 // findLoops's natural-loop flood
 	loopStamp                  int32
+	// blockDemand's backward walk: per record, the stamp of the walk that
+	// saw a later read.
+	demandMark  []uint32
+	demandStamp uint32
 	// Loop pins (loopPins): pinSet holds, per block, the index in swaps of
 	// its innermost loop's swaps, or -1; nswaps counts the sets in use.
 	// Swaps come only with span sharing, whose liveness (partLiveness)
@@ -3270,6 +3274,15 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 			a.states = append(a.states, bEntry{kind: ePart, id: uint32(p), loc: int16(s.reg), stored: stored})
 		}
 	})
+	// A one-block loop without calls, entered from outside, leaves its body
+	// the registers it needs: parts it never reads enter in their homes,
+	// clean ones first, rather than the body storing and the back edge
+	// reloading them on every iteration. A larger loop is often entered
+	// far more often than it repeats (a decoder's goto loop), and its
+	// paths need fewer registers than its busiest block.
+	if len(a.lparts) != 0 && a.loopHead[t] == t && a.loopEnd[t] == t && a.block < t && !a.loopCalls[t] {
+		e.freeLoopEntry(t, tb.stateStart, taken)
+	}
 	// The parts a loop reads enter it in registers: those this edge has in
 	// none are loaded once, here, into free ones, leaving pinFree per bank.
 	// Vector parts come first. Scalar parts enter only loops without calls,
@@ -3309,6 +3322,77 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 	}
 	tb.stateN = int32(len(a.states)) - tb.stateStart
 	tb.fixed = true
+}
+
+// freeLoopEntry drops from one-block loop t's entry state, listed from
+// start, the parts the loop does not read, clean ones first, until each
+// bank has as many free registers as the block holds values at once
+// (blockDemand), at most pinFree, or no such part is left.
+func (e *baselineEngine) freeLoopEntry(t, start int32, taken uint64) {
+	a := &e.alloc
+	states := a.states[start:]
+	demand := e.blockDemand(t)
+	for bank := range uint8(2) {
+		mask := e.m.allocatable &^ a.pinned & bankMask(bank)
+		need := min(demand[bank], pinFree) - bits.OnesCount64(mask&^taken)
+		for pass := 0; pass < 2 && need > 0; pass++ {
+			for i := len(states) - 1; i >= 0 && need > 0; i-- {
+				en := states[i]
+				if en.kind != ePart || en.loc < 0 || en.loc >= bSlotLoc || mask&regBit(int8(en.loc)) == 0 ||
+					a.lbit[en.id] == 0 || a.loopReads[t]&a.lbit[en.id] != 0 || en.stored != (pass == 0) {
+					continue
+				}
+				taken &^= regBit(int8(en.loc))
+				states = append(states[:i], states[i+1:]...)
+				need--
+			}
+		}
+	}
+	a.states = a.states[:int(start)+len(states)]
+}
+
+// blockDemand estimates, per bank, the registers block b needs at once: the
+// most values it holds between their definition, or its start, and their
+// last read in it. Constants and Var reads, which a part's register
+// serves, do not count.
+func (e *baselineEngine) blockDemand(b int32) (n [2]int) {
+	a := &e.alloc
+	a.demandMark = growUint32(a.demandMark, len(e.recs))
+	a.demandStamp++
+	if a.demandStamp == 0 {
+		clear(a.demandMark)
+		a.demandStamp = 1
+	}
+	st := a.demandStamp
+	var live [2]int
+	blk := &e.blocks[b]
+	for i := blk.end - 1; i >= blk.first; i-- {
+		if a.demandMark[i] == st {
+			live[e.demandBank(uint32(i))]--
+		}
+		r := &e.recs[i]
+		for k, v := range [3]uint32{r.a, r.b, r.c} {
+			if k >= int(baselineShapes[r.op].operands) || v >= uint32(len(e.recs)) || a.demandMark[v] == st {
+				continue
+			}
+			if op := e.recs[v].op; op == ir.OpConst || op == ir.OpGet {
+				continue
+			}
+			a.demandMark[v] = st
+			k := e.demandBank(v)
+			live[k]++
+			n[k] = max(n[k], live[k])
+		}
+	}
+	return n
+}
+
+// demandBank is value v's bank as an index.
+func (e *baselineEngine) demandBank(v uint32) int {
+	if e.defFP(v) {
+		return int(bankFP)
+	}
+	return int(bankGP)
 }
 
 // findLoops finds, per block, the innermost loop containing it, and per

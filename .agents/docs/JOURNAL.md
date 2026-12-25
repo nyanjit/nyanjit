@@ -16506,3 +16506,28 @@ zstd c on arm64 was noisy in both runs: another session's test binary sometimes 
 **Test layer.** `TestLoopAlignmentEmittedTargets` counted the stub's jump back into the body (`pkJump` to `bColdRejoin`) as a loop back edge. That failed on 386 ("back edge 105 -> 82") once a stub appeared there. The test now skips those jumps, as `compile/loop_alignment.go` does.
 
 Gates: the vet matrix (`scripts/vet-all.sh`), which failed on linux/ppc64 until 51e8c49 limited `TestUnmarkedScopeExitsRun` to the supported targets (since 5f96a93 it called `callWords`, which exists only there); the whole module and the backend module; the `nyanjit_alloc_check nyanjit_crypto` compile and backend suites; the compile suite under QEMU for amd64, 386, riscv64, loong64 and ppc64le (POWER10 and POWER8). Under QEMU only `TestLeafTailListing` fails, as it does on ca62e13: it needs native execution on the host.
+
+## 2026-12-25 — Baseline engine: a one-block loop's entry frees the registers its body needs
+
+nyanheft's lifted x86 REP MOVSQ ran 512 elements in ~880 ns on arm64, against ~390 ns with an alignment branch before the loop. Its builder reproducer (a pointer parameter, 43 Vars loaded from a struct, a one-block copy loop) shows why. `fixState` gives the loop head the first edge's registers, Vars the loop never reads included. The body needs two scratch registers, so it stored two such Vars and the back edge reloaded them, on every iteration. A block before the loop happened to do those spills once. Baseline tier, Cortex-X925, plain loop: 900 -> 299 ns, the same as the preheader variant.
+
+**Rule.** For a loop head entered from outside, when the loop is one block (its own latch) and has no calls: Var parts the loop does not read are left out of the entry state, clean ones first. They go to their homes on that edge. The rule removes only as many as `blockDemand` says the block needs, at most `pinFree` per bank. `blockDemand` is a backward walk over the block for the most values live at once; constants and Var reads don't count (`compile/baseline_alloc.go`, `freeLoopEntry`).
+
+**Rejected on the way** (zlib, lz4, zstd and XXH64 compiled by nyancc cd845aa; four pad offsets; arm64 cycles on core 5, amd64 ms in WSL on a Ryzen 7 8745HS):
+- Free `pinFree` (5) registers at every loop head: amd64 lz4 d +10.2%, zlib d +2.4%; arm64 zlib d +0.8% (`inflate_table`'s one-register `count[len] = 0` loop paid three stores and three reloads per entry).
+- A fixed count, amd64 lz4 d / zlib d: 1 register -0.25% / -0.09%, 2 +6.3% / -0.5%, 3 -0.4% / +0.8%. Not monotonic, so no fixed count is safe.
+- Demand-sized but for every loop: arm64 neutral; amd64 lz4 d -0.07%, zstd c -1.6%, zlib d +2.4%. The zlib cost is `inflate_fast`'s `dolen:` goto loop. It is entered once per symbol and rarely repeats, and its busiest block needs more registers than its usual path. The rule paid one more store per symbol and a reload later.
+
+**Result.** The one-block rule changes none of the 37 codec objects on either architecture. Their timings are within noise: arm64 ±0.1%; amd64 all within -0.21% to +0.38%, offsets mixed. nyanheft measured its lifted loops on arm64 (4 KiB, 403eb88 -> the rule): REP MOVSQ ~870 -> ~330 ns, REP STOSQ ~865 -> ~270 ns. Its loops with acquire/release or fences were unchanged, and its tests, including the x86 differential against QEMU, pass.
+
+Wide listing differential against 20285f1 (fresh seeds: work 350, rand 3000, varfuzz 2000, scope 1500, pscope 3000):
+- 2959 varfuzz listings differ (386 1220, amd64 916, riscv64 253, arm64 216, loong64 210, ppc64le 144).
+- One flip, ERR -> OK: varfuzz 11511 on 386 with a 128-byte stack budget. HEAD's call frame was 144 bytes; with the rule it is 112 bytes plus four pushes, because the parts use their existing homes rather than spill slots.
+- The other generators are identical.
+- In a sampled arm64 diff (varfuzz 66, against ca62e13), base reloads a clean Var at the inner loop's back edge on every iteration. The rule stores another Var once before the loop and reloads it once at the exit.
+
+`TestBaselineLoopEntryFreesRegisters` builds the reproducer and checks for no stack store inside the loop on arm64, amd64, riscv64, loong64 and ppc64le. 386 keeps the counter in its home: 3 stack accesses -> 2. The test fails on 20285f1 on all five, and also when the demand is one too low.
+
+Gates: the vet matrix; the whole module and the backend module; the `nyanjit_alloc_check nyanjit_crypto` compile and backend suites; the allocation checker sweep (`TestAllocationCheckerSweep`); the compile suite under QEMU for amd64, 386, riscv64, loong64 and ppc64le (POWER10 and POWER8) and the varfuzz suite under QEMU on the same five targets. Under QEMU only `TestLeafTailListing` fails, as on 20285f1.
+
+**Seen on the way.** ppc64le baseline panics "baseline: no register to evict" on 17 of 3000 pscope seeds (0-2999) and 13 of 3000 (10000-12999), in every ppc64le configuration, on ca62e13 and 20285f1 too (TODO).

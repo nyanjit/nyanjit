@@ -3246,3 +3246,17 @@ csel: a lead for if-conversion in the baseline engine.
 - [ ] Seen during the madd work: amd64 results land in RCX and then move to
   RAX; XXH64's rotate is `lsl; lsr; orr` on arm64, not `ror`; a 32-bit
   `(x << 2) + z` through a cast is not folded at the baseline tier.
+
+## 2026-12-25 — Baseline loop entry
+
+- [ ] ppc64le baseline panics "baseline: no register to evict" on some
+  pscope differential programs (17 of seeds 0-2999, 13 of 10000-12999), in
+  every ppc64le configuration, since at least ca62e13. Reproduce with the
+  review harness's `TestZZDiff` (`ZZDIFF_GEN=pscope`, for example seed 251).
+- [ ] The one-block loop entry rule leaves a loop-invariant SSA value (a
+  pointer parameter in a slot) reloaded on every iteration; multi-block
+  loops (decoder goto loops, a software page table's branches) do not get
+  the rule, and widening it slowed amd64 zlib and lz4 decompression
+  (journal).
+- [ ] `TestLeafTailListing` fails under QEMU user mode on every non-arm64
+  target (it needs native execution on the host); skip it there.
