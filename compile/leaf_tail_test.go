@@ -7,6 +7,7 @@ import (
 	"github.com/nyanjit/nyanjit/builder"
 	"github.com/nyanjit/nyanjit/compile"
 	"github.com/nyanjit/nyanjit/ir"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -64,6 +65,13 @@ func TestLeafTailListing(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Log(l)
+			if m == "foreign" && (runtime.GOOS != "linux" || runtime.GOARCH != "arm64") {
+				// A foreign template is emitted only for the host.
+				if u.Report().StackBytes() == 0 {
+					t.Fatal("missing frame")
+				}
+				return
+			}
 			a, err := u.Template()
 			if err != nil {
 				t.Fatal(err)

@@ -3264,5 +3264,8 @@ csel: a lead for if-conversion in the baseline engine.
   loops (decoder goto loops, a software page table's branches) do not get
   the rule, and widening it slowed amd64 zlib and lz4 decompression
   (journal).
-- [ ] `TestLeafTailListing` fails under QEMU user mode on every non-arm64
+- [x] `TestLeafTailListing` fails under QEMU user mode on every non-arm64
   target (it needs native execution on the host); skip it there.
+  The cause was its `foreign` subtest asking for an arm64 template, which
+  only a linux/arm64 host can emit; off that host it now checks the frame
+  from the report and skips the template.
