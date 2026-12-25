@@ -3254,10 +3254,11 @@ csel: a lead for if-conversion in the baseline engine.
 
 ## 2026-12-25 — Baseline loop entry
 
-- [ ] ppc64le baseline panics "baseline: no register to evict" on some
+- [x] ppc64le baseline panics "baseline: no register to evict" on some
   pscope differential programs (17 of seeds 0-2999, 13 of 10000-12999), in
   every ppc64le configuration, since at least ca62e13. Reproduce with the
   review harness's `TestZZDiff` (`ZZDIFF_GEN=pscope`, for example seed 251).
+  Fixed: FP pins leave `pinFree` vector-capable registers free (journal).
 - [ ] The one-block loop entry rule leaves a loop-invariant SSA value (a
   pointer parameter in a slot) reloaded on every iteration; multi-block
   loops (decoder goto loops, a software page table's branches) do not get

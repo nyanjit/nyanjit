@@ -2115,6 +2115,18 @@ func (e *baselineEngine) pinOrder(bank uint8, saved []int8, buf []int8) []int8 {
 	if limit := max(bits.OnesCount64(all)-pinFree, 0); len(buf) > limit {
 		buf = buf[:limit]
 	}
+	if bank == bankFP && e.m.vectorLock != 0 && e.hasVector {
+		// Vectors avoid the vectorLock registers, so pinFree of the others
+		// stay unpinned too.
+		room := bits.OnesCount64(all&^e.m.vectorLock) - pinFree
+		buf = slices.DeleteFunc(buf, func(r int8) bool {
+			if e.m.vectorLock&regBit(r) != 0 {
+				return false
+			}
+			room--
+			return room < 0
+		})
+	}
 	return buf
 }
 
