@@ -144,7 +144,9 @@ func TestLoopAlignmentEmittedTargets(t *testing.T) {
 				if u.baseline != nil {
 					pc := 0
 					for _, ins := range u.baseline.phys {
-						if ins.k == pkJump || ins.k == pkJumpIf || ins.k == pkJumpIfLong {
+						// A forward edge's stub after the body jumps back to a
+						// block that is not a loop head (bColdRejoin).
+						if (ins.k == pkJump || ins.k == pkJumpIf || ins.k == pkJumpIfLong) && !(ins.k == pkJump && ins.d == bColdRejoin) {
 							check(pc, int(u.baseline.labels[ins.imm]))
 						}
 						pc += int(ins.sz)

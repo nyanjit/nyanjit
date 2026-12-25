@@ -16438,3 +16438,71 @@ registers through `LZ4_decompress_generic` (1,036 against 1,041 lines, 9
 fewer register moves) and is still slower; without perf in WSL the cause
 was not found. Neither part is landed: the LEA fold is neutral and the
 Sub rule regresses lz4 decompression.
+
+## 2026-12-25 — Why the amd64 Sub destination rule slowed lz4: hoisted edge moves
+
+The amd64 Sub destination rule (lea-20261225) made nyancc's lz4 decompression
+8% slower although `LZ4_decompress_generic` got shorter. Not the rule itself:
+it changes which registers are free, and that tips `hoistableMoves`
+(compile/baseline_lower.go, ce66cab) into running a taken edge's moves before
+the branch on both paths instead of in a stub. That rule hoists up to two
+moves when each writes a register holding no value or stores a Var part to
+its home. It does not weigh what the moves cost on the path that does not
+branch.
+
+How it was found, without perf (WSL2 on the Ryzen 7 8745HS host has none):
+- An LD_PRELOAD SIGPROF sampler (scratch subdst-20261225/wsl/prof.c, which
+  records offsets from the load base, because dladdr misses local symbols)
+  put 96% of the samples in `LZ4_decompress_generic.const1`. The hottest
+  difference was the match-copy fast path: the bail-outs `match >=
+  lowPrefix` and `offset >= 8` jumped to stubs in base and ran `mov RAX,
+  [RSP+40]; mov [RSP+152], RDX` before each branch in work.
+- A dump hook in a scratch copy of `compile.Lower` (ZZ_DUMP_DIR: ir.Program
+  JSON, Func JSON, spec, listing) captured the function's IR from nyancc;
+  lowered by the base tree it gave nyancc's listing byte for byte.
+- A probe in `hoistableMoves` (ZZ_PROBE, scratch probe-noslot.patch)
+  logged each taken edge: in base those edges had three moves (a register
+  shuffle, a reload, a home store) and failed the count limit; the Sub rule
+  had already put the value in place, leaving the reload and the home store,
+  which passed.
+
+Confirmation (lz4 d 200, four pad offsets, five rounds, against base):
+work +6.0% (+4.4 to +7.3 per offset); work with no slot move hoisted
+(ZZ_NOSLOT: a move that reads or writes a stack slot keeps its stub) -3.2%
+(-1.2 to -4.7, every offset faster); base with ZZ_NOSLOT -1.7%. Compression
+within noise. So the Sub rule is a win once slot moves stay in stubs, and the
+hoist already costs base about 1.7% here: 45 of the 67 edges that base
+hoists in lz4.c move a slot.
+
+Reproduction (scratch subdst-20261225): c/r12.c, 95 lines reduced from
+lz4.c by line-level delta debugging (c/ddmin.py, c/fnrm2.py) against the
+probe signal "work hoists more edges with a slot move than base" (sig.sh;
+an earlier signal regex matched only one-digit registers and let the
+reduction keep an artifact, caught by recounting). Its `dec` dumps to
+dumps12/f00004.json (88 KB), which lowers to the same decisions in NyanJIT
+alone (zz_lz4ir_test.go, ir.sh): in work both bail-outs run `mov R14, [RSP +
+16]; mov RAX, R9` before branching; in base they go to stubs. In this
+reduction base refuses because the reload's register still holds the value
+the same edge moves out (occupied), not the count; either way the Sub rule
+frees the register.
+
+## 2026-12-25 — A forward edge's slot reloads stay in its stub
+
+Follow-up to the entry above. `hoistableMoves` now takes whether the edge goes back (`to <= b`). On a forward edge it refuses a move that loads a register from a stack slot, so the move keeps its stub. The path that does not branch is usually the hot one, and a hoisted reload runs on it every time. Back edges are the hot path themselves and still hoist reloads. Home stores still hoist on every edge.
+
+**Alternative rejected:** also keeping home stores in stubs on forward edges (v1). Measured with nyancc cd845aa building zlib, lz4, zstd and XXH64; four pad offsets; arm64 cycles on core 5 (10 rounds), amd64 ms in WSL on the Ryzen 7 8745HS (8 rounds), against ca62e13:
+
+| | v1 (reloads and home stores) | v2 (reloads only, landed) |
+|---|---|---|
+| arm64 zstd d | +1.35% (every offset slower) | -0.44% |
+| arm64 others | within ±0.15% | within ±0.15% |
+| amd64 zstd d | -0.97% | -1.17% (every offset faster) |
+| amd64 lz4 d | -1.48% | -0.76% (offsets mixed) |
+| amd64 others | -0.55% to +0.58% | -0.44% to +0.26% |
+| code size arm64 / x86_64 | +0.36% / +0.27% | +0.04% / +0.03% |
+
+zstd c on arm64 was noisy in both runs: another session's test binary sometimes ran on core 5. All outputs were identical.
+
+**Test layer.** `TestLoopAlignmentEmittedTargets` counted the stub's jump back into the body (`pkJump` to `bColdRejoin`) as a loop back edge. That failed on 386 ("back edge 105 -> 82") once a stub appeared there. The test now skips those jumps, as `compile/loop_alignment.go` does.
+
+Gates: the vet matrix (`scripts/vet-all.sh`), which failed on linux/ppc64 until 51e8c49 limited `TestUnmarkedScopeExitsRun` to the supported targets (since 5f96a93 it called `callWords`, which exists only there); the whole module and the backend module; the `nyanjit_alloc_check nyanjit_crypto` compile and backend suites; the compile suite under QEMU for amd64, 386, riscv64, loong64 and ppc64le (POWER10 and POWER8). Under QEMU only `TestLeafTailListing` fails, as it does on ca62e13: it needs native execution on the host.

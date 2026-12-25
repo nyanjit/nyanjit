@@ -3232,9 +3232,16 @@ csel: a lead for if-conversion in the baseline engine.
   register choice (madd-20261224) on the Windows amd64 host; land only if
   faster. 2026-12-25: the LEA fold is neutral, the Sub rule makes lz4
   decompression 8% slower (journal); neither landed.
-- [ ] Find why the amd64 Sub destination rule (fewer moves) makes nyancc's
-  lz4 decompression 8% slower on a Ryzen 7 8745HS (scratch lea-20261225;
-  needs perf, which WSL lacks).
+- [x] Find why the amd64 Sub destination rule (fewer moves) makes nyancc's
+  lz4 decompression 8% slower on a Ryzen 7 8745HS. 2026-12-25: it lets
+  `hoistableMoves` put a reload and a home store before two hot bail-out
+  branches (journal).
+- [x] Decide whether `hoistableMoves` should keep moves that read or write a
+  stack slot in their stubs. 2026-12-25: on forward edges, reloads stay in
+  stubs and home stores still hoist (journal: arm64 neutral, amd64 zstd d
+  -1.2%).
+- [ ] Re-time the amd64 Sub destination rule and the scaled-add LEA fold
+  (scratch lea-20261225) on top of the forward-edge reload rule.
 - [ ] MADD might pay where the addend is not loop-carried; it lost on XXH64.
 - [ ] Seen during the madd work: amd64 results land in RCX and then move to
   RAX; XXH64's rotate is `lsl; lsr; orr` on arm64, not `ror`; a 32-bit

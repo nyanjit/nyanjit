@@ -1136,7 +1136,7 @@ func (e *baselineEngine) terminate(b int32) error {
 		// holds its moves.
 		e.edge(b, to, toArgs)
 		taken := e.blocks[to].label
-		if len(a.moves) != 0 && !clamp && toReload&a.vpinned&^a.vvalid == 0 && e.hoistableMoves(deferred) {
+		if len(a.moves) != 0 && !clamp && toReload&a.vpinned&^a.vvalid == 0 && e.hoistableMoves(deferred, to <= b) {
 			// Moves both paths may run go before the branch: no stub.
 			e.resolveMoves()
 		}
@@ -2271,8 +2271,9 @@ func (e *baselineEngine) lowerFoldedMemory(i uint32, r *bRec, k int, def uint32)
 // its deferred FP compares read, among them), and a branch that
 // reuses earlier flags checks that the records since keep them
 // (flagsKept): only amd64 and 386 constants may not, so they stay in the
-// stub while the block has a flag source.
-func (e *baselineEngine) hoistableMoves(deferred uint64) bool {
+// stub while the block has a flag source. Unless the edge goes back, a
+// reload from a slot stays in the stub too.
+func (e *baselineEngine) hoistableMoves(deferred uint64, back bool) bool {
 	a := &e.alloc
 	if e.options.Harden || len(a.moves) > 2 {
 		return false
@@ -2285,6 +2286,12 @@ func (e *baselineEngine) hoistableMoves(deferred uint64) bool {
 			return false
 		}
 		if m.dst < bSlotLoc {
+			// On a forward edge a reload from a slot stays in the stub: the
+			// path that does not branch, usually the hot one, would pay for
+			// the load. A back edge is the hot path itself.
+			if m.src >= bSlotLoc && !back {
+				return false
+			}
 			r := int8(m.dst)
 			if a.regVal[r] != noValue || a.pinned&regBit(r) != 0 || deferred&regBit(r) != 0 || e.m.allocatable&regBit(r) == 0 {
 				return false
