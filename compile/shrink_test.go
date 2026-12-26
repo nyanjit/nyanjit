@@ -11,7 +11,7 @@ import (
 )
 
 func TestWrapColdCalls(t *testing.T) {
-	for _, mode := range []string{"fast", "indirect", "baseline", "two", "always", "lr", "fp", "harden", "live", "fault", "noPC", "foreign", "managed"} {
+	for _, mode := range []string{"fast", "indirect", "baseline", "two", "always", "lr", "fp", "harden", "live", "fault", "noPC", "foreign", "managed", "tail", "tailIndirect", "tailAfter"} {
 		t.Run(mode, func(t *testing.T) {
 			f := compile.Func{ABI: abi.C, Context: compile.ContextExternal, PCRelativeSymbols: mode != "noPC", Harden: mode == "harden", Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
 			switch mode {
@@ -29,6 +29,10 @@ func TestWrapColdCalls(t *testing.T) {
 			target := b.Symbol("helper")
 			if mode == "indirect" {
 				target = b.ParamNative()
+			}
+			tail := b.Symbol("other")
+			if mode == "tailIndirect" {
+				tail = b.ParamNative()
 			}
 			var fast n.Label
 			if mode != "always" {
@@ -50,10 +54,18 @@ func TestWrapColdCalls(t *testing.T) {
 			case "fp":
 				v = b.CastUnsigned(b.FrameAddress(), 64)
 			}
-			b.Return(v)
+			if mode == "tailAfter" {
+				b.TailCallC(tail, v)
+			} else {
+				b.Return(v)
+			}
 			if mode != "always" {
 				b.Bind(fast)
-				b.Return(b.Const(3))
+				if mode == "tail" || mode == "tailIndirect" {
+					b.TailCallC(tail, x)
+				} else {
+					b.Return(b.Const(3))
+				}
 			}
 			p, err := b.Finish()
 			if err != nil {
@@ -86,13 +98,37 @@ func TestWrapColdCalls(t *testing.T) {
 				t.Fatal(err)
 			}
 			lines := strings.Split(strings.TrimSpace(l), "\n")
-			if mode != "fast" && mode != "indirect" {
+			if mode != "fast" && mode != "indirect" && !strings.HasPrefix(mode, "tail") {
 				if !strings.Contains(lines[0], "stp X29, X30") {
 					t.Fatalf("expected ordinary entry\n%s", l)
 				}
 				return
 			}
 			t.Logf("%s\n%+v", l, ft)
+			// A tail call runs without a frame: the call's own is closed.
+			tails := 0
+			for _, line := range lines {
+				if !strings.Contains(line, "b <other>") && !strings.Contains(line, "br X16") {
+					continue
+				}
+				tails++
+				var pc int
+				if _, err := fmt.Sscanf(line, "%x", &pc); err != nil {
+					t.Fatal(err)
+				}
+				var row compile.FrameRow
+				for _, r := range ft.Rows {
+					if r.Offset <= pc {
+						row = r
+					}
+				}
+				if row.Undefined || row.CFAOffset != 0 || len(row.Saved) != 0 {
+					t.Fatalf("tail call at %#x in frame %+v\n%s", pc, row, l)
+				}
+			}
+			if strings.HasPrefix(mode, "tail") && tails == 0 {
+				t.Fatalf("no tail call\n%s", l)
+			}
 			if strings.Contains(lines[0], "stp") || strings.Count(l, "ldp X29, X30") != 1 || len(ft.Rows) != 3 || ft.ReturnColumn != 30 {
 				t.Fatal("missing shrink")
 			}

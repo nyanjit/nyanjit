@@ -9,7 +9,7 @@ import (
 // Bypass Lower's independent context and calling-convention validation.
 // Each case changes one input to the physical rewrite in isolation.
 func TestWrapColdCallsGuards(t *testing.T) {
-	for _, name := range []string{"main", "inline", "countdown", "foreign", "managed", "frame", "saved", "slots", "hasCall", "record", "pc", "observer", "async", "fault", "checkpoint", "tail", "table", "params", "scope", "enter", "form", "size", "stackArg", "notC", "spill", "leaveForm", "leaveSize", "leaveEnd", "leaveRet", "missingLeave", "missingCall", "missingIR", "harden", "short", "alias"} {
+	for _, name := range []string{"main", "inline", "countdown", "foreign", "managed", "frame", "saved", "slots", "hasCall", "record", "pc", "observer", "async", "fault", "checkpoint", "tail", "tailArgs", "tailForm", "table", "params", "scope", "enter", "form", "size", "stackArg", "notC", "spill", "leaveForm", "leaveSize", "leaveEnd", "leaveRet", "missingLeave", "missingCall", "missingIR", "harden", "short", "alias"} {
 		t.Run(name, func(t *testing.T) {
 			e := &baselineEngine{target: &resolvedTarget{spec: TargetSpec{Tier: TierOptimized}}, archID: archARM64, frameRecord: true,
 				f: Func{Context: ContextExternal, PCRelativeSymbols: true}, scopes: make([]bScope, 1), params: make([]uint32, 8),
@@ -89,8 +89,18 @@ func TestWrapColdCallsGuards(t *testing.T) {
 				e.fault.any = true
 			case "checkpoint":
 				e.checkpoints = true
-			case "tail":
+			case "tail", "tailArgs", "tailForm":
+				// The fast block tail-calls; a jump reaches its epilogue.
 				e.hasTailCall = true
+				e.blocks[2].term, e.blocks[2].nArgs = ir.TermTailCall, 2
+				a.tails = []bTailEpilogue{{label: 7}}
+				in = append(in, bPhys{k: pkLabel, imm: 9}, bPhys{k: pkJump, imm: 7, sz: 4}, bPhys{k: pkLabel, imm: 7}, bPhys{k: pkTailCall, sub: 1, imm: 32, sz: 8})
+				switch name {
+				case "tailArgs":
+					e.blocks[2].nArgs = 10
+				case "tailForm":
+					in[len(in)-1].imm = 48
+				}
 			case "table":
 				e.hasTable = true
 			case "params":
@@ -150,6 +160,12 @@ func TestWrapColdCallsGuards(t *testing.T) {
 				want := append(slices.Clone(before[1:len(before)-3]), before[0], before[len(before)-3], before[len(before)-2], before[len(before)-1])
 				if !slices.Equal(out, want) || spare != &a.inlined {
 					t.Fatal("wrong countdown frame rewrite or spare")
+				}
+			} else if name == "tail" {
+				tail := bPhys{k: pkTailCall, sz: 4}
+				want := []bPhys{before[1], before[0], before[2], before[3], before[4], before[5], tail, before[7], tail}
+				if !slices.Equal(out, want) {
+					t.Fatalf("wrong tail rewrite %+v", out)
 				}
 			} else if name == "inline" || name == "main" {
 				if len(out) != 5 || out[0].k != pkMove || out[1].k != pkFrameEnter || out[2].k != pkCall || out[3].k != pkFrameLeave || out[4].k != pkRet || &out[0] != &(*spare)[:1][0] {

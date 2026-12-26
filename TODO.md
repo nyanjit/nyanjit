@@ -3282,3 +3282,17 @@ csel: a lead for if-conversion in the baseline engine.
   The cause was its `foreign` subtest asking for an arm64 template, which
   only a linux/arm64 host can emit; off that host it now checks the frame
   from the report and skips the template.
+
+## 2026-12-26 — Lazy frames
+
+- [ ] Lazy frames on all six targets and contexts, staged as in
+  `.agents/docs/lazy-frames-design.md` (stage 0, arm64 `ContextExternal`
+  frameless tail exits, is done). Its open questions Q1-Q7 need the user,
+  Q1 an exported `GoFrame` signature change.
+- [ ] After `wrapColdCalls` turns a body jump to a tail epilogue into the
+  tail itself, the out-of-line tail epilogue can stay unreachable (4 bytes,
+  for example SQLite's `sqlite3DbFreeNN`). Drop it once no conditional
+  branch or stub targets its label.
+- [ ] A function that leaves only through tail calls still emits the
+  ordinary epilogue and a `b` over it (nyancc PERF-GAPS.md, "tail calls
+  without a result, and an unused epilogue", item 2). Not measured.

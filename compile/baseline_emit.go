@@ -1286,7 +1286,7 @@ func (e *baselineEngine) wrapColdCalls(pro []bPhys, spare *[]bPhys) []bPhys {
 	// special frame observers and hardening. frameValues is also covered by
 	// the physical record allowlist below.
 	if !e.optimizeARM64() || e.f.Context != ContextExternal || !e.frameRecord || !e.f.PCRelativeSymbols ||
-		e.frameValues || e.async || e.fault.any || e.checkpoints || e.hasTailCall || e.hasTable ||
+		e.frameValues || e.async || e.fault.any || e.checkpoints || e.hasTable ||
 		len(e.params) > 8 || len(e.scopes) != 1 || len(pro) < 4 || pro[0].k != pkFrameEnter || pro[0].sub != 1 || pro[0].imm != 32 {
 		return pro
 	}
@@ -1332,7 +1332,10 @@ func (e *baselineEngine) wrapColdCalls(pro []bPhys, spare *[]bPhys) []bPhys {
 					return pro
 				}
 			}
-			if next == 0 && blk.term == ir.TermReturn {
+			if blk.term == ir.TermTailCall && blk.nArgs > 9 {
+				return pro
+			}
+			if next == 0 && (blk.term == ir.TermReturn || blk.term == ir.TermTailCall) {
 				fast = true
 			}
 			var buf [2]int32
@@ -1352,10 +1355,14 @@ func (e *baselineEngine) wrapColdCalls(pro []bPhys, spare *[]bPhys) []bPhys {
 		p := pro[i]
 		switch p.k {
 		case pkFrameLeave:
-			if p.sub != 1 || p.imm != 32 || i+1 == len(pro) || pro[i+1].k != pkRet {
+			if p.sub != 1 || p.imm != 32 || i+1 == len(pro) || pro[i+1].k != pkRet && pro[i+1].k != pkTailCall {
 				return pro
 			}
 			leave = p
+		case pkTailCall:
+			if p.sub != arm64DirectTail && (p.sub != 1 || p.imm != 32) {
+				return pro
+			}
 		case pkCall:
 			if p.sub != uint8(ir.OpCallC) {
 				return pro
@@ -1389,6 +1396,25 @@ func (e *baselineEngine) wrapColdCalls(pro []bPhys, spare *[]bPhys) []bPhys {
 		case pkFrameLeave:
 		case pkCall:
 			out = append(out, pro[0], p, leave)
+		case pkTailCall:
+			// The tail leaves no frame: the call's own frame is closed.
+			if p.sub != arm64DirectTail {
+				p = bPhys{k: pkTailCall, sz: 4}
+			}
+			out = append(out, p)
+		case pkJump:
+			// A jump to a tail epilogue becomes the frameless tail itself,
+			// as arm64LeafTails does. The epilogue stays for fall-through.
+			for _, tail := range e.alloc.tails {
+				if p.imm == uint64(tail.label) {
+					p = bPhys{k: pkTailCall, sz: 4}
+					if tail.symbol != 0 {
+						p.sub, p.imm = arm64DirectTail, tail.symbol
+					}
+					break
+				}
+			}
+			out = append(out, p)
 		default:
 			out = append(out, p)
 		}
