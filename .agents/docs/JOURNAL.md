@@ -16611,3 +16611,19 @@ nyancc asked for a way to skip the entry zeroing of stack areas: a C object with
 Both tiers: the baseline prologue emits no zero stores and leaves the transit register unused for them; `zeroPrefix` (which drops the program's own zero stores the prologue already made) does not run; the vector legalizer's `zeroStack` stores zero to the last slot only, because the optimized tier sizes its frame from the highest slot an instruction names (without it the SSA frame shrank below the areas, for example arm64 80 to 32 bytes; a frame floor is TODO). `irinterp`, `irconform`, varfuzz and the differential harnesses keep zeroed areas: none sets the option. The allocation checker, the area bridge, stack moves and the conservative scan at async-safe points do not depend on zeroed bytes.
 
 `TestStackAreaSkipZeroing` (`compile/stack_area_skip_test.go`) covers the six targets, the default optimized tier, the baseline tier and the forced SSA pipeline, with platform stack and workspace: the same stack and workspace bytes with and without the option, at least two fewer stores with it, the same stores under `Harden`, and on the arm64 host a run that returns its stored value. With the option ignored, 36 of 36 cases fail; without the legalizer's last-slot store, 12 fail (frame or workspace shrinks); with `Harden` not honoured, 24 fail. Gates: with the previous entry's change, one tree; the option is off in every gate, and the differential is byte-identical.
+
+## 2026-12-27 — nyancc's measurements of c27d3dd, bc7d21b and 739323f
+
+Reported by the nyancc session (not reproduced here). SQLite speedtest1, size 20, arm64 user cycles, mean of six code offsets; one round at load 5-7, then two rounds at load 14-17 (diagnostic):
+- void tail calls (nyancc now tail-calls external and indirect `void` callees): -0.91% and -0.88%;
+- `SkipStackAreaZeroing` on top: -1.2% and -1.2%;
+- both: -2.1% and -2.06%, faster at every offset, from 1.166 to 1.141 times GCC -O2; instructions -1.5%, text 1,204,054 to 1,197,102 bytes;
+- bc7d21b against 04521ab: about -0.3% in one round (noise between identical objects about 0.15%).
+
+Correctness on arm64: SQLite output equals GCC's for every variant. A scratch copy that fills skipped areas with 0xA5 (baseline engine path only, not the legalizer's) passed nyancc's suite apart from two failures nyancc attributes to its own tests (a locale problem in a script, a call-counting test that did not count jumps); 2,040 generated programs (partially initialized aggregates, tail calls) matched the previous results and GCC. Later rounds, against the unmodified 739323f tree:
+- arm64 full suite: 6869 pass, 27 skip, 1 fail (the locale problem above);
+- amd64 under QEMU, root-package tests of storage, calls, unwinding, vectors and aggregates: 1364 pass, 12 skip (one new test failed first on an error in its own C source, and passes after correction);
+- 386, the same selection: 711 pass, 116 skip (mostly tests of 64-bit targets);
+- codecs (zlib, lz4, lz4 fast, zstd, both directions), arm64 user cycles against GCC -O2, geomean of six offsets, one round on a loaded host (diagnostic): 1.129 before, 1.127 with void tails and `SkipStackAreaZeroing`; outputs identical.
+
+Not covered: the full suite on amd64 and 386, and the vector legalizer's path with garbage-filled areas.
