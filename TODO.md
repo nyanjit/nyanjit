@@ -3265,11 +3265,18 @@ csel: a lead for if-conversion in the baseline engine.
 - [ ] Multi-block loops (decoder goto loops, a software page table's
   branches) do not get the one-block loop entry rule, and widening it
   slowed amd64 zlib and lz4 decompression (journal).
-- [ ] `blockDemand` does not count constants, so where a loop body
+- [x] `blockDemand` does not count constants, so where a loop body
   materializes a 64-bit constant (arm64 `movz`/`movk`), the body can reuse
   the register a kept loop value entered in and the back edge reloads it:
   5 of 23 changed one-block loops in a varfuzz sample moved the load
   rather than removing it (for example varfuzz 32333, arm64 C/Plat).
+  Fixed: `constDemand` counts the constants each record reads into a
+  register (journal).
+- [ ] `constDemand` counts a constant only at each read, but `use` binds it,
+  so a constant read at several records of a loop body holds its register
+  between them. Not seen in the varfuzz sample (each read there is its own
+  constant record); model it if a consumer's loop shows a back-edge reload
+  beside a shared constant.
 - [x] `TestLeafTailListing` fails under QEMU user mode on every non-arm64
   target (it needs native execution on the host); skip it there.
   The cause was its `foreign` subtest asking for an arm64 template, which

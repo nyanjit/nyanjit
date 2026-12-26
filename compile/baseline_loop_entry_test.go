@@ -80,7 +80,15 @@ func loopEntryBody(listing string) []string {
 // the loop reads, which waits in its home, is loaded once on entry rather
 // than in every iteration.
 func TestBaselineLoopEntryFreesRegisters(t *testing.T) {
-	for _, arch := range []string{"arm64", "amd64", "riscv64", "loong64", "ppc64le"} {
+	for _, c := range []struct {
+		arch  string
+		scale bool
+	}{{"arm64", false}, {"amd64", false}, {"riscv64", false}, {"loong64", false}, {"ppc64le", false},
+		{"arm64", true}, {"amd64", true}, {"riscv64", true}, {"loong64", true}, {"ppc64le", true}} {
+		arch, name := c.arch, c.arch
+		if c.scale {
+			name += "/scale"
+		}
 		tg, err := compile.NewTarget(compile.TargetSpec{Architecture: arch, Tier: compile.TierBaseline})
 		if err != nil {
 			t.Fatal(err)
@@ -99,7 +107,13 @@ func TestBaselineLoopEntryFreesRegisters(t *testing.T) {
 		b.Bind(loop)
 		from := b.Add(b.Get(si), b.Load64(field(3)))
 		to := b.Add(b.Get(di), b.Load64(field(3)))
-		b.Store64(to, b.Load64(from))
+		w := b.Load64(from)
+		if c.scale {
+			// The multiplier is a 64-bit constant no instruction takes as
+			// an immediate: the body needs a register for it too.
+			w = b.Mul(w, b.Const(0x9e3779b97f4a7c15))
+		}
+		b.Store64(to, w)
 		b.Set(si, b.Add(b.Get(si), b.Const(8)))
 		b.Set(di, b.Add(b.Get(di), b.Const(8)))
 		left := b.Sub(b.Get(count), b.Const(1))
@@ -115,25 +129,25 @@ func TestBaselineLoopEntryFreesRegisters(t *testing.T) {
 		b.Return(b.Const(0))
 		u, err := b.Lower()
 		if err != nil {
-			t.Fatalf("%s: %v", arch, err)
+			t.Fatalf("%s: %v", name, err)
 		}
 		s, err := u.Listing()
 		if err != nil {
-			t.Fatalf("%s: %v", arch, err)
+			t.Fatalf("%s: %v", name, err)
 		}
 		body := loopEntryBody(s)
 		if len(body) == 0 {
-			t.Fatalf("%s: no loop in\n%s", arch, s)
+			t.Fatalf("%s: no loop in\n%s", name, s)
 		}
 		for _, l := range body {
 			if loopEntryStackStore[arch].MatchString(l) {
-				t.Errorf("%s: the loop stores to the stack: %q in\n%s", arch, l, strings.Join(body, "\n"))
+				t.Errorf("%s: the loop stores to the stack: %q in\n%s", name, l, strings.Join(body, "\n"))
 				break
 			}
 		}
 		for _, l := range body {
 			if loopEntryStackLoad[arch].MatchString(l) {
-				t.Errorf("%s: the loop loads from the stack: %q in\n%s", arch, l, strings.Join(body, "\n"))
+				t.Errorf("%s: the loop loads from the stack: %q in\n%s", name, l, strings.Join(body, "\n"))
 				break
 			}
 		}

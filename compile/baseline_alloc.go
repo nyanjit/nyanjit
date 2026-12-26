@@ -3424,8 +3424,9 @@ func (e *baselineEngine) loadLoopValues(t, start int32, demand [2]int) {
 
 // blockDemand estimates, per bank, the registers block b needs at once: the
 // most values it holds between their definition, or its start, and their
-// last read in it. Constants and Var reads, which a part's register
-// serves, do not count.
+// last read in it, plus, at each record, the constants it reads into a
+// register (constDemand). Var reads, which a part's register serves, do not
+// count.
 func (e *baselineEngine) blockDemand(b int32) (n [2]int) {
 	a := &e.alloc
 	a.demandMark = growUint32(a.demandMark, len(e.recs))
@@ -3442,11 +3443,17 @@ func (e *baselineEngine) blockDemand(b int32) (n [2]int) {
 			live[e.demandBank(uint32(i))]--
 		}
 		r := &e.recs[i]
-		for k, v := range [3]uint32{r.a, r.b, r.c} {
-			if k >= int(baselineShapes[r.op].operands) || v >= uint32(len(e.recs)) || a.demandMark[v] == st {
+		ops := [3]uint32{r.a, r.b, r.c}
+		consts := 0
+		for k := range int(baselineShapes[r.op].operands) {
+			v := ops[k]
+			if v >= uint32(len(e.recs)) {
 				continue
 			}
-			if op := e.recs[v].op; op == ir.OpConst || op == ir.OpGet {
+			if op := e.recs[v].op; op == ir.OpConst {
+				consts++
+				continue
+			} else if op == ir.OpGet || a.demandMark[v] == st {
 				continue
 			}
 			a.demandMark[v] = st
@@ -3454,6 +3461,38 @@ func (e *baselineEngine) blockDemand(b int32) (n [2]int) {
 			live[k]++
 			n[k] = max(n[k], live[k])
 		}
+		// Only constants that could raise the estimate are classified; an
+		// FP one only where r reads an operand in the FP bank.
+		if consts != 0 && (live[bankGP]+consts > n[bankGP] || (r.fpu != 0 || e.m.wide) && live[bankFP]+consts > n[bankFP]) {
+			c := e.constDemand(r, ops)
+			n[bankGP], n[bankFP] = max(n[bankGP], live[bankGP]+c[bankGP]), max(n[bankFP], live[bankFP]+c[bankFP])
+		}
+	}
+	return n
+}
+
+// constDemand counts, per bank, the distinct constants record r reads into a
+// register: those its instruction cannot take as an immediate and that no
+// pinned register serves, each in the bank the lowering reads the operand
+// in. A constant read again later in the block keeps its register until
+// then (use binds it); the estimate counts it only at each read.
+func (e *baselineEngine) constDemand(r *bRec, ops [3]uint32) (n [2]int) {
+	for k := range int(baselineShapes[r.op].operands) {
+		v := ops[k]
+		if v >= uint32(len(e.recs)) || e.recs[v].op != ir.OpConst || k > 0 && v == ops[0] || k > 1 && v == ops[1] {
+			continue
+		}
+		if c := &e.recs[v]; c.fl&rfSymbol == 0 && e.foldable(r, k, c.imm) {
+			continue
+		}
+		bank := bankGP
+		if r.fpu&(1<<k) != 0 || e.m.wide && e.valueBits(v) == 64 {
+			bank = bankFP
+		}
+		if p := e.pinnedConst(v); p >= 0 && regBank(p) == bank {
+			continue
+		}
+		n[bank]++
 	}
 	return n
 }
