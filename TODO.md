@@ -3296,3 +3296,14 @@ csel: a lead for if-conversion in the baseline engine.
 - [ ] A function that leaves only through tail calls still emits the
   ordinary epilogue and a `b` over it (nyancc PERF-GAPS.md, "tail calls
   without a result, and an unused epilogue", item 2). Not measured.
+
+## 2026-12-26 — Stack area zeroing
+
+- [ ] With `Func.SkipStackAreaZeroing` the vector legalizer (`zeroStack`)
+  still stores zero to the last area slot, because the optimized tier
+  sizes its frame from the highest slot an instruction names. Replace it
+  with a frame floor of the area size (computed in `compiler.go`,
+  `emitter_control.go` and `allocation_online*.go`).
+- [ ] Programs with native vectors that take the baseline engine path zero
+  their areas twice: the legalizer's stores and the prologue's (nyancc
+  PERF-GAPS.md, "stack areas cleared twice in functions with vectors").

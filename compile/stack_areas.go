@@ -163,14 +163,28 @@ func placeStackZero(c *ir.Control) {
 	c.Steps[first].Start = 0
 }
 
-// zeroStack stores zero to every stack slot. Each base address covers 256
-// slots, so every store's displacement folds on every target. The last
-// slot gets an address of its own: the optimized tier sizes the frame from
-// the highest slot an instruction names.
+// zeroStack stores zero to every stack slot, or with skipZero to the last
+// one only. Each base address covers 256 slots, so every store's
+// displacement folds on every target. The last slot gets an address of its
+// own: the optimized tier sizes the frame from the highest slot an
+// instruction names.
 func (l *vectorLegalizer) zeroStack() {
 	s := l.stack
 	slotBytes := int(l.bits / 8)
 	zero := l.constant(l.bits, 0)
+	if l.skipZero {
+		// Func.SkipStackAreaZeroing: only the last slot is stored, so that
+		// the optimized tier's frame, sized from the highest slot an
+		// instruction names, still holds every area. A dead address alone
+		// would not survive selection.
+		last := l.emit(ir.Instruction{Op: ir.OpStackAddress, Bits: l.bits, Imm: uint64(s.words - 1)})
+		if l.bits == 64 {
+			l.emit(ir.Instruction{Op: ir.OpStore64, A: last, B: zero})
+		} else {
+			l.emit(ir.Instruction{Op: ir.OpStore32, Bits: 32, A: last, B: zero, Aligned: true})
+		}
+		return
+	}
 	for first := 0; first < s.words; first += 256 {
 		base := l.emit(ir.Instruction{Op: ir.OpStackAddress, Bits: l.bits, Imm: uint64(first)})
 		for k := first; k < min(first+256, s.words); k++ {

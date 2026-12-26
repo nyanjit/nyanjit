@@ -82,6 +82,9 @@ type vectorLegalizer struct {
 	// stack lays out the stack areas of a whole program (item 5); a
 	// segment's legalization leaves them to the baseline engine.
 	stack *stackLegalization
+	// skipZero is Func.SkipStackAreaZeroing without Harden: zeroStack
+	// stores zero to the last slot only, which keeps the frame's size.
+	skipZero bool
 	// The arenas back lane and piece lists, which are short and live as long
 	// as the legalizer; carving them from shared chunks avoids one allocation
 	// each.
@@ -181,7 +184,8 @@ func legalizeVectorsWithStorage(source *ir.Program, options compileOptions, byte
 	indexes.values = indexes.values[:n]
 	indexes.boundary = indexes.boundary[:n+1]
 	defer indexes.release()
-	l := &vectorLegalizer{source: source, out: &ir.Program{Result: -1}, values: indexes.values, boundary: indexes.boundary, arch: arch, bits: bits, native: native, engine: engine, byteMemory: byteMemory, info: info, mathNaN: options.MathNaN}
+	l := &vectorLegalizer{source: source, out: &ir.Program{Result: -1}, values: indexes.values, boundary: indexes.boundary, arch: arch, bits: bits, native: native, engine: engine, byteMemory: byteMemory, info: info, mathNaN: options.MathNaN,
+		skipZero: options.SkipStackAreaZeroing && !options.Harden}
 	if cryptoEnabled && engine {
 		l.enableCrypto(options)
 	}

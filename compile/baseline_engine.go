@@ -180,7 +180,10 @@ type baselineEngine struct {
 	// initial values nothing reads are neither moved nor stored (setVar).
 	// Without it, a declaration writes its initial value at once.
 	skipInit bool
-	m        baselineModel
+	// skipAreaZero means Func.SkipStackAreaZeroing without Harden: the
+	// prologue leaves the stack areas as it finds them (baselineStack.zero).
+	skipAreaZero bool
+	m            baselineModel
 
 	recs       []bRec
 	vblock     []uint32
@@ -363,6 +366,7 @@ func newBaselineEngine(t *resolvedTarget, f Func) (*baselineEngine, error) {
 	}
 	e.deferFloat = e.archID == archARM64 && !e.options.Harden
 	e.skipInit = e.options.SkipDeadVarInitializers && !e.options.Harden
+	e.skipAreaZero = e.options.SkipStackAreaZeroing && !e.options.Harden
 	e.m = arch.model(e.options)
 	if e.archID == archARM64 {
 		// Fresh options still carry the target's exact CPU and feature slices.

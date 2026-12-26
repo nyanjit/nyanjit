@@ -276,7 +276,8 @@ and [Arm architecture reference manual](https://developer.arm.com/documentation/
 
 `OpStackAddress` lowers to `machine.OpSlotAddress` at both tiers: the address
 of the area's first reserved slot, formed as `OpSpill` addresses slots. The
-entry zeroes every area word; a 16-byte area adds its address's bit 3 at run
+entry zeroes every area word (none with `Func.SkipStackAreaZeroing`, but
+the last one in the SSA pipeline, whose frame it sizes); a 16-byte area adds its address's bit 3 at run
 time, because Go-ABI stacks are only 8-byte aligned on most targets.
 
 | Target | Platform stack | Workspace (`StackNoUse`) | Far offsets |

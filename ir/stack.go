@@ -5,7 +5,8 @@ package ir
 const maxStackAreaBytes = 1 << 16
 
 // StackArea is fixed-size, function-lifetime storage that OpStackAddress
-// addresses. It is zeroed when the function is entered.
+// addresses. It is zeroed when the function is entered, unless the function
+// is lowered with compile.Func.SkipStackAreaZeroing.
 type StackArea struct {
 	Bytes int // 1 … 1<<16
 	Align int // a power of two, 1 … 1<<16; targets accept up to 2048

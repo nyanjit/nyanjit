@@ -32,7 +32,8 @@ a stride of 56 uses two subtracts with a shift of three each. Neither
 instruction changes the condition flags.
 These optimizations are disabled under `Func.Harden`.
 
-Stack areas start zeroed regardless of `Func.SkipDeadVarInitializers`.
+Stack areas start zeroed regardless of `Func.SkipDeadVarInitializers`;
+`Func.SkipStackAreaZeroing` leaves them unzeroed, except under `Func.Harden`.
 The optimized arm64 engine can omit repeated 8-, 16-, 32- and 64-bit zero stores
 at entry when
 it proves the prologue already cleared those bytes and no intervening

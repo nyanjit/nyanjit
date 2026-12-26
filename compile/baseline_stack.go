@@ -12,7 +12,8 @@ import (
 // aligned above the slots' own alignment (stackSlotBytes: 4 on 386, 8
 // elsewhere) takes the slots its alignment's slack needs and rounds its
 // address up at run time.
-// The prologue zeroes every area slot once the frame is final.
+// The prologue zeroes every area slot once the frame is final, unless
+// Func.SkipStackAreaZeroing leaves them as it finds them.
 type baselineStack struct {
 	areas []ir.StackArea
 	// block is one more than the block whose segment declared areas last,
@@ -104,7 +105,7 @@ func (s *baselineStack) zeroPairs(e *baselineEngine) int {
 
 // zeroRecords is the number of prologue records that zero the areas.
 func (s *baselineStack) zeroRecords(e *baselineEngine) int {
-	if s.slots-s.record == s.first {
+	if s.slots-s.record == s.first || e.skipAreaZero {
 		return 0
 	}
 	return 1 + int(s.slots-s.record-s.first) - s.zeroPairs(e)
@@ -113,7 +114,7 @@ func (s *baselineStack) zeroRecords(e *baselineEngine) int {
 // zero appends the records that zero every area slot through the transit
 // register, which holds no entry argument on any target.
 func (s *baselineStack) zero(e *baselineEngine, add func(bPhys)) {
-	if s.slots-s.record == s.first {
+	if s.slots-s.record == s.first || e.skipAreaZero {
 		return
 	}
 	add(bPhys{k: pkConst, a: e.m.transit, w: 64})

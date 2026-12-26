@@ -385,7 +385,7 @@ func (e *baselineEngine) allocate() error {
 	a.states = a.states[:0]
 	a.nslots, a.pool, a.vpool = e.stack.slots, a.pool[:0], a.vpool[:0]
 	a.used, a.pinned, a.callers = 0, 0, 0
-	if e.stack.slots != 0 {
+	if e.stack.slots != 0 && !e.skipAreaZero {
 		a.used = regBit(e.m.transit) // the prologue zeroes the stack areas through it
 	}
 	if e.checkpoints {

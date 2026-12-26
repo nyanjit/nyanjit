@@ -357,7 +357,8 @@ func (t *resolvedTarget) options(f Func) compileOptions {
 		external: f.Context == ContextExternal, ZeroExtendedNarrow: f.ZeroExtendedNarrow,
 		minJumpTableRanges:      int16(min(f.MinJumpTableRanges, ir.MaxPredicateNodes+1)),
 		SkipDeadVarInitializers: f.SkipDeadVarInitializers, LateBlockSearchDepth: uint8(min(f.LateBlockSearchDepth, 255)),
-		MathNaN: f.MathNaN,
+		SkipStackAreaZeroing: f.SkipStackAreaZeroing,
+		MathNaN:              f.MathNaN,
 	}
 }
 
@@ -382,6 +383,8 @@ type compileOptions struct {
 	ZeroExtendedNarrow bool
 	// SkipDeadVarInitializers is Func.SkipDeadVarInitializers.
 	SkipDeadVarInitializers bool
+	// SkipStackAreaZeroing is Func.SkipStackAreaZeroing.
+	SkipStackAreaZeroing bool
 	// MathNaN is Func.MathNaN.
 	MathNaN MathNaN
 	// Floats is the float passing of the entry Signature (setEntry).
@@ -491,6 +494,11 @@ type Func struct {
 	// earlier code in a Var's register or home; a Var that lives in
 	// registers alone gets no home. Ignored when Harden is set.
 	SkipDeadVarInitializers bool
+	// SkipStackAreaZeroing leaves the stack areas' bytes unspecified at entry
+	// instead of zeroed: an area holds whatever its frame or workspace bytes
+	// held until the program stores to it. Off by default, so every area
+	// starts zeroed. Ignored when Harden is set.
+	SkipStackAreaZeroing bool
 	// LateBlockSearchDepth bounds how far the baseline engine searches back
 	// through predecessors when the next block in layout order has not yet
 	// been reached by any edge (for example a loop block entered only from a

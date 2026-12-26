@@ -56,11 +56,12 @@ func SliceParam[E any](b *Builder) Data {
 }
 
 // StackData returns a writable Data view of a zeroed, function-lifetime T in
-// the generated function's frame (or workspace). T must be a pointer-free
-// scalar, struct or array; its Go size and alignment give the area's. Like
-// the other Data views it ties the program to this process's pointer width
-// (ir.Program.HostPointerBits), and a Builder bound to a target of another
-// width refuses it (NewBuilderFor).
+// the generated function's frame (or workspace); with
+// compile.Func.SkipStackAreaZeroing its bytes start unspecified. T must be a
+// pointer-free scalar, struct or array; its Go size and alignment give the
+// area's. Like the other Data views it ties the program to this process's
+// pointer width (ir.Program.HostPointerBits), and a Builder bound to a
+// target of another width refuses it (NewBuilderFor).
 func StackData[T any](b *Builder) Data {
 	d := Data{builder: b}
 	if b.hostReady("StackData") {

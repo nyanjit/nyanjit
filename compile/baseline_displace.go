@@ -65,7 +65,7 @@ func (e *baselineEngine) displaceAddresses() {
 				e.displace(i, r)
 			}
 		}
-		if b == 0 && e.optimizeARM64() && len(e.stack.areas) != 0 && !e.entryLoops() {
+		if b == 0 && e.optimizeARM64() && len(e.stack.areas) != 0 && !e.skipAreaZero && !e.entryLoops() {
 			e.stack.zeroEnd = e.zeroPrefix(end)
 		}
 	}
