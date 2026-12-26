@@ -359,7 +359,8 @@ func (pb *ProgramBuilder) Return(from Block, values ...int) {
 
 // TailCall ends block from with a TermTailCall: it calls the native address
 // target through the C ABI with args, and the callee's result becomes the
-// function's own. The callee reuses the caller's frame.
+// function's own (unspecified when the callee returns nothing). The callee
+// reuses the caller's frame.
 func (pb *ProgramBuilder) TailCall(from Block, target int, args ...int) {
 	pb.terminate(from, TermTailCall, [2]Block{}, [2][]int{append([]int{target}, args...)}, nil, nil)
 }

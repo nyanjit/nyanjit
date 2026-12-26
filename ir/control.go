@@ -183,7 +183,8 @@ const (
 	//
 	// TermTailCall calls the native address Args[0] with Args[1:] through
 	// the C ABI, as OpCallC does, and returns the callee's integer result
-	// as the function's own. The callee reuses the caller's frame.
+	// as the function's own, an unspecified value when the callee returns
+	// nothing. The callee reuses the caller's frame.
 	TermTailCall
 	// TermSwitch (bounded Switch) continues at Cases[Selector] when the
 	// value Selector is below len(Cases) as an unsigned integer, and at To

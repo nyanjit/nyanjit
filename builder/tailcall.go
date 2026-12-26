@@ -11,12 +11,13 @@ const builderTailCall = builderTerm(ir.TermTailCall)
 
 // TailCallC ends the current block by calling the function address target
 // (native or 64 bits wide) with args through the platform C integer ABI and returning its
-// uint64 result as this function's own. The callee reuses this function's
-// frame, so a chain of tail calls runs in constant stack. Arguments follow
-// CallC's width and extension rules and must fit in argument registers; on
-// 386, where C arguments are stack words, the callee may take at most as
-// many words as this function's own parameters. Floating-point arguments
-// are not supported.
+// uint64 result as this function's own; a callee that returns nothing (a C
+// void function) leaves the result unspecified, for callers that ignore it.
+// The callee reuses this function's frame, so a chain of tail calls runs in
+// constant stack. Arguments follow CallC's width and extension rules and
+// must fit in argument registers; on 386, where C arguments are stack
+// words, the callee may take at most as many words as this function's own
+// parameters. Floating-point arguments are not supported.
 //
 // Lowering accepts a tail call only for a Func with the C ABI in
 // compile.ContextForeign or compile.ContextExternal; other contexts reject
