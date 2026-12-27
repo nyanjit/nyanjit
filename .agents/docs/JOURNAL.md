@@ -16649,3 +16649,40 @@ A program whose vectors go through the vector legalizer for the baseline engine 
 nyancc 01e2a42 (`SkipStackAreaZeroing` on), arm64: its PERF-GAPS `vec` example loses the last-slot `mov x2, #0; str x2, [sp, #32]`; SQLite text 1,191,798 to 1,191,702 bytes (7 functions, -96 bytes), speedtest1 output and verification hash equal; 2 of 37 codec objects change, and zlib, lz4, lz4 fast and zstd round trips equal GCC's compressed bytes.
 
 Gates on the final tree: vet, `go test ./...`, backend, the `nyanjit_alloc_check nyanjit_crypto` suites, QEMU compile and varfuzz on five targets plus ppc64le-p8, the checker sweep (248,628 rows, no findings, no status changes), and the differential (work 4750-5100, rand 45000-48000, varfuzz 40000-42000, scope 37500-39000, pscope 15000-18000), byte-identical: its generators make no vector program with stack areas.
+
+## 2026-12-28 — Loop-carried states pinned, and clean loop entries
+
+nyancc (PERF-GAPS.md, "For nyanjit: which variables of a loop get the registers", 2026-12-27; reproducer `testdata/perf/carried_state.c`) found that `pinVars` and `loopPins` rank a loop's Vars by accesses alone. A table decoder's state, read and set once per iteration, lost its register to pointers read three times, and its store and reload then sat on the chain that each iteration waits for. A second observation: at the join after a rare call, the usual path stored every Var in a caller-saved register, including ones the loop never changes. Four changes in the baseline engine (both tiers, all targets):
+
+1. Clean loop entry (`fixState`): the scalar parts entering a loop with calls in caller-saved registers that the loop never sets (`loopSets`) enter with their homes valid. The entry edge stores each once, and the calls and the joins after them drop the part instead of storing it every iteration. carried_state.c `-DRARE=1`: per-step stores before the join 10 to 4 on each path, and before the call 10 to 4; neutral in time on its own; nyancc found the SQLite object 3 KB smaller.
+2. `loadCarried`: in a function that calls, where the pin candidates outnumber the registers, a part on a load-carried recurrence weighs `carriedBonus` (16) accesses more per iteration, in `pinVars` and, for the loop that sets it, in `loopPins`.
+   - A recurrence is a cycle of loop Sets, each reading the Gets of the last, through a load's address: the strongly connected component around each load edge.
+   - The nodes are the 64 heaviest loop-set candidates.
+   - Loops holding a wide dispatch (8 or more successors), and the loops inside them, contribute no Sets.
+   - Only parts live into the header of their heaviest Set's loop take the bonus; temporaries on the cycle stay as paths.
+3. `innerDiscount`: in a function that calls, accesses in an innermost loop without calls nested in another loop count at the enclosing level (w/8), when its reads fit the caller-saved registers less `pinFree`. There unpinned parts enter in registers anyway, and nested copy loops otherwise outranked the decoder states around them by the factor of eight.
+4. `loopHeavyParts`: in a function that calls with more than 64 scalar candidates, `lparts` takes the parts loops access most instead of the first 64 by ID. Late-inlined loop parts (zstd's copy cursors) had no bits, so they neither entered loops in registers nor got the discount.
+
+Rejected on the way, all measured by nyancc on X925 (ratios to GCC -O2, 6 link offsets, one round on a loaded host) or by me on core 5:
+- nyancc's experiment: weight every part live into a header and set in the loop, and skip `loopPins`. It made lz4 HC compression slower (1.133 to 1.156).
+- v1, the component without the dispatch rule over the first 64 parts by ID: SQLite 1.1% slower, all in `sqlite3VdbeExec`. There the union of the mutually exclusive cases formed one component of 24 parts around `pOp`, which no iteration takes.
+- Excluding only the innermost loop holding the dispatch: 9 parts in the loops inside cases stayed marked.
+- v2 (dispatch rule, heaviest nodes, temporaries marked): zstd decompression 1.176 to 1.187 (a loss), lz4 decompression 1.072 to 1.055.
+- Discounting single-level loops too: `TestColdCallPinTransfers` and `TestBaselineColdCallListing` failed, because a lone call-free loop's parts fell below the candidate threshold and lost their pins.
+- Bonus 8 with the liveness rule: zstd's states (19 + 64) still lost to its other parts; no gain over change 1.
+- A quarter bonus for temporaries on the cycle: lz4 decompression back to v2's level (1186M to 1156M cycles), but zstd decompression 510M to 536M and carried_state 822M to 834M (TODO).
+
+Final results, nyancc on X925, ratios to GCC against change 1 alone: zstd decompress 1.176 to 1.066 (1.057-1.080), zstd compress 1.173 to 1.158, lz4 HC compress 1.131 to 1.132, lz4 HC and fast decompress 1.072 and 1.075 to 1.071 and 1.073, zlib unchanged, SQLite 1.1438 to 1.1397 (-0.37%, no offset slower than the base). carried_state.c `-DRARE=1`: 1093-1102M to 814-819M user cycles (GCC 745M); `-DRARE=0` equal. Decompression checksums equal. On core 5: zstd decompress 558-569M to about 510M cycles. In SQLite, `sqlite3VdbeExec` is byte-identical to change 1 and 93 functions change. In zstd's hot `ZSTD_decompressSequences_body` exactly the three states and the bit reader's container, consumed count and pointer are marked; in carried_state.c exactly its six carried values.
+
+Lowering cost: on a synthetic decoder loop (a state, 20 cursors, a rare call), the first version's analysis cost +2.3% instructions (+2.7% with the changed output). The component search instead of a 64×64 closure and one mask slice brought it there from +3.6%. nyancc's SQLite compile time is flat within its noise (7.08/6.99/7.05 G cycles for base, change 1 and v1; later runs vary by 7% between runs of one build).
+
+Tests, each shown to fail without its piece:
+- `TestBaselineCleanLoopEntry`: arm64 listing; 14 stack stores in the loop without change 1, 1 with it, limit 6.
+- `TestLoadCarriedStatePinned`: five targets; the state is pinned and the only part marked, including a temporary on its cycle; fails with the bonus at 0 or without the liveness rule.
+- `TestLoadCarriedDispatch`: no part is marked in an eight-way dispatch loop.
+- `TestInnerDiscountPinsOuterState`: arm64, the one target whose room (11) holds the inner loop while its 10 cursors outnumber the pins.
+- `TestLoopHeavyParts`: five targets; the loop's parts get bits after 70 straight-line Vars.
+
+nyancc's correctness runs on the final tree: arm64 full suite 6990 pass, 27 skip, 1 failure that every build has (a locale problem in `TestPostgresPruneScript`); amd64 under QEMU, its objects, conditions, builtins, inlining, records, stack, loops, switches, vectors, calls, robustness and fuzz tests, all pass (a first run failed 42 for want of C headers in the reference GCC); 386 737 pass, 90 skip, 1 failure from its setup (`TestComparisonObject` links with the host's arm64 linker).
+
+Gates on the final tree: vet, `go test ./...`, backend, the `nyanjit_alloc_check nyanjit_crypto` suites, QEMU compile and varfuzz on five targets plus ppc64le-p8, the checker sweep (248,628 rows, no findings, no status changes), and the differential (work 5100-5450, rand 48000-51000, varfuzz 42000-44000, scope 39000-40500, pscope 18000-21000). The differential has 23,884 listing differences and 7 flips, all from OK to a frame-budget error in `C/Plat128` (128 bytes): "call frame N exceeds the 128 bytes StackPolicy.BytesAvailable allows". Rerun on each build, 6 of them come from change 1 and 1 (varfuzz 43294 loong64) from the later changes. In scope 39147 arm64, the clean entry stores a part to its home at a loop's entry, which takes a new slot (frame 128 to 144 bytes), although the allocator keeps that part across the loop's calls in a callee-saved register (`mov X27, X0`) and never reads the home (TODO).

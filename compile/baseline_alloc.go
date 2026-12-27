@@ -193,6 +193,17 @@ type baselineAllocState struct {
 	lpHeads                    []int32
 	lpWrote                    []bool
 	lpFree                     []pinSlot
+	lpOrder                    []uint64 // loopHeavyParts's candidates
+	// carried holds, per part, its loadCarried bonus, and carriedDeps
+	// loadCarried's masks per record.
+	carried     []uint32
+	carriedDeps []carriedDep
+	// carriedBit holds, per part, its bit among loadCarried's nodes or 0,
+	// carriedEnds its scratch, and loopSet, per part, whether a loop
+	// block sets it (pinVars).
+	carriedBit  []uint64
+	carriedEnds []int32
+	loopSet     []uint64
 	// spanLo and spanHi bound, per Var part, the blocks it is live in or
 	// set by. pinOcc holds, per pinned register in pinVars's order, the
 	// blocks its parts span, then per bank the blocks where every register
@@ -628,6 +639,13 @@ func (e *baselineEngine) pinVars() {
 			a.lbit[p] = 0
 		}
 		for _, vector := range [2]bool{true, false} {
+			// In a function that calls, loopHeavyParts picks the scalar
+			// parts by loop weight: there only the pins survive the
+			// calls, and innerDiscount counts on the parts a loop reads
+			// having bits. Elsewhere nothing was measured.
+			if !vector && e.hasCall && e.loopHeavyParts() {
+				break
+			}
 			for p := range e.partVar {
 				if v := &e.vars[e.partVar[p]]; (v.bits == 128) == vector && !v.immutable && len(a.lparts) < 64 {
 					a.lbit[p] = 1 << len(a.lparts)
@@ -661,6 +679,8 @@ func (e *baselineEngine) pinVars() {
 	// operations nothing votes for the FP bank, and the rules agree.
 	dispatch := false
 	byUse := e.fpArith && !e.m.wide && (architecture == "arm64" || architecture == "amd64" || architecture == "loong64")
+	a.loopSet = growUint64(a.loopSet, (len(e.partVar)+63)/64)
+	clear(a.loopSet)
 	for b := range e.blocks {
 		blk := &e.blocks[b]
 		if !blk.reach || noParts && blk.depth == 0 {
@@ -709,6 +729,9 @@ func (e *baselineEngine) pinVars() {
 			}
 			p := v.part + int32(r.imm)
 			a.weight[p] += min(partWeight, ^uint32(0)-a.weight[p])
+			if r.op == ir.OpSet && blk.depth != 0 {
+				a.loopSet[p>>6] |= 1 << (p & 63)
+			}
 			if len(a.lparts) != 0 {
 				if r.op == ir.OpGet {
 					a.lread[b] |= a.lbit[p]
@@ -727,6 +750,11 @@ func (e *baselineEngine) pinVars() {
 				}
 			}
 		}
+	}
+	// Like loopHeavyParts, only in a function that calls, where nested
+	// copy loops took the pins from the loop around them (zstd).
+	if e.hasCall && live && len(a.lparts) != 0 {
+		e.innerDiscount()
 	}
 	// Candidates by weight, heaviest first, ties in ID order: part p has ID
 	// p and constant k ID parts+k. Each key is the inverted weight above
@@ -778,6 +806,20 @@ func (e *baselineEngine) pinVars() {
 	var blocks []uint64
 	if share {
 		e.partLiveness(defs)
+		// There, in a function that calls, a part on a load-carried
+		// recurrence weighs more than its accesses (loadCarried, which
+		// reads part liveness). Without calls the caller-saved registers
+		// carry unpinned parts between blocks too, and the choice
+		// measured no difference (nyancc's carried_state.c).
+		if e.hasCall && e.loadCarried(keys) {
+			for i, key := range keys {
+				if p := uint32(key); int(p) < parts && a.carried[p] != 0 {
+					a.weight[p] += min(a.carried[p], ^uint32(0)-a.weight[p])
+					keys[i] = uint64(^a.weight[p])<<32 | uint64(p)
+				}
+			}
+			slices.Sort(keys)
+		}
 		if e.skipInit && e.optimizeARM64() && e.hasCall && !e.entryLoops() {
 			// deadPinnedSets omits every entry Set of a pinned scalar
 			// that is dead on exit. Ignore those definitions when
@@ -899,6 +941,328 @@ func pinShortage(keys []uint64, parts int, fpVotes []int32, consts []bConst, gp,
 		}
 	}
 	return gp < 0 || fp < 0
+}
+
+// loopHeavyParts fills the rest of lparts, after the vector parts, with
+// the scalar parts loops access most, by block weight, then the others in
+// ID order, and reports whether it did. It does so only where the scalar
+// candidates outnumber the free bits: by ID alone, the parts of code
+// inlined late, such as a nested copy loop's cursors, would get none, and
+// so would not enter their loops in registers (fixState).
+func (e *baselineEngine) loopHeavyParts() bool {
+	a := &e.alloc
+	scalars := 0
+	for p := range e.partVar {
+		if v := &e.vars[e.partVar[p]]; v.bits != 128 && !v.immutable {
+			scalars++
+		}
+	}
+	if len(a.lparts)+scalars <= 64 {
+		return false
+	}
+	lw := growUint32(a.lpWeight, len(e.partVar))
+	a.lpWeight = lw
+	clear(lw)
+	for b := range e.blocks {
+		blk := &e.blocks[b]
+		if !blk.reach || blk.depth == 0 {
+			continue
+		}
+		w := uint32(1) << (3 * min(uint32(blk.depth), 5))
+		for i := blk.first; i < blk.end; i++ {
+			if r := &e.recs[i]; r.op == ir.OpGet || r.op == ir.OpSet {
+				if v := &e.vars[r.x]; v.bits != 128 && !v.immutable {
+					p := v.part + int32(r.imm)
+					lw[p] += min(w, ^uint32(0)-lw[p])
+				}
+			}
+		}
+	}
+	order := a.lpOrder[:0]
+	for p := range e.partVar {
+		if lw[p] != 0 {
+			order = append(order, uint64(^lw[p])<<32|uint64(p))
+		}
+	}
+	slices.Sort(order)
+	a.lpOrder = order
+	for _, key := range order {
+		if len(a.lparts) == 64 {
+			break
+		}
+		p := int32(uint32(key))
+		a.lbit[p] = 1 << len(a.lparts)
+		a.lparts = append(a.lparts, p)
+	}
+	for p := range e.partVar {
+		if v := &e.vars[e.partVar[p]]; v.bits != 128 && !v.immutable && a.lbit[p] == 0 && len(a.lparts) < 64 {
+			a.lbit[p] = 1 << len(a.lparts)
+			a.lparts = append(a.lparts, int32(p))
+		}
+	}
+	return true
+}
+
+// innerDiscount weighs the accesses inside an innermost loop without calls,
+// nested in another loop, at the enclosing loop's level, once the loop
+// reads no more parts than the caller-saved registers can hold: there an
+// unpinned part enters the loop in a register (fixState) and leaves it
+// once, and a pin saves those moves, not each access. Otherwise a nested
+// copy loop's cursors, counted eight times per level, outweigh the parts
+// of the loop around it, such as a decoder's states (zstd's
+// ZSTD_decompressSequences_body).
+func (e *baselineEngine) innerDiscount() {
+	a := &e.alloc
+	if !a.lloops {
+		e.findLoops()
+	}
+	room := bits.OnesCount64(e.m.allocatable&bankMask(bankGP)&^e.m.saved) - pinFree
+	for h := range int32(len(e.blocks)) {
+		end := a.loopEnd[h]
+		if a.loopHead[h] != h || end < 0 || a.loopCalls[h] || e.blocks[h].depth < 2 || bits.OnesCount64(a.loopReads[h]) > room {
+			continue
+		}
+		innermost := true
+		for b := h + 1; b <= end; b++ {
+			if a.loopHead[b] != h {
+				innermost = false
+				break
+			}
+		}
+		if !innermost {
+			continue
+		}
+		for b := h; b <= end; b++ {
+			blk := &e.blocks[b]
+			if !blk.reach || blk.depth == 0 {
+				continue
+			}
+			w := uint32(1) << (3 * min(uint32(blk.depth), 5))
+			d := w - w>>3
+			for i := blk.first; i < blk.end; i++ {
+				r := &e.recs[i]
+				if r.op != ir.OpGet && r.op != ir.OpSet {
+					continue
+				}
+				v := &e.vars[r.x]
+				if v.immutable || v.bits == 128 {
+					continue
+				}
+				if p := v.part + int32(r.imm); a.lbit[p] != 0 {
+					a.weight[p] -= min(d, a.weight[p])
+				}
+			}
+		}
+	}
+}
+
+// carriedBonus weighs, in accesses per iteration, a part a load-carried
+// recurrence carries (loadCarried). Unpinned, its store and reload join
+// the chain that each iteration waits for, however few its accesses. 8
+// left zstd's decoder states (19 + 64) behind its other parts; 16 pins
+// them, and zstd decompression ran 9% faster on arm64 (journal).
+const carriedBonus = 16
+
+// carriedDep holds the loadCarried nodes a record's value reads, without
+// (plain) and through (loaded) a load's address.
+type carriedDep struct{ plain, loaded uint64 }
+
+// loadCarried finds the parts on a load-carried recurrence: a cycle of
+// loop Sets, each reading the Gets of the last, that passes through a
+// load's address. Each iteration's value then waits for a load that the
+// last iteration's value addressed, as a table decoder's state does.
+// Counters and cursors, whose next value waits for no such load, are not
+// on one. The nodes are the heaviest 64 of keys that a loop sets, the only
+// parts a cycle of Sets can pass. A loop that holds a wide dispatch
+// contributes no Sets, nor do the loops inside it: its cases exclude each
+// other, the union of their edges forms cycles that no iteration takes,
+// and each iteration runs one case (SQLite's sqlite3VdbeExec). Of the
+// parts on a cycle, only those live into the header of their heaviest
+// Set's loop take the bonus: the values carried from one iteration to the
+// next. It records in a.carried, per such part, carriedBonus times the
+// weight of that Set, and reports whether any part is one. Part liveness
+// must be computed (partLiveness).
+func (e *baselineEngine) loadCarried(keys []uint64) bool {
+	a := &e.alloc
+	parts := len(e.partVar)
+	a.carried = growUint32(a.carried, parts)
+	clear(a.carried)
+	a.carriedBit = growUint64(a.carriedBit, parts)
+	clear(a.carriedBit)
+	var nodes [64]int32
+	nn := 0
+	for _, key := range keys {
+		if p := int(uint32(key)); p < parts && a.loopSet[p>>6]&(1<<(p&63)) != 0 && e.vars[e.partVar[p]].bits != 128 {
+			a.carriedBit[p] = 1 << nn
+			nodes[nn] = int32(p)
+			if nn++; nn == 64 {
+				break
+			}
+		}
+	}
+	if nn == 0 {
+		return false
+	}
+	// skip[b]: a loop containing b, by layout interval as findLoops
+	// finds them, holds a wide dispatch. dispatches counts them before
+	// each block; open holds the open intervals, header and end.
+	n := len(e.blocks)
+	scratch := growInt32(a.carriedEnds, 4*n+1)
+	a.carriedEnds = scratch
+	dispatches, skip, head, open := scratch[:n+1], scratch[n+1:2*n+1], scratch[2*n+1:3*n+1], scratch[3*n+1:3*n+1]
+	for b := range n {
+		dispatches[b+1] = dispatches[b]
+		if blk := &e.blocks[b]; blk.reach && blk.wideDispatch() {
+			dispatches[b+1]++
+		}
+	}
+	dispatches[0] = 0
+	for b := range int32(n) {
+		end := int32(-1)
+		for _, p := range a.preds[a.predStart[b]:a.predStart[b+1]] {
+			end = max(end, p)
+		}
+		for len(open) != 0 && open[len(open)-1] < b {
+			open = open[:len(open)-2]
+		}
+		if end >= b {
+			open = append(open, b, end)
+		}
+		skip[b], head[b] = 0, -1
+		if k := len(open); k != 0 {
+			head[b] = open[k-2]
+		}
+		for k := 0; k < len(open); k += 2 {
+			if dispatches[open[k+1]+1] != dispatches[open[k]] {
+				skip[b] = 1
+				break
+			}
+		}
+	}
+	// Per record, the nodes its value reads (carriedDep).
+	deps := a.carriedDeps
+	if cap(deps) < len(e.recs) {
+		deps = make([]carriedDep, len(e.recs), len(e.recs)+len(e.recs)/4)
+	}
+	deps = deps[:len(e.recs)]
+	clear(deps)
+	a.carriedDeps = deps
+	// Per node q, the nodes whose Gets a Set of q reads, all and through
+	// a load, and the heaviest such Set's weight.
+	var from, loaded [64]uint64
+	var setW [64]uint32
+	var setB [64]int32
+	through := false
+	for b := range e.blocks {
+		blk := &e.blocks[b]
+		if !blk.reach || blk.depth == 0 || skip[b] != 0 {
+			continue
+		}
+		w := uint32(1) << (3 * min(uint32(blk.depth), 5))
+		for i := blk.first; i < blk.end; i++ {
+			r := &e.recs[i]
+			switch r.op {
+			case ir.OpGet:
+				if v := &e.vars[r.x]; !v.immutable {
+					deps[i].plain = a.carriedBit[v.part+int32(r.imm)]
+				}
+				continue
+			case ir.OpSet:
+				v := &e.vars[r.x]
+				if v.immutable {
+					continue
+				}
+				if bit := a.carriedBit[v.part+int32(r.imm)]; bit != 0 {
+					q := bits.TrailingZeros64(bit)
+					d := deps[r.a]
+					from[q] |= d.plain | d.loaded
+					loaded[q] |= d.loaded
+					if w > setW[q] {
+						setW[q], setB[q] = w, int32(b)
+					}
+					through = through || d.loaded != 0
+				}
+				continue
+			}
+			var d carriedDep
+			switch baselineShapes[r.op].operands {
+			case 3:
+				d = deps[r.c]
+				fallthrough
+			case 2:
+				x := deps[r.b]
+				d.plain, d.loaded = d.plain|x.plain, d.loaded|x.loaded
+				fallthrough
+			case 1:
+				x := deps[r.a]
+				d.plain, d.loaded = d.plain|x.plain, d.loaded|x.loaded
+			}
+			switch r.op {
+			case ir.OpLoad8, ir.OpLoad16, ir.OpLoad32, ir.OpLoad64:
+				d = carriedDep{loaded: d.plain | d.loaded}
+			}
+			deps[i] = d
+		}
+	}
+	if !through {
+		return false
+	}
+	// Only the parts that both reach and are reached can be on a cycle.
+	var sources, targets uint64
+	for q := range 64 {
+		if from[q] != 0 {
+			sources |= from[q]
+			targets |= 1 << q
+		}
+	}
+	cyclic := sources & targets
+	// A load edge p -> q lies on a cycle when q reaches p, and so does
+	// every part of their strongly connected component: those that reach
+	// p (back) and that p reaches (forward).
+	var carried uint64
+	for mq := targets; mq != 0; mq &= mq - 1 {
+		q := bits.TrailingZeros64(mq)
+		for m := loaded[q] & cyclic &^ carried; m != 0; m &= m - 1 {
+			p := bits.TrailingZeros64(m)
+			back := from[p] & cyclic
+			for frontier := back; frontier != 0; {
+				var next uint64
+				for f := frontier; f != 0; f &= f - 1 {
+					next |= from[bits.TrailingZeros64(f)]
+				}
+				frontier = next & cyclic &^ back
+				back |= frontier
+			}
+			if back&(1<<q) == 0 {
+				continue
+			}
+			forward := uint64(0)
+			for frontier := uint64(1) << p; frontier != 0; {
+				var next uint64
+				for f := cyclic &^ forward; f != 0; f &= f - 1 {
+					if x := bits.TrailingZeros64(f); from[x]&frontier != 0 {
+						next |= 1 << x
+					}
+				}
+				forward |= next
+				frontier = next
+			}
+			carried |= back&forward | 1<<p
+		}
+	}
+	// Only the parts the recurrence carries from one iteration to the
+	// next take the bonus: those live into the header of their heaviest
+	// Set's loop. The temporaries each iteration sets before reading,
+	// such as a decoder's table entry, stay paths of the cycle.
+	for m := carried; m != 0; m &= m - 1 {
+		k := bits.TrailingZeros64(m)
+		if h := head[setB[k]]; h < 0 || !e.partLiveIn(h, nodes[k]) {
+			carried &^= 1 << k
+			continue
+		}
+		a.carried[nodes[k]] = carriedBonus * setW[k]
+	}
+	return carried != 0
 }
 
 // callCost weighs what a callee-saved register saves the values live across
@@ -3251,9 +3615,18 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 	late := a.block > t
 	reads := uint64(0)
 	header := false
+	// The scalar parts entering a loop with calls in caller-saved
+	// registers that the loop never sets enter with their homes valid:
+	// the entry edge stores each once, and the calls and the joins after
+	// them drop it rather than store it on every iteration. Vector parts
+	// keep their rule (callJoin).
+	cleanEntry := uint64(0)
 	if len(a.lparts) != 0 {
 		if !a.lloops {
 			e.findLoops()
+		}
+		if a.loopHead[t] == t && a.loopEnd[t] >= 0 && a.loopCalls[t] && a.block < t {
+			cleanEntry = ^a.loopSets[t]
 		}
 		if h := a.loopHead[t]; h >= 0 {
 			reads = a.loopReads[h]
@@ -3283,6 +3656,9 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 			taken |= regBit(s.reg)
 			// The entry content a loop entry loaded clean stays clean.
 			stored := c == a.pseudo(p) && s.fl&vfStored != 0 && !a.varDirty[p]
+			if cleanEntry != 0 && cleanEntry&a.lbit[p] != 0 && e.m.saved&regBit(s.reg) == 0 && e.vars[e.partVar[p]].bits != 128 {
+				stored = true
+			}
 			a.states = append(a.states, bEntry{kind: ePart, id: uint32(p), loc: int16(s.reg), stored: stored})
 		}
 	})
@@ -4541,6 +4917,10 @@ func (e *baselineEngine) loopPins(regs []int8, limit int) {
 		// Only the accesses that reach memory unpinned count: a block's
 		// reads before its first write, and its writes, once each.
 		touched = touched[:0]
+		// The load-carried parts the loop sets (loadCarried ran where
+		// the function calls).
+		var carriedSet uint64
+		carriedSets := e.hasCall
 		for b := h; b <= hi; b++ {
 			blk := &e.blocks[b]
 			if !blk.reach {
@@ -4571,12 +4951,25 @@ func (e *baselineEngine) loopPins(regs []int8, limit int) {
 						weight[p] += w
 					}
 				}
+				if r.op == ir.OpSet && carriedSets {
+					carriedSet |= a.carriedBit[p]
+				}
 				if r.op == ir.OpSet && !wrote[p] {
 					wrote[p] = true
 					// Bound successor scans per part at wide switches.
 					if !paths || blk.nSucc > 2 || e.partLiveOut(b, p) {
 						weight[p] += w
 					}
+				}
+			}
+		}
+		// A part on a load-carried recurrence that this loop sets keeps
+		// its bonus here too: a swap would undo pinVars's choice.
+		if carriedSet != 0 {
+			hw := uint32(1) << (3 * min(uint32(e.blocks[h].depth), 5))
+			for _, p := range touched {
+				if a.carried[p] != 0 && carriedSet&a.carriedBit[p] != 0 {
+					weight[p] += carriedBonus * hw
 				}
 			}
 		}

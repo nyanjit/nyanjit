@@ -3324,3 +3324,31 @@ csel: a lead for if-conversion in the baseline engine.
   (`TestStackAreaVectorZeroOnce`). Merge the words into the original
   areas, or let the engine pack 4-byte areas, if 386 vector code with
   stack areas matters.
+
+## 2026-12-28 — Loop-carried pins
+
+- [ ] lz4 decompression lost the 1.5% that pinning the temporaries on a
+  load-carried cycle gave (nyancc: 1.057 against 1.072 times GCC). In
+  `LZ4_decompress_generic` two such temporaries, read in the nested copy
+  loops, lose their pins to the liveness rule and `innerDiscount`. A
+  quarter bonus for temporaries gets lz4 back but costs half of zstd's
+  gain (journal). Find what those two registers save in the copy loop.
+- [ ] `loadCarried` checks liveness only at the header of the loop of a
+  part's heaviest Set: a value an outer loop carries but an inner loop
+  sets most takes no bonus. Check the enclosing headers if a consumer
+  shows one.
+- [ ] `loadCarried` considers at most 64 nodes, the heaviest loop-set
+  parts; zstd's larger sequence decoders (278 and 326 parts) find no
+  cycle at all.
+- [ ] `innerDiscount` needs the inner loop's reads to fit the caller-saved
+  registers less `pinFree`: 11 on arm64, 8 on loong64, 6 on riscv64,
+  3 on ppc64le, 2 on amd64, so it rarely applies on amd64 and ppc64le.
+  `loopPins` keeps undiscounted weights and can swap the discounted
+  parts back in inside the inner loop.
+- [ ] The clean loop entry (`fixState`) stores a part at a loop's entry
+  even where the allocator then keeps it across the loop's calls in a
+  callee-saved register and never evicts it: one wasted store and, if the
+  part had no home, a new slot. In the differential, 6 programs then
+  exceed the 128-byte budget of `C/Plat128` (for example scope 39147
+  arm64, frame 128 to 144). Store on entry only for parts the loop's
+  calls will evict, if tight stack budgets matter to a consumer.
