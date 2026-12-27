@@ -3309,7 +3309,18 @@ csel: a lead for if-conversion in the baseline engine.
   still stores zero to the last area slot, because the optimized tier
   sizes its frame from the highest slot an instruction names. Replace it
   with a frame floor of the area size (computed in `compiler.go`,
-  `emitter_control.go` and `allocation_online*.go`).
-- [ ] Programs with native vectors that take the baseline engine path zero
+  `emitter_control.go` and `allocation_online*.go`). Since the entry
+  below, only the SSA pipeline keeps the store; the baseline engine sizes
+  its frame from the areas.
+- [x] Programs with native vectors that take the baseline engine path zero
   their areas twice: the legalizer's stores and the prologue's (nyancc
   PERF-GAPS.md, "stack areas cleared twice in functions with vectors").
+  Fixed: the legalizer stores no zeros when the baseline engine consumes
+  its result (journal).
+- [ ] On 386 a program that goes through the vector legalizer for the
+  baseline engine gets one 4-byte area per word, and the engine gives
+  each area an 8-byte slot of its own: twice the frame bytes and the zero
+  stores of the same program without vectors
+  (`TestStackAreaVectorZeroOnce`). Merge the words into the original
+  areas, or let the engine pack 4-byte areas, if 386 vector code with
+  stack areas matters.

@@ -96,7 +96,7 @@ type stackLegalization struct {
 	align []int
 	words int
 	// zeroAt is the first instruction after the entry parameters, where
-	// the zeroing code goes.
+	// the zeroing code goes; -1 for none.
 	zeroAt int
 }
 

@@ -139,8 +139,10 @@ func legalizeVectorsFor(source *ir.Program, options compileOptions, byteMemory, 
 }
 
 // Storage lifetime is independent of native vector support. A scalarized
-// baseline fallback consumes its rows synchronously too.
-func legalizeVectorsWithStorage(source *ir.Program, options compileOptions, byteMemory, engine, borrow bool) (*ir.Program, []abi.VectorOperation, error) {
+// baseline fallback consumes its rows synchronously too. With baseline, the
+// baseline engine consumes the result: it borrows the rows, and its
+// prologue zeroes the stack areas, so the legalizer stores no zeros.
+func legalizeVectorsWithStorage(source *ir.Program, options compileOptions, byteMemory, engine, baseline bool) (*ir.Program, []abi.VectorOperation, error) {
 	if err := validateVectorFeatures(options); err != nil {
 		return nil, nil, err
 	}
@@ -194,8 +196,14 @@ func legalizeVectorsWithStorage(source *ir.Program, options compileOptions, byte
 	l.out.ParameterTypes, l.out.Finalizers, l.out.Signature, l.out.HostPointerBits = source.ParameterTypes, source.Finalizers, source.Signature, source.HostPointerBits
 	if len(source.StackAreas) != 0 {
 		l.prepareStack()
+		if baseline {
+			// The engine's prologue zeroes the areas (or, with
+			// SkipStackAreaZeroing, leaves them), and sizes its frame
+			// from them: no zeroing code.
+			l.stack.zeroAt = -1
+		}
 	}
-	if borrow {
+	if baseline {
 		if rows, ok := engineVectorRows.Get().(*[]ir.Instruction); ok {
 			l.out.Instructions = *rows
 		}
