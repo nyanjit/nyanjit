@@ -3327,12 +3327,12 @@ csel: a lead for if-conversion in the baseline engine.
 
 ## 2026-12-28 — Loop-carried pins
 
-- [ ] lz4 decompression lost the 1.5% that pinning the temporaries on a
-  load-carried cycle gave (nyancc: 1.057 against 1.072 times GCC). In
-  `LZ4_decompress_generic` two such temporaries, read in the nested copy
-  loops, lose their pins to the liveness rule and `innerDiscount`. A
-  quarter bonus for temporaries gets lz4 back but costs half of zstd's
-  gain (journal). Find what those two registers save in the copy loop.
+- [x] lz4 decompression lost the 1.5% that pinning the temporaries on a
+  load-carried cycle gave (nyancc: 1.057 against 1.072 times GCC).
+  Closed 2026-12-28: placement, not pins. The hot function's code is
+  identical up to register names in every build, retired instructions
+  agree, and over 16 pad offsets the builds differ by 0.3 percent
+  (journal).
 - [ ] `loadCarried` checks liveness only at the header of the loop of a
   part's heaviest Set: a value an outer loop carries but an inner loop
   sets most takes no bonus. Check the enclosing headers if a consumer
