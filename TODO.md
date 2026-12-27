@@ -3289,13 +3289,19 @@ csel: a lead for if-conversion in the baseline engine.
   `.agents/docs/lazy-frames-design.md` (stage 0, arm64 `ContextExternal`
   frameless tail exits, is done). Its open questions Q1-Q7 need the user,
   Q1 an exported `GoFrame` signature change.
-- [ ] After `wrapColdCalls` turns a body jump to a tail epilogue into the
+- [x] After `wrapColdCalls` turns a body jump to a tail epilogue into the
   tail itself, the out-of-line tail epilogue can stay unreachable (4 bytes,
   for example SQLite's `sqlite3DbFreeNN`). Drop it once no conditional
-  branch or stub targets its label.
-- [ ] A function that leaves only through tail calls still emits the
+  branch or stub targets its label. Fixed: `inlineExits` copies each tail
+  epilogue into its jumps and drops the shared one (journal).
+- [x] A function that leaves only through tail calls still emits the
   ordinary epilogue and a `b` over it (nyancc PERF-GAPS.md, "tail calls
   without a result, and an unused epilogue", item 2). Not measured.
+  Fixed: no epilogue without a return; SQLite text -0.44% (journal).
+- [ ] Past 17 exits (`baselineInlineExits`), `inlineExits` leaves the
+  rest shared, and the last tail can end in a jump to the next
+  instruction (`b` to the following epilogue). Drop such a jump if
+  functions with many tail targets matter.
 
 ## 2026-12-26 — Stack area zeroing
 

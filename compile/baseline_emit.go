@@ -310,7 +310,9 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	if e.async {
 		outOfLine = bLabelOutOfLine
 	}
-	if !leafTails || a.returns != 0 || a.fallRet {
+	// Only returns reach the epilogue. A function that leaves only through
+	// tail calls has none; one without any exit keeps it.
+	if a.returns != 0 || a.fallRet || !e.hasTailCall {
 		add(bPhys{k: pkLabel, sub: outOfLine, imm: uint64(a.epilogue)})
 		e.calleeSaves(add, pkReload, saved, uint64(saveBase))
 		if frame > 0 {
@@ -360,9 +362,12 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		// The epilogue or the stubs outgrew main: keep the larger buffer.
 		a.main = pro[:0]
 	}
-	// main owns pro until inlineEpilogue explicitly hands off ownership.
+	// main owns pro until inlineEpilogue or inlineExits explicitly hands
+	// off ownership.
 	spare := &a.inlined
-	if a.returns != 0 {
+	if len(tails) != 0 {
+		pro, spare = e.inlineExits(pro, body, stubs)
+	} else if a.returns != 0 {
 		pro, spare = e.inlineEpilogue(pro, body)
 	}
 	if e.options.Harden {
@@ -583,8 +588,9 @@ func (e *baselineEngine) finish() (*Unit, error) {
 }
 
 // baselineInlineEpilogue is the largest epilogue, in bytes, that each
-// return carries in place of a jump to the shared one: up to six restoring
-// instructions on arm64, whose LDP pairs restore all ten X19-X28.
+// return or tail call carries in place of a jump to the shared one: up to
+// six restoring instructions on arm64, whose LDP pairs restore all ten
+// X19-X28.
 const baselineInlineEpilogue = 36
 
 // inlineEpilogue gives each return that jumps to the epilogue, which starts
@@ -610,6 +616,98 @@ func (e *baselineEngine) inlineEpilogue(pro []bPhys, body int) ([]bPhys, *[]bPhy
 			out = append(out, *p)
 		}
 	}
+	a.inlined = out
+	return out, &a.main
+}
+
+// baselineInlineExits bounds the exits inlineExits copies, the epilogue
+// and the tail-call epilogues, and with them its search per jump.
+const baselineInlineExits = 17
+
+// inlineExits is inlineEpilogue for a function with tail calls: it gives
+// each jump to an exit, the epilogue or a tail-call epilogue in
+// pro[body:end], its own copy when the exit is small, and drops a shared
+// exit that no other branch targets and no block falls into. The exits
+// hold no branches, so one pass over the body both copies and counts the
+// other references, after one over the stubs and slow path that follow.
+func (e *baselineEngine) inlineExits(pro []bPhys, body, end int) ([]bPhys, *[]bPhys) {
+	a := &e.alloc
+	type exit struct {
+		label      uint64
+		start, end int
+		inline     bool
+		refs       int
+	}
+	var buf [baselineInlineExits]exit
+	exits := buf[:0]
+	copies := false
+	scanned := body
+	for len(exits) < len(buf) && scanned < end {
+		i := scanned
+		if allocationCheckEnabled && pro[i].k != pkLabel {
+			panic("inline exits: an exit without a label")
+		}
+		x := exit{label: pro[i].imm, start: i}
+		size := 0
+		for i++; pro[i].k != pkRet && pro[i].k != pkTailCall; i++ {
+			size += int(pro[i].sz)
+		}
+		size += int(pro[i].sz)
+		scanned = i + 1
+		x.end, x.inline = scanned, size <= baselineInlineEpilogue
+		copies = copies || x.inline
+		exits = append(exits, x)
+	}
+	if !copies {
+		return pro, &a.inlined
+	}
+	find := func(label uint64) *exit {
+		for k := range exits {
+			if exits[k].label == label {
+				return &exits[k]
+			}
+		}
+		return nil
+	}
+	// count records p's reference to an exit that stays shared.
+	count := func(p *bPhys) {
+		switch p.k {
+		case pkJump, pkJumpIf, pkJumpIfLong:
+			if x := find(p.imm); x != nil {
+				x.refs++
+			}
+		case pkJumpTable:
+			for _, id := range jumpTableLabels(e.seqs, p) {
+				if x := find(uint64(id)); x != nil {
+					x.refs++
+				}
+			}
+		}
+	}
+	for i := end; i < len(pro); i++ {
+		count(&pro[i])
+	}
+	if a.fallRet && exits[0].label == uint64(a.epilogue) {
+		exits[0].refs++
+	}
+	out := a.inlined[:0]
+	for i := range pro[:body] {
+		p := &pro[i]
+		if p.k == pkJump {
+			if x := find(p.imm); x != nil && x.inline {
+				out = append(out, pro[x.start+1:x.end]...)
+				continue
+			}
+		}
+		count(p)
+		out = append(out, *p)
+	}
+	for _, x := range exits {
+		if !x.inline || x.refs != 0 {
+			out = append(out, pro[x.start:x.end]...)
+		}
+	}
+	out = append(out, pro[scanned:]...)
 	a.inlined = out
 	return out, &a.main
 }
@@ -1135,8 +1233,8 @@ func baselinePoolBytes(e *baselineEngine, pc, base int, pool []uint64) []byte {
 	return buf
 }
 
-// Countdown growth hands the new buffer to main. If inlineEpilogue
-// returned &a.main as the spare, it now names the input instead.
+// Countdown growth hands the new buffer to main. If inlineEpilogue or
+// inlineExits returned &a.main as the spare, it now names the input instead.
 func (e *baselineEngine) countdownBuffers(pro []bPhys, spare *[]bPhys) ([]bPhys, *[]bPhys) {
 	a := &e.alloc
 	before := &pro[0]
