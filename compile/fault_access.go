@@ -12,9 +12,9 @@ import (
 // tiers, in every context but ContextGoManaged. The SSA pipeline and the
 // Emitter refuse them (checkpointCode).
 //
-// A segment that ends with a TermAccess ends with a load or store, its last
-// record, and has two edges: To, taken when the access completes, and
-// Other, the fault edge. The engine lowers the access like any other record
+// A segment that ends with a TermAccess ends with a load, store or atomic
+// operation, its last record, and has two edges: To, taken when the access
+// completes, and Other, the fault edge. The engine lowers the access like any other record
 // and then, before the block's terminator touches anything, the fault edge
 // from the allocation state at that point. That is the state at the access:
 // every value live on the fault edge is live past the access (it is live out
@@ -26,6 +26,16 @@ import (
 // around the access's instruction records give the PC range that faults
 // there. Inside it the code writes only the access's destination and the
 // target's scratch registers, which hold no value across records.
+//
+// An atomic operation is one record, which the target's assembler expands
+// (machine.OpAtomic): its fences, its load-reserved/store-conditional or
+// compare-exchange loop and the expansion's own moves of its result all lie
+// in the range, and any of its accesses may fault. Besides the destination the expansion writes
+// only fixed temporaries, which lowerAtomic keeps free of live values, and
+// scratch registers, with one exception: a 64-bit atomic on 386 saves EBX
+// and ESI, which its CMPXCHG8B or MOVQ form writes, to a pool slot and
+// restores them after it (i386LowerAtomic). Its fault edge therefore goes
+// through a stub that reloads both from that slot first (i386AtomicSave).
 //
 // The signal handler that resumes the function passes the fault address in
 // the carrier register (faultCarrier), the engine's transit register (ECX on
@@ -135,10 +145,20 @@ func (e *baselineEngine) faultCarrier() int8 {
 // segment.
 func faultAccessOp(o ir.Opcode) bool {
 	switch o {
-	case ir.OpLoad8, ir.OpLoad16, ir.OpLoad32, ir.OpLoad64, ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpStore64, bOpVLoad, bOpVStore:
+	case ir.OpLoad8, ir.OpLoad16, ir.OpLoad32, ir.OpLoad64, ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpStore64, bOpVLoad, bOpVStore,
+		ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap:
 		return true
 	}
 	return false
+}
+
+// i386AtomicSave returns the slot in which access record p, a 64-bit atomic
+// on 386, saves EBX and ESI (i386LowerAtomic), or -1 for any other record.
+func (e *baselineEngine) i386AtomicSave(p *bPhys) int64 {
+	if e.target.architecture != "386" || p.k != pkOp || p.w != 64 || ir.Opcode(p.sub) < ir.OpAtomicLoad || ir.Opcode(p.sub) > ir.OpAtomicCompareSwap {
+		return -1
+	}
+	return int64(p.imm >> 24 & 0xffff)
 }
 
 // accessSub is the sub of the instruction records of access op o.
@@ -169,7 +189,7 @@ func (e *baselineEngine) accessTerminator(b int32, step *ir.ControlStep, source 
 		if source == ir.OpVLoad || source == ir.OpVStore {
 			return splitAccessError(source)
 		}
-		return baselineInvalid(-1, 0, "segment %d ends its access step without a load or store", b)
+		return baselineInvalid(-1, 0, "segment %d ends its access step without a load, store or atomic operation", b)
 	}
 	if e.f.Context == ContextGoManaged {
 		return unsupportedf("faulting accesses in a Go-managed function")
@@ -308,6 +328,11 @@ func (e *baselineEngine) lowerAccess(b int32) error {
 	if first < 0 {
 		return fmt.Errorf("baseline: access %d (%v) lowers to no recognizable access: %w", i, r.op, ErrUnsupported)
 	}
+	save := e.i386AtomicSave(&out[first])
+	restored := uint64(0)
+	if save >= 0 {
+		restored = regBit(x86EBX) | regBit(x86ESI)
+	}
 	start, end := e.newLabel(), e.newLabel()
 	out = slices.Insert(out, last+1, bPhys{k: pkLabel, imm: uint64(end)})
 	out = slices.Insert(out, first, bPhys{k: pkLabel, imm: uint64(start)})
@@ -317,13 +342,13 @@ func (e *baselineEngine) lowerAccess(b int32) error {
 	stubStart := len(a.stubs)
 	e.edge(b, blk.other, e.args[blk.argOther:blk.argOther+blk.nOther])
 	if allocationCheckEnabled {
-		if err := e.checkFaultEdge(b, out[first+1:]); err != nil {
+		if err := e.checkFaultEdge(b, out[first+1:], restored); err != nil {
 			return err
 		}
 	}
 	target := e.blocks[blk.other].label
 	reads := e.readsFaultAddress(blk.other)
-	if len(a.moves) != 0 || reads {
+	if len(a.moves) != 0 || reads || save >= 0 {
 		stub := e.newLabel()
 		main := a.out
 		a.out = &a.stubs
@@ -331,6 +356,12 @@ func (e *baselineEngine) lowerAccess(b int32) error {
 		if reads {
 			// First, before any move may use the transit register.
 			e.put(bPhys{k: pkSpill, w: e.ptrBits, a: e.faultCarrier(), imm: uint64(e.faultSlot())})
+		}
+		if save >= 0 {
+			// The values of EBX and ESI at the access, which the
+			// expansion may have overwritten before the fault.
+			e.put(bPhys{k: pkReload, w: 32, a: x86EBX, imm: uint64(save)})
+			e.put(bPhys{k: pkReload, sub: i386ReloadHigh, w: 32, a: x86ESI, imm: uint64(save)})
 		}
 		e.resolveMoves()
 		e.put(bPhys{k: pkJump, d: forwardStub(b, blk.other), imm: uint64(target)})

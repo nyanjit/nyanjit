@@ -43,7 +43,7 @@ func TestScenarioFaults(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	faulted, completed, programs := 0, 0, 0
+	faulted, completed, programs, atomics := 0, 0, 0, 0
 	for _, shape := range []int{6, 7, 8, 15, 16, 19, 20, 21} {
 		for seed := from; seed < to; seed++ {
 			buf := newScenarioTraceBuffer()
@@ -63,6 +63,11 @@ func TestScenarioFaults(t *testing.T) {
 			rng := rand.New(rand.NewSource(seed*7919 + int64(shape)))
 			for variant := range variants {
 				q, sites, ok := injectFaults(p, rng, 1+rng.Intn(4), uint64(page), uint64(guard))
+				for _, site := range sites {
+					if site.atomic {
+						atomics++
+					}
+				}
 				if !ok {
 					continue
 				}
@@ -157,8 +162,8 @@ func TestScenarioFaults(t *testing.T) {
 			runtime.KeepAlive(buf)
 		}
 	}
-	t.Logf("fault injection: %d programs, %d faulting runs, %d completing runs", programs, faulted, completed)
-	if programs == 0 || faulted == 0 || completed == 0 {
-		t.Errorf("fault injection covered too little: %d programs, %d faulting, %d completing", programs, faulted, completed)
+	t.Logf("fault injection: %d programs, %d faulting runs, %d completing runs, %d atomic accesses", programs, faulted, completed, atomics)
+	if programs == 0 || faulted == 0 || completed == 0 || atomics == 0 {
+		t.Errorf("fault injection covered too little: %d programs, %d faulting, %d completing, %d atomic", programs, faulted, completed, atomics)
 	}
 }

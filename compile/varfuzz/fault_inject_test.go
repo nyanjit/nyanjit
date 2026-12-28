@@ -16,11 +16,11 @@ import (
 	"github.com/nyanjit/nyanjit/ir"
 )
 
-// faultSite is one injected access.
+// faultSite is one injected access; atomic marks an atomic operation.
 type faultSite struct {
-	bytes int
-	write bool
-	bad   bool
+	bytes         int
+	write, atomic bool
+	bad           bool
 }
 
 // faultInjector holds the program being rewritten and the page addresses.
@@ -216,16 +216,38 @@ func (f *faultInjector) inject(step, q int, returns []ir.Type) {
 	code := []ir.Instruction{{Op: ir.OpConst, Bits: ir.NativeWidth, Imm: address}}
 	load := map[int]ir.Opcode{1: ir.OpLoad8, 2: ir.OpLoad16, 4: ir.OpLoad32, 8: ir.OpLoad64}[bytes]
 	store := map[int]ir.Opcode{1: ir.OpStore8, 2: ir.OpStore16, 4: ir.OpStore32, 8: ir.OpStore64}[bytes]
+	// An aligned access is sometimes an atomic operation: a load in
+	// either order, or one that stores (compare-and-swap included).
+	order := uint64(ir.MemoryOrderSequential)
+	if address%uint64(bytes) == 0 && f.rng.Intn(3) == 0 {
+		if write {
+			store = []ir.Opcode{ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap}[f.rng.Intn(7)]
+			if store == ir.OpAtomicStore && f.rng.Intn(2) == 0 {
+				order = uint64(ir.MemoryOrderRelease)
+			}
+		} else {
+			load = ir.OpAtomicLoad
+			if f.rng.Intn(2) == 0 {
+				order = uint64(ir.MemoryOrderAcquire)
+			}
+		}
+	}
 	if write {
 		if len(pool) != 0 {
 			code = append(code, ir.Instruction{Op: ir.OpCastUnsigned, A: f.shift(pool[0], q, 0), Bits: uint8(8 * bytes)})
 		} else {
 			code = append(code, ir.Instruction{Op: ir.OpConst, Bits: uint8(8 * bytes), Imm: 0x5a})
 		}
-		code = append(code, ir.Instruction{Op: store, A: q, B: q + 1, Bits: uint8(8 * bytes)})
+		access := ir.Instruction{Op: store, A: q, B: q + 1, Bits: uint8(8 * bytes), Imm: order}
+		if store == ir.OpAtomicCompareSwap {
+			code = append(code, ir.Instruction{Op: ir.OpConst, Bits: uint8(8 * bytes), Imm: 0xa5})
+			access.C = q + 2
+		}
+		code = append(code, access)
 	} else {
-		code = append(code, ir.Instruction{Op: load, A: q, Bits: uint8(8 * bytes)})
+		code = append(code, ir.Instruction{Op: load, A: q, Bits: uint8(8 * bytes), Imm: order})
 	}
+	f.sites[len(f.sites)-1].atomic = code[len(code)-1].Op >= ir.OpAtomicLoad && code[len(code)-1].Op <= ir.OpAtomicCompareSwap
 	k := len(code)
 	f.renumber(step, q, k)
 	p.Instructions = append(p.Instructions[:q], append(code, p.Instructions[q:]...)...)

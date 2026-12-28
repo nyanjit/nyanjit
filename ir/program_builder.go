@@ -372,7 +372,8 @@ func (pb *ProgramBuilder) Resume(block Block, record, value, key int) {
 	pb.terminate(block, TermResume, [2]Block{}, [2][]int{{record, value, key}}, nil, nil)
 }
 
-// Access ends from, whose last instruction must be a load or store, with a
+// Access ends from, whose last instruction must be a load, store or atomic
+// operation other than a fence, with a
 // TermAccess: next (with nextArgs) when the access completes, onFault (with
 // faultArgs) when it faults. next must have no other incoming edge.
 func (pb *ProgramBuilder) Access(from, next Block, nextArgs []int, onFault Block, faultArgs []int) {

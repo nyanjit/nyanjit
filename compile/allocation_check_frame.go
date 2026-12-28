@@ -37,6 +37,10 @@ type allocationFrameOp struct {
 	// leaves the fault address in the carrier register, and faultRead a
 	// reload of the fault slot (fault_access.go), which must hold it.
 	faultEntry, faultRead bool
+	// saves are the (register, word slot) pairs a faulting access stores
+	// before any of its accesses, at its start label: a 64-bit atomic's
+	// EBX and ESI on 386, which its fault stub reloads.
+	saves [][2]int
 }
 
 // faultToken is the token of the fault address a resuming signal handler
@@ -198,6 +202,9 @@ func checkBaselineAllocationFrame(e *baselineEngine, code []bPhys, slots int) er
 			o.words = 2
 			if e.target.architecture == "386" && (p.a < fpBase || p.w > 0 && p.w <= 32) {
 				o.words = 1
+				if p.sub == i386ReloadHigh {
+					o.ins.Slot++
+				}
 			}
 			o.incoming = e.target.architecture == "386" && p.imm >= i386Incoming
 		case pkVector:
@@ -271,6 +278,11 @@ func checkBaselineAllocationFrame(e *baselineEngine, code []bPhys, slots int) er
 		ops[start].targets = append(ops[start].targets, to)
 		ops[to].faultEntry = true
 		ops[to].ins.A = carrier
+		if start+1 < len(code) {
+			if s := e.i386AtomicSave(&code[start+1]); s >= 0 {
+				ops[start].saves = [][2]int{{int(x86EBX), 2 * int(s)}, {int(x86ESI), 2*int(s) + 1}}
+			}
+		}
 	}
 	allocationCheckTotals.baselineFrames.Add(1)
 	allocationCheckTotals.baselinePhysical.Add(uint64(len(code)))
@@ -387,6 +399,9 @@ func checkAllocationFrame(target machineTarget, ops []allocationFrameOp, slots i
 		for i := b.first; i < b.end; i++ {
 			o := ops[i]
 			p := o.ins
+			for _, s := range o.saves {
+				st.slots[s[1]] = st.regs[s[0]]
+			}
 			if st.images != nil {
 				if r := st.images.step(&o, arch == "loong64"); r != backend.NoRegister {
 					return fail(i, target.RegisterName(r), "native binary32 image")

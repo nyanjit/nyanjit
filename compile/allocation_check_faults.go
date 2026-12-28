@@ -11,8 +11,11 @@ import (
 // checkFaultEdge checks, in the allocation-check build, that the fault edge
 // of block b, whose moves are pending, reads nothing that the access's
 // instruction records (and what follows them in its lowering), ps, wrote:
-// the state the edge leaves from is the state at the access.
-func (e *baselineEngine) checkFaultEdge(b int32, ps []bPhys) error {
+// the state the edge leaves from is the state at the access. An atomic
+// record also writes its expansion's fixed temporaries, and a 64-bit one on
+// 386 the registers it saves and restores, which the edge's stub restores
+// (restored).
+func (e *baselineEngine) checkFaultEdge(b int32, ps []bPhys, restored uint64) error {
 	a := &e.alloc
 	var written uint64
 	slots := map[uint64]bool{}
@@ -26,11 +29,18 @@ func (e *baselineEngine) checkFaultEdge(b int32, ps []bPhys) error {
 			}
 		case pkLabel:
 		default:
+			if o := ir.Opcode(p.sub); p.k == pkOp && o >= ir.OpAtomicLoad && o <= ir.OpAtomicCompareSwap {
+				written |= atomicFixedMask(e.target.architecture, o, p.w)
+				if e.target.architecture == "386" && p.w == 64 {
+					written |= regBit(x86EAX) | regBit(x86ECX) | regBit(x86EDX) | regBit(x86EBX) | regBit(x86ESI)
+				}
+			}
 			if p.a >= 0 && (p.k != pkMemory && p.k != pkOp && p.k != pkOpImm && p.k != pkVector || ir.Opcode(p.sub).ProducesValue()) {
 				written |= regBit(p.a)
 			}
 		}
 	}
+	written &^= restored
 	scratch := regBit(e.m.transit) | regBit(e.m.cycle) | regBit(e.m.scratchFP) | regBit(e.faultCarrier())
 	read := func(loc int16) error {
 		switch {

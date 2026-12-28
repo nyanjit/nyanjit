@@ -9,15 +9,15 @@ import (
 // builderAccess ends a block with ir.TermAccess.
 const builderAccess = builderTerm(ir.TermAccess)
 
-// OnFault ends the open block at its last operation, which must be a load
-// or store, as an ir.TermAccess: the code after the call continues in a new
+// OnFault ends the open block at its last operation, which must be a load,
+// a store or an atomic operation other than a fence, as an ir.TermAccess: the code after the call continues in a new
 // block when the access completes, and handler receives control when it
 // faults and the program's signal handler resumes the function at the
 // access's fault target (compile.Unit.FaultTable). Values defined before
 // the access may be used in handler's block when the access's block
 // dominates it; the access's value may not. It returns an error wrapping
-// ErrInvalidFunction when the block's last operation is not a load or
-// store, or handler is unknown or out of scope.
+// ErrInvalidFunction when the block's last operation is not such an access,
+// or handler is unknown or out of scope.
 func (b *Builder) OnFault(handler Label) error {
 	if b != nil {
 		b.detachCopy()
@@ -37,9 +37,10 @@ func (b *Builder) OnFault(handler Label) error {
 		return fmt.Errorf("OnFault: the block has no operation: %w", ErrInvalidFunction)
 	}
 	switch o := b.instructionOp(last); o {
-	case ir.OpLoad8, ir.OpLoad16, ir.OpLoad32, ir.OpLoad64, ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpStore64, ir.OpVLoad, ir.OpVStore:
+	case ir.OpLoad8, ir.OpLoad16, ir.OpLoad32, ir.OpLoad64, ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpStore64, ir.OpVLoad, ir.OpVStore,
+		ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap:
 	default:
-		return fmt.Errorf("OnFault: the block's last operation %v is not a load or store: %w", o, ErrInvalidFunction)
+		return fmt.Errorf("OnFault: the block's last operation %v is not a load, store or atomic operation: %w", o, ErrInvalidFunction)
 	}
 	// The continuation is private: the access's edge is its only one.
 	next := b.newLabel()

@@ -1,7 +1,7 @@
 package nyanjit
 
-// OnFault ends the open block at its last operation, which must be a load
-// or store, as an ir.TermAccess: the code after the call continues in a new
+// OnFault ends the open block at its last operation, which must be a load,
+// a store or an atomic operation other than a fence, as an ir.TermAccess: the code after the call continues in a new
 // block when the access completes, and handler receives control when it
 // faults and the program's signal handler resumes the function at the
 // access's fault target (compile.Unit.FaultTable). See

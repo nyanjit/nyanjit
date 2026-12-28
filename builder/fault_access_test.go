@@ -162,11 +162,12 @@ func TestOnFaultErrors(t *testing.T) {
 			c.do(b.Return(x))
 			return c.err
 		}, true},
-		"atomic": {func(b *Builder) error {
+		"fence": {func(b *Builder) error {
 			var c e
 			a, x := c.v(b.ParamNative()), c.v(b.Param())
 			h := b.NewLabel()
 			c.v(b.AtomicLoad(a, 64))
+			c.do(b.Fence())
 			c.do(b.OnFault(h))
 			c.do(b.Return(x))
 			c.do(b.Bind(h))

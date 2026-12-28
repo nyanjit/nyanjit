@@ -65,21 +65,40 @@ func TestFaultAccessValidation(t *testing.T) {
 	if err := store.Validate(); err != nil {
 		t.Errorf("store: %v", err)
 	}
+	for _, o := range []Opcode{OpAtomicLoad, OpAtomicStore, OpAtomicAdd, OpAtomicAnd, OpAtomicOr, OpAtomicXor, OpAtomicSwap, OpAtomicCompareSwap} {
+		atomic := faultProgram(func(p *Program) {
+			p.Instructions[3] = Instruction{Op: o, A: 0, Bits: 64}
+			switch o {
+			case OpAtomicLoad:
+			case OpAtomicCompareSwap:
+				p.Instructions[3].B, p.Instructions[3].C = 2, 2
+			default:
+				p.Instructions[3].B = 2
+			}
+			if o == OpAtomicStore {
+				p.Instructions[4] = Instruction{Op: OpAdd, A: 2, B: 2, Bits: 64}
+			}
+		})
+		if err := atomic.Validate(); err != nil {
+			t.Errorf("%v: %v", o, err)
+		}
+	}
 	for name, c := range map[string]struct {
 		edit func(p *Program)
 		rule string
 	}{
 		"no access": {func(p *Program) {
 			p.Instructions[3] = Instruction{Op: OpAdd, A: 1, B: 2, Bits: 64}
-		}, "must end with a load or store"},
+		}, "must end with a load, store or atomic operation"},
 		"pointer store": {func(p *Program) {
 			p.Instructions[1].Bits = 64
 			p.Instructions[3] = Instruction{Op: OpStorePointer, A: 0, B: 1}
 			p.Instructions[4] = Instruction{Op: OpAdd, A: 2, B: 2, Bits: 64}
-		}, "must end with a load or store"},
-		"atomic": {func(p *Program) {
-			p.Instructions[3] = Instruction{Op: OpAtomicLoad, A: 0, Bits: 64}
-		}, "must end with a load or store"},
+		}, "must end with a load, store or atomic operation"},
+		"fence": {func(p *Program) {
+			p.Instructions[3] = Instruction{Op: OpFence}
+			p.Instructions[4] = Instruction{Op: OpAdd, A: 2, B: 2, Bits: 64}
+		}, "must end with a load, store or atomic operation"},
 		"value on the fault edge": {func(p *Program) {
 			p.Control.Steps[1].OtherArgs = []int{3}
 			p.Control.Params[2], p.Control.ParamBits[2] = 1, []uint8{64}

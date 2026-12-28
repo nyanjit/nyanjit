@@ -200,7 +200,8 @@ const (
 	// Faulting accesses (§4.13).
 	//
 	// TermAccess ends a segment with its last instruction, a load or store
-	// (OpLoad8 to OpLoad64, OpStore8 to OpStore64, OpVLoad or OpVStore).
+	// (OpLoad8 to OpLoad64, OpStore8 to OpStore64, OpVLoad or OpVStore) or
+	// an atomic operation other than OpFence.
 	// Control continues at To with Args when the access completes, and at
 	// Other with OtherArgs when it faults and the program's signal handler
 	// resumes the function at the access's fault target

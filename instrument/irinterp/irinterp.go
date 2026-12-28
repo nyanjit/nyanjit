@@ -93,6 +93,7 @@ type Options struct {
 	// ir.TermAccess segment whether it faults: when it reports so, the
 	// access does not happen, control takes the fault edge, and
 	// OpFaultAddress returns faultAddress. Without it no access faults.
+	// write reports a store, or an atomic operation other than a load.
 	Fault func(address uint64, bytes int, write bool) (faultAddress uint64, faulted bool)
 }
 
@@ -432,6 +433,10 @@ func (m *machine) faults(i int) bool {
 		bytes = 8
 	case ir.OpVLoad, ir.OpVStore:
 		bytes = int(ins.Type.Bits() / 8)
+	case ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap:
+		// Every atomic operation but a load may write, compare-and-swap
+		// included.
+		bytes, write = int(ins.Bits/8), ins.Op != ir.OpAtomicLoad
 	}
 	switch ins.Op {
 	case ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpStore64, ir.OpVStore:

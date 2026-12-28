@@ -38,6 +38,10 @@ type faultForm struct {
 	pressure int
 	// vector forms need native vectors.
 	vector bool
+	// atomic is the atomic operation of an atomic form, and bits its width:
+	// its range may also write the expansion's fixed temporaries.
+	atomic ir.Opcode
+	bits   uint8
 }
 
 func faultLoad(o ir.Opcode, bits uint8, order ir.ByteOrder, aligned bool) func(pb *ir.ProgramBuilder, b ir.Block, a, x int) int {
@@ -158,6 +162,47 @@ func faultForms() []faultForm {
 			return pb.Append(b, ir.Instruction{Op: ir.OpVStore, A: a, B: v, Type: ir.Vec(2, 64), Bits: 64})
 		}},
 	)
+	return append(forms, faultAtomicForms()...)
+}
+
+// faultAtomicForms are the atomic accesses: every operation at every width,
+// loads and stores in each order they take.
+func faultAtomicForms() []faultForm {
+	var forms []faultForm
+	for _, bits := range []uint8{8, 16, 32, 64} {
+		for _, o := range []ir.Opcode{ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap} {
+			orders := []ir.MemoryOrder{ir.MemoryOrderSequential}
+			switch o {
+			case ir.OpAtomicLoad:
+				orders = append(orders, ir.MemoryOrderAcquire)
+			case ir.OpAtomicStore:
+				orders = append(orders, ir.MemoryOrderRelease)
+			}
+			for _, order := range orders {
+				form := faultForm{name: fmt.Sprintf("%v/%d/order%d", o, bits, order), atomic: o, bits: bits}
+				form.access = func(pb *ir.ProgramBuilder, b ir.Block, a, x int) int {
+					v := x
+					if bits != 64 {
+						v = pb.Append(b, ir.Instruction{Op: ir.OpCastUnsigned, A: x, Bits: bits})
+					}
+					ins := ir.Instruction{Op: o, A: a, Bits: bits, Imm: uint64(order)}
+					switch o {
+					case ir.OpAtomicLoad:
+					case ir.OpAtomicCompareSwap:
+						one := pb.Append(b, ir.Instruction{Op: ir.OpConst, Imm: 1, Bits: bits})
+						ins.B, ins.C = v, pb.Append(b, ir.Instruction{Op: ir.OpXor, A: v, B: one, Bits: bits})
+					default:
+						ins.B = v
+					}
+					return pb.Append(b, ins)
+				}
+				if o != ir.OpAtomicStore {
+					form.use = widen(bits)
+				}
+				forms = append(forms, form, faultForm{name: form.name + "/pressure", atomic: o, bits: bits, access: form.access, use: form.use, pressure: 30})
+			}
+		}
+	}
 	return forms
 }
 
@@ -210,6 +255,19 @@ var faultArchs = map[string]faultArch{
 	"ppc64le": {scratch: set("R11", "R12", "R0", "F0", "F1", "F2", "V0", "V1", "V2"), decode: decodePPC64},
 }
 
+// faultGPName is the audit's name of general register n of arch.
+func faultGPName(arch string, n int) string {
+	switch arch {
+	case "amd64":
+		return []string{"RAX", "RCX", "RDX", "RBX", "RSP", "RBP", "RSI", "RDI", "R8", "R9", "R10", "R11", "R12", "R13", "R14", "R15"}[n]
+	case "386":
+		return []string{"EAX", "ECX", "EDX", "EBX", "ESP", "EBP", "ESI", "EDI"}[n]
+	case "loong64", "ppc64le":
+		return fmt.Sprintf("R%d", n)
+	}
+	return fmt.Sprintf("X%d", n)
+}
+
 func set(names ...string) map[string]bool {
 	m := map[string]bool{}
 	for _, n := range names {
@@ -221,6 +279,21 @@ func set(names ...string) map[string]bool {
 func decodeARM64(code []byte) (int, string, []string, bool, string, error) {
 	in, err := arm64asm.Decode(code)
 	if err != nil {
+		// arm64asm does not know the FEAT_LSE atomics or FEAT_LRCPC's
+		// LDAPR, which write Rt (the memory operations and LDAPR) or Rs
+		// (compare-and-swap).
+		if len(code) < 4 {
+			return 0, "", nil, false, "", err
+		}
+		w := uint32(code[0]) | uint32(code[1])<<8 | uint32(code[2])<<16 | uint32(code[3])<<24
+		switch {
+		case w&0x3f200c00 == 0x38200000:
+			rt := fmt.Sprintf("X%d", w&31)
+			return 4, fmt.Sprintf("LSE-MEM %#08x", w), []string{rt}, true, "", nil
+		case w&0x3fa07c00 == 0x08a07c00:
+			rs := fmt.Sprintf("X%d", w>>16&31)
+			return 4, fmt.Sprintf("CAS %#08x", w), []string{rs}, true, "", nil
+		}
 		return 0, "", nil, false, "", err
 	}
 	op := in.Op.String()
@@ -238,7 +311,18 @@ func decodeARM64(code []byte) (int, string, []string, bool, string, error) {
 		}
 	}
 	store := strings.HasPrefix(op, "ST")
-	if !store && in.Args[0] != nil && !strings.HasPrefix(op, "CMP") && !strings.HasPrefix(op, "TST") && op != "B" {
+	switch {
+	case strings.HasPrefix(op, "STLXR") || strings.HasPrefix(op, "STXR"):
+		// The store-exclusive status.
+		writes = append(writes, arm64Reg(in.Args[0]))
+	case strings.HasPrefix(op, "LDADD") || strings.HasPrefix(op, "LDCLR") || strings.HasPrefix(op, "LDSET") || strings.HasPrefix(op, "LDEOR") || strings.HasPrefix(op, "SWP"):
+		// LSE read-modify-writes return the old value in Rt.
+		memory = true
+		writes = append(writes, arm64Reg(in.Args[1]))
+	case strings.HasPrefix(op, "CAS"):
+		memory = true
+		writes = append(writes, arm64Reg(in.Args[0]))
+	case !store && in.Args[0] != nil && !strings.HasPrefix(op, "CMP") && !strings.HasPrefix(op, "TST") && op != "B" && !strings.HasPrefix(op, "B."):
 		writes = append(writes, arm64Reg(in.Args[0]))
 		if op == "LDP" || op == "LDNP" {
 			writes = append(writes, arm64Reg(in.Args[1]))
@@ -278,8 +362,28 @@ func decodeX86(mode int) func(code []byte) (int, string, []string, bool, string,
 			writes = append(writes, x86Reg(r, mode))
 		}
 		problem := ""
+		accumulator := "RAX"
+		if mode == 32 {
+			accumulator = "EAX"
+		}
 		switch in.Op {
-		case x86asm.XCHG, x86asm.XADD, x86asm.CMPXCHG, x86asm.PUSH, x86asm.POP, x86asm.CALL, x86asm.MUL, x86asm.IMUL, x86asm.DIV, x86asm.IDIV,
+		case x86asm.XCHG, x86asm.XADD:
+			// With memory: the register operand receives the old value.
+			r, ok := in.Args[1].(x86asm.Reg)
+			if _, mem := in.Args[0].(x86asm.Mem); !mem || !ok {
+				problem = "implicit register write"
+				break
+			}
+			writes = append(writes, x86Reg(r, mode))
+		case x86asm.CMPXCHG:
+			if _, mem := in.Args[0].(x86asm.Mem); !mem {
+				problem = "implicit register write"
+				break
+			}
+			writes = append(writes, accumulator)
+		case x86asm.CMPXCHG8B:
+			writes = append(writes, "EAX", "EDX")
+		case x86asm.PUSH, x86asm.POP, x86asm.CALL, x86asm.MUL, x86asm.IMUL, x86asm.DIV, x86asm.IDIV,
 			x86asm.MOVSB, x86asm.MOVSW, x86asm.MOVSQ, x86asm.STOSB, x86asm.STOSQ, x86asm.LODSB, x86asm.LODSQ:
 			// Implicit or second register writes.
 			problem = "implicit register write"
@@ -327,9 +431,12 @@ func decodeRISCV64(code []byte) (int, string, []string, bool, string, error) {
 			memory = true
 		}
 	}
+	if strings.HasPrefix(op, "AMO") || strings.HasPrefix(op, "LR.") || strings.HasPrefix(op, "SC.") {
+		memory = true // (rs1) prints as a register
+	}
 	var writes []string
 	switch op {
-	case "SB", "SH", "SW", "SD", "FSW", "FSD", "C.SD", "C.SW", "C.FSD":
+	case "SB", "SH", "SW", "SD", "FSW", "FSD", "C.SD", "C.SW", "C.FSD", "FENCE", "FENCE.I", "FENCE.TSO":
 	default:
 		if in.Args[0] != nil {
 			writes = append(writes, strings.ToUpper(in.Args[0].String()))
@@ -383,10 +490,11 @@ func decodeLoong64(code []byte) (int, string, []string, bool, string, error) {
 		return 0, "", nil, false, "", err
 	}
 	op := strings.ToUpper(in.Op.String())
-	memory := strings.HasPrefix(op, "LD") || strings.HasPrefix(op, "ST") || strings.HasPrefix(op, "FLD") || strings.HasPrefix(op, "FST")
+	memory := strings.HasPrefix(op, "LD") || strings.HasPrefix(op, "ST") || strings.HasPrefix(op, "FLD") || strings.HasPrefix(op, "FST") ||
+		strings.HasPrefix(op, "AM") || strings.HasPrefix(op, "LL.") || strings.HasPrefix(op, "SC.")
 	var writes []string
 	store := strings.HasPrefix(op, "ST") || strings.HasPrefix(op, "FST")
-	if !store && in.Args[0] != nil && !strings.HasPrefix(op, "B") {
+	if !store && op != "DBAR" && in.Args[0] != nil && !strings.HasPrefix(op, "B") {
 		writes = append(writes, loongReg(in.Args[0].String()))
 	}
 	problem := ""
@@ -434,12 +542,13 @@ func decodePPC64(code []byte) (int, string, []string, bool, string, error) {
 			memory = true
 		}
 	}
-	if strings.HasPrefix(op, "L") && (strings.HasSuffix(op, "X") || strings.HasSuffix(op, "BRX")) || strings.HasPrefix(op, "ST") && strings.HasSuffix(op, "X") {
+	if strings.HasPrefix(op, "L") && (strings.HasSuffix(op, "X") || strings.HasSuffix(op, "BRX")) || strings.HasPrefix(op, "ST") && (strings.HasSuffix(op, "X") || strings.HasSuffix(op, "CX.")) {
 		memory = true // indexed forms name RA and RB
 	}
 	var writes []string
 	store := strings.HasPrefix(op, "ST")
-	if !store && in.Args[0] != nil && !strings.HasPrefix(op, "CMP") && !strings.HasPrefix(op, "B") {
+	barrier := strings.HasSuffix(op, "SYNC") || op == "EIEIO"
+	if !store && !barrier && in.Args[0] != nil && !strings.HasPrefix(op, "CMP") && !strings.HasPrefix(op, "B") {
 		writes = append(writes, ppcReg(in.Args[0].String()))
 	}
 	problem := ""
@@ -481,11 +590,15 @@ func (ppc64ByteOrder) String() string           { return "LittleEndian" }
 func TestFaultAccessForms(t *testing.T) {
 	vectors := map[string]bool{"arm64": true, "amd64": true, "loong64": true, "ppc64le": true}
 	f := Func{ABI: abi.C, Context: ContextExternal, Stack: StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
-	for _, arch := range []string{"arm64", "amd64", "386", "riscv64", "loong64", "ppc64le"} {
+	for _, variant := range []string{"arm64", "arm64+lse", "amd64", "386", "riscv64", "loong64", "ppc64le"} {
+		arch, lse := strings.CutSuffix(variant, "+lse")
 		spec := TargetSpec{Architecture: arch, Tier: TierBaseline}
-		if arch == "loong64" {
+		switch {
+		case arch == "loong64":
 			// LSX is an optional extension of LA64 v1.0.
 			spec.CPU = abi.CPUProfile{Extensions: []string{"lsx"}}
+		case lse:
+			spec.CPU = abi.CPUProfile{Extensions: []string{"lse", "lrcpc"}}
 		}
 		target, err := NewTarget(spec)
 		if err != nil {
@@ -493,7 +606,10 @@ func TestFaultAccessForms(t *testing.T) {
 		}
 		fa := faultArchs[arch]
 		for _, form := range faultForms() {
-			name := arch + "/" + form.name
+			if lse && form.atomic == 0 {
+				continue
+			}
+			name := variant + "/" + form.name
 			p, err := faultFormProgram(form)
 			if err != nil {
 				t.Fatalf("%s: %v", name, err)
@@ -529,6 +645,15 @@ func TestFaultAccessForms(t *testing.T) {
 			allowed := 1
 			if form.use == nil {
 				allowed = 0
+			}
+			if form.atomic != 0 {
+				// The expansion's fixed temporaries outside the scratch set,
+				// which lowering keeps free of live values (lowerAtomic).
+				for _, r := range atomicFixedRegisters(arch, form.atomic, form.bits) {
+					if !fa.scratch[faultGPName(arch, int(r))] {
+						allowed++
+					}
+				}
 			}
 			if memory == 0 {
 				t.Errorf("%s: no memory access in the range: %q", name, texts)
@@ -591,6 +716,16 @@ func TestFaultAccessFormsAudit(t *testing.T) {
 	// mov rax, [rdi]; xchg rbx, rcx.
 	if _, _, _, problems, err := auditFaultRange(faultArchs["amd64"], []byte{0x48, 0x8b, 0x07, 0x48, 0x87, 0xcb}); err != nil || len(problems) != 1 {
 		t.Errorf("amd64 implicit write: %v, %v", problems, err)
+	}
+	// lock xadd [rdi], rbx writes RBX; lock cmpxchg [rdi], rbx writes RAX.
+	if _, written, memory, problems, err := auditFaultRange(faultArchs["amd64"], []byte{0xf0, 0x48, 0x0f, 0xc1, 0x1f, 0xf0, 0x48, 0x0f, 0xb1, 0x1f}); err != nil || len(problems) != 0 || memory != 2 || !written["RBX"] || !written["RAX"] || len(written) != 2 {
+		t.Errorf("amd64 locked forms: written %v, %d memory, %v, %v", written, memory, problems, err)
+	}
+	// LDADDAL X1, X2, [X0] writes X2 (Rt), CASAL X3, X4, [X0] writes X3 (Rs),
+	// STLXR W5, X6, [X0] writes X5 (the status), and STLR X7, [X0] nothing.
+	if _, written, memory, _, err := auditFaultRange(faultArchs["arm64"], word(0xf8e10002, 0xc8e3fc04, 0xc805fc06, 0xc89ffc07)); err != nil || memory != 4 ||
+		len(written) != 3 || !written["X2"] || !written["X3"] || !written["X5"] {
+		t.Errorf("arm64 atomics: written %v, %d memory, %v", written, memory, err)
 	}
 }
 

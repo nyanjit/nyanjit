@@ -39,7 +39,7 @@ func TestVarFaults(t *testing.T) {
 	}
 	_ = tg
 	count := envInt("NYANJIT_VAR_FAULT_SWEEP", 24)
-	faulted, completed, programs := 0, 0, 0
+	faulted, completed, programs, atomics := 0, 0, 0, 0
 	for seed := range count {
 		for _, fp := range []bool{false, true} {
 			for _, calls := range []bool{false, true} {
@@ -54,6 +54,11 @@ func TestVarFaults(t *testing.T) {
 				}
 				rng := rand.New(rand.NewSource(seed*31 + 7))
 				q, sites, ok := injectFaults(prog.Clone(), rng, 1+rng.Intn(4), uint64(page), uint64(guard))
+				for _, site := range sites {
+					if site.atomic {
+						atomics++
+					}
+				}
 				if !ok {
 					continue
 				}
@@ -148,8 +153,8 @@ func TestVarFaults(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("fault injection: %d programs, %d faulting runs, %d completing runs", programs, faulted, completed)
-	if programs == 0 || faulted == 0 || completed == 0 {
-		t.Errorf("fault injection covered too little: %d programs, %d faulting, %d completing", programs, faulted, completed)
+	t.Logf("fault injection: %d programs, %d faulting runs, %d completing runs, %d atomic accesses", programs, faulted, completed, atomics)
+	if programs == 0 || faulted == 0 || completed == 0 || atomics == 0 {
+		t.Errorf("fault injection covered too little: %d programs, %d faulting, %d completing, %d atomic", programs, faulted, completed, atomics)
 	}
 }

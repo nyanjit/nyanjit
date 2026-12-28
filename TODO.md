@@ -3366,3 +3366,14 @@ csel: a lead for if-conversion in the baseline engine.
   exceed the 128-byte budget of `C/Plat128` (for example scope 39147
   arm64, frame 128 to 144). Store on entry only for parts the loop's
   calls will evict, if tight stack budgets matter to a consumer.
+
+## 2026-12-28 — Faulting accesses
+
+- [ ] scenariofuzz's `TestScenarioFaults` fails under QEMU on riscv64,
+  loong64 and ppc64le (20 errors each, at c18dad6 too): its injector puts
+  unaligned 16- and 32-bit plain loads and stores, which lowering splits
+  and refuses ("a faulting OpLoad32 that lowering splits into several
+  accesses"). docs/ir.md §4.13 describes split stores as supported (they
+  "may have written any of its bytes"). Decide which is right, and make
+  the injector match; the gates run varfuzz under QEMU, not scenariofuzz.
+

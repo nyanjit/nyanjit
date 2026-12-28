@@ -79,6 +79,10 @@ const (
 // registers, which the 386 platform frame's pushes already do.
 const i386SaveMark uint8 = 1
 
+// i386ReloadHigh marks a general reload from the high word of slot imm: a
+// 64-bit atomic's fault stub restores ESI from there (lowerAccess).
+const i386ReloadHigh uint8 = 2
+
 var (
 	i386PinGP = []int8{x86ESI}
 	i386PinFP = []int8{fpBase + 7, fpBase + 6}
@@ -1366,6 +1370,10 @@ func (x *i386Enc) one(e *baselineEngine, p *bPhys, pc int, labels []int32) error
 		}
 		if isXMM(p.a) {
 			return x.reloadX(rx(p.a), p.imm)
+		}
+		if p.sub == i386ReloadHigh {
+			a.Reload(rx(p.a), wslot(p.imm)+1)
+			return nil
 		}
 		a.Reload(rx(p.a), wslot(p.imm))
 	case pkOp, pkOpImm:

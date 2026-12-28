@@ -497,7 +497,7 @@ func (c *streamChecker) segmentEnd(seg *ir.Segment) error {
 	if step.Term == ir.TermAccess {
 		// ir's validateAccessStep.
 		if len(seg.Code) == 0 || !checkFaultingAccess(seg.Code[len(seg.Code)-1].Op) {
-			return checkInvalid(-1, 0, "segment %d: an access step's segment must end with a load or store", b)
+			return checkInvalid(-1, 0, "segment %d: an access step's segment must end with a load, store or atomic operation", b)
 		}
 		if slices.Contains(step.OtherArgs, step.End-1) {
 			return checkInvalid(-1, 0, "segment %d: the access's value is not defined on its fault edge", b)
@@ -1930,7 +1930,8 @@ func (c *streamChecker) finish() error {
 // segment.
 func checkFaultingAccess(o ir.Opcode) bool {
 	switch o {
-	case ir.OpLoad8, ir.OpLoad16, ir.OpLoad32, ir.OpLoad64, ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpStore64, ir.OpVLoad, ir.OpVStore:
+	case ir.OpLoad8, ir.OpLoad16, ir.OpLoad32, ir.OpLoad64, ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpStore64, ir.OpVLoad, ir.OpVStore,
+		ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap:
 		return true
 	}
 	return false

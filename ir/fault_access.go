@@ -1,17 +1,19 @@
 package ir
 
-// Faulting accesses (§4.13): a TermAccess step ends its segment with a load
-// or store, its last instruction, and has two edges: To, taken when the
+// Faulting accesses (§4.13): a TermAccess step ends its segment with a load,
+// store or atomic operation, its last instruction, and has two edges: To, taken when the
 // access completes, and Other, the fault edge, taken when the access faults
 // and the program's signal handler resumes the function at the access's
 // fault target. OpFaultAddress, the first instruction of a block that only
 // fault edges enter, reads the fault address that handler passed.
 
 // faultingAccess reports whether o may end a TermAccess segment: a plain
-// load or store, scalar or vector. Atomics and OpStorePointer may not.
+// load or store, scalar or vector, or an atomic operation. OpFence and
+// OpStorePointer may not.
 func faultingAccess(o Opcode) bool {
 	switch o {
-	case OpLoad8, OpLoad16, OpLoad32, OpLoad64, OpStore8, OpStore16, OpStore32, OpStore64, OpVLoad, OpVStore:
+	case OpLoad8, OpLoad16, OpLoad32, OpLoad64, OpStore8, OpStore16, OpStore32, OpStore64, OpVLoad, OpVStore,
+		OpAtomicLoad, OpAtomicStore, OpAtomicAdd, OpAtomicAnd, OpAtomicOr, OpAtomicXor, OpAtomicSwap, OpAtomicCompareSwap:
 		return true
 	}
 	return false
@@ -22,7 +24,7 @@ func faultingAccess(o Opcode) bool {
 // in range, and no OtherArgs operand that is the access's value.
 func validateAccessStep(spec *Program, stepIndex int, step *ControlStep) error {
 	if step.End <= step.Start || !faultingAccess(spec.Instructions[step.End-1].Op) {
-		return invalidRule("step %d: an access step's segment must end with a load or store", stepIndex)
+		return invalidRule("step %d: an access step's segment must end with a load, store or atomic operation", stepIndex)
 	}
 	if step.Other < 0 || step.Other >= len(spec.Control.Labels) {
 		return invalidRule("step %d: fault target %d out of range", stepIndex, step.Other)
