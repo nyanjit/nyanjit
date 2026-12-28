@@ -73,8 +73,15 @@ type vectorLegalizer struct {
 	engine bool
 	// power10 marks a POWER10 target in engine mode, whose 64-bit lane
 	// multiply is native.
-	power10     bool
-	byteMemory  bool
+	power10    bool
+	byteMemory bool
+	// faultAccess marks, for the baseline engine (legalizeVectorsWithStorage's
+	// baseline, and baselineVectors segment by segment), the instructions
+	// that end an ir.TermAccess segment: the engine lowers a narrow access
+	// the fallback would split (unaligned on riscv64, loong64 and ppc64le,
+	// or big-endian) inside the access's fault range, so it stays one
+	// instruction (docs/fault-tables.md).
+	faultAccess []bool
 	mathNaN     MathNaN
 	info        VectorInfo
 	reports     []abi.VectorOperation
@@ -192,6 +199,16 @@ func legalizeVectorsWithStorage(source *ir.Program, options compileOptions, byte
 		l.enableCrypto(options)
 	}
 	l.power10 = engine && arch == "ppc64le" && ppcLevel(options) == abi.PPC64Power10
+	if baseline && source.Control != nil {
+		for _, step := range source.Control.Steps {
+			if !step.IsLabel && step.Term == ir.TermAccess && step.End > step.Start {
+				if l.faultAccess == nil {
+					l.faultAccess = make([]bool, n)
+				}
+				l.faultAccess[step.End-1] = true
+			}
+		}
+	}
 	l.initializeVariables()
 	l.out.ParameterTypes, l.out.Finalizers, l.out.Signature, l.out.HostPointerBits = source.ParameterTypes, source.Finalizers, source.Signature, source.HostPointerBits
 	if len(source.StackAreas) != 0 {
@@ -580,7 +597,7 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 		if ins.Op == ir.OpLabelParam {
 			copy.Imm = uint64(l.labelSlot(id, int(ins.Imm)))
 		}
-		if narrowMemoryFallback(copy, l.arch) || l.byteMemory && copy.NarrowMemoryBits() != 0 {
+		if (narrowMemoryFallback(copy, l.arch) || l.byteMemory && copy.NarrowMemoryBits() != 0) && (l.faultAccess == nil || !l.faultAccess[id]) {
 			var result int
 			switch copy.Op {
 			case ir.OpLoad16, ir.OpLoad32:

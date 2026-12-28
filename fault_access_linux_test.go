@@ -141,6 +141,29 @@ var faultCases = []faultCase{
 		}
 		return args[1] + args[2] - 1
 	}},
+	{name: "legalized", build: func(b *Builder) {
+		// The crossing load in a function whose vector operation sends it
+		// through vector legalization, whose narrow fallback would split
+		// the unaligned load on riscv64, loong64 and ppc64le.
+		addr, a, c := b.ParamNative(), b.Param(), b.Param()
+		x := b.Add(b.ExtractLane(b.Splat(ir.Vec(2, 64), a), 1), c)
+		h := b.NewLabel()
+		v := b.Load32(addr)
+		b.OnFault(h)
+		b.Return(b.Add(b.CastUnsigned(v, 64), x))
+		b.Bind(h)
+		b.Return(b.Sub(x, b.Const(1)))
+	}, args: func(good bool, page, guard uintptr) []uint64 {
+		if good {
+			return []uint64{uint64(page + 1), 5, 7}
+		}
+		return []uint64{uint64(guard - 2), 5, 7}
+	}, want: func(good bool, args []uint64, page, guard uintptr) uint64 {
+		if good {
+			return 0x44556677 + args[1] + args[2]
+		}
+		return args[1] + args[2] - 1
+	}},
 	{name: "pressure", build: func(b *Builder) {
 		addr, a, c := b.ParamNative(), b.Param(), b.Param()
 		var live [faultPressure]Value

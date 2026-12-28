@@ -144,6 +144,7 @@ func (e *baselineEngine) startVectors(mathFirst bool) {
 	}
 	v.l.source, v.l.out = &v.source, &v.out
 	v.l.arch, v.l.bits, v.l.info, v.l.mathNaN = arch, bits, vectorInfo(options), options.MathNaN
+	v.l.faultAccess = nil
 	if cryptoEnabled {
 		v.l.streamCrypto(e)
 	}
@@ -217,6 +218,11 @@ func (v *baselineVectors) segment(e *baselineEngine, seg *ir.Segment, from int) 
 	for i := from; i < len(seg.Code); i++ {
 		ins := &seg.Code[i]
 		v.source.Instructions = append(v.source.Instructions, ir.Instruction{Op: ins.Op, Type: ins.Type, Bits: ins.Bits})
+	}
+	if seg.Step.Term == ir.TermAccess && len(seg.Code) != 0 {
+		// The engine lowers the access whole (vectorLegalizer.faultAccess).
+		l.faultAccess = append(l.faultAccess, make([]bool, end-len(l.faultAccess))...)
+		l.faultAccess[end-1] = true
 	}
 	budget := legalizedBudget(end)
 	for i := from; i < len(seg.Code); i++ {

@@ -3369,11 +3369,14 @@ csel: a lead for if-conversion in the baseline engine.
 
 ## 2026-12-28 — Faulting accesses
 
-- [ ] scenariofuzz's `TestScenarioFaults` fails under QEMU on riscv64,
-  loong64 and ppc64le (20 errors each, at c18dad6 too): its injector puts
-  unaligned 16- and 32-bit plain loads and stores, which lowering splits
-  and refuses ("a faulting OpLoad32 that lowering splits into several
-  accesses"). docs/ir.md §4.13 describes split stores as supported (they
-  "may have written any of its bytes"). Decide which is right, and make
-  the injector match; the gates run varfuzz under QEMU, not scenariofuzz.
+- [x] scenariofuzz's `TestScenarioFaults` fails under QEMU on riscv64,
+  loong64 and ppc64le (20 errors each, at c18dad6 too). Closed
+  2026-12-28: a lowering bug, the docs were right. The vector legalizer's
+  narrow fallback split a faulting narrow access (big-endian on every
+  target, unaligned on these three) in any function it legalized; it now
+  leaves the access to the baseline engine (journal "Faulting narrow
+  accesses survive vector legalization").
+- [ ] The gates run varfuzz under QEMU but not scenariofuzz, whose
+  float32 programs were the only ones that combined faulting accesses
+  with legalization. Add scenariofuzz's fault tests to the QEMU gate.
 

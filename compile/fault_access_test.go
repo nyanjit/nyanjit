@@ -268,3 +268,65 @@ func faultStackEntry(t *testing.T) {
 		t.Fatalf("fault edge must bypass initialization: %+v", s)
 	}
 }
+
+// TestFaultAccessNarrowLegalized lowers, on every target, a faulting narrow
+// access that the vector legalizer's fallback would split (unaligned on
+// riscv64, loong64 and ppc64le, or big-endian anywhere) in a program whose
+// vector operation sends it through the legalizer: the access stays one
+// instruction, which the baseline engine lowers inside its fault range.
+func TestFaultAccessNarrowLegalized(t *testing.T) {
+	native := abi.Word{Kind: abi.WordUnsigned, Bits: ir.NativeWidth}
+	word := abi.Word{Kind: abi.WordUnsigned, Bits: 64}
+	for _, variant := range []string{"arm64", "amd64", "386", "riscv64", "loong64", "ppc64le", "arm64/optimized", "riscv64/optimized"} {
+		arch, optimized := strings.CutSuffix(variant, "/optimized")
+		tier := TierBaseline
+		if optimized {
+			tier = TierOptimized
+		}
+		for _, order := range []ir.ByteOrder{ir.ByteOrderNative, ir.ByteOrderBigEndian} {
+			for _, store := range []bool{false, true} {
+				for _, bits := range []uint8{16, 32} {
+					name := fmt.Sprintf("%s/order%d/store=%v/%d", variant, order, store, bits)
+					pb := ir.NewProgramBuilder()
+					entry := pb.Entry()
+					address, x := pb.Param(entry, native), pb.Param(entry, word)
+					next, handler := pb.NewBlock(), pb.NewBlock()
+					v := pb.Append(entry, ir.Instruction{Op: ir.OpVSplat, A: x, Type: ir.Vec(2, 64), Bits: 64})
+					lane := pb.Append(entry, ir.Instruction{Op: ir.OpVExtract, A: v, Imm: 1, Type: ir.Scalar(64), Bits: 64})
+					load, st := ir.OpLoad16, ir.OpStore16
+					if bits == 32 {
+						load, st = ir.OpLoad32, ir.OpStore32
+					}
+					result := lane
+					if store {
+						n := pb.Append(entry, ir.Instruction{Op: ir.OpCastUnsigned, A: lane, Bits: bits})
+						pb.Append(entry, ir.Instruction{Op: st, A: address, B: n, Bits: bits, ByteOrder: order})
+						pb.Access(entry, next, nil, handler, nil)
+					} else {
+						a := pb.Append(entry, ir.Instruction{Op: load, A: address, Bits: bits, ByteOrder: order})
+						pb.Access(entry, next, nil, handler, nil)
+						result = pb.Append(next, ir.Instruction{Op: ir.OpCastUnsigned, A: a, Bits: 64})
+					}
+					pb.Return(next, result)
+					pb.Return(handler, x)
+					p, err := pb.Seal()
+					if err != nil {
+						t.Fatalf("%s: %v", name, err)
+					}
+					target, err := NewTarget(TargetSpec{Architecture: arch, Tier: tier})
+					if err != nil {
+						t.Fatal(err)
+					}
+					u, err := Lower(target, p, Func{ABI: abi.C, Context: ContextExternal, Stack: StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}})
+					if err != nil {
+						t.Errorf("%s: %v", name, err)
+						continue
+					}
+					if table, err := u.FaultTable(); err != nil || len(table.Entries) != 1 {
+						t.Errorf("%s: fault table %+v, %v", name, table, err)
+					}
+				}
+			}
+		}
+	}
+}
