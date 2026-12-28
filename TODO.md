@@ -3345,13 +3345,20 @@ csel: a lead for if-conversion in the baseline engine.
   3 on ppc64le, 2 on amd64, so it rarely applies on amd64 and ppc64le.
   `loopPins` keeps undiscounted weights and can swap the discounted
   parts back in inside the inner loop.
-- [ ] amd64 lz4 fast compression is 1.6% slower with d862a7f (all four
-  pads, journal "Loop-carried pins on native amd64"). In
-  `LZ4_compress_generic_validated` the carried `forwardH` takes r12, one
-  of amd64's two function pins; its Set in the match-search loop happens
-  while the old value (`h`) is still live, and the old value is stored
-  and reloaded each iteration instead of kept in a scratch register.
-  Trace why `setVar`'s move of a live pin occupant does not apply.
+- [x] amd64 lz4 fast compression is 1.6% slower with d862a7f (all four
+  pads, journal "Loop-carried pins on native amd64"). Closed 2026-12-28:
+  `h` is a Var holding the pinned `forwardH`'s content, and `fixState`
+  kept no part in another part's pinned register, so it crossed each edge
+  to its home and was reloaded after the Set. Such a part now crosses in a
+  free register (journal "A copy of a pinned part crosses edges in a free
+  register").
+- [ ] The rule above applies only to parts set anew in each iteration (not
+  live into their loop's header). A carried copy still crosses in its
+  home; moving it as well cost a move and kept the store elsewhere (arm64
+  `ZSTD_insertBt1`, `LZ4HC_compress_hashChain`), and even in the narrowed
+  form `sqlite3_str_vappendf` gains six stack accesses where a later edge
+  stores the part anyway. Its arm64 cycles were not measured (core 5 was
+  busy); only instruction counts.
 - [ ] The clean loop entry (`fixState`) stores a part at a loop's entry
   even where the allocator then keeps it across the loop's calls in a
   callee-saved register and never evicts it: one wasted store and, if the

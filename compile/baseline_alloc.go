@@ -3644,22 +3644,36 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 			return
 		}
 		s := &a.vs[c]
-		if s.reg >= 0 && taken&regBit(s.reg) == 0 && a.pinned&regBit(s.reg) == 0 {
+		reg := s.reg
+		if reg >= 0 && a.pinned&regBit(reg) != 0 && taken&regBit(reg) == 0 && c >= a.nrec && c != a.pseudo(p) &&
+			len(a.lparts) != 0 && a.loopHead[t] >= 0 && !e.partLiveIn(a.loopHead[t], p) {
+			// The part holds a copy of a pinned part's entry content, and
+			// its loop sets it anew in each iteration: it crosses the edge
+			// in a free register, as live-in values do, rather than to its
+			// home, which the block would reload after the pinned part's
+			// Set. A part the loop carries would only be stored later.
+			free := a.free & e.m.allocatable &^ a.pinned &^ taken & bankMask(regBank(reg)) &^ e.vectorLock(c)
+			reg = noReg
+			if free != 0 {
+				reg = int8(bits.TrailingZeros64(free))
+			}
+		}
+		if reg >= 0 && taken&regBit(reg) == 0 && a.pinned&regBit(reg) == 0 {
 			// A call-heavy loop should not force every backedge to
 			// reload a part just to store it at the header.
 			if (late || header && e.vars[e.partVar[p]].bits != 128) && !e.partReadFirst(t, p) {
 				return
 			}
-			if join && e.m.saved&regBit(s.reg) == 0 && !e.partReadFirst(t, p) && (reads&a.lbit[p] == 0 || e.vars[e.partVar[p]].bits != 128) {
+			if join && e.m.saved&regBit(reg) == 0 && !e.partReadFirst(t, p) && (reads&a.lbit[p] == 0 || e.vars[e.partVar[p]].bits != 128) {
 				return
 			}
-			taken |= regBit(s.reg)
+			taken |= regBit(reg)
 			// The entry content a loop entry loaded clean stays clean.
 			stored := c == a.pseudo(p) && s.fl&vfStored != 0 && !a.varDirty[p]
-			if cleanEntry != 0 && cleanEntry&a.lbit[p] != 0 && e.m.saved&regBit(s.reg) == 0 && e.vars[e.partVar[p]].bits != 128 {
+			if cleanEntry != 0 && cleanEntry&a.lbit[p] != 0 && e.m.saved&regBit(reg) == 0 && e.vars[e.partVar[p]].bits != 128 {
 				stored = true
 			}
-			a.states = append(a.states, bEntry{kind: ePart, id: uint32(p), loc: int16(s.reg), stored: stored})
+			a.states = append(a.states, bEntry{kind: ePart, id: uint32(p), loc: int16(reg), stored: stored})
 		}
 	})
 	// A one-block loop without calls, entered from outside, leaves its body
