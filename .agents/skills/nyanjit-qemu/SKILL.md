@@ -57,6 +57,15 @@ QEMU_CPU=power8 NYANJIT_CPUS=14-19 .agents/skills/nyanjit-qemu/run.sh ppc64le x/
   hardened control flow (`hardensControl()` in
   `compile/hardening_linux_test.go`). A test that skips `ErrUnsupported` must
   skip only where that refusal is expected.
+- **Run every package with target-dependent tests in a gate,** not only
+  `compile`: the root package (the fault handler and its real-fault tests),
+  `compile/varfuzz` and `compile/scenariofuzz`. scenariofuzz's fault tests
+  were the only ones that combined faulting accesses with vector
+  legalization, and a gate that ran varfuzz alone missed a refusal on
+  riscv64, loong64 and ppc64le (journal 2026-12-28, "Faulting narrow
+  accesses survive vector legalization"). The review rounds' QEMU step
+  (`nyanjit-review-rounds`, verification.md section 8) cross-builds every
+  package.
 - **Shard full suites.** For a whole compile test binary, shard by
   `-test.list` (see `review-staged-20261106/compiler-shards.py`) and run each
   shard with its own `run.sh` call.

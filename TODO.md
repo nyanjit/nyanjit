@@ -3376,7 +3376,10 @@ csel: a lead for if-conversion in the baseline engine.
   target, unaligned on these three) in any function it legalized; it now
   leaves the access to the baseline engine (journal "Faulting narrow
   accesses survive vector legalization").
-- [ ] The gates run varfuzz under QEMU but not scenariofuzz, whose
+- [x] The gates run varfuzz under QEMU but not scenariofuzz, whose
   float32 programs were the only ones that combined faulting accesses
-  with legalization. Add scenariofuzz's fault tests to the QEMU gate.
+  with legalization. Closed 2026-12-28: the review rounds' QEMU step
+  already cross-builds every package; the ad-hoc gate scripts of this
+  session ran compile and varfuzz only. nyanjit-qemu's SKILL.md now lists
+  the packages a gate runs.
 
