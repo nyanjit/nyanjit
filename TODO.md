@@ -3357,8 +3357,10 @@ csel: a lead for if-conversion in the baseline engine.
   home; moving it as well cost a move and kept the store elsewhere (arm64
   `ZSTD_insertBt1`, `LZ4HC_compress_hashChain`), and even in the narrowed
   form `sqlite3_str_vappendf` gains six stack accesses where a later edge
-  stores the part anyway. Its arm64 cycles were not measured (core 5 was
-  busy); only instruction counts.
+  stores the part anyway. arm64 SQLite speedtest1 (size 20, core 5,
+  pads 0/16/32/48, minimum of three, 2026-12-29): +0.12% cycles against
+  d862a7f, faster at two of four pads, within the noise; instructions
+  -0.15% in every run.
 - [ ] The clean loop entry (`fixState`) stores a part at a loop's entry
   even where the allocator then keeps it across the loop's calls in a
   callee-saved register and never evicts it: one wasted store and, if the
