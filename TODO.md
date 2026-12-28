@@ -3345,6 +3345,13 @@ csel: a lead for if-conversion in the baseline engine.
   3 on ppc64le, 2 on amd64, so it rarely applies on amd64 and ppc64le.
   `loopPins` keeps undiscounted weights and can swap the discounted
   parts back in inside the inner loop.
+- [ ] amd64 lz4 fast compression is 1.6% slower with d862a7f (all four
+  pads, journal "Loop-carried pins on native amd64"). In
+  `LZ4_compress_generic_validated` the carried `forwardH` takes r12, one
+  of amd64's two function pins; its Set in the match-search loop happens
+  while the old value (`h`) is still live, and the old value is stored
+  and reloaded each iteration instead of kept in a scratch register.
+  Trace why `setVar`'s move of a live pin occupant does not apply.
 - [ ] The clean loop entry (`fixState`) stores a part at a loop's entry
   even where the allocator then keeps it across the loop's calls in a
   callee-saved register and never evicts it: one wasted store and, if the

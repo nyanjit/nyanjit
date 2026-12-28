@@ -16697,3 +16697,19 @@ The landing entry above and TODO said the narrowed load-carried bonus (d862a7f) 
 - My single-link numbers before landing (change 1 about 1,190M, d862a7f 1,186M, quarter bonus 1,156M) follow the residues exactly. The quarter-bonus variant was rejected for zstd's sake, rightly, but its lz4 gain was placement too.
 
 Lesson for the next pin-ranking round: compare the normalized listings (registers renamed) and instruction counts of the hot function before attributing a cycle difference to a pin decision, as nyancc's perf-gaps skill says; and sweep pads by 16 bytes within 64, since this decoder swings 3 percent by residue.
+
+## 2026-12-28 — Loop-carried pins on native amd64
+
+d862a7f was measured on arm64 only. On vienne.local's WSL2 (Ryzen 7 8745HS, Ubuntu 24.04), with nyancc c092246 cross-built for linux/amd64 against a029fc3 (base) and d862a7f (HEAD), compiling the codecs and SQLite 3.54.1 speedtest1 there and linking them with gcc behind pads of 0, 16, 32 and 48 bytes. Times are the codec driver's ms/rep and speedtest1's TOTAL, pinned with taskset, minimum of three rounds per pad, then the mean over pads. The VM's load was 2.4 to 6.3 (the other distro runs too), and Hyper-V does not pin the vCPU, so differences under 1 percent are diagnostics. Outputs equal GCC's in every build (codec FNVs, speedtest1 `--verify` output). 24 objects change.
+
+| Workload | base/GCC | HEAD/GCC | HEAD against base | pads where HEAD is faster |
+| --- | --- | --- | --- | --- |
+| zstd decompress | 1.567 | 1.493 | -4.7% | 4 of 4 |
+| SQLite speedtest1, size 20 | 1.010 | 0.994 | -1.6% | 4 of 4 |
+| lz4 fast decompress | 1.247 | 1.229 | -1.5% | 3 of 4 |
+| lz4 HC decompress | 1.258 | 1.242 | -1.3% | 3 of 4 |
+| zstd compress | 1.296 | 1.285 | -0.9% | 3 of 4 |
+| lz4 HC compress, zlib | | | within 0.3% | 2 of 4 |
+| lz4 fast compress | 1.276 | 1.296 | +1.6% | 0 of 4 |
+
+The lz4 fast compression loss is real code, not placement. Traced under QEMU (`-d exec,nochain`, 300 KB of the corpus, three compressions), nearly all of it runs in `$0$LZ4_compress_generic_validated.const2`; HEAD executes 0.12 percent more instructions there and 5.8 percent more stack accesses (3.07M to 3.25M). Change 1 alone and v2 compile the function exactly as base, so the final round's pieces cause it. amd64 has two function pins here (rbx and r12), and HEAD gives both to parts with the full carried bonus. One is `forwardH`, which is on a load-carried cycle (hash, table load, match, match length, `ip`, next hash). In the match-search loop (150,354 iterations) the new hash is written into r12 while the old one (`h`, read by `LZ4_putIndexOnHash` after it) is still live, so HEAD stores the old value to the stack and reloads it every iteration. Base kept `forwardH` in a scratch register and moved the new value into it on the back edge: one more load and one less move per iteration. Why the old value is spilled before the Set rather than moved to a free register (`setVar` moves a live occupant of a pin with `allocReg`) is not yet traced (TODO).
