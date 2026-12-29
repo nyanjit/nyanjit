@@ -144,7 +144,9 @@ func preparedSource(source *ir.Program, sourceFacts *programFacts, promote bool,
 	if snapshot, facts, err = multiResultSource(snapshot, facts, options); err != nil {
 		return nil, nil, nil, nil, false, err
 	}
-	lowered, tables := desugarSwitches(snapshot, !options.Harden, switchRegisterBits(targetArchitecture(options)), int(options.minJumpTableRanges))
+	// eBPF has no indirect jump: its switches are always compare trees.
+	jumpTables := !options.Harden && targetArchitecture(options) != "ebpf"
+	lowered, tables := desugarSwitches(snapshot, jumpTables, switchRegisterBits(targetArchitecture(options)), int(options.minJumpTableRanges))
 	if lowered != snapshot {
 		if snapshot, facts, err = switchSource(lowered); err != nil {
 			return nil, nil, nil, nil, false, err

@@ -34,7 +34,7 @@ func validateEmissionTarget(options compileOptions, kind emissionKind) error {
 func emissionCPU(options compileOptions, kind emissionKind) (abi.ResolvedCPU, error) {
 	architecture := targetArchitecture(options)
 	switch architecture {
-	case "amd64", "386", "arm64", "riscv64", "ppc64le", "loong64":
+	case "amd64", "386", "arm64", "riscv64", "ppc64le", "loong64", "ebpf":
 	default:
 		return abi.ResolvedCPU{}, unsupportedf("unknown emission architecture %q", architecture)
 	}
@@ -77,6 +77,8 @@ func newMachineTarget(options compileOptions) machineTarget {
 		return newRISCV64MachineTarget(options)
 	case "ppc64le":
 		return newPPC64MachineTarget(options)
+	case "ebpf":
+		return newEBPFMachineTarget(options)
 	default:
 		return nil
 	}
@@ -104,6 +106,8 @@ func newMachineEmitterIn(e *physicalEmitter, options compileOptions, scratch ...
 		if !initPPC64MachineEmitter(e, options) {
 			return nil
 		}
+	case "ebpf":
+		initEBPFMachineEmitter(e, options)
 	default:
 		return nil
 	}
@@ -112,6 +116,9 @@ func newMachineEmitterIn(e *physicalEmitter, options compileOptions, scratch ...
 	switch targetArchitecture(options) {
 	case "arm64", "amd64", "386":
 		e.directCalls = options.pcRelativeSymbols
+	case "ebpf":
+		// Every eBPF call is direct: there is no call through an address.
+		e.directCalls = true
 	}
 	e.withholdPreserved = options.withholdPreserved
 	if len(scratch) > 0 {
@@ -155,6 +162,8 @@ func newMachineAssembler(options compileOptions, kind emissionKind) machineAssem
 		return newRISCV64MachineAssembler(options, kind)
 	case "ppc64le":
 		return newPPC64MachineAssembler(options, kind)
+	case "ebpf":
+		return newEBPFMachineAssembler(options, kind)
 	default:
 		return nil
 	}

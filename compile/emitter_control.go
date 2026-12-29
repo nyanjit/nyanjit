@@ -2512,7 +2512,7 @@ func edgeCanUseHomes(ids []int, destinationRegisters, destinationSlots []int, ex
 // selected operations cannot establish arithmetic facts. It is deliberately
 // conservative: target expansion and physical homes remain checked afterwards.
 func mayEstablishBranchFlags(p machineProgram, architecture string) bool {
-	if architecture == "riscv64" || architecture == "loong64" {
+	if architecture == "riscv64" || architecture == "loong64" || architecture == "ebpf" {
 		return false
 	}
 	for _, i := range p.Instructions {

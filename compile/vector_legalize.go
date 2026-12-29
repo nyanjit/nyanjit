@@ -156,7 +156,8 @@ func legalizeVectorsWithStorage(source *ir.Program, options compileOptions, byte
 	has := false
 	for i := range source.Instructions {
 		ins := &source.Instructions[i]
-		has = isIntrinsic(ins.Op) || ins.IsVector() || batchAScalar(ins.Op) || narrowMemoryFallback(*ins, options.Architecture) || byteMemory && ins.NarrowMemoryBits() != 0
+		has = isIntrinsic(ins.Op) || ins.IsVector() || batchAScalar(ins.Op) || narrowMemoryFallback(*ins, options.Architecture) || byteMemory && ins.NarrowMemoryBits() != 0 ||
+			ebpfExpands(options.Architecture, ins.Op)
 		if has {
 			break
 		}
@@ -612,6 +613,10 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 				result = len(l.out.Instructions) - 1
 			}
 			l.values[id] = legalizedValue{lanes: l.lane(result)}
+			return nil
+		}
+		if ebpfExpands(l.arch, copy.Op) {
+			l.values[id] = legalizedValue{lanes: l.lane(l.ebpfExpand(copy))}
 			return nil
 		}
 		if batchAScalar(copy.Op) {

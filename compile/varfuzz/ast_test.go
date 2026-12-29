@@ -892,6 +892,9 @@ type Targets struct {
 	goFn    [4]uintptr // CallGo targets by arity
 	cbFn    [4]uintptr // RegisterForeignCallback by arity
 	nativeC [4]uintptr // nyanjit-compiled C leaf by arity
+	// symbolic calls every callee by the symbol "leaf<arity>", a C leaf
+	// linked with the program (eBPF, whose calls are direct).
+	symbolic bool
 }
 
 type emitter struct {
@@ -1285,14 +1288,17 @@ func (em *emitter) stmt(s *Stmt) {
 		ar := len(args)
 		var r n.Value
 		var fn string
-		switch s.ck {
-		case 0:
+		switch {
+		case em.tg.symbolic:
+			r = b.CallC(b.Symbol(fmt.Sprintf("leaf%d", ar)), args...)
+			fn = fmt.Sprintf("b.CallC(b.Symbol(\"leaf%d\")", ar)
+		case s.ck == 0:
 			r = b.CallGo(b.ConstNative(uint64(em.tg.goFn[ar])), args...)
 			fn = fmt.Sprintf("b.CallGo(b.ConstNative(goCallee%d)", ar)
-		case 1:
+		case s.ck == 1:
 			r = b.CallC(b.ConstNative(uint64(em.tg.cbFn[ar])), args...)
 			fn = fmt.Sprintf("b.CallC(b.ConstNative(foreignCallback%d)", ar)
-		case 2:
+		default:
 			r = b.CallC(b.ConstNative(uint64(em.tg.nativeC[ar])), args...)
 			fn = fmt.Sprintf("b.CallC(b.ConstNative(nyanjitLeafC%d)", ar)
 		}

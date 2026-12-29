@@ -8,9 +8,14 @@ import (
 	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
-// PhysicalSize returns the encoded size of ins assembled at PC 0, or 0 when
-// the assembler rejects it there.
+// PhysicalSize returns the encoded size of ins, or 0 when the assembler
+// rejects it. A branch's target is a label or a PC whose reach depends on
+// layout, so it is sized with a near target in its place.
 func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int) int {
+	switch ins.Op {
+	case machine.OpJump, machine.OpJumpIf, machine.OpBranchZero, machine.OpBranchBit, machine.OpLoop:
+		ins.Imm = 64
+	}
 	a := sizing(stack, goHomes)
 	defer sizers.Put(a)
 	if machine.Visit(ins, a) != nil || a.Err() != nil {

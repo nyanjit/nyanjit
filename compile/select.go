@@ -713,7 +713,7 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 		if width == 64 {
 			return target.CanFoldBaseOffset(disp)
 		}
-		if target.Architecture() == "amd64" {
+		if target.Architecture() == "amd64" || target.Architecture() == "ebpf" {
 			return target.CanFoldBaseOffset(disp)
 		}
 		if target.Architecture() == "386" {

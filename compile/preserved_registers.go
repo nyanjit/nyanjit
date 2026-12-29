@@ -92,7 +92,9 @@ func unsavedPreservedWrites(t machineTarget, e machineEmitter, written *register
 // a call whose effect clobbers them marks written. A call's effect may not
 // clobber the general registers outside these banks (reservedClobbers).
 func preservedWrites(t machineTarget, written *registerWrites) []physReg {
-	if t.ABIFlavor() != abi.C {
+	if t.ABIFlavor() != abi.C || t.Architecture() == "ebpf" {
+		// An eBPF VM restores r6-r9 for the caller itself, so a function
+		// saves none of them.
 		return nil
 	}
 	effect, err := cachedCall(t.Architecture(), abi.FunctionCall, abi.C, 0, nil, 0)

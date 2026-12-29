@@ -80,6 +80,11 @@ func loopNops(arch string, n int) []byte {
 // out-of-line path that only that path branches to, is never a header; cold
 // may be nil.
 func reserveLoopPadding(stream *machine.Stream, labels []int, bound []bool, cold []bool, arch string, alignment int) (map[*byte]bool, error) {
+	if arch == "ebpf" {
+		// LoopAlignment is ignored on eBPF: a VM's dispatch does not depend
+		// on where an instruction is.
+		return nil, nil
+	}
 	code := stream.Instructions()
 	// Most functions have no backward targets. Avoid all layout buffers for them.
 	hasHeader, pc := false, 0

@@ -176,12 +176,12 @@ not listed here.
 
 | Opcode | Example | Bytes | Constraints |
 | --- | --- | --- | --- |
-| `OpSpill` | `A=1 Slot=0` | 8 | `stxdw [r10-8], r1` |
-| `OpSpill` | `A=1 Slot=63` | 8 | the last of the 512 bytes |
+| `OpSpill` | `A=1 Slot=0` | 8 | `stxdw [r10-512], r1`: slot n of an f-byte frame is at `r10 + 8n - f`, so slots ascend in memory; f is the last `OpFrameEnter`'s, and 512 before one |
+| `OpSpill` | `A=1 Slot=63` | 8 | the last of the 512 bytes, `[r10-8]` |
 | `OpSpill` | `A=1 Slot=64` | rejected | beyond the frame |
-| `OpReload` | `A=1 Slot=2` | 8 | `ldxdw r1, [r10-24]` |
-| `OpSlotAddress` | `A=1 Slot=1` | 16 | `mov r1, r10` + `add r1, -16` |
-| `OpFrameEnter` | `Imm=64` | 0 | the VM gives the frame |
+| `OpReload` | `A=1 Slot=2` | 8 | `ldxdw r1, [r10-496]` |
+| `OpSlotAddress` | `A=1 Slot=1` | 16 | `mov r1, r10` + `add r1, -504` |
+| `OpFrameEnter` | `Imm=64` | 0 | the VM gives the frame; later slots are addressed in its 64 bytes |
 | `OpFrameEnter` | `Imm=520` | rejected | beyond 512 bytes |
 | `OpFrameEnter` | `Imm=64 CallArea=8` | unsupported | no outgoing area: arguments are in registers |
 | `OpFrameLeave` | `Imm=64` | 0 | |
@@ -214,7 +214,7 @@ not listed here.
 | `OpCompareSet` | `A=1 B=2 C=3 Bits=64 Cond=Less` | 32 | A = 1 when B and C satisfy Cond, else 0 (`j<cond>`, `mov 0`, `ja`, `mov 1`); A may alias B or C |
 | `OpCompareSet` | `A=1 B=2 C=3 Bits=32 Cond=Greater` | 32 | 32-bit compares use JMP32 |
 | `OpCompareSet` | `A=1 B=2 C=3 Bits=16 Cond=Below` | 32 | narrower unsigned and equality conditions compare the zero-extended operands |
-| `OpCompareSet` | `A=1 B=2 C=3 Bits=8 Cond=Less` | rejected | signed 8- and 16-bit conditions are not taken |
+| `OpCompareSet` | `A=1 B=2 C=3 Bits=8 Cond=Less` | 72 | a signed 8- or 16-bit condition compares unsigned with the sign bits flipped: `r9 = B ^ sign`, C flipped in place and back on both paths; B and C must not be r9 |
 | `OpJump` | `Imm=16` | 8 | `ja`, ±32767 slots |
 | `OpJump` | `Imm=262144` | 8 | the farthest forward: 32767 slots |
 | `OpJump` | `Imm=262160` | rejected | out of reach |

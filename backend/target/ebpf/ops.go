@@ -154,14 +154,29 @@ func (e *ByteAssembler) BranchZero(reg backend.Register, bits uint8, nz bool, ta
 }
 
 // CompareSet emits dst = 1 when a and b satisfy condition at bits, else 0.
-// 32-bit compares use JMP32; narrower ones compare the zero-extended
-// operands, so signed 8- and 16-bit conditions are not taken.
+// 32-bit compares use JMP32. Narrower ones compare the zero-extended
+// operands; a signed 8- or 16-bit condition is the unsigned one on the
+// operands with their sign bit flipped, a copy of a in the scratch register
+// and b flipped in place and back on both paths.
 func (e *ByteAssembler) CompareSet(condition op.BranchCondition, bits uint8, dst, a, b backend.Register) {
 	if !e.require(int(condition) < len(jumpOps) && jumpOps[condition] != 0 && bits != 0 && validWidth(bits) && general(dst, a, b)) {
 		return
 	}
 	signed := condition >= op.BranchLess && condition <= op.BranchGreater
-	if !e.require(!signed || bits >= 32) {
+	if signed && bits < 32 {
+		if !e.require(unscratched(a, b)) {
+			return
+		}
+		flip := alu64K(aluXor, b, int32(1)<<(bits-1))
+		e.move(scratch, a)
+		e.emit(alu64K(aluXor, scratch, int32(1)<<(bits-1)))
+		e.emit(flip)
+		e.emit(insn{op: classJMP | jumpOps[unsignedCondition(condition)] | sourceX, dst: uint8(scratch), src: uint8(b), off: 3})
+		e.emit(flip)
+		e.emit(alu64K(aluMov, dst, 0))
+		e.emit(insn{op: classJMP | jmpJA, off: 2})
+		e.emit(flip)
+		e.emit(alu64K(aluMov, dst, 1))
 		return
 	}
 	class := uint8(classJMP)
@@ -172,6 +187,22 @@ func (e *ByteAssembler) CompareSet(condition op.BranchCondition, bits uint8, dst
 	e.emit(alu64K(aluMov, dst, 0))
 	e.emit(insn{op: classJMP | jmpJA, off: 1})
 	e.emit(alu64K(aluMov, dst, 1))
+}
+
+// unsignedCondition is the unsigned condition that orders as signed
+// condition does once both operands have their sign bit flipped.
+func unsignedCondition(condition op.BranchCondition) op.BranchCondition {
+	switch condition {
+	case op.BranchLess:
+		return op.BranchBelow
+	case op.BranchGreaterEqual:
+		return op.BranchAboveEqual
+	case op.BranchLessEqual:
+		return op.BranchBelowEqual
+	case op.BranchGreater:
+		return op.BranchAbove
+	}
+	return condition
 }
 
 // WordCarry emits OpCarryBit at 64 bits: A = 1 when B+C carries, or B-C
@@ -214,7 +245,7 @@ func (e *ByteAssembler) ReverseBytes(bits uint8, dst, src backend.Register) {
 
 // SlotAddress loads the address of a frame slot.
 func (e *ByteAssembler) SlotAddress(dst backend.Register, slot int) {
-	off, ok := slotOffset(slot)
+	off, ok := e.slotOffset(slot)
 	if !e.require(general(dst) && ok) {
 		return
 	}

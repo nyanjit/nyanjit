@@ -329,6 +329,16 @@ func (p CPUProfile) resolve(architecture string) (CPUProfile, error) {
 		default:
 			return CPUProfile{}, ErrInvalidSpec
 		}
+	case "ebpf":
+		// RFC 9669 cpu version 3; version 4 forms and real atomics are
+		// extensions.
+		if level == "" {
+			level = "v3"
+		}
+		if level != "v3" {
+			return CPUProfile{}, ErrInvalidSpec
+		}
+		allowed = []string{"v4", "atomics"}
 	case "ppc64le":
 		if level == "" {
 			level = "power8"

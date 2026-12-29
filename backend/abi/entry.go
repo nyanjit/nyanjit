@@ -51,6 +51,8 @@ func entryRegisters(architecture string, flavor Flavor) []string {
 		return []string{"X10", "X11", "X12", "X13", "X14", "X15", "X16", "X17"}
 	case "loong64":
 		return []string{"R4", "R5", "R6", "R7", "R8", "R9", "R10", "R11"}
+	case "ebpf":
+		return []string{"R1", "R2", "R3", "R4", "R5"}
 	}
 	return nil
 }

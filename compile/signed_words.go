@@ -73,7 +73,9 @@ func signedCallArguments(architecture string, ins *ir.Instruction) uint32 {
 // zero-extended: a Go entry, a Func.ZeroExtendedNarrow one, and any other
 // result.
 func entryResultExtension(options compileOptions, architecture string, registerBits uint8) uint8 {
-	if options.ABI != abi.C || options.ZeroExtendedNarrow || len(options.signature.Results) != 1 {
+	if options.ABI != abi.C || options.ZeroExtendedNarrow || len(options.signature.Results) != 1 || architecture == "ebpf" {
+		// eBPF has no psABI that extends: its narrow results stay
+		// zero-extended.
 		return 0
 	}
 	switch w := options.signature.Results[0]; {

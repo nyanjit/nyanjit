@@ -103,6 +103,9 @@ func (u *Unit) FaultTable() (FaultTable, error) {
 	if u.baseline != nil {
 		arch = u.baseline.architecture
 	}
+	if arch == "ebpf" {
+		return FaultTable{}, unsupportedf("a fault table on ebpf, which has no signals")
+	}
 	table := FaultTable{AddressRegister: faultAddressRegister(arch)}
 	if bu := u.baseline; bu != nil && bu.faults != nil {
 		table.Entries = make([]FaultEntry, 0, len(*bu.faults))

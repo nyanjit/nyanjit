@@ -65,6 +65,9 @@ func (u *Unit) FrameTable() (FrameTable, error) {
 	if u.baseline != nil {
 		arch = u.baseline.architecture
 	}
+	if arch == "ebpf" {
+		return FrameTable{}, unsupportedf("a frame table on ebpf, whose frames are the VM's")
+	}
 	if u.options.Stack != abi.StackPlatform && arch == "386" {
 		// Without a frame, 386 code borrows EBX, ESI and EDI around
 		// shifts and divisions, keeping their values in the workspace.

@@ -163,7 +163,7 @@ func memoPreservedRegistersKeyed(memo *tableMemo, t machineTarget) []physReg {
 // and immutable; call-clobber handling must not rescan the set for each name.
 var physicalRegistersByArchitecture = func() map[string]map[string]physReg {
 	result := make(map[string]map[string]physReg, 6)
-	for _, architecture := range []string{"386", "amd64", "arm64", "riscv64", "loong64", "ppc64le"} {
+	for _, architecture := range []string{"386", "amd64", "arm64", "riscv64", "loong64", "ppc64le", "ebpf"} {
 		target := newMachineTarget(compileOptions{Architecture: architecture})
 		var buffer [64]physReg
 		registers := target.PhysicalRegisters().AppendTo(buffer[:0])

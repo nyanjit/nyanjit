@@ -16,8 +16,11 @@ func MaxArguments() int {
 // MaxArgumentsFor returns the supported scalar entry and C call arity for
 // an architecture. Unknown architectures retain the Builder's eight-slot limit.
 func MaxArgumentsFor(architecture string) int {
-	if architecture == "amd64" {
+	switch architecture {
+	case "amd64":
 		return 6
+	case "ebpf":
+		return 5
 	}
 	return 8
 }
@@ -111,6 +114,8 @@ func PreflightCall(spec CallSpec) (CallEffect, error) {
 		effect, err = preflightLoong64Call(spec)
 	case "riscv64":
 		effect, err = preflightRISCV64Call(spec)
+	case "ebpf":
+		effect, err = preflightEBPFCall(spec)
 	case "ppc64le":
 		var profile PPC64Profile
 		profile, err = NewPPC64Profile(architecture, spec.ABI)

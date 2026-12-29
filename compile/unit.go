@@ -112,6 +112,11 @@ func Lower(t Target, program ir.Input, f Func) (*Unit, error) {
 	if err := checkHostPointerBits(program, architecturePointerBits(t.resolved().architecture)); err != nil {
 		return nil, err
 	}
+	if t.resolved().architecture == "ebpf" {
+		if err := checkEBPFLowering(program, f); err != nil {
+			return nil, err
+		}
+	}
 	if t.resolved().spec.Tier == TierBaseline {
 		u, _, err := lowerBaseline(t, program, f, true)
 		return u, err

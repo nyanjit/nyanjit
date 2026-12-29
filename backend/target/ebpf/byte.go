@@ -24,7 +24,8 @@ const (
 	// scratch is the one register expansions use; the allocator never
 	// assigns it.
 	scratch = r9
-	// framePointer addresses the frame: slot n is at -8*(n+1).
+	// framePointer addresses the frame from its top: slot n of a frame of
+	// f bytes is at 8*n - f, so slots ascend in memory as on every target.
 	framePointer = r10
 )
 
@@ -50,6 +51,11 @@ type ByteAssembler struct {
 	compareLeft, compareRight backend.Register
 	compareImm                bool
 	compareValue              int32
+
+	// frame is the size FrameEnter gave, which slots are addressed in;
+	// before one, the largest frame. Instructions are sized alone, so a
+	// slot's size never depends on it.
+	frame int
 }
 
 // NewByteAssembler returns an assembler for a frame on the platform stack.
@@ -507,17 +513,22 @@ func (e *ByteAssembler) CallSymbol(name string) {
 	e.emit(insn{op: classJMP | jmpCall, src: pseudoCall})
 }
 
-// slotOffset is the frame-pointer offset of slot.
-func slotOffset(slot int) (int16, bool) {
-	if slot < 0 || (slot+1)*8 > maxFrame {
+// slotOffset is the frame-pointer offset of slot: 8*slot - frame, with
+// the slot inside the frame.
+func (e *ByteAssembler) slotOffset(slot int) (int16, bool) {
+	frame := e.frame
+	if frame == 0 {
+		frame = maxFrame
+	}
+	if slot < 0 || (slot+1)*8 > frame {
 		return 0, false
 	}
-	return int16(-8 * (slot + 1)), true
+	return int16(8*slot - frame), true
 }
 
 // Spill stores src in a frame slot below r10.
 func (e *ByteAssembler) Spill(src backend.Register, slot int) {
-	off, ok := slotOffset(slot)
+	off, ok := e.slotOffset(slot)
 	if !e.require(general(src) && ok) {
 		return
 	}
@@ -526,7 +537,7 @@ func (e *ByteAssembler) Spill(src backend.Register, slot int) {
 
 // Reload loads a frame slot.
 func (e *ByteAssembler) Reload(dst backend.Register, slot int) {
-	off, ok := slotOffset(slot)
+	off, ok := e.slotOffset(slot)
 	if !e.require(general(dst) && ok) {
 		return
 	}
@@ -534,7 +545,12 @@ func (e *ByteAssembler) Reload(dst backend.Register, slot int) {
 }
 
 // FrameEnter and FrameLeave emit nothing: the frame below r10 is the VM's.
-func (e *ByteAssembler) FrameEnter(frame int) { e.require(frame >= 0 && frame <= maxFrame) }
+// FrameEnter sets the frame size slots are addressed in.
+func (e *ByteAssembler) FrameEnter(frame int) {
+	if e.require(frame >= 0 && frame <= maxFrame && frame%8 == 0) && frame != 0 {
+		e.frame = frame
+	}
+}
 func (e *ByteAssembler) FrameLeave(frame int) { e.require(frame >= 0 && frame <= maxFrame) }
 
 // Ret returns r0.

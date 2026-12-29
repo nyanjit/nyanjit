@@ -61,8 +61,10 @@ Not implemented. Anything exported beyond section 6 still needs approval.
   in the baseline tier. A vector float lane goes on to softfloat.
 - **Division:** unsigned division and remainder at `DivisionZero` are one
   instruction. `DivisionAllOnes` adds a guard. Signed division in v3 is
-  built from unsigned division with sign fix-ups (a selection fallback); v4
-  has `sdiv` and `smod`.
+  built from unsigned division with sign fix-ups; v4 has `sdiv` and `smod`.
+  As built (3b): the shared scalarizing legalizer expands it for eBPF
+  (`compile/ebpf_legalize.go`), the magnitudes dividing unsigned and the
+  sign applied branch-free, so both tiers get it.
 - **Narrow values:** ALU32 gives 32-bit operations their zero-extended
   form. 8- and 16-bit values are kept zero-extended. Sign extension in v3
   is a shift pair; v4 has `movsx` and the sign-extending loads.
@@ -70,7 +72,9 @@ Not implemented. Anything exported beyond section 6 still needs approval.
   already has them (masks from compares) are tried first.
 - **Multiply high, bit counts, rotations:** the existing selection
   fallbacks (`appendMulHighFallback`, `appendCountZerosFallback`,
-  `appendOnesCount`), plus shift-or rotations.
+  `appendOnesCount`), plus shift-or rotations. As built (3b): rotations by
+  a constant were shift pairs in selection already; rotations by a register
+  are expanded by the legalizer, with the count taken mod the width.
 - **Switch:** compare trees, never jump tables. The jump table minimums
   are forced out of reach on this target.
 - **Long branches:** v3 jumps reach 16 bits of instructions and has no long
@@ -85,7 +89,8 @@ Not implemented. Anything exported beyond section 6 still needs approval.
   - **Without an extension,** the target's execution model is
     single-threaded. Atomic operations, compare-and-swap, ordered loads and
     stores and fences become plain accesses (fences nothing). This is
-    documented as correct for one thread only, as bpfgen did.
+    documented as correct for one thread only, as bpfgen did. As built
+    (3b): the legalizer rewrites them before selection.
   - **With the CPU extension `"atomics"`,** they are real `BPF_ATOMIC`
     instructions at 32 and 64 bits. 8- and 16-bit ones become
     compare-and-swap loops on the containing aligned 32-bit word. Ordered
@@ -106,7 +111,9 @@ Not implemented. Anything exported beyond section 6 still needs approval.
   helper and a program array.
 - **Frames:** r10 is fixed, so there is no prologue that moves a stack
   pointer. Spills and stack areas get r10-relative slots within 512 bytes
-  per function, and more is `ErrBackendLimit` (nyanheft's aot retries with a
+  per function (as built in 3b: slot n of an f-byte frame is at
+  `r10 + 8n - f`, f from the last `OpFrameEnter`, so slots ascend in memory
+  and a stack area's address is its lowest slot, as on every target), and more is `ErrBackendLimit` (nyanheft's aot retries with a
   shorter block). Whether a call chain fits the VM's total is the
   consumer's question, so `Link` reports each function's frame. Nothing is
   saved in the prologue: r6-r9 are the VM's to keep.

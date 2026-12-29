@@ -46,6 +46,8 @@ func integerResults(architecture string) [2]string {
 		return [2]string{"R3", "R4"}
 	case "loong64":
 		return [2]string{"R4", "R5"}
+	case "ebpf":
+		return [2]string{"R0", ""}
 	}
 	return [2]string{}
 }

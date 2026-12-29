@@ -3417,8 +3417,14 @@ csel: a lead for if-conversion in the baseline engine.
   pipeline (journal "Direct calls in the SSA pipeline"). Step 3, the eBPF
   target: 3a, the encoder, `FORMS.md`, the test interpreter and the two
   relocations, landed 977d9e8 (journal "eBPF encoder, interpreter and
-  relocations"). Next: 3b, the optimized tier in `compile`. Open: check the
-  interpreter against rbpf where cargo exists.
+  relocations"). 3b, the optimized tier in `compile` (SSA pipeline, integer
+  code, early refusals), landed (journal "eBPF in the optimized tier").
+  Next: 3c, the baseline engine table, with `Stream` on eBPF; then 3d
+  (`RegionBits`, the `atomics` and `v4` extensions; the legalizer's plain
+  atomics must then depend on the extension) and 3e (`ebpf.Link`, the
+  softfloat pre-pass and generated functions, lifting the FP refusal in
+  `checkEBPFLowering`). Open: check the interpreter against rbpf where cargo
+  exists; run scenariofuzz programs on eBPF (the design's section 5).
 - [ ] Software floating point: proposal in
   `.agents/docs/softfloat-intrinsics-design.md`, not approved. Q0-Q6 need
   the user, Q1 being whether `OpFMA` on 386 and amd64 without FMA3 expands

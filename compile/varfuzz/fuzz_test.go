@@ -52,6 +52,24 @@ var (
 )
 
 func buildNativeLeaf(arity int) (uintptr, error) {
+	p, err := nativeLeafProgram(arity)
+	if err != nil {
+		return 0, err
+	}
+	c, err := n.Compile(p, compile.TargetSpec{}, compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}})
+	if err != nil {
+		return 0, err
+	}
+	keep = append(keep, c)
+	addr, err := c.EntryAddress()
+	if err != nil {
+		return 0, err
+	}
+	return addr, nil
+}
+
+// nativeLeafProgram is the C leaf of arity that calleeFormula describes.
+func nativeLeafProgram(arity int) (*ir.SealedProgram, error) {
 	b := n.NewBuilder()
 	var args []n.Value
 	for i := 0; i < arity; i++ {
@@ -74,20 +92,7 @@ func buildNativeLeaf(arity int) (uintptr, error) {
 	}
 	r = b.Xor(r, b.Xor(s1, s2))
 	b.Return(r)
-	p, err := b.Finish()
-	if err != nil {
-		return 0, err
-	}
-	c, err := n.Compile(p, compile.TargetSpec{}, compile.Func{ABI: abi.C, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}})
-	if err != nil {
-		return 0, err
-	}
-	keep = append(keep, c)
-	addr, err := c.EntryAddress()
-	if err != nil {
-		return 0, err
-	}
-	return addr, nil
+	return b.Finish()
 }
 
 func getTargets() (*Targets, error) {
