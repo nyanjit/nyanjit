@@ -3391,3 +3391,26 @@ csel: a lead for if-conversion in the baseline engine.
   session ran compile and varfuzz only. nyanjit-qemu's SKILL.md now lists
   the packages a gate runs.
 
+
+## 2026-12-29 — Frameless tails, WebAssembly and eBPF, software floating point
+
+- [x] arm64 tail-only functions without a frame at both tiers, in
+  `ContextForeign` too, with faulting accesses through the fault carrier
+  (NyanVM). Landed 2acf9bb (journal).
+- [ ] No fuzzer generates a tail-only C function, so the differential
+  cannot see the frameless path (875,650 identical rows at the landing).
+  Add a scenariofuzz shape: a `ContextForeign` C function that leaves only
+  through register tail calls, with faulting accesses whose handlers read
+  `FaultAddress`.
+- [ ] Port nyanheft's wasmgen and bpfgen into NyanJIT, each as its own
+  package reading `ir` (user, 2026-12-29), from nyanheft f862c89.
+  softfloat, legalize and irgen must be ported off nyanheft's `emit`, and
+  the dispatchers come with the packages. Send the proposed API to
+  nyanheft for comment, then to the user for approval; no export before
+  that.
+- [ ] Software floating point: proposal in
+  `.agents/docs/softfloat-intrinsics-design.md`, not approved. Q0-Q6 need
+  the user, Q1 being whether `OpFMA` on 386 and amd64 without FMA3 expands
+  in software instead of returning `ErrBackendLimit`. Native out-of-line
+  helpers (in-process calls, sharing across units, a light convention)
+  belong with the apartments step.
