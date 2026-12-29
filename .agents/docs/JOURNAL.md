@@ -16762,3 +16762,17 @@ Fix: in baseline mode the legalizer marks the instructions that end a `TermAcces
 Bug class and layers: neither the fault-range audit nor the execution tests combined faulting accesses with legalization; varfuzz never generates vectors; scenariofuzz's float32 programs did, but the gates run scenariofuzz on the host only, where arm64 and amd64 keep unaligned narrow accesses whole. Found while confirming the faulting-atomics work under QEMU (TODO: add scenariofuzz to the QEMU gate).
 
 Tests, each shown to fail without its half: `TestFaultAccessNarrowLegalized` (compile: six targets, TierOptimized for arm64 and riscv64, both byte orders, loads and stores, 16 and 32 bits; 48 of its 64 cases fail without the fix); `TestFaultAccessNarrowStreams` (root: six targets, both tiers, sealed and streamed; 24 failures without the fix, 6 with only the whole-program half, the TierOptimized Streams); the real-fault case `legalized` in `TestFaultAccess` (an unaligned load crossing into the guard page after a vector splat). Passing natively and under QEMU on amd64, 386, riscv64, loong64 and ppc64le, with scenariofuzz's fault tests, and in the allocation-check build.
+
+## 2026-12-29 — Callee-saved clean loop entries, rejected
+
+d862a7f's clean loop entry stores a part that a loop with calls never sets at the loop's entry, so its calls drop it rather than store it each iteration. Where the allocator then keeps the part in a free callee-saved register across the calls, the store (and the slot, if new) is wasted: 6 of that landing's `C/Plat128` flips. In scope 39147 on arm64 the part, in X0, is moved to X27 before each call and back on the back edge, and its home is never read.
+
+Tried in `.agents-workspace/tmp/ce-20261229`, against main 16c8d65: at a clean entry, the part enters in a free callee-saved register (already-used ones first) and is not stored.
+- As is: arm64 120 functions change, -208 stack accesses, -455 instructions; amd64 311 functions, -793 and -1,756; but `sqlite3_str_vappendf` +38 stack accesses on amd64 (its dispatch loop's other values lost the callee-saved registers they took at the calls).
+- A, only parts the loop reads: arm64 -149 / -289 (worst +4), amd64 -683 / -1,502, `sqlite3_str_vappendf` still +38.
+- B, also leaving one callee-saved register free: no change at all on arm64, where pins hold most of them; amd64 `sqlite3_str_vappendf` +61. Rejected.
+- C, A and not in loops with a wide dispatch (as loadCarried): arm64 65 functions, -149 / -289; amd64 277 functions, -700 / -1,167 (`ZSTD_decompressSequences_body` -16), worst `updateAccumulator` +21.
+
+C measured: arm64 SQLite speedtest1 retires 0.06% more instructions (10,184.6M to 10,190.3M, twice), with no prologue saves added; amd64 on vienne (pads 0/16/32/48, minimum of three, load 1.2 to 3), against main's code: zstd decompression +1.97% and compression +1.82%, lz4 fast and HC decompression +1.76% and +1.39%, all slower at all four pads; lz4 fast compression -0.46%, SQLite +0.10%, zlib within 0.2%. The differential (scope 39000-40500, varfuzz 42000-44000) has 13,191 listing differences and 6 flips, all `C/Plat128` frame budgets (4 to OK, 2 to ERR); scope 39147 arm64 stays ERR, because its part is not read in the loop.
+
+Not adopted: static stack-access counts were the wrong guide here, and the decoders lose. The arm64 case is an eviction question (a clean part the loop never reads should be dropped at a call, not moved to a callee-saved register and back), left in TODO.

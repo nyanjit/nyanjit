@@ -3368,6 +3368,12 @@ csel: a lead for if-conversion in the baseline engine.
   exceed the 128-byte budget of `C/Plat128` (for example scope 39147
   arm64, frame 128 to 144). Store on entry only for parts the loop's
   calls will evict, if tight stack budgets matter to a consumer.
+  2026-12-29: entering such parts in a free callee-saved register instead
+  (journal "Callee-saved clean loop entries, rejected") cut static stack
+  accesses but made amd64 zstd and lz4 decompression about 2% slower;
+  not adopted. The arm64 case (scope 39147) is a part the loop never
+  reads, which the calls move to a callee-saved register and back on
+  every iteration instead of dropping it: an eviction rule, untried.
 
 ## 2026-12-28 — Faulting accesses
 
