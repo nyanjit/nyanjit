@@ -414,3 +414,80 @@ func (e *baselineEngine) lowerFaultAddress(i uint32, r *bRec) {
 	e.put(bPhys{k: pkReload, w: r.bits, a: dst, imm: uint64(e.faultSlot())})
 	e.defined(i)
 }
+
+// faultCarrierDirect hands each handler the fault address in the carrier
+// register itself on arm64, where the carrier is the transit register X16:
+// when every stub that saves the carrier in the fault slot then moves only
+// registers other than it before its jump, and every reload of the slot is
+// the first record of its block (an OpFaultAddress, which only fault edges
+// enter, checkFaults), the saves go, the reloads become moves from the
+// carrier, and the slot is freed. Without the slot a call-free function
+// may need no frame at all (arm64LeafTails). It runs before the frame is
+// laid out.
+func (e *baselineEngine) faultCarrierDirect() {
+	a := &e.alloc
+	if e.archID != archARM64 || e.fault.slot < 0 || e.options.Harden {
+		return
+	}
+	carrier, slot := e.faultCarrier(), uint64(e.fault.slot)
+	stubs := a.stubs
+	for i := 0; i < len(stubs); i++ {
+		p := &stubs[i]
+		switch {
+		case p.k == pkSpill && p.a == carrier && p.imm == slot:
+			// The stub's moves up to its jump keep the carrier.
+			for j := i + 1; ; j++ {
+				if j == len(stubs) {
+					return
+				}
+				q := &stubs[j]
+				if q.k == pkJump {
+					break
+				}
+				switch q.k {
+				case pkMove:
+					if q.a == carrier || q.b == carrier {
+						return
+					}
+				case pkConst:
+					// An FP register's constant is built in X16.
+					if q.a == carrier || q.a >= fpBase {
+						return
+					}
+				default:
+					return
+				}
+			}
+		case (p.k == pkSpill || p.k == pkReload) && p.imm == slot:
+			return
+		}
+	}
+	body := a.main[a.reserve:]
+	reloads := a.stack[:0]
+	for i := range body {
+		if p := &body[i]; (p.k == pkReload || p.k == pkSpill) && p.imm == slot {
+			if p.k == pkSpill || i == 0 || body[i-1].k != pkLabel || p.a >= fpBase {
+				return
+			}
+			reloads = append(reloads, int32(i))
+		}
+	}
+	a.stack = reloads[:0]
+	out := stubs[:0]
+	for _, p := range stubs {
+		if p.k == pkSpill && p.a == carrier && p.imm == slot {
+			continue
+		}
+		out = append(out, p)
+	}
+	a.stubs = out
+	for _, i := range reloads {
+		p := &body[i]
+		*p = bPhys{k: pkMove, w: e.ptrBits, a: p.a, b: carrier}
+		p.sz = uint8(e.arch.size(e, p))
+	}
+	if e.fault.slot == a.nslots-1 {
+		a.nslots--
+	}
+	e.fault.slot = -1
+}

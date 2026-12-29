@@ -67,8 +67,8 @@ func TestLeafTailListing(t *testing.T) {
 			t.Log(l)
 			if m == "foreign" && (runtime.GOOS != "linux" || runtime.GOARCH != "arm64") {
 				// A foreign template is emitted only for the host.
-				if u.Report().StackBytes() == 0 {
-					t.Fatal("missing frame")
+				if u.Report().StackBytes() != 0 {
+					t.Fatal("frame kept")
 				}
 				return
 			}
@@ -81,9 +81,16 @@ func TestLeafTailListing(t *testing.T) {
 				t.Fatal(err)
 			}
 			r := u.Report()
-			if m != "direct" && m != "indirect" && m != "mixed" && m != "twotails" {
+			switch m {
+			case "harden", "call", "frame":
 				if r.StackBytes() == 0 {
 					t.Fatal("missing frame")
+				}
+				return
+			case "foreign", "fault":
+				// A foreign entry and a faulting access leave the frame out too.
+				if r.StackBytes() != 0 || len(ft.Rows) != 1 || ft.Rows[0].CFAOffset != 0 {
+					t.Fatal("frame kept:", ft, r)
 				}
 				return
 			}
@@ -97,7 +104,8 @@ func TestLeafTailListing(t *testing.T) {
 			}
 			rel := a.Relocations()
 			if m == "indirect" {
-				if len(rel) != 0 || !strings.Contains(l, "br X16") {
+				// A frameless tail branches through the target's register.
+				if len(rel) != 0 || !strings.Contains(l, "br X") {
 					t.Fatal(rel)
 				}
 			} else if len(rel) == 0 || rel[0].Encoding != machine.RelocARM64Branch26 || m == "twotails" && len(rel) != 2 {
@@ -109,7 +117,8 @@ func TestLeafTailListing(t *testing.T) {
 				t.Fatal(err)
 			}
 			br := base.Report()
-			if br.StackBytes() == 0 || !slices.Equal(r.ClobberedRegisters(), br.ClobberedRegisters()) || !slices.Equal(r.ClobberedFPRegisters(), br.ClobberedFPRegisters()) || r.FlagsClobbered() != br.FlagsClobbered() {
+			// The baseline tier leaves the frame out as well.
+			if br.StackBytes() != 0 || !slices.Equal(r.ClobberedRegisters(), br.ClobberedRegisters()) || !slices.Equal(r.ClobberedFPRegisters(), br.ClobberedFPRegisters()) || r.FlagsClobbered() != br.FlagsClobbered() {
 				t.Fatal(r, br)
 			}
 		})

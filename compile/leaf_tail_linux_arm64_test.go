@@ -76,7 +76,8 @@ func TestLeafTailNative(t *testing.T) {
 			a := template(u)
 			rel := a.Relocations()
 			if name == "indirect" {
-				if len(rel) != 0 || !strings.Contains(listing, "br X16") {
+				// A frameless tail branches through the target's register.
+				if len(rel) != 0 || !strings.Contains(listing, "br X") {
 					t.Fatal(listing)
 				}
 			} else if len(rel) != 1 || rel[0].Encoding != machine.RelocARM64Branch26 || rel[0].Symbol != "sink" {

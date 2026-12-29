@@ -4476,6 +4476,9 @@ func (e *baselineEngine) def(i uint32, bank uint8, lock uint64) int8 {
 		}
 	} else if next == blk.end && blk.term == ir.TermReturn && blk.result == i && bank == bankGP {
 		hint = e.m.results[0]
+	} else if next == blk.end && blk.term == ir.TermTailCall && bank == bankGP && e.archID == archARM64 && !(e.hasCall && e.liveAcrossCall(i)) {
+		// A value live across a call keeps its callee-saved preference.
+		hint = e.tailArgHint(blk, i)
 	}
 	r := e.allocReg(bank, lock|e.vectorLock(i), hint, e.hasCall && e.liveAcrossCall(i))
 	e.bind(i, r)

@@ -21,6 +21,7 @@ type arm64BaselineArch struct{}
 // arm64Encoder is the method set the baseline uses from both arm64
 // assemblers.
 type arm64Encoder interface {
+	Control(machine.Instruction) error
 	Vector(machine.Instruction) error
 	SetPC(int)
 	AssembledSize() int
@@ -774,6 +775,9 @@ func arm64EncodeOne(e *baselineEngine, a arm64Encoder, p *bPhys, pc int, labels 
 		if p.sub == arm64DirectTail {
 			return a.TailCall(machine.Instruction{Op: machine.OpTailCall, Symbol: e.symbols[p.imm-1]})
 		}
+		if p.sub == arm64RegisterTail {
+			return a.Control(machine.Instruction{Op: machine.OpJumpRegister, A: breg(p.a)})
+		}
 		if p.sub != 0 {
 			a.TailCallRecord(int(p.imm))
 			return nil
@@ -1248,6 +1252,10 @@ func (arm64BaselineArch) jumpTableRegisters(e *baselineEngine, sel int8) (int8, 
 }
 
 const arm64DirectTail = 0xff // pkTailCall after a separate frame leave, imm is the symbol index + 1
+
+// arm64RegisterTail is a frameless function's tail call through the
+// register a, which holds its target (arm64LeafTails): BR Xa.
+const arm64RegisterTail = 0xfe
 
 // Factor scale as (2^n +/- 1) << k. Prefer subtraction for 3.
 // A shift by 64 cannot be encoded, including when odd+1 wraps.

@@ -222,6 +222,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 		return nil, s.takeSizeError("an operation")
 	}
 	e.resolveDeclarationStores()
+	e.faultCarrierDirect()
 	// The register asyncPreempt clobbers counts as written: a C entry
 	// saves and restores it (async_safe.go).
 	a.used |= e.asyncClobbers()
@@ -1525,12 +1526,30 @@ func (e *baselineEngine) wrapColdCalls(pro []bPhys, spare *[]bPhys) []bPhys {
 // place. The target and argument permutation is already complete here.
 func (e *baselineEngine) arm64LeafTails(saved uint64) bool {
 	a := &e.alloc
-	// Safety: only external AAPCS64 code without other frame users.
-	if !e.optimizeARM64() || !e.frameRecord || e.f.Context != ContextExternal || e.f.ABI != abi.C ||
-		e.hasCall || e.hasGoCall || e.hasSyscall || e.frameValues || e.fault.any ||
+	// Safety: only external or foreign AAPCS64 code without other frame
+	// users. A faulting access needs no frame once its handler takes the
+	// fault address from the carrier (faultCarrierDirect): every PC that may
+	// fault then has the same, frameless, state.
+	if e.archID != archARM64 || e.options.Harden || !e.frameRecord || e.f.Context != ContextExternal && e.f.Context != ContextForeign || e.f.ABI != abi.C ||
+		e.hasCall || e.hasGoCall || e.hasSyscall || e.frameValues || e.fault.slot >= 0 ||
 		e.async || e.checkpoints || e.hasTable || len(e.scopes) != 1 || len(e.params) > 8 ||
-		saved != 0 || a.nslots != e.stack.first || len(e.stack.areas) != 0 || len(a.stubs) != 0 || len(a.tails) == 0 {
+		saved != 0 || a.nslots != e.stack.first || len(e.stack.areas) != 0 || len(a.tails) == 0 {
 		return false
+	}
+	// Stubs (fault and branch edges) run frameless too: only moves,
+	// constants and their jumps, none to a dropped tail label.
+	for _, p := range a.stubs {
+		switch p.k {
+		case pkLabel, pkMove, pkConst:
+		case pkJump:
+			for _, tail := range a.tails {
+				if p.imm == uint64(tail.label) {
+					return false
+				}
+			}
+		default:
+			return false
+		}
 	}
 	// Cost: bound the per-branch search for the shared tail labels.
 	if len(a.tails) > 16 {
@@ -1561,6 +1580,7 @@ func (e *baselineEngine) arm64LeafTails(saved uint64) bool {
 			return false
 		}
 	}
+	var drop []int
 	for i, p := range body {
 		if p.k != pkJump {
 			continue
@@ -1572,12 +1592,53 @@ func (e *baselineEngine) arm64LeafTails(saved uint64) bool {
 			q := bPhys{k: pkTailCall, sz: 4}
 			if tail.symbol != 0 {
 				q.sub, q.imm = arm64DirectTail, tail.symbol
+			} else if j := arm64TailTarget(body, i); j >= 0 {
+				// Branch through the target's own register: nothing
+				// restores registers or leaves a frame before it.
+				q.sub, q.a = arm64RegisterTail, body[j].b
+				drop = append(drop, j)
 			}
 			body[i] = q
 			break
 		}
 	}
+	if len(drop) != 0 {
+		out := body[:0]
+		for i, p := range body {
+			if len(drop) != 0 && drop[0] == i {
+				drop = drop[1:]
+				continue
+			}
+			out = append(out, p)
+		}
+		a.main = a.main[:a.reserve+len(out)]
+	}
 	return true
+}
+
+// arm64TailTarget returns the index of the move that places the target of
+// the tail call jumping at body[i] in the call-target register X16, when
+// the moves after it up to the jump leave both its source and X16 alone,
+// or -1.
+func arm64TailTarget(body []bPhys, i int) int {
+	for j := i - 1; j >= 0; j-- {
+		p := &body[j]
+		if p.k != pkMove && p.k != pkConst {
+			return -1
+		}
+		if p.k == pkMove && p.a == arm64X16 {
+			if p.b < 0 || p.b >= fpBase || p.b == arm64X16 {
+				return -1
+			}
+			for k := j + 1; k < i; k++ {
+				if q := &body[k]; q.a == p.b || q.a == arm64X16 || q.k == pkMove && q.b == arm64X16 {
+					return -1
+				}
+			}
+			return j
+		}
+	}
+	return -1
 }
 
 // Check the final stream, including any labels introduced by exit layout.

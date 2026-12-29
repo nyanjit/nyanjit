@@ -1,6 +1,9 @@
 package compile
 
 import (
+	"math/bits"
+	"slices"
+
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/backend/machine"
 	"github.com/nyanjit/nyanjit/ir"
@@ -191,4 +194,37 @@ func (e *baselineEngine) tailEpilogue(label uint64) bool {
 		}
 	}
 	return false
+}
+
+// tailArgHint returns the register to define v in when its next use is
+// block blk's tail call, so that it needs no move there: for a general
+// argument, the C convention's argument register (e.m.params, in order);
+// for the target, a free caller-saved register that takes no argument, which
+// a frameless function branches through (arm64LeafTails). Otherwise noReg.
+func (e *baselineEngine) tailArgHint(blk *bBlock, v uint32) int8 {
+	args := e.args[blk.argStart : blk.argStart+blk.nArgs]
+	if args[0] == v && !slices.Contains(args[1:], v) {
+		free := e.alloc.free & e.m.allocatable &^ e.m.saved &^ e.alloc.pinned & bankMask(bankGP)
+		for _, r := range e.m.params {
+			free &^= regBit(r)
+		}
+		if free != 0 {
+			return int8(bits.TrailingZeros64(free))
+		}
+		return noReg
+	}
+	gp := 0
+	for _, x := range args[1:] {
+		if e.defFP(x) || e.isVector(x) {
+			continue
+		}
+		if x == v {
+			if gp < len(e.m.params) {
+				return e.m.params[gp]
+			}
+			return noReg
+		}
+		gp++
+	}
+	return noReg
 }

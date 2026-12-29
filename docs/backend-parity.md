@@ -147,11 +147,17 @@ and at most one call on each path. Hardening, frame observers and fault
 handlers retain the ordinary prologue. Use `Unit.FrameTable` to locate
 the transitions at instruction boundaries.
 
-An optimized arm64 external C function whose only calls are register-only
-scalar tail calls can also omit the record entirely if it has no other
-frame users. Argument moves precede the final branch. A path that returns
-normally still executes a return. Call reporting and the scalar result
-contract are unchanged.
+An arm64 C function in `ContextForeign` or `ContextExternal`, at either
+tier and not hardened, whose only calls are register-only scalar tail calls
+can also omit the record entirely if it has no other frame users: no
+callee-saved register, spill slot or stack area, no frame observer or
+table, at most 16 tail exits. Faulting accesses do not count as frame users
+when each handler reads the fault address first and its fault edge's moves
+leave X16 alone: the handler then takes the address from X16, the fault
+table's carrier, instead of through a slot. Argument moves precede the final
+branch, which goes through the register that holds the target when no
+argument move overwrites it. A path that returns normally still executes a
+return. Call reporting and the scalar result contract are unchanged.
 
 Go-ABI and Go-managed frames keep Go's layout,
 which saves X29 below SP; Linux arm64 has no red zone, so a signal handled on
