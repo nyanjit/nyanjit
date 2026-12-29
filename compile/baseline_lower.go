@@ -219,6 +219,10 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 	case bOpBlind, bOpBlindScaled, bOpBlindShift:
 		return e.lowerBlinded(i, r, k)
 	case ir.OpStackAddress:
+		if e.regionEntry() != 0 && !e.stackAddressUnused(i) {
+			// Masked, it would address the region (ebpf_region.go).
+			return baselineUnsupported("ebpf: a stack area's address used as a value under RegionBits, at value %d", i)
+		}
 		e.lowerStackAddress(i, r)
 		return nil
 	case ir.OpReturnAddress, ir.OpFrameAddress:
@@ -498,6 +502,9 @@ func (e *baselineEngine) callEffect(i uint32, r *bRec) (abi.CallEffect, error) {
 	effect, err := baselineCall(e.target.architecture, kind, flavor, int(r.n)-1, floats)
 	if multi != nil && err == nil {
 		effect, err = e.multiCallEffect(r, kind, flavor, floats, multi)
+	}
+	if err == nil && e.regionEntry() != 0 && kind == abi.FunctionCall {
+		effect, err = e.ebpfRegionCall(r, effect)
 	}
 	if err != nil {
 		return effect, err

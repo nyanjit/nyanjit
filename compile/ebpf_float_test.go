@@ -19,10 +19,16 @@ import (
 // call.
 func ebpfLinked(t *testing.T, path ebpfPath, functions ...ebpfFunc) []byte {
 	t.Helper()
-	target := path.target(t)
+	return ebpfLinkedWith(t, path.target(t), ebpfFuncOptions(), nil, functions...)
+}
+
+// ebpfLinkedWith is ebpfLinked on target with the Func options f, and
+// bindings for the symbols that are not functions.
+func ebpfLinkedWith(t *testing.T, target compile.Target, f compile.Func, bindings map[string]uint64, functions ...ebpfFunc) []byte {
+	t.Helper()
 	var link []targetebpf.LinkFunction
 	for _, fn := range functions {
-		u, err := compile.Lower(target, fn.program, ebpfFuncOptions())
+		u, err := compile.Lower(target, fn.program, f)
 		if err != nil {
 			t.Fatalf("%s: %v", fn.name, err)
 		}
@@ -47,7 +53,7 @@ func ebpfLinked(t *testing.T, path ebpfPath, functions ...ebpfFunc) []byte {
 		}
 		link = append(link, targetebpf.LinkFunction{Name: fn.name, Code: code, Relocations: tpl.Relocations(), StackBytes: u.Report().StackBytes()})
 	}
-	p, err := targetebpf.Link(link, nil)
+	p, err := targetebpf.Link(link, bindings)
 	if err != nil {
 		t.Fatal(err)
 	}

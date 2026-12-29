@@ -43,13 +43,23 @@ type ebpfFunc struct {
 // ebpfPath is one way a function becomes eBPF code: the baseline tier, the
 // optimized tier on the baseline engine, and the optimized tier through the
 // SSA pipeline (compile.WithSSAPipeline).
+//
+// A path may also give the Target a RegionBits and CPU extensions (with).
 type ebpfPath struct {
-	name string
-	tier compile.Tier
-	ssa  bool
+	name       string
+	tier       compile.Tier
+	ssa        bool
+	region     uint8
+	extensions []string
 }
 
-var ebpfPaths = []ebpfPath{{"baseline", compile.TierBaseline, false}, {"engine", compile.TierOptimized, false}, {"ssa", compile.TierOptimized, true}}
+var ebpfPaths = []ebpfPath{{name: "baseline", tier: compile.TierBaseline}, {name: "engine", tier: compile.TierOptimized}, {name: "ssa", tier: compile.TierOptimized, ssa: true}}
+
+// with is the path with RegionBits region and the CPU extensions.
+func (p ebpfPath) with(region uint8, extensions ...string) ebpfPath {
+	p.region, p.extensions = region, extensions
+	return p
+}
 
 // begin makes the rest of t lower as the path does. Tests that use it must
 // not run in parallel.
@@ -62,7 +72,7 @@ func (p ebpfPath) begin(t *testing.T) {
 // target is the path's eBPF Target.
 func (p ebpfPath) target(t *testing.T) compile.Target {
 	t.Helper()
-	target, err := compile.NewTarget(compile.TargetSpec{Architecture: "ebpf", Tier: p.tier})
+	target, err := compile.NewTarget(compile.TargetSpec{Architecture: "ebpf", Tier: p.tier, RegionBits: p.region, CPU: abi.CPUProfile{Extensions: p.extensions}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,10 +211,7 @@ var ebpfPatterns = []uint64{0, 1, 2, 3, 7, 0x7f, 0x80, 0xff, 0x7fff, 0x8000, 0xf
 // TestEBPFOperations lowers each integer operation at each width for eBPF
 // and compares the interpreter's result with irinterp's.
 func TestEBPFOperations(t *testing.T) {
-	type operation struct {
-		name  string
-		build func(b *n.Builder, x, y n.Value) n.Value
-	}
+	type operation = ebpfOperation
 	binary := func(name string, f func(b *n.Builder, x, y n.Value) n.Value) operation {
 		return operation{name, f}
 	}
@@ -263,51 +270,71 @@ func TestEBPFOperations(t *testing.T) {
 			return b.PredicateValue(b.CompareImmediate(x, c, 5), uint8(x.Bits()))
 		}})
 	}
-	for _, path := range ebpfPaths {
-		for _, bits := range []uint8{8, 16, 32, 64} {
-			for _, o := range operations {
-				t.Run(fmt.Sprintf("%s/%d/%s", path.name, bits, o.name), func(t *testing.T) {
-					path.begin(t)
-					build := func(b *n.Builder) {
-						x, y := b.ParamBits(bits), b.ParamBits(bits)
-						b.Return(b.CastUnsigned(o.build(b, x, y), 64))
-					}
-					b := n.NewBuilder()
-					build(b)
-					p, err := b.Finish()
-					if err != nil {
-						t.Skip(err)
-					}
-					// The optimized tier hands the minimum and maximum,
-					// which the vector legalizer expands, to SSA.
-					code := ebpfProgramWith(t, path, ebpfFuncOptions(), o.name == "mins" || o.name == "maxu", ebpfFunc{"entry", p})
-					// A Stream of the same function gives the same code.
-					want, err := compile.Lower(path.target(t), p, ebpfFuncOptions())
-					if err != nil {
-						t.Fatal(err)
-					}
-					u, err := ebpfStream(t, path, ebpfFuncOptions(), build)
-					if err != nil {
-						t.Fatalf("Stream: %v", err)
-					}
-					ebpfSameCode(t, u, want)
-					failures := 0
-					for _, xv := range ebpfPatterns {
-						for _, yv := range ebpfPatterns {
-							xv, yv := xv&(^uint64(0)>>(64-bits)), yv&(^uint64(0)>>(64-bits))
-							want, err := irinterp.Run(p, []uint64{xv, yv}, nil)
-							if err != nil {
-								continue
-							}
-							got, err := runVM(code, 0, [5]uint64{xv, yv}, nil, 1<<20)
-							if (err != nil || got != want.Lo) && failures < 4 {
-								failures++
-								t.Errorf("%#x, %#x: got %#x (%v), want %#x", xv, yv, got, err, want.Lo)
-							}
+	for _, cpu := range ebpfCPUs {
+		for _, path := range ebpfPaths {
+			path := path.with(0, cpu...)
+			ebpfOperationsAlong(t, path, operations)
+		}
+	}
+}
+
+// ebpfOperation is one TestEBPFOperations operation.
+type ebpfOperation struct {
+	name  string
+	build func(b *n.Builder, x, y n.Value) n.Value
+}
+
+// ebpfOperationsAlong runs operations at each width along path, checking
+// that the code uses only the forms of path's CPU and, with "v4", sdiv and
+// smod for signed division at 32 and 64 bits.
+func ebpfOperationsAlong(t *testing.T, path ebpfPath, operations []ebpfOperation) {
+	for _, bits := range []uint8{8, 16, 32, 64} {
+		for _, o := range operations {
+			t.Run(fmt.Sprintf("%s/%s/%d/%s", ebpfCPUName(path.extensions), path.name, bits, o.name), func(t *testing.T) {
+				path.begin(t)
+				build := func(b *n.Builder) {
+					x, y := b.ParamBits(bits), b.ParamBits(bits)
+					b.Return(b.CastUnsigned(o.build(b, x, y), 64))
+				}
+				b := n.NewBuilder()
+				build(b)
+				p, err := b.Finish()
+				if err != nil {
+					t.Skip(err)
+				}
+				// The optimized tier hands the minimum and maximum,
+				// which the vector legalizer expands, to SSA.
+				code := ebpfProgramWith(t, path, ebpfFuncOptions(), o.name == "mins" || o.name == "maxu", ebpfFunc{"entry", p})
+				forms := ebpfCheckForms(t, code, path.extensions)
+				if signed := strings.HasPrefix(o.name, "divs") || strings.HasPrefix(o.name, "rems"); signed && bits >= 32 && path.has("v4") && forms.sdiv+forms.smod == 0 {
+					t.Errorf("no sdiv or smod with v4")
+				}
+				// A Stream of the same function gives the same code.
+				want, err := compile.Lower(path.target(t), p, ebpfFuncOptions())
+				if err != nil {
+					t.Fatal(err)
+				}
+				u, err := ebpfStream(t, path, ebpfFuncOptions(), build)
+				if err != nil {
+					t.Fatalf("Stream: %v", err)
+				}
+				ebpfSameCode(t, u, want)
+				failures := 0
+				for _, xv := range ebpfPatterns {
+					for _, yv := range ebpfPatterns {
+						xv, yv := xv&(^uint64(0)>>(64-bits)), yv&(^uint64(0)>>(64-bits))
+						want, err := irinterp.Run(p, []uint64{xv, yv}, nil)
+						if err != nil {
+							continue
+						}
+						got, err := runVM(code, 0, [5]uint64{xv, yv}, nil, 1<<20)
+						if (err != nil || got != want.Lo) && failures < 4 {
+							failures++
+							t.Errorf("%#x, %#x: got %#x (%v), want %#x", xv, yv, got, err, want.Lo)
 						}
 					}
-				})
-			}
+				}
+			})
 		}
 	}
 }

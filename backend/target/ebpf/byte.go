@@ -54,6 +54,9 @@ type ByteAssembler struct {
 	compareImm                bool
 	compareValue              int32
 
+	// signed makes the load memory emits sign-extending (NarrowMemory).
+	signed bool
+
 	// frame is the size FrameEnter gave, which slots are addressed in;
 	// before one, the largest frame. Instructions are sized alone, so a
 	// slot's size never depends on it.
@@ -417,7 +420,11 @@ func (e *ByteAssembler) memory(store bool, size uint8, reg, base backend.Registe
 		e.emit(insn{op: classSTX | modeMEM | size, dst: uint8(base), src: uint8(reg), off: off})
 		return
 	}
-	e.emit(insn{op: classLDX | modeMEM | size, dst: uint8(reg), src: uint8(base), off: off})
+	mode := uint8(modeMEM)
+	if e.signed {
+		mode = modeMEMSX
+	}
+	e.emit(insn{op: classLDX | mode | size, dst: uint8(reg), src: uint8(base), off: off})
 }
 
 // access emits an access at base+disp. A displacement beyond 16 bits is
@@ -616,20 +623,49 @@ func (e *ByteAssembler) branchOffset(target int) (int16, bool) {
 	return int16(d / 8), true
 }
 
-// JumpForm is Jump; cpu v3 has no long form.
-func (e *ByteAssembler) JumpForm(target int, long bool) {
-	if !e.require(!long) {
-		return
+// longOffset is the 32-bit instruction offset of target from the slot
+// after a gotol that follows skip slots at here.
+func (e *ByteAssembler) longOffset(target, skip int) (int32, bool) {
+	d := int64(target) - int64(e.here()+8*(skip+1))
+	if target < 0 || target%8 != 0 || d/8 != int64(int32(d/8)) {
+		return 0, false
 	}
-	e.Jump(target)
+	return int32(d / 8), true
 }
 
-// JumpIfRange is JumpIf; cpu v3 has no long or far form.
-func (e *ByteAssembler) JumpIfRange(condition op.BranchCondition, target int, long, far bool) {
-	if !e.require(!long && !far) {
+// JumpForm is Jump, or with long the cpu v4 gotol, which reaches 32 bits of
+// instructions.
+func (e *ByteAssembler) JumpForm(target int, long bool) {
+	if !long {
+		e.Jump(target)
 		return
 	}
-	e.JumpIf(condition, target)
+	off, ok := e.longOffset(target, 0)
+	if !e.require(ok) {
+		return
+	}
+	e.emit(insn{op: classJMP32 | jmpJA, imm: off})
+}
+
+// JumpIfRange is JumpIf, or with long the inverted condition over a gotol
+// (cpu v4). There is no far form.
+func (e *ByteAssembler) JumpIfRange(condition op.BranchCondition, target int, long, far bool) {
+	if !e.require(!far) {
+		return
+	}
+	if !long {
+		e.JumpIf(condition, target)
+		return
+	}
+	if !e.require(int(condition) < len(jumpOps) && jumpOps[condition^1] != 0 && (condition == op.BranchEqual || jumpOps[condition] != 0)) {
+		return
+	}
+	off, ok := e.longOffset(target, 1)
+	if !e.require(ok) {
+		return
+	}
+	e.emit(e.compareBranch(condition^1, 1))
+	e.emit(insn{op: classJMP32 | jmpJA, imm: off})
 }
 
 // Jump branches to target, within 16 bits of instructions.
@@ -650,6 +686,11 @@ func (e *ByteAssembler) JumpIf(condition op.BranchCondition, target int) {
 	if !e.require(ok) {
 		return
 	}
+	e.emit(e.compareBranch(condition, off))
+}
+
+// compareBranch is the conditional branch by off on the recorded pair.
+func (e *ByteAssembler) compareBranch(condition op.BranchCondition, off int16) insn {
 	i := insn{op: classJMP | jumpOps[condition], dst: uint8(e.compareLeft), off: off}
 	if e.compareImm {
 		i.op |= sourceK
@@ -658,17 +699,19 @@ func (e *ByteAssembler) JumpIf(condition op.BranchCondition, target int) {
 		i.op |= sourceX
 		i.src = uint8(e.compareRight)
 	}
-	e.emit(i)
+	return i
 }
 
 // NarrowMemory handles 16- and 32-bit accesses and narrow offset or indexed
-// ones. Loads zero-extend; only the native (little-endian) order is
-// accepted, and sign-extending loads are a v4 form not taken here.
+// ones. Loads zero-extend, or with Arithmetic op.OpSignExtend are the cpu
+// v4 sign-extending loads, which compile asks for only with the "v4"
+// extension. Only the native (little-endian) order is accepted.
 func (e *ByteAssembler) NarrowMemory(i machine.Instruction) error {
 	if !e.require(i.ByteOrder == op.ByteOrderNative || i.ByteOrder == op.ByteOrderLittleEndian) {
 		return e.err
 	}
-	if i.Arithmetic != 0 {
+	load := i.Op == machine.OpLoad16 || i.Op == machine.OpLoad32 || i.Op == machine.OpLoadOffset || i.Op == machine.OpLoadAddress
+	if i.Arithmetic != 0 && (i.Arithmetic != op.OpSignExtend || !load) {
 		e.unsupported()
 		return e.err
 	}
@@ -692,6 +735,13 @@ func (e *ByteAssembler) NarrowMemory(i machine.Instruction) error {
 	default:
 		e.require(false)
 		return e.err
+	}
+	if i.Arithmetic == op.OpSignExtend {
+		if !e.require(size != sizeDW) {
+			return e.err
+		}
+		e.signed = true
+		defer func() { e.signed = false }()
 	}
 	switch i.Op {
 	case machine.OpLoad16, machine.OpLoad32:

@@ -409,7 +409,7 @@ func (e *baselineEngine) allocate() error {
 	a.main, a.stubs, a.declStores = a.main[:0], a.stubs[:0], a.declStores[:0]
 	// The prologue goes in front of the body without moving it: finish
 	// writes it at the end of this reserve.
-	a.reserve = 1 + bits.OnesCount64(e.m.saved) + e.stack.zeroRecords(e)
+	a.reserve = 1 + bits.OnesCount64(e.m.saved) + e.stack.zeroRecords(e) + e.regionEntry()
 	if splitManaged(&e.options) {
 		// The entry's label and the stack check of the split prologue.
 		a.reserve += 2
@@ -706,7 +706,7 @@ func (e *baselineEngine) pinVars() {
 		for i := blk.first; i < blk.end; i++ {
 			r := &e.recs[i]
 			// Fixed atomic temporaries cannot hold a Var across an expansion.
-			if (architecture == "riscv64" || architecture == "loong64") && isAtomic(r.op) {
+			if (architecture == "riscv64" || architecture == "loong64" || architecture == "ebpf") && isAtomic(r.op) {
 				for _, reg := range atomicFixedRegisters(architecture, r.op, r.bits) {
 					e.m.pinAvoid |= regBit(int8(reg))
 				}

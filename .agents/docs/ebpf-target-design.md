@@ -1,7 +1,9 @@
 # eBPF as a NyanJIT target (design draft, 2026-12-29)
 
 Status: approved by the user on 2026-12-29, including the API of section 6.
-Not implemented. Anything exported beyond section 6 still needs approval.
+Steps 3a-3e built; the "As built" notes record where the code differs from
+or adds to the design. Anything exported beyond section 6 still needs
+approval.
 
 ## 1. Scope
 
@@ -64,10 +66,18 @@ Not implemented. Anything exported beyond section 6 still needs approval.
   built from unsigned division with sign fix-ups; v4 has `sdiv` and `smod`.
   As built (3b): the shared scalarizing legalizer expands it for eBPF
   (`compile/ebpf_legalize.go`), the magnitudes dividing unsigned and the
-  sign applied branch-free, so both tiers get it.
+  sign applied branch-free, so both tiers get it. As built (3d): with `"v4"`
+  the legalizer leaves 32- and 64-bit signed division and remainder alone
+  and both tiers encode `sdiv` and `smod` (`ebpfExpands` reads the CPU);
+  8- and 16-bit ones keep the expansion, since `sdiv` on zero-extended
+  narrow operands would be wrong.
 - **Narrow values:** ALU32 gives 32-bit operations their zero-extended
   form. 8- and 16-bit values are kept zero-extended. Sign extension in v3
-  is a shift pair; v4 has `movsx` and the sign-extending loads.
+  is a shift pair; v4 has `movsx` and the sign-extending loads. As built
+  (3d): with `"v4"` the baseline engine's signed loads are the
+  sign-extending loads; selection never asks for one, and `movsx` and the
+  unconditional byte swap are not used (`be16`/`be32`/`be64` already swap
+  on this little-endian target).
 - **Select:** a branch around a move. Arithmetic forms where selection
   already has them (masks from compares) are tried first.
 - **Multiply high, bit counts, rotations:** the existing selection
@@ -80,7 +90,13 @@ Not implemented. Anything exported beyond section 6 still needs approval.
 - **Long branches:** v3 jumps reach 16 bits of instructions and has no long
   form, so a function whose branches don't fit is `ErrBackendLimit`. With v4,
   an out-of-range conditional branch becomes the inverted condition over a
-  `gotol`.
+  `gotol`. As built (3d): the encoder's `JumpForm`, `JumpIfRange` and
+  `BranchZero` take `Long` as those forms whenever asked. The engine makes
+  a conditional branch long through `longBranch` with v4 only and encodes a
+  jump out of reach as `gotol` (8 bytes, like `ja`); the SSA pipeline emits
+  conditional branches long and relaxes them (`longJumpIf`), and the
+  adapter turns a jump out of reach into `gotol` (`ebpfTarget.BranchFits`
+  lets it fit). Without v4 both stay `LimitBranchRange`.
 - **Loop alignment:** `LoopAlignment` is accepted and ignored (user,
   2026-12-29).
 - **Atomics** (user, 2026-12-29). rbpf 0.4.3 rejects every atomic
@@ -95,6 +111,22 @@ Not implemented. Anything exported beyond section 6 still needs approval.
     instructions at 32 and 64 bits. 8- and 16-bit ones become
     compare-and-swap loops on the containing aligned 32-bit word. Ordered
     loads, stores and fences use fully ordered atomic forms.
+  - As built (3d), `backend/target/ebpf/atomic.go` (encoded whenever
+    asked; `ebpfExpands`, `CanAtomic` and the engine's `lower` ask only
+    with the extension): read-modify-writes are one fetch atomic into A; a
+    32/64-bit load is a fetch-or of 0 into A and a store an exchange
+    through r0; compare-and-swap is `cmpxchg` with r0. The 8- and 16-bit
+    read-modify-writes and compare-and-swaps are a `cmpxchg` loop on the
+    aligned word at r9, the bit offset in A, r0, r4 and r5 temporaries
+    (`atomicFixedRegisters`: FixedClobbers at SSA, `lowerAtomic`'s fixed
+    mask and `pinAvoid` in the engine), about 200 bytes. 8- and 16-bit
+    loads and stores are plain accesses between two fences. A fence is a
+    fetch-or of 0 on `[r10-8]` (the frame's top word, which it leaves as it
+    was), emitted by compile in place of `OpBarrier` (`ebpfFence`); the
+    encoder's own `Barrier` still emits nothing. The atomic forms take a
+    16-bit `Disp`, which the fence needs. Every form is fully ordered,
+    whatever the memory order. The region's base must be 4-byte aligned for
+    the narrow loops' words to be the hardware's aligned words.
 - **Calls:** only direct calls to symbols, as `ContextExternal` with
   `PCRelativeSymbols` emits them on arm64 and amd64, with a new relocation
   for `call` imm (section 6). A call through an address is refused, as are
@@ -140,6 +172,49 @@ Not implemented. Anything exported beyond section 6 still needs approval.
   - a direct call passes the base on in r1;
   - an access that starts within 7 bytes of the region's end runs past it,
     so the consumer sizes the region 8 bytes larger, as with bpfgen.
+  - As built (3d), `compile/ebpf_region.go`. The approved field is
+    `TargetSpec.RegionBits` (section 6); `NewTarget` takes 3 to 31 on ebpf
+    and 0 elsewhere, and the field is part of the Target's key. The tiers
+    keep the base differently:
+    - baseline engine: in **R7**, which the prologue moves from R1 (one
+      record reserved before the body). R8 (transit) and R9 (cycle) stay
+      as 3c chose them, free within records: the masking needs R9 and a
+      big-endian store R8 at once, and the atomic loops R9. So R7 is
+      neither allocated nor a Var pin (Vars pin to R6 only), parameters
+      are R2-R5, and the report names them so (`adjustReport`). Each
+      access not at R10 is `r9 = b + disp; r9 &= mask; r9 += r7` then the
+      access at `[r9+0]`, the displacement before the mask; a call to a
+      function that is not a softfloat one (by the `__nyanjit_softfloat_`
+      prefix) is `r1 = r7; call` (16 bytes), and its arguments move up a
+      register (`ebpfRegionCall`). Rejected: R8 for the base with transit
+      moved to R7 (the same count, more change); the base in a slot,
+      reloaded per access.
+    - SSA pipeline: no fixed register. `lowerSSA` rewrites the source
+      before anything else (`ebpfRegionSource`): a hidden first `OpParam`,
+      `base + (address & mask)` for every access, the base as each
+      non-softfloat call's first argument (its Signature and a custom
+      effect gain the word and R1), and the report drops the hidden
+      parameter again (`ebpfRegionReport`). The pipeline then lowers an
+      ordinary eBPF function: whole-function allocation keeps the base, a
+      value live across calls, in r6-r8 where it can, so nothing is
+      reserved without a region and r8 is not taken from the allocator
+      with one. Rejected: reserving r8 and patching the SSA call and entry
+      conventions in place, which every call-effect consumer (two
+      allocators, the checker, selection) would have needed.
+    - Stack areas: both tiers run `checkEBPFRegion`. An access whose
+      address is an `OpStackAddress`, or that plus a constant within
+      ±16 KiB, stays unmasked; any other use of the address (stored,
+      returned, compared, passed, indexed by a value, an atomic on it, a
+      big-endian access, an area aligned above 8) is `ErrUnsupported`. The
+      engine now folds such accesses onto R10 with or without a region:
+      the record's displacement is 8n plus the offset and encoding
+      subtracts the frame (`ebpfEmitState.frame`, 512 before a frame),
+      which replaces 3c's no-fold rule. SSA leaves them on the slot
+      address register, unmasked.
+    - Vector accesses would wrap as a whole in the SSA rewrite and lane by
+      lane in the engine, which scalarizes first, so under a region a
+      program with `OpVLoad`/`OpVStore` is the engine's at both tiers
+      (`ebpfRegionEngineOnly`) and the SSA rewrite refuses one.
 - **Refused, with `ErrUnsupported`:**
   - fault edges (`OnFault`), since there are no signals;
   - `Harden`, checkpoints and resume, and frame observers;

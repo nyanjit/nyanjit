@@ -6,6 +6,7 @@ import (
 	"github.com/nyanjit/nyanjit/backend"
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/op"
 )
 
 // PhysicalSize returns the encoded size of ins, or 0 when the assembler
@@ -36,7 +37,8 @@ func sizing(stack abi.StackPractice, goHomes int) *ByteAssembler {
 }
 
 // ImplicitWrites returns the registers ins writes beyond its operands: the
-// scratch register, for the expansions that use it.
+// scratch register, for the expansions that use it, and an atomic's
+// temporaries (r0, and r4 and r5 for the 8- and 16-bit loops).
 func ImplicitWrites(ins machine.Instruction, stack abi.StackPractice, goHomes int) []backend.Register {
 	if ins.Op == machine.OpJump || ins.Op == machine.OpJumpIf {
 		return nil
@@ -45,6 +47,13 @@ func ImplicitWrites(ins machine.Instruction, stack abi.StackPractice, goHomes in
 	defer sizers.Put(a)
 	if machine.Visit(ins, a) != nil || a.Err() != nil {
 		return nil
+	}
+	if ins.Op == machine.OpAtomic {
+		writes := atomicTemporaries(ins)
+		if ins.Bits < 32 && ins.Arithmetic != op.OpAtomicLoad && ins.Arithmetic != op.OpAtomicStore {
+			writes = append(writes, scratch)
+		}
+		return writes
 	}
 	for pc := 0; pc+8 <= len(a.code); pc += 8 {
 		i := decodeInsn(a.code[pc:])

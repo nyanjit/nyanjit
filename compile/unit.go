@@ -113,7 +113,7 @@ func Lower(t Target, program ir.Input, f Func) (*Unit, error) {
 		return nil, err
 	}
 	if t.resolved().architecture == "ebpf" {
-		if err := checkEBPFLowering(program, f); err != nil {
+		if err := checkEBPFLowering(program, f, t.resolved().spec.RegionBits); err != nil {
 			return nil, err
 		}
 	}
@@ -129,7 +129,8 @@ func Lower(t Target, program ir.Input, f Func) (*Unit, error) {
 	// operation, or one the SSA pipeline cannot lower (engineOnlyProgram),
 	// never takes the SSA pipeline: the engine's result and errors are
 	// final.
-	if !optimizedSSA && !t.resolved().ssa || programInputCheckpoints(program) || engineOnlyInput(program, t.resolved().architecture, f.ABI) {
+	if !optimizedSSA && !t.resolved().ssa || programInputCheckpoints(program) || engineOnlyInput(program, t.resolved().architecture, f.ABI) ||
+		ebpfRegionEngineOnly(program, t.resolved().spec.RegionBits) {
 		u, checkpoints, err := lowerBaseline(t, program, f, false)
 		if checkpoints {
 			return u, err
@@ -174,6 +175,18 @@ func lowerSSA(t Target, program ir.Input, f Func) (*Unit, error) {
 	if hasMath {
 		q := resolved.Clone()
 		if err := expandMathSource(q, f.MathNaN); err != nil {
+			return nil, err
+		}
+		resolved, err = ir.SealOwned(q)
+		if err != nil {
+			return nil, invalidSource(err)
+		}
+	}
+	// The region base is a hidden parameter from here on (ebpf_region.go).
+	region := t.resolved().spec.RegionBits
+	if region != 0 {
+		q := resolved.Clone()
+		if err := ebpfRegionSource(q, region); err != nil {
 			return nil, err
 		}
 		resolved, err = ir.SealOwned(q)
@@ -253,6 +266,9 @@ func lowerSSA(t Target, program ir.Input, f Func) (*Unit, error) {
 		u.input.release()
 	}
 	input.release()
+	if region != 0 {
+		ebpfRegionReport(u)
+	}
 	return u, nil
 }
 

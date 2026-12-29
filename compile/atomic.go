@@ -34,6 +34,8 @@ var (
 	riscv64AtomicCAS    = []physReg{5, 6, 7, 28}
 	loong64AtomicMasked = []physReg{13}
 	loong64AtomicCAS    = []physReg{13, 14}
+	ebpfAtomicR0        = []physReg{0}
+	ebpfAtomicLoop      = []physReg{0, 4, 5}
 )
 
 // atomicFixedRegisters lists the allocatable registers an atomic expansion
@@ -76,6 +78,17 @@ func atomicFixedRegisters(architecture string, operation ir.Opcode, bits uint8) 
 			case ir.OpAtomicCompareSwap:
 				return loong64AtomicCAS
 			}
+		}
+	case "ebpf":
+		// backend/target/ebpf/atomic.go: r0 is cmpxchg's comparand, an
+		// exchange's operand and the fences' register; the 8- and 16-bit
+		// loops also take r4 and r5.
+		switch {
+		case operation == ir.OpFence:
+		case bits < 32 && operation != ir.OpAtomicLoad && operation != ir.OpAtomicStore:
+			return ebpfAtomicLoop
+		case bits < 32, operation == ir.OpAtomicStore, operation == ir.OpAtomicCompareSwap:
+			return ebpfAtomicR0
 		}
 	}
 	return nil

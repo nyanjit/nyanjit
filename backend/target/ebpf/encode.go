@@ -51,9 +51,19 @@ const (
 	sizeB  = 0x10
 	sizeDW = 0x18
 
-	modeIMM   = 0x00
-	modeMEM   = 0x60
-	modeMEMSX = 0x80
+	modeIMM    = 0x00
+	modeMEM    = 0x60
+	modeMEMSX  = 0x80
+	modeATOMIC = 0xc0
+
+	// An atomic STX's imm: an ALU operation, with atomicFetch to return the
+	// old value in src, or an exchange.
+	atomicFetch   = 0x01
+	atomicXchg    = 0xe0 | atomicFetch
+	atomicCmpxchg = 0xf0 | atomicFetch
+
+	// offSigned in a DIV or MOD's off field divides signed (cpu v4).
+	offSigned = 1
 
 	// endBE is END's source bit: to big-endian.
 	endBE = 0x08

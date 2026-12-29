@@ -174,6 +174,9 @@ func (e *baselineEngine) checkCallable() error {
 	if len(e.params) > abi.MaxArgumentsFor(arch) {
 		return entryArityError(len(e.params), arch)
 	}
+	if e.regionEntry() != 0 && len(e.params) > len(ebpfRegionParams) {
+		return ebpfRegionArityError(len(e.params), "entry parameters")
+	}
 	boundary := e.f.Context.boundary()
 	switch boundary {
 	case boundaryManaged:
@@ -273,7 +276,7 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	if frame > 0 {
 		start--
 	}
-	start -= e.calleeSaves(nil, pkSpill, saved, uint64(saveBase)) + e.stack.zeroRecords(e)
+	start -= e.calleeSaves(nil, pkSpill, saved, uint64(saveBase)) + e.stack.zeroRecords(e) + e.regionEntry()
 	var split baselineSplit
 	if splitManaged(&e.options) {
 		// The entry's label and the stack check (split_prologue.go).
@@ -296,6 +299,11 @@ func (e *baselineEngine) finish() (*Unit, error) {
 	}
 	if frame > 0 {
 		add(bPhys{k: pkFrameEnter, sub: form, imm: uint64(frame)})
+	}
+	if e.regionEntry() != 0 {
+		// The region's base, from R1 to the register that keeps it
+		// (ebpfBaselineArch).
+		add(bPhys{k: pkMove, a: ebpfRegionBase, b: 1})
 	}
 	e.calleeSaves(add, pkSpill, saved, uint64(saveBase))
 	e.stack.zero(e, add)
@@ -1070,7 +1078,8 @@ func lowerBaseline(t Target, program ir.Input, f Func, scalarize bool) (u *Unit,
 	source := &view
 	// Programs the SSA pipeline cannot lower are the engine's alone,
 	// vectors scalarized.
-	checkpoints = programHasCheckpoints(source) || engineOnlyProgram(source, t.resolved().architecture, f.ABI)
+	checkpoints = programHasCheckpoints(source) || engineOnlyProgram(source, t.resolved().architecture, f.ABI) ||
+		ebpfRegionEngineOnly(source, t.resolved().spec.RegionBits)
 	scalarize = scalarize || checkpoints
 	u, err = lowerBaselineSource(t, program, source, f, scalarize)
 	return u, checkpoints, err
@@ -1147,7 +1156,11 @@ func lowerBaselineSource(t Target, program ir.Input, source *ir.Program, f Func,
 	}
 	s.baseline.wholeProgram = true
 	err = programSegments(source, s.Segment)
-	if err != nil && errors.Is(err, ErrUnsupported) && (programHasVectors(source) || hasCRC(source) || slices.ContainsFunc(source.Instructions, func(i ir.Instruction) bool { return scalarMath(&i) || ebpfLegalized(arch, &i) })) {
+	cpu := ebpfCPU{}
+	if err != nil && arch == "ebpf" {
+		cpu = ebpfCPUOf(t.resolved().options(f))
+	}
+	if err != nil && errors.Is(err, ErrUnsupported) && (programHasVectors(source) || hasCRC(source) || slices.ContainsFunc(source.Instructions, func(i ir.Instruction) bool { return scalarMath(&i) || ebpfLegalized(arch, cpu, &i) })) {
 		// Vectors are scalarized lane by lane before the baseline sees
 		// them, as the optimized tier does in control programs. A Stream
 		// scalarizes them segment by segment instead.

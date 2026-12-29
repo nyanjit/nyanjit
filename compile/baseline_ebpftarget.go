@@ -3,6 +3,7 @@ package compile
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/nyanjit/nyanjit/backend"
 	"github.com/nyanjit/nyanjit/backend/abi"
@@ -28,7 +29,17 @@ import (
 //
 // Frame. Slot n of an f-byte frame is at R10 + 8n - f, f from the
 // prologue's OpFrameEnter, so a slot's displacement is known only once the
-// frame is: stack areas never fold into an R10-relative access (stackRoot).
+// frame is: an access folded onto a stack area (stackRoot) is a pkMemory at
+// R10 whose displacement is 8n plus the offset, and encoding subtracts f.
+//
+// Region (TargetSpec.RegionBits, ebpf_region.go). The base arrives in R1
+// and the prologue moves it to R7, which the VM preserves across calls and
+// which is then neither allocated nor a Var's pin: parameters take R2-R5,
+// Vars are pinned to R6 only. Every access that is not at R10 computes
+// R7 + (address & mask) in R9 and accesses there, and a call to a function
+// that is not a softfloat one passes R7 in R1. R8 and R9 stay the transit
+// and cycle registers; R7 keeps them free within records, where the
+// masking and the atomic loops need both, and costs one Var pin.
 //
 // Values. eBPF has no flags: a pkCmp or pkCmpImm records its operands in the
 // assembler and the next pkJumpIf encodes them. A value narrower than 64
@@ -38,20 +49,32 @@ import (
 // (no literal pool, jump or value tables) and no indirect call: every call
 // is direct (directSymbol). Branches reach 16 bits of instructions and have
 // no long form, so one beyond is a LimitBranchRange.
-type ebpfBaselineArch struct{}
+//
+// CPU. With "v4" (the v4 field), signed division at 32 and 64 bits is sdiv
+// and smod, a signed load is a sign-extending load, and a branch beyond 16
+// bits of instructions is a gotol (a conditional one the inverted
+// condition over it). With "atomics", atomics and fences are the target's
+// atomic forms (backend/target/ebpf/atomic.go), with the fixed registers of
+// atomicFixedRegisters.
+type ebpfBaselineArch struct{ v4 bool }
 
 const (
-	ebpfTransit int8 = 8
-	ebpfCycle   int8 = 9
+	ebpfTransit    int8 = 8
+	ebpfCycle      int8 = 9
+	ebpfRegionBase int8 = 7
 
-	ebpfR8 backend.Register = 8
-	ebpfR9 backend.Register = 9
+	ebpfR7  backend.Register = 7
+	ebpfR8  backend.Register = 8
+	ebpfR9  backend.Register = 9
+	ebpfR10 backend.Register = 10
 )
 
 var (
-	ebpfSavedGP = []int8{6, 7}
-	ebpfParams  = []int8{1, 2, 3, 4, 5}
-	ebpfModel   = func() baselineModel {
+	ebpfSavedGP       = []int8{6, 7}
+	ebpfParams        = []int8{1, 2, 3, 4, 5}
+	ebpfRegionSavedGP = []int8{6}
+	ebpfRegionParams  = []int8{2, 3, 4, 5}
+	ebpfModel         = func() baselineModel {
 		m := baselineModel{
 			calleeSavedGP: ebpfSavedGP,
 			params:        ebpfParams, results: [2]int8{0, 0},
@@ -72,15 +95,21 @@ func (ebpfBaselineArch) model(o compileOptions) baselineModel {
 	m := ebpfModel
 	// 512 bytes below R10.
 	m.spillLimit = 64
+	if o.regionBits != 0 {
+		m.allocatable &^= regBit(ebpfRegionBase)
+		m.calleeSavedGP, m.params = ebpfRegionSavedGP, ebpfRegionParams
+	}
 	return m
 }
 
 // ebpfEmitState is the engine's reusable eBPF state: the encoders for the
-// final bytes and for measuring.
+// final bytes and for measuring, and the frame the encoding addresses slots
+// in, from its pkFrameEnter (0 before one: the assemblers' 512 bytes).
 type ebpfEmitState struct {
 	stack abi.StackPractice
 	asm   *targetebpf.ByteAssembler
 	sizer *targetebpf.ByteAssembler
+	frame int
 }
 
 func ebpfState(e *baselineEngine) *ebpfEmitState {
@@ -147,7 +176,11 @@ func (x ebpfBaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]int
 			return baselineUnsupported("ebpf: a scale of %#x", r.imm)
 		}
 	}
-	if r.op >= ir.OpAtomicLoad && r.op <= ir.OpFence || ebpfExpands("ebpf", r.op) {
+	if r.op >= ir.OpAtomicLoad && r.op <= ir.OpFence && e.ebpf.atomics {
+		e.lowerAtomic(r, dst, src, atomicFixedMask("ebpf", r.op, r.bits), false)
+		return nil
+	}
+	if r.op >= ir.OpAtomicLoad && r.op <= ir.OpFence || ebpfExpands("ebpf", e.ebpf, &ir.Instruction{Op: r.op, Bits: r.bits}) {
 		// The legalizer expands these before the engine records them.
 		return baselineUnsupported("ebpf: %v", r.op)
 	}
@@ -251,7 +284,15 @@ func (x ebpfBaselineArch) size(e *baselineEngine, p *bPhys) int {
 		return 16
 	case pkSymbol:
 		return 16
-	case pkSpill, pkReload, pkJump, pkJumpIf, pkCall, pkRet:
+	case pkSpill, pkReload, pkJump, pkJumpIf, pkRet:
+		return 8
+	case pkJumpIfLong:
+		// The inverted condition over a gotol.
+		return 16
+	case pkCall:
+		if ebpfPassesRegion(e, p) {
+			return 16
+		}
 		return 8
 	case pkSlotAddress:
 		return 16
@@ -281,6 +322,8 @@ func (x ebpfBaselineArch) size(e *baselineEngine, p *bPhys) int {
 
 // memoryFold: loads and stores take a signed 16-bit displacement and no
 // index register. A big-endian access is reassembled, so it does not fold.
+// The displacement must also fit once a frame of up to 512 bytes is taken
+// from it, as an access folded onto a stack area's slots is (stackRoot).
 func (ebpfBaselineArch) memoryFold(r *bRec, disp uint64, indexed bool) bool {
 	switch r.op {
 	case ir.OpLoad8, ir.OpStore8, ir.OpLoad16, ir.OpLoad32, ir.OpStore16, ir.OpStore32, ir.OpLoad64, ir.OpStore64:
@@ -290,17 +333,20 @@ func (ebpfBaselineArch) memoryFold(r *bRec, disp uint64, indexed bool) bool {
 	default:
 		return false
 	}
-	return !indexed && ebpfFits16(int64(disp))
+	return !indexed && ebpfFits16(int64(disp)) && ebpfFits16(int64(disp)-512)
 }
 
-// slotBase: R10, from which slot 0 is at minus the frame's size. That size
-// is not known yet, so stackRoot does not fold stack areas on eBPF; the
-// displacement here is never used.
+// slotBase: R10, from which slot n is at 8n minus the frame's size. That
+// size is not known yet, so a folded access's displacement is 8n plus its
+// offset, and ebpfEncodeMemory subtracts the frame.
 func (ebpfBaselineArch) slotBase(e *baselineEngine) (int8, uint64) { return 10, 0 }
 
-// longBranch: there is no long form at cpu v3. A branch out of reach is a
-// LimitBranchRange when it is encoded (ebpfBranchTarget).
-func (ebpfBaselineArch) longBranch(p *bPhys, pc, target int) bool { return false }
+// longBranch: a conditional branch out of reach takes the cpu v4 long form.
+// Without v4 there is none, and the branch is a LimitBranchRange when it is
+// encoded (ebpfBranchTarget).
+func (x ebpfBaselineArch) longBranch(p *bPhys, pc, target int) bool {
+	return x.v4 && !ebpfFits16(int64((target-pc-8)/8))
+}
 
 // frame: the VM gives the function its frame below R10, so the frame is
 // just the slots, with nothing saved and no stack pointer to move.
@@ -339,10 +385,11 @@ func (ebpfBaselineArch) jumpTableRegisters(e *baselineEngine, sel int8) (int8, i
 }
 
 func (ebpfBaselineArch) encoder(e *baselineEngine, text bool) baselineEncoder {
+	st := ebpfState(e)
+	st.frame = 0
 	if text {
 		return targetebpf.NewTextAssembler(e.options.Stack, 0)
 	}
-	st := ebpfState(e)
 	if st.asm == nil {
 		st.asm = targetebpf.NewByteAssembler(e.options.Stack, 0)
 	} else {
@@ -393,18 +440,23 @@ func (ebpfBaselineArch) encode(e *baselineEngine, enc baselineEncoder, ps []bPhy
 	return pc, nil
 }
 
-// ebpfBranchTarget returns the target of branch p at pc, or a
-// LimitBranchRange when it is beyond the 16 bits of instructions a branch
-// reaches. Without labels (sizing) the target is near.
-func ebpfBranchTarget(p *bPhys, pc int, labels []int32) (int, error) {
+// ebpfBranchTarget returns the target of branch p at pc, and whether it is
+// beyond the 16 bits of instructions a branch reaches: with long (cpu v4) a
+// gotol reaches 32 bits, and without, a target beyond is a
+// LimitBranchRange. Without labels (sizing) the target is near.
+func ebpfBranchTarget(p *bPhys, pc int, labels []int32, long bool) (int, bool, error) {
 	if labels == nil {
-		return pc + 8, nil
+		return pc + 8, false, nil
 	}
 	target := int(labels[p.imm])
-	if d := (target - pc - 8) / 8; !ebpfFits16(int64(d)) {
-		return 0, &LimitError{Kind: LimitBranchRange, Needed: d, Limit: 1 << 15, Arch: "ebpf", Detail: "baseline branch, in instructions"}
+	d := (target - pc - 8) / 8
+	if ebpfFits16(int64(d)) {
+		return target, false, nil
 	}
-	return target, nil
+	if !long {
+		return 0, false, &LimitError{Kind: LimitBranchRange, Needed: d, Limit: 1 << 15, Arch: "ebpf", Detail: "baseline branch, in instructions"}
+	}
+	return target, true, nil
 }
 
 func ebpfEncodeOne(e *baselineEngine, a *targetebpf.ByteAssembler, p *bPhys, pc int, labels []int32) error {
@@ -426,9 +478,9 @@ func ebpfEncodeOne(e *baselineEngine, a *targetebpf.ByteAssembler, p *bPhys, pc 
 	case pkSlotAddress:
 		a.SlotAddress(breg(p.a), int(p.imm))
 	case pkMemory:
-		return ebpfEncodeMemory(a, p)
+		return ebpfEncodeMemory(e, a, p)
 	case pkOp, pkOpImm:
-		return ebpfEncodeOp(a, p, pc)
+		return ebpfEncodeOp(e, a, p, pc)
 	case pkCmp:
 		if p.d != 0 {
 			return fmt.Errorf("baseline ebpf: word compare: %w", ErrInvalidFunction)
@@ -440,31 +492,36 @@ func ebpfEncodeOne(e *baselineEngine, a *targetebpf.ByteAssembler, p *bPhys, pc 
 		}
 		a.CompareImmediate(breg(p.b), int64(p.imm))
 	case pkJump:
-		target, err := ebpfBranchTarget(p, pc, labels)
+		target, long, err := ebpfBranchTarget(p, pc, labels, e.ebpf.v4)
 		if err != nil {
 			return err
 		}
 		a.SetPC(pc)
-		a.Jump(target)
-	case pkJumpIf:
+		// A gotol is as long as a ja.
+		a.JumpForm(target, long)
+	case pkJumpIf, pkJumpIfLong:
 		if p.d != 0 {
 			// Zero, sign and bit tests are other targets' forms.
 			return fmt.Errorf("baseline ebpf: branch form %d: %w", p.d, ErrInvalidFunction)
 		}
-		target, err := ebpfBranchTarget(p, pc, labels)
+		target, _, err := ebpfBranchTarget(p, pc, labels, p.k == pkJumpIfLong)
 		if err != nil {
 			return err
 		}
 		a.SetPC(pc)
-		a.JumpIf(op.BranchCondition(p.sub), target)
+		a.JumpIfRange(op.BranchCondition(p.sub), target, p.k == pkJumpIfLong, false)
 	case pkCall:
 		if p.imm == 0 {
 			// Never: calls through an address are refused.
 			a.CallC()
 			return nil
 		}
+		if ebpfPassesRegion(e, p) {
+			a.Move(1, ebpfR7)
+		}
 		a.CallSymbol(e.symbols[p.imm-1])
 	case pkFrameEnter:
+		ebpfState(e).frame = int(p.imm)
 		a.FrameEnter(int(p.imm))
 	case pkFrameLeave:
 		a.FrameLeave(int(p.imm))
@@ -490,30 +547,86 @@ func ebpfAccessBits(o ir.Opcode) uint8 {
 }
 
 // ebpfEncodeMemory encodes a pkMemory record: a native-order access at base
-// plus a 16-bit displacement (memoryFold). A sign-extending load, a v4 form,
-// loads and then extends in place.
-func ebpfEncodeMemory(a *targetebpf.ByteAssembler, p *bPhys) error {
+// plus a 16-bit displacement (memoryFold). At R10 it is an access folded
+// onto a stack area's slots, whose displacement counts from slot 0, so the
+// frame is subtracted. Under RegionBits any other access is at R9, which
+// ebpfRegionAddress sets. A sign-extending load is the cpu v4 form, or
+// without v4 a load that then extends in place.
+func ebpfEncodeMemory(e *baselineEngine, a *targetebpf.ByteAssembler, p *bPhys) error {
 	if p.c != noReg {
 		return fmt.Errorf("baseline ebpf: indexed access: %w", ErrInvalidFunction)
 	}
 	o := ir.Opcode(p.sub)
 	n := ebpfAccessBits(o)
-	d, b := breg(p.a), breg(p.b)
+	d, b, disp := breg(p.a), breg(p.b), p.imm
+	if b == ebpfR10 {
+		frame := ebpfState(e).frame
+		if frame == 0 {
+			frame = 512
+		}
+		disp -= uint64(frame)
+	} else if e.options.regionBits != 0 {
+		ebpfRegionAddress(e, a, b, disp)
+		b, disp = ebpfR9, 0
+	}
 	switch o {
 	case ir.OpLoad8, ir.OpLoad16, ir.OpLoad32, ir.OpLoad64:
-		if err := a.NarrowMemory(machine.Instruction{Op: machine.OpLoadOffset, Bits: n, A: d, B: b, Disp: p.imm}); err != nil {
-			return err
-		}
-		if p.d == bSignedLoad && n < 64 {
-			a.SignExtend(d, d, n)
-		} else if p.d != 0 {
+		if p.d != 0 && p.d != bSignedLoad {
 			return fmt.Errorf("baseline ebpf: load form %d: %w", p.d, ErrInvalidFunction)
 		}
-		return a.Err()
+		return ebpfLoad(e, a, n, p.d == bSignedLoad, d, b, disp)
 	case ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpStore64:
-		return a.NarrowMemory(machine.Instruction{Op: machine.OpStoreOffset, Bits: n, A: b, B: d, Disp: p.imm})
+		return a.NarrowMemory(machine.Instruction{Op: machine.OpStoreOffset, Bits: n, A: b, B: d, Disp: disp})
 	}
 	return fmt.Errorf("baseline ebpf: memory record of %v: %w", o, ErrInvalidFunction)
+}
+
+// ebpfLoad loads n bits at b + disp into d, sign-extended when signed: a
+// cpu v4 sign-extending load, or a load and a shift pair.
+func ebpfLoad(e *baselineEngine, a *targetebpf.ByteAssembler, n uint8, signed bool, d, b backend.Register, disp uint64) error {
+	i := machine.Instruction{Op: machine.OpLoadOffset, Bits: n, A: d, B: b, Disp: disp}
+	if signed && n < 64 && e.ebpf.v4 {
+		i.Arithmetic = op.OpSignExtend
+		return a.NarrowMemory(i)
+	}
+	if err := a.NarrowMemory(i); err != nil {
+		return err
+	}
+	if signed && n < 64 {
+		a.SignExtend(d, d, n)
+	}
+	return a.Err()
+}
+
+// ebpfRegionAddress leaves R7 + (b + disp & mask) in R9, the address an
+// access at b + disp takes under RegionBits: the displacement is added
+// before the mask, so no access leaves the region (ebpf_region.go).
+func ebpfRegionAddress(e *baselineEngine, a *targetebpf.ByteAssembler, b backend.Register, disp uint64) {
+	if ebpfFits32(disp) {
+		a.Move(ebpfR9, b)
+		if disp != 0 {
+			a.BinaryImmediate(op.OpAdd, 64, ebpfR9, ebpfR9, disp)
+		}
+	} else {
+		a.Constant(ebpfR9, disp)
+		a.Binary(op.OpAdd, 64, ebpfR9, ebpfR9, b)
+	}
+	a.BinaryImmediate(op.OpAnd, 64, ebpfR9, ebpfR9, 1<<e.options.regionBits-1)
+	a.Binary(op.OpAdd, 64, ebpfR9, ebpfR9, ebpfR7)
+}
+
+// ebpfPassesRegion reports whether call record p passes the region base:
+// under RegionBits, every call but one to a softfloat function, which takes
+// no base.
+func ebpfPassesRegion(e *baselineEngine, p *bPhys) bool {
+	return e.options.regionBits != 0 && p.imm != 0 && !strings.HasPrefix(e.symbols[p.imm-1], ebpfSoftfloatPrefix)
+}
+
+// ebpfFence emits the fence of the "atomics" extension, a fully ordered
+// fetch-or of 0 on the frame's top word through R9.
+func ebpfFence(a *targetebpf.ByteAssembler) {
+	a.Constant(ebpfR9, 0)
+	a.Atomic(machine.Instruction{Op: machine.OpAtomic, Arithmetic: ir.OpAtomicOr, Bits: 64, A: ebpfR9, B: ebpfR10, C: ebpfR9, Disp: ^uint64(7)})
 }
 
 // ebpfNarrow zero-extends the low w bits of s into d.
@@ -540,7 +653,7 @@ var ebpfShiftBy = [256]op.Opcode{
 
 // ebpfEncodeOp encodes one IR operation with its registers assigned. Its
 // code may use R8 and R9 as temporaries.
-func ebpfEncodeOp(a *targetebpf.ByteAssembler, p *bPhys, pc int) error {
+func ebpfEncodeOp(e *baselineEngine, a *targetebpf.ByteAssembler, p *bPhys, pc int) error {
 	d, s0, s1, s2 := breg(p.a), breg(p.b), breg(p.c), breg(p.d)
 	w := p.w
 	o := ir.Opcode(p.sub)
@@ -625,7 +738,9 @@ func ebpfEncodeOp(a *targetebpf.ByteAssembler, p *bPhys, pc int) error {
 		}
 	case ir.OpSelect:
 		a.SelectValue(d, s0, s1, s2)
-	case ir.OpDiv, ir.OpRem:
+	case ir.OpDiv, ir.OpRem, ir.OpDivSigned, ir.OpRemSigned:
+		// Signed ones reach here only with v4, at 32 and 64 bits
+		// (ebpfExpands).
 		a.Divide(machine.Instruction{Op: machine.OpDivide, Arithmetic: o, Bits: w, A: d, B: s0, C: s1, Imm: p.imm})
 	case ir.OpCompare:
 		a.CompareSet(op.BranchCondition(p.imm), w, d, s0, s1)
@@ -637,13 +752,18 @@ func ebpfEncodeOp(a *targetebpf.ByteAssembler, p *bPhys, pc int) error {
 		}
 	case ir.OpLoad8, ir.OpLoad16, ir.OpLoad32, ir.OpLoad64:
 		n := ebpfAccessBits(o)
+		if e.options.regionBits != 0 && s0 != ebpfR10 {
+			ebpfRegionAddress(e, a, s0, 0)
+			s0 = ebpfR9
+		}
+		bigEndian := o == ir.OpLoad64 && p.imm == bBigEndian || (o == ir.OpLoad16 || o == ir.OpLoad32) && op.ByteOrder(p.imm&0xff) == op.ByteOrderBigEndian
+		if !bigEndian {
+			return ebpfLoad(e, a, n, p.d == bSignedLoad, d, s0, 0)
+		}
 		if err := a.NarrowMemory(machine.Instruction{Op: machine.OpLoadOffset, Bits: n, A: d, B: s0}); err != nil {
 			return err
 		}
-		bigEndian := o == ir.OpLoad64 && p.imm == bBigEndian || (o == ir.OpLoad16 || o == ir.OpLoad32) && op.ByteOrder(p.imm&0xff) == op.ByteOrderBigEndian
-		if bigEndian {
-			a.ReverseBytes(n, d, d)
-		}
+		a.ReverseBytes(n, d, d)
 		if p.d == bSignedLoad && n < 64 {
 			a.SignExtend(d, d, n)
 		}
@@ -654,7 +774,21 @@ func ebpfEncodeOp(a *targetebpf.ByteAssembler, p *bPhys, pc int) error {
 			a.ReverseBytes(n, ebpfR8, s1)
 			value = ebpfR8
 		}
+		if e.options.regionBits != 0 && s0 != ebpfR10 {
+			ebpfRegionAddress(e, a, s0, 0)
+			s0 = ebpfR9
+		}
 		return a.NarrowMemory(machine.Instruction{Op: machine.OpStoreOffset, Bits: n, A: s0, B: value})
+	case ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap:
+		// With the "atomics" extension only (lower).
+		i := atomicInstruction(p, breg)
+		if e.options.regionBits != 0 {
+			ebpfRegionAddress(e, a, i.B, 0)
+			i.B = ebpfR9
+		}
+		return a.Atomic(i)
+	case ir.OpFence:
+		ebpfFence(a)
 	case ir.OpPrefetch:
 		return baselinePrefetch(a, s0, p.imm)
 	case ir.OpHint:
@@ -787,6 +921,12 @@ func ebpfMulHigh64(a *targetebpf.ByteAssembler, signed bool, d, x, y, t, u backe
 // flags.
 func (x ebpfBaselineArch) adjustReport(u *baselineUnit, r *abi.EmissionReport) {
 	f := &u.facts
+	if u.options.regionBits != 0 {
+		// The region base takes R1: the parameters are in R2-R5. The
+		// lists may be shared, so the shifted ones are copies.
+		shifted := ebpfShiftArguments(abi.CallEffect{ArgumentRegisters: r.ArgumentRegisters, ArgumentLocations: r.ArgumentLocations}.Clone())
+		r.ArgumentRegisters, r.ArgumentLocations = shifted.ArgumentRegisters, shifted.ArgumentLocations
+	}
 	r.FlagsClobbered = false
 	r.ClobberedRegisters = r.ClobberedRegisters[:0]
 	for reg := int8(0); reg <= 5; reg++ {
@@ -794,4 +934,58 @@ func (x ebpfBaselineArch) adjustReport(u *baselineUnit, r *abi.EmissionReport) {
 			r.ClobberedRegisters = append(r.ClobberedRegisters, x.registerName(reg))
 		}
 	}
+}
+
+// regionEntry is 1 when the function takes a region base (TargetSpec.
+// RegionBits on eBPF), which the prologue moves from R1 to R7.
+func (e *baselineEngine) regionEntry() int {
+	if e.archID == archEBPF && e.options.regionBits != 0 {
+		return 1
+	}
+	return 0
+}
+
+// ebpfRegionCall is effect, a call record r's, under RegionBits: unless r
+// calls a softfloat function, R1 takes the base (ebpfPassesRegion), so the
+// arguments are in R2-R5.
+func (e *baselineEngine) ebpfRegionCall(r *bRec, effect abi.CallEffect) (abi.CallEffect, error) {
+	symbol := e.directSymbol(e.args[r.x])
+	if symbol == 0 || strings.HasPrefix(e.symbols[symbol-1], ebpfSoftfloatPrefix) {
+		return effect, nil
+	}
+	if n := len(effect.ArgumentRegisters); n > len(ebpfRegionParams) {
+		return effect, ebpfRegionArityError(n, "call arguments")
+	}
+	return ebpfShiftArguments(effect.Clone()), nil
+}
+
+// ebpfShiftArguments moves effect's argument registers one register up, as
+// the region base takes R1.
+func ebpfShiftArguments(effect abi.CallEffect) abi.CallEffect {
+	for k, name := range effect.ArgumentRegisters {
+		effect.ArgumentRegisters[k] = ebpfNextRegister(name)
+	}
+	for _, location := range effect.ArgumentLocations {
+		for k := range location.Words {
+			if w := &location.Words[k]; w.Storage == abi.Register {
+				w.Register = ebpfNextRegister(w.Register)
+			}
+		}
+	}
+	return effect
+}
+
+// ebpfNextRegister names the register after eBPF register name.
+func ebpfNextRegister(name string) string {
+	n, err := strconv.Atoi(strings.TrimPrefix(name, "R"))
+	if err != nil {
+		return name
+	}
+	return "R" + strconv.Itoa(n+1)
+}
+
+// ebpfRegionArityError is the limit of four arguments beside the region
+// base.
+func ebpfRegionArityError(n int, detail string) error {
+	return &LimitError{Kind: LimitArguments, Needed: n, Limit: len(ebpfRegionParams), Arch: "ebpf", Detail: detail + " beside the RegionBits base"}
 }

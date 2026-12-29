@@ -125,9 +125,9 @@ func ebpfFloatWords(sig abi.Signature) bool {
 	return false
 }
 
-// ebpfLegalized reports whether lowering for arch hands ins to the
-// legalizer on eBPF: an operation it expands, or a call with float words,
-// whose signature it gives integer words.
-func ebpfLegalized(arch string, ins *ir.Instruction) bool {
-	return ebpfExpands(arch, ins.Op) || arch == "ebpf" && ins.Signature != nil && ebpfFloatWords(*ins.Signature)
+// ebpfLegalized reports whether lowering for arch with cpu hands ins to
+// the legalizer on eBPF: an operation it expands, or a call with float
+// words, whose signature it gives integer words.
+func ebpfLegalized(arch string, cpu ebpfCPU, ins *ir.Instruction) bool {
+	return ebpfExpands(arch, cpu, ins) || arch == "ebpf" && ins.Signature != nil && ebpfFloatWords(*ins.Signature)
 }

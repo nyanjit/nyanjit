@@ -175,9 +175,7 @@ func (e *baselineEngine) stackRoot(r *bRec, root uint32, disp uint64) (int8, uin
 	if s.op != ir.OpStackAddress || e.stack.align[s.imm] != 0 {
 		return 0, 0, false
 	}
-	if e.options.Stack != abi.StackPlatform && e.options.Stack != abi.StackNoUse || e.archID == archEBPF {
-		// An eBPF slot's displacement from R10 depends on the frame's size,
-		// which is not known yet (ebpfBaselineArch).
+	if e.options.Stack != abi.StackPlatform && e.options.Stack != abi.StackNoUse {
 		return 0, 0, false
 	}
 	base, first := e.folder.slotBase(e)

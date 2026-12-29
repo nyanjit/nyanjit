@@ -93,8 +93,11 @@ func (e *ByteAssembler) ShiftByInstruction(i machine.Instruction) {
 }
 
 // Divide emits A = B op C for OpDiv, OpRem and Imm a DivisionSemantics.
-// eBPF's unsigned division gives 0 for x/0 and x for x%0, DivisionZero's
-// results, so only DivisionAllOnes guards; signed division is a v4 form.
+// eBPF's division gives 0 for x/0 and x for x%0, DivisionZero's results, so
+// only DivisionAllOnes guards. OpDivSigned and OpRemSigned at 32 and 64
+// bits are the cpu v4 sdiv and smod, which divide MIN by -1 to MIN and
+// remainder 0; compile asks for them only with the "v4" extension. Narrower
+// signed division reads zero-extended operands, so it is not taken.
 func (e *ByteAssembler) Divide(i machine.Instruction) {
 	bits := i.Bits
 	if bits == 0 {
@@ -102,14 +105,21 @@ func (e *ByteAssembler) Divide(i machine.Instruction) {
 	}
 	dst, a, b := i.A, i.B, i.C
 	var code uint8
+	var off int16
 	switch i.Arithmetic {
 	case op.OpDiv:
 		code = aluDiv
 	case op.OpRem:
 		code = aluMod
 	case op.OpDivSigned, op.OpRemSigned:
-		e.unsupported()
-		return
+		if bits != 32 && bits != 64 {
+			e.unsupported()
+			return
+		}
+		code, off = aluDiv, offSigned
+		if i.Arithmetic == op.OpRemSigned {
+			code = aluMod
+		}
 	}
 	if !e.require(code != 0 && validWidth(bits) && general(dst, a, b) && unscratched(a) && i.Imm <= uint64(op.DivisionUnchecked)) {
 		return
@@ -122,7 +132,7 @@ func (e *ByteAssembler) Divide(i machine.Instruction) {
 		divisor = scratch
 	}
 	e.move(dst, a)
-	e.emit(insn{op: class | code | sourceX, dst: uint8(dst), src: uint8(divisor)})
+	e.emit(insn{op: class | code | sourceX, dst: uint8(dst), src: uint8(divisor), off: off})
 	if guard {
 		// x/0 gives all ones at the width.
 		e.emit(insn{op: classJMP | jmpJNE | sourceK, dst: uint8(scratch), off: 1})
@@ -137,18 +147,27 @@ func (e *ByteAssembler) Divide(i machine.Instruction) {
 }
 
 // BranchZero branches when reg is zero, or nonzero with nz; it tests the
-// whole register. Long forms are not taken.
+// whole register. The long form is the inverted test over a gotol (cpu v4).
 func (e *ByteAssembler) BranchZero(reg backend.Register, bits uint8, nz bool, target int, long bool) {
-	if !e.require(general(reg) && !long && bits != 0 && validWidth(bits)) {
-		return
-	}
-	off, ok := e.branchOffset(target)
-	if !e.require(ok) {
+	if !e.require(general(reg) && bits != 0 && validWidth(bits)) {
 		return
 	}
 	code := uint8(jmpJEQ)
 	if nz {
 		code = jmpJNE
+	}
+	if long {
+		off, ok := e.longOffset(target, 1)
+		if !e.require(ok) {
+			return
+		}
+		e.emit(insn{op: classJMP | (code ^ jmpJEQ ^ jmpJNE) | sourceK, dst: uint8(reg), off: 1})
+		e.emit(insn{op: classJMP32 | jmpJA, imm: off})
+		return
+	}
+	off, ok := e.branchOffset(target)
+	if !e.require(ok) {
+		return
 	}
 	e.emit(insn{op: classJMP | code | sourceK, dst: uint8(reg), off: off})
 }

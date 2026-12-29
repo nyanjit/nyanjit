@@ -2,25 +2,46 @@ package compile
 
 import "github.com/nyanjit/nyanjit/ir"
 
-// ebpfExpands reports whether the legalizer expands scalar operation o for
-// eBPF: cpu v3 has no signed division or remainder and no rotation, and
-// without the "atomics" extension the execution model is single-threaded,
-// so atomic operations are plain accesses and fences nothing. Rotations
-// by a constant are shift pairs in selection already.
-func ebpfExpands(arch string, o ir.Opcode) bool {
+// ebpfCPU is what eBPF lowering reads from the resolved CPU profile: the
+// cpu v4 forms ("v4") and real atomics ("atomics"). The encoder encodes
+// both whenever it is asked to; lowering asks only when the profile has
+// them.
+type ebpfCPU struct{ v4, atomics bool }
+
+// ebpfCPUOf returns the eBPF features of options' CPU, none for another
+// architecture.
+func ebpfCPUOf(options compileOptions) ebpfCPU {
+	if targetArchitecture(options) != "ebpf" {
+		return ebpfCPU{}
+	}
+	p := resolvedFeatures(options)
+	return ebpfCPU{v4: p.Has("v4"), atomics: p.Has("atomics")}
+}
+
+// ebpfExpands reports whether the legalizer expands scalar operation ins
+// for eBPF: cpu v3 has no signed division or remainder (v4 has them at 32
+// and 64 bits) and no rotation, and without the "atomics" extension the
+// execution model is single-threaded, so atomic operations are plain
+// accesses and fences nothing. Rotations by a constant are shift pairs in
+// selection already.
+func ebpfExpands(arch string, cpu ebpfCPU, ins *ir.Instruction) bool {
 	if arch != "ebpf" {
 		return false
 	}
+	o := ins.Op
 	if ebpfFloatOperation(o) {
 		// Softfloat calls (ebpf_softfloat.go): FMin and FMax as one call,
 		// not batch A's compares.
 		return true
 	}
 	switch o {
-	case ir.OpDivSigned, ir.OpRemSigned, ir.OpRotateLeftBy, ir.OpRotateRightBy,
-		ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor,
-		ir.OpAtomicSwap, ir.OpAtomicCompareSwap, ir.OpFence:
+	case ir.OpDivSigned, ir.OpRemSigned:
+		return !cpu.v4 || ins.Bits != 32 && ins.Bits != 64
+	case ir.OpRotateLeftBy, ir.OpRotateRightBy:
 		return true
+	case ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor,
+		ir.OpAtomicSwap, ir.OpAtomicCompareSwap, ir.OpFence:
+		return !cpu.atomics
 	}
 	return false
 }
@@ -71,8 +92,8 @@ func (l *vectorLegalizer) ebpfPlainAtomic(ins ir.Instruction) int {
 	return old
 }
 
-// ebpfExpand emits ins, an operation ebpfExpands names, on legalized scalar
-// operands and returns its result.
+// ebpfExpand emits ins, an operation ebpfExpands names for the legalizer's
+// CPU, on legalized scalar operands and returns its result.
 func (l *vectorLegalizer) ebpfExpand(ins ir.Instruction) int {
 	if ebpfFloatOperation(ins.Op) {
 		return l.emit(ins)

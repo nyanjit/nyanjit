@@ -26,16 +26,17 @@ func ebpfLeaf(t *testing.T) *ir.SealedProgram {
 	return p
 }
 
-// TestEBPFShapes lowers programs of memory, stack data, spills, switches,
-// atomics, vectors and calls for eBPF and compares the interpreter's result
-// and memory with irinterp's. The first parameter is the address of a
-// buffer: the region's base in the interpreter, a Go slice for irinterp.
-func TestEBPFShapes(t *testing.T) {
-	shapes := []struct {
-		name  string
-		f     func(f *compile.Func)
-		build func(b *n.Builder, p, x n.Value)
-	}{
+// ebpfShape is a TestEBPFShapes program: build makes it from its parameters,
+// p the address of a buffer, and f adjusts its Func options.
+type ebpfShape struct {
+	name  string
+	f     func(f *compile.Func)
+	build func(b *n.Builder, p, x n.Value)
+}
+
+// ebpfShapeList lists the shapes of TestEBPFShapes.
+func ebpfShapeList() []ebpfShape {
+	return []ebpfShape{
 		{"memory", nil, func(b *n.Builder, p, x n.Value) {
 			at := func(off uint64) n.Value { return b.Add(p, b.Const(off)) }
 			v := b.Add(b.Load64(at(1)), b.CastUnsigned(b.Load8(at(40)), 64))
@@ -162,17 +163,31 @@ func TestEBPFShapes(t *testing.T) {
 			b.Return(b.Add(b.Add(r, a), b.Mul(c, x)))
 		}},
 	}
+}
+
+// TestEBPFShapes lowers programs of memory, stack data, spills, switches,
+// atomics, vectors and calls for eBPF and compares the interpreter's result
+// and memory with irinterp's. The first parameter is the address of a
+// buffer: the region's base in the interpreter, a Go slice for irinterp.
+func TestEBPFShapes(t *testing.T) {
+	shapes := ebpfShapeList()
 	leaf := ebpfLeaf(t)
 	// Without a platform stack (abi.StackNoUse) the slots are the
 	// workspace below R10, and calls need a frame.
 	practices := []abi.StackPractice{abi.StackPlatform, abi.StackNoUse}
-	for _, path := range ebpfPaths {
+	var paths []ebpfPath
+	for _, cpu := range ebpfCPUs {
+		for _, path := range ebpfPaths {
+			paths = append(paths, path.with(0, cpu...))
+		}
+	}
+	for _, path := range paths {
 		for _, shape := range shapes {
 			for _, practice := range practices {
 				if practice == abi.StackNoUse && strings.Contains(shape.name, "call") {
 					continue
 				}
-				name := path.name + "/" + shape.name
+				name := ebpfCPUName(path.extensions) + "/" + path.name + "/" + shape.name
 				if practice == abi.StackNoUse {
 					name += "/nouse"
 				}
@@ -197,6 +212,13 @@ func TestEBPFShapes(t *testing.T) {
 					}
 					// The optimized tier hands vector programs to SSA.
 					code := ebpfProgramWith(t, path, f, shape.name == "vectors", ebpfFunc{"entry", prog}, ebpfFunc{"leaf", leaf})
+					forms := ebpfCheckForms(t, code, path.extensions)
+					switch {
+					case shape.name == "signed-loads" && !path.ssa && path.has("v4") && forms.ldxsx == 0:
+						t.Errorf("no sign-extending load with v4: %+v", forms)
+					case shape.name == "atomics" && path.has("atomics") && forms.atomic == 0:
+						t.Errorf("no atomic instruction with the extension")
+					}
 					defer func() {
 						if t.Failed() {
 							t.Logf("listing:\n%s", ebpfListing(t, path, f, prog))

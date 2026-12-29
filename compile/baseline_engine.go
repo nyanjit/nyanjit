@@ -249,6 +249,8 @@ type baselineEngine struct {
 	// (prepareAsyncSafe).
 	async  bool
 	archID uint8
+	// ebpf is the eBPF CPU's features (archEBPF only).
+	ebpf ebpfCPU
 	// ptrBits is the target's pointer width, which a native width reads
 	// as (native.go).
 	ptrBits uint8
@@ -369,9 +371,12 @@ func newBaselineEngine(t *resolvedTarget, f Func) (*baselineEngine, error) {
 	}
 	_, e.literals = arch.(baselineLiteralArch)
 	e.options = t.options(f)
+	e.ebpf = ebpfCPU{}
 	if e.archID == archEBPF {
 		// LoopAlignment is ignored on eBPF (loop_alignment.go).
 		e.options.LoopAlignment = 0
+		e.ebpf = ebpfCPUOf(e.options)
+		e.arch = ebpfBaselineArch{v4: e.ebpf.v4}
 	}
 	// A C frame on arm64 that is not Go-managed may take the AAPCS64 frame
 	// record, whose LR is at spill slot 0's address (finish).
@@ -866,7 +871,7 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		if why := ebpfRefusal(ins); why != "" {
 			return baselineUnsupported("%s at value %d on ebpf", why, id)
 		}
-		if ebpfLegalized("ebpf", ins) {
+		if ebpfLegalized("ebpf", e.ebpf, ins) {
 			// The legalizer expands them, as it scalarizes vectors, and
 			// gives float words their integer form.
 			return errBaselineVector

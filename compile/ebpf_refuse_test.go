@@ -8,7 +8,6 @@ import (
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/backend/intrinsic"
 	"github.com/nyanjit/nyanjit/compile"
-	"github.com/nyanjit/nyanjit/ir"
 )
 
 // TestEBPFRefusals checks that eBPF refuses, with ErrUnsupported, what its
@@ -95,33 +94,5 @@ func TestEBPFRefusals(t *testing.T) {
 	}
 	if _, err := u.FaultTable(); !errors.Is(err, compile.ErrUnsupported) {
 		t.Errorf("FaultTable: got %v, want ErrUnsupported", err)
-	}
-}
-
-// TestEBPFBranchReach checks that a branch beyond cpu v3's 16-bit reach,
-// which has no long form, is ErrBackendLimit.
-func TestEBPFBranchReach(t *testing.T) {
-	b := n.NewBuilder()
-	x, y := b.Param(), b.Param()
-	l := b.NewLabel()
-	b.Branch(b.Compare(x, ir.BranchLess, y), l)
-	v := x
-	for i := range 40000 {
-		v = b.Add(b.Mul(v, y), b.Const(uint64(i)*0x123456789))
-	}
-	b.Return(v)
-	b.Bind(l)
-	b.Return(y)
-	p, err := b.Finish()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range ebpfPaths {
-		t.Run(path.name, func(t *testing.T) {
-			path.begin(t)
-			if _, err := compile.Lower(path.target(t), p, ebpfFuncOptions()); !errors.Is(err, compile.ErrBackendLimit) {
-				t.Fatalf("got %v, want ErrBackendLimit", err)
-			}
-		})
 	}
 }

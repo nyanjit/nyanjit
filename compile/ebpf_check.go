@@ -12,7 +12,10 @@ import (
 // through an address. Floating point becomes softfloat calls
 // (ebpf_softfloat.go), but the portable math intrinsics, hundreds of such
 // operations each with a data table, are refused.
-func checkEBPFLowering(program ir.Input, f Func) error {
+//
+// Under RegionBits a stack area's address may only be an access's address,
+// or that plus a constant (checkEBPFRegion).
+func checkEBPFLowering(program ir.Input, f Func, region uint8) error {
 	if err := checkEBPFFunc(f); err != nil {
 		return err
 	}
@@ -41,6 +44,11 @@ func checkEBPFLowering(program ir.Input, f Func) error {
 	}
 	if programHasCheckpoints(p) {
 		return unsupportedf("checkpoints on ebpf")
+	}
+	if region != 0 {
+		if _, err := checkEBPFRegion(p); err != nil {
+			return err
+		}
 	}
 	if p.Control != nil {
 		for _, step := range p.Control.Steps {

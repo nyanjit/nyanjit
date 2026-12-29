@@ -34,6 +34,13 @@ type TargetSpec struct {
 	// Callers that place Bytes or LinkAt output must start each body at a
 	// multiple of the alignment in effect.
 	LoopAlignment int
+	// RegionBits, on "ebpf", confines every memory access to one region of
+	// 1<<RegionBits bytes (3 to 31): each function takes the region's base
+	// in r1 as a hidden first argument, passes it on to the functions it
+	// calls, and accesses base + (address & (1<<RegionBits - 1)). A
+	// symbol's value is then an offset into the region. Zero emits
+	// addresses as given. Other architectures reject a nonzero value.
+	RegionBits uint8
 }
 
 // Tier selects how much work lowering does.
@@ -252,6 +259,9 @@ func resolveTarget(spec TargetSpec) (*resolvedTarget, error) {
 	if spec.Tier == TierBaseline && baselineArchFor(t.architecture) == nil {
 		return nil, unsupportedf("no baseline tier for %s", t.architecture)
 	}
+	if spec.RegionBits != 0 && (t.architecture != "ebpf" || spec.RegionBits < 3 || spec.RegionBits > 31) {
+		return nil, fmt.Errorf("RegionBits %d on %s, which takes 3 to 31 on ebpf only: %w: %w", spec.RegionBits, t.architecture, abi.ErrInvalidSpec, ErrInvalidFunction)
+	}
 	if err := validateVectorFeatures(options); err != nil {
 		return nil, err
 	}
@@ -295,13 +305,13 @@ func loopPadding(n int) uint8 {
 }
 
 func (s TargetSpec) equal(o TargetSpec) bool {
-	return s.Architecture == o.Architecture && s.Vectors == o.Vectors && s.Tier == o.Tier && effectiveLoopAlignment(s.LoopAlignment) == effectiveLoopAlignment(o.LoopAlignment) &&
+	return s.Architecture == o.Architecture && s.Vectors == o.Vectors && s.Tier == o.Tier && effectiveLoopAlignment(s.LoopAlignment) == effectiveLoopAlignment(o.LoopAlignment) && s.RegionBits == o.RegionBits &&
 		s.CPU.Level == o.CPU.Level && slices.Equal(s.CPU.Extensions, o.CPU.Extensions)
 }
 
 func targetKey(spec TargetSpec) string {
 	extensions := slices.Clone(spec.CPU.Extensions)
-	return fmt.Sprintf("%s|%s|%q|%d|%s|%d|%d", spec.Architecture, spec.CPU.Level, extensions, spec.Vectors.mode, spec.Vectors.extensions, spec.Tier, effectiveLoopAlignment(spec.LoopAlignment))
+	return fmt.Sprintf("%s|%s|%q|%d|%s|%d|%d|%d", spec.Architecture, spec.CPU.Level, extensions, spec.Vectors.mode, spec.Vectors.extensions, spec.Tier, effectiveLoopAlignment(spec.LoopAlignment), spec.RegionBits)
 }
 
 func (t *resolvedTarget) Spec() TargetSpec {
@@ -360,6 +370,7 @@ func (t *resolvedTarget) options(f Func) compileOptions {
 		SkipStackAreaZeroing: f.SkipStackAreaZeroing,
 		MathNaN:              f.MathNaN,
 		pcRelativeSymbols:    f.PCRelativeSymbols,
+		regionBits:           t.spec.RegionBits,
 	}
 }
 
@@ -400,6 +411,8 @@ type compileOptions struct {
 	// pcRelativeSymbols is Func.PCRelativeSymbols: on arm64, amd64 and 386 a
 	// C call to a constant symbol is a direct call (directCallSymbol).
 	pcRelativeSymbols bool
+	// regionBits is TargetSpec.RegionBits (ebpf_region.go).
+	regionBits uint8
 	// withholdPreserved allocates only the target's volatile registers. A
 	// lowering whose preserved-register saves outgrow a small frame budget
 	// retries with it.

@@ -105,7 +105,11 @@ func ebpfUnitCode(t *testing.T, u *compile.Unit) ([]byte, []machine.Relocation) 
 // compares with the Program interpreter. Each program is also lowered
 // through a Stream, whose code must be Lower's. TierOptimized takes the
 // baseline engine where it can; TestEBPFIntegerSweepSSA covers the SSA
-// pipeline. EBPF_SWEEP_TIERS=optimized limits the sweep to that tier.
+// pipeline. EBPF_SWEEP_TIERS=optimized limits the sweep to that tier. Each
+// tier runs the programs again with a 64 KiB region (TargetSpec.RegionBits):
+// the base is a hidden first argument, which calls to the leaves pass on and
+// calls to softfloat functions do not; and again with the "v4" and
+// "atomics" CPU extensions.
 func TestEBPFIntegerSweep(t *testing.T) {
 	count := 400
 	if testing.Short() {
@@ -124,10 +128,27 @@ func TestEBPFIntegerSweep(t *testing.T) {
 	}
 	f := compile.Func{ABI: abi.C, Context: compile.ContextExternal, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 512}}
 	names := map[compile.Tier]string{compile.TierBaseline: "baseline", compile.TierOptimized: "optimized"}
+	type sweep struct {
+		tier       compile.Tier
+		region     uint8
+		extensions []string
+	}
+	var sweeps []sweep
 	for _, tier := range tiers {
-		target, err := compile.NewTarget(compile.TargetSpec{Architecture: "ebpf", Tier: tier})
+		sweeps = append(sweeps, sweep{tier, 0, nil}, sweep{tier, 16, nil}, sweep{tier, 0, []string{"v4", "atomics"}})
+	}
+	for _, sw := range sweeps {
+		tier := sw.tier
+		target, err := compile.NewTarget(compile.TargetSpec{Architecture: "ebpf", Tier: tier, RegionBits: sw.region, CPU: abi.CPUProfile{Extensions: sw.extensions}})
 		if err != nil {
 			t.Fatal(err)
+		}
+		name := names[tier]
+		if sw.region != 0 {
+			name += " region"
+		}
+		if sw.extensions != nil {
+			name += " " + strings.Join(sw.extensions, "+")
 		}
 		for _, shape := range []struct{ fp, calls bool }{{false, false}, {false, true}, {true, false}, {true, true}} {
 			fp, calls := shape.fp, shape.calls
@@ -154,25 +175,30 @@ func TestEBPFIntegerSweep(t *testing.T) {
 				if err != nil {
 					if errors.Is(err, compile.ErrBackendLimit) {
 						if !errors.Is(streamErr, compile.ErrBackendLimit) {
-							t.Fatalf("%s fp %v calls %v seed%d: Lower %v, Stream %v", names[tier], fp, calls, index, err, streamErr)
+							t.Fatalf("%s fp %v calls %v seed%d: Lower %v, Stream %v", name, fp, calls, index, err, streamErr)
 						}
 						limits++
 						continue
 					}
-					t.Fatalf("%s fp %v calls %v seed%d lower: %v\n%s", names[tier], fp, calls, index, err, src)
+					t.Fatalf("%s fp %v calls %v seed%d lower: %v\n%s", name, fp, calls, index, err, src)
 				}
 				if streamErr != nil {
-					t.Fatalf("%s fp %v calls %v seed%d Stream: %v\n%s", names[tier], fp, calls, index, streamErr, src)
+					t.Fatalf("%s fp %v calls %v seed%d Stream: %v\n%s", name, fp, calls, index, streamErr, src)
 				}
-				got, err := runVM(code, 0, [5]uint64{params[0], params[1], params[2]}, nil, 1<<22)
+				args, memory := [5]uint64{params[0], params[1], params[2]}, []byte(nil)
+				if sw.region != 0 {
+					// r1 is the region's base, the parameters follow.
+					args, memory = [5]uint64{0, params[0], params[1], params[2]}, make([]byte, 1<<16+8)
+				}
+				got, err := runVM(code, 0, args, memory, 1<<22)
 				if err != nil || got != want {
 					failures++
 					if failures <= 5 {
-						t.Errorf("%s fp %v calls %v seed%d: got %#x want %#x err %v\n%s\n%s", names[tier], fp, calls, index, got, want, err, src, listing)
+						t.Errorf("%s fp %v calls %v seed%d: got %#x want %#x err %v\n%s\n%s", name, fp, calls, index, got, want, err, src, listing)
 					}
 				}
 			}
-			t.Logf("eBPF programs (%s, fp %v, calls %v) %d, over limits %d, failures %d", names[tier], fp, calls, accepted, limits, failures)
+			t.Logf("eBPF programs (%s, fp %v, calls %v) %d, over limits %d, failures %d", name, fp, calls, accepted, limits, failures)
 			if failures > 0 {
 				t.Fatalf("%d of %d failed", failures, accepted)
 			}
@@ -195,7 +221,7 @@ func TestEBPFIntegerSweepSSA(t *testing.T) {
 	cmd.Env = append(os.Environ(), "NYANJIT_INTERNAL_OPTIMIZED=ssa", "EBPF_SWEEP_TIERS=optimized")
 	out, err := cmd.CombinedOutput()
 	for _, line := range strings.Split(string(out), "\n") {
-		if strings.Contains(line, "eBPF integer programs") {
+		if strings.Contains(line, "eBPF programs") {
 			t.Log(strings.TrimSpace(line))
 		}
 	}

@@ -3422,9 +3422,11 @@ csel: a lead for if-conversion in the baseline engine.
   3e, `ebpf.Link` and floating point through generated softfloat functions,
   landed (journal "eBPF floating point and linking"). 3c, the baseline
   engine table, with `Stream` on eBPF at both tiers, landed (journal "eBPF
-  in the baseline tier (step 3c)"). Next: 3d (`RegionBits`, the `atomics`
-  and `v4` extensions; the legalizer's plain atomics must then depend on
-  the extension, and softfloat calls take no region base). Step 4, the Wasm
+  in the baseline tier (step 3c)"). 3d, `RegionBits` and the `atomics` and
+  `v4` extensions, built (journal "eBPF regions, v4 and atomics (step
+  3d)"); it adds `func (e *ByteAssembler) Atomic(i machine.Instruction)
+  error` to `backend/target/ebpf`, the method `machine.Visit` encodes
+  `OpAtomic` through, which needs the user's approval. Step 4, the Wasm
   target: 4a, `backend/target/wasm` (encoder, text form, policy, FORMS.md,
   relocations, module and object writer), landed (journal "WebAssembly
   encoder and module writer"). Next: 4b, the emitter in `compile` (locals,
@@ -3441,12 +3443,21 @@ csel: a lead for if-conversion in the baseline engine.
   exists; run scenariofuzz programs on eBPF (the design's section 5).
 - [ ] eBPF engine code (3c), which `TierOptimized` now takes before SSA:
   the transit and cycle registers leave R6 and R7, not R6-R8, for values
-  live across calls, so the engine spills where SSA keeps a register or
-  recomputes; stack areas never fold into R10-relative accesses, since a
-  slot's offset is known only once the frame is (fold them at `finish`, or
-  address slots from the frame's bottom); and the engine has no immediate
-  compares beyond -4095..4095 that eBPF's 32-bit immediates could take.
-  Measure against SSA on nyanheft's translated blocks before changing.
+  live across calls (R6 alone under `RegionBits`, where R7 keeps the
+  base), so the engine spills where SSA keeps a register or recomputes;
+  and the engine has no immediate compares beyond -4095..4095 that eBPF's
+  32-bit immediates could take. Measure against SSA on nyanheft's
+  translated blocks before changing. (Stack areas at constant offsets
+  fold onto R10 since 3d, the frame subtracted at encoding.)
+- [ ] eBPF 3d follow-ups: rbpf accepts no atomic but the legacy add, so the
+  `"atomics"` forms are checked only in the test interpreter (one thread);
+  under `RegionBits` the 8- and 16-bit atomic loops need the region's base
+  4-byte aligned, which is documented in the design only; the SSA
+  pipeline's `BranchFits` lets a jump beyond 16 bits fit at v3, where the
+  encoder then refuses it with an encoding error instead of
+  `LimitBranchRange` (no test reaches a lone long jump: the branch fold
+  makes it conditional); `movsx` and the unconditional byte swap are
+  unused.
 - [ ] Software floating point: proposal in
   `.agents/docs/softfloat-intrinsics-design.md`, not approved. Q0-Q6 need
   the user, Q1 being whether `OpFMA` on 386 and amd64 without FMA3 expands

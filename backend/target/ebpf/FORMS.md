@@ -7,9 +7,12 @@ The table makes these assumptions:
 
 - The assembler is `NewByteAssembler(abi.StackPlatform, 0)`. eBPF has no Go
   ABI, so the Go argument homes are always 0.
-- The code is RFC 9669 eBPF, little-endian, at cpu version 3: no signed
-  division, sign-extending moves or loads, or `gotol`. Every slot is 8 bytes;
-  `lddw` takes two.
+- The code is RFC 9669 eBPF, little-endian, at cpu version 3, except for
+  the forms marked cpu v4 (signed division and remainder, sign-extending
+  loads and `gotol`) and the atomic forms. The assembler encodes those
+  whenever they are asked for; compile asks for them only with the CPU
+  extensions `"v4"` and `"atomics"`. Every slot is 8 bytes; `lddw` takes
+  two.
 - Each example is assembled alone at PC 0. Branch targets are absolute PCs in
   `Imm`, multiples of 8, and a branch reaches 16 bits of slots from the slot
   after it.
@@ -84,7 +87,10 @@ not listed here.
 | `OpDivide` | `A=1 B=2 C=3 Bits=64 Arith=OpDiv Imm=1` | 40 | DivisionAllOnes: the divisor in r9, then `mov r1, -1` when it was 0 |
 | `OpDivide` | `A=1 B=2 C=3 Bits=8 Arith=OpDiv Imm=1` | 40 | x/0 gives all ones at Bits |
 | `OpDivide` | `A=2 B=1 C=2 Bits=32 Arith=OpRem Imm=0` | 24 | a divisor that is A goes through r9 |
-| `OpDivide` | `A=1 B=2 C=3 Bits=64 Arith=OpDivSigned Imm=0` | unsupported | signed division is a cpu v4 form |
+| `OpDivide` | `A=1 B=2 C=3 Bits=64 Arith=OpDivSigned Imm=0` | 16 | cpu v4 `sdiv`: x/0 is 0 and MIN / -1 is MIN |
+| `OpDivide` | `A=1 B=1 C=2 Bits=32 Arith=OpRemSigned Imm=0` | 8 | cpu v4 `smod` on the low halves: x%0 is x and MIN % -1 is 0 |
+| `OpDivide` | `A=1 B=2 C=3 Bits=64 Arith=OpDivSigned Imm=1` | 40 | DivisionAllOnes guards as the unsigned division does |
+| `OpDivide` | `A=1 B=2 C=3 Bits=16 Arith=OpDivSigned Imm=0` | unsupported | narrower signed division would read zero-extended operands: compile expands it |
 | `OpDivide` | `A=1 B=2 C=3 Bits=64 Arith=OpMul Imm=0` | rejected | Arith is OpDiv or OpRem |
 
 ## Width changes and shifts
@@ -139,11 +145,11 @@ not listed here.
 | `OpLoad8` | `A=1 B=2` | 8 | `ldxb` zero-extends |
 | `OpStore8` | `A=2 B=1` | 8 | |
 | `OpLoad16` | `A=1 B=2` | 8 | `ldxh` |
-| `OpLoad16` | `A=1 B=2 Arith=OpSignExtend` | unsupported | cpu v4 |
+| `OpLoad16` | `A=1 B=2 Arith=OpSignExtend` | 8 | cpu v4 `ldxsh` sign-extends to 64 bits |
 | `OpStore16` | `A=2 B=1` | 8 | |
 | `OpStore16` | `A=2 B=1 Arith=OpAdd` | unsupported | |
 | `OpLoad32` | `A=1 B=10` | 8 | `ldxw`; r10 may be the base |
-| `OpLoad32` | `A=1 B=2 Arith=OpSignExtend` | unsupported | cpu v4 |
+| `OpLoad32` | `A=1 B=2 Arith=OpSignExtend` | 8 | cpu v4 `ldxsw` |
 | `OpStore32` | `A=2 B=1` | 8 | |
 | `OpStore32` | `A=2 B=10` | rejected | r10 is not a value |
 | `OpStore32` | `A=2 B=1 Arith=OpAdd` | unsupported | |
@@ -152,7 +158,9 @@ not listed here.
 | `OpLoadOffset` | `A=1 B=2 Disp=32768` | 24 | farther: Disp in r9, `add r9, B`, the access at r9 |
 | `OpLoadOffset` | `A=1 B=2 Disp=0x123456789` | 32 | |
 | `OpLoadOffset` | `A=1 B=2 Disp=8 Bits=16` | 8 | narrow offset accesses zero-extend |
-| `OpLoadOffset` | `A=1 B=2 Disp=8 Bits=16 Arith=OpSignExtend` | unsupported | sign-extending loads are a cpu v4 form |
+| `OpLoadOffset` | `A=1 B=2 Disp=8 Bits=8 Arith=OpSignExtend` | 8 | cpu v4 `ldxsb` |
+| `OpLoadOffset` | `A=1 B=2 Disp=32768 Bits=16 Arith=OpSignExtend` | 24 | |
+| `OpLoadOffset` | `A=1 B=2 Disp=8 Arith=OpSignExtend` | rejected | a 64-bit load has nothing to extend |
 | `OpLoadOffset` | `A=1 B=2 Disp=8 Bits=12` | rejected | Bits is 0, 8, 16, 32 or 64 |
 | `OpStoreOffset` | `A=2 B=1 Disp=8` | 8 | `stxdw [r2+8], r1` |
 | `OpStoreOffset` | `A=2 B=1 Disp=65536` | 24 | |
@@ -166,7 +174,7 @@ not listed here.
 | `OpLoadAddress` | `A=1 B=2 C=3 Imm=8 Disp=65536` | 40 | a far Disp is added in r9 |
 | `OpLoadAddress` | `A=0 B=1 C=2 Imm=4 Bits=32 SignedIndex` | unsupported | SignedIndex requires arm64 |
 | `OpLoadAddress` | `A=1 B=2 C=3 Imm=8 Bits=8` | 32 | narrow indexed accesses zero-extend |
-| `OpLoadAddress` | `A=1 B=2 C=3 Imm=8 Bits=8 Arith=OpSignExtend` | unsupported | cpu v4 |
+| `OpLoadAddress` | `A=1 B=2 C=3 Imm=8 Bits=8 Arith=OpSignExtend` | 32 | cpu v4 |
 | `OpStoreAddress` | `A=2 B=3 C=1 Imm=8 Disp=16` | 32 | A base, B index, C value |
 | `OpStoreAddress` | `A=2 B=3 C=9 Imm=8` | rejected | the value must not be r9 |
 | `OpStoreAddress` | `A=2 B=3 C=1 Imm=8 Bits=16` | 32 | |
@@ -220,15 +228,19 @@ not listed here.
 | `OpJump` | `Imm=262144` | 8 | the farthest forward: 32767 slots |
 | `OpJump` | `Imm=262160` | rejected | out of reach |
 | `OpJump` | `Imm=12` | rejected | the target must be a multiple of 8 |
-| `OpJump` | `Imm=16 Long` | rejected | no long form at cpu v3 |
-| `OpJump` | `Imm=16 Far` | 8 | Far without Long is ignored |
+| `OpJump` | `Imm=16 Long` | 8 | cpu v4 `gotol`: 32 bits of slots |
+| `OpJump` | `Imm=0x10000000 Long` | 8 | |
+| `OpJump` | `Imm=12 Long` | rejected | |
+| `OpJump` | `Imm=16 Far` | 8 | Far is ignored |
 | `OpJumpIf` | `Cond=Equal Imm=16` | 8 | `j<cond>` on the recorded pair |
 | `OpJumpIf` | `Cond=AboveEqual Imm=8` | 8 | |
-| `OpJumpIf` | `Cond=Equal Imm=16 Long` | rejected | no long form at cpu v3 |
+| `OpJumpIf` | `Cond=Equal Imm=16 Long` | 16 | the inverted condition over a cpu v4 `gotol` |
+| `OpJumpIf` | `Cond=Less Imm=0x10000000 Long` | 16 | |
 | `OpJumpIf` | `Cond=Equal Imm=16 Far` | rejected | no far form |
+| `OpJumpIf` | `Cond=Equal Imm=16 Long Far` | rejected | |
 | `OpJumpIf` | `Cond=Sign Imm=8` | rejected | conditions Equal..Above only |
 | `OpBranchZero` | `A=1 Bits=64 Cond=Equal Imm=16` | 8 | `jeq A, 0` / `jne A, 0`; tests the whole register |
-| `OpBranchZero` | `A=1 Bits=32 Cond=NotEqual Imm=16 Long` | rejected | no long form |
+| `OpBranchZero` | `A=1 Bits=32 Cond=NotEqual Imm=16 Long` | 16 | the inverted test over a cpu v4 `gotol` |
 | `OpBranchBit` | `A=1 Bits=64 Disp=3 Cond=NotEqual Imm=16` | unsupported | |
 | `OpLoop` | `Imm=16` | unsupported | |
 | `OpSetCount` | `A=1` | unsupported | |
@@ -267,7 +279,7 @@ not listed here.
 
 | Opcode | Example | Bytes | Constraints |
 | --- | --- | --- | --- |
-| `OpBarrier` | `Barrier=Memory` | 0 | the target runs one thread: ordering barriers emit nothing |
+| `OpBarrier` | `Barrier=Memory` | 0 | the target runs one thread: ordering barriers emit nothing; with the `"atomics"` extension compile emits a fence (`OpAtomic` above) instead |
 | `OpBarrier` | `Barrier=Load` | 0 | |
 | `OpBarrier` | `Barrier=Store` | 0 | |
 | `OpBarrier` | `Barrier=Instruction` | unsupported | code cannot change while it runs |
@@ -275,11 +287,52 @@ not listed here.
 | `OpHint` | `Imm=1` | 0 | eBPF has no hints: a spin pause or a nop emits nothing |
 | `OpPrefetch` | `A=1 Imm=0` | 0 | no prefetch |
 
-## Atomics, tail calls and control
+## Atomics
+
+`OpAtomic` performs `Arith` (`OpAtomicLoad` … `OpAtomicCompareSwap`) at width
+`Bits` at the address B + Disp, Disp a signed 16-bit offset: A receives the
+old value, C is the operand (the expected value of a compare-and-swap) and D
+the replacement. These are the BPF_ATOMIC forms of the `"atomics"` extension;
+without it compile makes atomics plain accesses and never asks for them.
+Every form is fully ordered, as the kernel's value-returning atomics are,
+whatever the memory order in Imm. The 8- and 16-bit read-modify-writes and
+compare-and-swaps are a `cmpxchg` loop on the naturally aligned 32-bit word
+that holds the field: the address in r9, the field's bit offset in A, and
+r0, r4 and r5 as temporaries, which no operand may be in; A must differ from
+C and D. The 8- and 16-bit loads and stores are plain accesses between two
+fences, a fence being a fetch-or of 0 on `[r10-8]` through r0.
 
 | Opcode | Example | Bytes | Constraints |
 | --- | --- | --- | --- |
-| `OpAtomic` | `A=1 B=2 C=3 Bits=64 Arith=OpAdd` | unsupported | not yet: atomics are plain accesses selected before assembly, or the atomics extension |
+| `OpAtomic` | `A=1 B=2 Bits=64 Arith=OpAtomicLoad` | 16 | `mov r1, 0` + `atomic_fetch_or` |
+| `OpAtomic` | `A=1 B=2 Bits=32 Imm=1 Arith=OpAtomicLoad` | 16 | Acquire is the same form |
+| `OpAtomic` | `A=2 B=2 Bits=64 Arith=OpAtomicLoad` | rejected | A must not be B |
+| `OpAtomic` | `A=1 B=2 Bits=8 Arith=OpAtomicLoad` | 40 | a fence, `ldxb`, a fence |
+| `OpAtomic` | `A=0 B=2 Bits=16 Arith=OpAtomicLoad` | rejected | the fences use r0 |
+| `OpAtomic` | `B=2 C=3 Bits=64 Arith=OpAtomicStore` | 16 | `mov r0, r3` + `xchg` |
+| `OpAtomic` | `B=2 C=3 Bits=32 Imm=2 Disp=8 Arith=OpAtomicStore` | 16 | Release is the same form; Disp is the instruction's offset |
+| `OpAtomic` | `B=0 C=3 Bits=64 Arith=OpAtomicStore` | rejected | B must not be r0 |
+| `OpAtomic` | `B=2 C=3 Bits=16 Arith=OpAtomicStore` | 40 | a fence, `stxh`, a fence |
+| `OpAtomic` | `A=1 B=2 C=3 Bits=64 Arith=OpAtomicAdd` | 16 | `mov r1, r3` + `atomic_fetch_add` |
+| `OpAtomic` | `A=1 B=2 C=3 Bits=32 Arith=OpAtomicAnd` | 16 | 32-bit forms return the old value zero-extended |
+| `OpAtomic` | `A=1 B=2 C=1 Bits=64 Arith=OpAtomicOr` | 8 | A may be C |
+| `OpAtomic` | `A=1 B=2 C=3 Bits=64 Disp=0xfffffffffffffff8 Arith=OpAtomicXor` | 16 | |
+| `OpAtomic` | `A=1 B=2 C=3 Bits=64 Disp=32768 Arith=OpAtomicXor` | rejected | Disp is 16 bits |
+| `OpAtomic` | `A=1 B=2 C=3 Bits=64 Arith=OpAtomicSwap` | 16 | `xchg` |
+| `OpAtomic` | `A=2 B=2 C=3 Bits=64 Arith=OpAtomicSwap` | rejected | A must not be B |
+| `OpAtomic` | `A=1 B=2 C=3 D=6 Bits=64 Arith=OpAtomicCompareSwap` | 24 | `mov r0, r3`, `cmpxchg`, `mov r1, r0` |
+| `OpAtomic` | `A=1 B=2 C=3 D=0 Bits=32 Arith=OpAtomicCompareSwap` | rejected | D must not be r0 |
+| `OpAtomic` | `A=1 B=2 C=3 Bits=8 Arith=OpAtomicAdd` | 192 | the word loop: A takes the bit offset |
+| `OpAtomic` | `A=1 B=9 C=3 Bits=16 Disp=6 Arith=OpAtomicSwap` | 192 | the address may be in r9; Disp is added to it |
+| `OpAtomic` | `A=1 B=2 C=3 D=6 Bits=16 Arith=OpAtomicCompareSwap` | 200 | a mismatch leaves the loop |
+| `OpAtomic` | `A=1 B=2 C=4 Bits=8 Arith=OpAtomicOr` | rejected | no operand in r0, r4 or r5 |
+| `OpAtomic` | `A=3 B=2 C=3 Bits=8 Arith=OpAtomicXor` | rejected | A must differ from C |
+| `OpAtomic` | `A=1 B=2 C=3 Bits=12 Arith=OpAtomicAdd` | rejected | |
+
+## Tail calls and control
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
 | `OpTailCall` | `Imm=0` | unsupported | eBPF tail calls need a helper and a program array |
 | `OpStackPointer` | `A=1` | unsupported | the frame pointer is r10, not a stack pointer |
 | `OpSetStackPointer` | `A=1` | unsupported | |

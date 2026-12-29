@@ -92,6 +92,9 @@ type vectorLegalizer struct {
 	// skipZero is Func.SkipStackAreaZeroing without Harden: zeroStack
 	// stores zero to the last slot only, which keeps the frame's size.
 	skipZero bool
+	// ebpf is the eBPF CPU's features, which decide what ebpfExpands
+	// expands.
+	ebpf ebpfCPU
 	// The arenas back lane and piece lists, which are short and live as long
 	// as the legalizer; carving them from shared chunks avoids one allocation
 	// each.
@@ -154,10 +157,11 @@ func legalizeVectorsWithStorage(source *ir.Program, options compileOptions, byte
 		return nil, nil, err
 	}
 	has := false
+	ebpf := ebpfCPUOf(options)
 	for i := range source.Instructions {
 		ins := &source.Instructions[i]
 		has = isIntrinsic(ins.Op) || ins.IsVector() || batchAScalar(ins.Op) || narrowMemoryFallback(*ins, options.Architecture) || byteMemory && ins.NarrowMemoryBits() != 0 ||
-			ebpfLegalized(options.Architecture, ins)
+			ebpfLegalized(options.Architecture, ebpf, ins)
 		if has {
 			break
 		}
@@ -195,7 +199,7 @@ func legalizeVectorsWithStorage(source *ir.Program, options compileOptions, byte
 	indexes.boundary = indexes.boundary[:n+1]
 	defer indexes.release()
 	l := &vectorLegalizer{source: source, out: &ir.Program{Result: -1}, values: indexes.values, boundary: indexes.boundary, arch: arch, bits: bits, native: native, engine: engine, byteMemory: byteMemory, info: info, mathNaN: options.MathNaN,
-		skipZero: options.SkipStackAreaZeroing && !options.Harden}
+		skipZero: options.SkipStackAreaZeroing && !options.Harden, ebpf: ebpf}
 	if cryptoEnabled && engine {
 		l.enableCrypto(options)
 	}
@@ -627,7 +631,7 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 			l.values[id] = legalizedValue{lanes: l.lane(result)}
 			return nil
 		}
-		if ebpfExpands(l.arch, copy.Op) {
+		if ebpfExpands(l.arch, l.ebpf, &copy) {
 			l.values[id] = legalizedValue{lanes: l.lane(l.ebpfExpand(copy))}
 			return nil
 		}
