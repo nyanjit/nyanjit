@@ -3414,8 +3414,11 @@ csel: a lead for if-conversion in the baseline engine.
   recipes, landed 7f19c8e (`builder/softfloat.go`, journal "Software
   floating-point recipes"). Step 2, direct calls in the optimized tier,
   landed d6968c4: the shared engine already made them, so it was the SSA
-  pipeline (journal "Direct calls in the SSA pipeline"). Next: step 3, the
-  eBPF target.
+  pipeline (journal "Direct calls in the SSA pipeline"). Step 3, the eBPF
+  target: 3a, the encoder, `FORMS.md`, the test interpreter and the two
+  relocations, landed 977d9e8 (journal "eBPF encoder, interpreter and
+  relocations"). Next: 3b, the optimized tier in `compile`. Open: check the
+  interpreter against rbpf where cargo exists.
 - [ ] Software floating point: proposal in
   `.agents/docs/softfloat-intrinsics-design.md`, not approved. Q0-Q6 need
   the user, Q1 being whether `OpFMA` on 386 and amd64 without FMA3 expands

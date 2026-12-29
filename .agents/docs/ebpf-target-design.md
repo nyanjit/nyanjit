@@ -116,9 +116,9 @@ Not implemented. Anything exported beyond section 6 still needs approval.
   mechanics, to be settled in section 6:
   - the region's base comes in r1, as a hidden first argument, so IR
     parameters take r2-r5, at most four;
-  - the body keeps the base in r9, which the VM preserves across calls.
-    With the scratch register every target reserves, that leaves eight
-    allocatable registers, against nine without a region;
+  - the body keeps the base in r8, which the VM preserves across calls.
+    r9 is the encoder's scratch register (977d9e8), so that leaves eight
+    allocatable registers, r0-r7, against nine without a region;
   - an access computes `base + (address & mask)`. Base+offset folding must
     then fold the offset into the address before the mask, not after it:
     `[base + (address & mask) + off]` could reach up to 32 KiB beyond the
