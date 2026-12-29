@@ -3481,3 +3481,21 @@ csel: a lead for if-conversion in the baseline engine.
   belong with the apartments step. The recipes themselves (nearest-even,
   no flags) landed 7f19c8e; rounding modes, flags and the ISA models are
   layer 2.
+
+## 2026-12-30 — Loop alignment of rejoin labels
+
+- [ ] `TargetSpec.LoopAlignment` pads labels that are not loop headers
+  (NyanVM, 2026-12-30; needs the user's go-ahead). Both tiers treat every
+  label a later branch in layout order targets as a header, exempting only
+  the compiler's own cold rejoins (`bColdRejoin` in the engine, `cold` in
+  `reserveLoopPadding`). A front end that puts a rare path after the body
+  and jumps back into a hot loop gets up to 15 nops in the loop at
+  alignment 64: NyanVM's strlen loop on the Cortex-X925 ran in 11.9 ms
+  padded to 64, 9.7 ms at 16, and 10.2 ms with the rare path inline and
+  jumped over. Shape: `loop: ...; branch miss`, `back: ...; branch loop`,
+  and after the body `miss: ...; jump back`. Proposed fix without API:
+  pad only a natural loop's header, a label that dominates the source of
+  the backward branch; `back` does not dominate `miss` (reached from
+  `loop`), so `miss -> back` is not a back edge. The engine's blocks have
+  predecessors, but a dominator pass per function costs compile time,
+  so measure that. The alternative, a mark on a label or jump, is new API.
