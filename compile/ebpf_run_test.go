@@ -1,8 +1,10 @@
 package compile_test
 
 import (
+	"bytes"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -38,11 +40,54 @@ type ebpfFunc struct {
 	program ir.Input
 }
 
-// ebpfProgram lowers functions for tier, the first being the entry, and
-// links them into one image; calls between them resolve to their starts.
-func ebpfProgram(t *testing.T, tier compile.Tier, functions ...ebpfFunc) []byte {
+// ebpfPath is one way a function becomes eBPF code: the baseline tier, the
+// optimized tier on the baseline engine, and the optimized tier through the
+// SSA pipeline (compile.WithSSAPipeline).
+type ebpfPath struct {
+	name string
+	tier compile.Tier
+	ssa  bool
+}
+
+var ebpfPaths = []ebpfPath{{"baseline", compile.TierBaseline, false}, {"engine", compile.TierOptimized, false}, {"ssa", compile.TierOptimized, true}}
+
+// begin makes the rest of t lower as the path does. Tests that use it must
+// not run in parallel.
+func (p ebpfPath) begin(t *testing.T) {
+	if p.ssa {
+		compile.WithSSAPipeline(t)
+	}
+}
+
+// target is the path's eBPF Target.
+func (p ebpfPath) target(t *testing.T) compile.Target {
 	t.Helper()
-	return ebpfProgramWith(t, tier, ebpfFuncOptions(), functions...)
+	target, err := compile.NewTarget(compile.TargetSpec{Architecture: "ebpf", Tier: p.tier})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return target
+}
+
+// check fails t when u did not take the path: the SSA path never lowers on
+// the engine, and the engine path does unless the function is one the
+// optimized tier hands to SSA (ssaOK).
+func (p ebpfPath) check(t *testing.T, name string, u *compile.Unit, ssaOK bool) {
+	t.Helper()
+	engine := compile.EngineUnit(u)
+	switch {
+	case p.ssa && engine:
+		t.Fatalf("%s: lowered on the engine under the SSA pipeline", name)
+	case p.name == "engine" && !engine && !ssaOK:
+		t.Fatalf("%s: the optimized tier did not lower on the engine", name)
+	}
+}
+
+// ebpfProgram lowers functions for path, the first being the entry, and
+// links them into one image; calls between them resolve to their starts.
+func ebpfProgram(t *testing.T, path ebpfPath, functions ...ebpfFunc) []byte {
+	t.Helper()
+	return ebpfProgramWith(t, path, ebpfFuncOptions(), false, functions...)
 }
 
 // ebpfFuncOptions are the Func options eBPF code is lowered with.
@@ -50,21 +95,31 @@ func ebpfFuncOptions() compile.Func {
 	return compile.Func{ABI: abi.C, Context: compile.ContextExternal, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 512}}
 }
 
-// ebpfProgramWith is ebpfProgram with the Func options f.
-func ebpfProgramWith(t *testing.T, tier compile.Tier, f compile.Func, functions ...ebpfFunc) []byte {
+// ebpfProgramWith is ebpfProgram with the Func options f; ssaOK lets the
+// engine path's functions take the SSA pipeline.
+func ebpfProgramWith(t *testing.T, path ebpfPath, f compile.Func, ssaOK bool, functions ...ebpfFunc) []byte {
 	t.Helper()
-	target, err := compile.NewTarget(compile.TargetSpec{Architecture: "ebpf", Tier: tier})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var image []byte
-	var relocations []machine.Relocation
-	starts := map[string]uint64{}
+	target := path.target(t)
+	var units []*compile.Unit
 	for _, fn := range functions {
 		u, err := compile.Lower(target, fn.program, f)
 		if err != nil {
 			t.Fatalf("%s: %v", fn.name, err)
 		}
+		path.check(t, fn.name, u, ssaOK)
+		units = append(units, u)
+	}
+	return ebpfLink(t, functions, units)
+}
+
+// ebpfLink links the units of functions into one image.
+func ebpfLink(t *testing.T, functions []ebpfFunc, units []*compile.Unit) []byte {
+	t.Helper()
+	var image []byte
+	var relocations []machine.Relocation
+	starts := map[string]uint64{}
+	for i, u := range units {
+		name := functions[i].name
 		tpl, err := u.Template()
 		if err != nil {
 			t.Fatal(err)
@@ -77,9 +132,9 @@ func ebpfProgramWith(t *testing.T, tier compile.Tier, f compile.Func, functions 
 		}
 		code, err := tpl.Bytes(placeholders)
 		if err != nil {
-			t.Fatalf("%s: %v", fn.name, err)
+			t.Fatalf("%s: %v", name, err)
 		}
-		starts[fn.name] = ebpfImageBase + uint64(len(image))
+		starts[name] = ebpfImageBase + uint64(len(image))
 		for _, r := range tpl.Relocations() {
 			r.Offset += len(image)
 			relocations = append(relocations, r)
@@ -95,6 +150,43 @@ func ebpfProgramWith(t *testing.T, tier compile.Tier, f compile.Func, functions 
 		t.Fatal(err)
 	}
 	return linked
+}
+
+// ebpfStream lowers the function build makes through a Stream for path
+// (nyanjit.NewBuilderFor), with the Func options f.
+func ebpfStream(t *testing.T, path ebpfPath, f compile.Func, build func(b *n.Builder)) (*compile.Unit, error) {
+	t.Helper()
+	b := n.NewBuilderFor(path.target(t), f)
+	build(b)
+	return b.Lower()
+}
+
+// ebpfSameCode fails t unless u, a Stream's unit, encodes as want, Lower's
+// unit of the same function, with the same relocations.
+func ebpfSameCode(t *testing.T, u, want *compile.Unit) {
+	t.Helper()
+	code := func(u *compile.Unit) ([]byte, []machine.Relocation) {
+		tpl, err := u.Template()
+		if err != nil {
+			t.Fatal(err)
+		}
+		placeholders := map[string]uint64{}
+		for _, r := range tpl.Relocations() {
+			placeholders[r.Symbol] = 1
+		}
+		b, err := tpl.Bytes(placeholders)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b, tpl.Relocations()
+	}
+	got, gotRelocations := code(u)
+	expected, wantRelocations := code(want)
+	if !bytes.Equal(got, expected) || !slices.Equal(gotRelocations, wantRelocations) {
+		gl, _ := u.Listing()
+		wl, _ := want.Listing()
+		t.Fatalf("the Stream's code differs from Lower's:\n%s\nwant:\n%s", gl, wl)
+	}
 }
 
 // ebpfImageBase is where ebpfProgram places a program; the interpreter
@@ -171,18 +263,34 @@ func TestEBPFOperations(t *testing.T) {
 			return b.PredicateValue(b.CompareImmediate(x, c, 5), uint8(x.Bits()))
 		}})
 	}
-	for _, tier := range []compile.Tier{compile.TierOptimized} {
+	for _, path := range ebpfPaths {
 		for _, bits := range []uint8{8, 16, 32, 64} {
 			for _, o := range operations {
-				t.Run(fmt.Sprintf("%v/%d/%s", tier, bits, o.name), func(t *testing.T) {
+				t.Run(fmt.Sprintf("%s/%d/%s", path.name, bits, o.name), func(t *testing.T) {
+					path.begin(t)
+					build := func(b *n.Builder) {
+						x, y := b.ParamBits(bits), b.ParamBits(bits)
+						b.Return(b.CastUnsigned(o.build(b, x, y), 64))
+					}
 					b := n.NewBuilder()
-					x, y := b.ParamBits(bits), b.ParamBits(bits)
-					b.Return(b.CastUnsigned(o.build(b, x, y), 64))
+					build(b)
 					p, err := b.Finish()
 					if err != nil {
 						t.Skip(err)
 					}
-					code := ebpfProgram(t, tier, ebpfFunc{"entry", p})
+					// The optimized tier hands the minimum and maximum,
+					// which the vector legalizer expands, to SSA.
+					code := ebpfProgramWith(t, path, ebpfFuncOptions(), o.name == "mins" || o.name == "maxu", ebpfFunc{"entry", p})
+					// A Stream of the same function gives the same code.
+					want, err := compile.Lower(path.target(t), p, ebpfFuncOptions())
+					if err != nil {
+						t.Fatal(err)
+					}
+					u, err := ebpfStream(t, path, ebpfFuncOptions(), build)
+					if err != nil {
+						t.Fatalf("Stream: %v", err)
+					}
+					ebpfSameCode(t, u, want)
 					failures := 0
 					for _, xv := range ebpfPatterns {
 						for _, yv := range ebpfPatterns {
@@ -195,6 +303,48 @@ func TestEBPFOperations(t *testing.T) {
 							if (err != nil || got != want.Lo) && failures < 4 {
 								failures++
 								t.Errorf("%#x, %#x: got %#x (%v), want %#x", xv, yv, got, err, want.Lo)
+							}
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+// TestEBPFCarries runs the carry operations, which the Builder makes only
+// for 128-bit arithmetic, at each width along each path.
+func TestEBPFCarries(t *testing.T) {
+	for _, path := range ebpfPaths {
+		for _, bits := range []uint8{8, 16, 32, 64} {
+			for _, o := range []ir.Opcode{ir.OpCarryAdd, ir.OpBorrowSub, ir.OpAddWithCarry, ir.OpSubWithBorrow} {
+				t.Run(fmt.Sprintf("%s/%d/%v", path.name, bits, o), func(t *testing.T) {
+					path.begin(t)
+					p := &ir.Program{Result: 5, Instructions: []ir.Instruction{
+						{Op: ir.OpParam, Bits: bits}, {Op: ir.OpParam, Bits: bits}, {Op: ir.OpParam, Bits: bits},
+						{Op: o, Bits: bits, A: 0, B: 1, C: 2},
+						{Op: ir.OpConst, Bits: bits, Imm: 0},
+						{Op: ir.OpCastUnsigned, Bits: 64, A: 3},
+					}}
+					if o == ir.OpCarryAdd || o == ir.OpBorrowSub {
+						p.Instructions[3].C = 0
+					}
+					code := ebpfProgram(t, path, ebpfFunc{"entry", p})
+					failures := 0
+					for _, xv := range ebpfPatterns {
+						for _, yv := range ebpfPatterns {
+							for _, cv := range []uint64{0, 1, 2, 3, ^uint64(0)} {
+								mask := ^uint64(0) >> (64 - bits)
+								args := []uint64{xv & mask, yv & mask, cv & mask}
+								want, err := irinterp.Run(p, args, nil)
+								if err != nil {
+									t.Fatal(err)
+								}
+								got, err := runVM(code, 0, [5]uint64{args[0], args[1], args[2]}, nil, 1<<16)
+								if (err != nil || got != want.Lo) && failures < 4 {
+									failures++
+									t.Errorf("%#x, %#x, %#x: got %#x (%v), want %#x", args[0], args[1], args[2], got, err, want.Lo)
+								}
 							}
 						}
 					}

@@ -42,32 +42,42 @@ func TestEBPFRefusals(t *testing.T) {
 		{"return-address", nil, func(b *n.Builder, x n.Value) { b.Return(b.ReturnAddress()) }},
 		{"checkpoint", nil, func(b *n.Builder, x n.Value) { b.Return(b.Checkpoint(b.CastNative(x), b.CastNative(x))) }},
 	}
+	for _, path := range ebpfPaths {
+		for _, c := range cases {
+			t.Run(path.name+"/"+c.name, func(t *testing.T) {
+				path.begin(t)
+				build := func(b *n.Builder) {
+					x := b.Param()
+					if c.build != nil {
+						c.build(b, x)
+					} else {
+						b.Return(x)
+					}
+				}
+				b := n.NewBuilder()
+				build(b)
+				p, err := b.Finish()
+				if err != nil {
+					t.Fatal(err)
+				}
+				f := ebpfFuncOptions()
+				if c.f != nil {
+					c.f(&f)
+				}
+				if _, err = compile.Lower(path.target(t), p, f); !errors.Is(err, compile.ErrUnsupported) {
+					t.Fatalf("got %v, want ErrUnsupported", err)
+				}
+				// A Stream refuses it too: the engine applies the same
+				// refusals, and a TierOptimized recording lowers as Lower.
+				if _, err := ebpfStream(t, path, f, build); !errors.Is(err, compile.ErrUnsupported) {
+					t.Fatalf("Stream: got %v, want ErrUnsupported", err)
+				}
+			})
+		}
+	}
 	target, err := compile.NewTarget(compile.TargetSpec{Architecture: "ebpf", Tier: compile.TierOptimized})
 	if err != nil {
 		t.Fatal(err)
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			b := n.NewBuilder()
-			x := b.Param()
-			if c.build != nil {
-				c.build(b, x)
-			} else {
-				b.Return(x)
-			}
-			p, err := b.Finish()
-			if err != nil {
-				t.Fatal(err)
-			}
-			f := ebpfFuncOptions()
-			if c.f != nil {
-				c.f(&f)
-			}
-			_, err = compile.Lower(target, p, f)
-			if !errors.Is(err, compile.ErrUnsupported) {
-				t.Fatalf("got %v, want ErrUnsupported", err)
-			}
-		})
 	}
 	// The unit of an accepted function has no frame or fault table.
 	b := n.NewBuilder()
@@ -106,11 +116,12 @@ func TestEBPFBranchReach(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, err := compile.NewTarget(compile.TargetSpec{Architecture: "ebpf", Tier: compile.TierOptimized})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := compile.Lower(target, p, ebpfFuncOptions()); !errors.Is(err, compile.ErrBackendLimit) {
-		t.Fatalf("got %v, want ErrBackendLimit", err)
+	for _, path := range ebpfPaths {
+		t.Run(path.name, func(t *testing.T) {
+			path.begin(t)
+			if _, err := compile.Lower(path.target(t), p, ebpfFuncOptions()); !errors.Is(err, compile.ErrBackendLimit) {
+				t.Fatalf("got %v, want ErrBackendLimit", err)
+			}
+		})
 	}
 }

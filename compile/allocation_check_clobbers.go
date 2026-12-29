@@ -21,6 +21,9 @@ import (
 //   - riscv64: https://riscv-non-isa.github.io/riscv-elf-psabi-doc/
 //   - loong64: https://github.com/loongson/LoongArch-Documentation/blob/main/docs/LoongArch-ELF-ABI-EN.adoc
 //   - ppc64le: https://openpowerfoundation.org/specifications/64bitelfabi/
+//   - ebpf: RFC 9669, registers and calling convention: a call clobbers
+//     R0-R5, and R6-R9 are preserved (the VM restores them for the
+//     caller). eBPF has no Go ABI, FP registers or system calls.
 //
 // Go uses ABIInternal's scratch/non-callee-save rule, excluding its fixed
 // stack/frame/goroutine/platform state. 386 uses its stack-based ABI0.
@@ -41,6 +44,7 @@ var allocationCallWitness = map[string]struct {
 	"riscv64": {"X1 X5 X6 X7 X10 X11 X12 X13 X14 X15 X16 X17 X28 X29 X30 X31", "X1 X5 X6 X7 X8 X9 X10 X11 X12 X13 X14 X15 X16 X17 X18 X19 X20 X21 X22 X23 X24 X25 X26 X28 X29 X30 X31", "0:8 10:18 28:32", 32},
 	"loong64": {"R1 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20", "R1 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R23 R24 R25 R26 R27 R28 R29 R30 R31", "0:24", 32},
 	"ppc64le": {"R0 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12", "R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R14 R15 R16 R17 R18 R19 R20 R21 R22 R23 R24 R25 R26 R27 R28 R29 R31", "0:14", 32},
+	"ebpf":    {"R0 R1 R2 R3 R4 R5", "R0 R1 R2 R3 R4 R5", "", 0},
 }
 
 // Ordinary returning Linux syscall witnesses use the kernel's own vDSO

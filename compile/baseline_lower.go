@@ -2358,7 +2358,9 @@ func (e *baselineEngine) leavesLowOnly(blk *bBlock, i uint32) bool {
 // directSymbol returns a one-based symbol index. A load from a slot
 // remains an indirect call, even when its address is a symbol.
 func (e *baselineEngine) directSymbol(v uint32) uint64 {
-	if !e.f.PCRelativeSymbols || (e.archID != archARM64 && e.archID != archAMD64 && e.target.architecture != "386") || !e.isConst(v) {
+	// Every eBPF call is direct, PC-relative to a function of the program.
+	direct := e.archID == archEBPF || e.f.PCRelativeSymbols && (e.archID == archARM64 || e.archID == archAMD64 || e.target.architecture == "386")
+	if !direct || !e.isConst(v) {
 		return 0
 	}
 	r := &e.recs[v]

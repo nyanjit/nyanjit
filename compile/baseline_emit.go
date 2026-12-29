@@ -1147,7 +1147,7 @@ func lowerBaselineSource(t Target, program ir.Input, source *ir.Program, f Func,
 	}
 	s.baseline.wholeProgram = true
 	err = programSegments(source, s.Segment)
-	if err != nil && errors.Is(err, ErrUnsupported) && (programHasVectors(source) || hasCRC(source) || slices.ContainsFunc(source.Instructions, func(i ir.Instruction) bool { return scalarMath(&i) })) {
+	if err != nil && errors.Is(err, ErrUnsupported) && (programHasVectors(source) || hasCRC(source) || slices.ContainsFunc(source.Instructions, func(i ir.Instruction) bool { return scalarMath(&i) || ebpfLegalized(arch, &i) })) {
 		// Vectors are scalarized lane by lane before the baseline sees
 		// them, as the optimized tier does in control programs. A Stream
 		// scalarizes them segment by segment instead.

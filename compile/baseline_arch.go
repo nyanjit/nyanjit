@@ -226,6 +226,8 @@ func baselineArchFor(architecture string) baselineArch {
 		return amd64BaselineArch{}
 	case "386":
 		return i386BaselineArch{}
+	case "ebpf":
+		return ebpfBaselineArch{}
 	}
 	return nil
 }

@@ -1319,8 +1319,12 @@ func (em *emitter) scope(s *Scope, tail func()) {
 
 // Emit builds the program. src is a Go rendition.
 func Emit(p *Program, tg *Targets) (*n.Builder, string, string) {
-	em := &emitter{b: n.NewBuilder(), p: p, vars: map[*VarD]n.Var{}, temps: map[*Temp]n.Value{}, tg: tg, exits: map[*Stmt]n.Label{}, exitN: map[*Stmt]string{}}
-	b := em.b
+	return emitWith(p, tg, n.NewBuilder())
+}
+
+// emitWith is Emit into b, such as a Builder bound to a Stream.
+func emitWith(p *Program, tg *Targets, b *n.Builder) (*n.Builder, string, string) {
+	em := &emitter{b: b, p: p, vars: map[*VarD]n.Var{}, temps: map[*Temp]n.Value{}, tg: tg, exits: map[*Stmt]n.Label{}, exitN: map[*Stmt]string{}}
 	em.temps[p.params[0]] = b.ParamBits(64)
 	em.temps[p.params[1]] = b.ParamBits(32)
 	em.temps[p.params[2]] = b.ParamNative()

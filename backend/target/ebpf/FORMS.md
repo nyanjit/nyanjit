@@ -20,8 +20,9 @@ be an address base, never a destination or a value. Expansions use r9 as their
 scratch register, and the allocator never assigns it. There are no flags:
 `OpCompareImmediate` and `OpCompareRegister` record their operands, and the
 next `OpJumpIf` encodes them into its compare-and-branch. There are no FP or
-vector registers. Frame slot `n` is at `-8*(n+1)` from r10, within the 512
-bytes the VM gives a function, so there is no prologue. Calls are direct, to
+vector registers. Frame slot `n` of an `f`-byte frame is at `8n - f` from r10 (`f` from the
+last `OpFrameEnter`, 512 before one), within the 512 bytes the VM gives a
+function, so there is no prologue. Calls are direct, to
 functions of the program, with `RelocEBPFCall`; the VM keeps r6-r9 and r10 for
 the caller. An expansion that builds a value in r9 rejects r9 among the
 operands it reads afterwards. `PhysicalSize` is the authority for the sizes of forms that are

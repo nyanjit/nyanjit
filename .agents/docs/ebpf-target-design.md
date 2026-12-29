@@ -199,6 +199,16 @@ What a seventh architecture touches, with loong64 as the template
     `baselineArch`, `baselineTableArch` and `baselineJumpTabler`, the last
     refusing every table;
   - a folder (`compile/baseline_engine.go:345-356`).
+  - As built (3c, `compile/baseline_ebpftarget.go`): R0-R7 allocated, R8
+    the transit register, R9 (the encoder's scratch) the cycle breaker,
+    Vars pinned to R6 and R7 across calls and nothing saved; both R8 and R9
+    are free temporaries within one record's code. Stack areas do not fold
+    into R10-relative accesses, since a slot's offset depends on the
+    frame's size. The engine refuses what `checkEBPFLowering` refuses
+    (`ebpfRefusal`, `ebpfStepRefusal`, `checkEBPFFunc`), so Streams refuse
+    it at both tiers, and hands the operations `ebpfExpands` names to the
+    legalizer as it hands it vectors. No value tables. A branch out of
+    reach is a `LimitBranchRange`.
 - **ABI** (`backend/abi`):
   - `entryRegisters` r1-r5, `MaxArgumentsFor` 5 (4 with a region), the
     integer result r0;

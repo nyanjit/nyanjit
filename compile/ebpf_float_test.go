@@ -14,15 +14,12 @@ import (
 	"github.com/nyanjit/nyanjit/ir"
 )
 
-// ebpfLinked lowers functions for eBPF at tier, the first being the entry,
+// ebpfLinked lowers functions for eBPF along path, the first being the entry,
 // and links them with ebpf.Link, which adds the softfloat functions they
 // call.
-func ebpfLinked(t *testing.T, tier compile.Tier, functions ...ebpfFunc) []byte {
+func ebpfLinked(t *testing.T, path ebpfPath, functions ...ebpfFunc) []byte {
 	t.Helper()
-	target, err := compile.NewTarget(compile.TargetSpec{Architecture: "ebpf", Tier: tier})
-	if err != nil {
-		t.Fatal(err)
-	}
+	target := path.target(t)
 	var link []targetebpf.LinkFunction
 	for _, fn := range functions {
 		u, err := compile.Lower(target, fn.program, ebpfFuncOptions())
@@ -138,38 +135,53 @@ func TestEBPFFloat(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				code := ebpfLinked(t, compile.TierOptimized, ebpfFunc{"entry", p})
-				operands := floatSpecials(in)
-				if o.in != 0 {
-					operands = []uint64{0, 1, 2, 0x7f, 0x80, 0xff, 0x7fff, 0x8000, 0x7fffffff, 0x80000000, 0xffffffff, 1<<53 + 1, 1<<63 - 1, 1 << 63, ^uint64(0)}
-				}
-				mask := ^uint64(0) >> (64 - in)
-				for range 40 {
-					operands = append(operands, r.Uint64()&mask)
-				}
-				outWidth := o.out
-				if outWidth == 0 {
-					outWidth = w
-					if o.name == "convert" {
-						outWidth = 96 - w
-					}
-				}
-				failures := 0
-				for i, xv := range operands {
-					xv &= mask
-					yv, zv := operands[(i*7+3)%len(operands)]&mask, operands[(i*13+5)%len(operands)]&mask
-					want, err := irinterp.Run(p, []uint64{xv, yv, zv}, nil)
-					if err != nil {
-						t.Fatal(err)
-					}
-					got, err := runVM(code, 0, [5]uint64{xv, yv, zv}, nil, 1<<20)
-					ok := err == nil && (got == want.Lo || o.nan && floatNaN(got, outWidth) && floatNaN(want.Lo, outWidth))
-					if !ok && failures < 4 {
-						failures++
-						t.Errorf("%#x, %#x, %#x: got %#x (%v), want %#x", xv, yv, zv, got, err, want.Lo)
-					}
+				for _, path := range ebpfPaths {
+					t.Run(path.name, func(t *testing.T) {
+						path.begin(t)
+						ebpfFloatRun(t, o.nan, o.in != 0, in, outWidth(o.out, o.name, w), p, ebpfLinked(t, path, ebpfFunc{"entry", p}), r)
+					})
 				}
 			})
+		}
+	}
+}
+
+// outWidth is the width of an operation's result: out, or the format's.
+func outWidth(out uint8, name string, w uint8) uint8 {
+	if out != 0 {
+		return out
+	}
+	if name == "convert" {
+		return 96 - w
+	}
+	return w
+}
+
+// ebpfFloatRun runs code for p over operands of width in, integers when
+// integer is set, and compares with irinterp; nan lets a NaN result of
+// width out match any NaN.
+func ebpfFloatRun(t *testing.T, nan, integer bool, in, out uint8, p ir.Input, code []byte, r *rand.Rand) {
+	operands := floatSpecials(in)
+	if integer {
+		operands = []uint64{0, 1, 2, 0x7f, 0x80, 0xff, 0x7fff, 0x8000, 0x7fffffff, 0x80000000, 0xffffffff, 1<<53 + 1, 1<<63 - 1, 1 << 63, ^uint64(0)}
+	}
+	mask := ^uint64(0) >> (64 - in)
+	for range 40 {
+		operands = append(operands, r.Uint64()&mask)
+	}
+	failures := 0
+	for i, xv := range operands {
+		xv &= mask
+		yv, zv := operands[(i*7+3)%len(operands)]&mask, operands[(i*13+5)%len(operands)]&mask
+		want, err := irinterp.Run(p, []uint64{xv, yv, zv}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := runVM(code, 0, [5]uint64{xv, yv, zv}, nil, 1<<20)
+		ok := err == nil && (got == want.Lo || nan && floatNaN(got, out) && floatNaN(want.Lo, out))
+		if !ok && failures < 4 {
+			failures++
+			t.Errorf("%#x, %#x, %#x: got %#x (%v), want %#x", xv, yv, zv, got, err, want.Lo)
 		}
 	}
 }
@@ -197,14 +209,19 @@ func TestEBPFFloatWords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code := ebpfLinked(t, compile.TierOptimized, ebpfFunc{"entry", entry}, ebpfFunc{"leaf", leaf})
-	for _, args := range [][2]float64{{1, 2}, {0.5, -3.25}, {1e300, 1e10}, {-0.0, 0}} {
-		xv, yv := args[0], args[1]
-		want := ((xv+yv)*xv + yv) - xv
-		got, err := runVM(code, 0, [5]uint64{f64bits(xv), f64bits(yv)}, nil, 1<<20)
-		if err != nil || got != f64bits(want) {
-			t.Errorf("%v, %v: got %#x (%v), want %#x", xv, yv, got, err, f64bits(want))
-		}
+	for _, path := range ebpfPaths {
+		t.Run(path.name, func(t *testing.T) {
+			path.begin(t)
+			code := ebpfLinked(t, path, ebpfFunc{"entry", entry}, ebpfFunc{"leaf", leaf})
+			for _, args := range [][2]float64{{1, 2}, {0.5, -3.25}, {1e300, 1e10}, {-0.0, 0}} {
+				xv, yv := args[0], args[1]
+				want := ((xv+yv)*xv + yv) - xv
+				got, err := runVM(code, 0, [5]uint64{f64bits(xv), f64bits(yv)}, nil, 1<<20)
+				if err != nil || got != f64bits(want) {
+					t.Errorf("%v, %v: got %#x (%v), want %#x", xv, yv, got, err, f64bits(want))
+				}
+			}
+		})
 	}
 }
 
@@ -230,9 +247,14 @@ func TestEBPFFloatWordsOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code := ebpfLinked(t, compile.TierOptimized, ebpfFunc{"entry", entry}, ebpfFunc{"leaf", leaf})
-	if got, err := runVM(code, 0, [5]uint64{f64bits(1.5), f64bits(-2)}, nil, 1<<16); err != nil || got != f64bits(1.5) {
-		t.Errorf("got %#x (%v), want %#x", got, err, f64bits(1.5))
+	for _, path := range ebpfPaths {
+		t.Run(path.name, func(t *testing.T) {
+			path.begin(t)
+			code := ebpfLinked(t, path, ebpfFunc{"entry", entry}, ebpfFunc{"leaf", leaf})
+			if got, err := runVM(code, 0, [5]uint64{f64bits(1.5), f64bits(-2)}, nil, 1<<16); err != nil || got != f64bits(1.5) {
+				t.Errorf("got %#x (%v), want %#x", got, err, f64bits(1.5))
+			}
+		})
 	}
 }
 
@@ -244,13 +266,18 @@ func TestEBPFProductError(t *testing.T) {
 		{Op: ir.OpFMul, Bits: 64, A: 0, B: 1},
 		{Op: ir.OpFProductError, Bits: 64, A: 0, B: 1, C: 2},
 	}, Result: 3}
-	code := ebpfLinked(t, compile.TierOptimized, ebpfFunc{"entry", p})
-	for _, args := range [][2]float64{{1.0 / 3, 3}, {0.1, 0.7}, {1e10 + 1, 1e10 - 1}, {2, 4}} {
-		x, y := args[0], args[1]
-		want := math.FMA(x, y, -(x * y))
-		got, err := runVM(code, 0, [5]uint64{f64bits(x), f64bits(y)}, nil, 1<<20)
-		if err != nil || got != f64bits(want) {
-			t.Errorf("%v, %v: got %#x (%v), want %#x", x, y, got, err, f64bits(want))
-		}
+	for _, path := range ebpfPaths {
+		t.Run(path.name, func(t *testing.T) {
+			path.begin(t)
+			code := ebpfLinked(t, path, ebpfFunc{"entry", p})
+			for _, args := range [][2]float64{{1.0 / 3, 3}, {0.1, 0.7}, {1e10 + 1, 1e10 - 1}, {2, 4}} {
+				x, y := args[0], args[1]
+				want := math.FMA(x, y, -(x * y))
+				got, err := runVM(code, 0, [5]uint64{f64bits(x), f64bits(y)}, nil, 1<<20)
+				if err != nil || got != f64bits(want) {
+					t.Errorf("%v, %v: got %#x (%v), want %#x", x, y, got, err, f64bits(want))
+				}
+			}
+		})
 	}
 }

@@ -157,8 +157,7 @@ func legalizeVectorsWithStorage(source *ir.Program, options compileOptions, byte
 	for i := range source.Instructions {
 		ins := &source.Instructions[i]
 		has = isIntrinsic(ins.Op) || ins.IsVector() || batchAScalar(ins.Op) || narrowMemoryFallback(*ins, options.Architecture) || byteMemory && ins.NarrowMemoryBits() != 0 ||
-			ebpfExpands(options.Architecture, ins.Op) ||
-			options.Architecture == "ebpf" && ins.Signature != nil && ebpfFloatWords(*ins.Signature)
+			ebpfLegalized(options.Architecture, ins)
 		if has {
 			break
 		}

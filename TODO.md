@@ -3420,9 +3420,9 @@ csel: a lead for if-conversion in the baseline engine.
   relocations"). 3b, the optimized tier in `compile` (SSA pipeline, integer
   code, early refusals), landed (journal "eBPF in the optimized tier").
   3e, `ebpf.Link` and floating point through generated softfloat functions,
-  landed (journal "eBPF floating point and linking"). Next: 3c, the baseline
-  engine table, with `Stream` on eBPF (regenerate
-  `softfloat_functions.bin` after it); then 3d (`RegionBits`, the `atomics`
+  landed (journal "eBPF floating point and linking"). 3c, the baseline
+  engine table, with `Stream` on eBPF at both tiers, landed (journal "eBPF
+  in the baseline tier (step 3c)"). Next: 3d (`RegionBits`, the `atomics`
   and `v4` extensions; the legalizer's plain atomics must then depend on
   the extension, and softfloat calls take no region base). Step 4, the Wasm
   target: 4a, `backend/target/wasm` (encoder, text form, policy, FORMS.md,
@@ -3439,6 +3439,14 @@ csel: a lead for if-conversion in the baseline engine.
   `func (t ValType) String() string`; and `Policy.Barrier`, which the
   native policies have. Open: check the interpreter against rbpf where cargo
   exists; run scenariofuzz programs on eBPF (the design's section 5).
+- [ ] eBPF engine code (3c), which `TierOptimized` now takes before SSA:
+  the transit and cycle registers leave R6 and R7, not R6-R8, for values
+  live across calls, so the engine spills where SSA keeps a register or
+  recomputes; stack areas never fold into R10-relative accesses, since a
+  slot's offset is known only once the frame is (fold them at `finish`, or
+  address slots from the frame's bottom); and the engine has no immediate
+  compares beyond -4095..4095 that eBPF's 32-bit immediates could take.
+  Measure against SSA on nyanheft's translated blocks before changing.
 - [ ] Software floating point: proposal in
   `.agents/docs/softfloat-intrinsics-design.md`, not approved. Q0-Q6 need
   the user, Q1 being whether `OpFMA` on 386 and amd64 without FMA3 expands

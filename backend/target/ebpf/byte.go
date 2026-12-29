@@ -1,6 +1,8 @@
 package ebpf
 
 import (
+	"slices"
+
 	"github.com/nyanjit/nyanjit/backend"
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/backend/machine"
@@ -75,13 +77,13 @@ func (e *ByteAssembler) Reset() {
 // Err returns the first encoding error.
 func (e *ByteAssembler) Err() error { return e.err }
 
-// Bytes returns the encoded instructions, valid until the next assembler
-// mutation, or nil after an error.
+// Bytes returns a copy of the encoded instructions, which a Reset and later
+// encoding leave alone, as on every target, or nil after an error.
 func (e *ByteAssembler) Bytes() []byte {
 	if e.err != nil {
 		return nil
 	}
-	return e.code
+	return slices.Clone(e.code)
 }
 
 // Relocations returns the symbol sites of the encoded instructions.

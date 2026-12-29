@@ -1,15 +1,20 @@
 package varfuzz
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	n "github.com/nyanjit/nyanjit"
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/backend/machine"
+	targetebpf "github.com/nyanjit/nyanjit/backend/target/ebpf"
 	"github.com/nyanjit/nyanjit/compile"
 	"github.com/nyanjit/nyanjit/ir"
 )
@@ -32,8 +37,9 @@ func TestEBPFInterpreterCopy(t *testing.T) {
 }
 
 // ebpfLink lowers the entry and the call leaves for eBPF and links them into
-// one image, the entry first.
-func ebpfLink(t *testing.T, target compile.Target, f compile.Func, entry *ir.SealedProgram, leaves bool) ([]byte, string, error) {
+// one image, the entry first. With a Stream unit of the entry, it also
+// checks that the Stream's code is Lower's.
+func ebpfLink(t *testing.T, target compile.Target, f compile.Func, entry *ir.SealedProgram, stream *compile.Unit, leaves bool) ([]byte, string, error) {
 	t.Helper()
 	programs := []*ir.SealedProgram{entry}
 	names := []string{"entry"}
@@ -46,54 +52,60 @@ func ebpfLink(t *testing.T, target compile.Target, f compile.Func, entry *ir.Sea
 			programs, names = append(programs, p), append(names, fmt.Sprintf("leaf%d", arity))
 		}
 	}
-	const base = 0x10000
-	var image []byte
-	var relocations []machine.Relocation
-	starts := map[string]uint64{}
+	var functions []targetebpf.LinkFunction
 	listing := ""
 	for i, p := range programs {
 		u, err := compile.Lower(target, p, f)
 		if err != nil {
 			return nil, "", err
 		}
-		tpl, err := u.Template()
-		if err != nil {
-			t.Fatal(err)
-		}
-		// Placeholder values for the lddw symbols; the link below patches
-		// them, and direct calls keep their zero imm until then.
-		placeholders := map[string]uint64{}
-		for _, r := range tpl.Relocations() {
-			placeholders[r.Symbol] = 1
-		}
-		code, err := tpl.Bytes(placeholders)
-		if err != nil {
-			t.Fatal(err)
-		}
+		code, relocs := ebpfUnitCode(t, u)
 		if i == 0 {
 			listing, _ = u.Listing()
+			if stream != nil {
+				got, gotRelocs := ebpfUnitCode(t, stream)
+				if !bytes.Equal(got, code) || !slices.Equal(gotRelocs, relocs) {
+					s, _ := stream.Listing()
+					t.Fatalf("the Stream's code differs from Lower's:\n%s\nwant:\n%s", s, listing)
+				}
+			}
 		}
-		starts[names[i]] = base + uint64(len(image))
-		for _, r := range tpl.Relocations() {
-			r.Offset += len(image)
-			relocations = append(relocations, r)
-		}
-		image = append(image, code...)
+		functions = append(functions, targetebpf.LinkFunction{Name: names[i], Code: code, Relocations: relocs, StackBytes: u.Report().StackBytes()})
 	}
-	used := map[string]uint64{}
-	for _, r := range relocations {
-		used[r.Symbol] = starts[r.Symbol]
-	}
-	linked, err := machine.LinkRelocationsAt(image, relocations, used, base)
+	// Link adds the softfloat functions that floating point calls.
+	linked, err := targetebpf.Link(functions, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return linked, listing, nil
+	return linked.Code, listing, nil
+}
+
+// ebpfUnitCode returns u's code, with placeholder values for the lddw
+// symbols that a link patches, and its relocations; direct calls keep their
+// zero imm until the link.
+func ebpfUnitCode(t *testing.T, u *compile.Unit) ([]byte, []machine.Relocation) {
+	t.Helper()
+	tpl, err := u.Template()
+	if err != nil {
+		t.Fatal(err)
+	}
+	placeholders := map[string]uint64{}
+	for _, r := range tpl.Relocations() {
+		placeholders[r.Symbol] = 1
+	}
+	code, err := tpl.Bytes(placeholders)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return code, tpl.Relocations()
 }
 
 // TestEBPFIntegerSweep lowers random integer programs, with and without
-// calls, for eBPF, runs them in the test interpreter and compares with the
-// Program interpreter.
+// calls, for eBPF at both tiers, runs them in the test interpreter and
+// compares with the Program interpreter. Each program is also lowered
+// through a Stream, whose code must be Lower's. TierOptimized takes the
+// baseline engine where it can; TestEBPFIntegerSweepSSA covers the SSA
+// pipeline. EBPF_SWEEP_TIERS=optimized limits the sweep to that tier.
 func TestEBPFIntegerSweep(t *testing.T) {
 	count := 400
 	if testing.Short() {
@@ -106,48 +118,88 @@ func TestEBPFIntegerSweep(t *testing.T) {
 		}
 		count = v
 	}
-	target, err := compile.NewTarget(compile.TargetSpec{Architecture: "ebpf", Tier: compile.TierOptimized})
-	if err != nil {
-		t.Fatal(err)
+	tiers := []compile.Tier{compile.TierBaseline, compile.TierOptimized}
+	if os.Getenv("EBPF_SWEEP_TIERS") == "optimized" {
+		tiers = tiers[1:]
 	}
 	f := compile.Func{ABI: abi.C, Context: compile.ContextExternal, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 512}}
-	for _, calls := range []bool{false, true} {
-		accepted, limits, failures := 0, 0, 0
-		for index := int64(0); accepted < count; index++ {
-			p := generateBytes(sweepBytes(uint64(index)), index, false, calls)
-			params := [3]uint64{uint64(index) * 0x8123456789abcdef, uint64(uint32(index)), uint64(index) ^ 0x88776655}
-			want, bad := Interpret(p, params)
-			if bad != "" {
-				continue
-			}
-			accepted++
-			b, src, why := Emit(p, &Targets{symbolic: true})
-			if why != "" {
-				t.Fatalf("emit %s", why)
-			}
-			prog, err := b.Finish()
-			if err != nil {
-				t.Fatal(err)
-			}
-			code, listing, err := ebpfLink(t, target, f, prog, calls)
-			if err != nil {
-				if errors.Is(err, compile.ErrBackendLimit) {
-					limits++
+	names := map[compile.Tier]string{compile.TierBaseline: "baseline", compile.TierOptimized: "optimized"}
+	for _, tier := range tiers {
+		target, err := compile.NewTarget(compile.TargetSpec{Architecture: "ebpf", Tier: tier})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, shape := range []struct{ fp, calls bool }{{false, false}, {false, true}, {true, false}, {true, true}} {
+			fp, calls := shape.fp, shape.calls
+			accepted, limits, failures := 0, 0, 0
+			for index := int64(0); accepted < count; index++ {
+				p := generateBytes(sweepBytes(uint64(index)), index, fp, calls)
+				params := [3]uint64{uint64(index) * 0x8123456789abcdef, uint64(uint32(index)), uint64(index) ^ 0x88776655}
+				want, bad := Interpret(p, params)
+				if bad != "" {
 					continue
 				}
-				t.Fatalf("calls %v seed%d lower: %v\n%s", calls, index, err, src)
-			}
-			got, err := runVM(code, 0, [5]uint64{params[0], params[1], params[2]}, nil, 1<<22)
-			if err != nil || got != want {
-				failures++
-				if failures <= 5 {
-					t.Errorf("calls %v seed%d: got %#x want %#x err %v\n%s\n%s", calls, index, got, want, err, src, listing)
+				accepted++
+				b, src, why := Emit(p, &Targets{symbolic: true})
+				if why != "" {
+					t.Fatalf("emit %s", why)
+				}
+				prog, err := b.Finish()
+				if err != nil {
+					t.Fatal(err)
+				}
+				sb, _, _ := emitWith(p, &Targets{symbolic: true}, n.NewBuilderFor(target, f))
+				stream, streamErr := sb.Lower()
+				code, listing, err := ebpfLink(t, target, f, prog, stream, calls)
+				if err != nil {
+					if errors.Is(err, compile.ErrBackendLimit) {
+						if !errors.Is(streamErr, compile.ErrBackendLimit) {
+							t.Fatalf("%s fp %v calls %v seed%d: Lower %v, Stream %v", names[tier], fp, calls, index, err, streamErr)
+						}
+						limits++
+						continue
+					}
+					t.Fatalf("%s fp %v calls %v seed%d lower: %v\n%s", names[tier], fp, calls, index, err, src)
+				}
+				if streamErr != nil {
+					t.Fatalf("%s fp %v calls %v seed%d Stream: %v\n%s", names[tier], fp, calls, index, streamErr, src)
+				}
+				got, err := runVM(code, 0, [5]uint64{params[0], params[1], params[2]}, nil, 1<<22)
+				if err != nil || got != want {
+					failures++
+					if failures <= 5 {
+						t.Errorf("%s fp %v calls %v seed%d: got %#x want %#x err %v\n%s\n%s", names[tier], fp, calls, index, got, want, err, src, listing)
+					}
 				}
 			}
+			t.Logf("eBPF programs (%s, fp %v, calls %v) %d, over limits %d, failures %d", names[tier], fp, calls, accepted, limits, failures)
+			if failures > 0 {
+				t.Fatalf("%d of %d failed", failures, accepted)
+			}
 		}
-		t.Logf("eBPF integer programs (calls %v) %d, over limits %d, failures %d", calls, accepted, limits, failures)
-		if failures > 0 {
-			t.Fatalf("%d of %d failed", failures, accepted)
+	}
+}
+
+// TestEBPFIntegerSweepSSA runs TestEBPFIntegerSweep at TierOptimized with
+// every program taking the SSA pipeline (NYANJIT_INTERNAL_OPTIMIZED=ssa,
+// read when the package initializes, so in a child process).
+func TestEBPFIntegerSweepSSA(t *testing.T) {
+	if os.Getenv("NYANJIT_INTERNAL_OPTIMIZED") == "ssa" {
+		t.Skip("the child runs TestEBPFIntegerSweep")
+	}
+	args := []string{"-test.run", "^TestEBPFIntegerSweep$", "-test.v"}
+	if testing.Short() {
+		args = append(args, "-test.short")
+	}
+	cmd := exec.Command(os.Args[0], args...)
+	cmd.Env = append(os.Environ(), "NYANJIT_INTERNAL_OPTIMIZED=ssa", "EBPF_SWEEP_TIERS=optimized")
+	out, err := cmd.CombinedOutput()
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.Contains(line, "eBPF integer programs") {
+			t.Log(strings.TrimSpace(line))
 		}
+	}
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }

@@ -323,6 +323,9 @@ const (
 	archOther uint8 = iota
 	archARM64
 	archAMD64
+	// archEBPF is eBPF, whose code the engine also checks against what its
+	// VM runs (ebpfRefusal) and whose calls are all direct.
+	archEBPF
 )
 
 func newBaselineEngine(t *resolvedTarget, f Func) (*baselineEngine, error) {
@@ -335,6 +338,12 @@ func newBaselineEngine(t *resolvedTarget, f Func) (*baselineEngine, error) {
 	}
 	if f.Stack.Pointer != abi.StackPointerReserved {
 		return nil, ErrUnsupportedStackRole
+	}
+	if t.architecture == "ebpf" {
+		// A Stream reaches the engine without Lower's checkEBPFLowering.
+		if err := checkEBPFFunc(f); err != nil {
+			return nil, err
+		}
 	}
 	e, _ := t.engines.Get().(*baselineEngine)
 	if e == nil {
@@ -355,9 +364,15 @@ func newBaselineEngine(t *resolvedTarget, f Func) (*baselineEngine, error) {
 		e.folder = riscv64BaselineArch{}
 	case ppc64BaselineArch:
 		e.folder = ppc64BaselineArch{}
+	case ebpfBaselineArch:
+		e.archID, e.folder = archEBPF, ebpfBaselineArch{}
 	}
 	_, e.literals = arch.(baselineLiteralArch)
 	e.options = t.options(f)
+	if e.archID == archEBPF {
+		// LoopAlignment is ignored on eBPF (loop_alignment.go).
+		e.options.LoopAlignment = 0
+	}
 	// A C frame on arm64 that is not Go-managed may take the AAPCS64 frame
 	// record, whose LR is at spill slot 0's address (finish).
 	e.frameRecord = e.archID == archARM64 && e.options.ABI == abi.C && e.options.Stack == abi.StackPlatform && !e.options.ManagedCalls
@@ -632,9 +647,18 @@ func (e *baselineEngine) segment(seg *ir.Segment) error {
 		return baselineInvalid(-1, 0, "segment %d step covers [%d, %d), not its code [%d, %d)", len(e.blocks), step.Start, step.End, base, base+len(seg.Code))
 	}
 	b := int32(len(e.blocks))
+	if e.archID == archEBPF {
+		if why := ebpfStepRefusal(step); why != "" {
+			return baselineUnsupported("%s on ebpf", why)
+		}
+	}
 	if b == 0 {
 		e.paramTypes = append([]reflect.Type(nil), seg.ParameterTypes...)
 		e.entry = seg.Signature.Clone()
+		if e.archID == archEBPF {
+			// Float words travel in integer registers (ebpf_softfloat.go).
+			e.entry = ebpfIntegerWords(e.entry)
+		}
 		resolveSignatureWords(&e.entry, e.ptrBits)
 	} else if err := checkLaterSegment(seg, int(b)); err != nil {
 		return err
@@ -838,6 +862,16 @@ func (e *baselineEngine) operand(id, x int, ins *ir.Instruction) (uint32, error)
 }
 
 func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error {
+	if e.archID == archEBPF {
+		if why := ebpfRefusal(ins); why != "" {
+			return baselineUnsupported("%s at value %d on ebpf", why, id)
+		}
+		if ebpfLegalized("ebpf", ins) {
+			// The legalizer expands them, as it scalarizes vectors, and
+			// gives float words their integer form.
+			return errBaselineVector
+		}
+	}
 	if isIntrinsic(ins.Op) {
 		if _, ok := carrylessSelector(ins); ok || scalarMath(ins) || !cryptoEnabled && !isEstimate(ins) {
 			return errBaselineVector
@@ -1093,6 +1127,12 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		}
 		if err := checkCallEffectClobbers(e.options, id, ins); err != nil {
 			return err
+		}
+		if e.archID == archEBPF && ins.Op == ir.OpCallC {
+			// Every eBPF call is direct (directSymbol).
+			if t := &e.recs[e.args[r.x]]; t.op != ir.OpConst || t.fl&rfSymbol == 0 {
+				return baselineUnsupported("%s at value %d on ebpf", ebpfIndirectCall, id)
+			}
 		}
 		if ins.Signature != nil {
 			sig := ins.Signature.Clone()
