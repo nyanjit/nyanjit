@@ -1,0 +1,513 @@
+# WebAssembly as a NyanJIT target (design draft, 2026-12-29)
+
+Status: approved by the user on 2026-12-29, including the API of section 7.
+Not implemented. Anything exported beyond section 7 still needs approval.
+
+## 1. Scope
+
+- **Code:** WebAssembly 2.0 (multi-value, SIMD128, saturating conversions,
+  sign extension, bulk memory), as raptormark needs. Wasm 3.0 features are
+  CPU extensions, like the native targets' (section 5): tail calls,
+  memory64, relaxed SIMD.
+- **Execution:** `ContextExternal` only. A unit is one function body with
+  relocations, and a module writer in `backend/target/wasm` collects units
+  into a module or a relocatable object for wasm-ld. There is no `Bind`.
+- **Pointer width:** 32 bits. `NativeWidth` resolves to 32, as on 386, so
+  native values, `WordPointer` words and addresses are i32. Explicitly
+  64-bit values stay i64, so nyanheft's `(i64, i64) -> i64` blocks are
+  unchanged. Under `"memory64"`, the width is 64.
+- **Threads:** single-threaded. Wasm 2.0 has no atomics, so atomics,
+  ordered accesses and fences become plain accesses and nothing, as on eBPF
+  by default and as in wasmgen.
+
+## 2. Where it sits in the pipeline
+
+The optimized tier lowers a function block by block. `lowerControlProgram`
+(`compile/program_control.go:110`) walks `ir.Control`'s steps and, for each
+block, selects the segment (`selectProgramBuffers`, `compile/select.go:43`,
+giving a `machine.SelectedProgram` over virtual values), then allocates and
+emits physical code. There is no whole-function selected form.
+
+The Wasm emitter is a second driver beside it, sharing everything up to
+selection:
+
+1. **The common front:** sealing, the vector legalizer, the expansions
+   (math intrinsics, division and count fallbacks) and threading of
+   cross-block uses into label parameters. Var promotion is skipped, since
+   a Var's home is simply a local: selection already emits Var reads and
+   writes as `SelectedHomeGet` and `SelectedHomeSet` naming the Var
+   (`compile/select.go:901-907`), and the emitter maps each Var part to a
+   local, ignoring the `HomePlan`.
+2. **Per-block selection** with a Wasm selection target, whose policy hooks
+   in section 3 say what Wasm has.
+3. **Locals:**
+   - a local per selected value. Its type comes from the instruction that
+     produces it: i32 or i64 by width for integer results, f32 or f64 for
+     FP ones, v128 for vectors;
+   - IR values are bit patterns, so a value produced as an integer and
+     consumed as a float, or the reverse, gets a `reinterpret` at the
+     consumer. A Var or label parameter used both ways gets the integer
+     type, with reinterprets at the FP uses;
+   - one local per Var part and per label parameter;
+   - an edge with label arguments assigns the parameter locals as a
+     parallel copy, through temporaries when a cycle needs them.
+
+   Wasm engines allocate registers themselves, so there is no register
+   allocation and nothing spills. Engines do limit a function's locals,
+   though (V8 and others to 50,000), and a large function, at SQLite's
+   scale, could have more values than that. So locals of one type are
+   reused once their values are dead, by a linear pass over each block's
+   liveness, which also keeps the local count near the live maximum. Only
+   values local to a block are reused this way; Var parts and label
+   parameters keep their own locals.
+4. **Structure:**
+   - the stackifier turns `ir.Control`'s graph into `block`, `loop`, `br`,
+     `br_if` and `br_table`, after Ramsey's "Beyond Relooper", as wasmgen
+     does;
+   - an irreducible graph gets one `loop` around a `br_table` on a state
+     local;
+   - this ports wasmgen's `cfg.go` and nyanheft's `internal/irgraph`,
+     unexported, in `compile`.
+5. **Encoding:**
+   - each selected instruction becomes its Wasm instructions:
+     `local.get` operands, the operation, `local.set` the result;
+   - a second pass keeps a single-use value on the operand stack when its
+     consumer comes next (LLVM's RegStackify). It only shrinks the code,
+     since engines don't depend on it, so it is phase 2; the size
+     comparison with wasmgen (section 6) applies after it;
+   - the encoding (opcode bytes and LEB128 immediates) goes through the
+     exported, reusable assembler of `backend/target/wasm` (section 7), as
+     the native targets' encoders do (user, 2026-12-29, Q1);
+   - references to other functions, types, globals and data are padded
+     5-byte LEBs with relocations, as wasm-ld's object format needs. A
+     relocation names its target by `Symbol`: a function or data symbol, the
+     global `__stack_pointer`, or for a type index a canonical signature
+     name (for example `type:i64,i64->i64`), which the module writer turns
+     into an index. `machine.Relocation` has no addend, so a data address
+     plus an offset is the symbol's address and an `i32.add`.
+
+Selection runs per block in both drivers, so a new IR operation that
+selection covers needs only an encoding in each, as with the native targets.
+
+## 3. Lowering decisions
+
+- **Integers:**
+  - i32 for values of up to 32 bits, kept zero-extended at 8 and 16 bits, as
+    in wasmgen; i64 for 64 bits;
+  - division traps on a zero divisor and on signed `MIN ÷ −1` in Wasm, and
+    remainder on a zero divisor only (`rem_s` of `MIN, −1` gives 0, as the
+    IR wants). So `DivisionZero` and `DivisionAllOnes` add a zero guard, and
+    signed division also a `MIN ÷ −1` guard. `DivisionUnchecked` is the bare
+    instruction;
+  - shifts by register mask the count, which is `OpShiftByModulo` exactly;
+    `OpShiftLeftBy` and its kin add the count test;
+  - `select` is Wasm's `select`;
+  - rotations, the bit counts and sign extension are direct;
+  - multiply high, byte reversal and the carry operations use the existing
+    selection fallbacks.
+- **Floating point:**
+  - add, sub, mul, div, sqrt, abs, neg, copysign, the compares, and
+    `f64.min`/`f64.max` (IEEE minimum and maximum, exactly `OpFMin` and
+    `OpFMax`) are direct;
+  - `trunc_sat` is `ConversionSaturate` exactly, and `ConversionNative` gets
+    the same;
+  - the rounding functions (`FFloor`, `FCeil`, `FTrunc`, `FRoundToEven`,
+    `FRound`) expand through their math recipes, as on every native target:
+    selection keeps no rounding intrinsic today. Wasm's `floor`, `ceil`,
+    `trunc` and `nearest` could serve the first four if selection gains a
+    hook for native rounding, which arm64's `FRINT*` and SSE4.1's `ROUNDSD`
+    would also use. That is a separate change, not in this design;
+  - NaN bits of arithmetic are nondeterministic in Wasm, which the IR
+    already allows;
+  - `OpFConvert` keeps a NaN's payload with explicit integer code, as
+    wasmgen's `convertFormat` does, because `f64.promote_f32` and
+    `f32.demote_f64` may not. This is a target choice, not an IR promise:
+    the IR leaves payloads to the target (`docs/ir.md` "NaNs"). x86 and
+    arm64 keep them, and riscv64 returns the canonical NaN. nyanheft's
+    lifters rely on it, and its differential tests compare payloads with
+    the CPU (nyanheft's review). eBPF's softfloat conversions keep it too;
+  - `OpFMA` has no instruction in 2.0, so it calls a softfloat function
+    emitted into the module, as wasmgen does. The function is generated
+    once, like eBPF's (`ebpf-target-design.md` section 3);
+  - contracted adds stay unfused;
+  - the portable math intrinsics expand as usual, since Wasm has the FP
+    operations they need. Their table (`ir.MathPi4Symbol`) becomes a data
+    symbol, which the module writer places in memory (section 4).
+- **Vectors:** SIMD128 for 128-bit vectors. The legalizer splits wider ones
+  into 128-bit halves, which is how nyanheft lifts AVX. An operation SIMD128
+  lacks uses the legalizer's scalar form.
+- **Memory:**
+  - linear memory 0;
+  - an IR address's low 32 bits are the offset, since memory64 is an
+    extension;
+  - base+offset folding uses `memarg.offset` only when it is safe (user,
+    2026-12-29, Q3): a constant offset on a base known to be in range.
+    Otherwise the address is formed first with an `i32.add`, which wraps
+    like the IR, because Wasm adds `memarg.offset` without wrapping and
+    traps beyond the memory;
+  - big-endian accesses are byte-reversed after a little-endian access;
+  - unaligned accesses are fine, and `memarg.align` is a hint.
+- **Stack areas:**
+  - Wasm has no addressable stack, so an `OpStackArea` lives on a shadow
+    stack in linear memory, through the `__stack_pointer` global (the tool
+    conventions; wasm-ld defines it);
+  - a function with stack areas adjusts that global in its prologue and at
+    every return. The shadow stack is not checked for overflow; it grows
+    down into the area the module writer reserves (section 4);
+  - spill slots don't exist.
+- **Calls:**
+  - a direct call to a symbol is `call`, with a function index relocation.
+    Direct calls in the optimized tier are being built generally (eBPF Q5);
+  - a call through an address is `call_indirect` through table 0. The
+    address is a table index, and the call's signature gives the type
+    index. That means function addresses are table indices: every function
+    symbol constant used as a value gets a table index relocation and an
+    entry in the table (Q5), so an address that escapes, through memory for
+    instance, still works;
+  - several results come back as Wasm multi-value results, up to the
+    signature's word count;
+  - Go calls and system calls are refused.
+- **Tail calls:** refused in 2.0. With the `"tail-call"` extension they are
+  `return_call` and `return_call_indirect`.
+- **Switch:** `br_table` for a dense `TermSwitch`. This is the one target
+  where a jump table is the natural form. `br_table` takes an i32, so a
+  64-bit selector first tests its upper half, which sends a large selector
+  to the default.
+- **Faults:**
+  - an out-of-bounds access traps in Wasm, and the trap can't be resumed;
+  - `OnFault` edges are refused, and `FaultTable` isn't produced.
+- **Refused, with `ErrUnsupported`:**
+  - Go ABI and managed contexts;
+  - `Harden`, checkpoints and resume, and frame observers;
+  - executing a unit (`Unit.Bind` and templates), and the frame tables;
+  - stack probes and split prologues.
+- **Ignored:** `LoopAlignment`, as on eBPF.
+- **Tiers:**
+  - the baseline engine has no form before allocation, so the emitter
+    belongs to the optimized tier's front;
+  - `TierBaseline` is accepted and uses the same emitter, which is already
+    cheap without register allocation (user, 2026-12-29, Q2). The code is
+    the same at both tiers, and the docs say so;
+  - a `Stream` needs care: at `TierBaseline` it feeds the baseline engine
+    and keeps no IR (`compile/stream.go`), while the emitter needs the whole
+    function for its stackifier. On Wasm, a `Stream` at either tier records
+    its segments, as an optimized-tier `Stream` already does, and runs the
+    emitter at `Unit`.
+
+## 4. Modules and linking
+
+`backend/target/wasm` holds the module writer (section 7). It takes
+functions with their signatures, body bytes and relocations, and gives:
+
+- **A module:**
+  - its own memory, exported as "memory";
+  - a table for indirect calls, with an element segment listing every
+    address-taken function;
+  - a `__stack_pointer` global when a function needs one;
+  - every function exported by name;
+  - softfloat functions added when called;
+  - data segments for NyanJIT's own data symbols, such as the math
+    functions' table.
+
+  The memory is shared with the consumer, whose addresses are offsets into
+  it (nyanheft's guest window, for one). NyanJIT's data and the shadow
+  stack therefore go in an area the consumer reserves, which `Module`
+  takes as an offset and a size (section 7). Without data or stack areas,
+  none is needed.
+- **A relocatable object** for wasm-ld, after the tool conventions'
+  "Linking": symbols, `linking` and `reloc.*` sections, with the memory and
+  `__stack_pointer` imported from `env`, as wasmgen's `Object` does.
+
+nyanheft's dispatcher is ordinary IR here too: a binary search over the
+pcs, ending in direct calls. At the scale of a whole program it has
+thousands of arms (nyanheft's test programs reach 7,557 blocks), which
+bounds two things:
+
+- **The predicate limit:** each branch's predicate counts against the
+  program's `ir.MaxPredicateNodes` (16,384 in all). A search over N pcs
+  needs about N branches, so a dispatcher of more than several thousand
+  blocks must be split into several functions, a top level choosing among
+  them, as bpfgen split its table every 1,000 blocks. This holds for eBPF
+  too.
+- **Compile time:** per-block selection is linear, and the stackifier's
+  dominator tree and loop nesting are near-linear. A scale test, a
+  10,000-arm search compiled for both targets, checks that neither goes
+  quadratic (nyanheft's request).
+
+## 5. CPU profile
+
+Architecture `"wasm"`. Level `"2.0"`, the default. The extensions are all
+optional, and none is needed by nyanheft:
+- `"tail-call"`: `return_call`;
+- `"memory64"`: 64-bit addresses;
+- `"relaxed-simd"`: relaxed SIMD. Its multiply-add may or may not be fused,
+  depending on the engine, so it never serves `OpFMA`, which must round once.
+
+## 6. Testing
+
+- **Running modules:** node runs them where it exists (v26.5.1 on this host),
+  and wasm-ld links the objects. The tests skip without the tools, as in
+  nyanheft. A batch runner, one node process for many modules, keeps the
+  differential fast.
+- **The differential:** varfuzz, scenariofuzz and the differential programs
+  go through `compile.Lower` for `"wasm"`, with the results checked
+  against `irinterp`.
+- **Against wasmgen:** nyanheft's random programs, to check this emitter
+  against wasmgen's results, and its code size, which should not be larger
+  than wasmgen's after the stackifying pass.
+- **Tools:** the tests stay on node and wasm-ld, skipping without them
+  (Q4). A pure-Go runtime (wazero) could come later in a separate test-only
+  module, so the main `go.mod` gains no requirement.
+- **`FORMS.md`** and `TestDocumentedForms`, as on every target: each
+  documented form is assembled and its size checked (section 7).
+
+## 7. Exported API (proposal, for approval)
+
+**`compile`:**
+- `TargetSpec.Architecture` accepts `"wasm"`. That is a contract change, with
+  no new identifier.
+
+**`backend/abi`:**
+- `CPUProfile` for `"wasm"` accepts level `"2.0"` and the extensions of
+  section 5. These are string values only.
+
+**`backend/machine`,** appended to `RelocationEncoding`, after the
+WebAssembly tool conventions' relocation types:
+
+```go
+	RelocWasmFunctionIndex // call: a function index, padded LEB
+	RelocWasmTableIndex    // i32.const: a function's table index, padded SLEB
+	RelocWasmTypeIndex     // call_indirect: a type index, padded LEB
+	RelocWasmGlobalIndex   // global.get/set: a global index, padded LEB
+	RelocWasmMemoryAddress // i32.const: a data symbol's address, padded SLEB
+```
+
+**`backend/target/wasm`,** in the native targets' reusable form (user,
+2026-12-29, Q1): an encoder, a text form for listings, a policy for
+selection, `FORMS.md`, and the module writer.
+
+```go
+// Opcode is a WebAssembly instruction: the opcode byte, or for prefixed
+// instructions (0xFC, 0xFD) the prefix in the high byte and the subopcode's
+// value (encoded as a LEB128 u32) in the low 24 bits.
+type Opcode uint32
+
+// One constant per instruction of WebAssembly 2.0 and the CPU extensions,
+// named after the spec's text format: Unreachable, Nop, Block, Loop, If,
+// Else, End, Br, BrIf, BrTable, Return, Call, CallIndirect, Drop, Select,
+// LocalGet, LocalSet, LocalTee, GlobalGet, GlobalSet, I32Load ... I64Store32,
+// MemorySize, MemoryGrow, I32Const ... F64Const, I32Eqz ... F64ReinterpretI64,
+// I32Extend8S ... I64Extend32S, I32TruncSatF32S ... I64TruncSatF64U,
+// MemoryCopy, MemoryFill, the V128 instructions, ReturnCall,
+// ReturnCallIndirect.
+const (
+	Unreachable Opcode = 0x00
+	// ...
+)
+
+// ValType is a value type: I32, I64, F32, F64, V128, FuncRef, ExternRef.
+type ValType byte
+
+// BlockType is a block's type: empty, one value type, or a type index.
+type BlockType struct {
+	Value ValType // when Type is not set
+	Type  string  // a canonical signature name, relocated to a type index
+}
+
+// Local is a run of locals of one type, as a function body declares them.
+type Local struct {
+	Count uint32
+	Type  ValType
+}
+
+// ByteAssembler encodes one function body. Its methods append one
+// instruction each; relocated operands are padded 5-byte LEBs.
+type ByteAssembler struct{ /* unexported */ }
+
+func NewByteAssembler() *ByteAssembler
+// Locals declares the function's locals; it comes before any instruction.
+func (a *ByteAssembler) Locals(locals []Local)
+func (a *ByteAssembler) Op(op Opcode) // no immediate
+// Index appends an instruction with one index: local.get/set/tee,
+// global.get/set, br, br_if, call, ref.func, the table and data
+// instructions with one index, and memory.size/grow/fill (memory index).
+func (a *ByteAssembler) Index(op Opcode, index uint32)
+// Indices appends one with two: call_indirect (type, table), table.copy,
+// table.init, memory.copy and memory.init.
+func (a *ByteAssembler) Indices(op Opcode, first, second uint32)
+func (a *ByteAssembler) Block(op Opcode, t BlockType) // block, loop, if
+func (a *ByteAssembler) BrTable(targets []uint32, otherwise uint32)
+func (a *ByteAssembler) RefNull(t ValType)
+func (a *ByteAssembler) SelectTyped(t ValType)
+// Memory appends a load or store; align is log2 of the alignment, and the
+// offset is 64 bits wide for memory64.
+func (a *ByteAssembler) Memory(op Opcode, align uint32, offset uint64)
+// MemoryLane appends a v128 lane load or store, Lane an extract or replace.
+func (a *ByteAssembler) MemoryLane(op Opcode, align uint32, offset uint64, lane uint8)
+func (a *ByteAssembler) Lane(op Opcode, lane uint8)
+func (a *ByteAssembler) I32Const(v int32)
+func (a *ByteAssembler) I64Const(v int64)
+func (a *ByteAssembler) F32Const(bits uint32)
+func (a *ByteAssembler) F64Const(bits uint64)
+func (a *ByteAssembler) V128Const(bytes [16]byte)
+func (a *ByteAssembler) Shuffle(lanes [16]byte)
+// Symbol appends op with a relocated operand: a call or return_call
+// (function index), call_indirect through table 0 (type index of the named
+// signature), global.get/set, or i32.const (table index or data address).
+// The structure (the depths of br targets) is the caller's to track.
+func (a *ByteAssembler) Symbol(op Opcode, encoding machine.RelocationEncoding, symbol string)
+func (a *ByteAssembler) Bytes() []byte // locals and body, without the size
+func (a *ByteAssembler) Relocations() []machine.Relocation
+
+// TextAssembler renders the same calls as WebAssembly text, for listings.
+type TextAssembler struct{ /* unexported */ }
+
+func NewTextAssembler() *TextAssembler
+// with the same methods as ByteAssembler, and String() string
+
+// Policy answers selection's questions for WebAssembly: which operations,
+// widths and folds it has.
+type Policy struct{ /* unexported */ }
+
+func NewPolicy(cpu abi.ResolvedCPU) Policy
+// with the selection subset of the machine target methods (CanAndNot,
+// CanBinaryImmediate, CanCountZeros, CanFoldBaseOffset, CanMulHigh,
+// CanReverseBytes, CanShiftBy, CanWordCarry, CanAtomic, NativeByteOrder,
+// RegisterBits, ...): the register methods don't apply.
+
+// Function is one lowered function of a module.
+type Function struct {
+	Name        string
+	Signature   abi.Signature // the unit's signature: its words give the Wasm types
+	Code        []byte        // the unit's bytes: locals and body, without the size
+	Relocations []machine.Relocation
+}
+
+// Module collects functions into a WebAssembly module.
+type Module struct {
+	// Pages is the memory's initial size, in 64 KiB pages.
+	Pages uint32
+	// ReservedAt and ReservedBytes are the part of memory where the module
+	// may place NyanJIT's data and the shadow stack, which grows down from
+	// its end. A function that needs either fails to encode without one.
+	ReservedAt, ReservedBytes uint32
+	// unexported fields
+}
+
+// Add appends f, exported under its name, with the softfloat functions it
+// calls, and returns its index.
+func (m *Module) Add(f Function) (uint32, error)
+
+// Encode returns a module with its own memory, exported as "memory".
+func (m *Module) Encode() ([]byte, error)
+
+// Object returns a relocatable object for wasm-ld.
+func (m *Module) Object() ([]byte, error)
+```
+
+`FORMS.md` lists the instruction forms by immediate kind (none, index, two
+indices, block type, branch table, memarg, lane, memarg and lane,
+constant, shuffle, typed select, relocated), with their size ranges.
+`TestDocumentedForms` assembles every row.
+
+There is no size function like the native `PhysicalSize`. The native
+targets need sizes before encoding, for branch relaxation. Wasm branches
+by structure depth, and relocated operands are a fixed 5 bytes, so nothing
+needs a size before encoding.
+
+**Size of the surface:**
+- outside the opcodes: the five relocations, about 15 types and functions,
+  and the assembler and module methods;
+- the `Opcode` constants: about 200 for WebAssembly 2.0 without SIMD, about
+  236 for SIMD128, and a few for the extensions.
+
+The opcode names are mechanical, taken from the spec, so they stay stable.
+
+## 8. Decisions
+
+Decided by the user on 2026-12-29:
+
+- **Q1:** the encoder is exported in reusable form, as the native targets'
+  are ("the nyanjit policy"): `ByteAssembler`, `TextAssembler`, `Policy`,
+  `FORMS.md` (section 7).
+- **Q2:** `TierBaseline` is accepted and uses the same emitter.
+- **Q3:** offsets are folded only when safe.
+- **Q4:** the tests stay on node and wasm-ld, with wazero perhaps later in a
+  separate test-only module.
+- **Q5:** every function symbol constant used as a value gets a table
+  entry.
+- **Q6:** NyanJIT's data and shadow stack go in a consumer-reserved area,
+  `Module.ReservedAt` and `ReservedBytes`.
+
+The API in section 7 still needs approval as a whole.
+
+## 9. nyanheft's review (2026-12-29)
+
+- `Function{Name, Signature, Code, Relocations}` covers aot. Blocks are
+  `(i64, i64) -> i64` named `b_<pc>`, and the dispatcher `run` is
+  `(i64, i64, i64) -> i64`, with calls by symbol.
+- `Module.Bind` isn't needed by nyanheft, and `Data` was never used. Bind
+  is dropped: the module writer places NyanJIT's own data itself, in the
+  reserved area.
+- Q3's rule is safe for it: guest addresses are masked into a window, and
+  their sums stay far below 2^32.
+- Its test runner already batches many modules into one node process, with
+  a fresh instance per case.
+- Corrected: `OpFConvert` keeps NaN payloads (section 3). Added: the
+  dispatcher's predicate limit and the scale test (section 4).
+
+## 10. Self-review (2026-12-29)
+
+Corrected above:
+
+- **The pointer width was missing.** It is 32 bits (`NativeWidth`), and 64
+  under memory64.
+- **Bit patterns:** IR values are bit patterns, so a value made as an
+  integer and used as a float needs a `reinterpret`. Typing locals "by bank"
+  hid that.
+- **Locals:** one local per value can pass engines' limit of 50,000, so
+  dead locals are reused.
+- **Remainder** doesn't trap on `MIN % −1`, so it needs only the zero guard.
+- **Rounding:** the functions don't map to Wasm's rounding instructions
+  today, because selection keeps no rounding intrinsic. They expand through
+  their recipes, and a native hook is a separate change.
+- **Memory layout:** the math table and the shadow stack need memory that
+  the consumer also uses. That is now a reserved area in `Module` (Q6), and
+  `Bind` is dropped.
+- **Smaller fixes:**
+  - relocations for type indices and globals needed a naming rule;
+  - `br_table` takes an i32, so 64-bit selectors are tested first;
+  - `LoopAlignment` was listed among the refusals while being ignored;
+  - the stackifying pass was "may" while the size test depended on it;
+  - the API count was muddled;
+  - "Bind" was ambiguous between executing a unit and the module method.
+- nyanheft, on the self-review: its translators use no math intrinsics, no
+  stack areas, no native-width values and no `WordPointer` words (it
+  searched a64/, x86/, aot/ and emit). So `ReservedAt` and `ReservedBytes`
+  stay zero for it, a 32-bit `NativeWidth` changes nothing, and dropping
+  `Bind` is fine.
+
+## 11. Second self-review (2026-12-29)
+
+Corrected above:
+
+- **The encoder now covers the whole instruction set,** as a reusable form
+  must:
+  - two-index instructions (`call_indirect`, `memory.copy`, `table.copy`,
+    `table.init`, `memory.init`);
+  - `ref.null` and typed `select`;
+  - lane accesses with a memarg, now apart from extract and replace, which
+    the first sketch conflated;
+  - 64-bit memarg offsets, for memory64;
+  - log2 alignment, now stated;
+  - `call` and `ref.func` by plain index.
+- **`Opcode`** said it held the LEB128 subopcode's bytes. It holds the
+  subopcode's value, which LEB128 encodes.
+- **`Size` is dropped:** Wasm has no branch relaxation to need it.
+- **A baseline-tier `Stream` keeps no IR,** so on Wasm a `Stream` records
+  at both tiers.
+- **Relaxed SIMD's multiply-add may be unfused,** so it never serves
+  `OpFMA`.
+- **`machine.Relocation` has no addend,** so data offsets are an `i32.add`
+  after the address.
+- **Local reuse applies to block-local values only.**

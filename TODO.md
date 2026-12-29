@@ -3402,12 +3402,16 @@ csel: a lead for if-conversion in the baseline engine.
   Add a scenariofuzz shape: a `ContextForeign` C function that leaves only
   through register tail calls, with faulting accesses whose handlers read
   `FaultAddress`.
-- [ ] Port nyanheft's wasmgen and bpfgen into NyanJIT, each as its own
-  package reading `ir` (user, 2026-12-29), from nyanheft f862c89.
-  softfloat, legalize and irgen must be ported off nyanheft's `emit`, and
-  the dispatchers come with the packages. Send the proposed API to
-  nyanheft for comment, then to the user for approval; no export before
-  that.
+- [ ] Bring nyanheft's WebAssembly and eBPF backends into NyanJIT (user,
+  2026-12-29), from nyanheft f862c89 or e9c8b57. eBPF becomes a
+  register-allocated target on the ordinary path (`backend/target/ebpf`,
+  `FORMS.md`, softfloat as its FP lowering). Wasm becomes an emitter of the
+  optimized tier's `SelectedProgram` with a stackifier (`backend/target/wasm`).
+  Plan: `.agents/docs/wasm-ebpf-port-plan.md`. Designs approved by the user
+  on 2026-12-29, APIs included: `.agents/docs/ebpf-target-design.md` and
+  `.agents/docs/wasm-target-design.md`. nyanheft asked that a lowered
+  function keep no reference to its input program. Implementation not
+  started.
 - [ ] Software floating point: proposal in
   `.agents/docs/softfloat-intrinsics-design.md`, not approved. Q0-Q6 need
   the user, Q1 being whether `OpFMA` on 386 and amd64 without FMA3 expands
