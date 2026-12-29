@@ -21,23 +21,69 @@ func referenceReserveLoopPadding(records []bPhys, nlabels int, arch string, alig
 		return records, false
 	}
 	labelPC := growInt32(scratch, nlabels)
+	labelAt := make([]int, nlabels)
 	pc := 0
-	for _, p := range records {
+	for i, p := range records {
 		if p.k == pkLabel {
 			labelPC[p.imm] = int32(pc)
+			labelAt[p.imm] = i
 		}
 		pc += int(p.sz)
 	}
-	// backward calls f with each label that p, at pc, branches back to.
-	backward := func(p *bPhys, pc int, f func(label int32)) {
+	// reaches reports whether a path of records from the first reaches
+	// record to without passing record avoid (-1: none).
+	reaches := func(to, avoid int) bool {
+		seen := make([]bool, len(records)+1)
+		work := []int{0}
+		for len(work) > 0 {
+			i := work[len(work)-1]
+			work = work[:len(work)-1]
+			if i == avoid || i > len(records) || seen[i] {
+				continue
+			}
+			seen[i] = true
+			if i == to {
+				return true
+			}
+			if i == len(records) {
+				continue
+			}
+			p := records[i]
+			switch p.k {
+			case pkJump:
+				work = append(work, labelAt[p.imm])
+				continue
+			case pkJumpIf, pkJumpIfLong:
+				work = append(work, labelAt[p.imm])
+			case pkJumpTable:
+				for _, l := range jumpTableLabels(seqs, &p) {
+					work = append(work, labelAt[l])
+				}
+				continue
+			case pkRet, pkTailCall:
+				continue
+			}
+			work = append(work, i+1)
+		}
+		return false
+	}
+	// A label is a header of the branch at record i when it dominates it:
+	// every path from the first record to i passes the label. A branch no
+	// path reaches counts.
+	dominates := func(label int32, i int) bool {
+		return !reaches(i, -1) || !reaches(i, labelAt[label])
+	}
+	// backward calls f with each label that p, record i at pc, branches
+	// back to and that dominates it.
+	backward := func(p *bPhys, i, pc int, f func(label int32)) {
 		switch p.k {
 		case pkJump, pkJumpIf, pkJumpIfLong:
-			if int(labelPC[p.imm]) <= pc {
+			if int(labelPC[p.imm]) <= pc && dominates(int32(p.imm), i) {
 				f(int32(p.imm))
 			}
 		case pkJumpTable:
 			for _, l := range jumpTableLabels(seqs, p) {
-				if int(labelPC[l]) <= pc {
+				if int(labelPC[l]) <= pc && dominates(int32(l), i) {
 					f(int32(l))
 				}
 			}
@@ -46,7 +92,7 @@ func referenceReserveLoopPadding(records []bPhys, nlabels int, arch string, alig
 	pc = 0
 	any := false
 	for i := range records {
-		backward(&records[i], pc, func(int32) { any = true })
+		backward(&records[i], i, pc, func(int32) { any = true })
 		if any {
 			break
 		}
@@ -58,7 +104,7 @@ func referenceReserveLoopPadding(records []bPhys, nlabels int, arch string, alig
 	headers := make([]bool, nlabels)
 	pc = 0
 	for i := range records {
-		backward(&records[i], pc, func(l int32) { headers[l] = true })
+		backward(&records[i], i, pc, func(l int32) { headers[l] = true })
 		pc += int(records[i].sz)
 	}
 	unit := 4
@@ -116,8 +162,10 @@ func referenceReserveLoopPadding(records []bPhys, nlabels int, arch string, alig
 }
 
 // TestReserveLoopPaddingMatchesReference compares the one-pass
-// implementation with the earlier multi-pass one on random record streams
-// of labels (each bound once), branches (some of zero size), jump tables and plain records.
+// implementation with the earlier multi-pass one, given the natural-loop
+// rule by a path search of its own, on random record streams of labels
+// (each bound once), branches (some of zero size), jump tables, returns and
+// plain records.
 func TestReserveLoopPaddingMatchesReference(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
 	for iter := 0; iter < 20000; iter++ {
@@ -144,7 +192,9 @@ func TestReserveLoopPaddingMatchesReference(t *testing.T) {
 }
 
 func randomPhys(rng *rand.Rand, nlabels int, seqs *[]bSequence) bPhys {
-	switch rng.Intn(6) {
+	switch rng.Intn(7) {
+	case 5:
+		return bPhys{k: pkRet, sz: 4}
 	case 0:
 		return bPhys{k: pkJump, imm: uint64(rng.Intn(nlabels)), sz: uint8(rng.Intn(2) * 4)}
 	case 1:

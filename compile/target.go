@@ -25,9 +25,12 @@ type TargetSpec struct {
 	// Tier selects how much work lowering does. The zero value is
 	// TierOptimized.
 	Tier Tier
-	// LoopAlignment pads the code before each loop header (a label that a
-	// later branch in layout order targets) with nops, so the header starts
-	// at a multiple of LoopAlignment bytes from the body start. Zero, the
+	// LoopAlignment pads the code before each loop header with nops, so the
+	// header starts at a multiple of LoopAlignment bytes from the body
+	// start. A header is a label that a later branch in layout order targets
+	// and that dominates that branch: a natural loop's. Code placed after
+	// the body that jumps back into a loop does not make its target a
+	// header, so no padding lands inside the loop. Zero, the
 	// default, aligns loop headers to 16 bytes; 1 adds no padding. Valid
 	// values are 0, 1, 16, 32 and 64. Bind, BindIn and BindAll place bodies at
 	// least 64-byte aligned; Harden places entries only 16-byte aligned.

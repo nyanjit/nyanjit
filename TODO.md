@@ -3484,8 +3484,11 @@ csel: a lead for if-conversion in the baseline engine.
 
 ## 2026-12-30 — Loop alignment of rejoin labels
 
-- [ ] `TargetSpec.LoopAlignment` pads labels that are not loop headers
-  (NyanVM, 2026-12-30; needs the user's go-ahead). Both tiers treat every
+- [x] `TargetSpec.LoopAlignment` pads labels that are not loop headers
+  (NyanVM, 2026-12-30). Fixed: only labels that dominate their backward
+  branch are headers (journal "Loop alignment pads only natural loop
+  headers"); about 1% of baseline compile time on loop kernels, code
+  unchanged for them. Both tiers treat every
   label a later branch in layout order targets as a header, exempting only
   the compiler's own cold rejoins (`bColdRejoin` in the engine, `cold` in
   `reserveLoopPadding`). A front end that puts a rare path after the body

@@ -17018,3 +17018,23 @@ The design's open test item: run NyanJIT's eBPF on rbpf, a VM it shares no code 
 ## 2026-12-30 — eBPF and Wasm emitters complete
 
 The user's goal for this work, "eBPF and WASM emitters are completed", is met against the approved designs (`.agents/docs/ebpf-target-design.md`, `.agents/docs/wasm-target-design.md`). The steps: softfloat recipes 7f19c8e, SSA direct calls d6968c4, eBPF 3a 977d9e8, 3b f410d6b, 3e 4ed6a8d, 3c 3a8b08d, 3d 2e0713b and the rbpf check 1e3f23e; Wasm 4a 2feadcb, 4b ce05bba, 4c/4d 0d57f76. Decided with the user on 2026-12-30: Wasm's optional `"memory64"` extension stays refused (nyanheft does not need it), and scenariofuzz does not run on eBPF (its programs make indirect six-argument calls); varfuzz, the per-operation tests and rbpf cover eBPF instead. Open follow-ups are in `TODO.md`: eBPF engine code quality against SSA, the 3d leftovers, and the Wasm 4c/4d leftovers (native rounding, direct `copysign`, stack-slot offset folds, moving definitions in RegStackify, a nyanheft test through NyanJIT's Wasm).
+
+## 2026-12-30 — Loop alignment pads only natural loop headers
+
+NyanVM's request (TODO "Loop alignment of rejoin labels"), approved by the user: `LoopAlignment` padded every label a later branch in layout order targeted, exempting only the compiler's own cold rejoins (`bColdRejoin`, the SSA path's `cold`). A front end's rare path placed after the body and jumping back into a hot loop therefore padded its rejoin label inside the loop: up to 15 nops at alignment 64. NyanVM measured 11.9 ms against 9.7 ms on a strlen loop (Cortex-X925).
+
+- **Rule:** a label is a header when it dominates the backward branch, the latch of a natural loop (`compile/loop_headers.go`). A branch the modeled flow cannot reach, such as a fault handler's, counts as before. An irreducible loop's labels are no headers. No API change; `TargetSpec.LoopAlignment`'s comment says so.
+- **Cost:** a first version that built a flow graph and Cooper, Harvey and Kennedy dominators for every function with a candidate made baseline compiles of jitbench's loop kernels 12-20% slower, with allocations from 17 to 37-57. Three changes brought that to about 1%, with the same allocations:
+  - **Shortcut:** a region from the label to the branch that nothing outside enters but at the label proves dominance, so most loops need no dominators.
+  - **Pooled flow:** flat arrays, no allocation.
+  - **Engine fast path kept:** it records its jumps and candidates on the stack and applies the shortcut, and builds the flow only for a region entered elsewhere.
+
+  Measured on core 18 with `GOMAXPROCS=1`, interleaved, ten rounds. Core 5 was busy with other projects and the host was loaded (load 17), so the 1% is at the edge of the noise. Medians: loop 4579 to 4658 ns, collatz 7158 to 7256, fp 9729 to 9795, pressure 11790 to 11885.
+- **Code:** the jitbench kernels' listings are byte-identical before and after on all six targets at both tiers (84 listings); only shapes like NyanVM's change.
+- **Bug while building, caught by the reference test:** an early `label after branch -> header` return disagreed with dominance for a zero-size jump onto a later label at the same PC (layout order is not PC order past zero-sized records). The shortcut now applies only to labels before their branch, the rest take the dominators.
+- **Tests:**
+  - `TestReserveLoopPaddingMatchesReference` (20,000 random record streams, now with returns) compares the engine with the earlier multi-pass reference, given the natural-loop rule by its own path search.
+  - `TestLoopAlignmentPadsOnlyNaturalHeaders` covers both tiers on NyanVM's rejoin shape, a nested pair of loops and an irreducible loop.
+  - `TestLoopAlignmentRejoinListing` checks NyanVM's shape through `Lower` for arm64 at both tiers with `LoopAlignment` 64: one pad, before the loop.
+  - The two branch-reach tests built irreducible loops by accident (the branch entered the loop at its latch) and now branch past the loop.
+  - Mutations: the rule always true fails 7 checks, always false 9.

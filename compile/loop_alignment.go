@@ -74,11 +74,11 @@ func loopNops(arch string, n int) []byte {
 }
 
 // reserveLoopPadding inserts maximum-sized padding before any label targeted
-// by a backwards branch or table entry. Label operands remain indices until
-// branch resolution. Pad slices identify these instructions after relaxation.
-// A label with cold[id] set, the rejoin point of a compiler generated
-// out-of-line path that only that path branches to, is never a header; cold
-// may be nil.
+// by a backwards branch or table entry that it dominates (loop_headers.go).
+// Label operands remain indices until branch resolution. Pad slices identify
+// these instructions after relaxation. A label with cold[id] set, the rejoin
+// point of a compiler generated out-of-line path that only that path branches
+// to, is never a header; cold may be nil.
 func reserveLoopPadding(stream *machine.Stream, labels []int, bound []bool, cold []bool, arch string, alignment int) (map[*byte]bool, error) {
 	if arch == "ebpf" {
 		// LoopAlignment is ignored on eBPF: a VM's dispatch does not depend
@@ -119,11 +119,33 @@ func reserveLoopPadding(stream *machine.Stream, labels []int, bound []bool, cold
 		}
 		indices[i] = index
 	}
-	mark := func(id int, pc int) error {
+	flow := newLoopFlow(len(code), len(labels))
+	defer flow.release()
+	for i := range labels {
+		if bound[i] {
+			flow.bind(i, indices[i])
+		}
+	}
+	for i := range code {
+		ins := &code[i]
+		switch ins.Op {
+		case machine.OpJump:
+			flow.set(i, loopJump, int(ins.Imm))
+		case machine.OpJumpIf, machine.OpBranchZero, machine.OpBranchBit, machine.OpLoop:
+			flow.set(i, loopBranch, int(ins.Imm))
+		case machine.OpJumpTable:
+			flow.set(i, loopJump, ins.Table...)
+		case machine.OpReturn, machine.OpTailCall, machine.OpTrap, machine.OpJumpRegister:
+			flow.set(i, loopStop)
+		default:
+			flow.set(i, loopPlain)
+		}
+	}
+	mark := func(id int, pc, at int) error {
 		if id < 0 || id >= len(labels) || !bound[id] {
 			return machine.ErrInvalidBranch
 		}
-		if labels[id] <= pc && !isCold(cold, id) {
+		if labels[id] <= pc && !isCold(cold, id) && flow.header(id, at) {
 			headers[indices[id]] = true
 		}
 		return nil
@@ -134,12 +156,12 @@ func reserveLoopPadding(stream *machine.Stream, labels []int, bound []bool, cold
 			if ins.Imm >= uint64(len(labels)) {
 				return nil, machine.ErrInvalidBranch
 			}
-			if err := mark(int(ins.Imm), layout.PC(i)); err != nil {
+			if err := mark(int(ins.Imm), layout.PC(i), i); err != nil {
 				return nil, err
 			}
 		case machine.OpJumpTable:
 			for _, id := range ins.Table {
-				if err := mark(id, layout.PC(i)); err != nil {
+				if err := mark(id, layout.PC(i), i); err != nil {
 					return nil, err
 				}
 			}
@@ -248,6 +270,12 @@ func baselineReserveLoopPaddingScratch(records []bPhys, nlabels int, arch string
 	// can be reused. at holds the starts in order.
 	var buffer [16]int
 	at := buffer[:0]
+	// The jumps (record and label) and the backward ones' candidates, for
+	// the single-entry check (loop_headers.go).
+	type jump struct{ at, label int32 }
+	var jumpBuffer [32]jump
+	var candidateBuffer [16]jump
+	jumps, candidates := jumpBuffer[:0], candidateBuffer[:0]
 	pc := 0
 	settle := false
 	for i := range records {
@@ -257,10 +285,12 @@ func baselineReserveLoopPaddingScratch(records []bPhys, nlabels int, arch string
 			labelPC[p.imm] = int32(pc)
 			labelAt[p.imm] = int32(i)
 		case pkJump, pkJumpIf, pkJumpIfLong:
+			jumps = append(jumps, jump{int32(i), int32(p.imm)})
 			if settle || p.k == pkJump && p.d == bColdRejoin {
 				break
 			}
 			if labelPC[p.imm] >= 0 {
+				candidates = append(candidates, jump{int32(i), int32(p.imm)})
 				start := int(labelAt[p.imm])
 				if records[start].sz == 0 {
 					for start > 0 && records[start-1].sz == 0 {
@@ -282,10 +312,41 @@ func baselineReserveLoopPaddingScratch(records []bPhys, nlabels int, arch string
 		}
 		pc += int(p.sz)
 	}
+	if !settle && len(at) != 0 {
+		// A header whose region from it to one of its branches back is
+		// entered nowhere else dominates that branch. Any other takes the
+		// dominators below.
+		singleEntry := func(c jump) bool {
+			from := labelAt[c.label]
+			for _, j := range jumps {
+				if j.at >= from && j.at <= c.at {
+					continue
+				}
+				if q := labelAt[j.label]; labelPC[j.label] >= 0 && q > from && q <= c.at {
+					return false
+				}
+			}
+			return true
+		}
+		for _, c := range candidates {
+			natural := false
+			for _, d := range candidates {
+				if d.label == c.label && singleEntry(d) {
+					natural = true
+					break
+				}
+			}
+			if !natural {
+				settle = true
+				break
+			}
+		}
+	}
 	if settle {
-		// Collect headers in layout order from the complete label PCs.
+		// Collect headers in layout order from the complete label PCs,
+		// keeping only those that dominate their backward branch.
 		at = at[:0]
-		if !baselineLoopHeaders(records, labelPC, marks, seqs, false) {
+		if !baselineLoopHeaders(records, labelPC, labelAt, marks, seqs) {
 			return records, false
 		}
 		for i := range records {
@@ -322,11 +383,13 @@ func baselineReserveLoopPaddingScratch(records []bPhys, nlabels int, arch string
 	return records, true
 }
 
-// baselineLoopHeaders sets marks (one entry per label, valid when found is
-// true) for the labels that a jump (or an entry of a jump table) at or after
-// them branches back to, and returns whether any is set. labelPC holds every
-// label's PC.
-func baselineLoopHeaders(records []bPhys, labelPC, marks []int32, seqs []bSequence, found bool) bool {
+// baselineLoopHeaders sets marks (one entry per label, valid when it
+// returns true) for the labels that a jump (or an entry of a jump table) at
+// or after them branches back to and that dominate it (loop_headers.go), and
+// returns whether any is set. labelPC holds every label's PC and labelAt the
+// index of its record.
+func baselineLoopHeaders(records []bPhys, labelPC, labelAt, marks []int32, seqs []bSequence) bool {
+	found := false
 	set := func(label uint64) {
 		if !found {
 			clear(marks)
@@ -334,17 +397,80 @@ func baselineLoopHeaders(records []bPhys, labelPC, marks []int32, seqs []bSequen
 		}
 		marks[label] = 1
 	}
+	// The jumps, table entries included, for the single-entry check; the
+	// flow and its dominators only when a region fails it.
+	type jump struct{ at, label int32 }
+	var jumpBuffer [32]jump
+	jumps := jumpBuffer[:0]
+	for i := range records {
+		p := &records[i]
+		switch p.k {
+		case pkJump, pkJumpIf, pkJumpIfLong:
+			jumps = append(jumps, jump{int32(i), int32(p.imm)})
+		case pkJumpTable:
+			for _, l := range jumpTableLabels(seqs, p) {
+				jumps = append(jumps, jump{int32(i), int32(l)})
+			}
+		}
+	}
+	var flow *loopFlow
+	defer func() {
+		if flow != nil {
+			flow.release()
+		}
+	}()
+	natural := func(label, at int) bool {
+		if from := labelAt[label]; int(from) <= at {
+			entered := false
+			for _, j := range jumps {
+				if j.at >= from && int(j.at) <= at {
+					continue
+				}
+				if q := labelAt[j.label]; labelPC[j.label] >= 0 && q > from && int(q) <= at {
+					entered = true
+					break
+				}
+			}
+			if !entered {
+				return true
+			}
+		}
+		if flow == nil {
+			flow = newLoopFlow(len(records), len(labelPC))
+			for l := range labelPC {
+				if labelPC[l] >= 0 {
+					flow.bind(l, int(labelAt[l]))
+				}
+			}
+			for i := range records {
+				p := &records[i]
+				switch p.k {
+				case pkJump:
+					flow.set(i, loopJump, int(p.imm))
+				case pkJumpIf, pkJumpIfLong:
+					flow.set(i, loopBranch, int(p.imm))
+				case pkJumpTable:
+					flow.set(i, loopJump, jumpTableLabels(seqs, p)...)
+				case pkRet, pkTailCall:
+					flow.set(i, loopStop)
+				default:
+					flow.set(i, loopPlain)
+				}
+			}
+		}
+		return flow.header(label, at)
+	}
 	pc := 0
 	for i := range records {
 		p := &records[i]
 		switch p.k {
 		case pkJump, pkJumpIf, pkJumpIfLong:
-			if !(p.k == pkJump && p.d == bColdRejoin) && int(labelPC[p.imm]) <= pc {
+			if !(p.k == pkJump && p.d == bColdRejoin) && labelPC[p.imm] >= 0 && int(labelPC[p.imm]) <= pc && natural(int(p.imm), i) {
 				set(p.imm)
 			}
 		case pkJumpTable:
 			for _, l := range jumpTableLabels(seqs, p) {
-				if int(labelPC[l]) <= pc {
+				if labelPC[l] >= 0 && int(labelPC[l]) <= pc && natural(l, i) {
 					set(uint64(l))
 				}
 			}

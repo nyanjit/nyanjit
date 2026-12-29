@@ -201,8 +201,10 @@ func TestLoopAlignmentBranchReach(t *testing.T) {
 			s.Append(machine.Instruction{Op: machine.OpLiteralData, Data: make([]byte, fill)})
 			head := s.PC()
 			s.Append(machine.Instruction{Op: machine.OpLiteralData, Data: make([]byte, 32)})
-			end := s.PC()
+			// The branch goes past the loop, so the loop's header
+			// dominates its back edge and is padded.
 			s.Append(machine.Instruction{Op: machine.OpJump, Imm: 0})
+			end := s.PC()
 			s.Append(machine.Instruction{Op: machine.OpReturn})
 			labels, bound := []int{head, end}, []bool{true, true}
 			pads, err := reserveLoopPadding(s, labels, bound, nil, tc.arch, 64)
@@ -272,7 +274,9 @@ func TestBaselineLoopAlignmentBranchReach(t *testing.T) {
 			}
 			back := bPhys{k: pkJump, imm: 0}
 			back.sz = uint8(arch.size(e, &back))
-			records = append(records, bPhys{k: pkLabel, imm: 1}, back)
+			// The branch goes past the loop, so the loop's header
+			// dominates its back edge and is padded.
+			records = append(records, back, bPhys{k: pkLabel, imm: 1})
 			records = baselineReserveLoopPadding(records, 2, tc.arch, 64)
 			labels := make([]int32, 2)
 			layout := func() int {
