@@ -16845,3 +16845,10 @@ Tests:
 - `compile/direct_call_ssa_test.go` (`TestDirectCallsThroughSSA`) forces the SSA pipeline (`optimizedSSA`) for a call, a tail call and a framed tail call on arm64, amd64, 386 and riscv64. It checks the one relocation of the callee: direct calls everywhere on the three; direct tails on arm64 only, with no `br X16`; indirect elsewhere. All 12 subtests fail on the unmodified tree. Planting the frame-record bug fails both arm64 tails; planting a kept symbol load fails 9.
 - `TestPCRelativeSymbols` gains vector shapes, which take the SSA pipeline at the optimized tier: relocations, displacements after `LinkAt`, and on the host's architecture a run of caller and callee in one image (2*25+17 = 67). Passes natively on arm64 and under QEMU on amd64 and 386.
 - Host suites and the allocation-checker build pass. Without `PCRelativeSymbols` nothing changes: `directCalls` is false, so `directOnlySymbols` returns nil and both call paths are as before.
+
+## 2026-12-29 — Direct calls in the SSA pipeline: self-review
+
+Findings of the self-review before d6968c4 landed, which the entry above leaves out:
+- `directOnlySymbols` first decided "only direct calls use this symbol" from the selected instructions, the result and the exports alone. A use the allocator counts outside them, a predicate operand for instance, would have read an unloaded register. The load is now skipped only when the allocator's remaining-use count of the value equals its direct-call uses (`directOnly[id] > 0 && alloc.Remaining(id) == directOnly[id]`). Planting the load back still fails 9 subtests of `TestDirectCallsThroughSSA`, so the count matches on its programs.
+- The call path and the tail exit read the same symbol: selection sets a value's `Symbol` only for an `OpConst`, and selected value ids are the IR's, so `directCallSymbol` and `tailCallSymbol` agree. A mismatch in the safe direction (a symbol at the exit for an indirect call) would still be correct code.
+- A stale comment on `emitTailCallExit`, and a local named `any`, fixed.

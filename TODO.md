@@ -3412,7 +3412,10 @@ csel: a lead for if-conversion in the baseline engine.
   `.agents/docs/wasm-target-design.md`. nyanheft asked that a lowered
   function keep no reference to its input program. Step 1, the softfloat
   recipes, landed 7f19c8e (`builder/softfloat.go`, journal "Software
-  floating-point recipes"). Next: step 2, direct calls in the optimized tier.
+  floating-point recipes"). Step 2, direct calls in the optimized tier,
+  landed d6968c4: the shared engine already made them, so it was the SSA
+  pipeline (journal "Direct calls in the SSA pipeline"). Next: step 3, the
+  eBPF target.
 - [ ] Software floating point: proposal in
   `.agents/docs/softfloat-intrinsics-design.md`, not approved. Q0-Q6 need
   the user, Q1 being whether `OpFMA` on 386 and amd64 without FMA3 expands

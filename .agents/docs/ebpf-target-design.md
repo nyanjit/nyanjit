@@ -215,8 +215,10 @@ What a seventh architecture touches, with loong64 as the template
     (`compile/baseline_lower.go:2361`: arm64, amd64, 386), and `lowerSSA`
     refuses `PCRelativeSymbols` (`compile/unit.go:155-157`);
   - eBPF needs direct calls at both tiers, for every call: an `OpCallC`
-    whose target is an `OpConst` symbol. That is new work in the optimized
-    tier, which wao's apartments would also use.
+    whose target is an `OpConst` symbol. Done for the SSA pipeline in
+    d6968c4 (the engine had them already on arm64, amd64 and 386); eBPF
+    adds its architecture to `directCalls` and the engine's
+    `directSymbol`.
 - **Control:** jump tables off (`compile/switch_lower.go:268`), and loop
   alignment ignored (`compile/loop_alignment.go:12-50`).
 - **Refused:**
