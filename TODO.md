@@ -3441,7 +3441,9 @@ csel: a lead for if-conversion in the baseline engine.
   `Opcode.String`, `ValType.String` and `Policy.Barrier` (journal "Wasm
   steps 4c and 4d"; design section 13). Open for Wasm: the rounding
   functions natively and `copysign` directly (a selection hook first);
-  `"memory64"` (refused); folding a stack slot's offset into
+  `"memory64"` (refused; the user decided on 2026-12-30 that the emitters
+  are complete without it, since the design lists it as optional and
+  nyanheft does not need it); folding a stack slot's offset into
   `memarg.offset`; RegStackify moves no instruction, so an operand pushed
   after a later-defined one stays in a local (LLVM moves the definition);
   vector programs in varfuzz (nyanheft's irgen programs stand in); the
