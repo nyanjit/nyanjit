@@ -35,20 +35,8 @@ func TestEBPFRefusals(t *testing.T) {
 		{"go-call", nil, func(b *n.Builder, x n.Value) { b.Return(b.CallGo(b.Symbol("leaf"), x)) }},
 		{"indirect", nil, func(b *n.Builder, x n.Value) { b.Return(b.CallC(b.CastNative(x), x)) }},
 		{"syscall", nil, func(b *n.Builder, x n.Value) { b.Return(b.Syscall(b.Const(1), x)) }},
-		{"float", nil, func(b *n.Builder, x n.Value) {
-			f := b.FFromSigned(x, 64)
-			b.Return(b.FToSigned(b.FAdd(f, f), 64))
-		}},
 		{"math", nil, func(b *n.Builder, x n.Value) {
 			b.Return(b.Intrinsic(intrinsic.FFloor, x))
-		}},
-		{"float-param", nil, func(b *n.Builder, x n.Value) {
-			b.Return(b.Add(x, b.CastUnsigned(b.ParamWord(abi.Word{Kind: abi.WordFloat, Bits: 64}), 64)))
-		}},
-		{"float-call", nil, func(b *n.Builder, x n.Value) {
-			f64 := abi.Word{Kind: abi.WordFloat, Bits: 64}
-			u64 := abi.Word{Kind: abi.WordUnsigned, Bits: 64}
-			b.Return(b.Call(abi.C, b.Symbol("leaf"), abi.Signature{Params: []abi.Word{f64}, Results: []abi.Word{u64}}, x)[0])
 		}},
 		{"frame-address", nil, func(b *n.Builder, x n.Value) { b.Return(b.FrameAddress()) }},
 		{"return-address", nil, func(b *n.Builder, x n.Value) { b.Return(b.ReturnAddress()) }},

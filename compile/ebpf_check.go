@@ -9,8 +9,9 @@ import (
 // (.agents/docs/ebpf-target-design.md, section 3): it runs in a VM, so it
 // is a ContextExternal C function without hardening, fault edges,
 // checkpoints, frame queries, tail calls, Go or system calls, or calls
-// through an address. Floating point waits for the softfloat functions, and
-// the portable math intrinsics are refused outright.
+// through an address. Floating point becomes softfloat calls
+// (ebpf_softfloat.go), but the portable math intrinsics, hundreds of such
+// operations each with a data table, are refused.
 func checkEBPFLowering(program ir.Input, f Func) error {
 	if f.ABI != abi.C {
 		return unsupportedf("ebpf functions use the C ABI")
@@ -34,24 +35,16 @@ func checkEBPFLowering(program ir.Input, f Func) error {
 	if p == nil {
 		return nil
 	}
-	if floatWords(p.Signature) {
-		return unsupportedf("a floating-point parameter or result on ebpf")
-	}
 	for id := range p.Instructions {
 		ins := &p.Instructions[id]
 		why := ""
 		switch ins.Op {
-		case ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMA, ir.OpFSqrt, ir.OpFConvert, ir.OpFProductError,
-			ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned, ir.OpFCompare, ir.OpFMin, ir.OpFMax:
-			why = "floating-point operation"
 		case ir.OpCallGo:
 			why = "Go call"
 		case ir.OpSyscall:
 			why = "system call"
 		case ir.OpCallC:
-			if ins.Signature != nil && floatWords(*ins.Signature) {
-				why = "call with a floating-point word"
-			} else if len(ins.Args) == 0 || ins.Args[0] < 0 || ins.Args[0] >= id || p.Instructions[ins.Args[0]].Op != ir.OpConst || p.Instructions[ins.Args[0]].Symbol == "" {
+			if len(ins.Args) == 0 || ins.Args[0] < 0 || ins.Args[0] >= id || p.Instructions[ins.Args[0]].Op != ir.OpConst || p.Instructions[ins.Args[0]].Symbol == "" {
 				why = "call through an address (eBPF calls are direct, to a symbol)"
 			}
 		case ir.OpReturnAddress, ir.OpFrameAddress:
@@ -80,19 +73,4 @@ func checkEBPFLowering(program ir.Input, f Func) error {
 		}
 	}
 	return nil
-}
-
-// floatWords reports whether sig has a WordFloat parameter or result.
-func floatWords(sig abi.Signature) bool {
-	for _, w := range sig.Params {
-		if w.Kind == abi.WordFloat {
-			return true
-		}
-	}
-	for _, w := range sig.Results {
-		if w.Kind == abi.WordFloat {
-			return true
-		}
-	}
-	return false
 }

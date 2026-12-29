@@ -157,7 +157,8 @@ func legalizeVectorsWithStorage(source *ir.Program, options compileOptions, byte
 	for i := range source.Instructions {
 		ins := &source.Instructions[i]
 		has = isIntrinsic(ins.Op) || ins.IsVector() || batchAScalar(ins.Op) || narrowMemoryFallback(*ins, options.Architecture) || byteMemory && ins.NarrowMemoryBits() != 0 ||
-			ebpfExpands(options.Architecture, ins.Op)
+			ebpfExpands(options.Architecture, ins.Op) ||
+			options.Architecture == "ebpf" && ins.Signature != nil && ebpfFloatWords(*ins.Signature)
 		if has {
 			break
 		}
@@ -212,6 +213,9 @@ func legalizeVectorsWithStorage(source *ir.Program, options compileOptions, byte
 	}
 	l.initializeVariables()
 	l.out.ParameterTypes, l.out.Finalizers, l.out.Signature, l.out.HostPointerBits = source.ParameterTypes, source.Finalizers, source.Signature, source.HostPointerBits
+	if arch == "ebpf" {
+		l.out.Signature = ebpfIntegerWords(l.out.Signature)
+	}
 	if len(source.StackAreas) != 0 {
 		l.prepareStack()
 		if baseline {
@@ -417,6 +421,15 @@ func mapVectorPredicate(p *ir.PredicateExpr, scalar func(int) int) (*ir.Predicat
 }
 
 func (l *vectorLegalizer) emit(ins ir.Instruction) int {
+	if l.arch == "ebpf" {
+		if ebpfFloatOperation(ins.Op) {
+			return l.ebpfSoftfloat(ins)
+		}
+		if ins.Signature != nil {
+			sig := ebpfIntegerWords(*ins.Signature)
+			ins.Signature = &sig
+		}
+	}
 	id := len(l.out.Instructions)
 	l.out.Instructions = append(l.out.Instructions, ins)
 	return id

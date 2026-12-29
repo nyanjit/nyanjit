@@ -128,7 +128,13 @@ func PreflightCall(spec CallSpec) (CallEffect, error) {
 	if err != nil {
 		return CallEffect{}, err
 	}
-	finishEffect(&effect, architecture, spec.Signature)
+	placed := spec.Signature
+	if architecture == "ebpf" {
+		// eBPF has no FP registers: a float word travels in the next
+		// integer register, as in a soft-float C ABI.
+		placed = integerWords(placed)
+	}
+	finishEffect(&effect, architecture, placed)
 	effect.Signature = listed.Clone()
 	return effect, nil
 }

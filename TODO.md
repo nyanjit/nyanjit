@@ -3419,11 +3419,12 @@ csel: a lead for if-conversion in the baseline engine.
   relocations, landed 977d9e8 (journal "eBPF encoder, interpreter and
   relocations"). 3b, the optimized tier in `compile` (SSA pipeline, integer
   code, early refusals), landed (journal "eBPF in the optimized tier").
-  Next: 3c, the baseline engine table, with `Stream` on eBPF; then 3d
-  (`RegionBits`, the `atomics` and `v4` extensions; the legalizer's plain
-  atomics must then depend on the extension) and 3e (`ebpf.Link`, the
-  softfloat pre-pass and generated functions, lifting the FP refusal in
-  `checkEBPFLowering`). Open: check the interpreter against rbpf where cargo
+  3e, `ebpf.Link` and floating point through generated softfloat functions,
+  landed (journal "eBPF floating point and linking"). Next: 3c, the baseline
+  engine table, with `Stream` on eBPF (regenerate
+  `softfloat_functions.bin` after it); then 3d (`RegionBits`, the `atomics`
+  and `v4` extensions; the legalizer's plain atomics must then depend on
+  the extension, and softfloat calls take no region base). Open: check the interpreter against rbpf where cargo
   exists; run scenariofuzz programs on eBPF (the design's section 5).
 - [ ] Software floating point: proposal in
   `.agents/docs/softfloat-intrinsics-design.md`, not approved. Q0-Q6 need

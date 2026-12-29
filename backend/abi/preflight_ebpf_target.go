@@ -22,3 +22,19 @@ func preflightEBPFCall(s CallSpec) (CallEffect, error) {
 	}
 	return e, nil
 }
+
+// integerWords is sig with its WordFloat words placed as WordUnsigned ones.
+func integerWords(sig Signature) Signature {
+	if floatWords(sig.Params)+floatWords(sig.Results) == 0 {
+		return sig
+	}
+	sig = sig.Clone()
+	for _, words := range [][]Word{sig.Params, sig.Results} {
+		for i := range words {
+			if words[i].Kind == WordFloat {
+				words[i].Kind = WordUnsigned
+			}
+		}
+	}
+	return sig
+}

@@ -11,6 +11,11 @@ func ebpfExpands(arch string, o ir.Opcode) bool {
 	if arch != "ebpf" {
 		return false
 	}
+	if ebpfFloatOperation(o) {
+		// Softfloat calls (ebpf_softfloat.go): FMin and FMax as one call,
+		// not batch A's compares.
+		return true
+	}
 	switch o {
 	case ir.OpDivSigned, ir.OpRemSigned, ir.OpRotateLeftBy, ir.OpRotateRightBy,
 		ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor,
@@ -69,6 +74,9 @@ func (l *vectorLegalizer) ebpfPlainAtomic(ins ir.Instruction) int {
 // ebpfExpand emits ins, an operation ebpfExpands names, on legalized scalar
 // operands and returns its result.
 func (l *vectorLegalizer) ebpfExpand(ins ir.Instruction) int {
+	if ebpfFloatOperation(ins.Op) {
+		return l.emit(ins)
+	}
 	if ins.Op != ir.OpDivSigned && ins.Op != ir.OpRemSigned && ins.Op != ir.OpRotateLeftBy && ins.Op != ir.OpRotateRightBy {
 		return l.ebpfPlainAtomic(ins)
 	}

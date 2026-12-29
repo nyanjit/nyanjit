@@ -596,5 +596,8 @@ func (c Context) boundary() callableBoundary {
 
 // setEntry records the entry Signature sig (nil lists derived) in o.
 func (o *compileOptions) setEntry(sig abi.Signature) {
+	if targetArchitecture(*o) == "ebpf" {
+		sig = ebpfIntegerWords(sig)
+	}
 	o.signature, o.Floats = sig, signatureFloats(sig)
 }
