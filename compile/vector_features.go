@@ -58,6 +58,9 @@ func vectorInfo(options compileOptions) VectorInfo {
 			if profile.Has("vsx") {
 				features = []string{"vsx"}
 			}
+		case "wasm":
+			// SIMD128 is part of WebAssembly 2.0.
+			features = []string{"simd128"}
 		}
 	}
 	// Carryless multiplication uses the SSE2 or NEON register file, even when
@@ -73,7 +76,8 @@ func vectorInfo(options compileOptions) VectorInfo {
 	}
 	enabled := false
 	for _, f := range features {
-		enabled = enabled || (arch == "amd64" || arch == "386") && f == "sse2" || arch == "arm64" && f == "neon" || arch == "loong64" && f == "lsx" || arch == "ppc64le" && f == "vsx"
+		enabled = enabled || (arch == "amd64" || arch == "386") && f == "sse2" || arch == "arm64" && f == "neon" || arch == "loong64" && f == "lsx" || arch == "ppc64le" && f == "vsx" ||
+			arch == "wasm" && f == "simd128"
 	}
 	power10 := enabled && arch == "ppc64le" && ppcLevel(options) == abi.PPC64Power10
 	// Unchecked internal callers can still pass an invalid request; it lowers
@@ -89,6 +93,9 @@ func vectorInfo(options compileOptions) VectorInfo {
 		}
 		if arch == "ppc64le" {
 			return ppc64InfoLowering(operation, t, power10)
+		}
+		if arch == "wasm" {
+			return wasmVectorLowering(operation, t)
 		}
 		if operation == ir.OpVCompare && (len(condition) != 1 || condition[0] != ir.BranchEqual || t != ir.Vec(16, 8)) {
 			return abi.Scalarized
@@ -126,6 +133,9 @@ func vectorInfo(options compileOptions) VectorInfo {
 	return info
 }
 func nativeVectorOperation(arch string, op ir.Opcode, t ir.Type, features []string) bool {
+	if arch == "wasm" {
+		return wasmNativeVector(op, t)
+	}
 	if arch == "loong64" {
 		switch op {
 		case ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight,
@@ -159,7 +169,7 @@ func validateVectorFeatures(options compileOptions) error {
 		arch = runtime.GOARCH
 	}
 	for _, f := range options.Features {
-		if !((f == "sse2" || f == "pclmulqdq") && (arch == "amd64" || arch == "386") || (f == "neon" || f == "pmull") && arch == "arm64" || (f == "lsx" || f == "lasx") && arch == "loong64" || f == "vsx" && arch == "ppc64le") {
+		if !((f == "sse2" || f == "pclmulqdq") && (arch == "amd64" || arch == "386") || (f == "neon" || f == "pmull") && arch == "arm64" || (f == "lsx" || f == "lasx") && arch == "loong64" || f == "vsx" && arch == "ppc64le" || f == "simd128" && arch == "wasm") {
 			return fmt.Errorf("SIMD feature %q is unavailable for %s: %w", f, arch, ErrBackendLimit)
 		}
 	}

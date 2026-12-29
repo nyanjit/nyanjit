@@ -8,14 +8,13 @@ import (
 	n "github.com/nyanjit/nyanjit"
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/backend/execution"
-	"github.com/nyanjit/nyanjit/backend/intrinsic"
 	"github.com/nyanjit/nyanjit/compile"
-	"github.com/nyanjit/nyanjit/ir"
 )
 
 // TestWasmRefusals checks that Wasm refuses, with ErrUnsupported, what
-// its engine cannot run and what step 4c has yet to lower
-// (.agents/docs/wasm-target-design.md, section 3), at both tiers.
+// its engine cannot run (.agents/docs/wasm-target-design.md, section 3),
+// tail calls without the "tail-call" extension, and memory64, at both
+// tiers.
 func TestWasmRefusals(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -38,33 +37,8 @@ func TestWasmRefusals(t *testing.T) {
 			b.Return(b.Const(0))
 		}},
 		{"tail", nil, nil, func(b *n.Builder, x n.Value) { b.TailCallC(b.Symbol("leaf"), x) }},
-		{"tail-extension", nil, func(s *compile.TargetSpec) { s.CPU = abi.CPUProfile{Extensions: []string{"tail-call"}} },
-			func(b *n.Builder, x n.Value) { b.TailCallC(b.Symbol("leaf"), x) }},
 		{"go-call", nil, nil, func(b *n.Builder, x n.Value) { b.Return(b.CallGo(b.Symbol("leaf"), x)) }},
-		{"indirect", nil, nil, func(b *n.Builder, x n.Value) { b.Return(b.CallC(b.CastNative(x), x)) }},
-		{"symbol-value", nil, nil, func(b *n.Builder, x n.Value) { b.Return(b.Add(b.Symbol("leaf"), b.CastNative(x))) }},
-		{"symbol-store", nil, nil, func(b *n.Builder, x n.Value) {
-			b.Store64(b.CastUnsigned(x, 64), b.CastUnsigned(b.Symbol("leaf"), 64))
-			b.Return(x)
-		}},
 		{"syscall", nil, nil, func(b *n.Builder, x n.Value) { b.Return(b.Syscall(b.Const(1), x)) }},
-		{"math-table", nil, nil, func(b *n.Builder, x n.Value) {
-			b.Return(b.CastUnsigned(b.FSin(b.CastUnsigned(x, 64)), 32))
-		}},
-		{"math-cos", nil, nil, func(b *n.Builder, x n.Value) {
-			b.Return(b.CastUnsigned(b.Intrinsic(intrinsic.FCos, b.CastUnsigned(x, 64)), 32))
-		}},
-		{"fma", nil, nil, func(b *n.Builder, x n.Value) {
-			y := b.CastUnsigned(x, 64)
-			b.Return(b.CastUnsigned(b.FMA(y, y, y), 32))
-		}},
-		{"vector", nil, nil, func(b *n.Builder, x n.Value) {
-			v := b.Splat(ir.Vec(4, 32), b.CastUnsigned(x, 32))
-			b.Return(b.ExtractLane(b.Add(v, v), 1))
-		}},
-		{"stack-area", nil, nil, nil},
-		{"atomic", nil, nil, func(b *n.Builder, x n.Value) { b.Return(b.AtomicAdd(x, x)) }},
-		{"fence", nil, nil, func(b *n.Builder, x n.Value) { b.Fence(); b.Return(x) }},
 		{"frame-address", nil, nil, func(b *n.Builder, x n.Value) { b.Return(b.FrameAddress()) }},
 		{"return-address", nil, nil, func(b *n.Builder, x n.Value) { b.Return(b.ReturnAddress()) }},
 		{"checkpoint", nil, nil, func(b *n.Builder, x n.Value) { b.Return(b.Checkpoint(b.CastNative(x), b.CastNative(x))) }},
@@ -88,14 +62,6 @@ func TestWasmRefusals(t *testing.T) {
 					t.Fatal(err)
 				}
 				f := wasmFuncOptions()
-				if c.name == "stack-area" {
-					q := p.Clone()
-					q.StackAreas = []ir.StackArea{{Bytes: 32, Align: 8}}
-					q.Instructions = append(q.Instructions[:len(q.Instructions):len(q.Instructions)], ir.Instruction{Op: ir.OpStackAddress})
-					if p, err = ir.SealOwned(q); err != nil {
-						t.Fatal(err)
-					}
-				}
 				if c.f != nil {
 					c.f(&f)
 				}
@@ -114,10 +80,13 @@ func TestWasmRefusals(t *testing.T) {
 			})
 		}
 	}
-	// A Stream is not lowered yet, at either tier.
+	// A Stream refuses the same at Unit, at either tier.
 	for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
-		if _, err := compile.NewStream(wasmTarget(t, tier), wasmFuncOptions()); !errors.Is(err, compile.ErrUnsupported) {
-			t.Errorf("NewStream at tier %d: got %v, want ErrUnsupported", tier, err)
+		b := n.NewBuilderFor(wasmTarget(t, tier), wasmFuncOptions())
+		x := b.Param()
+		b.Return(b.Syscall(b.Const(1), x))
+		if _, err := b.Lower(); !errors.Is(err, compile.ErrUnsupported) {
+			t.Errorf("a Stream's system call at tier %d: got %v, want ErrUnsupported", tier, err)
 		}
 	}
 	// The unit of an accepted function has no frame or fault table, no

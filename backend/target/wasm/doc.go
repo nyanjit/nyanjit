@@ -27,9 +27,20 @@
 //   - RelocWasmGlobalIndex: a global. Only "__stack_pointer" is known: Encode
 //     defines it at the end of the module's reserved area, and Object
 //     imports it from "env";
-//   - RelocWasmMemoryAddress: a data symbol's address (i32.const). No data
-//     symbol is defined yet, so Encode refuses one; Object leaves it to the
-//     linker as an undefined data symbol.
+//   - RelocWasmMemoryAddress: a data symbol's address (i32.const). The data
+//     symbols are NyanJIT's own: the math functions' table,
+//     "__nyanjit_math_pi4". Encode places each one the code addresses at
+//     the start of the reserved area, and Object defines it, weak and
+//     hidden; another name is an Encode error and, in an object, an
+//     undefined data symbol.
+//
+// # NyanJIT's own functions
+//
+// A call of a software floating-point function, "__nyanjit_softfloat_fma32"
+// or "__nyanjit_softfloat_fma64" (OpFMA's lowering), makes Module.Add bring
+// the function into the module, once and unexported; Object defines it,
+// weak and hidden, so that several objects may carry it. Names beginning
+// "__nyanjit_" are refused for other functions.
 //
 // # Canonical type names
 //
@@ -50,7 +61,7 @@
 //
 // The first invalid call to an assembler, with an opcode of the wrong
 // immediate kind or an operand out of range, records an error and makes
-// the assembler ignore every later call. Bytes and Relocations then return
-// nil, and Module.Add refuses a Function without code, so the error surfaces
-// there. A TextAssembler's listing ends with the error, as a comment.
+// the assembler ignore every later call. Err returns it; Bytes and
+// Relocations then return nil, and Module.Add refuses a Function without
+// code. A TextAssembler's listing ends with the error, as a comment.
 package wasm

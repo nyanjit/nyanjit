@@ -49,6 +49,10 @@ func nativeLaneMove(arch string, operation ir.Opcode, bits uint8, indices []byte
 		return targetarm64.VectorSize(ins, abi.StackPlatform, 0) > 0
 	case "loong64":
 		return targetloong64.PhysicalSize(ins, abi.StackPlatform, 0) > 0
+	case "wasm":
+		// i8x16.shuffle takes any byte indices, and SIMD128 extends either
+		// half of 8-, 16- and 32-bit lanes.
+		return true
 	}
 	return false
 }

@@ -17,9 +17,10 @@ import (
 // time. Alignments up to stackMoveGuarantee keep that rounding when a
 // goroutine stack moves.
 
-// stackSlotBytes is the size of one spill slot on architecture.
+// stackSlotBytes is the size of one spill slot on architecture: its
+// pointer's, which on WebAssembly is that of a shadow stack word.
 func stackSlotBytes(architecture string) int {
-	if architecture == "386" {
+	if architecture == "386" || architecture == "wasm" {
 		return 4
 	}
 	return 8

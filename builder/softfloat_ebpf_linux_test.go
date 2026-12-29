@@ -12,7 +12,7 @@ import (
 	"github.com/nyanjit/nyanjit/compile"
 )
 
-var updateEBPFSoftfloat = flag.Bool("update", false, "rewrite backend/target/ebpf/softfloat_functions.bin")
+var updateEBPFSoftfloat = flag.Bool("update", false, "rewrite the softfloat_functions.bin of backend/target/ebpf and backend/target/wasm")
 
 // ebpfSoftfloatFile holds the recipes lowered for eBPF, which ebpf.Link
 // adds to the programs that call them.

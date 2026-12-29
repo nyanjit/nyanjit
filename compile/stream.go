@@ -26,7 +26,9 @@ const maxStreamLabel = 1 << 24
 // also records it. Where the engine refuses the function, the recording is
 // sealed instead, so the Stream rejects what ir.Seal rejects, and Unit
 // lowers it through the SSA pipeline where Lower would. The same segments
-// then give output identical to Lower's for the concatenated program.
+// then give output identical to Lower's for the concatenated program. On
+// WebAssembly, whose emitter needs the whole function, a Stream at either
+// tier only records, and Unit lowers the recording.
 //
 // Segment and Unit check what they receive: at TierOptimized, or with
 // Func.CheckSegments, against every rule ir.Seal applies, and otherwise
@@ -69,8 +71,11 @@ func NewStream(t Target, f Func) (*Stream, error) {
 		return nil, fmt.Errorf("negative late block search depth %d: %w", f.LateBlockSearchDepth, ErrInvalidFunction)
 	}
 	if t.resolved().architecture == "wasm" {
-		// TODO(wasm step 4c): record the segments and run the emitter at Unit.
-		return nil, unsupportedf("a Stream on wasm")
+		// The emitter's stackifier needs the whole function, so at either
+		// tier the Stream records its segments and Unit lowers the sealed
+		// recording, as Lower would (.agents/docs/wasm-target-design.md,
+		// section 3, "Tiers").
+		return &Stream{target: t, f: f, recorder: getSegmentRecorder()}, nil
 	}
 	if t.resolved().spec.Tier == TierBaseline {
 		s, err := newBaselineStream(t, f)

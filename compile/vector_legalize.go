@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/op"
 	"github.com/nyanjit/nyanjit/ir"
 )
 
@@ -131,11 +132,11 @@ func legalizeVectorsWithMemoryFallback(source *ir.Program, options compileOption
 }
 
 // legalizerNative reports whether the legalizer makes native pieces for a
-// target with info's features: with SSE2, NEON or LSX, and with VSX in
-// engine mode only, since the SSA pipeline has no ppc64le vector homes.
+// target with info's features: with SSE2, NEON, LSX or SIMD128, and with VSX
+// in engine mode only, since the SSA pipeline has no ppc64le vector homes.
 func legalizerNative(info VectorInfo, engine bool) bool {
 	for _, f := range info.Features {
-		if f == "sse2" || f == "neon" || f == "lsx" || f == "vsx" && engine {
+		if f == "sse2" || f == "neon" || f == "lsx" || f == "simd128" || f == "vsx" && engine {
 			return true
 		}
 	}
@@ -161,7 +162,8 @@ func legalizeVectorsWithStorage(source *ir.Program, options compileOptions, byte
 	for i := range source.Instructions {
 		ins := &source.Instructions[i]
 		has = isIntrinsic(ins.Op) || ins.IsVector() || batchAScalar(ins.Op) || narrowMemoryFallback(*ins, options.Architecture) || byteMemory && ins.NarrowMemoryBits() != 0 ||
-			ebpfLegalized(options.Architecture, ebpf, ins)
+			ebpfLegalized(options.Architecture, ebpf, ins) || plainAtomics(targetArchitecture(options), ebpf, ins) ||
+			wasmSoftfloat(targetArchitecture(options), ins)
 		if has {
 			break
 		}
@@ -175,10 +177,18 @@ func legalizeVectorsWithStorage(source *ir.Program, options compileOptions, byte
 		arch = runtime.GOARCH
 	}
 	bits := uint8(64)
-	if arch == "386" {
+	if arch == "386" || arch == "wasm" {
+		// The native width: of addresses and stack slots.
 		bits = 32
 	}
 	info := vectorInfo(options)
+	if arch == "wasm" {
+		// The Wasm emitter keeps 128-bit vectors whole across blocks and in
+		// Vars, as v128 locals, as the baseline engine does: the legalizer
+		// runs in engine mode, with the operations SIMD128 has
+		// (wasmNativeVector).
+		engine = true
+	}
 	native := legalizerNative(info, engine)
 	// The baseline engine keeps 128-bit vectors whole across blocks and in
 	// Vars (pieceType); otherwise labeled vector homes are scalarized. Entry
@@ -200,7 +210,7 @@ func legalizeVectorsWithStorage(source *ir.Program, options compileOptions, byte
 	defer indexes.release()
 	l := &vectorLegalizer{source: source, out: &ir.Program{Result: -1}, values: indexes.values, boundary: indexes.boundary, arch: arch, bits: bits, native: native, engine: engine, byteMemory: byteMemory, info: info, mathNaN: options.MathNaN,
 		skipZero: options.SkipStackAreaZeroing && !options.Harden, ebpf: ebpf}
-	if cryptoEnabled && engine {
+	if cryptoEnabled && engine && arch != "wasm" {
 		l.enableCrypto(options)
 	}
 	l.power10 = engine && arch == "ppc64le" && ppcLevel(options) == abi.PPC64Power10
@@ -424,6 +434,9 @@ func mapVectorPredicate(p *ir.PredicateExpr, scalar func(int) int) (*ir.Predicat
 }
 
 func (l *vectorLegalizer) emit(ins ir.Instruction) int {
+	if wasmSoftfloat(l.arch, &ins) {
+		return l.ebpfSoftfloat(ins)
+	}
 	if l.arch == "ebpf" {
 		if ebpfFloatOperation(ins.Op) {
 			return l.ebpfSoftfloat(ins)
@@ -631,11 +644,15 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 			l.values[id] = legalizedValue{lanes: l.lane(result)}
 			return nil
 		}
+		if plainAtomics(l.arch, l.ebpf, &copy) {
+			l.values[id] = legalizedValue{lanes: l.lane(l.plainAtomic(copy))}
+			return nil
+		}
 		if ebpfExpands(l.arch, l.ebpf, &copy) {
 			l.values[id] = legalizedValue{lanes: l.lane(l.ebpfExpand(copy))}
 			return nil
 		}
-		if batchAScalar(copy.Op) {
+		if batchAScalar(copy.Op) && !wasmMinMax(l.arch, copy.Op) {
 			l.values[id] = legalizedValue{lanes: l.lane(l.expandScalar(copy.Op, copy.Bits, copy.A, copy.B))}
 			return nil
 		}
@@ -676,6 +693,10 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 		native = l.native && len(l.values[ins.A].pieces) > 0
 	}
 	if ins.ByteOrder != ir.ByteOrderNative && ins.ByteOrder != ir.ByteOrderLittleEndian {
+		native = false
+	}
+	if _, byValue := op.ShiftByOperation(operation); byValue && l.arch == "wasm" && l.source.Instructions[ins.B].ValueType().Kind != ir.ScalarKind {
+		// SIMD128 shifts every lane by one scalar count.
 		native = false
 	}
 	if ins.Op == ir.OpVReinterpret {

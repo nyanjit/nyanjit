@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/nyanjit/nyanjit/backend"
@@ -71,12 +70,6 @@ func lowerWasm(t Target, program ir.Input, f Func) (*Unit, error) {
 			return nil, invalidSource(err)
 		}
 	}
-	for _, ins := range resolved.Instructions() {
-		if ins.Op == ir.OpConst && ins.Symbol == ir.MathPi4Symbol {
-			// TODO(wasm step 4c): the table as a data symbol.
-			return nil, unsupportedf("the math functions' table (%s) on wasm", ir.MathPi4Symbol)
-		}
-	}
 	program = forwardIdentityCasts(foldConstExtensions(resolved))
 	if len(f.Constants) != 0 {
 		bound, err := bindSymbols(program, f.Constants, wasmPointerBits, f.MathNaN)
@@ -91,7 +84,14 @@ func lowerWasm(t Target, program ir.Input, f Func) (*Unit, error) {
 		return nil, err
 	}
 	defer input.release()
-	options.setEntry(derivedSignature(input.origin))
+	sig := derivedSignature(input.origin)
+	if len(sig.Results) == 0 && input.origin.Signature.Results == nil && hasTailCall(input.origin) {
+		// A function that only leaves through tail calls returns its
+		// callee's 64-bit integer result (ir.TermTailCall), and a Wasm tail
+		// call needs the callee's results to be the caller's.
+		sig.Results = []abi.Word{{Kind: abi.WordUnsigned, Bits: 64}}
+	}
+	options.setEntry(sig)
 	if err := validateEntrySignature(options.signature, options); err != nil {
 		return nil, err
 	}
@@ -107,16 +107,11 @@ func lowerWasm(t Target, program ir.Input, f Func) (*Unit, error) {
 	}
 	assembler := targetwasm.NewByteAssembler()
 	e.body.render(assembler)
-	code := assembler.Bytes()
-	if code == nil {
-		// The assembler records its first error; the text form ends with it.
-		text := targetwasm.NewTextAssembler()
-		e.body.render(text)
-		listing := strings.TrimSpace(text.String())
-		why := listing[strings.LastIndex(listing, "\n")+1:]
-		return nil, fmt.Errorf("wasm: encoding: %s: %w", why, ErrInvalidFunction)
+	if err := assembler.Err(); err != nil {
+		return nil, fmt.Errorf("wasm: encoding: %w: %w", err, ErrInvalidFunction)
 	}
-	sig := options.signature.Clone()
+	code := assembler.Bytes()
+	sig = options.signature.Clone()
 	report := abi.EmissionReport{
 		CPU: r.cpu.Profile(), Architecture: "wasm", ABI: abi.C, Stack: options.Stack, StackPointer: options.StackPointer,
 		Signature:         sig,
@@ -158,7 +153,7 @@ func (w *wasmUnit) executable(u *Unit) *execution.Template {
 // emitWasm lowers input's blocks into a function body.
 func emitWasm(input *loweringInput, options compileOptions, cpu abi.ResolvedCPU) (*wasmEmitter, error) {
 	e := &wasmEmitter{
-		options: options, next: -1, results: options.signature.Results,
+		options: options, next: -1, fp: -1, results: options.signature.Results,
 		vars: map[wasmVarPart]int{}, varTypes: map[wasmVarPart]targetwasm.ValType{}, varBits: map[wasmVarPart]uint8{},
 	}
 	for _, w := range options.signature.Params {
@@ -219,6 +214,9 @@ func emitWasm(input *loweringInput, options compileOptions, cpu abi.ResolvedCPU)
 	for _, block := range g.rpo {
 		e.planBlock(block)
 	}
+	if err := e.enterFrame(len(input.source.StackAreas)); err != nil {
+		return nil, err
+	}
 	var err error
 	if g.reducible() {
 		err = e.structured(g)
@@ -231,6 +229,10 @@ func emitWasm(input *loweringInput, options compileOptions, cpu abi.ResolvedCPU)
 	// Every path has left through a return or a branch; the validator
 	// does not know that the end is unreachable.
 	e.op(targetwasm.Unreachable)
+	if wasmStackifyEnabled {
+		e.body.code = wasmStackifyCode(e.body.code)
+		e.body.compactLocals()
+	}
 	return e, nil
 }
 
@@ -241,7 +243,7 @@ func (e *wasmEmitter) selectBlocks(input *loweringInput, sel wasmSelection) erro
 		step := ir.ControlStep{Term: ir.TermReturn, Result: input.result, ResultParts: input.resultParts, End: len(input.code)}
 		segment := builderSegment{ops: input.code, leaves: input.leaves, arity: input.arity, result: input.result, resultParts: input.resultParts}
 		e.blocks = []wasmCodeBlock{{step: step, segment: segment}}
-		e.paramBits, e.paramTypes = [][]uint8{nil}, [][]targetwasm.ValType{nil}
+		e.paramBits, e.paramTypes, e.paramVector = [][]uint8{nil}, [][]targetwasm.ValType{nil}, [][]bool{nil}
 		return e.selectBlock(0, sel)
 	}
 	c := input.control
@@ -257,10 +259,18 @@ func (e *wasmEmitter) selectBlocks(input *loweringInput, sel wasmSelection) erro
 	e.blocks = make([]wasmCodeBlock, 0, count)
 	e.paramBits = make([][]uint8, count)
 	e.paramTypes = make([][]targetwasm.ValType, count)
+	e.paramVector = make([][]bool, count)
 	for _, step := range c.Steps {
 		if step.IsLabel {
 			if b := blockOf[step.Label]; b < count && e.paramBits[b] == nil && len(c.ParamBits[step.Label]) != 0 {
 				e.paramBits[b] = c.ParamBits[step.Label]
+				if len(c.ParamTypes) != 0 {
+					// A 128-bit vector piece is a v128 parameter.
+					e.paramVector[b] = make([]bool, len(c.ParamBits[step.Label]))
+					for i, t := range c.ParamTypes[step.Label] {
+						e.paramVector[b][i] = t.Kind == ir.VectorKind
+					}
+				}
 			}
 		}
 	}
@@ -304,7 +314,7 @@ func (e *wasmEmitter) selectBlocks(input *loweringInput, sel wasmSelection) erro
 				outs = append(outs, wasmOut{label, step.Args})
 			}
 			outs = append(outs, wasmOut{step.To, step.Args})
-		case ir.TermReturn:
+		case ir.TermReturn, ir.TermTailCall:
 		default:
 			return wasmUnsupported("terminator %d", step.Term)
 		}
@@ -384,6 +394,9 @@ func (e *wasmEmitter) typeValues() {
 		e.paramTypes[block] = make([]targetwasm.ValType, len(bits))
 		for i, w := range bits {
 			e.paramTypes[block][i] = candidate(w)
+			if i < len(e.paramVector[block]) && e.paramVector[block][i] {
+				e.paramTypes[block][i] = targetwasm.V128
+			}
 		}
 	}
 	for block := range e.blocks {
@@ -397,6 +410,9 @@ func (e *wasmEmitter) typeValues() {
 					}
 					e.varBits[part] = bits
 					e.varTypes[part] = candidate(bits)
+					if in.Type.Kind == ir.VectorKind {
+						e.varTypes[part] = targetwasm.V128
+					}
 				}
 			}
 		}

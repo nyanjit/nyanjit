@@ -2,6 +2,7 @@ package wasm
 
 import (
 	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/machine"
 	"github.com/nyanjit/nyanjit/backend/op"
 )
 
@@ -89,3 +90,14 @@ func (Policy) CanWordCarry(uint8) bool         { return false }
 func (Policy) CanReverseBytes(uint8) bool      { return false }
 func (Policy) CanAndNot(uint8) bool            { return false }
 func (Policy) CanAtomic(op.Opcode, uint8) bool { return false }
+
+// Barrier reports which barriers the target provides. WebAssembly 2.0 runs
+// one thread, so ordering holds by itself, and a fence is nothing; code
+// cannot change while it runs, and nothing bounds speculation.
+func (Policy) Barrier(kind machine.Barrier) machine.BarrierContract {
+	switch kind {
+	case machine.BarrierMemory, machine.BarrierLoad, machine.BarrierStore:
+		return machine.BarrierArchitectural
+	}
+	return machine.BarrierUnavailable
+}

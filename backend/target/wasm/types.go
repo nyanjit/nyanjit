@@ -128,9 +128,9 @@ func appendOpcode(b []byte, op Opcode) []byte {
 	return appendULEB(append(b, byte(op>>24)), uint64(op&0xffffff))
 }
 
-// text returns the text format's name of op, or a hexadecimal form for a
+// String returns the text format's name of op, or a hexadecimal form for a
 // value that is no instruction.
-func (op Opcode) text() string {
+func (op Opcode) String() string {
 	if info := lookup(op); info != nil {
 		return info.name
 	}
@@ -161,8 +161,9 @@ func (t ValType) valid() bool {
 	return false
 }
 
-// text returns the text format's name of t.
-func (t ValType) text() string {
+// String returns the text format's name of t, or a hexadecimal form for a
+// value that is no value type.
+func (t ValType) String() string {
 	switch t {
 	case I32:
 		return "i32"
@@ -185,7 +186,7 @@ func (t ValType) text() string {
 // valTypeNamed returns the value type of a text name.
 func valTypeNamed(name string) (ValType, bool) {
 	for _, t := range [...]ValType{I32, I64, F32, F64, V128, FuncRef, ExternRef} {
-		if t.text() == name {
+		if t.String() == name {
 			return t, true
 		}
 	}
@@ -205,14 +206,14 @@ func (t funcType) name() string {
 		if i != 0 {
 			b.WriteByte(',')
 		}
-		b.WriteString(v.text())
+		b.WriteString(v.String())
 	}
 	b.WriteString("->")
 	for i, v := range t.results {
 		if i != 0 {
 			b.WriteByte(',')
 		}
-		b.WriteString(v.text())
+		b.WriteString(v.String())
 	}
 	return b.String()
 }

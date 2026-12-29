@@ -57,9 +57,9 @@ func (a *TextAssembler) Locals(locals []Local) {
 	ok, depth := a.call(func() { a.bytes.Locals(locals) })
 	for _, l := range locals {
 		if l.Count <= 8 {
-			a.line(ok, depth, "(local%s)", strings.Repeat(" "+l.Type.text(), int(l.Count)))
+			a.line(ok, depth, "(local%s)", strings.Repeat(" "+l.Type.String(), int(l.Count)))
 		} else {
-			a.line(ok, depth, "(local %s ...) ;; %d locals", l.Type.text(), l.Count)
+			a.line(ok, depth, "(local %s ...) ;; %d locals", l.Type.String(), l.Count)
 		}
 	}
 }
@@ -71,16 +71,16 @@ func (a *TextAssembler) Op(op Opcode) {
 	if op == End || op == Else {
 		depth = max(depth-1, 0)
 	}
-	a.line(ok, depth, "%s", op.text())
+	a.line(ok, depth, "%s", op.String())
 }
 
 func (a *TextAssembler) Index(op Opcode, index uint32) {
 	ok, depth := a.call(func() { a.bytes.Index(op, index) })
 	switch {
 	case (op == MemorySize || op == MemoryGrow || op == MemoryFill) && index == 0:
-		a.line(ok, depth, "%s", op.text())
+		a.line(ok, depth, "%s", op.String())
 	default:
-		a.line(ok, depth, "%s %d", op.text(), index)
+		a.line(ok, depth, "%s %d", op.String(), index)
 	}
 }
 
@@ -88,18 +88,18 @@ func (a *TextAssembler) Indices(op Opcode, first, second uint32) {
 	ok, depth := a.call(func() { a.bytes.Indices(op, first, second) })
 	switch op {
 	case CallIndirect, ReturnCallIndirect:
-		a.line(ok, depth, "%s %d (type %d)", op.text(), second, first)
+		a.line(ok, depth, "%s %d (type %d)", op.String(), second, first)
 	case TableInit, MemoryInit:
 		// The text format names the table or memory first.
-		a.line(ok, depth, "%s %d %d", op.text(), second, first)
+		a.line(ok, depth, "%s %d %d", op.String(), second, first)
 	case MemoryCopy:
 		if first == 0 && second == 0 {
-			a.line(ok, depth, "%s", op.text())
+			a.line(ok, depth, "%s", op.String())
 			return
 		}
-		a.line(ok, depth, "%s %d %d", op.text(), first, second)
+		a.line(ok, depth, "%s %d %d", op.String(), first, second)
 	default:
-		a.line(ok, depth, "%s %d %d", op.text(), first, second)
+		a.line(ok, depth, "%s %d %d", op.String(), first, second)
 	}
 }
 
@@ -107,11 +107,11 @@ func (a *TextAssembler) Block(op Opcode, t BlockType) {
 	ok, depth := a.call(func() { a.bytes.Block(op, t) })
 	switch {
 	case t.Type != "":
-		a.line(ok, depth, "%s (type %s)", op.text(), identifier(t.Type))
+		a.line(ok, depth, "%s (type %s)", op.String(), identifier(t.Type))
 	case t.Value != 0:
-		a.line(ok, depth, "%s (result %s)", op.text(), t.Value.text())
+		a.line(ok, depth, "%s (result %s)", op.String(), t.Value.String())
 	default:
-		a.line(ok, depth, "%s", op.text())
+		a.line(ok, depth, "%s", op.String())
 	}
 }
 
@@ -128,12 +128,12 @@ func (a *TextAssembler) BrTable(targets []uint32, otherwise uint32) {
 
 func (a *TextAssembler) RefNull(t ValType) {
 	ok, depth := a.call(func() { a.bytes.RefNull(t) })
-	a.line(ok, depth, "ref.null %s", strings.TrimSuffix(t.text(), "ref"))
+	a.line(ok, depth, "ref.null %s", strings.TrimSuffix(t.String(), "ref"))
 }
 
 func (a *TextAssembler) SelectTyped(t ValType) {
 	ok, depth := a.call(func() { a.bytes.SelectTyped(t) })
-	a.line(ok, depth, "select (result %s)", t.text())
+	a.line(ok, depth, "select (result %s)", t.String())
 }
 
 // memarg renders a memarg as the text format writes it: the offset when
@@ -151,17 +151,17 @@ func memarg(op Opcode, align uint32, offset uint64) string {
 
 func (a *TextAssembler) Memory(op Opcode, align uint32, offset uint64) {
 	ok, depth := a.call(func() { a.bytes.Memory(op, align, offset) })
-	a.line(ok, depth, "%s%s", op.text(), memarg(op, align, offset))
+	a.line(ok, depth, "%s%s", op.String(), memarg(op, align, offset))
 }
 
 func (a *TextAssembler) MemoryLane(op Opcode, align uint32, offset uint64, lane uint8) {
 	ok, depth := a.call(func() { a.bytes.MemoryLane(op, align, offset, lane) })
-	a.line(ok, depth, "%s%s %d", op.text(), memarg(op, align, offset), lane)
+	a.line(ok, depth, "%s%s %d", op.String(), memarg(op, align, offset), lane)
 }
 
 func (a *TextAssembler) Lane(op Opcode, lane uint8) {
 	ok, depth := a.call(func() { a.bytes.Lane(op, lane) })
-	a.line(ok, depth, "%s %d", op.text(), lane)
+	a.line(ok, depth, "%s %d", op.String(), lane)
 }
 
 func (a *TextAssembler) I32Const(v int32) {
@@ -238,15 +238,16 @@ func (a *TextAssembler) Symbol(op Opcode, encoding machine.RelocationEncoding, s
 	ok, depth := a.call(func() { a.bytes.Symbol(op, encoding, symbol) })
 	switch encoding {
 	case machine.RelocWasmTypeIndex:
-		a.line(ok, depth, "%s (type %s)", op.text(), identifier(symbol))
+		a.line(ok, depth, "%s (type %s)", op.String(), identifier(symbol))
 	case machine.RelocWasmTableIndex:
-		a.line(ok, depth, "%s 0 ;; table index of %s", op.text(), identifier(symbol))
+		a.line(ok, depth, "%s 0 ;; table index of %s", op.String(), identifier(symbol))
 	case machine.RelocWasmMemoryAddress:
-		a.line(ok, depth, "%s 0 ;; address of %s", op.text(), identifier(symbol))
+		a.line(ok, depth, "%s 0 ;; address of %s", op.String(), identifier(symbol))
 	default:
-		a.line(ok, depth, "%s %s", op.text(), identifier(symbol))
+		a.line(ok, depth, "%s %s", op.String(), identifier(symbol))
 	}
 }
 
 func (a *TextAssembler) Bytes() []byte                     { return a.bytes.Bytes() }
+func (a *TextAssembler) Err() error                        { return a.bytes.Err() }
 func (a *TextAssembler) Relocations() []machine.Relocation { return a.bytes.Relocations() }

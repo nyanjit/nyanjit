@@ -3,6 +3,7 @@ package compile
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/backend/machine"
@@ -87,6 +88,7 @@ type wasmEmitter struct {
 	// locals.
 	paramBits   [][]uint8
 	paramTypes  [][]targetwasm.ValType
+	paramVector [][]bool // a v128 parameter, a 128-bit vector piece
 	paramLocals [][]int
 	vars        map[wasmVarPart]int
 	varTypes    map[wasmVarPart]targetwasm.ValType
@@ -100,6 +102,12 @@ type wasmEmitter struct {
 	frames []wasmFrame
 	// next is the dispatch loop's state local, -1 for a structured body.
 	next int
+	// defs holds, by local, the index of the candidate local.set that last
+	// wrote it, or -1 (RegStackify).
+	defs []int
+	// frame is the size of the shadow stack frame that holds the stack
+	// areas, a multiple of 16, and fp the local of its base, -1 for none.
+	frame, fp int
 	// What the report says.
 	calls, reads, writes, floats bool
 }
@@ -163,11 +171,40 @@ func (e *wasmEmitter) get(local int) {
 	e.body.code = append(e.body.code, wasmInsn{kind: wasmLocal, op: targetwasm.LocalGet, value: uint64(local)})
 }
 
+// getDefined reads a value's own local: RegStackify may keep the value on
+// the operand stack instead.
+func (e *wasmEmitter) getDefined(local int) {
+	def := int32(0)
+	if local < len(e.defs) && e.defs[local] >= 0 {
+		def = int32(e.defs[local]) + 1
+	}
+	e.body.code = append(e.body.code, wasmInsn{kind: wasmLocal, op: targetwasm.LocalGet, value: uint64(local), def: def})
+}
+
+// written records that local no longer holds a candidate definition.
+func (e *wasmEmitter) written(local int) {
+	if local < len(e.defs) {
+		e.defs[local] = -1
+	}
+}
+
 func (e *wasmEmitter) set(local int) {
+	e.written(local)
 	e.body.code = append(e.body.code, wasmInsn{kind: wasmLocal, op: targetwasm.LocalSet, value: uint64(local)})
 }
 
+// setDefined sets a value's own local at its definition, a candidate for
+// RegStackify.
+func (e *wasmEmitter) setDefined(local int) {
+	for len(e.defs) <= local {
+		e.defs = append(e.defs, -1)
+	}
+	e.defs[local] = len(e.body.code)
+	e.body.code = append(e.body.code, wasmInsn{kind: wasmLocal, op: targetwasm.LocalSet, value: uint64(local), candidate: true})
+}
+
 func (e *wasmEmitter) tee(local int) {
+	e.written(local)
 	e.body.code = append(e.body.code, wasmInsn{kind: wasmLocal, op: targetwasm.LocalTee, value: uint64(local)})
 }
 
@@ -272,7 +309,7 @@ type wasmValueKind uint8
 const (
 	wasmDefined    wasmValueKind = iota // an instruction's result, in a local
 	wasmConstant                        // a constant, pushed where used
-	wasmSymbolic                        // a function symbol: only a call's target
+	wasmSymbolic                        // a symbol: a table index or a data address
 	wasmParameter                       // an entry parameter
 	wasmLabelParam                      // a parameter of the block
 )
@@ -334,15 +371,33 @@ func (e *wasmEmitter) push(block int, v int, want targetwasm.ValType) error {
 		e.constant(want, b.program.Values[v].Imm)
 		return nil
 	case wasmSymbolic:
-		return wasmUnsupported("function symbol %q as a value (a table index)", b.program.Values[v].Symbol)
+		e.symbolValue(b.program.Values[v].Symbol)
+		e.coerce(targetwasm.I32, want)
+		return nil
 	}
 	local := e.localOf(block, v)
 	if local < 0 {
 		return fmt.Errorf("wasm: value %d of block %d has no local: %w", v, block, ErrInvalidFunction)
 	}
-	e.get(local)
+	if b.kind(v) == wasmDefined && !b.borrowed[v] {
+		e.getDefined(local)
+	} else {
+		e.get(local)
+	}
 	e.coerce(e.typeOf(block, v), want)
 	return nil
+}
+
+// symbolValue pushes a symbol's address as an i32: the math functions'
+// table is a data symbol, which the module writer places in its reserved
+// area, and any other symbol is a function, whose address is its index in
+// table 0 (design section 3, "Calls", Q5).
+func (e *wasmEmitter) symbolValue(symbol string) {
+	encoding := machine.RelocWasmTableIndex
+	if symbol == ir.MathPi4Symbol {
+		encoding = machine.RelocWasmMemoryAddress
+	}
+	e.body.code = append(e.body.code, wasmInsn{kind: wasmSymbol, op: targetwasm.I32Const, encoding: encoding, symbol: symbol})
 }
 
 // constantOf reports v's bits when it is a constant.
@@ -354,8 +409,9 @@ func (b *wasmCodeBlock) constantOf(v int) (uint64, bool) {
 }
 
 // wasmInputs are the values selected instruction ins reads, for liveness:
-// unlike InputsInto, the float operands a literal supplies, and not a
-// call's target or a scope boundary's handoffs.
+// unlike InputsInto, the float operands a literal supplies, and not a scope
+// boundary's handoffs. A call reads its target too, which is a table index
+// unless it is a symbol.
 func wasmInputs(ins *machine.SelectedInstruction, dst []int) []int {
 	switch ins.Op {
 	case machine.SelectedFloatUnary:
@@ -363,10 +419,7 @@ func wasmInputs(ins *machine.SelectedInstruction, dst []int) []int {
 	case machine.SelectedFloatBinary:
 		return append(dst, ins.A, ins.B)
 	case machine.SelectedCallC:
-		if len(ins.Args) == 0 {
-			return dst
-		}
-		return append(dst, ins.Args[1:]...)
+		return append(dst, ins.Args...)
 	case machine.SelectedHomeBoundary:
 		// An OpScopeEnter's Args set its scope's captures; an
 		// OpScopeLeave's only keep its exports reachable.
@@ -374,6 +427,8 @@ func wasmInputs(ins *machine.SelectedInstruction, dst []int) []int {
 			return append(dst, ins.Args...)
 		}
 		return dst
+	case machine.SelectedVector:
+		return wasmVectorInputs(ins, dst)
 	case mCallResult:
 		return dst
 	}
@@ -395,12 +450,21 @@ func (e *wasmEmitter) resultType(block int, ins *machine.SelectedInstruction) (t
 			return from, nil
 		}
 		return wasmIntType(ins.Bits), nil
-	case machine.SelectedBinary, machine.SelectedBinaryImmediate, machine.SelectedShift, machine.SelectedShiftBy,
+	case machine.SelectedBinary, machine.SelectedBinaryImmediate:
+		if e.floatSign(block, ins) != 0 {
+			return wasmFloatType(ins.Bits), nil
+		}
+		return wasmIntType(ins.Bits), nil
+	case machine.SelectedShift, machine.SelectedShiftBy,
 		machine.SelectedCompareSet, machine.SelectedCountZeros, machine.SelectedDivide, machine.SelectedFloatToInt:
 		return wasmIntType(ins.Bits), nil
 	case machine.SelectedInc, machine.SelectedDec:
 		return targetwasm.I64, nil
 	case machine.SelectedNarrow:
+		if from := e.typeOf(block, ins.A); from != 0 && uint64(wasmTypeBits(from)) == ins.Imm && from != targetwasm.V128 {
+			// A narrowing to the value's own width keeps it, float or not.
+			return from, nil
+		}
 		return wasmIntType(uint8(ins.Imm)), nil
 	case machine.SelectedSignExtend:
 		if ins.Bits == 32 {
@@ -418,6 +482,14 @@ func (e *wasmEmitter) resultType(block int, ins *machine.SelectedInstruction) (t
 		return targetwasm.I32, nil
 	case machine.SelectedLoad64:
 		return targetwasm.I64, nil
+	case machine.SelectedSlotAddress:
+		return targetwasm.I32, nil
+	case machine.SelectedVector:
+		switch ins.Arithmetic {
+		case ir.OpVExtract, ir.OpVMaskBits:
+			return wasmIntType(ins.Bits), nil
+		}
+		return targetwasm.V128, nil
 	case machine.SelectedFloatBinary, machine.SelectedFloatUnary, machine.SelectedIntToFloat:
 		return wasmFloatType(ins.Bits), nil
 	case machine.SelectedFloatCompare:
@@ -769,7 +841,7 @@ func (e *wasmEmitter) result(block, dst int, t targetwasm.ValType) {
 		return
 	}
 	e.coerce(t, b.types[dst])
-	e.set(e.define(block, dst))
+	e.setDefined(e.define(block, dst))
 }
 
 // scratch takes a block local of type t for an expansion; the caller
@@ -810,6 +882,11 @@ func (e *wasmEmitter) emitInstruction(block, i int) (int, error) {
 	case machine.SelectedLoad8, machine.SelectedLoad16, machine.SelectedLoad32, machine.SelectedLoad64,
 		machine.SelectedStore8, machine.SelectedStore16, machine.SelectedStore32, machine.SelectedStore64:
 		return 0, e.emitMemory(block, i)
+	case machine.SelectedVector:
+		if in.Arithmetic == ir.OpVLoad || in.Arithmetic == ir.OpVStore {
+			// A load nothing reads still traps out of bounds.
+			return 0, e.emitVectorMemory(block, in)
+		}
 	case machine.SelectedHomeSet:
 		part := wasmVarPart{in.Variable, int(in.Imm)}
 		if err := e.push(block, in.A, e.varTypes[part]); err != nil {
@@ -871,13 +948,17 @@ func (e *wasmEmitter) emitInstruction(block, i int) (int, error) {
 		err = e.emitFloatToInt(block, in, t)
 	case machine.SelectedFloatCompare:
 		err = e.emitFloatCompare(block, in, t)
+	case machine.SelectedSlotAddress:
+		e.slotAddress(in.Imm)
+	case machine.SelectedVector:
+		err = e.emitVector(block, in, t)
 	default:
 		return 0, wasmUnsupported("selected operation %d", in.Op)
 	}
 	if err != nil {
 		return 0, err
 	}
-	e.set(e.define(block, in.Dst))
+	e.setDefined(e.define(block, in.Dst))
 	return 0, nil
 }
 
@@ -896,8 +977,14 @@ func (e *wasmEmitter) alias(block, i int) bool {
 	switch in.Op {
 	case machine.SelectedMove:
 		source = in.A
+	case machine.SelectedVector:
+		// A reinterpretation or a mask as a vector is the same bits.
+		if in.Arithmetic != ir.OpVReinterpret && in.Arithmetic != ir.OpVMaskVector {
+			return false
+		}
+		source = in.A
 	case machine.SelectedNarrow:
-		if in.Imm == 32 && e.typeOf(block, in.A) == targetwasm.I32 || in.Imm == 64 && e.typeOf(block, in.A) == targetwasm.I64 {
+		if from := e.typeOf(block, in.A); from != 0 && from != targetwasm.V128 && uint64(wasmTypeBits(from)) == in.Imm {
 			source = in.A
 		}
 	case machine.SelectedHomeGet:
@@ -952,7 +1039,38 @@ func wasmOpFor(ops [2]targetwasm.Opcode, t targetwasm.ValType) targetwasm.Opcode
 	return pick(t, ops[0], ops[1])
 }
 
+// floatSign returns f32.neg or f64.neg for an Xor of a float's sign bit,
+// and f32.abs or f64.abs for an And of its other bits, the legalizer's
+// forms of the sign intrinsics (signOperation), on an operand that is a
+// float of the width: 0 otherwise.
+func (e *wasmEmitter) floatSign(block int, in *machine.SelectedInstruction) targetwasm.Opcode {
+	if in.Bits != 32 && in.Bits != 64 || e.typeOf(block, in.A) != wasmFloatType(in.Bits) {
+		return 0
+	}
+	mask, ok := in.Imm, in.Op == machine.SelectedBinaryImmediate
+	if !ok {
+		mask, ok = e.blocks[block].constantOf(in.B)
+	}
+	sign := uint64(1) << (in.Bits - 1)
+	switch {
+	case !ok:
+	case in.Arithmetic == ir.OpXor && mask&wasmMask(in.Bits) == sign:
+		return pick(wasmFloatType(in.Bits), targetwasm.F32Neg, targetwasm.F64Neg)
+	case in.Arithmetic == ir.OpAnd && mask&wasmMask(in.Bits) == sign-1:
+		return pick(wasmFloatType(in.Bits), targetwasm.F32Abs, targetwasm.F64Abs)
+	}
+	return 0
+}
+
 func (e *wasmEmitter) emitBinary(block int, in *machine.SelectedInstruction) error {
+	if o := e.floatSign(block, in); o != 0 {
+		e.floats = true
+		if err := e.push(block, in.A, wasmFloatType(in.Bits)); err != nil {
+			return err
+		}
+		e.op(o)
+		return nil
+	}
 	ops, ok := wasmBinaryOps[in.Arithmetic]
 	if !ok {
 		return wasmUnsupported("binary operation %v", in.Arithmetic)
@@ -1534,32 +1652,114 @@ func (e *wasmEmitter) emitMemory(block, i int) error {
 	return nil
 }
 
+// Stack areas.
+
+// wasmStackPointer is the shadow stack's pointer, the global of the tool
+// conventions, which wasm-ld defines and Module.Encode places.
+const wasmStackPointer = "__stack_pointer"
+
+func (e *wasmEmitter) global(o targetwasm.Opcode) {
+	e.body.code = append(e.body.code, wasmInsn{kind: wasmSymbol, op: o, encoding: machine.RelocWasmGlobalIndex, symbol: wasmStackPointer})
+}
+
+// enterFrame takes the shadow stack frame of the stack areas, words 4-byte
+// slots (design section 3, "Stack areas"): the stack pointer moves down by
+// the frame, rounded up to 16 to keep its alignment, and fp holds the new
+// value, the frame's base.
+func (e *wasmEmitter) enterFrame(words int) error {
+	if words == 0 {
+		return nil
+	}
+	frame := (uint64(words)*4 + 15) &^ 15
+	if frame > 1<<31 {
+		return limitf("a %d-byte shadow stack frame on wasm", frame)
+	}
+	e.frame, e.fp = int(frame), e.newLocal(targetwasm.I32)
+	e.global(targetwasm.GlobalGet)
+	e.i32(uint32(e.frame))
+	e.op(targetwasm.I32Sub)
+	e.tee(e.fp)
+	e.global(targetwasm.GlobalSet)
+	return nil
+}
+
+// leaveFrame restores the stack pointer, before each way out of the
+// function: a return, or a tail call, whose operands are on the stack
+// already.
+func (e *wasmEmitter) leaveFrame() {
+	if e.frame == 0 {
+		return
+	}
+	e.get(e.fp)
+	e.i32(uint32(e.frame))
+	e.op(targetwasm.I32Add)
+	e.global(targetwasm.GlobalSet)
+}
+
+// slotAddress pushes the address of stack slot k of the frame.
+func (e *wasmEmitter) slotAddress(k uint64) {
+	e.get(e.fp)
+	if k != 0 {
+		e.i32(uint32(4 * k))
+		e.op(targetwasm.I32Add)
+	}
+}
+
 // Calls.
 
-// emitCall emits a direct call: its arguments in the callee's parameter
-// types, call with a function index relocation, and its results, the
-// further ones from the mCallResults that follow it.
+// emitCall emits a call: its arguments in the callee's parameter types,
+// then call with a function index relocation, or for a target that is no
+// symbol the target, a table index, and call_indirect through table 0 with
+// a type index relocation (design section 3, "Calls"). Its results follow,
+// the further ones from the mCallResults after it. The call that ends a
+// TermTailCall block is return_call or return_call_indirect instead, of
+// the caller's results ("tail-call"), and has none to take.
 func (e *wasmEmitter) emitCall(block, i int) (int, error) {
 	b := &e.blocks[block]
 	ins := b.program.Instructions
 	in := &ins[i]
 	e.calls = true
-	if len(in.Args) == 0 || b.kind(in.Args[0]) != wasmSymbolic {
-		return 0, wasmUnsupported("a call through an address (call_indirect)")
+	if len(in.Args) == 0 {
+		return 0, fmt.Errorf("wasm: a call without a target: %w", ErrInvalidFunction)
 	}
 	sig := b.callType(b.calls[i])
 	if len(sig.Params) != len(in.Args)-1 {
 		return 0, fmt.Errorf("wasm: a call of %d arguments to a signature of %d: %w", len(in.Args)-1, len(sig.Params), ErrInvalidFunction)
+	}
+	tail := b.step.Term == ir.TermTailCall && b.calls[i] == len(b.segment.ops)-1
+	if tail {
+		sig.Results = e.results
 	}
 	for k, arg := range in.Args[1:] {
 		if err := e.push(block, arg, wasmWordType(sig.Params[k])); err != nil {
 			return 0, err
 		}
 	}
-	e.body.code = append(e.body.code, wasmInsn{kind: wasmSymbol, op: targetwasm.Call, encoding: machine.RelocWasmFunctionIndex, symbol: b.program.Values[in.Args[0]].Symbol})
+	target := in.Args[0]
+	direct, indirect := targetwasm.Call, targetwasm.CallIndirect
+	if tail {
+		direct, indirect = targetwasm.ReturnCall, targetwasm.ReturnCallIndirect
+	}
+	call := wasmInsn{kind: wasmSymbol, op: direct, encoding: machine.RelocWasmFunctionIndex, symbol: b.program.Values[target].Symbol,
+		pops: uint16(len(sig.Params)), pushes: uint16(len(sig.Results))}
+	if b.kind(target) != wasmSymbolic {
+		if err := e.push(block, target, targetwasm.I32); err != nil {
+			return 0, err
+		}
+		call = wasmInsn{kind: wasmSymbol, op: indirect, encoding: machine.RelocWasmTypeIndex, symbol: wasmTypeName(sig),
+			pops: uint16(len(sig.Params) + 1), pushes: uint16(len(sig.Results))}
+	}
+	if tail {
+		// The callee takes the caller's frame, so the stack areas end here.
+		e.leaveFrame()
+	}
+	e.body.code = append(e.body.code, call)
 	further := 0
 	for i+1+further < len(ins) && ins[i+1+further].Op == mCallResult {
 		further++
+	}
+	if tail {
+		return further, nil
 	}
 	// The results come off the stack last first.
 	for k := len(sig.Results) - 1; k >= 1; k-- {
@@ -1579,6 +1779,28 @@ func (e *wasmEmitter) emitCall(block, i int) (int, error) {
 		e.result(block, in.Dst, wasmWordType(sig.Results[0]))
 	}
 	return further, nil
+}
+
+// wasmTypeName is the canonical name of sig's Wasm function type
+// (backend/target/wasm, "Canonical type names"), which a type index
+// relocation names.
+func wasmTypeName(sig abi.Signature) string {
+	var b strings.Builder
+	b.WriteString("type:")
+	for k, w := range sig.Params {
+		if k != 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(wasmWordType(w).String())
+	}
+	b.WriteString("->")
+	for k, w := range sig.Results {
+		if k != 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(wasmWordType(w).String())
+	}
+	return b.String()
 }
 
 // Floating point.

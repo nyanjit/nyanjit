@@ -45,12 +45,15 @@ type Module struct {
 }
 
 // function is an added Function, with its own copies of the code and the
-// relocations, these sorted by offset.
+// relocations, these sorted by offset. An internal function is one of
+// NyanJIT's own, which Add brought in: it is not exported, and in an object
+// its symbol is weak and hidden, so that several objects may carry it.
 type function struct {
 	name        string
 	typ         funcType
 	code        []byte
 	relocations []machine.Relocation
+	internal    bool
 }
 
 type declaration struct {
@@ -62,10 +65,10 @@ func invalid(format string, args ...any) error {
 	return fmt.Errorf("wasm: "+format+": %w", append(args, backend.ErrInvalidFunction)...)
 }
 
-// checkName reports whether name may name a function: an export name, and
-// not the memory's.
+// checkName reports whether name may name a function: an export name, not
+// the memory's, and none of NyanJIT's own (those beginning "__nyanjit_").
 func (m *Module) checkName(name string) error {
-	if name == "" || !utf8.ValidString(name) || name == "memory" {
+	if name == "" || !utf8.ValidString(name) || name == "memory" || reserved(name) {
 		return invalid("function name %q", name)
 	}
 	if _, ok := m.index[name]; ok {
@@ -80,10 +83,13 @@ func (m *Module) checkName(name string) error {
 // f.Code must be a function body: the locals, then instructions ending in
 // the body's end. Each relocation must be at a padded LEB128 field of an
 // instruction that takes it (ByteAssembler.Symbol). Empty code is refused:
-// it is what an assembler gives after an error.
+// it is what an assembler gives after an error. A name beginning
+// "__nyanjit_" is NyanJIT's own and refused.
+//
+// A call of one of NyanJIT's software floating-point functions
+// ("__nyanjit_softfloat_fma32" and "__nyanjit_softfloat_fma64", which
+// OpFMA lowers to) adds the function after f, once per module, unexported.
 func (m *Module) Add(f Function) (uint32, error) {
-	// TODO(wasm step 4c): add the softfloat functions f calls (OpFMA's), once
-	// they are generated. Until then a call to one is an unresolved call.
 	if err := m.checkName(f.Name); err != nil {
 		return 0, err
 	}
@@ -116,13 +122,27 @@ func (m *Module) Add(f Function) (uint32, error) {
 	index := len(m.functions)
 	m.index[f.Name] = index
 	m.functions = append(m.functions, function{name: f.Name, typ: typ, code: slices.Clone(f.Code), relocations: relocations})
+	for _, r := range relocations {
+		if r.Encoding != machine.RelocWasmFunctionIndex {
+			continue
+		}
+		if _, ok := m.index[r.Symbol]; ok {
+			continue
+		}
+		if s, ok := softfloatFunction(r.Symbol); ok {
+			m.index[r.Symbol] = len(m.functions)
+			m.functions = append(m.functions, function{name: r.Symbol, typ: s.typ, code: s.code, internal: true})
+		}
+	}
 	return uint32(index), nil
 }
 
-// declare records name as a function of another object, of signature,
-// which Object imports from "env" when the module's code calls it. Encode
-// refuses a call to one, as to any name the module does not define.
-func (m *Module) declare(name string, signature abi.Signature) error {
+// Declare records name as a function of another object, of signature,
+// which Object imports from "env" when the module's code calls it or takes
+// its table index. Encode refuses a reference to one, as to any name the
+// module does not define. The name is one an added function could have, and
+// is neither added nor declared yet.
+func (m *Module) Declare(name string, signature abi.Signature) error {
 	if err := m.checkName(name); err != nil {
 		return err
 	}
@@ -238,6 +258,7 @@ const (
 	sectionExport   = 7
 	sectionElement  = 9
 	sectionCode     = 10
+	sectionData     = 11
 )
 
 func appendSection(b []byte, id byte, body []byte) []byte {
@@ -276,11 +297,14 @@ func (m *Module) codeSection(patch func(f *function, r machine.Relocation, field
 //
 // Every added function is exported under its name. A function whose table
 // index the code takes is in table 0, from index 1; the table exists when
-// a function takes a table index or makes an indirect call. A
+// a function takes a table index or makes an indirect call. NyanJIT's data
+// symbols that the code addresses (the math functions' table) are data
+// segments at the start of the reserved area, each at its alignment. A
 // "__stack_pointer" global, at the end of the reserved area rounded down to
-// 16 bytes, exists when a function uses it. A call to a name the module
-// does not define, a global other than "__stack_pointer" and a data
-// address (no data symbol is defined yet) are errors.
+// 16 bytes, exists when a function uses it; the shadow stack grows down
+// from there, unchecked, towards the data. A call to a name the module does
+// not define, a global other than "__stack_pointer", an unknown data
+// symbol, and data or a stack beyond the reserved area are errors.
 func (m *Module) Encode() ([]byte, error) {
 	if m.Pages > pageSize {
 		return nil, invalid("%d memory pages", m.Pages)
@@ -294,6 +318,7 @@ func (m *Module) Encode() ([]byte, error) {
 	var table []uint32
 	slot := map[uint32]uint32{}
 	needsTable, needsStack := false, false
+	var dataNames []string
 	functionIndex := func(name string) (uint32, error) {
 		i, ok := m.index[name]
 		if !ok || i < 0 {
@@ -328,16 +353,32 @@ func (m *Module) Encode() ([]byte, error) {
 				}
 				needsStack = true
 			case machine.RelocWasmMemoryAddress:
-				return nil, invalid("%s: data symbol %q is unknown", f.name, r.Symbol)
+				if _, _, ok := dataSymbol(r.Symbol); !ok {
+					return nil, invalid("%s: data symbol %q is unknown", f.name, r.Symbol)
+				}
+				if !slices.Contains(dataNames, r.Symbol) {
+					dataNames = append(dataNames, r.Symbol)
+				}
 			}
 		}
 	}
+	placed, dataEnd, err := m.layoutData(dataNames)
+	if err != nil {
+		return nil, err
+	}
+	address := map[string]uint32{}
+	for _, d := range placed {
+		address[d.name] = d.address
+	}
+	end := uint64(m.ReservedAt) + uint64(m.ReservedBytes)
+	if (needsStack || len(placed) != 0) && (m.ReservedBytes == 0 || end > uint64(m.Pages)*pageSize || dataEnd > end) {
+		return nil, invalid("NyanJIT's data and shadow stack need a reserved area in memory, not %d bytes at %d in %d pages, with %d bytes of data", m.ReservedBytes, m.ReservedAt, m.Pages, dataEnd-uint64(m.ReservedAt))
+	}
 	var stackTop uint32
 	if needsStack {
-		end := uint64(m.ReservedAt) + uint64(m.ReservedBytes)
 		top := end &^ 15
-		if m.ReservedBytes == 0 || end > uint64(m.Pages)*pageSize || top <= uint64(m.ReservedAt) {
-			return nil, invalid("the shadow stack needs a reserved area in memory, not %d bytes at %d in %d pages", m.ReservedBytes, m.ReservedAt, m.Pages)
+		if top <= dataEnd {
+			return nil, invalid("no room for the shadow stack in %d reserved bytes at %d after %d bytes of data", m.ReservedBytes, m.ReservedAt, dataEnd-uint64(m.ReservedAt))
 		}
 		stackTop = uint32(top)
 	}
@@ -352,6 +393,8 @@ func (m *Module) Encode() ([]byte, error) {
 			putPaddedULEB(field, t.typeOf(r.Symbol))
 		case machine.RelocWasmGlobalIndex:
 			putPaddedULEB(field, 0)
+		case machine.RelocWasmMemoryAddress:
+			putPaddedSLEB(field, int32(address[r.Symbol]))
 		}
 		return nil
 	})
@@ -377,9 +420,18 @@ func (m *Module) Encode() ([]byte, error) {
 		global = appendSLEB(global, int64(int32(stackTop)))
 		out = appendSection(out, sectionGlobal, append(global, byte(End)))
 	}
-	exports := appendULEB(nil, uint64(len(m.functions)+1))
+	exported := 0
+	for i := range m.functions {
+		if !m.functions[i].internal {
+			exported++
+		}
+	}
+	exports := appendULEB(nil, uint64(exported+1))
 	exports = append(appendName(exports, "memory"), 2, 0)
 	for i := range m.functions {
+		if m.functions[i].internal {
+			continue
+		}
 		exports = append(appendName(exports, m.functions[i].name), 0)
 		exports = appendULEB(exports, uint64(i))
 	}
@@ -392,5 +444,9 @@ func (m *Module) Encode() ([]byte, error) {
 		}
 		out = appendSection(out, sectionElement, element)
 	}
-	return appendSection(out, sectionCode, code), nil
+	out = appendSection(out, sectionCode, code)
+	if len(placed) != 0 {
+		out = appendSection(out, sectionData, dataSection(placed))
+	}
+	return out, nil
 }

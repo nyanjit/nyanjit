@@ -86,7 +86,7 @@ func (t *Template) Bytes(symbols Symbols) ([]byte, error) {
 			}
 		}
 	}
-	bindings, err := t.resolveSymbols(symbols)
+	bindings, err := t.resolveSymbols(relocations, symbols)
 	if err != nil {
 		return nil, err
 	}
@@ -116,18 +116,18 @@ func (t *Template) LinkAt(symbols Symbols, base uint64) ([]byte, error) {
 	if t == nil {
 		return nil, backend.ErrInvalidFunction
 	}
-	bindings, err := t.resolveSymbols(symbols)
+	bindings, err := t.resolveSymbols(t.relocations, symbols)
 	if err != nil {
 		return nil, err
 	}
 	return machine.LinkRelocationsAt(t.code, t.relocations, bindings, base)
 }
 
-func (t *Template) resolveSymbols(symbols Symbols) (map[string]uint64, error) {
+func (t *Template) resolveSymbols(relocations []machine.Relocation, symbols Symbols) (map[string]uint64, error) {
 	if t.resolve == nil {
 		return symbols, nil
 	}
-	resolved, err := t.resolve(t.relocations, symbols)
+	resolved, err := t.resolve(relocations, symbols)
 	if err != nil {
 		return nil, err
 	}

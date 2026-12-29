@@ -25,7 +25,11 @@ type selectionTarget interface {
 }
 
 // nativeVectorInstruction is the legalized 128-bit register operation.
-func nativeVectorInstruction(i ir.Instruction) bool { return i.IsVector() && i.Op != ir.OpLabelParam }
+// A vector Var's OpGet and OpSet are home operations, of a whole piece:
+// only WebAssembly's emitter selects vector Vars (wasm_legalize.go).
+func nativeVectorInstruction(i ir.Instruction) bool {
+	return i.IsVector() && i.Op != ir.OpLabelParam && i.Op != ir.OpGet && i.Op != ir.OpSet
+}
 
 func selectedInstructionBits(ins ir.Instruction) uint8 {
 	if ins.Bits == 0 {
@@ -83,7 +87,7 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 	params := 0
 	for id, ins := range ops {
 		if nativeVectorInstruction(ins) {
-			if target.Architecture() != "amd64" && target.Architecture() != "386" && target.Architecture() != "arm64" && target.Architecture() != "loong64" {
+			if target.Architecture() != "amd64" && target.Architecture() != "386" && target.Architecture() != "arm64" && target.Architecture() != "loong64" && target.Architecture() != "wasm" {
 				return machine.SelectedProgram{}, backend.ErrBackendLimit
 			}
 			program.Values[id].Words = 1
@@ -144,7 +148,13 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 				return machine.SelectedProgram{}, backend.ErrInvalidFunction
 			}
 		}
-		if ins.Op == ir.OpFAdd || ins.Op == ir.OpFSub || ins.Op == ir.OpFMul || ins.Op == ir.OpFDiv || ins.Op == ir.OpFMA || ins.Op == ir.OpFProductError {
+		if (ins.Op == ir.OpFMin || ins.Op == ir.OpFMax) && target.Architecture() != "wasm" {
+			// Scalar minimum and maximum are compares and selects, except
+			// on WebAssembly, whose min and max are IEEE 754's (wasmMinMax).
+			return machine.SelectedProgram{}, backend.ErrInvalidFunction
+		}
+		if ins.Op == ir.OpFAdd || ins.Op == ir.OpFSub || ins.Op == ir.OpFMul || ins.Op == ir.OpFDiv || ins.Op == ir.OpFMA || ins.Op == ir.OpFProductError ||
+			ins.Op == ir.OpFMin || ins.Op == ir.OpFMax {
 			if !supportsFloat {
 				return machine.SelectedProgram{}, fmt.Errorf("floating operation at value %d is unavailable on %s: %w", id, target.Architecture(), backend.ErrBackendLimit)
 			}
@@ -231,8 +241,9 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 		program.Values[id].EntryReg = -1
 		switch ins.Op {
 		case ir.OpStackAddress:
-			// Lowering legalizes stack areas to one per slot (stack_areas.go).
-			if selectedInstructionBits(ins) != target.RegisterBits() {
+			// Lowering legalizes stack areas to one per slot (stack_areas.go),
+			// of the register width, or on WebAssembly of its 32-bit pointers.
+			if bits := selectedInstructionBits(ins); bits != target.RegisterBits() && (target.Architecture() != "wasm" || bits != 32) {
 				return machine.SelectedProgram{}, backend.ErrBackendLimit
 			}
 		case ir.OpParam:
@@ -255,7 +266,7 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 			ir.OpBorrowSub, ir.OpMulHigh, ir.OpMulHighSigned, ir.OpFCompare, ir.OpCompare, ir.OpDiv,
 			ir.OpDivSigned, ir.OpRem, ir.OpRemSigned, ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy,
 			ir.OpRotateLeftBy, ir.OpRotateRightBy, ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr,
-			ir.OpXor, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpAddScaled, ir.OpAddWithCarry,
+			ir.OpXor, ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMin, ir.OpFMax, ir.OpAddScaled, ir.OpAddWithCarry,
 			ir.OpSubWithBorrow, ir.OpFMA, ir.OpFProductError, ir.OpLeadingZeros, ir.OpTrailingZeros,
 			ir.OpOnesCount, ir.OpFConvert, ir.OpFSqrt, ir.OpCastUnsigned, ir.OpSignExtend, ir.OpReverseBytes,
 			ir.OpFFromSigned, ir.OpFFromUnsigned, ir.OpFToSigned, ir.OpFToUnsigned, ir.OpLoad64, ir.OpLoad8,
@@ -866,6 +877,9 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 		ins := ops[id]
 		if nativeVectorInstruction(ins) {
 			selected := machine.SelectedInstruction{Op: machine.SelectedVector, Data: append([]byte(nil), ins.Data...), Type: ins.Type, Arithmetic: ins.Op, Bits: ins.Bits, Dst: id, A: ins.A, B: ins.B, Imm: ins.Imm, ByteOrder: ins.ByteOrder}
+			if ins.Op == ir.OpSelect {
+				selected.C = ins.C
+			}
 			if selector, ok := carrylessSelector(&ins); ok {
 				selected.Arithmetic, selected.Imm = carrylessOp, selector
 				selected.A, selected.B = ins.Args[0], ins.Args[1]
@@ -899,12 +913,20 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 		}
 		switch ins.Op {
 		case ir.OpGet:
-			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedHomeGet, Dst: id, Bits: ins.Bits, Variable: ins.Variable, Imm: ins.Imm})
+			get := machine.SelectedInstruction{Op: machine.SelectedHomeGet, Dst: id, Bits: ins.Bits, Variable: ins.Variable, Imm: ins.Imm}
+			if ins.Type.Kind == ir.VectorKind {
+				get.Type = ins.Type
+			}
+			program.Instructions = append(program.Instructions, get)
 		case ir.OpSet:
 			if !scheduled[ins.A] {
 				return ins.A
 			}
-			program.Instructions = append(program.Instructions, machine.SelectedInstruction{Op: machine.SelectedHomeSet, Dst: -1, A: ins.A, Bits: ins.Bits, Variable: ins.Variable, Imm: ins.Imm})
+			set := machine.SelectedInstruction{Op: machine.SelectedHomeSet, Dst: -1, A: ins.A, Bits: ins.Bits, Variable: ins.Variable, Imm: ins.Imm}
+			if ins.Type.Kind == ir.VectorKind {
+				set.Type = ins.Type
+			}
+			program.Instructions = append(program.Instructions, set)
 		case ir.OpScopeEnter, ir.OpScopeLeave:
 			for _, input := range ins.Args {
 				if !scheduled[input] {
@@ -944,7 +966,7 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 				}
 			}
 			appendScaled(id, ins.A, ins.B, ins.Imm, 0)
-		case ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv:
+		case ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMin, ir.OpFMax:
 			if ins.Op == ir.OpFAdd && ins.Contract && supportsFMA {
 				for _, pair := range [][2]int{{ins.A, ins.B}, {ins.B, ins.A}} {
 					mulID, addID := pair[0], pair[1]

@@ -355,7 +355,7 @@ func TestModuleErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A declared function is still no function of the module for Encode.
-	if err := m.declare("h", sig(nil)); err != nil {
+	if err := m.Declare("h", sig(nil)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := m.Add(body(call("h"))); err == nil {
@@ -369,7 +369,7 @@ func TestModuleErrors(t *testing.T) {
 	if _, err := m.Encode(); !errors.Is(err, machine.ErrUnboundSymbol) {
 		t.Fatalf("Encode with a declared call: %v", err)
 	}
-	if err := m.declare("g", sig(nil)); !errors.Is(err, backend.ErrInvalidFunction) {
+	if err := m.Declare("g", sig(nil)); !errors.Is(err, backend.ErrInvalidFunction) {
 		t.Fatalf("declare of a defined function: %v", err)
 	}
 }

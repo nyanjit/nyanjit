@@ -41,7 +41,7 @@ func NewBuilder() *Builder { return &Builder{inner: builder.NewBuilder()} }
 // ir.Program.HostPointerBits instead, which Lower checks).
 func NewBuilderFor(t compile.Target, f compile.Func) *Builder {
 	b := &Builder{bound: true, pointerBits: 64}
-	if t != nil && t.Architecture() == "386" {
+	if t != nil && (t.Architecture() == "386" || t.Architecture() == "wasm") {
 		b.pointerBits = 32
 	}
 	stream, err := compile.NewStream(t, f)

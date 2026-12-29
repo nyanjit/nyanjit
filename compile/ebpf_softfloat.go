@@ -43,7 +43,8 @@ func ebpfSoftfloatName(operation string, widths ...uint8) string {
 }
 
 // ebpfSoftfloat emits floating-point operation ins, on legalized scalar
-// operands, as a call of its software function and returns the result.
+// operands, as a call of its software function and returns the result. On
+// WebAssembly it serves OpFMA (wasmSoftfloat).
 func (l *vectorLegalizer) ebpfSoftfloat(ins ir.Instruction) int {
 	width := func(v int) uint8 { return selectedInstructionBits(l.out.Instructions[v]) }
 	w := selectedInstructionBits(ins)
@@ -126,8 +127,10 @@ func ebpfFloatWords(sig abi.Signature) bool {
 }
 
 // ebpfLegalized reports whether lowering for arch with cpu hands ins to
-// the legalizer on eBPF: an operation it expands, or a call with float
-// words, whose signature it gives integer words.
+// the legalizer on eBPF: an operation it expands, an atomic operation it
+// makes plain, or a call with float words, whose signature it gives
+// integer words.
 func ebpfLegalized(arch string, cpu ebpfCPU, ins *ir.Instruction) bool {
-	return ebpfExpands(arch, cpu, ins) || arch == "ebpf" && ins.Signature != nil && ebpfFloatWords(*ins.Signature)
+	return ebpfExpands(arch, cpu, ins) || arch == "ebpf" && plainAtomics(arch, cpu, ins) ||
+		arch == "ebpf" && ins.Signature != nil && ebpfFloatWords(*ins.Signature)
 }

@@ -310,7 +310,8 @@ func vectorInputs(operation op.Opcode, a, b, c int, dst []int) []int {
 	case op.OpGet, op.OpParam, op.OpLabelParam, op.OpConst, op.OpVConst, op.OpVZero, op.OpScopeEnter, op.OpScopeLeave, op.OpSyscall, op.OpCallC, op.OpCallGo:
 		return nil
 	case op.OpAdd, op.OpSub, op.OpMul, op.OpAnd, op.OpOr, op.OpXor, op.OpAddScaled, op.OpFAdd, op.OpFSub, op.OpFMul, op.OpFDiv, op.OpMulHigh, op.OpMulHighSigned, op.OpCarryAdd, op.OpBorrowSub, op.OpShiftLeftBy, op.OpShiftRightBy, op.OpShiftRightArithmeticBy, op.OpRotateLeftBy, op.OpRotateRightBy, op.OpStore64, op.OpStore8, op.OpStore16, op.OpStore32, op.OpVStore, op.OpVInsert, op.OpVInsertZero, op.OpVCompare, op.OpVCarrylessMul,
-		op.OpVShuffle:
+		op.OpVShuffle, op.OpFMin, op.OpFMax, op.OpMinSigned, op.OpMinUnsigned, op.OpMaxSigned, op.OpMaxUnsigned,
+		op.OpVFCompare, op.OpVNarrowSigned, op.OpVNarrowUnsigned:
 		return append(dst, a, b)
 	case op.OpSelect, op.OpFMA, op.OpFProductError, op.OpAddWithCarry, op.OpSubWithBorrow:
 		return append(dst, a, b, c)

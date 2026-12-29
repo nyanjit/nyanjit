@@ -107,7 +107,7 @@ func verifySelectedProgramExits(source []ir.Instruction, selected machine.Select
 				original[id] = verifyMulHigh(selectedInstructionBits(ins), original[ins.A], original[ins.B])
 			case ir.OpMulHighSigned:
 				original[id] = verifyMulHighSigned(selectedInstructionBits(ins), original[ins.A], original[ins.B])
-			case ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv:
+			case ir.OpFAdd, ir.OpFSub, ir.OpFMul, ir.OpFDiv, ir.OpFMin, ir.OpFMax:
 				if fused, ok := fusedAdds[id]; ok {
 					original[id] = verifyFMA(ins.Bits, original[fused.A], original[fused.B], original[fused.C])
 				} else {
@@ -228,7 +228,12 @@ func verifySelectedProgramExits(source []ir.Instruction, selected machine.Select
 			case machine.SelectedFloatCompare:
 				lowered[ins.Dst] = verifyFloatCompare(ir.FloatCondition(ins.Imm), ins.Bits, lowered[ins.A], lowered[ins.B])
 			case machine.SelectedSlotAddress:
-				lowered[ins.Dst] = verifyStackSlot(ins.Imm, initial) & verifyIntegerMask(registerBits)
+				// The register width, or WebAssembly's 32-bit pointers.
+				width := registerBits
+				if bits := selected.Values[ins.Dst].Bits; bits != 0 {
+					width = bits
+				}
+				lowered[ins.Dst] = verifyStackSlot(ins.Imm, initial) & verifyIntegerMask(width)
 			case machine.SelectedReverseBytes:
 				lowered[ins.Dst] = verifyReverseBytes(ins.Bits, lowered[ins.A])
 			case machine.SelectedCompareSet:
@@ -503,6 +508,9 @@ func verifyFloatUnary(operation ir.Opcode, width uint8, input uint64) uint64 {
 }
 
 func verifyFloat(operation ir.Opcode, width uint8, left, right uint64) uint64 {
+	if operation == ir.OpFMin || operation == ir.OpFMax {
+		return verifyFloatMinMax(operation == ir.OpFMax, width, left, right)
+	}
 	if width == 32 {
 		a, b := math.Float32frombits(uint32(left)), math.Float32frombits(uint32(right))
 		switch operation {
@@ -883,4 +891,29 @@ func foldedMemoryBits(bits uint8) uint8 {
 		return 64
 	}
 	return bits
+}
+
+// verifyFloatMinMax is IEEE 754's minimum or maximum, as OpFMin and OpFMax
+// define it: a NaN operand gives a NaN (here the first NaN operand, quiet),
+// and -0 is below +0.
+func verifyFloatMinMax(max bool, width uint8, left, right uint64) uint64 {
+	p, q := math.Float64frombits(left), math.Float64frombits(right)
+	quiet := uint64(1) << 51
+	if width == 32 {
+		p, q = float64(math.Float32frombits(uint32(left))), float64(math.Float32frombits(uint32(right)))
+		quiet = 1 << 22
+	}
+	switch {
+	case p != p:
+		return left | quiet
+	case q != q:
+		return right | quiet
+	case p == q && max:
+		return left & right
+	case p == q:
+		return left | right
+	case (p < q) != max:
+		return left
+	}
+	return right
 }

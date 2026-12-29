@@ -61,7 +61,7 @@ func (a *ByteAssembler) begin(op Opcode, kinds ...immKind) *opcodeInfo {
 	}
 	info := lookup(op)
 	if info == nil {
-		a.fail("%s is no instruction", op.text())
+		a.fail("%s is no instruction", op.String())
 		return nil
 	}
 	for _, kind := range kinds {
@@ -86,7 +86,7 @@ func (a *ByteAssembler) Locals(locals []Local) {
 	var total uint64
 	for _, l := range locals {
 		if !l.Type.valid() {
-			a.fail("local of invalid type %s", l.Type.text())
+			a.fail("local of invalid type %s", l.Type.String())
 			return
 		}
 		total += uint64(l.Count)
@@ -138,7 +138,7 @@ func (a *ByteAssembler) Op(op Opcode) {
 // instructions with one index, and memory.size/grow/fill (memory index).
 func (a *ByteAssembler) Index(op Opcode, index uint32) {
 	if (op == Br || op == BrIf) && a.err == nil && !a.closed && uint64(index) > uint64(len(a.frames)) {
-		a.fail("%s %d with %d blocks open", op.text(), index, len(a.frames))
+		a.fail("%s %d with %d blocks open", op.String(), index, len(a.frames))
 		return
 	}
 	if a.begin(op, immIndex) != nil {
@@ -167,11 +167,11 @@ func (a *ByteAssembler) Block(op Opcode, t BlockType) {
 	switch {
 	case t.Type != "":
 		if _, ok := parseTypeName(t.Type); !ok || t.Value != 0 {
-			a.fail("block type %q, %s", t.Type, t.Value.text())
+			a.fail("block type %q, %s", t.Type, t.Value.String())
 			return
 		}
 	case t.Value != 0 && !t.Value.valid():
-		a.fail("block of invalid type %s", t.Value.text())
+		a.fail("block of invalid type %s", t.Value.String())
 		return
 	}
 	if a.begin(op, immBlock) == nil {
@@ -215,7 +215,7 @@ func (a *ByteAssembler) BrTable(targets []uint32, otherwise uint32) {
 // RefNull appends a ref.null of FuncRef or ExternRef.
 func (a *ByteAssembler) RefNull(t ValType) {
 	if a.err == nil && t != FuncRef && t != ExternRef {
-		a.fail("ref.null %s", t.text())
+		a.fail("ref.null %s", t.String())
 		return
 	}
 	if a.begin(RefNull, immRefNull) != nil {
@@ -226,7 +226,7 @@ func (a *ByteAssembler) RefNull(t ValType) {
 // SelectTyped appends a select with its result type t.
 func (a *ByteAssembler) SelectTyped(t ValType) {
 	if a.err == nil && !t.valid() {
-		a.fail("select of invalid type %s", t.text())
+		a.fail("select of invalid type %s", t.String())
 		return
 	}
 	if a.begin(SelectTyped, immSelect) != nil {
@@ -349,12 +349,12 @@ func (a *ByteAssembler) Symbol(op Opcode, encoding machine.RelocationEncoding, s
 		return
 	}
 	if !symbolForm(op, encoding) || symbol == "" {
-		a.fail("%s of %q with relocation %d", op.text(), symbol, encoding)
+		a.fail("%s of %q with relocation %d", op.String(), symbol, encoding)
 		return
 	}
 	if encoding == machine.RelocWasmTypeIndex {
 		if _, ok := parseTypeName(symbol); !ok {
-			a.fail("%s of type %q", op.text(), symbol)
+			a.fail("%s of type %q", op.String(), symbol)
 			return
 		}
 	}
@@ -380,6 +380,9 @@ func (a *ByteAssembler) Bytes() []byte {
 	}
 	return a.code
 }
+
+// Err returns the error of the first invalid call, or nil.
+func (a *ByteAssembler) Err() error { return a.err }
 
 // Relocations returns the relocated operands, at offsets into Bytes, or nil
 // after an error.

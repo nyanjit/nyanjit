@@ -157,7 +157,7 @@ func ppc64InfoLowering(o ir.Opcode, t ir.Type, power10 bool) abi.VectorLowering 
 // (FORMS batch B): compares to vectors of all-ones lanes, mask selects and
 // mask packing.
 func baselineNativeMasks(arch string) bool {
-	return arch == "arm64" || arch == "amd64" || arch == "loong64"
+	return arch == "arm64" || arch == "amd64" || arch == "loong64" || arch == "wasm"
 }
 
 // baselineNativeVector reports whether the engine encodes IR operation o
@@ -165,6 +165,11 @@ func baselineNativeMasks(arch string) bool {
 // encoder does natively (nativeVectorOperation, and on ppc64le the VMX
 // forms of backend/target/ppc64). power10 marks a POWER10 ppc64le target.
 func baselineNativeVector(arch string, o ir.Opcode, t ir.Type, power10 bool) bool {
+	if arch == "wasm" {
+		// The legalizer runs in engine mode for WebAssembly's emitter
+		// (wasm_legalize.go).
+		return wasmNativeVector(o, t)
+	}
 	if arch == "ppc64le" {
 		switch o {
 		case ir.OpVLoad, ir.OpVStore, ir.OpVZero, ir.OpVSplat, ir.OpVExtract, ir.OpVInsert, ir.OpVInsertZero, ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor,

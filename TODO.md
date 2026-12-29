@@ -3432,19 +3432,21 @@ csel: a lead for if-conversion in the baseline engine.
   relocations, module and object writer), landed (journal "WebAssembly
   encoder and module writer"). 4b, the emitter in `compile` (both tiers,
   locals, stackifier, scalar FP, direct calls, multi-value), landed
-  (journal "The WebAssembly emitter (step 4b)").
-  Next: 4c (SIMD, softfloat FMA, data symbols and the math table, shadow
-  stack, indirect calls and table indices, `Stream`), and what 4b refuses
-  or leaves long: tail calls with `"tail-call"` (`return_call`), atomics as
-  plain accesses, `f64.min`/`max`/`neg`/`abs`/`copysign` for `FMin`, `FMax`
-  and the sign intrinsics (a selection form first), the rounding functions
-  natively (design section 3); and 4d (RegStackify, size against wasmgen,
-  the 10,000-arm scale test of section 4). Approved by the user on
-  2026-12-29, to add in 4c: `func (a *ByteAssembler) Err() error` and the
-  same on `TextAssembler`; `func (m *Module) Declare(name string, signature
-  abi.Signature) error`; `func (op Opcode) String() string` and `func (t
-  ValType) String() string`; and `func (Policy) Barrier(kind
-  machine.Barrier) machine.BarrierContract`. Open: check the interpreter against rbpf where cargo
+  (journal "The WebAssembly emitter (step 4b)"). 4c and 4d (SIMD128,
+  softfloat FMA, the math table as a data symbol, the shadow stack,
+  `call_indirect` and table indices, tail calls with `"tail-call"`, atomics
+  as plain accesses, `Stream`, direct `min`/`max`/`neg`/`abs`, RegStackify,
+  the size comparison with wasmgen and the scale test) built with the six
+  approved names `ByteAssembler.Err`, `TextAssembler.Err`, `Module.Declare`,
+  `Opcode.String`, `ValType.String` and `Policy.Barrier` (journal "Wasm
+  steps 4c and 4d"; design section 13). Open for Wasm: the rounding
+  functions natively and `copysign` directly (a selection hook first);
+  `"memory64"` (refused); folding a stack slot's offset into
+  `memarg.offset`; RegStackify moves no instruction, so an operand pushed
+  after a later-defined one stays in a local (LLVM moves the definition);
+  vector programs in varfuzz (nyanheft's irgen programs stand in); the
+  shadow stack is unchecked; a nyanheft test that runs its random programs
+  through NyanJIT's Wasm target, as the scratch copy did. Open: check the interpreter against rbpf where cargo
   exists; run scenariofuzz programs on eBPF (the design's section 5).
 - [ ] eBPF engine code (3c), which `TierOptimized` now takes before SSA:
   the transit and cycle registers leave R6 and R7, not R6-R8, for values

@@ -22,7 +22,14 @@ const (
 	symbolData     = 1
 	symbolGlobal   = 2
 
+	symbolWeak      = 0x1
+	symbolHidden    = 0x4
 	symbolUndefined = 0x10
+
+	// subsectionSegmentInfo and subsectionSymbolTable are linking
+	// subsections.
+	subsectionSegmentInfo = 5
+	subsectionSymbolTable = 8
 )
 
 // Object returns a relocatable object for wasm-ld.
@@ -33,7 +40,14 @@ const (
 // call, as env.__indirect_function_table. Every added function is a global
 // function symbol under its name. A call to a function of another object
 // is an undefined function symbol, imported from "env", which needs the
-// callee's type; a data address is an undefined data symbol.
+// callee's type; a data address of another object is an undefined data
+// symbol.
+//
+// NyanJIT's own symbols are defined in the object, weak and hidden, so that
+// the objects of several modules may each carry them and the linker keeps
+// one: the software floating-point functions Add brought in, and the data
+// symbols the code addresses (the math functions' table), each in a data
+// segment of its own.
 func (m *Module) Object() ([]byte, error) {
 	var t types
 	of := make([]uint32, len(m.functions))
@@ -77,6 +91,19 @@ func (m *Module) Object() ([]byte, error) {
 					data = append(data, r.Symbol)
 				}
 			}
+		}
+	}
+	// NyanJIT's data symbols are defined here, each in its segment, at
+	// offsets from 0 as an object lays its segments out.
+	var defined []placedData
+	segment := map[string]int{}
+	at := uint32(0)
+	for _, name := range data {
+		if bytes, align, ok := dataSymbol(name); ok {
+			at = (at + 1<<align - 1) &^ (1<<align - 1)
+			segment[name] = len(defined)
+			defined = append(defined, placedData{name: name, bytes: bytes, align: align, address: at})
+			at += uint32(len(bytes))
 		}
 	}
 	importTypes := make([]uint32, len(imported))
@@ -173,6 +200,9 @@ func (m *Module) Object() ([]byte, error) {
 	out = appendSection(out, sectionFunction, section)
 	out = appendSection(out, sectionCode, code)
 	const codeIndex = 3 // the sections before it: type, import, function
+	if len(defined) != 0 {
+		out = appendSection(out, sectionData, dataSection(defined))
+	}
 
 	// linking, version 2, with one subsection: the symbol table.
 	count := len(m.functions) + len(imported) + len(data)
@@ -181,7 +211,11 @@ func (m *Module) Object() ([]byte, error) {
 	}
 	symbols := appendULEB(nil, uint64(count))
 	for i := range m.functions {
-		symbols = append(symbols, symbolFunction, 0) // global and defined
+		flags := byte(0) // global and defined
+		if m.functions[i].internal {
+			flags = symbolWeak | symbolHidden
+		}
+		symbols = append(symbols, symbolFunction, flags)
 		symbols = appendULEB(symbols, uint64(len(imported)+i))
 		symbols = appendName(symbols, m.functions[i].name)
 	}
@@ -193,11 +227,25 @@ func (m *Module) Object() ([]byte, error) {
 		symbols = append(symbols, symbolGlobal, symbolUndefined, 0)
 	}
 	for _, name := range data {
-		symbols = appendName(append(symbols, symbolData, symbolUndefined), name)
+		k, ok := segment[name]
+		if !ok {
+			symbols = appendName(append(symbols, symbolData, symbolUndefined), name)
+			continue
+		}
+		symbols = appendName(append(symbols, symbolData, symbolWeak|symbolHidden), name)
+		symbols = appendULEB(appendULEB(appendULEB(symbols, uint64(k)), 0), uint64(len(defined[k].bytes)))
 	}
 	linking := appendName(nil, "linking")
 	linking = append(linking, 2)
-	linking = appendSection(linking, 8, symbols)
+	linking = appendSection(linking, subsectionSymbolTable, symbols)
+	if len(defined) != 0 {
+		info := appendULEB(nil, uint64(len(defined)))
+		for _, d := range defined {
+			info = appendName(info, ".rodata."+d.name)
+			info = appendULEB(appendULEB(info, uint64(d.align)), 0)
+		}
+		linking = appendSection(linking, subsectionSegmentInfo, info)
+	}
 	out = appendSection(out, sectionCustom, linking)
 
 	if len(entries) != 0 {

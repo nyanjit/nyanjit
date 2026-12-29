@@ -2,8 +2,13 @@
 
 Status: approved by the user on 2026-12-29, including the API of section 7.
 Step 4a (`backend/target/wasm`) landed as 2feadcb; step 4b (the emitter in
-`compile`) is implemented, with what it decided and deferred in section 12.
-Anything exported beyond section 7 still needs approval.
+`compile`) landed as ce05bba, with what it decided and deferred in section
+12; steps 4c and 4d (the rest of section 3, RegStackify, the size and
+scale checks) are built, as section 13 records. The user approved, on
+2026-12-29, the exported names 4a and 4b asked for: `ByteAssembler.Err`,
+`TextAssembler.Err`, `Module.Declare`, `Opcode.String`, `ValType.String` and
+`Policy.Barrier`. Anything exported beyond those and section 7 still needs
+approval.
 
 ## 1. Scope
 
@@ -582,3 +587,136 @@ address and function symbols as values, the math functions that read
 instead of `f64.min` and `f64.neg`: selection has no form for them. Correct,
 longer.
 
+
+## 13. Steps 4c and 4d (2026-12-30)
+
+Built in a scratch tree of ce05bba. Exported beyond section 7: only the six
+approved names (status above). `text()` became `String()` on `Opcode` and
+`ValType`; `declare` became `Declare`; `lowerWasm` reports an encoding
+error through `ByteAssembler.Err` instead of re-rendering the text form.
+
+**Vectors.** The legalizer runs in engine mode for `"wasm"`
+(`legalizeVectorsWithStorage`), so 128-bit pieces stay whole across blocks,
+in label parameters and in Vars, as v128 locals, at both tiers.
+`wasmNativeVector` (`compile/wasm_legalize.go`) is the SIMD128 set:
+everything the engine set has, plus shuffles of any indices, extends of
+either half, every integer compare (i64x2's unsigned ones flip the sign
+bits), mask packing (`bitmask`), mask selects (`bitselect`), immediate
+shifts and rotations, shifts and rotations by a scalar count, float lanes,
+and the conversions between i32x4 and f32x4. Not native, so scalarized:
+the 8-bit multiply, the 64-bit minimum and maximum, the other conversions,
+narrowing from 64-bit lanes, and shifts by a vector of counts. Selection
+gains three things, all inert on the other targets, which never select
+vector Vars or these operations: a vector Var's `OpGet`/`OpSet` are home
+operations carrying the piece type, a vector `OpSelect` keeps its `C`, and
+`machine`'s `vectorInputs` lists the second operand of `OpFMin`, `OpFMax`,
+the integer minimum and maximum, `OpVFCompare` and `OpVNarrow*` (missing,
+it let selection schedule an operation before its second operand: found
+by nyanheft's random vector programs, below). The emitter's forms are in
+`compile/wasm_vector.go`. Rejected: keeping vectors in pairs of i64 locals
+(two locals and lane shuffling at every use), and SIMD only in
+straight-line code as the SSA pipeline has it (nyanheft's lifted AVX code
+keeps vectors across blocks).
+
+**`OpFMA`** is a call of `__nyanjit_softfloat_fma32` or `fma64`, made by the
+legalizer's eBPF softfloat hook (`wasmSoftfloat`), so scalarized vector
+lanes are covered too. builder's `TestWasmSoftfloatFunctions` lowers the two
+recipes for Wasm into `backend/target/wasm/softfloat_functions.bin` (5 KB,
+embedded; `-update` rewrites it, otherwise it fails when stale), and
+`Module.Add` appends each one a function calls, once, unexported. `Object`
+includes them, weak and hidden, so several objects may carry them and the
+linker keeps one (`TestObjectNyanJITSymbols` links two with rust-lld).
+Rejected: leaving them undefined in objects (every consumer would have to
+supply them), and `relaxed-simd`'s multiply-add (section 5).
+`OpFProductError` keeps selection's Dekker form, whose zero residual may
+have the other sign than FMA's, as `docs/ir.md` allows.
+
+**Data symbols.** The emitter pushes `ir.MathPi4Symbol` as an `i32.const`
+with `RelocWasmMemoryAddress`, any other symbol as a table index.
+`backend/target/wasm` holds its own copy of the table (`data.go`;
+compile's `TestWasmMathTable` checks it is the compiler's); `Encode`
+places each data symbol the code addresses at the start of the reserved
+area at its alignment, as an active data segment, and refuses an area
+that cannot hold the data and a stack above it; `Object` defines it in a
+segment of its own, weak and hidden. `Template.Bytes` now resolves only
+the relocations it links, so a Wasm unit with the table's relocation gives
+its body (it failed with `ErrInvalidFunction`).
+
+**Stack areas** take the 386 layout, 4-byte slots (`stackSlotBytes`), with
+the legalizer at 32-bit native width on Wasm, which also keeps vector lane
+addresses i32. Selection accepts 32-bit `OpStackAddress` on Wasm, and its
+verifier masks slot addresses at the value's width. The emitter takes a
+frame of the slots rounded up to 16 in the prologue (`global.get`,
+`i32.sub`, `local.tee`, `global.set` of `__stack_pointer`) and restores it
+before every `return` and tail call; slot `k` is the frame local plus 4k.
+The shadow stack is not checked for overflow (section 3). A trap leaves
+the stack pointer moved, as C code built by clang does.
+
+**Calls through an address** push the target as an i32 table index and
+`call_indirect` through table 0 with the call's canonical type name
+(`wasmTypeName`). A function symbol as a value is `i32.const` with
+`RelocWasmTableIndex`; `Encode` puts each such function in the table from
+slot 1. `Module.Declare` lets an object take the table index of a
+function of another object.
+
+**Tail calls** with `"tail-call"` are `return_call` or
+`return_call_indirect`: the call that ends a `TermTailCall` segment
+(`controlSegment` appends it) is emitted with the caller's results as the
+callee's, as Wasm requires. A function that leaves only through tail calls
+and declares no results gets one 64-bit result, the callee's, as
+`ir.TermTailCall` says. Without the extension they stay refused.
+
+**Atomics, ordered accesses and fences** become plain accesses and nothing
+in the legalizer, through eBPF's rewrite, generalized as `plainAtomics`
+(eBPF without `"atomics"`, and Wasm always). `Policy.Barrier` answers as
+eBPF's single-thread policy.
+
+**`Stream`** on Wasm records at both tiers and lowers the sealed recording
+at `Unit` (`NewStream`); `TestWasmStream` checks its code equals `Lower`'s
+for 178 functions at both tiers. `nyanjit.NewBuilderFor` takes 32-bit
+pointers on Wasm, as on 386.
+
+**Direct float forms.** Scalar `OpFMin` and `OpFMax` skip batch A's
+expansion on Wasm (`wasmMinMax`) and are selected as `SelectedFloatBinary`
+(selection refuses them on other targets, which never see them), and the
+emitter gives them `f32/f64.min` and `max`; the verifier models them. The
+sign intrinsics' integer forms (`signOperation`) on a float-typed operand
+are `neg` and `abs` (`floatSign`); `copysign` stays two ands and an or. A
+narrowing of a value to its own width keeps a float type, so float
+parameters no longer round-trip through integer locals. The rounding
+functions still expand: they need a selection hook (section 3).
+
+**RegStackify** (`compile/wasm_stackify.go`) drops a value's own
+`local.set` and its only `local.get` when the code between, as it is after
+the earlier removals, has a net stack effect of 0 and never pops below
+its start, so the value is on top where the get was; a definition read
+more than once whose first read follows at once becomes `local.tee`. It
+moves no instruction, so it cannot reorder a side effect; a span is at
+most 512 instructions; unused locals are dropped afterwards. Rejected:
+LLVM's tree-based form, which moves definitions to their use and needs the
+side-effect and liveness analysis this avoids. On 2,000 random programs
+(`TestWasmStackifySize`) it makes bodies 20.7% smaller (578,967 to
+459,363 bytes).
+
+**Against wasmgen.** nyanheft's `internal/irgen` programs, lowered by both
+in a copy of nyanheft whose `go.mod` points at the scratch tree (an
+`internal` package cannot be imported from NyanJIT): NyanJIT's bodies are
+0.565x wasmgen's for the integer programs (624), 0.529x for the float ones
+(396), 0.550x for the vector ones (540) and 0.462x for the float vector
+ones (372). The same programs run under node against irinterp's runs: 0
+failures in 12,480 runs at each tier.
+
+**Scale** (`TestWasmScale`): a binary search over 10,000 pcs ending in
+direct calls needs about 20,000 predicate nodes, above
+`ir.MaxPredicateNodes`, so it is split into sub-dispatchers and a top
+level. Lowering 10,000 against 1,000 pcs, best of three: Wasm with
+1,000-pc functions 9.5x the time, with 5,000-pc functions 10.2x, eBPF (v4)
+with 1,000-pc functions 5.3x.
+
+**Still refused or not done:** `"memory64"` (refused: addresses, the stack
+pointer and table indices would be i64, and the module writer has no
+memory64 memory); fault edges, checkpoints, frame queries, Go and system
+calls, `Harden` and other contexts, as section 3 says; the rounding
+functions natively and `copysign` directly; folding a stack slot's offset
+into `memarg.offset`; varfuzz has no vector programs, so nyanheft's irgen
+programs are the vector differential.

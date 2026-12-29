@@ -43,7 +43,7 @@ func TestObject(t *testing.T) {
 
 	// a.o: run(x) = g(x) + 1 + h(x), h through the table; h(x) = x + 3.
 	a := &Module{}
-	if err := a.declare("g", unary); err != nil {
+	if err := a.Declare("g", unary); err != nil {
 		t.Fatal(err)
 	}
 	add(t, a, "run", unary, nil, func(a *ByteAssembler) {
@@ -64,7 +64,7 @@ func TestObject(t *testing.T) {
 
 	// b.o: g(x) = 2 * h(x), with h's result kept in a shadow stack frame.
 	b := &Module{}
-	if err := b.declare("h", unary); err != nil {
+	if err := b.Declare("h", unary); err != nil {
 		t.Fatal(err)
 	}
 	add(t, b, "g", unary, []Local{{Count: 1, Type: I32}}, func(a *ByteAssembler) {

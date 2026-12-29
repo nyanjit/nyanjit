@@ -193,6 +193,9 @@ func (e *wasmEmitter) emitBlock(x int, edge func(from int, out wasmEdge) error, 
 		return nil
 	case ir.TermSwitch:
 		return e.emitSwitch(x, edge, table)
+	case ir.TermTailCall:
+		// The body ends with the return_call (emitCall).
+		return nil
 	}
 	return wasmUnsupported("terminator %d", b.step.Term)
 }
@@ -326,6 +329,7 @@ func (e *wasmEmitter) emitReturn(x int) error {
 			}
 		}
 	}
+	e.leaveFrame()
 	e.op(targetwasm.Return)
 	return nil
 }
