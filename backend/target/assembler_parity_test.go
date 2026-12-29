@@ -7,6 +7,7 @@ import (
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/backend/target/amd64"
 	"github.com/nyanjit/nyanjit/backend/target/arm64"
+	"github.com/nyanjit/nyanjit/backend/target/ebpf"
 	"github.com/nyanjit/nyanjit/backend/target/i386"
 	"github.com/nyanjit/nyanjit/backend/target/loong64"
 	"github.com/nyanjit/nyanjit/backend/target/ppc64"
@@ -37,6 +38,7 @@ func TestAssemblerParity(t *testing.T) {
 		"loong64": {loong64.NewByteAssembler(stack, 0), loong64.NewTextAssembler(stack, 0)},
 		"ppc64":   {ppc64.NewByteAssembler(), ppc64.NewTextAssembler()},
 		"riscv64": {riscv64.NewByteAssembler(stack, 0), riscv64.NewTextAssembler(stack, 0)},
+		"ebpf":    {ebpf.NewByteAssembler(stack, 0), ebpf.NewTextAssembler(stack, 0)},
 	}
 	for _, target := range formTargets(t) {
 		if _, ok := targets[target.dir]; !ok {

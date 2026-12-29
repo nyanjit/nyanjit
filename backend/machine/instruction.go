@@ -329,6 +329,13 @@ const (
 	RelocAMD64PCRel32
 	// Reloc386PCRel32 patches the rel32 of a CALL or JMP with the same convention.
 	Reloc386PCRel32
+	// RelocEBPFCall patches the imm of an eBPF call to a function of the
+	// program (src 1) at Offset, the instruction's first byte, with the
+	// distance to Symbol in instructions from the next instruction.
+	RelocEBPFCall
+	// RelocEBPFImm64 patches the two imm fields of an eBPF lddw at Offset with
+	// Symbol's 64-bit value, the low word in the first.
+	RelocEBPFImm64
 )
 
 // Relocation marks a symbol or code-local address load in an assembled byte stream.

@@ -163,7 +163,7 @@ func (t *Template) link(bindings Symbols) ([]byte, CodeOptions, FrameRegistrar, 
 	}
 	for _, r := range t.relocations {
 		switch r.Encoding {
-		case machine.RelocARM64Branch26, machine.RelocAMD64PCRel32, machine.Reloc386PCRel32:
+		case machine.RelocARM64Branch26, machine.RelocAMD64PCRel32, machine.Reloc386PCRel32, machine.RelocEBPFCall:
 			return nil, CodeOptions{}, nil, nil, ErrInvalidCodeOptions
 		}
 	}

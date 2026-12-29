@@ -36,6 +36,9 @@ func TestNoRegisterRejected(t *testing.T) {
 			if target.dir == "i386" && ins.Op == machine.OpBinary {
 				ins.Bits = 32
 			}
+			if target.dir == "ebpf" && ins.Op >= machine.OpStackPointer {
+				continue // no stack pointer, local addresses or indirect jumps
+			}
 			if _, err := target.assemble(ins); err != nil {
 				t.Fatalf("%s: %+v does not encode: %v", target.dir, ins, err)
 			}

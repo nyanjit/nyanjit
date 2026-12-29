@@ -15,6 +15,7 @@ import (
 	"github.com/nyanjit/nyanjit/backend/op"
 	"github.com/nyanjit/nyanjit/backend/target/amd64"
 	"github.com/nyanjit/nyanjit/backend/target/arm64"
+	"github.com/nyanjit/nyanjit/backend/target/ebpf"
 	"github.com/nyanjit/nyanjit/backend/target/i386"
 	"github.com/nyanjit/nyanjit/backend/target/loong64"
 	"github.com/nyanjit/nyanjit/backend/target/ppc64"
@@ -104,6 +105,8 @@ func formTargets(t *testing.T) []formTarget {
 		{"riscv64", visitTarget(func() assembler { return riscv64.NewByteAssembler(stack, 0) }),
 			func(i machine.Instruction) int { return riscv64.PhysicalSize(i, stack, 0) }},
 		ppcFormTarget(t, abi.PPC64Power8),
+		{"ebpf", visitTarget(func() assembler { return ebpf.NewByteAssembler(stack, 0) }),
+			func(i machine.Instruction) int { return ebpf.PhysicalSize(i, stack, 0) }},
 	}
 }
 

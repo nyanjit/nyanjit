@@ -82,6 +82,17 @@ func linkRelocations(code []byte, relocations []Relocation, bindings map[string]
 			if !linkBranch(linked, relocation, value, base) {
 				return nil, backend.ErrInvalidFunction
 			}
+		case RelocEBPFCall:
+			if !linkEBPFCall(linked, relocation, value, base) {
+				return nil, backend.ErrInvalidFunction
+			}
+		case RelocEBPFImm64:
+			off := relocation.Offset
+			if off < 0 || off%8 != 0 || off > len(linked)-16 || linked[off] != 0x18 || linked[off+8] != 0 {
+				return nil, backend.ErrInvalidFunction
+			}
+			binary.LittleEndian.PutUint32(linked[off+4:], uint32(value))
+			binary.LittleEndian.PutUint32(linked[off+12:], uint32(value>>32))
 		case Reloc386WideImmediate:
 			if relocation.Offset < 0 || relocation.Offset > len(linked)-10 ||
 				linked[relocation.Offset]&0xf8 != 0xb8 || linked[relocation.Offset+5]&0xf8 != 0xb8 {
@@ -207,6 +218,32 @@ func linkRelocations(code []byte, relocations []Relocation, bindings map[string]
 		}
 	}
 	return linked, nil
+}
+
+// linkEBPFCall checks an eBPF call to a function of the program at r.Offset
+// and, with a base, patches its imm to reach target: a whole number of
+// 8-byte instructions from the next one, within an int32. Without a base the
+// zero imm stays for an object writer, as linkBranch leaves direct branches.
+func linkEBPFCall(code []byte, r Relocation, target uint64, base *uint64) bool {
+	off := r.Offset
+	if off < 0 || off%8 != 0 || off > len(code)-8 || r.Symbol == "" ||
+		code[off] != 0x85 || code[off+1]>>4 != 1 || binary.LittleEndian.Uint32(code[off+4:]) != 0 {
+		return false
+	}
+	if base == nil {
+		return true
+	}
+	next := uint64(off) + 8
+	if *base > ^uint64(0)-next {
+		return false
+	}
+	next += *base
+	d := int64(target - next)
+	if (target-next)%8 != 0 || d/8 < -1<<31 || d/8 >= 1<<31 {
+		return false
+	}
+	binary.LittleEndian.PutUint32(code[off+4:], uint32(int32(d/8)))
+	return true
 }
 
 // linkBranch checks even unresolved object sites. Compute distance in

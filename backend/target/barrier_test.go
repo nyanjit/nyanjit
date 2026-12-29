@@ -8,6 +8,7 @@ import (
 	"github.com/nyanjit/nyanjit/backend/machine"
 	"github.com/nyanjit/nyanjit/backend/target/amd64"
 	"github.com/nyanjit/nyanjit/backend/target/arm64"
+	"github.com/nyanjit/nyanjit/backend/target/ebpf"
 	"github.com/nyanjit/nyanjit/backend/target/i386"
 	"github.com/nyanjit/nyanjit/backend/target/loong64"
 	"github.com/nyanjit/nyanjit/backend/target/ppc64"
@@ -60,6 +61,14 @@ func TestBarrierContractsAndEncodings(t *testing.T) {
 			machine.BarrierInstruction: {isa, []byte{0x0f, 0x10, 0x00, 0x00}}, // fence.i
 			machine.BarrierLoad:        {isa, []byte{0x0f, 0x00, 0x30, 0x02}}, // fence r, rw
 			machine.BarrierStore:       {isa, []byte{0x0f, 0x00, 0x10, 0x01}}, // fence w, w
+		}},
+		"ebpf": {ebpf.Policy{}, map[machine.Barrier]want{
+			// One thread without the atomics extension: ordering holds.
+			machine.BarrierSpeculation: {none, nil},
+			machine.BarrierMemory:      {isa, nil},
+			machine.BarrierInstruction: {none, nil},
+			machine.BarrierLoad:        {isa, nil},
+			machine.BarrierStore:       {isa, nil},
 		}},
 		"loong64": {loong64.Policy{}, map[machine.Barrier]want{
 			machine.BarrierSpeculation: {none, nil},
