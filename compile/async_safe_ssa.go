@@ -359,7 +359,7 @@ func ssaI386X87Effect(ins *machine.Instruction, _ []byte) (reads, kills, touches
 	switch ins.Op {
 	case machine.OpX87Result:
 		return ins.Imm == 1, ins.Imm == 0, true
-	case machine.OpCallC, machine.OpCallGo, machine.OpSyscall:
+	case machine.OpCallC, machine.OpCallSymbol, machine.OpCallGo, machine.OpSyscall:
 		return false, true, false
 	}
 	return false, false, false

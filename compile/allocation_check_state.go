@@ -124,7 +124,7 @@ func (p allocationProgramCheck) allocationCalls() []allocationCallSummary {
 }
 func (p *physicalProgram) setAllocationCalls(calls []allocationCallSummary) { p.calls = calls }
 func allocationCallOp(p physicalInsn) bool {
-	return p.Op == pCallC || p.Op == pCallGo || p.Op == pSyscall
+	return p.Op == pCallC || p.Op == machine.OpCallSymbol || p.Op == pCallGo || p.Op == pSyscall
 }
 
 type allocationBaselineCheck struct {
@@ -190,7 +190,7 @@ func (p *physicalProgram) checkOnlineCalls(target machineTarget, selected *machi
 			return fmt.Errorf("%w: unexpected Online call at instruction %d", errAllocationCheck, i)
 		}
 		call := &selected.Instructions[next]
-		if call.Op == mCallC && ins.Op != pCallC || call.Op == mCallGo && ins.Op != pCallGo || call.Op == mSyscall && ins.Op != pSyscall {
+		if call.Op == mCallC && ins.Op != pCallC && ins.Op != machine.OpCallSymbol || call.Op == mCallGo && ins.Op != pCallGo || call.Op == mSyscall && ins.Op != pSyscall {
 			return fmt.Errorf("%w: Online call kind mismatch at instruction %d", errAllocationCheck, i)
 		}
 		calls = append(calls, allocationSummary(target, ins, call.Effect))

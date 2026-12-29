@@ -46,7 +46,7 @@ func cachesFloatWrites(op machine.Opcode) bool {
 func fpStatusModifiedFromPhysical(program physicalProgram) bool {
 	for n := range program.code.count() {
 		switch program.code.opAt(n) {
-		case pFloatUnary, pFloatBinary, pFloatFMA, pIntToFloat, pFloatToInt, pFloatCompare, pCallC, pCallGo,
+		case pFloatUnary, pFloatBinary, pFloatFMA, pIntToFloat, pFloatToInt, pFloatCompare, pCallC, machine.OpCallSymbol, pCallGo,
 			machine.OpX87Result: // FLD of a signaling NaN raises x87 invalid
 			return true
 		}
@@ -150,7 +150,7 @@ func fpClobbersFromPhysical(program physicalProgram, emitter machineEmitter, tar
 				}
 			}
 			continue
-		case pCallC:
+		case pCallC, machine.OpCallSymbol:
 		case pCallGo:
 			flavor = abi.Go
 		default:

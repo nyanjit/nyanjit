@@ -13,6 +13,7 @@ import (
 	"github.com/nyanjit/nyanjit/backend/execution"
 	"github.com/nyanjit/nyanjit/backend/machine"
 	"github.com/nyanjit/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/ir"
 )
 
 func TestPCRelativeSymbols(t *testing.T) {
@@ -61,13 +62,21 @@ func TestPCRelativeSymbols(t *testing.T) {
 					t.Fatalf("want MOV EAX,1 then CALL at offset %d in %x", off-1, raw)
 				}
 			}
-			for _, shape := range []string{"direct", "off", "slot", "tail"} {
+			// The vector shapes pass their argument through a vector add,
+			// which the optimized tier lowers through the SSA pipeline.
+			for _, shape := range []string{"direct", "off", "slot", "tail", "vector", "vector tail"} {
+				vector := strings.HasPrefix(shape, "vector")
+				tail := strings.HasSuffix(shape, "tail")
 				if shape == "tail" && arch != "arm64" {
 					continue
 				}
 				f.PCRelativeSymbols = shape != "off"
 				b := nyanjit.NewBuilderFor(target, f)
 				a := b.ParamNative()
+				if vector {
+					x := b.Splat(ir.Vec(4, 32), b.CastUnsigned(a, 32))
+					a = b.CastNative(b.ExtractLane(b.Add(x, x), 1))
+				}
 				fn := b.Symbol("mix")
 				if shape == "slot" {
 					if arch == "386" {
@@ -76,7 +85,7 @@ func TestPCRelativeSymbols(t *testing.T) {
 						fn = b.Load64(fn)
 					}
 				}
-				if shape == "tail" {
+				if tail {
 					b.TailCallC(fn, a)
 				} else {
 					b.Return(b.CastNative(b.CallC(fn, a)))
@@ -97,7 +106,9 @@ func TestPCRelativeSymbols(t *testing.T) {
 				if len(rel) != 1 || rel[0].Symbol != "mix" {
 					t.Fatalf("%s: %+v\n%s", arch, rel, listing)
 				}
-				if shape == "off" || shape == "slot" {
+				// amd64 and 386 have no direct tail call: the exit loads the
+				// symbol into the call-target register.
+				if shape == "off" || shape == "slot" || tail && arch != "arm64" {
 					if rel[0].Encoding == enc {
 						t.Fatal(listing)
 					}
@@ -125,7 +136,7 @@ func TestPCRelativeSymbols(t *testing.T) {
 				want := uint32(0)
 				if arch == "arm64" {
 					want = 0x94000000
-					if shape == "tail" {
+					if tail {
 						want = 0x14000000
 					}
 				} else if raw[off-1] != 0xe8 {
@@ -178,7 +189,11 @@ func TestPCRelativeSymbols(t *testing.T) {
 				}
 				got, err := code.Call(25)
 				code.Close()
-				if err != nil || got != 42 {
+				wantResult := uintptr(42)
+				if vector {
+					wantResult = 2*25 + 17
+				}
+				if err != nil || got != wantResult {
 					t.Fatalf("%s %d %s: %d %v", arch, tier, shape, got, err)
 				}
 			}

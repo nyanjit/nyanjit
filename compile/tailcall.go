@@ -14,14 +14,28 @@ import (
 // machine.OpTailCall, which leaves the frame and jumps to the callee.
 
 // tailCallCut is the index of the call that ends a tail-call fragment, its
-// last OpCallC, or len(fragment) when it has none.
+// last OpCallC or OpCallSymbol, or len(fragment) when it has none.
 func tailCallCut(fragment []locatedInsn) int {
 	for n := len(fragment) - 1; n >= 0; n-- {
-		if fragment[n].ins.Op == machine.OpCallC {
+		if op := fragment[n].ins.Op; op == machine.OpCallC || op == machine.OpCallSymbol {
 			return n
 		}
 	}
 	return len(fragment)
+}
+
+// tailCallSymbol is the symbol a tail call op of segment ops calls directly
+// (directCallSymbol), from the IR, so that the exit agrees with the call
+// however the fragment was emitted.
+func tailCallSymbol(stream *physicalEmitter, ops []instruction, call int) string {
+	if !stream.directCalls || call < 0 || call >= len(ops) || ops[call].Op != ir.OpCallC || len(ops[call].Args) == 0 {
+		return ""
+	}
+	t := ops[ops[call].Args[0]]
+	if t.Op != ir.OpConst || t.Symbol == "" || stream.embedTables && t.Symbol == ir.MathPi4Symbol {
+		return ""
+	}
+	return t.Symbol
 }
 
 // tailCallWords is the number of 386 stack words that call op of segment
@@ -43,8 +57,11 @@ func tailCallWords(architecture string, ops []instruction, call int) int {
 
 // emitTailCallExit ends a tail-call exit: the entry's saves are restored in
 // the order a return restores them, then OpTailCall leaves frame and jumps.
-// words is tailCallWords' count.
-func emitTailCallExit(stream *physicalEmitter, resources []locatedEntryResource, entrySaveBase, frame, words int) {
+// words is tailCallWords' count. A direct call's symbol (tailCallSymbol)
+// becomes a direct branch on arm64; amd64 and 386 have no direct tail call, so the
+// symbol is loaded into the call-target register, which nothing restored
+// uses, and the jump goes through it.
+func emitTailCallExit(stream *physicalEmitter, resources []locatedEntryResource, entrySaveBase, frame, words int, symbol string, target machineTarget) {
 	for i := len(resources) - 1; i >= 0; i-- {
 		save := resources[i]
 		stream.append(physicalInsn{Op: save.Restore, A: save.Register, Slot: save.Slot})
@@ -55,7 +72,15 @@ func emitTailCallExit(stream *physicalEmitter, resources []locatedEntryResource,
 	for i := len(stream.entrySaves) - 1; i >= 0; i-- {
 		stream.append(physicalInsn{Op: pReload, A: stream.entrySaves[i], Slot: entrySaveBase + i})
 	}
-	stream.append(physicalInsn{Op: machine.OpTailCall, Imm: uint64(frame), Disp: uint64(words)})
+	tail := physicalInsn{Op: machine.OpTailCall, Imm: uint64(frame), Disp: uint64(words)}
+	if symbol != "" {
+		if target.Architecture() == "arm64" {
+			tail.Symbol = symbol
+		} else {
+			stream.symbol(target.CallTargetRegister(), symbol)
+		}
+	}
+	stream.append(tail)
 }
 
 // hasTailCall reports whether p's control ends a block with TermTailCall.

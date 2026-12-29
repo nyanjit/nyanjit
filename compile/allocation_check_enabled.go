@@ -754,7 +754,7 @@ func (c *allocationChecker) physical(p machine.Instruction) error {
 			c.outgoing[p.Disp] = c.regs[p.B]
 		}
 		return nil
-	case machine.OpCallC, machine.OpCallGo, machine.OpSyscall:
+	case machine.OpCallC, machine.OpCallSymbol, machine.OpCallGo, machine.OpSyscall:
 		allocationCheckTotals.calls.Add(1)
 		if err := c.call(p); err != nil {
 			return err
@@ -858,6 +858,9 @@ func (c *allocationChecker) call(p machine.Instruction) error {
 		for i, id := range ins.Args {
 			name := effect.NumberRegister
 			if i == 0 && kind == abi.FunctionCall {
+				if p.Op == machine.OpCallSymbol {
+					continue // a direct call takes no target register
+				}
 				name = c.target.RegisterName(c.target.CallTargetRegister())
 			}
 			if i > 0 {

@@ -78,6 +78,8 @@ type machineOperations interface {
 	storeOffset(physReg, physReg, uint64, ir.ByteOrder)
 	syscall()
 	callC(abi.CallEffect)
+	callSymbol(abi.CallEffect, string)
+	directCallSymbol(*machine.SelectedProgram, machine.SelectedInstruction) string
 	callGo()
 	saveLink(int)
 	restoreLink(int)
@@ -1183,11 +1185,16 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 	}
 	liveFP := appendBufferTracked(&allocState.liveFP, &allocState.history.liveFP, len(registers))
 	defer func() { allocState.liveFP = liveFP }()
+	directOnly := directOnlySymbols(&program, emitter)
 	for position, ins := range program.Instructions {
 		if allocationCheckEnabled {
 			if checkErr := allocationCheck.step(position, ins, claims.region, allowedHome); checkErr != nil {
 				return physicalProgram{}, 0, registerWrites{}, checkErr
 			}
+		}
+		if ins.Op == mSymbol && directOnly != nil && directOnly[ins.Dst] > 0 && alloc.Remaining(ins.Dst) == int(directOnly[ins.Dst]) {
+			// Only direct calls use it, and they take no register.
+			continue
 		}
 		allowedHome, allowedIndex = -1, -1
 		if ins.Dst >= 0 && program.HomePlan != nil && position+1 < len(program.Instructions) {
@@ -1401,14 +1408,18 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 				}
 				argumentOffset += uint64(group.Words) * 4
 			}
-			callee, err := alloc.Ensure(inputs[0], regalloc.Pins{})
-			if err != nil {
-				return physicalProgram{}, 0, registerWrites{}, err
+			direct := emitter.directCallSymbol(&program, ins)
+			calleeLow := physReg(0)
+			if direct == "" {
+				callee, err := alloc.Ensure(inputs[0], regalloc.Pins{})
+				if err != nil {
+					return physicalProgram{}, 0, registerWrites{}, err
+				}
+				if callee.Words != 1 {
+					return physicalProgram{}, 0, registerWrites{}, ErrBackendLimit
+				}
+				calleeLow = callee.Registers[0]
 			}
-			if callee.Words != 1 {
-				return physicalProgram{}, 0, registerWrites{}, ErrBackendLimit
-			}
-			calleeLow := callee.Registers[0]
 			seenClobbers := make(map[int]bool)
 			for _, r := range registers {
 				id := alloc.Owner(r)
@@ -1441,7 +1452,11 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 					written[register] = true
 				}
 			} else {
-				emitter.callC(abi.CallEffect{})
+				if direct != "" {
+					emitter.callSymbol(abi.CallEffect{}, direct)
+				} else {
+					emitter.callC(abi.CallEffect{})
+				}
 				written[0], written[1], written[2] = true, true, true
 				for _, r := range registers {
 					if !backend.IsVectorRegister(r) && clobbered386>>(r&63)&1 != 0 {
@@ -1662,8 +1677,10 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 					return physicalProgram{}, 0, registerWrites{}, ErrInvalidFunction
 				}
 			}
+			// A direct call leaves the call-target register alone.
+			direct := emitter.directCallSymbol(&program, ins)
 			for i, id := range inputs {
-				if i > 0 && floats.Argument(i-1) {
+				if i > 0 && floats.Argument(i-1) || i == 0 && direct != "" {
 					continue
 				}
 				if src, ok := alloc.Group(id).First(); ok {
@@ -1822,6 +1839,8 @@ func allocateAndEmitMode(program machineProgram, target machineTarget, emitter m
 			}
 			if ins.Op == mSyscall {
 				emitter.syscall()
+			} else if direct != "" {
+				emitter.callSymbol(effect, direct)
 			} else if ins.Op == mCallC {
 				emitter.callC(effect)
 			} else {

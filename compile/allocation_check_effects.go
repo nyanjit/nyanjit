@@ -111,7 +111,7 @@ func (c *allocationChecker) markWrites(p machine.Instruction) {
 		c.checkLoopHomeWrite(p, r)
 	}
 	switch p.Op {
-	case machine.OpCallC, machine.OpCallGo, machine.OpSyscall:
+	case machine.OpCallC, machine.OpCallSymbol, machine.OpCallGo, machine.OpSyscall:
 		for _, r := range c.callSummary(p).clobbers {
 			write(r)
 		}

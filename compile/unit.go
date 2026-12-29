@@ -150,9 +150,6 @@ func Lower(t Target, program ir.Input, f Func) (*Unit, error) {
 // lowerSSA lowers a TierOptimized program through the SSA pipeline, which
 // reads fixed widths: it resolves a copy of a native program (native.go).
 func lowerSSA(t Target, program ir.Input, f Func) (*Unit, error) {
-	if f.PCRelativeSymbols {
-		return nil, unsupportedf("PC-relative calls require the baseline engine")
-	}
 	pointerBits := architecturePointerBits(t.resolved().architecture)
 	resolved, err := resolveInput(program, pointerBits, f.Constants)
 	if err != nil {

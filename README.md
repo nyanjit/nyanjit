@@ -595,12 +595,12 @@ When the program calls C from Go-managed code, the listing has two forms:
 
 For an external function, set `compile.Func.PCRelativeSymbols` to true
 and pass the bare symbol to the call, for example
-`b.CallC(b.Symbol("mix"), x)`. Both shared-engine tiers can emit a direct
-call on arm64, amd64 and 386. Arm64 also supports direct C tail branches.
-Loading a function pointer from a symbol slot still gives an indirect call.
-Other targets keep their usual call sequences. The option requires
-`compile.ContextExternal`. If lowering needs the SSA pipeline, it returns
-`compile.ErrUnsupported`.
+`b.CallC(b.Symbol("mix"), x)`. Both tiers emit a direct call on arm64,
+amd64 and 386, whether the shared engine or the SSA pipeline lowers the
+function. Arm64 also supports direct C tail branches; a tail call to a
+symbol on amd64 and 386 stays indirect. Loading a function pointer from a
+symbol slot still gives an indirect call. Other targets keep their usual
+call sequences. The option requires `compile.ContextExternal`.
 
 An object writer can use `Template.Bytes` with nonzero symbol bindings.
 The branch displacements stay zero for the linker. Use

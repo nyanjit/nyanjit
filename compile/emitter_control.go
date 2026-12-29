@@ -2040,7 +2040,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		case stepExit:
 			if step.tail {
 				previous := e.steps[id-1].segment
-				emitTailCallExit(stream, resources, entrySaveBase, frame, tailCallWords(target.Architecture(), previous.ops, previous.result))
+				emitTailCallExit(stream, resources, entrySaveBase, frame, tailCallWords(target.Architecture(), previous.ops, previous.result), tailCallSymbol(stream, previous.ops, previous.result), target)
 				break
 			}
 			if wideReturn {

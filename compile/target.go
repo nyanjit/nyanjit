@@ -359,6 +359,7 @@ func (t *resolvedTarget) options(f Func) compileOptions {
 		SkipDeadVarInitializers: f.SkipDeadVarInitializers, LateBlockSearchDepth: uint8(min(f.LateBlockSearchDepth, 255)),
 		SkipStackAreaZeroing: f.SkipStackAreaZeroing,
 		MathNaN:              f.MathNaN,
+		pcRelativeSymbols:    f.PCRelativeSymbols,
 	}
 }
 
@@ -396,6 +397,9 @@ type compileOptions struct {
 	// process: built-in tables (ir.MathPi4Symbol) are embedded in its literal
 	// pool instead of linked to this process's copies.
 	external bool
+	// pcRelativeSymbols is Func.PCRelativeSymbols: on arm64, amd64 and 386 a
+	// C call to a constant symbol is a direct call (directCallSymbol).
+	pcRelativeSymbols bool
 	// withholdPreserved allocates only the target's volatile registers. A
 	// lowering whose preserved-register saves outgrow a small frame budget
 	// retries with it.

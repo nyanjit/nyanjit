@@ -112,6 +112,7 @@ type physicalEmitter struct {
 	literalFrame        bool // PPC managed literals need a saved LR for asynchronous unwind.
 	hasLiteral          bool
 	embedTables         bool // load built-in tables from the literal pool (compileOptions.external)
+	directCalls         bool // a C call to a constant symbol is OpCallSymbol (directCallSymbol)
 	atomicKeepsFlags    bool // every selected atomic expansion preserves the CPU flags
 	vectorHomes         int
 	spillLimit          int
@@ -383,6 +384,82 @@ func (e *physicalEmitter) callC(effect abi.CallEffect) {
 	}
 	e.append(call)
 }
+
+// callSymbol is callC for a direct call to name. On amd64 AL is set
+// before CALL rel32, as OpCallC sets it, since OpCallSymbol does not.
+func (e *physicalEmitter) callSymbol(effect abi.CallEffect, name string) {
+	e.hasCall = true
+	if effect.Architecture == "amd64" {
+		e.constant(0, uint64(effectFloats(&effect).arguments()))
+	}
+	e.append(physicalInsn{Op: machine.OpCallSymbol, Symbol: name})
+}
+
+// directCallSymbol is the symbol a C call of the selected program calls
+// directly, or "": under PCRelativeSymbols on arm64, amd64 and 386, a call
+// whose target is a constant symbol, other than a table the unit embeds.
+func (e *physicalEmitter) directCallSymbol(program *machine.SelectedProgram, ins machine.SelectedInstruction) string {
+	if !e.directCalls || ins.Op != mCallC || len(ins.Args) == 0 {
+		return ""
+	}
+	// Selection keeps a symbol's name on its value (SelectedSymbol defines it).
+	v := program.Values[ins.Args[0]]
+	if v.Symbol == "" || e.embedTables && v.Symbol == ir.MathPi4Symbol {
+		return ""
+	}
+	return v.Symbol
+}
+
+// directOnlySymbols counts, for each symbol value of program, the direct
+// calls that take it as their target, or -1 when an instruction, the result
+// or an export uses it otherwise; nil when the emitter makes no direct calls.
+// A symbol whose every use the allocator counts is one of these needs no
+// register, and nothing loads it.
+func directOnlySymbols(program *machine.SelectedProgram, emitter machineEmitter) []int32 {
+	e, ok := emitter.(*physicalEmitter)
+	if !ok || !e.directCalls {
+		return nil
+	}
+	var uses []int32
+	for _, ins := range program.Instructions {
+		if ins.Op == mSymbol && ins.Dst >= 0 {
+			if uses == nil {
+				uses = make([]int32, len(program.Values))
+			}
+			uses[ins.Dst] = 0
+		}
+	}
+	if uses == nil {
+		return nil
+	}
+	other := func(x int) {
+		if x >= 0 && x < len(uses) {
+			uses[x] = -1
+		}
+	}
+	var buffer [8]int
+	for _, ins := range program.Instructions {
+		direct := e.directCallSymbol(program, ins) != ""
+		for k, x := range ins.InputsInto(buffer[:0]) {
+			if k == 0 && direct {
+				if x >= 0 && x < len(uses) && uses[x] >= 0 {
+					uses[x]++
+				}
+				continue
+			}
+			other(x)
+		}
+	}
+	other(program.Result)
+	for _, x := range program.ResultParts {
+		other(x)
+	}
+	for _, x := range program.Exports {
+		other(x)
+	}
+	return uses
+}
+
 func (e *physicalEmitter) callGo() {
 	e.hasCall = true
 	e.append(physicalInsn{Op: pCallGo})

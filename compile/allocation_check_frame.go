@@ -300,7 +300,7 @@ func frameDefines(p machine.Instruction) bool {
 		return true
 	case machine.OpSpill, machine.OpFloatSpill, machine.OpVectorSpill, machine.OpSaveCFloat, machine.OpSaveCVector,
 		machine.OpSaveLink, machine.OpRestoreLink, machine.OpFrameEnter, machine.OpFrameLeave,
-		machine.OpCallC, machine.OpCallGo, machine.OpSyscall, machine.OpReturn, machine.OpTailCall,
+		machine.OpCallC, machine.OpCallSymbol, machine.OpCallGo, machine.OpSyscall, machine.OpReturn, machine.OpTailCall,
 		machine.OpBarrier, machine.OpVZeroAll, machine.OpLiteralData, machine.OpJump, machine.OpJumpIf, machine.OpBranchZero, machine.OpBranchBit, machine.OpLoop, machine.OpJumpTable, machine.OpCompareImmediate, machine.OpCompareRegister, machine.OpStore64, machine.OpStore8, machine.OpStore16, machine.OpStore32, machine.OpStoreAddress, machine.OpStoreOffset, machine.OpPrefetch, machine.OpHint, machine.OpSaveCondition, machine.OpRestoreCondition, machine.OpSetCount:
 		return false
 	}
@@ -511,7 +511,7 @@ func checkAllocationFrame(target machineTarget, ops []allocationFrameOp, slots i
 				}
 			case machine.OpFrameLeave:
 				st.regs[255] = st.regs[254]
-			case machine.OpCallC, machine.OpCallGo, machine.OpSyscall:
+			case machine.OpCallC, machine.OpCallSymbol, machine.OpCallGo, machine.OpSyscall:
 				if p.Op != machine.OpSyscall && target.ReturnAddress().InRegister() {
 					st.regs[255] = 0
 				}

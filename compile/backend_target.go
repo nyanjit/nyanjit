@@ -109,6 +109,10 @@ func newMachineEmitterIn(e *physicalEmitter, options compileOptions, scratch ...
 	}
 	e.harden = options.Harden
 	e.embedTables = options.external
+	switch targetArchitecture(options) {
+	case "arm64", "amd64", "386":
+		e.directCalls = options.pcRelativeSymbols
+	}
 	e.withholdPreserved = options.withholdPreserved
 	if len(scratch) > 0 {
 		e.attachScratch(scratch[0])

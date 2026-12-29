@@ -108,7 +108,7 @@ func allocationIndependentClobbers(target machineTarget, p machine.Instruction) 
 // Sources: AAPCS64 6.1.2; RISC-V psABI floating-point convention (ABI_FLEN);
 // LoongArch LP64D FRLEN=64; ELFv2 VSR14-VSR31 scalar/nonvolatile halves.
 func allocationIndependentPreservedBits(target machineTarget, p machine.Instruction, r physReg) uint8 {
-	if p.Op != machine.OpCallC || !backend.IsVectorRegister(r) {
+	if p.Op != machine.OpCallC && p.Op != machine.OpCallSymbol || !backend.IsVectorRegister(r) {
 		return 0
 	}
 	for n := 0; n < 32; n++ {

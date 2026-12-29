@@ -53,6 +53,7 @@ type arm64RecordAssembler interface {
 	FrameRecordEnter(int)
 	FrameRecordLeave(int)
 	TailCallRecord(int)
+	TailCall(machine.Instruction) error
 	Err() error
 }
 
@@ -70,7 +71,15 @@ func arm64RecordFrame(a arm64RecordAssembler, ins machine.Instruction) (bool, er
 		a.FrameRecordLeave(int(ins.Imm))
 	case machine.OpTailCall:
 		if ins.Imm == 0 {
-			return false, nil // no frame: BR X16 alone
+			return false, nil // no frame: BR X16 or B alone
+		}
+		if ins.Symbol != "" {
+			// A direct tail call (PCRelativeSymbols): B to the symbol.
+			a.FrameRecordLeave(int(ins.Imm))
+			if err := a.TailCall(machine.Instruction{Op: machine.OpTailCall, Symbol: ins.Symbol}); err != nil {
+				return true, err
+			}
+			break
 		}
 		a.TailCallRecord(int(ins.Imm))
 	default:
