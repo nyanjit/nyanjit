@@ -3,6 +3,7 @@ package machine
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 
 	"github.com/nyanjit/nyanjit/backend"
 )
@@ -15,6 +16,9 @@ var ErrCodeBaseRequired = errors.New("nyanjit: code base is required to link loc
 
 // LinkRelocations copies machine bytes and patches every symbol load.
 // External symbol bindings must be nonzero; zero returns backend.ErrInvalidFunction.
+// The WebAssembly relocations name module index spaces, which only the
+// module writer of backend/target/wasm resolves: they return an error
+// wrapping backend.ErrInvalidFunction.
 // Direct branches retain their zero displacement for an object writer.
 // A code-base relocation returns ErrCodeBaseRequired; use LinkRelocationsAt.
 func LinkRelocations(code []byte, relocations []Relocation, bindings map[string]uint64) ([]byte, error) {
@@ -30,6 +34,11 @@ func LinkRelocationsAt(code []byte, relocations []Relocation, bindings map[strin
 func linkRelocations(code []byte, relocations []Relocation, bindings map[string]uint64, base *uint64) ([]byte, error) {
 	linked := append([]byte(nil), code...)
 	used := make(map[string]bool)
+	for _, relocation := range relocations {
+		if wasmRelocation(relocation.Encoding) {
+			return nil, fmt.Errorf("machine: WebAssembly relocation of %q: only a module writer resolves it: %w", relocation.Symbol, backend.ErrInvalidFunction)
+		}
+	}
 	for _, relocation := range relocations {
 		if relocation.NeedsCodeBase() {
 			if base == nil {

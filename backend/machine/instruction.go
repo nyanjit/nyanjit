@@ -336,7 +336,22 @@ const (
 	// RelocEBPFImm64 patches the two imm fields of an eBPF lddw at Offset with
 	// Symbol's 64-bit value, the low word in the first.
 	RelocEBPFImm64
+
+	// The WebAssembly relocations, after the WebAssembly tool conventions'
+	// relocation types. Offset is the first byte of a padded 5-byte LEB128
+	// field. They name module index spaces, which only the module writer of
+	// backend/target/wasm resolves: LinkRelocations refuses them.
+	RelocWasmFunctionIndex // call: a function index, padded LEB
+	RelocWasmTableIndex    // i32.const: a function's table index, padded SLEB
+	RelocWasmTypeIndex     // call_indirect: a type index, padded LEB
+	RelocWasmGlobalIndex   // global.get/set: a global index, padded LEB
+	RelocWasmMemoryAddress // i32.const: a data symbol's address, padded SLEB
 )
+
+// wasmRelocation reports whether e is one of the WebAssembly relocations.
+func wasmRelocation(e RelocationEncoding) bool {
+	return e >= RelocWasmFunctionIndex && e <= RelocWasmMemoryAddress
+}
 
 // Relocation marks a symbol or code-local address load in an assembled byte stream.
 type Relocation struct {

@@ -3424,7 +3424,20 @@ csel: a lead for if-conversion in the baseline engine.
   engine table, with `Stream` on eBPF (regenerate
   `softfloat_functions.bin` after it); then 3d (`RegionBits`, the `atomics`
   and `v4` extensions; the legalizer's plain atomics must then depend on
-  the extension, and softfloat calls take no region base). Open: check the interpreter against rbpf where cargo
+  the extension, and softfloat calls take no region base). Step 4, the Wasm
+  target: 4a, `backend/target/wasm` (encoder, text form, policy, FORMS.md,
+  relocations, module and object writer), landed (journal "WebAssembly
+  encoder and module writer"). Next: 4b, the emitter in `compile` (locals,
+  stackifier, per-block encoding); then 4c (FP, SIMD, softfloat FMA, data
+  symbols, shadow stack, indirect calls, `Stream`) and 4d (RegStackify,
+  size against wasmgen). Needs the user's approval, wanted by 4a and not
+  added: `func (a *ByteAssembler) Err() error` and the same on
+  `TextAssembler` (an assembler error is invisible to a program today);
+  `func (m *Module) Declare(name string, signature abi.Signature) error`
+  (`Object` needs an undefined callee's type for its import; today it is
+  the unexported `declare`); `func (op Opcode) String() string` and
+  `func (t ValType) String() string`; and `Policy.Barrier`, which the
+  native policies have. Open: check the interpreter against rbpf where cargo
   exists; run scenariofuzz programs on eBPF (the design's section 5).
 - [ ] Software floating point: proposal in
   `.agents/docs/softfloat-intrinsics-design.md`, not approved. Q0-Q6 need
