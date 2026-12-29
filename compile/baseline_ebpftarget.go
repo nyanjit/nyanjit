@@ -297,8 +297,14 @@ func (x ebpfBaselineArch) size(e *baselineEngine, p *bPhys) int {
 	case pkSlotAddress:
 		return 16
 	case pkCmpImm:
-		if ebpfFits32(p.imm) {
+		// A negative immediate is a mov into R9 and a register compare,
+		// as rbpf zero-extends a 64-bit jump's (the encoder's
+		// CompareImmediate).
+		switch {
+		case ebpfFits32(p.imm) && int64(p.imm) >= 0:
 			return 0
+		case ebpfFits32(p.imm):
+			return 8
 		}
 		return 16
 	case pkOp, pkOpImm:

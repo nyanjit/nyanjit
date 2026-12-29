@@ -37,7 +37,7 @@ approval.
 | Atomics | add, or, and, xor (with fetch), xchg, cmpxchg (r0 implicit), 32 and 64 bits | |
 | Jumps | 16-bit instruction offsets (32-bit `gotol` in v4); no indirect jumps | |
 | Calls | `call` with src=1: PC-relative to a function of the program; no indirect calls in v3 | direct symbol calls |
-| Stack | below r10, set per call by the VM; no stack pointer to move. The size is the VM's: the kernel allows 512 bytes for a whole call chain, and rbpf gives each frame its own | fixed frame |
+| Stack | below r10, set per call by the VM; no stack pointer to move. The size is the VM's: the kernel allows 512 bytes for a whole call chain, and so does rbpf 0.4.3 (a call moves r10 down by the caller's frame; checked against its source and by `TestEBPFRBPF`, 2026-12-30) | fixed frame |
 | FP, vectors | none | |
 
 ## 3. Lowering decisions

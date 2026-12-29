@@ -1,0 +1,14 @@
+# The eBPF virtual machine compile/varfuzz's TestEBPFRBPF runs programs on:
+# rbpf (Apache-2.0 or MIT), an implementation NyanJIT shares no code with,
+# so its test interpreter is not the only judge of eBPF semantics. Copied
+# from nyanheft's internal/bpfrun. A test tool, not a dependency.
+[package]
+name = "nyanjit-rbpfvm"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+rbpf = "=0.4.3"
+
+[workspace]

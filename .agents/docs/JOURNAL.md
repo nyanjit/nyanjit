@@ -17001,3 +17001,16 @@ Bugs found while building, and the layer that found them:
 - The 386 cross vet caught an untyped constant overflowing `int` in a test.
 
 Mutations (16, run against compile's Wasm tests, the backend's wasm tests and varfuzz's Wasm sweeps at -short): a wrong extract lane, the stack pointer not restored, table indices without the null slot, RegStackify across a dip below the value, RegStackify with a net stack effect, plain CAS storing unconditionally, the math table 8 bytes off, i64x2 unsigned compares unflipped, vector scalar shifts without the count test, tail calls as plain calls, softfloat FMA not brought in, scalar FMin as max, vector rotation with the wrong right count, `bitselect` operands swapped and `call_indirect` with the wrong type were all caught. The frame not rounded to 16 survived (the areas still round themselves) until a test that calls a hand-written function reading `__stack_pointer & 15` below a 5-byte frame was added.
+
+## 2026-12-30 — eBPF against rbpf
+
+The design's open test item: run NyanJIT's eBPF on rbpf, a VM it shares no code with, so the test interpreter is not the only judge. `compile/varfuzz/testdata/rbpfvm` is nyanheft's rbpf 0.4.3 runner (copied, with a flush after each reply: the original flushed only at exit, and a test that reads each reply before the next request deadlocked), built by the tests with `cargo build --offline` into a temporary directory (about 3 s; skipped without cargo or the cached crate).
+
+- **`TestEBPFRBPFInstructions`:** every ALU, ALU32, byte-swap and conditional-jump form of cpu v3, register and immediate, over edge values, on rbpf and on the interpreter. It found rbpf 0.4.3 departing from RFC 9669 twice:
+  - a 64-bit jump's negative immediate is zero-extended for the equality and unsigned conditions (`jeq`, `jne`, `jgt`, `jge`, `jlt`, `jle`); the RFC and the kernel sign-extend it. The signed conditions and JMP32 agree.
+  - a 32-bit remainder by zero leaves the destination's upper half; the RFC zeroes it.
+
+  The test skips exactly those cases and fails on any other difference.
+- **`TestEBPFRBPF`:** varfuzz programs (integer and floating point, with and without calls) under `RegionBits` 16 at both tiers. An entry without IR parameters loads the three operands from the region, since rbpf passes only r1, and calls the program. The first run failed 4 of 300 integer programs at both tiers, all on the first deviation: NyanJIT emitted `if r3 < -9`. Fix: the encoder's `CompareImmediate` (and the engine's size for `pkCmpImm`) compares a negative immediate through r9 (`mov r9, imm`, 8 bytes, which rbpf sign-extends correctly). The engine's cycle register is r9, which is safe because nothing runs between a recorded compare and its jump, as already for wide immediates. The second deviation never shows: NyanJIT keeps 32-bit values zero-extended.
+- **rbpf's stack:** one 512-byte stack for the whole call chain, like the kernel, not a frame each as the design said (corrected). 15 of 8,000 programs with calls exceed it; the test counts and skips them, since whether a chain fits is the consumer's question and `Link` reports the frames.
+- **Results:** 2,000 programs per shape and tier, all matching rbpf and the interpreter. Reverting the compare fix fails 26 of 2,400 at the default count. `softfloat_functions.bin` is unchanged.

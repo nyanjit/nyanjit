@@ -3446,8 +3446,14 @@ csel: a lead for if-conversion in the baseline engine.
   after a later-defined one stays in a local (LLVM moves the definition);
   vector programs in varfuzz (nyanheft's irgen programs stand in); the
   shadow stack is unchecked; a nyanheft test that runs its random programs
-  through NyanJIT's Wasm target, as the scratch copy did. Open: check the interpreter against rbpf where cargo
-  exists; run scenariofuzz programs on eBPF (the design's section 5).
+  through NyanJIT's Wasm target, as the scratch copy did. The rbpf cross-check landed (journal "eBPF against rbpf"). Not done,
+  as not applicable (2026-12-30): scenariofuzz programs on eBPF (the
+  design's section 5). They make six-argument calls through native
+  addresses into recorders that write host-memory trace buffers, which
+  eBPF refuses (direct calls only, five arguments); varfuzz (both tiers,
+  `RegionBits`, `v4`+`atomics`, floating point, calls), the per-operation
+  and shape tests, and rbpf cover eBPF instead. Reopen if the generator
+  gains a direct-call mode.
 - [ ] eBPF engine code (3c), which `TierOptimized` now takes before SSA:
   the transit and cycle registers leave R6 and R7, not R6-R8, for values
   live across calls (R6 alone under `RegionBits`, where R7 keeps the

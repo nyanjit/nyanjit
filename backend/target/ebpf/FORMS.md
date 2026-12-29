@@ -216,7 +216,8 @@ not listed here.
 | `OpCompareRegister` | `A=1 B=2` | 0 | records A, B for the next `OpJumpIf` |
 | `OpCompareRegister` | `A=1 B=2 Cmp=Unsigned` | 0 | any comparison mode: the branch's condition is signed or unsigned |
 | `OpCompareRegister` | `A=1 B=2 Bits=32` | rejected | Bits is 0 or 64; operands are compared whole |
-| `OpCompareImmediate` | `A=1 SImm=-5` | 0 | a 32-bit immediate is the branch's own |
+| `OpCompareImmediate` | `A=1 Imm=5` | 0 | a nonnegative 32-bit immediate is the branch's own |
+| `OpCompareImmediate` | `A=1 SImm=-5` | 8 | a negative one: `mov r9, imm`, compared as a register, since rbpf 0.4.3 zero-extends a 64-bit jump's immediate for the equality and unsigned conditions where RFC 9669 sign-extends it; A must not be r9 |
 | `OpCompareImmediate` | `A=1 Imm=0x123456789` | 16 | wider ones: `lddw r9`, compared as a register |
 | `OpCompareImmediate` | `A=1 Imm=5 Cmp=Signed` | 0 | |
 | `OpCompareImmediate` | `A=1 Imm=5 Bits=32` | rejected | |

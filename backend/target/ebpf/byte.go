@@ -571,7 +571,11 @@ func (e *ByteAssembler) CompareImmediate(reg backend.Register, value int64) {
 	if !e.require(general(reg)) {
 		return
 	}
-	if fitsInt32(uint64(value)) {
+	// A negative immediate goes through the scratch register too: RFC 9669
+	// sign-extends a 64-bit jump's immediate, but rbpf 0.4.3 zero-extends it
+	// for the equality and unsigned conditions (TestEBPFRBPFInstructions),
+	// so only a register compare means the same on both.
+	if fitsInt32(uint64(value)) && value >= 0 {
 		e.compareLeft, e.compareImm, e.compareValue = reg, true, int32(value)
 		return
 	}
