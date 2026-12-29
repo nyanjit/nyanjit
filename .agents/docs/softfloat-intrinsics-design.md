@@ -4,6 +4,12 @@ Status: proposal, not approved. No code exists. The exported identifiers in
 section 4 need the user's approval as exact signatures before anything is
 written.
 
+Implemented so far (2026-12-29, 7f19c8e): the recipes of section 3.5 at
+nearest-even without flags, in `builder/softfloat.go`, with the rewrites of
+division (hardware division steps) and square root (Newton steps and one
+Karatsuba step). Every recipe fits the 512-row budget; FMA, the largest, is
+360 rows. Layer 2 (models, modes, flags) is not built.
+
 ## 1. Problem
 
 NyanJIT's floating point is the target's: core FP opcodes round in the

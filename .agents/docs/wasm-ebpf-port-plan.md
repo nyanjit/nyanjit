@@ -161,6 +161,11 @@ and methods.
 
 ## 3. Order of work
 
+(Superseded by the target designs' order: softfloat recipes, landed
+7f19c8e; direct calls in the optimized tier; the eBPF target; the Wasm
+target.)
+
+
 1. **softfloat:** port it onto `builder` primitives, branch-free (div and
    sqrt rewritten), generated into the packages' unexported tables, with a
    `math/big` oracle (softfloat design, phase 1). No API.

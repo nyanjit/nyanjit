@@ -3410,11 +3410,14 @@ csel: a lead for if-conversion in the baseline engine.
   Plan: `.agents/docs/wasm-ebpf-port-plan.md`. Designs approved by the user
   on 2026-12-29, APIs included: `.agents/docs/ebpf-target-design.md` and
   `.agents/docs/wasm-target-design.md`. nyanheft asked that a lowered
-  function keep no reference to its input program. Implementation not
-  started.
+  function keep no reference to its input program. Step 1, the softfloat
+  recipes, landed 7f19c8e (`builder/softfloat.go`, journal "Software
+  floating-point recipes"). Next: step 2, direct calls in the optimized tier.
 - [ ] Software floating point: proposal in
   `.agents/docs/softfloat-intrinsics-design.md`, not approved. Q0-Q6 need
   the user, Q1 being whether `OpFMA` on 386 and amd64 without FMA3 expands
   in software instead of returning `ErrBackendLimit`. Native out-of-line
   helpers (in-process calls, sharing across units, a light convention)
-  belong with the apartments step.
+  belong with the apartments step. The recipes themselves (nearest-even,
+  no flags) landed 7f19c8e; rounding modes, flags and the ISA models are
+  layer 2.
