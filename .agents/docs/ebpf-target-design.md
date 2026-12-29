@@ -103,7 +103,10 @@ Not implemented. Anything exported beyond section 6 still needs approval.
   around it.
 - **Float words in signatures:** with no FP registers, a `WordFloat`
   argument or result travels in the next integer register, as in a
-  soft-float C ABI.
+  soft-float C ABI. As built (3e): `abi.PreflightCall` places eBPF calls
+  that way, and lowering makes the words `WordUnsigned`
+  (`compile/ebpf_softfloat.go`), where the legalizer also turns every FP
+  operation into a call of a generated `__nyanjit_softfloat_` function.
 - **Portable math intrinsics** (`FSin`, `FPow` and the rest) are refused.
   Their recipes are hundreds of FP operations, each a softfloat call, and
   their tables (`ir.MathPi4Symbol`) are data the program cannot hold.
