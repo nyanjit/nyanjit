@@ -256,7 +256,8 @@ func resolveTarget(spec TargetSpec) (*resolvedTarget, error) {
 	t := &resolvedTarget{spec: spec, features: spec.Vectors.features()}
 	options := compileOptions{Architecture: spec.Architecture, CPU: spec.CPU, Features: t.features}
 	t.architecture = targetArchitecture(options)
-	if spec.Tier == TierBaseline && baselineArchFor(t.architecture) == nil {
+	// WebAssembly's one emitter serves both tiers (wasm_lower.go).
+	if spec.Tier == TierBaseline && baselineArchFor(t.architecture) == nil && t.architecture != "wasm" {
 		return nil, unsupportedf("no baseline tier for %s", t.architecture)
 	}
 	if spec.RegionBits != 0 && (t.architecture != "ebpf" || spec.RegionBits < 3 || spec.RegionBits > 31) {

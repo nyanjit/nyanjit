@@ -116,6 +116,10 @@ func PreflightCall(spec CallSpec) (CallEffect, error) {
 		effect, err = preflightRISCV64Call(spec)
 	case "ebpf":
 		effect, err = preflightEBPFCall(spec)
+	case "wasm":
+		// Wasm calls pass their words on the operand stack: there are no
+		// registers to place them in.
+		return preflightWasmCall(spec, listed)
 	case "ppc64le":
 		var profile PPC64Profile
 		profile, err = NewPPC64Profile(architecture, spec.ABI)

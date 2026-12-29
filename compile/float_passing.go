@@ -214,7 +214,7 @@ func applyFloatReport(report *abi.EmissionReport, sig abi.Signature) error {
 
 // targetPointerBits is the pointer width of the target of options.
 func targetPointerBits(options compileOptions) uint8 {
-	if targetArchitecture(options) == "386" {
+	if a := targetArchitecture(options); a == "386" || a == "wasm" {
 		return 32
 	}
 	return 64

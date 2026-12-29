@@ -74,9 +74,10 @@ func validWord(architecture string, w Word) bool {
 	return false
 }
 
-// pointerBits is the pointer width of architecture.
+// pointerBits is the pointer width of architecture: 32 on 386 and on
+// WebAssembly, whose linear memory 0 is addressed by an i32.
 func pointerBits(architecture string) uint8 {
-	if architecture == "386" {
+	if architecture == "386" || architecture == "wasm" {
 		return 32
 	}
 	return 64

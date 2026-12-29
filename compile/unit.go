@@ -17,10 +17,12 @@ type Unit struct {
 	view     abi.Report
 	options  compileOptions
 	boundary callableBoundary
-	// One of the two is set: baseline holds a TierBaseline unit's code,
-	// optimizedUnit a TierOptimized unit's lowering.
+	// One of the three is set: baseline holds a TierBaseline unit's code,
+	// optimizedUnit a TierOptimized unit's lowering, and wasm a
+	// WebAssembly unit's, at either tier (wasm_lower.go).
 	baseline *baselineUnit
 	*optimizedUnit
+	wasm *wasmUnit
 }
 
 // optimizedUnit is the part of a Unit that only TierOptimized produces.
@@ -116,6 +118,9 @@ func Lower(t Target, program ir.Input, f Func) (*Unit, error) {
 		if err := checkEBPFLowering(program, f, t.resolved().spec.RegionBits); err != nil {
 			return nil, err
 		}
+	}
+	if t.resolved().architecture == "wasm" {
+		return lowerWasm(t, program, f)
 	}
 	if t.resolved().spec.Tier == TierBaseline {
 		u, _, err := lowerBaseline(t, program, f, true)
@@ -338,6 +343,9 @@ func (u *Unit) Report() abi.Report {
 // The compatibility EmitAssembly entry point always uses symbolic gateways,
 // including on the native target, so its listings can differ from this method.
 func (u *Unit) Listing() (string, error) {
+	if u != nil && u.wasm != nil {
+		return u.wasm.text(), nil
+	}
 	if u != nil && u.baseline != nil {
 		u.baseline.listingOnce.Do(u.baseline.renderListing)
 		return u.baseline.listing, u.baseline.listingErr
@@ -378,7 +386,7 @@ func (u *Unit) renderListing() {
 // way on every host. Without managed C calls, and at the baseline tier, it
 // equals Listing. Its errors are Lower's.
 func (u *Unit) ListingSymbolic() (string, error) {
-	if u != nil && u.baseline != nil {
+	if u != nil && (u.baseline != nil || u.wasm != nil) {
 		return u.Listing()
 	}
 	if u == nil || u.optimizedUnit == nil || u.input == nil {
@@ -411,6 +419,9 @@ func (u *Unit) ListingSymbolic() (string, error) {
 // returns ErrUnsupported for an unknown target and a *LimitError
 // (LimitArguments) for too many entry parameters.
 func (u *Unit) RegisterScopes() ([]ScopeRegisterUsage, error) {
+	if u != nil && u.wasm != nil {
+		return nil, unsupportedf("RegisterScopes on wasm, which has no registers")
+	}
 	if u != nil && u.baseline != nil {
 		input := u.baseline.program
 		if u.baseline.source != nil {
@@ -503,6 +514,9 @@ func (u *Unit) encoded() (emissionTemplate, error) {
 // table's address is absolute, so Bytes returns ErrCodeBaseRequired for such
 // a unit and LinkAt links it. Listing describes code for any target.
 func (u *Unit) Template() (*execution.Template, error) {
+	if u != nil && u.wasm != nil {
+		return u.wasm.executable(u), nil
+	}
 	if u != nil && u.baseline != nil {
 		return u.baseline.templateFor(u.view)
 	}

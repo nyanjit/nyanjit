@@ -1,7 +1,9 @@
 # WebAssembly as a NyanJIT target (design draft, 2026-12-29)
 
 Status: approved by the user on 2026-12-29, including the API of section 7.
-Not implemented. Anything exported beyond section 7 still needs approval.
+Step 4a (`backend/target/wasm`) landed as 2feadcb; step 4b (the emitter in
+`compile`) is implemented, with what it decided and deferred in section 12.
+Anything exported beyond section 7 still needs approval.
 
 ## 1. Scope
 
@@ -511,3 +513,72 @@ Corrected above:
 - **`machine.Relocation` has no addend,** so data offsets are an `i32.add`
   after the address.
 - **Local reuse applies to block-local values only.**
+
+## 12. Step 4b, the emitter (2026-12-29)
+
+Implemented in `compile/wasm_*.go`; no exported identifier added.
+
+**How it sits beside `lowerSSA`.** `Lower` sends every `"wasm"` program to
+`lowerWasm` at both tiers, before the tier logic. It shares `lowerSSA`'s
+front: `resolveInput` at 32 bits, the math expansion, identity casts,
+symbol binding, and `inputForLowering` with promotion off (switch
+desugaring, threading, the legalizer). It then builds each block's
+`builderSegment` with `controlSegment` and selects it with
+`selectProgramBuffers` and a selection target of its own (`wasmSelection`:
+the `Policy` and the population count). It never builds a `HomePlan`, a
+register target or an emitter. The unit is a third kind of `Unit`
+(`Unit.wasm`) beside the baseline and optimized ones.
+
+**Locals and reinterprets** are decided in `wasm_emit.go`, after selection:
+a value's local takes its type from the instruction that defines it, a
+constant has none and is pushed in its use's type, and `coerce` converts at
+each use. Block parameters and Var parts start as float types and are
+demoted to the integer type by a fixed point as soon as one value they
+receive is not a float of their width. Block locals return to a per-type
+free list at their last use, never before their instruction's result has
+its own local. The locals a terminator reads are freed before it: on each
+path through it they are read before the code of any block nested in it.
+Copies take over a dying source's local, or borrow a parameter's or a Var
+part's local when nothing writes it while the copy is live.
+
+**The stackifier's graph** is `ir.Control`'s blocks in step order, with the
+successors of each terminator (`wasmGraph`, a port of nyanheft's
+`internal/irgraph`). A block entered from a `br_table` is a merge even with
+one forward edge, so the table can branch to the end of a Wasm block. A
+switch that passes arguments (after threading, the jump-table landing blocks
+get them) and every switch in the dispatch loop of an irreducible graph
+branch through one Wasm block per target instead.
+
+**Decided while building:**
+- Comparisons of a branch predicate compare operands of up to 32 bits as
+  i32 and 64-bit ones as i64, as 386 compares at its register width:
+  `NativeWidth` is 32, so `Builder.Compare`'s sign extension to native
+  width stops at 32 bits. `docs/ir.md` says so.
+- `Template.Bytes` leaves a WebAssembly relocation's padded field as it is
+  for the module writer and needs no binding for it; it refused them
+  before, so a unit's body was unreachable. `LinkAt` and `Bind` still
+  refuse.
+- `Policy.CanShiftBy` and `CanCountZeros` hold at 8 and 16 bits too: the
+  emitter's forms are shorter than selection's barrel network and its
+  count fallbacks.
+- `signExtendsArgument` sign-extends 8- and 16-bit `WordSigned` C
+  arguments, and a return sign-extends such a result, as the canonical
+  types say a narrow word travels.
+- `multiResultSource` leaves calls and returns of several words alone on
+  Wasm: they are multi-value.
+- Base+offset folding (Q3) looks through moves and 32-bit narrowings to an
+  add of a constant below 2^32, and folds when the block shows that the
+  base's low 32 bits plus the offset stay below 2^32 (a constant, an `And`
+  with a constant, an 8- or 16-bit load or narrowing, a right shift).
+
+**Deferred, refused with `ErrUnsupported`:** tail calls even with
+`"tail-call"`, atomics and fences (the plain accesses of section 1 are not
+in the legalizer for Wasm), `OpFMA`, vectors, stack areas, calls through an
+address and function symbols as values, the math functions that read
+`ir.MathPi4Symbol`, and `"memory64"`.
+
+**Not direct yet:** `FMin`/`FMax` and the sign intrinsics (`FNeg`, `FAbs`,
+`FCopySign`) go through the legalizer's expansions, as on the native targets,
+instead of `f64.min` and `f64.neg`: selection has no form for them. Correct,
+longer.
+

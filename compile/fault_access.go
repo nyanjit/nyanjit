@@ -106,6 +106,9 @@ func (u *Unit) FaultTable() (FaultTable, error) {
 	if arch == "ebpf" {
 		return FaultTable{}, unsupportedf("a fault table on ebpf, which has no signals")
 	}
+	if arch == "wasm" {
+		return FaultTable{}, unsupportedf("a fault table on wasm, whose traps do not resume")
+	}
 	table := FaultTable{AddressRegister: faultAddressRegister(arch)}
 	if bu := u.baseline; bu != nil && bu.faults != nil {
 		table.Entries = make([]FaultEntry, 0, len(*bu.faults))

@@ -69,16 +69,42 @@ func (t *Template) Relocations() []machine.Relocation {
 // binding returns machine.ErrUnboundSymbol, and a zero binding or a nil
 // Template backend.ErrInvalidFunction. The bytes take no share of the
 // template's Finalizers: keep the program they came from, and so its
-// resources, alive while the bytes may run.
+// resources, alive while the bytes may run. The WebAssembly relocations name
+// module index spaces, which only a module writer resolves
+// (backend/target/wasm): Bytes leaves their padded fields as they are, with
+// Relocations still listing them, and needs no binding for them.
 func (t *Template) Bytes(symbols Symbols) ([]byte, error) {
 	if t == nil {
 		return nil, backend.ErrInvalidFunction
+	}
+	relocations := t.relocations
+	if wasmRelocations(relocations) {
+		relocations = make([]machine.Relocation, 0, len(t.relocations))
+		for _, r := range t.relocations {
+			if !wasmRelocation(r.Encoding) {
+				relocations = append(relocations, r)
+			}
+		}
 	}
 	bindings, err := t.resolveSymbols(symbols)
 	if err != nil {
 		return nil, err
 	}
-	return machine.LinkRelocations(t.code, t.relocations, bindings)
+	return machine.LinkRelocations(t.code, relocations, bindings)
+}
+
+// wasmRelocation reports whether e is one of the WebAssembly relocations.
+func wasmRelocation(e machine.RelocationEncoding) bool {
+	return e >= machine.RelocWasmFunctionIndex && e <= machine.RelocWasmMemoryAddress
+}
+
+func wasmRelocations(relocations []machine.Relocation) bool {
+	for _, r := range relocations {
+		if wasmRelocation(r.Encoding) {
+			return true
+		}
+	}
+	return false
 }
 
 // LinkAt returns a copy of the code linked to run at base. The caller must

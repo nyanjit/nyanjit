@@ -68,6 +68,10 @@ func NewStream(t Target, f Func) (*Stream, error) {
 	if f.LateBlockSearchDepth < 0 {
 		return nil, fmt.Errorf("negative late block search depth %d: %w", f.LateBlockSearchDepth, ErrInvalidFunction)
 	}
+	if t.resolved().architecture == "wasm" {
+		// TODO(wasm step 4c): record the segments and run the emitter at Unit.
+		return nil, unsupportedf("a Stream on wasm")
+	}
 	if t.resolved().spec.Tier == TierBaseline {
 		s, err := newBaselineStream(t, f)
 		if err == nil && f.CheckSegments {

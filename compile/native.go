@@ -27,7 +27,7 @@ import (
 // architecturePointerBits is the pointer width of architecture: 32 bits on
 // 386, 64 elsewhere.
 func architecturePointerBits(architecture string) uint8 {
-	if architecture == "386" {
+	if architecture == "386" || architecture == "wasm" {
 		return 32
 	}
 	return 64

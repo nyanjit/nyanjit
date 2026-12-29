@@ -3426,20 +3426,25 @@ csel: a lead for if-conversion in the baseline engine.
   `v4` extensions, built (journal "eBPF regions, v4 and atomics (step
   3d)"); it adds `func (e *ByteAssembler) Atomic(i machine.Instruction)
   error` to `backend/target/ebpf`, the method `machine.Visit` encodes
-  `OpAtomic` through, which needs the user's approval. Step 4, the Wasm
+  `OpAtomic` through, approved by the user on 2026-12-29; 3d landed
+  2e0713b. Step 4, the Wasm
   target: 4a, `backend/target/wasm` (encoder, text form, policy, FORMS.md,
   relocations, module and object writer), landed (journal "WebAssembly
-  encoder and module writer"). Next: 4b, the emitter in `compile` (locals,
-  stackifier, per-block encoding); then 4c (FP, SIMD, softfloat FMA, data
-  symbols, shadow stack, indirect calls, `Stream`) and 4d (RegStackify,
-  size against wasmgen). Needs the user's approval, wanted by 4a and not
-  added: `func (a *ByteAssembler) Err() error` and the same on
-  `TextAssembler` (an assembler error is invisible to a program today);
-  `func (m *Module) Declare(name string, signature abi.Signature) error`
-  (`Object` needs an undefined callee's type for its import; today it is
-  the unexported `declare`); `func (op Opcode) String() string` and
-  `func (t ValType) String() string`; and `Policy.Barrier`, which the
-  native policies have. Open: check the interpreter against rbpf where cargo
+  encoder and module writer"). 4b, the emitter in `compile` (both tiers,
+  locals, stackifier, scalar FP, direct calls, multi-value), landed
+  (journal "The WebAssembly emitter (step 4b)").
+  Next: 4c (SIMD, softfloat FMA, data symbols and the math table, shadow
+  stack, indirect calls and table indices, `Stream`), and what 4b refuses
+  or leaves long: tail calls with `"tail-call"` (`return_call`), atomics as
+  plain accesses, `f64.min`/`max`/`neg`/`abs`/`copysign` for `FMin`, `FMax`
+  and the sign intrinsics (a selection form first), the rounding functions
+  natively (design section 3); and 4d (RegStackify, size against wasmgen,
+  the 10,000-arm scale test of section 4). Approved by the user on
+  2026-12-29, to add in 4c: `func (a *ByteAssembler) Err() error` and the
+  same on `TextAssembler`; `func (m *Module) Declare(name string, signature
+  abi.Signature) error`; `func (op Opcode) String() string` and `func (t
+  ValType) String() string`; and `func (Policy) Barrier(kind
+  machine.Barrier) machine.BarrierContract`. Open: check the interpreter against rbpf where cargo
   exists; run scenariofuzz programs on eBPF (the design's section 5).
 - [ ] eBPF engine code (3c), which `TierOptimized` now takes before SSA:
   the transit and cycle registers leave R6 and R7, not R6-R8, for values

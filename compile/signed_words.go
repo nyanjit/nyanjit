@@ -43,6 +43,10 @@ func signExtendsArgument(architecture string, bits uint8) bool {
 		return bits == 8 || bits == 16
 	case "ppc64le":
 		return bits == 8 || bits == 16 || bits == 32
+	case "wasm":
+		// A WordSigned word of up to 32 bits travels in an i32 extended by
+		// its kind (backend/target/wasm's canonical types).
+		return bits == 8 || bits == 16
 	}
 	return false
 }

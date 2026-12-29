@@ -34,7 +34,7 @@ func validateEmissionTarget(options compileOptions, kind emissionKind) error {
 func emissionCPU(options compileOptions, kind emissionKind) (abi.ResolvedCPU, error) {
 	architecture := targetArchitecture(options)
 	switch architecture {
-	case "amd64", "386", "arm64", "riscv64", "ppc64le", "loong64", "ebpf":
+	case "amd64", "386", "arm64", "riscv64", "ppc64le", "loong64", "ebpf", "wasm":
 	default:
 		return abi.ResolvedCPU{}, unsupportedf("unknown emission architecture %q", architecture)
 	}

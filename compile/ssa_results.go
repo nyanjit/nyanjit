@@ -83,7 +83,8 @@ func multiResultSource(p *ir.Program, facts *programFacts, options compileOption
 			return nil, nil, err
 		}
 	}
-	if extra == 0 && returnWords == 0 {
+	if extra == 0 && returnWords == 0 || arch == "wasm" {
+		// Wasm calls and returns take several results as multiple values.
 		return p, facts, nil
 	}
 	if arch == "386" {
@@ -301,6 +302,11 @@ func resultPhysical(target interface{ Architecture() string }, name string) (phy
 func callResultRegisters(target interface{ Architecture() string }, ins *ir.Instruction) ([]physReg, error) {
 	if target.Architecture() == "386" {
 		return nil, limitf("%d result words of a call on 386 in the SSA pipeline, which keeps one; the baseline engine lowers them", len(ins.Signature.Results))
+	}
+	if target.Architecture() == "wasm" {
+		// A Wasm call leaves its results on the stack, which the emitter
+		// takes for the mCallResults (wasm_emit.go).
+		return make([]physReg, len(ins.Signature.Results)-1), nil
 	}
 	flavor := abi.C
 	if ins.Op == ir.OpCallGo {

@@ -67,15 +67,21 @@ func (Policy) CanBinaryImmediate(operation op.Opcode, width uint8, _ uint64) boo
 	return false
 }
 
-// CanCountZeros reports clz and ctz, which count i32 and i64 values.
+// CanCountZeros reports clz and ctz at every width: they count i32 and i64
+// values, and an 8- or 16-bit value, zero-extended in an i32, takes an
+// adjustment (a subtraction, or a bit above it).
 func (Policy) CanCountZeros(operation op.Opcode, width uint8) bool {
-	return (operation == op.OpLeadingZeros || operation == op.OpTrailingZeros) && (width == 32 || width == 64)
+	return (operation == op.OpLeadingZeros || operation == op.OpTrailingZeros) &&
+		(width == 8 || width == 16 || width == 32 || width == 64)
 }
 
-// CanShiftBy reports shifts and rotations by a value at 32 and 64 bits.
-// Wasm takes the count modulo the width, so the emitter adds the IR's count
-// test to the shifts.
-func (Policy) CanShiftBy(width uint8) bool { return width == 32 || width == 64 }
+// CanShiftBy reports shifts and rotations by a value at every width. Wasm
+// takes the count modulo the width of an i32 or i64, so the emitter adds the
+// IR's count test to the shifts, and builds the 8- and 16-bit rotations from
+// two shifts.
+func (Policy) CanShiftBy(width uint8) bool {
+	return width == 8 || width == 16 || width == 32 || width == 64
+}
 
 func (Policy) CanMulHigh(uint8) bool           { return false }
 func (Policy) CanMulHighSigned(uint8) bool     { return false }
