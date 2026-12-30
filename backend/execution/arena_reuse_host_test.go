@@ -131,7 +131,9 @@ func TestArenaPageReuseWhileNeighboursRun(t *testing.T) {
 		defer runtime.UnlockOSThread()
 		for i := range rounds {
 			middle.Close()
-			k := uint16(100 + i%60000)
+			// returnBytes takes values below 2048 on every target (riscv64's
+			// addi immediate); consecutive rounds still differ.
+			k := uint16(100 + i%1900)
 			// Vary where the new code's instructions fall on the page too.
 			middle, err = returnTemplate(k, i%5, false).BindIn(a, nil)
 			if err != nil {

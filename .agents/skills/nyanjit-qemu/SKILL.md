@@ -43,8 +43,17 @@ QEMU_CPU=power8 NYANJIT_CPUS=14-19 .agents/skills/nyanjit-qemu/run.sh ppc64le x/
   - `todo-third-20261106/sysroot-loong64` and `sysroot-ppc64el`.
 
   All are under `.agents-workspace/tmp/`, which is scratch space: do not
-  delete these directories. If one is missing, `run.sh` says so; ask the user
-  rather than downloading.
+  delete these directories, even when cleaning up the rest of it. If one is
+  missing, `run.sh` says so; ask the user rather than downloading.
+- **Where they came from** (rebuilt 2026-12-31, after a cleanup deleted them):
+  - **QEMU:** Debian trixie's `qemu-user` 10.0.13 for arm64, with static
+    binaries, extracted with `dpkg-deb -x` into `qemu10/`. The host's QEMU
+    8.2.2 crashed inside QEMU on amd64 ("QEMU internal SIGSEGV").
+  - **Sysroots:** each is Debian's `libc6` extracted the same way (trixie
+    2.41 for amd64, i386, ppc64el and riscv64, and sid 2.44 for loong64),
+    plus `lib` and `lib64` links to `usr/lib` and `usr/lib64`.
+  - **Checks:** each package's SHA256 was compared with Debian's `Packages`
+    index, fetched over HTTPS from deb.debian.org.
 
 ## Rules
 - **One bound per job.** Do not wrap `run.sh` in another watchdog with the
