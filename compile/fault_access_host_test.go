@@ -11,6 +11,7 @@ import (
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/backend/execution"
 	"github.com/nyanjit/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/compile/testdata/faulthandler"
 	"github.com/nyanjit/nyanjit/ir"
 )
 
@@ -22,8 +23,9 @@ import (
 // with constants and the second from other slots, both through transit.
 func TestFaultAccessStubMoves(t *testing.T) {
 	requireForeign(t)
-	h := installTestFaultHandler(t)
-	mem, page, guard := faultPages(t)
+	h := faulthandler.Install(t)
+	defer h.Report(t)
+	mem, page, guard := faulthandler.Pages(t)
 	const live, params = 40, 80
 	native := abi.Word{Kind: abi.WordUnsigned, Bits: ir.NativeWidth}
 	word := abi.Word{Kind: abi.WordUnsigned, Bits: 64}
@@ -119,7 +121,7 @@ func TestFaultAccessStubMoves(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			remove := h.add(t, table, entryAddress)
+			remove := h.Add(t, table, entryAddress)
 			x := uint64(5)
 			good := x*3 + 1 // values[1], stored at page+16
 			for k := range live {
@@ -129,8 +131,12 @@ func TestFaultAccessStubMoves(t *testing.T) {
 				at     uintptr
 				expect uint64
 			}{{page + 16, good}, {guard, want(x, guard, true)}, {guard - 8, want(x, guard, false)}} {
+				before := h.Resumes()
 				if got, err := callFaultWords(code, c.at, x); err != nil || got != c.expect {
 					t.Errorf("%s at %#x: got %#x, %v; want %#x", name, c.at, got, err, c.expect)
+				}
+				if h.Resumes() != before {
+					h.Note(t, faulthandler.Guard, name)
 				}
 			}
 			_ = mem

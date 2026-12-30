@@ -16,6 +16,7 @@ import (
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/backend/execution"
 	"github.com/nyanjit/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/compile/testdata/faulthandler"
 	"github.com/nyanjit/nyanjit/instrument/irinterp"
 	"github.com/nyanjit/nyanjit/ir"
 )
@@ -28,8 +29,9 @@ import (
 func TestScenarioFaults(t *testing.T) {
 	requireForeign(t)
 
-	h := installTestFaultHandler(t)
-	mem, page, guard := faultPages(t)
+	h := faulthandler.Install(t)
+	defer h.Report(t)
+	mem, page, guard := faulthandler.Pages(t)
 	reset := func() {
 		for k := 0; k < 4096; k += 8 {
 			binary.LittleEndian.PutUint64(mem[k:], uint64(k)*0x0101010101010101^0x5a5a5a5a5a5a5a5a)
@@ -132,12 +134,12 @@ func TestScenarioFaults(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						remove := h.add(t, table, entry)
+						remove := h.Add(t, table, entry)
 						reset()
 						buf.reset()
-						before := h.resumes()
+						before := h.Resumes()
 						lo, hi, err := code.CallPair(execution.Words(uintptr(in[0]), uint32(in[1]), uint32(in[2]), uint32(in[3]), uint32(in[4]), uint32(in[5]))...)
-						resumed := h.resumes() - before
+						resumed := h.Resumes() - before
 						remove()
 						code.Close()
 						if err != nil {
@@ -147,6 +149,7 @@ func TestScenarioFaults(t *testing.T) {
 						// An access may lie in an earlier access's handler.
 						if resumed != 0 {
 							faulted++
+							h.Note(t, faulthandler.Guard, name)
 						} else {
 							completed++
 						}

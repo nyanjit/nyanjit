@@ -506,8 +506,15 @@ go -C backend test -c -tags nyanjit_no_fakecgo -o execution-nofakecgo.test ./exe
 ```
 
 Go's linker signs darwin/arm64 executables ad hoc, which is all macOS needs to
-run them; they need no files beside them. Each run is bounded with
-`-test.timeout` and `-test.parallel 4`, and selects its tests with `-test.run`.
+run them. They need no files beside them, but for two tests:
+`FuzzScopedVars` reads its seeds from `testdata/fuzz` under the working
+directory, so run varfuzz from a copy of that directory, and
+`TestScenarioCorpus` reads the wao SQLite corpus (out of git) that
+`NYANJIT_CORPUS` and `NYANJIT_CORPUS_WORLD` name, and skips without it.
+varfuzz's eBPF and Wasm tests run no host code, and `TestEBPFInterpreterCopy`
+reads the source tree, so skip them there (`-test.skip '^(TestEBPF|TestWasm)'`).
+Each run is bounded with `-test.timeout` and `-test.parallel 4`, and selects
+its tests with `-test.run`.
 The `nyanjit_no_fakecgo` builds cover the libSystem call path, where
 callbacks and Go-managed C calls return `ErrUnsupported`, so run only their
 own tests with them. A round's binaries go with their sha256 sums, command
@@ -520,7 +527,8 @@ goregister's module mirrors on a Mach-O executable, the fake cgo's threads
 started with libSystem's `pthread_create`, callbacks under Apple's stack
 argument packing, darwin's signal frames in the fault-table handler
 (`TestFaultAccess`, `TestFaultAccessAtomics`, `TestFaultAccessStubMoves`,
-`TestVarFaults`, `TestScenarioFaults`) and the host CPU profile from the
+`TestVarFaults`, `TestScenarioFaults`, which log the signal of every fault
+they resume) and the host CPU profile from the
 `hw.optional` sysctls (`TestHostProfileDarwin`). A probe signed with the
 hardened runtime (`codesign --options runtime`) ran with the
 `com.apple.security.cs.allow-unsigned-executable-memory` entitlement. Without

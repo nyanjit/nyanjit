@@ -13,6 +13,7 @@ import (
 	"unsafe"
 
 	"github.com/nyanjit/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/compile/testdata/faulthandler"
 	"github.com/nyanjit/nyanjit/ir"
 )
 
@@ -199,7 +200,8 @@ func faultAtomicWord(mem []byte, off uintptr, bits uint8) uint64 {
 // completes.
 func TestFaultAccessAtomics(t *testing.T) {
 	requireForeign(t)
-	h := installTestFaultHandler(t)
+	h := faulthandler.Install(t)
+	defer h.Report(t)
 	mem, rw, ro, none := faultAtomicPages(t)
 	for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
 		target, err := compile.NewTarget(compile.TargetSpec{Tier: tier})
@@ -226,7 +228,7 @@ func TestFaultAccessAtomics(t *testing.T) {
 // faultAtomicRun lowers and runs one case of TestFaultAccessAtomics. Each
 // run passes the word at the access's address as compare-and-swap's
 // expected value, so compare-and-swap stores wherever it may.
-func faultAtomicRun(t *testing.T, h *testFaultHandler, target compile.Target, f compile.Func, stream bool, name string,
+func faultAtomicRun(t *testing.T, h *faulthandler.Handler, target compile.Target, f compile.Func, stream bool, name string,
 	op ir.Opcode, bits uint8, order ir.MemoryOrder, pressure bool, mem []byte, rw, ro, none uintptr) {
 	t.Helper()
 	const a = 0x1234567890abcdef
@@ -254,7 +256,7 @@ func faultAtomicRun(t *testing.T, h *testFaultHandler, target compile.Target, f 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer h.add(t, table, entry)()
+	defer h.Add(t, table, entry)()
 	// The continuation's sum of the live values, and the handler's result,
 	// for the address p.
 	live := func(p, cv uint64) (s uint64) {
@@ -297,10 +299,10 @@ func faultAtomicRun(t *testing.T, h *testFaultHandler, target compile.Target, f 
 			old = faultAtomicWord(mem, run.at-rw+off, bits)
 		}
 		cv := old
-		before := h.resumes()
+		before := h.Resumes()
 		p := uint64(run.at + off)
 		got, err := callFault(code, []uint64{p, a, cv})
-		resumed := h.resumes() - before
+		resumed := h.Resumes() - before
 		result, stored := faultAtomicApply(op, bits, old, x, cv)
 		faults := !run.readable || !run.writable && op != ir.OpAtomicLoad
 		want := x + live(p, cv)
@@ -316,7 +318,14 @@ func faultAtomicRun(t *testing.T, h *testFaultHandler, target compile.Target, f 
 		if faults != (resumed == 1) || resumed > 1 {
 			t.Errorf("%s on %s: %d resumes, faulting %v", name, run.page, resumed, faults)
 		}
-		if got := uint64(h.lastAddress()); faults && got != p && (got != p&^3 || !faultWordAddress()) {
+		if faults && resumed == 1 {
+			kind := faulthandler.Guard
+			if run.readable {
+				kind = faulthandler.ReadOnly
+			}
+			h.Note(t, kind, name+" on "+run.page)
+		}
+		if got := uint64(h.LastAddress()); faults && got != p && (got != p&^3 || !faultWordAddress()) {
 			t.Errorf("%s on %s: fault address %#x, want %#x", name, run.page, got, p)
 		}
 		if run.readable {
@@ -334,13 +343,14 @@ func faultAtomicRun(t *testing.T, h *testFaultHandler, target compile.Target, f 
 	old := faultAtomicWord(mem, ro-rw+off, bits)
 	cv := old ^ 1
 	p := uint64(ro + off)
-	before := h.resumes()
+	before := h.Resumes()
 	got, err := callFault(code, []uint64{p, a, cv})
-	resumed := h.resumes() - before
+	resumed := h.Resumes() - before
 	want := x + live(p, cv) + old
 	x86 := runtime.GOARCH == "amd64" || runtime.GOARCH == "386"
 	if resumed == 1 {
 		want = handled(p, cv)
+		h.Note(t, faulthandler.ReadOnly, name+" on ro, comparison failing")
 	}
 	if err != nil || got != want || resumed > 1 || x86 && resumed != 1 {
 		t.Errorf("%s on ro, comparison failing: got %#x, %v, %d resumes; want %#x", name, got, err, resumed, want)

@@ -12,6 +12,7 @@ import (
 
 	"github.com/nyanjit/nyanjit/backend/execution"
 	"github.com/nyanjit/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/compile/testdata/faulthandler"
 	"github.com/nyanjit/nyanjit/instrument/irinterp"
 	"github.com/nyanjit/nyanjit/ir"
 )
@@ -26,8 +27,9 @@ import (
 func TestVarFaults(t *testing.T) {
 	requireForeign(t)
 
-	h := installTestFaultHandler(t)
-	mem, page, guard := faultPages(t)
+	h := faulthandler.Install(t)
+	defer h.Report(t)
+	mem, page, guard := faulthandler.Pages(t)
 	reset := func() {
 		for k := 0; k < 4096; k += 8 {
 			binary.LittleEndian.PutUint64(mem[k:], uint64(k)*0x0101010101010101^0xa5a5a5a5a5a5a5a5)
@@ -129,11 +131,11 @@ func TestVarFaults(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						remove := h.add(t, table, entry)
+						remove := h.Add(t, table, entry)
 						reset()
-						before := h.resumes()
+						before := h.Resumes()
 						lo, hi, err := code.CallPair(execution.Words(params[0], uint32(params[1]), uintptr(params[2]))...)
-						resumed := h.resumes() - before
+						resumed := h.Resumes() - before
 						remove()
 						code.Close()
 						if err != nil {
@@ -142,6 +144,7 @@ func TestVarFaults(t *testing.T) {
 						}
 						if resumed != 0 {
 							faulted++
+							h.Note(t, faulthandler.Guard, name)
 						} else {
 							completed++
 						}

@@ -16,11 +16,12 @@ import (
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/backend/execution"
 	"github.com/nyanjit/nyanjit/compile"
+	"github.com/nyanjit/nyanjit/compile/testdata/faulthandler"
 	"github.com/nyanjit/nyanjit/ir"
 )
 
 // Faulting accesses resumed by the test signal handler
-// (fault_handler_host_test.go), on every target: each case runs on an
+// (compile/testdata/faulthandler), on every target: each case runs on an
 // accessible address and on one whose access faults, at both tiers, in
 // several contexts, sealed and streamed.
 
@@ -472,8 +473,9 @@ func lowerFaultCase(target compile.Target, f compile.Func, c *faultCase, stream 
 func TestFaultAccess(t *testing.T) {
 	requireForeign(t)
 
-	h := installTestFaultHandler(t)
-	mem, page, guard := faultPages(t)
+	h := faulthandler.Install(t)
+	defer h.Report(t)
+	mem, page, guard := faulthandler.Pages(t)
 	var loadCode *execution.Code
 	var loadRemove func()
 	for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
@@ -515,13 +517,13 @@ func TestFaultAccess(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					remove := h.add(t, table, entry)
+					remove := h.Add(t, table, entry)
 					for _, good := range []bool{true, false} {
 						resetFaultPage(mem)
 						args := c.args(good, page, guard)
-						before := h.resumes()
+						before := h.Resumes()
 						got, err := callFault(code, args)
-						resumed := h.resumes() - before
+						resumed := h.Resumes() - before
 						if want := c.want(good, args, page, guard); err != nil || got != want {
 							t.Errorf("%s(good %v) = %#x, %v; want %#x", name, good, got, err, want)
 						}
@@ -530,8 +532,11 @@ func TestFaultAccess(t *testing.T) {
 							t.Errorf("%s: %d resumes on the accessible address", name, resumed)
 						case !good && resumed != 1:
 							t.Errorf("%s: %d resumes on the faulting address", name, resumed)
-						case !good && c.address != nil && uintptr(h.lastAddress()) != c.address(page, guard):
-							t.Errorf("%s: fault address %#x, want %#x", name, h.lastAddress(), c.address(page, guard))
+						case !good && c.address != nil && uintptr(h.LastAddress()) != c.address(page, guard):
+							t.Errorf("%s: fault address %#x, want %#x", name, h.LastAddress(), c.address(page, guard))
+						}
+						if !good && resumed == 1 {
+							h.Note(t, faulthandler.Guard, name)
 						}
 					}
 					if c.name == "load" && tier == compile.TierBaseline && fi == 1 && !stream {

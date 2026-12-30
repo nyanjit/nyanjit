@@ -17184,3 +17184,38 @@ Two open Wasm items (TODO "Open for Wasm"; design section 14 has the decisions i
   - Every exit restores the entry stack pointer, tail calls included (`leaveFrame` before `return_call`).
   - The realigned base keeps `fp + frame <= entry`.
   - `(fp + at) & -m` equals `fp + (at & -m)` modulo 2^32 once fp is m-aligned, so a wrapped constant folds correctly.
+
+## 2026-12-30 — darwin follow-ups (round 4)
+
+Three items of TODO "2026-12-30 — darwin/arm64 port", built by a subagent in a scratch tree of 834475d (`.agents-workspace/tmp/darwin-4`), not yet run on a Mac. Tests and docs only: no production Go or assembly changed, and no exported identifier added outside `testdata`.
+
+- **One reference handler (item: the four copies):** the twelve files (`fault_handler_host_test.go`, `fault_signal_linux_test.go`, `fault_signal_darwin_test.go` in integration, compile, compile/scenariofuzz and compile/varfuzz) became one test-support package, `compile/testdata/faulthandler` (`handler.go`, `signal_linux.go`, `signal_darwin_arm64.go`), as `compile/testdata/dlprobe` is. No import cycle: compile's user is the external `compile_test` package, and the package imports only builder, compile, ir, backend/abi, backend/execution and dlprobe. Its names (`Install`, `Handler`, `Add`, `Resumes`, `LastAddress`, `LastSignal`, `Caught`, `Note`, `Report`, `Pages`, `Expected`, `Guard`, `ReadOnly`, `SignalName`) are exported inside `testdata` only. Under `testdata` it is outside `./...`, so vet names it. Rejected: a shared helper in a production package (new API) or in a package outside `testdata` (it would join the public package list).
+- **The signal of each fault (item: SIGBUS or SIGSEGV):** the table's header grew from three words to six: the last fault's signal (the low 32 bits of the handler's first argument, a C int) and the resumes of each hooked signal, each per-signal handler code counting into its own word. Tests call `h.Note(t, kind, name)` after each fault they cause (`Guard`, or `ReadOnly` for the atomic tests' read-only page) and `defer h.Report(t)`, which logs "fault signals on GOOS/GOARCH: guard page: SIGSEGV (11) N; read-only page: ...; resumes since install: ...". `Expected` is SIGSEGV for both kinds on Linux, so a different signal fails the test there; on darwin it is 0, so the Mac's logs record the signal and nothing is required. The header counters use plain loads and stores, so TestFaultAccess's eight concurrent goroutines can lose counts (riscv64 under QEMU: 16,129 resumes for 16,132 faults); nothing asserts on them.
+  - **Linux, observed:** SIGSEGV for every fault, guard and read-only, on arm64 natively and on amd64, 386, riscv64, loong64 and ppc64le under QEMU (integration's two fault tests on all six; compile, varfuzz and scenariofuzz on arm64 and amd64). SIGBUS: 0. Documented in `docs/fault-tables.md`, with a marked placeholder for darwin ("Which signal"); the darwin "Installing" item's statement that a guard page raises SIGBUS was never checked and is now labelled an expectation there.
+  - **Mutation:** `Expected` returning SIGBUS on Linux fails TestFaultAccess with "a fault on a guard page raised SIGSEGV (11), want SIGBUS (7)".
+- **varfuzz and scenariofuzz on darwin (item: their other tests):** chosen for the Mac: all of varfuzz but `TestEBPF*` and `TestWasm*`, which lower for eBPF and Wasm and run in Go interpreters, rbpf (cargo) or node, so no host code (and `TestEBPFInterpreterCopy` reads `../../backend/target/ebpf/vm_test.go`); all of scenariofuzz (`TestCrossBuild` is Linux-only and not built). Files beside the binary: varfuzz's `testdata/fuzz/FuzzScopedVars` seeds (read from the working directory; the legacy corpus is embedded) and, for `TestScenarioCorpus`, the wao SQLite corpus `sql-amd64-v1.jsonl.gz` and `sql-world.json` from `.agents-workspace/tmp/test-scenarios-20261113/corpus/`, which passes whole at HEAD on Linux arm64 (1,403 functions, 5,508 native runs, 0 mismatches, 9 s). The frame oracle (49 s) and its SSA child (36 s) get one run each; two runs widen the generators within the 2-minute bound (`NYANJIT_VAR_SWEEP=4096 NYANJIT_VAR_FAULT_SWEEP=512`; `SCENARIO_SEEDS=0:64 SCENARIO_FAULT_SEEDS=0:20 SCENARIO_KNOWN_SEEDS=0:200`). All nine runs pass on Linux arm64 from the same directory layout, with Linux binaries.
+- **Found while sizing the runs** (TODO): `TestScenarioFaults` with `SCENARIO_FAULT_SEEDS=0:64` fails 7 shape-21 programs (seeds 20, 21, 26, 42, 43, 49, 63) at both tiers, hardened or not, the same set on arm64 and on amd64 under QEMU, and on the pristine 834475d tree too. The default seeds (0:6) never reach them, so no gate caught it. Not investigated.
+- **Gates:** darwin/arm64 vet and build of both modules, with and without `nyanjit_no_fakecgo`, and vet of `compile/testdata/faulthandler`; Linux vet of the changed packages and the new one for arm64, amd64, 386, riscv64, loong64 and ppc64le; `go test ./integration/ ./compile/ ./compile/varfuzz/ ./compile/scenariofuzz/` passes; under QEMU the fault tests of integration (five targets), and of compile, varfuzz and scenariofuzz (amd64) pass.
+- darwin test binaries, the run script and the files beside them are in `.agents-workspace/tmp/darwin-4-bin/RUN.md`.
+
+## 2026-12-30 — darwin round 4 on the Mac
+
+NyanVM ran round 4 (`.agents-workspace/tmp/darwin-4-bin/RUN.md`) on the M1 Max, after checking the sums. The logs are in `.agents-workspace/tmp/darwin-4-logs/`.
+
+- **Signals:**
+  - Every fault was `SIGBUS`, both guard pages and stores to read-only pages, and `SIGSEGV` never appeared. That is Linux's `SIGSEGV` reversed.
+  - Run 1 alone resumed 150 and 960 guard-page faults and 864 read-only ones.
+  - `docs/fault-tables.md` records it.
+- **Runs 1-8 pass.** That includes varfuzz without its eBPF and Wasm tests, the scenariofuzz corpus (1,403 functions, 0 mismatches) and the frame oracle (0 failures in every target and tier).
+  - Run 4 took 65 s where Linux takes 5 s.
+- **Run 9 timed out once:** "test timed out after 2m0s" came at 281 s by the wall clock. Its three repeats passed, in 85, 13 and 27 s.
+- **Cause of the slowness: async preemption.** NyanVM timed the slow pair, `TestScenarioTraceGoManaged` and `TestScenarioFaults`, three times each way:
+
+  | build | time | signals |
+  |---|---|---|
+  | `GODEBUG=asyncpreemptoff=1` | 2.4-3.1 s | 1,560, the faults themselves |
+  | default | 15-150 s | 81,276-790,902, about 5,300 a second, at one busy core |
+
+  - `sample` put nearly all the busy time in `runtime.findfunc`. findfunc walks the module list, which gains a module for every registered Go-managed code.
+  - On Linux (Cortex-X925, 4 cores, a loaded host) the same pair takes 6.3-7.0 s with or without preemption.
+- **Not investigated:** why darwin's preemption attempts come so often, and what goregister should do about it (TODO). It does not affect Foreign code such as NyanVM's.
