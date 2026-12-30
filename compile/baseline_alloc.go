@@ -2983,6 +2983,12 @@ func (e *baselineEngine) bitTest(p *bPred, blk *bBlock) bool {
 	if bits.OnesCount64(mask) != 1 {
 		return false
 	}
+	if mask == 1 && x >= blk.first && x < blk.end && e.recs[x].op == ir.OpFCompare {
+		// An FP compare is 0 or 1, so its bit 0 is the compare itself: the
+		// leaf tests it against zero, which deferCompares can fuse.
+		p.value, p.withValue, p.imm = x, false, 0
+		return true
+	}
 	p.value, p.bit, p.withValue, p.imm = x, uint8(bits.TrailingZeros64(mask))+1, false, 0
 	return true
 }

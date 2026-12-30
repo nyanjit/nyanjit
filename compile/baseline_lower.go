@@ -1577,7 +1577,8 @@ func (e *baselineEngine) deferCompares(b int32) {
 			continue
 		}
 		v := p.value
-		if p.withValue || p.imm != 0 || p.cond != ir.BranchNotEqual && p.cond != ir.BranchEqual || v < blk.first || v >= blk.end {
+		// A bit, sign or word test reads v's register (branchCompare).
+		if p.withValue || p.imm != 0 || p.bit != 0 || p.signBits != 0 || p.word || p.flagOnly || p.cond != ir.BranchNotEqual && p.cond != ir.BranchEqual || v < blk.first || v >= blk.end {
 			continue
 		}
 		r := &e.recs[v]
