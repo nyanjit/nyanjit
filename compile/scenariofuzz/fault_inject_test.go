@@ -30,6 +30,9 @@ type faultInjector struct {
 	rng         *rand.Rand
 	good, guard uint64
 	sites       []faultSite
+	// addressed marks, for the current injection, the values and Vars that
+	// carry a frame-chosen address (addresses).
+	addressed, addressedVars []bool
 }
 
 // faultFaults reports whether an access of bytes at address touches the
@@ -152,7 +155,7 @@ func (f *faultInjector) scoped(q int) bool {
 // usable reports whether value id may feed the handler's hash.
 func (f *faultInjector) usable(id int) bool {
 	ins := &f.p.Instructions[id]
-	if !ins.Op.ProducesValue() || ins.Op == ir.OpScopeEnter || ins.Op == ir.OpScopeLeave {
+	if f.addressed[id] || !ins.Op.ProducesValue() || ins.Op == ir.OpScopeEnter || ins.Op == ir.OpScopeLeave {
 		return false
 	}
 	if (ins.Op == ir.OpCallC || ins.Op == ir.OpCallGo) && ins.Signature != nil && len(ins.Signature.Results) == 0 {
@@ -162,9 +165,105 @@ func (f *faultInjector) usable(id int) bool {
 	return t.Kind == ir.ScalarKind && (t.LaneBits <= 64 || t == ir.Native())
 }
 
+// addresses marks the values that carry an address the compiled frame
+// chooses (a stack area's, the frame's or the return address) through
+// arithmetic, Vars or label edges, and the Vars set from one. The
+// interpreter's stack areas are host buffers, not the native frame, so a
+// handler hash of such a value would compare two unrelated numbers. A load
+// yields data, not its address; an address stored to memory and loaded back
+// is not followed, and the scenario shapes store none.
+func (f *faultInjector) addresses() {
+	p := f.p
+	marked := make([]bool, len(p.Instructions))
+	vars := make([]bool, len(p.Variables))
+	labels := make([]bool, len(p.Control.Labels))
+	// heads[k] are the labels bound just before instruction k's segment.
+	heads := make([][]int, len(p.Instructions))
+	var bound []int
+	for _, s := range p.Control.Steps {
+		if s.IsLabel {
+			bound = append(bound, s.Label)
+			continue
+		}
+		for k := s.Start; k < s.End; k++ {
+			heads[k] = bound
+		}
+		bound = nil
+	}
+	carries := func(ids []int) bool {
+		for _, id := range ids {
+			if id >= 0 && id < len(marked) && marked[id] {
+				return true
+			}
+		}
+		return false
+	}
+	var buffer [4]int
+	for changed := true; changed; {
+		changed = false
+		mark := func(m *bool) {
+			if !*m {
+				*m, changed = true, true
+			}
+		}
+		for v, decl := range p.Variables {
+			if carries(decl.Initial) {
+				mark(&vars[v])
+			}
+		}
+		for k := range p.Instructions {
+			ins := &p.Instructions[k]
+			switch ins.Op {
+			case ir.OpStackAddress, ir.OpFrameAddress, ir.OpReturnAddress:
+				mark(&marked[k])
+			case ir.OpGet:
+				if vars[ins.Variable] {
+					mark(&marked[k])
+				}
+			case ir.OpSet:
+				if marked[ins.A] {
+					mark(&vars[ins.Variable])
+				}
+			case ir.OpLabelParam:
+				for _, l := range heads[k] {
+					if labels[l] {
+						mark(&marked[k])
+					}
+				}
+			case ir.OpLoad8, ir.OpLoad16, ir.OpLoad32, ir.OpLoad64, ir.OpVLoad, ir.OpAtomicLoad, ir.OpAtomicAdd, ir.OpAtomicAnd,
+				ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap:
+			default:
+				if carries(ins.InputsInto(buffer[:0])) {
+					mark(&marked[k])
+				}
+			}
+		}
+		for _, s := range p.Control.Steps {
+			switch {
+			case s.IsLabel:
+			case s.Term == ir.TermSwitch:
+				if carries(s.Args) {
+					for _, l := range s.Cases {
+						mark(&labels[l])
+					}
+				}
+			case s.Term == ir.TermJump || s.Term == ir.TermBranch || s.Term == ir.TermAccess:
+				if carries(s.Args) {
+					mark(&labels[s.To])
+				}
+				if s.Term != ir.TermJump && carries(s.OtherArgs) {
+					mark(&labels[s.Other])
+				}
+			}
+		}
+	}
+	f.addressed, f.addressedVars = marked, vars
+}
+
 // inject inserts an access at position q of step's segment.
 func (f *faultInjector) inject(step, q int, returns []ir.Type) {
 	p := f.p
+	f.addresses()
 	seg := p.Control.Steps[step]
 	// Values for the handler: entry parameters, values of the segment
 	// before q, root Vars declared in the entry segment or before q here.
@@ -188,7 +287,7 @@ func (f *faultInjector) inject(step, q int, returns []ir.Type) {
 	}
 	var vars []int
 	for v, decl := range p.Variables {
-		if decl.Immutable || decl.Region != 0 || decl.Type.Kind != ir.ScalarKind || decl.Type.LaneBits > 64 && decl.Type != ir.Native() {
+		if f.addressedVars[v] || decl.Immutable || decl.Region != 0 || decl.Type.Kind != ir.ScalarKind || decl.Type.LaneBits > 64 && decl.Type != ir.Native() {
 			continue
 		}
 		if d := decl.Declaration; d >= p.Control.Steps[entry].Start && d < p.Control.Steps[entry].End && (step != entry || d < q) || d >= seg.Start && d < q {

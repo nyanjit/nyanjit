@@ -3390,6 +3390,18 @@ csel: a lead for if-conversion in the baseline engine.
   already cross-builds every package; the ad-hoc gate scripts of this
   session ran compile and varfuzz only. nyanjit-qemu's SKILL.md now lists
   the packages a gate runs.
+- [x] `SCENARIO_FAULT_SEEDS=0:64` failed shape 21 (seeds 20, 21, 26, 42,
+  43, 49, 63; 19 of 256). Closed 2026-12-30: an oracle bug, the code was
+  right. The fault injector hashed the stack slot's address into the
+  handler's result, and irinterp's stack areas are host buffers. It now
+  skips values and Vars that carry a frame-chosen address;
+  `TestFaultInjectFrameAddresses` covers it, and 0:256 passes (journal
+  "scenariofuzz shape 21 fault results").
+- [ ] The fault injector does not follow an address stored to memory and
+  loaded back; no shape stores one today. A shape that does needs that
+  rule, or its handlers will hash a frame address again.
+- [ ] The default `SCENARIO_FAULT_SEEDS` (0:6) did not reach the failing
+  seeds. Consider a wider range in the review rounds' fault step.
 
 
 ## 2026-12-29 — Frameless tails, WebAssembly and eBPF, software floating point
