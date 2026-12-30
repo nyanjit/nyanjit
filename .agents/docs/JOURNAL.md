@@ -17271,3 +17271,45 @@ This finishes the prototype from the entry above so it can land. No API change.
 - **Regression test:** `TestFaultInjectFrameAddresses` reduces shape 21 to the slot, `addr+4` in a root Var and the loads back, injected over 32 seeds and run at both tiers. Threshold: one address value in the hash fails; a handler that hashes none passes. With the fix reverted 14 of 32 seeds fail (28 rows). Planted neighbours: marking only the root address ops (no propagation) fails 23 of 32 (and `TestScenarioFaults` 0:64 still fails one seed); dropping the Var filter fails 20 of 32 (and `TestScenarioFaults` 0:64 does not notice, as no shape keeps an address in a Var).
 - **Test layers:** the default seed range (0:6) missed it; shape 21's seeds 0-19 pass, and the address reaches a faulting handler's pool in about 7% of shape-21 seeds. Only a widened `SCENARIO_FAULT_SEEDS` caught it. No compiler test was involved: the listing differential (jitbench kernels at 64 and 32 bits, bound and unbound, and varfuzz 0:3000, six targets, both tiers) is byte-identical, as the change touches only test files.
 - **Landing:** round 4 had replaced the per-package handler with `compile/testdata/faulthandler` (62d225a), so the regression test now uses `faulthandler.Install`, `Pages`, `Add`, `Resumes` and `Note`. With the fix it passes, and its fault signals line reads "SIGSEGV (11) 40" on linux/arm64. With the original injector it still fails 14 of 32 seeds. `go test ./compile/scenariofuzz/` and `SCENARIO_FAULT_SEEDS=0:256` pass in the main tree, and vet passes for all six targets and darwin.
+
+## 2026-12-30 — darwin preemption with registered modules
+
+Round 4 found scenariofuzz's `TestScenarioTraceGoManaged` and `TestScenarioFaults` taking 15-150 s on the M1 Max with async preemption on, and 2.4-3.1 s without it. A subagent investigated: its report and probes are in `.agents-workspace/tmp/preempt-inv/REPORT.md` and `preempt-inv-work/`. NyanVM ran round 5, whose logs are in `.agents-workspace/tmp/darwin-5-logs/`.
+
+- **Mechanism (go1.27.4):**
+  - `findmoduledatap` finds a PC in the executable at the first module, and walks every module for any other PC.
+  - goregister links one runtime module per Go-managed bind and never unlinks it. The pair registers 2,560.
+  - `sighandler` looks up the PC: `isAbortPC`, plus `isAsyncSafePoint` for a preemption. A signal landing in generated code, or outside Go (libSystem on darwin, where the runtime's locks, sleeps, clock and `madvise` are libSystem calls), therefore walks all of them.
+  - Generated code is never async-safe, so the runtime signals it again and again.
+- **Linux numbers:**
+  - findfunc for a PC outside the executable costs 13-14 µs warm and 45-72 µs cold at 2,561 modules, against 32 ns for executable PCs.
+  - Signals land 99.6% in Go text. The pair takes 6-7 s either way, with occasional bursts in the vDSO.
+- **darwin numbers (round 5, sighandler time per signal):**
+
+  | run | modules | per signal |
+  |---|---|---|
+  | faults only | 0 | 469 ns |
+  | managed phase | 640 | 7.5 µs |
+  | managed phase | 1,280 | 88 µs |
+  | both phases (HEAD) | 2,560 | 463 µs |
+
+  - The cost grows much faster than the module count, consistent with one 16 KiB mapping per mirror defeating the TLB and caches on the walk.
+  - At 2,560 modules, 128,943 of 166,514 signals landed in registered modules and 36,078 outside Go. sighandler took 77.1 s, 49.4 s of it walking modules.
+  - Once a handler takes about as long as the signal interval, the goroutine barely leaves the generated code and is signalled again there. `suspendG` sent only 721 of the 593,289 `preemptM` calls.
+- **Fix landed: packed mirrors.** goregister carves moduledata mirrors from shared 256 KiB anonymous mappings instead of one mapping each. A mirror the runtime never saw goes back to a free list; published mirrors are never unmapped, as before. No API change.
+
+  | measure | before | after |
+  |---|---|---|
+  | darwin, per signal | 463 µs | 14.6 µs |
+  | darwin, managed phase | 78.9 s | 1.46 s |
+  | darwin, the pair without the probe | 61-74 s | 2 s |
+  | Linux, findfunc at 2,561 modules (warm / cold) | 13.6-14.2 / 45-47 µs | 4.2-4.4 / 18 µs |
+  | Linux, the pair | 1,853 ms | 1,694 ms |
+
+- **Not landed:** unlinking closed codes' modules (round 5 run 7: 1.12 s and 0.3 µs per signal) needs new API; recorded in TODO. Rejected:
+  - a sentinel module over libSystem, because C faults would get `sigpanic`;
+  - making generated code async-safe by default, a large compiler change for a lookup that still happens first.
+- **Gates (Linux):**
+  - `go -C backend vet ./goregister/` on all six targets and darwin;
+  - `go -C backend test ./...`, `go test ./compile/ ./compile/scenariofuzz/ ./integration/`.
+  - Not run: QEMU, because the QEMU 10 binaries and sysroots were deleted in the 2026-12-30 temp cleanup. The riscv64/loong64-only test changed only by an unused import.

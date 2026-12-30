@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"reflect"
-	"syscall"
 	"testing"
 	"unsafe"
 )
@@ -21,7 +20,7 @@ func asyncModule(t *testing.T, layout runtimeLayout, code []byte, frames []Frame
 	}
 	defer func() {
 		m.pinner.Unpin()
-		_ = syscall.Munmap(m.storage)
+		freeModuleStorage(m.storage)
 	}()
 	hdr := (*jitPCHeader)(unsafe.Pointer(&m.metadata[0]))
 	pcln := m.metadata[hdr.pclnOffset:]

@@ -5,7 +5,6 @@ package goregister
 import (
 	"errors"
 	"runtime"
-	"syscall"
 	"testing"
 )
 
@@ -29,9 +28,7 @@ func TestLP64ManagedFrameBoundary(t *testing.T) {
 				t.Fatalf("frame %d: %v", size, err)
 			}
 			m.pinner.Unpin()
-			if err := syscall.Munmap(m.storage); err != nil {
-				t.Fatal(err)
-			}
+			freeModuleStorage(m.storage)
 		}
 	}
 }

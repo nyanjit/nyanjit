@@ -158,6 +158,54 @@ func IsRegisteredPC(pc uintptr) bool {
 
 var jitEmptyGCProg = [1]byte{0}
 
+// moduleSlabBytes is the size of each mapping that moduledata mirrors are
+// carved from.
+const moduleSlabBytes = 256 << 10
+
+// moduleSlab packs the moduledata mirrors into shared anonymous mappings,
+// outside the Go heap, in registration order. The runtime's findmoduledatap
+// walks the module list on every lookup of a PC outside the executable,
+// which includes every signal that lands outside Go code, and visits each
+// mirror's text bounds and next pointer: packed, the walk crosses a few
+// pages instead of one page per module. Mirrors are never unmapped.
+var moduleSlab struct {
+	sync.Mutex
+	chunk []byte
+	free  [][]byte // mirrors returned before publication
+}
+
+// allocModuleStorage returns zeroed storage for one moduledata mirror.
+func allocModuleStorage(size int) ([]byte, error) {
+	moduleSlab.Lock()
+	defer moduleSlab.Unlock()
+	size = (size + 63) &^ 63
+	for i, b := range moduleSlab.free {
+		if len(b) == size {
+			moduleSlab.free = append(moduleSlab.free[:i], moduleSlab.free[i+1:]...)
+			clear(b)
+			return b, nil
+		}
+	}
+	if len(moduleSlab.chunk) < size {
+		chunk, err := syscall.Mmap(-1, 0, max(moduleSlabBytes, size),
+			syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_PRIVATE|syscall.MAP_ANON)
+		if err != nil {
+			return nil, err
+		}
+		moduleSlab.chunk = chunk
+	}
+	b := moduleSlab.chunk[:size:size]
+	moduleSlab.chunk = moduleSlab.chunk[size:]
+	return b, nil
+}
+
+// freeModuleStorage takes back a mirror the runtime never saw.
+func freeModuleStorage(b []byte) {
+	moduleSlab.Lock()
+	moduleSlab.free = append(moduleSlab.free, b)
+	moduleSlab.Unlock()
+}
+
 type runtimeLayout uint8
 
 const (
@@ -550,8 +598,7 @@ func newJITModule(layout runtimeLayout, code []byte, frames []Frame) (*jitRegist
 	if layout == layout127 {
 		moduleBytes = int(unsafe.Sizeof(jitModuleData127{}))
 	}
-	storage, err := syscall.Mmap(-1, 0, moduleBytes,
-		syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_PRIVATE|syscall.MAP_ANON)
+	storage, err := allocModuleStorage(moduleBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -587,7 +634,7 @@ func newJITModule(layout runtimeLayout, code []byte, frames []Frame) (*jitRegist
 			pluginpath: name, modulename: name,
 		}
 	default:
-		_ = syscall.Munmap(storage)
+		freeModuleStorage(storage)
 		return nil, ErrUnsupported
 	}
 	retained := &jitRegisteredModule{module: module, layout: layout, storage: storage, code: code, metadata: metadata, lookup: buckets, funcdata: funcdata, name: name}
@@ -622,7 +669,7 @@ func Register(code []byte, frames []Frame) (linked bool, err error) {
 	}
 	if !validRuntimeAnchor(layout, jitLastModule) {
 		retained.pinner.Unpin()
-		_ = syscall.Munmap(retained.storage)
+		freeModuleStorage(retained.storage)
 		return false, ErrUnsupported
 	}
 	// plugin.lastmoduleinit uses inclusive text endpoints. Reject touching
@@ -634,7 +681,7 @@ func Register(code []byte, frames []Frame) (linked bool, err error) {
 		oldEnd := oldStart + uintptr(len(previous.code))
 		if start <= oldEnd && oldStart <= end {
 			retained.pinner.Unpin()
-			_ = syscall.Munmap(retained.storage)
+			freeModuleStorage(retained.storage)
 			return false, fmt.Errorf("registered text [%#x,%#x] touches [%#x,%#x]: %w", start, end, oldStart, oldEnd, ErrInvalidFrame)
 		}
 	}

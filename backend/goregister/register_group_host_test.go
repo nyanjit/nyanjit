@@ -143,9 +143,7 @@ func TestSplittableFrameBounds(t *testing.T) {
 		}
 		if m != nil {
 			m.pinner.Unpin()
-			if err := syscall.Munmap(m.storage); err != nil {
-				t.Fatal(err)
-			}
+			freeModuleStorage(m.storage)
 		}
 	}
 }
