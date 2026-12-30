@@ -1064,7 +1064,7 @@ func (u *baselineUnit) templateFor(view abi.Report) (*execution.Template, error)
 // tier, and it scalarizes vectors as TierBaseline does.
 func lowerBaseline(t Target, program ir.Input, f Func, scalarize bool) (u *Unit, checkpoints bool, err error) {
 	if len(f.Constants) != 0 {
-		bound, err := bindSymbols(program, f.Constants, architecturePointerBits(t.resolved().architecture), f.MathNaN)
+		bound, err := bindSymbols(program, f.Constants, architecturePointerBits(t.resolved().architecture), f.MathNaN, nil)
 		if err != nil {
 			return nil, false, err
 		}

@@ -285,13 +285,16 @@ func appendMathGuard(out *ir.Program, args []int, bits uint8) {
 }
 
 // expandMathSource runs on an owned, validated program. Compute boundaries
-// before rewriting uses so even a non-layout-order edge maps correctly.
-func expandMathSource(p *ir.Program, mode MathNaN) error {
+// before rewriting uses so even a non-layout-order edge maps correctly. A
+// call native selects whole (floatIntrinsicTarget) stays; native is nil on
+// the targets without such instructions.
+func expandMathSource(p *ir.Program, mode MathNaN, native floatIntrinsicTarget) error {
 	code := p.Instructions
+	expands := func(i *ir.Instruction) bool { return isMath(i) && !nativeFloatIntrinsic(native, i) }
 	boundary := make([]int, len(code)+1)
 	for k := range code {
 		n := 1
-		if isMath(&code[k]) {
+		if expands(&code[k]) {
 			id := intrinsic.ID(code[k].Imm)
 			rows, err := mathPlan(id, code[k].Bits, mode)
 			if err != nil {
@@ -335,7 +338,7 @@ func expandMathSource(p *ir.Program, mode MathNaN) error {
 	}
 	p.Instructions = make([]ir.Instruction, 0, boundary[len(code)])
 	for _, i := range code {
-		if isMath(&i) {
+		if expands(&i) {
 			id := intrinsic.ID(i.Imm)
 			rows, _ := mathPlan(id, i.Bits, mode) // checked in the boundary pass
 			appendMath(p, rows, i.Args, i.Bits)

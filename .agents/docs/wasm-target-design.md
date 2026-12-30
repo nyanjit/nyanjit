@@ -118,12 +118,12 @@ selection covers needs only an encoding in each, as with the native targets.
     `OpFMax`) are direct;
   - `trunc_sat` is `ConversionSaturate` exactly, and `ConversionNative` gets
     the same;
-  - the rounding functions (`FFloor`, `FCeil`, `FTrunc`, `FRoundToEven`,
-    `FRound`) expand through their math recipes, as on every native target:
-    selection keeps no rounding intrinsic today. Wasm's `floor`, `ceil`,
-    `trunc` and `nearest` could serve the first four if selection gains a
-    hook for native rounding, which arm64's `FRINT*` and SSE4.1's `ROUNDSD`
-    would also use. That is a separate change, not in this design;
+  - the rounding functions `FFloor`, `FCeil`, `FTrunc` and `FRoundToEven`
+    are Wasm's `floor`, `ceil`, `trunc` and `nearest`, through a selection
+    hook that only Wasm answers (`floatIntrinsicTarget`, section 14), which
+    arm64's `FRINT*` and SSE4.1's `ROUNDSD` could answer later. `FRound`
+    (ties away from zero) has no instruction and expands through its math
+    recipe, as on every native target;
   - NaN bits of arithmetic are nondeterministic in Wasm, which the IR
     already allows;
   - `OpFConvert` keeps a NaN's payload with explicit integer code, as
@@ -720,3 +720,76 @@ calls, `Harden` and other contexts, as section 3 says; the rounding
 functions natively and `copysign` directly; folding a stack slot's offset
 into `memarg.offset`; varfuzz has no vector programs, so nyanheft's irgen
 programs are the vector differential.
+
+## 14. Rounding, slot folds and RegStackify's moves (2026-12-30)
+
+Built in a scratch tree of 8e81ab2. No exported identifier added or changed.
+
+**The float intrinsic hook.** `compile/float_intrinsic.go`:
+`floatIntrinsicTarget`, an unexported interface of one method,
+`floatIntrinsic(id intrinsic.ID, bits uint8) bool`, which a selection
+target may implement; `nativeFloatIntrinsic(target, ins)` asks it for a
+scalar call of either format. Only `wasmSelection` implements it, for
+`FFloor`, `FCeil`, `FTrunc`, `FRoundToEven` and `FCopySign`. A call it
+answers stays whole through the three places that expand it otherwise:
+`expandMathSource` and `bindSymbols` take the target (nil on every native
+path), and the legalizer reads it from `compileOptions.floatIntrinsics`,
+which `lowerWasm` sets. Selection accepts such a call only when the target
+answers it and gives a `SelectedFloatUnary` (or `SelectedFloatBinary` for
+`FCopySign`) with `Arithmetic: ir.OpIntrinsic` and the ID in `Imm`;
+selection's verifier models both (Go's `math` rounding, and the sign bits).
+A native target that answers it later needs its emitter's forms and no
+other change. Rejected: an exported `Policy` method (the brief forbids new
+API, and the policy describes encodings, not IR); new `machine` selected
+opcodes (exported); a Wasm-only arch test in the legalizer and the math
+expansion (the hook is the one question all three ask, so another target
+answers it in one place); pattern-matching the legalizer's integer
+copysign (`(x & ~s) | (y & s)`) in the emitter, as `neg` and `abs` are,
+which needs use counts across three instructions.
+
+`FCopySign` is `copysign` whatever its operands' types: an integer-typed
+operand is reinterpreted, which keeps a NaN's payload, as `copysign` does,
+and is shorter than the integer form's two 64-bit masks. `FRound` keeps its
+recipe: a short exact Wasm form exists (`t = trunc(x)`, then
+`t + copysign(1, x)` when `|x - t| >= 0.5`) but needs a scratch local in
+the emitter's single-instruction forms; not done.
+
+**Stack slot folds.** An access whose address is a stack slot's
+(`SelectedSlotAddress` k, the frame's base plus 4k), or such an address plus
+a constant c, reads the frame's local with the offset 4k, or (4k + c) mod
+2^32, in `memarg.offset`, when that offset is at most the frame's size. The
+frame lies below the caller's stack pointer, an i32, so the base plus the
+offset never passes 2^32 and equals the wrapped `i32.add` (Q3); a constant
+that takes the address below the frame's base would pass 2^32 and trap in
+Wasm, so it stays an add. A slot address all of whose accesses fold is not
+emitted. An aligned area's address (`(slot + align - 4) & -align`) is not
+folded: that would assume the shadow stack pointer is 16-aligned at entry,
+which only the tool conventions promise. The frame is now taken before
+`planBlock`, which reads its size.
+
+**RegStackify moves.** When the in-place removal fails, the definition's
+tree (the shortest run of instructions before its `local.set` that leaves
+one value and takes none from beneath) sinks to its only `local.get`, when
+every instruction of the tree is pure (`wasmPure`: no memory access, call,
+division or remainder, global access or local write), the code between is
+pure or local gets and sets only, and that code writes no local the tree
+reads. Moving past a load or a division would be sound for a pure tree,
+but the rule keeps every effect, a trap included, where it was. The pass
+runs on a linked list in program order, so moves cost no copying; sets
+never move, so a later get's definition stays before it.
+
+**Sizes.** One-operation functions (body bytes, float words / integer
+words): `floor`, `ceil`, `trunc` and `nearest` 7/9 bytes at binary64 and
+7/10 at binary32, from 86-198 and 217-325; `copysign` 9/12-13, from
+24-33. On the 2,000 programs of `TestWasmStackifySize`, which have no
+stack areas or rounding: 578,967 bytes without RegStackify, 459,363 with
+it in place only (as before), 439,327 with moves (24.1% smaller in all).
+Moving past loads and divisions too would give 438,609. On 300 random
+stack area programs (`TestWasmSlotFolds`), the slot folds take the bodies
+from 102,822 to 81,799 bytes (20.4%), the entry zeroing of the areas
+included. Against wasmgen on nyanheft's irgen programs (the 4d scratch
+copy): NyanJIT/wasmgen 0.565x to 0.556x (integer), 0.529x to 0.518x
+(float), 0.550x to 0.542x (vector), 0.462x to 0.456x (float vector).
+The Wasm softfloat functions (`softfloat_functions.bin`) go from 3,877 to
+3,593 bytes, all from the moves.
+

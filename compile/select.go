@@ -5,6 +5,7 @@ import (
 	"math/bits"
 
 	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/intrinsic"
 	"github.com/nyanjit/nyanjit/backend/machine"
 	"github.com/nyanjit/nyanjit/backend/op"
 	"github.com/nyanjit/nyanjit/backend/regalloc"
@@ -325,6 +326,17 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 		case ir.OpAtomicLoad, ir.OpAtomicStore, ir.OpAtomicAdd, ir.OpAtomicAnd, ir.OpAtomicOr, ir.OpAtomicXor, ir.OpAtomicSwap, ir.OpAtomicCompareSwap, ir.OpFence:
 			if err := checkAtomicSelection(ops, id, target); err != nil {
 				return machine.SelectedProgram{}, err
+			}
+		case ir.OpIntrinsic:
+			// Only the float intrinsics the target selects whole reach
+			// selection (floatIntrinsicTarget); the rest are expanded.
+			if !supportsFloat || !nativeFloatIntrinsic(target, &ins) || len(ins.Args) != floatIntrinsicArity(intrinsic.ID(ins.Imm)) {
+				return machine.SelectedProgram{}, backend.ErrInvalidFunction
+			}
+			for _, x := range ins.Args {
+				if x < 0 || x >= id || selectedInstructionBits(ops[x]) != ins.Bits {
+					return machine.SelectedProgram{}, backend.ErrInvalidFunction
+				}
 			}
 		default:
 			return machine.SelectedProgram{}, backend.ErrInvalidFunction
@@ -1007,6 +1019,19 @@ func selectProgramBuffers(ops []ir.Instruction, leaves []ir.ScopeExit, arity, re
 			program.Instructions = append(program.Instructions, machine.SelectedInstruction{
 				Op: machine.SelectedFloatUnary, Arithmetic: ins.Op, Bits: ins.Bits, Dst: id, A: ins.A,
 			})
+		case ir.OpIntrinsic:
+			// A float intrinsic the target selects whole: Arithmetic is
+			// OpIntrinsic and Imm its ID (floatIntrinsicTarget).
+			for _, x := range ins.Args {
+				if !scheduled[x] {
+					return x
+				}
+			}
+			selected := machine.SelectedInstruction{Op: machine.SelectedFloatUnary, Arithmetic: ins.Op, Bits: ins.Bits, Dst: id, A: ins.Args[0], Imm: ins.Imm}
+			if len(ins.Args) == 2 {
+				selected.Op, selected.B = machine.SelectedFloatBinary, ins.Args[1]
+			}
+			program.Instructions = append(program.Instructions, selected)
 		case ir.OpFProductError:
 			if !scheduled[ins.A] {
 				return ins.A

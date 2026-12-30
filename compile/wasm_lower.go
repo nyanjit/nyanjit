@@ -9,6 +9,7 @@ import (
 	"github.com/nyanjit/nyanjit/backend"
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/backend/execution"
+	"github.com/nyanjit/nyanjit/backend/intrinsic"
 	"github.com/nyanjit/nyanjit/backend/machine"
 	targetwasm "github.com/nyanjit/nyanjit/backend/target/wasm"
 	"github.com/nyanjit/nyanjit/ir"
@@ -27,6 +28,18 @@ const wasmMaxLocals = 50000
 type wasmSelection struct{ targetwasm.Policy }
 
 func (wasmSelection) onesCountNative(uint8) bool { return true }
+
+// floatIntrinsic answers floatIntrinsicTarget: floor, ceil, trunc and
+// nearest are FFloor, FCeil, FTrunc and FRoundToEven exactly, at both
+// formats, and copysign is FCopySign. FRound, which rounds half away from
+// zero, has no instruction and keeps its recipe.
+func (wasmSelection) floatIntrinsic(id intrinsic.ID, _ uint8) bool {
+	switch id {
+	case intrinsic.FFloor, intrinsic.FCeil, intrinsic.FTrunc, intrinsic.FRoundToEven, intrinsic.FCopySign:
+		return true
+	}
+	return false
+}
 
 // wasmUnit is a WebAssembly unit's lowering: the function body, its
 // locals and body bytes with their relocations, and what Template needs.
@@ -61,9 +74,10 @@ func lowerWasm(t Target, program ir.Input, f Func) (*Unit, error) {
 	if err != nil {
 		return nil, err
 	}
+	sel := wasmSelection{Policy: targetwasm.NewPolicy(r.cpu)}
 	if containsMath(resolved.Instructions()) {
 		q := resolved.Clone()
-		if err := expandMathSource(q, f.MathNaN); err != nil {
+		if err := expandMathSource(q, f.MathNaN, sel); err != nil {
 			return nil, err
 		}
 		if resolved, err = ir.SealOwned(q); err != nil {
@@ -72,13 +86,14 @@ func lowerWasm(t Target, program ir.Input, f Func) (*Unit, error) {
 	}
 	program = forwardIdentityCasts(foldConstExtensions(resolved))
 	if len(f.Constants) != 0 {
-		bound, err := bindSymbols(program, f.Constants, wasmPointerBits, f.MathNaN)
+		bound, err := bindSymbols(program, f.Constants, wasmPointerBits, f.MathNaN, sel)
 		if err != nil {
 			return nil, err
 		}
 		program = bound
 	}
 	options := r.options(f)
+	options.floatIntrinsics = sel
 	input, err := inputForLowering(program, false, options)
 	if err != nil {
 		return nil, err
@@ -98,7 +113,7 @@ func lowerWasm(t Target, program ir.Input, f Func) (*Unit, error) {
 	if len(options.signature.Params) != input.arity {
 		return nil, fmt.Errorf("wasm: %d entry words for %d parameters: %w", len(options.signature.Params), input.arity, ErrInvalidFunction)
 	}
-	e, err := emitWasm(input, options, r.cpu)
+	e, err := emitWasm(input, options, sel)
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +166,7 @@ func (w *wasmUnit) executable(u *Unit) *execution.Template {
 }
 
 // emitWasm lowers input's blocks into a function body.
-func emitWasm(input *loweringInput, options compileOptions, cpu abi.ResolvedCPU) (*wasmEmitter, error) {
+func emitWasm(input *loweringInput, options compileOptions, sel wasmSelection) (*wasmEmitter, error) {
 	e := &wasmEmitter{
 		options: options, next: -1, fp: -1, results: options.signature.Results,
 		vars: map[wasmVarPart]int{}, varTypes: map[wasmVarPart]targetwasm.ValType{}, varBits: map[wasmVarPart]uint8{},
@@ -172,7 +187,6 @@ func emitWasm(input *loweringInput, options compileOptions, cpu abi.ResolvedCPU)
 			e.captures[uint64(variable.Region)] = append(e.captures[uint64(variable.Region)], wasmVarPart{v, part})
 		}
 	}
-	sel := wasmSelection{Policy: targetwasm.NewPolicy(cpu)}
 	if err := e.selectBlocks(input, sel); err != nil {
 		return nil, err
 	}
@@ -211,11 +225,12 @@ func emitWasm(input *loweringInput, options compileOptions, cpu abi.ResolvedCPU)
 		switches[block] = e.blocks[block].step.Term == ir.TermSwitch
 	}
 	g := newWasmGraph(succ, switches)
-	for _, block := range g.rpo {
-		e.planBlock(block)
-	}
+	// The frame's size bounds the stack slot folds of planBlock.
 	if err := e.enterFrame(len(input.source.StackAreas)); err != nil {
 		return nil, err
+	}
+	for _, block := range g.rpo {
+		e.planBlock(block)
 	}
 	var err error
 	if g.reducible() {

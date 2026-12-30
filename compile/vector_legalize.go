@@ -96,6 +96,9 @@ type vectorLegalizer struct {
 	// ebpf is the eBPF CPU's features, which decide what ebpfExpands
 	// expands.
 	ebpf ebpfCPU
+	// floatIntrinsics names the scalar float intrinsics selection takes
+	// whole (floatIntrinsicTarget), which stay calls; nil for none.
+	floatIntrinsics floatIntrinsicTarget
 	// The arenas back lane and piece lists, which are short and live as long
 	// as the legalizer; carving them from shared chunks avoids one allocation
 	// each.
@@ -209,7 +212,7 @@ func legalizeVectorsWithStorage(source *ir.Program, options compileOptions, byte
 	indexes.boundary = indexes.boundary[:n+1]
 	defer indexes.release()
 	l := &vectorLegalizer{source: source, out: &ir.Program{Result: -1}, values: indexes.values, boundary: indexes.boundary, arch: arch, bits: bits, native: native, engine: engine, byteMemory: byteMemory, info: info, mathNaN: options.MathNaN,
-		skipZero: options.SkipStackAreaZeroing && !options.Harden, ebpf: ebpf}
+		skipZero: options.SkipStackAreaZeroing && !options.Harden, ebpf: ebpf, floatIntrinsics: options.floatIntrinsics}
 	if cryptoEnabled && engine && arch != "wasm" {
 		l.enableCrypto(options)
 	}
@@ -582,6 +585,9 @@ func (l *vectorLegalizer) operation(id int, ins ir.Instruction) error {
 	} else if isIntrinsic(ins.Op) {
 		if isEstimate(&ins) {
 			return l.estimate(id, ins, false)
+		}
+		if nativeFloatIntrinsic(l.floatIntrinsics, &ins) {
+			return l.wholeIntrinsic(id, ins)
 		}
 		if isSign(&ins) {
 			return l.signOperation(id, ins)

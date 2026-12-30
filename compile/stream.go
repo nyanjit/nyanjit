@@ -241,7 +241,7 @@ func (s *Stream) optimizedUnit() (*Unit, error) {
 		if err == nil && !u.baseline.exceedsGoroutineStack(s.f) {
 			u.baseline.program = ir.Input(program)
 			if len(s.f.Constants) != 0 {
-				if u.baseline.program, err = bindSymbols(program, s.f.Constants, architecturePointerBits(s.target.resolved().architecture), s.f.MathNaN); err != nil {
+				if u.baseline.program, err = bindSymbols(program, s.f.Constants, architecturePointerBits(s.target.resolved().architecture), s.f.MathNaN, nil); err != nil {
 					return nil, err
 				}
 			}

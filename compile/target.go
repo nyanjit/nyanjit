@@ -417,6 +417,11 @@ type compileOptions struct {
 	pcRelativeSymbols bool
 	// regionBits is TargetSpec.RegionBits (ebpf_region.go).
 	regionBits uint8
+	// floatIntrinsics is the selection target's answer to which scalar
+	// float intrinsics it selects whole, which the legalizer then keeps
+	// (floatIntrinsicTarget); nil, on the targets without any, expands
+	// them all.
+	floatIntrinsics floatIntrinsicTarget
 	// withholdPreserved allocates only the target's volatile registers. A
 	// lowering whose preserved-register saves outgrow a small frame budget
 	// retries with it.

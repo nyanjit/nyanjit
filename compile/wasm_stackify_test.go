@@ -2,9 +2,12 @@ package compile
 
 import (
 	"math/rand/v2"
+	"strings"
 	"testing"
 
 	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	targetwasm "github.com/nyanjit/nyanjit/backend/target/wasm"
 	"github.com/nyanjit/nyanjit/builder"
 	"github.com/nyanjit/nyanjit/ir"
 )
@@ -151,11 +154,119 @@ func TestWasmStackifySize(t *testing.T) {
 		return total
 	}
 	with := sizes()
+	wasmStackifyMoves = false
+	inPlace := sizes()
+	wasmStackifyMoves = true
 	wasmStackifyEnabled = false
 	without := sizes()
 	wasmStackifyEnabled = true
-	t.Logf("%d programs: %d bytes without RegStackify, %d with (%.1f%% smaller)", count, without, with, 100*float64(without-with)/float64(without))
-	if with >= without {
-		t.Fatalf("RegStackify did not shrink the bodies: %d bytes, %d without", with, without)
+	t.Logf("%d programs: %d bytes without RegStackify, %d in place only (%.1f%% smaller), %d with moves (%.1f%% smaller)", count, without,
+		inPlace, 100*float64(without-inPlace)/float64(without), with, 100*float64(without-with)/float64(without))
+	if with >= inPlace || inPlace >= without {
+		t.Fatalf("RegStackify did not shrink the bodies: %d bytes, %d in place only, %d without", with, inPlace, without)
+	}
+}
+
+// wasmTestCode is hand-written code for TestWasmStackifyMoves: get and set
+// name locals by number, and a set is a candidate.
+type wasmTestCode []wasmInsn
+
+func (c *wasmTestCode) set(local uint64) int {
+	*c = append(*c, wasmInsn{kind: wasmLocal, op: targetwasm.LocalSet, value: local, candidate: true})
+	return len(*c) // the def of its gets
+}
+
+// get reads local, which def (from set) defined, or 0 for none.
+func (c *wasmTestCode) get(local uint64, def int) {
+	*c = append(*c, wasmInsn{kind: wasmLocal, op: targetwasm.LocalGet, value: local, def: int32(def)})
+}
+
+func (c *wasmTestCode) op(o targetwasm.Opcode) { *c = append(*c, wasmInsn{kind: wasmPlain, op: o}) }
+
+func (c *wasmTestCode) i64(v uint64) { *c = append(*c, wasmInsn{kind: wasmI64, value: v}) }
+
+func (c *wasmTestCode) memory(o targetwasm.Opcode) {
+	*c = append(*c, wasmInsn{kind: wasmMemory, op: o, align: 3})
+}
+
+func (c *wasmTestCode) call(pops, pushes uint16) {
+	*c = append(*c, wasmInsn{kind: wasmSymbol, op: targetwasm.Call, encoding: machine.RelocWasmFunctionIndex, symbol: "f", pops: pops, pushes: pushes})
+}
+
+// wasmText renders code as one line, locals by their numbers.
+func wasmText(code []wasmInsn) string {
+	a := targetwasm.NewTextAssembler()
+	(&wasmBody{params: make([]targetwasm.ValType, 16), code: code}).render(a)
+	var lines []string
+	for _, line := range strings.Split(strings.TrimSpace(a.String()), "\n") {
+		lines = append(lines, strings.TrimSpace(line))
+	}
+	return strings.Join(lines, " ; ")
+}
+
+// TestWasmStackifyMoves checks RegStackify's moves on hand-written code: a
+// pure definition (its tree) sinks to its only get past pure code and local
+// accesses, and stays where it is when the code between has a store, a
+// call, a load, a division or a write of a local the tree reads, or when
+// the tree has a load or a division.
+func TestWasmStackifyMoves(t *testing.T) {
+	// tree is t = a + b, at locals 0 and 1, into local 8.
+	tree := func(c *wasmTestCode, impure targetwasm.Opcode) int {
+		c.get(0, 0)
+		switch impure {
+		case targetwasm.I64Load:
+			c.memory(targetwasm.I64Load)
+		case targetwasm.I64DivU:
+			c.get(1, 0)
+			c.op(targetwasm.I64DivU)
+		default:
+			c.get(1, 0)
+			c.op(targetwasm.I64Add)
+		}
+		return c.set(8)
+	}
+	for _, c := range []struct {
+		name string
+		// between writes the code between t's definition and its use,
+		// which pushes one value: the use subtracts t from it.
+		between func(c *wasmTestCode)
+		impure  targetwasm.Opcode
+		want    string
+	}{
+		{"pure", func(c *wasmTestCode) { c.get(2, 0); c.i64(1); c.op(targetwasm.I64Add) }, 0,
+			"local.get 2 ; i64.const 1 ; i64.add ; local.get 0 ; local.get 1 ; i64.add ; i64.sub ; end"},
+		{"local", func(c *wasmTestCode) {
+			c.get(2, 0)
+			c.i64(3)
+			c.op(targetwasm.I64Mul)
+			c.get(3, 0)
+			c.set(4)
+			c.get(5, 0)
+			c.op(targetwasm.I64Add)
+		}, 0,
+			"local.get 2 ; i64.const 3 ; i64.mul ; local.get 3 ; local.set 4 ; local.get 5 ; i64.add ; local.get 0 ; local.get 1 ; i64.add ; i64.sub ; end"},
+		{"store", func(c *wasmTestCode) { c.get(2, 0); c.get(3, 0); c.memory(targetwasm.I64Store); c.get(4, 0) }, 0,
+			"local.get 0 ; local.get 1 ; i64.add ; local.set 8 ; local.get 2 ; local.get 3 ; i64.store ; local.get 4 ; local.get 8 ; i64.sub ; end"},
+		{"call", func(c *wasmTestCode) { c.get(2, 0); c.call(1, 1) }, 0,
+			"local.get 0 ; local.get 1 ; i64.add ; local.set 8 ; local.get 2 ; call $f ; local.get 8 ; i64.sub ; end"},
+		{"load", func(c *wasmTestCode) { c.get(2, 0); c.memory(targetwasm.I64Load) }, 0,
+			"local.get 0 ; local.get 1 ; i64.add ; local.set 8 ; local.get 2 ; i64.load ; local.get 8 ; i64.sub ; end"},
+		{"division", func(c *wasmTestCode) { c.get(2, 0); c.get(3, 0); c.op(targetwasm.I64DivS) }, 0,
+			"local.get 0 ; local.get 1 ; i64.add ; local.set 8 ; local.get 2 ; local.get 3 ; i64.div_s ; local.get 8 ; i64.sub ; end"},
+		{"write", func(c *wasmTestCode) { c.get(2, 0); c.get(3, 0); c.set(1) }, 0,
+			"local.get 0 ; local.get 1 ; i64.add ; local.set 8 ; local.get 2 ; local.get 3 ; local.set 1 ; local.get 8 ; i64.sub ; end"},
+		{"loaded", func(c *wasmTestCode) { c.get(2, 0) }, targetwasm.I64Load,
+			"local.get 0 ; i64.load ; local.set 8 ; local.get 2 ; local.get 8 ; i64.sub ; end"},
+		{"divided", func(c *wasmTestCode) { c.get(2, 0) }, targetwasm.I64DivU,
+			"local.get 0 ; local.get 1 ; i64.div_u ; local.set 8 ; local.get 2 ; local.get 8 ; i64.sub ; end"},
+	} {
+		var code wasmTestCode
+		def := tree(&code, c.impure)
+		c.between(&code)
+		code.get(8, def)
+		code.op(targetwasm.I64Sub)
+		if got := wasmText(wasmStackifyCode(code)); got != c.want {
+			t.Errorf("%s:\n got %s\nwant %s", c.name, got, c.want)
+		}
 	}
 }

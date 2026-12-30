@@ -7,6 +7,7 @@ import (
 	"math/bits"
 
 	"github.com/nyanjit/nyanjit/backend"
+	"github.com/nyanjit/nyanjit/backend/intrinsic"
 	"github.com/nyanjit/nyanjit/backend/machine"
 	"github.com/nyanjit/nyanjit/backend/op"
 	"github.com/nyanjit/nyanjit/ir"
@@ -119,6 +120,16 @@ func verifySelectedProgramExits(source []ir.Instruction, selected machine.Select
 				original[id] = verifyFMA(ins.Bits, original[ins.A], original[ins.B], original[ins.C])
 			case ir.OpFSqrt, ir.OpFConvert:
 				original[id] = verifyFloatUnary(ins.Op, ins.Bits, original[ins.A])
+			case ir.OpIntrinsic:
+				// A float intrinsic selected whole (floatIntrinsicTarget).
+				second := uint64(0)
+				if len(ins.Args) == 2 {
+					second = original[ins.Args[1]]
+				}
+				if len(ins.Args) == 0 {
+					return backend.ErrInvalidFunction
+				}
+				original[id] = verifyFloatIntrinsic(intrinsic.ID(ins.Imm), ins.Bits, original[ins.Args[0]], second)
 			case ir.OpDiv, ir.OpDivSigned, ir.OpRem, ir.OpRemSigned:
 				original[id] = verifyDivide(ins.Op, ir.DivisionSemantics(ins.Imm), selectedInstructionBits(ins), original[ins.A], original[ins.B])
 			case ir.OpFFromSigned, ir.OpFFromUnsigned:
@@ -208,7 +219,11 @@ func verifySelectedProgramExits(source []ir.Instruction, selected machine.Select
 				}
 				lowered[ins.Dst] = verifyBinary(ins.Arithmetic, lowered[ins.A], lowered[ins.B]) & verifyIntegerMask(width)
 			case machine.SelectedFloatBinary:
-				lowered[ins.Dst] = verifyFloat(ins.Arithmetic, ins.Bits, lowered[ins.A], lowered[ins.B])
+				if ins.Arithmetic == ir.OpIntrinsic {
+					lowered[ins.Dst] = verifyFloatIntrinsic(intrinsic.ID(ins.Imm), ins.Bits, lowered[ins.A], lowered[ins.B])
+				} else {
+					lowered[ins.Dst] = verifyFloat(ins.Arithmetic, ins.Bits, lowered[ins.A], lowered[ins.B])
+				}
 			case machine.SelectedFloatFMA:
 				lowered[ins.Dst] = verifyFMA(ins.Bits, lowered[ins.A], lowered[ins.B], lowered[ins.C])
 			case machine.SelectedAndNot:
@@ -220,7 +235,11 @@ func verifySelectedProgramExits(source []ir.Instruction, selected machine.Select
 					lowered[ins.Dst] = verifyCountZeros(ins.Arithmetic, ins.Bits, lowered[ins.A])
 				}
 			case machine.SelectedFloatUnary:
-				lowered[ins.Dst] = verifyFloatUnary(ins.Arithmetic, ins.Bits, lowered[ins.A])
+				if ins.Arithmetic == ir.OpIntrinsic {
+					lowered[ins.Dst] = verifyFloatIntrinsic(intrinsic.ID(ins.Imm), ins.Bits, lowered[ins.A], 0)
+				} else {
+					lowered[ins.Dst] = verifyFloatUnary(ins.Arithmetic, ins.Bits, lowered[ins.A])
+				}
 			case machine.SelectedDivide:
 				lowered[ins.Dst] = verifyDivide(ins.Arithmetic, ir.DivisionSemantics(ins.Imm), ins.Bits, lowered[ins.A], lowered[ins.B])
 			case machine.SelectedIntToFloat:
@@ -505,6 +524,34 @@ func verifyFloatUnary(operation ir.Opcode, width uint8, input uint64) uint64 {
 		return uint64(math.Float32bits(float32(math.Sqrt(float64(math.Float32frombits(uint32(input)))))))
 	}
 	return math.Float64bits(math.Sqrt(math.Float64frombits(input)))
+}
+
+// verifyFloatIntrinsic is a float intrinsic selected whole
+// (floatIntrinsicTarget): the rounding functions with Go's math package,
+// whose results are the IEEE 754 ones, and FCopySign on the bits.
+func verifyFloatIntrinsic(id intrinsic.ID, width uint8, x, y uint64) uint64 {
+	if id == intrinsic.FCopySign {
+		sign := uint64(1) << (width - 1)
+		return x&(sign-1) | y&sign
+	}
+	var round func(float64) float64
+	switch id {
+	case intrinsic.FFloor:
+		round = math.Floor
+	case intrinsic.FCeil:
+		round = math.Ceil
+	case intrinsic.FTrunc:
+		round = math.Trunc
+	case intrinsic.FRoundToEven:
+		round = math.RoundToEven
+	default:
+		panic("nyanjit: verifier received invalid float intrinsic")
+	}
+	if width == 32 {
+		// Exact: binary64 holds every binary32 value and integer.
+		return uint64(math.Float32bits(float32(round(float64(math.Float32frombits(uint32(x)))))))
+	}
+	return math.Float64bits(round(math.Float64frombits(x)))
 }
 
 func verifyFloat(operation ir.Opcode, width uint8, left, right uint64) uint64 {

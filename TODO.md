@@ -3439,14 +3439,15 @@ csel: a lead for if-conversion in the baseline engine.
   the size comparison with wasmgen and the scale test) built with the six
   approved names `ByteAssembler.Err`, `TextAssembler.Err`, `Module.Declare`,
   `Opcode.String`, `ValType.String` and `Policy.Barrier` (journal "Wasm
-  steps 4c and 4d"; design section 13). Open for Wasm: the rounding
-  functions natively and `copysign` directly (a selection hook first);
-  `"memory64"` (refused; the user decided on 2026-12-30 that the emitters
+  steps 4c and 4d"; design section 13). The rounding functions
+  natively, `copysign` directly, stack slot offsets in `memarg.offset` and
+  RegStackify's moves built (journal "Wasm rounding, slot folds and
+  RegStackify moves"; design section 14). Open for Wasm: `FRound` natively
+  (an exact short form, trunc and a conditional copysign of 1, needs a scratch local in the emitter);
+  aligned stack areas' offsets (the fold would assume a 16-aligned shadow
+  stack pointer at entry); `"memory64"` (refused; the user decided on 2026-12-30 that the emitters
   are complete without it, since the design lists it as optional and
-  nyanheft does not need it); folding a stack slot's offset into
-  `memarg.offset`; RegStackify moves no instruction, so an operand pushed
-  after a later-defined one stays in a local (LLVM moves the definition);
-  vector programs in varfuzz (nyanheft's irgen programs stand in); the
+  nyanheft does not need it); vector programs in varfuzz (nyanheft's irgen programs stand in); the
   shadow stack is unchecked; a nyanheft test that runs its random programs
   through NyanJIT's Wasm target, as the scratch copy did. The rbpf cross-check landed (journal "eBPF against rbpf"). Not done,
   as not applicable (2026-12-30): scenariofuzz programs on eBPF (the

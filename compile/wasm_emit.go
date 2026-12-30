@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/intrinsic"
 	"github.com/nyanjit/nyanjit/backend/machine"
 	"github.com/nyanjit/nyanjit/backend/op"
 	targetwasm "github.com/nyanjit/nyanjit/backend/target/wasm"
@@ -45,10 +46,12 @@ type wasmEdge struct {
 }
 
 // wasmFold is an address folded into a memory access's memarg.offset: the
-// access reads base and adds offset.
+// access reads base, or with frame the shadow stack frame's base, and adds
+// offset.
 type wasmFold struct {
 	base   int
 	offset uint64
+	frame  bool
 }
 
 // wasmCodeBlock is one block of the function: its step, its segment and
@@ -614,6 +617,10 @@ func wasmBounds(b *wasmCodeBlock) []uint64 {
 	return bound
 }
 
+// wasmSlotFoldEnabled turns the stack slot folds off, for the size
+// comparison of the tests (TestWasmSlotFoldSize).
+var wasmSlotFoldEnabled = true
+
 // planBlock finds b's address folds, the last use of each value and how
 // many uses each has.
 func (e *wasmEmitter) planBlock(block int) {
@@ -649,6 +656,10 @@ func (e *wasmEmitter) planBlock(block int) {
 		}
 	}
 	bound := wasmBounds(b)
+	// slot reports whether v is a stack slot's address.
+	slot := func(v int) bool {
+		return b.kind(v) == wasmDefined && defs[v] >= 0 && ins[defs[v]].Op == machine.SelectedSlotAddress
+	}
 	b.folds = map[int]wasmFold{}
 	b.folded = make([]bool, n)
 	for i := range ins {
@@ -667,6 +678,13 @@ func (e *wasmEmitter) planBlock(block int) {
 			b.kind(ins[d].A) == wasmDefined && b.uses[ins[d].A] == 1 {
 			chain = append(chain, ins[d].A)
 			d = defs[ins[d].A]
+		}
+		if wasmSlotFoldEnabled && address == chain[len(chain)-1] && slot(address) {
+			// A slot's own address: the frame's base plus 4k, always
+			// within the frame. The address may have other uses.
+			b.folds[i] = wasmFold{offset: 4 * ins[d].Imm, frame: true}
+			b.uses[address]--
+			continue
 		}
 		if d < 0 || b.uses[address] != 1 || b.kind(address) != wasmDefined {
 			continue
@@ -693,6 +711,24 @@ func (e *wasmEmitter) planBlock(block int) {
 		if add.Bits == 32 {
 			offset = uint64(uint32(offset))
 		}
+		if wasmSlotFoldEnabled && slot(base) {
+			// A slot's address plus a constant: the frame's base plus
+			// the offset from it, 4k plus the constant modulo 2^32, as
+			// i32.add wraps, when that offset is within the frame. The
+			// frame lies below the caller's stack pointer, an i32, so
+			// base plus offset never passes 2^32 and is the address
+			// i32.add gives (Q3). A constant that takes the address
+			// below the frame's base would pass 2^32 and trap: it stays
+			// an i32.add.
+			if at := (4*ins[defs[base]].Imm + offset) & 0xffffffff; at <= uint64(e.frame) {
+				b.folds[i] = wasmFold{offset: at, frame: true}
+				for _, v := range chain {
+					b.folded[v] = true
+				}
+				b.uses[address]--
+			}
+			continue
+		}
 		if offset > 0xffffffff || bound[base]+offset > 0xffffffff {
 			continue
 		}
@@ -709,12 +745,22 @@ func (e *wasmEmitter) planBlock(block int) {
 			for _, v := range wasmInputs(&ins[i], buffer[:0]) {
 				b.uses[v]--
 			}
+		}
+	}
+	for i := range ins {
+		if v := ins[i].Dst; v >= 0 && ins[i].Op == machine.SelectedSlotAddress && b.uses[v] == 0 {
+			// Every access to the slot folded it.
+			b.folded[v] = true
+		}
+	}
+	for i := range ins {
+		if ins[i].Dst >= 0 && b.folded[ins[i].Dst] {
 			continue
 		}
 		for _, v := range wasmInputs(&ins[i], buffer[:0]) {
 			b.last[v] = i
 		}
-		if f, ok := b.folds[i]; ok {
+		if f, ok := b.folds[i]; ok && !f.frame {
 			b.last[f.base] = i
 		}
 	}
@@ -783,7 +829,7 @@ func (e *wasmEmitter) emitBody(block int) error {
 			for _, v := range wasmInputs(&ins[at], buffer[:0]) {
 				e.releaseDead(block, v, at)
 			}
-			if f, ok := b.folds[at]; ok {
+			if f, ok := b.folds[at]; ok && !f.frame {
 				e.releaseDead(block, f.base, at)
 			}
 		}
@@ -1601,10 +1647,13 @@ func (e *wasmEmitter) emitMemory(block, i int) error {
 	}
 	bytes, store := wasmAccess(in.Op)
 	address, offset := in.A, uint64(0)
-	if f, ok := b.folds[i]; ok {
+	f, folded := b.folds[i]
+	if folded {
 		address, offset = f.base, f.offset
 	}
-	if err := e.push(block, address, targetwasm.I32); err != nil {
+	if folded && f.frame {
+		e.get(e.fp)
+	} else if err := e.push(block, address, targetwasm.I32); err != nil {
 		return err
 	}
 	align := uint32(0)
@@ -1814,8 +1863,24 @@ var wasmFloatOps = map[ir.Opcode][2]targetwasm.Opcode{
 	ir.OpFMax: {targetwasm.F32Max, targetwasm.F64Max},
 }
 
+// wasmFloatIntrinsics are the float intrinsics selected whole on Wasm
+// (wasmSelection.floatIntrinsic), binary32 then binary64.
+var wasmFloatIntrinsics = map[intrinsic.ID][2]targetwasm.Opcode{
+	intrinsic.FFloor:       {targetwasm.F32Floor, targetwasm.F64Floor},
+	intrinsic.FCeil:        {targetwasm.F32Ceil, targetwasm.F64Ceil},
+	intrinsic.FTrunc:       {targetwasm.F32Trunc, targetwasm.F64Trunc},
+	intrinsic.FRoundToEven: {targetwasm.F32Nearest, targetwasm.F64Nearest},
+	intrinsic.FCopySign:    {targetwasm.F32Copysign, targetwasm.F64Copysign},
+}
+
 func (e *wasmEmitter) emitFloatBinary(block int, in *machine.SelectedInstruction, t targetwasm.ValType) error {
 	ops, ok := wasmFloatOps[in.Arithmetic]
+	if in.Arithmetic == ir.OpIntrinsic {
+		// FCopySign, selected whole (floatIntrinsicTarget): copysign keeps
+		// a NaN's payload, as the intrinsic does, and so does each
+		// reinterpretation of an operand held as an integer.
+		ops, ok = wasmFloatIntrinsics[intrinsic.ID(in.Imm)]
+	}
 	if !ok {
 		return wasmUnsupported("float operation %v", in.Arithmetic)
 	}
@@ -1845,6 +1910,18 @@ func (e *wasmEmitter) emitFloatUnary(block int, in *machine.SelectedInstruction,
 		return nil
 	case ir.OpFConvert:
 		return e.convertFormat(block, in.A, in.Bits, t)
+	case ir.OpIntrinsic:
+		// A rounding function selected whole (floatIntrinsicTarget).
+		ops, ok := wasmFloatIntrinsics[intrinsic.ID(in.Imm)]
+		if !ok || intrinsic.ID(in.Imm) == intrinsic.FCopySign {
+			break
+		}
+		if err := e.push(block, in.A, ft); err != nil {
+			return err
+		}
+		e.op(wasmOpFor(ops, ft))
+		e.coerce(ft, t)
+		return nil
 	}
 	return wasmUnsupported("float operation %v", in.Arithmetic)
 }
