@@ -65,7 +65,7 @@ func TestLeafTailListing(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Log(l)
-			if m == "foreign" && (runtime.GOOS != "linux" || runtime.GOARCH != "arm64") {
+			if m == "foreign" && (!nativeHost() || runtime.GOARCH != "arm64") {
 				// A foreign template is emitted only for the host.
 				if u.Report().StackBytes() != 0 {
 					t.Fatal("frame kept")

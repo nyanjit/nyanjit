@@ -1,7 +1,6 @@
 package compile_test
 
 import (
-	"runtime"
 	"testing"
 
 	"github.com/nyanjit/nyanjit/backend/abi"
@@ -39,7 +38,7 @@ func TestUnitReportListingAreLazyAndDetached(t *testing.T) {
 
 func TestUnitConcurrentOutputs(t *testing.T) {
 	compile.WithSSAPipeline(t) // SSA pipeline: reads the SSA unit's emission
-	if runtime.GOOS != "linux" || !compile.HostBackend() {
+	if !nativeHost() || !compile.HostBackend() {
 		t.Skip("no native backend")
 	}
 	compile.CheckUnitConcurrentOutputs(t, workload.Chain(40))

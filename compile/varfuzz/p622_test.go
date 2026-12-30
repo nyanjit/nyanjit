@@ -1,4 +1,4 @@
-//go:build linux && (amd64 || arm64 || riscv64 || ppc64le || loong64 || 386)
+//go:build (linux || (darwin && arm64)) && (amd64 || arm64 || riscv64 || ppc64le || loong64 || 386)
 
 package varfuzz
 

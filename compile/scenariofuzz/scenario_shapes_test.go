@@ -1,4 +1,4 @@
-//go:build linux && (arm64 || amd64 || 386 || riscv64 || loong64 || ppc64le)
+//go:build (linux || (darwin && arm64)) && (arm64 || amd64 || 386 || riscv64 || loong64 || ppc64le)
 
 package scenariofuzz
 

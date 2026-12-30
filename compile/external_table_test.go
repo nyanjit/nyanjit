@@ -99,8 +99,8 @@ func TestExternalUnitsEmbedPi4(t *testing.T) {
 // TestNativeUnitsLinkPi4 checks that other contexts still link the table
 // in this process, as before.
 func TestNativeUnitsLinkPi4(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("native emission needs Linux")
+	if !nativeHost() {
+		t.Skip("no native emission on this host")
 	}
 	sealed := sinProgram(t)
 	for _, tier := range []Tier{TierOptimized, TierBaseline} {
@@ -175,8 +175,8 @@ func callWide(t *testing.T, code *execution.Code, args ...any) uint64 {
 // TestExternalPi4RunsOnHost maps a host external unit's bytes and checks
 // sin against package math.
 func TestExternalPi4RunsOnHost(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("execution needs Linux")
+	if !nativeHost() {
+		t.Skip("no native execution on this host")
 	}
 	sealed := sinProgram(t)
 	for _, tier := range []Tier{TierOptimized, TierBaseline} {
@@ -207,8 +207,8 @@ func TestExternalPi4RunsOnHost(t *testing.T) {
 // call through R12 sets LR too, so a sequence that lost LR, or a call that
 // the sequence clobbered, would return to the wrong place.
 func TestExternalPi4AroundCall(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("execution needs Linux")
+	if !nativeHost() {
+		t.Skip("no native execution on this host")
 	}
 	// The callee returns its argument: g(x) = x.
 	identity := builder.NewBuilder()
@@ -391,7 +391,7 @@ func TestExternalPi4FarTable(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if runtime.GOOS != "linux" || runtime.GOARCH != "arm64" {
+		if !nativeHost() || runtime.GOARCH != "arm64" {
 			continue
 		}
 		code := mapExternal(t, tpl)
@@ -409,8 +409,8 @@ func TestExternalPi4FarTable(t *testing.T) {
 // are being placed (on ppc64le the target goes to R12, which the sequence
 // uses for LR). The callee returns the address; the function loads word 1.
 func TestExternalPi4AsCallArgument(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("execution needs Linux")
+	if !nativeHost() {
+		t.Skip("no native execution on this host")
 	}
 	identity := builder.NewBuilder()
 	p, _ := identity.ParamNative()
@@ -481,8 +481,8 @@ func TestExternalPi4AsCallArgument(t *testing.T) {
 // compare holds its left operand in R12 and builds its right one in R11, so
 // the address sequence must keep LR without R12; it must also leave R0 zero.
 func TestExternalPi4InLeafCompare(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("execution needs Linux")
+	if !nativeHost() {
+		t.Skip("no native execution on this host")
 	}
 	for _, swap := range []bool{false, true} {
 		b := builder.NewBuilder()
@@ -552,8 +552,8 @@ func TestExternalPi4InLeafCompare(t *testing.T) {
 // architecture with a CPU profile the host lacks, which only other contexts
 // reject, and checks that Bind still refuses it without mapping.
 func TestExternalBeyondHostProfile(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("host profiles are for Linux")
+	if !nativeHost() {
+		t.Skip("no host profile on this host")
 	}
 	candidates := map[string][]abi.CPUProfile{
 		"amd64":   {{Level: "x86-64-v4"}, {Level: "x86-64-v3"}},

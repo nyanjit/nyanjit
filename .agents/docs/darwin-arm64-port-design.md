@@ -167,7 +167,7 @@ Gate on Linux: as for any compile change. That means vet (also for 386), the roo
   - callback argument decoding with Apple's stack packing.
 - **Stage 3, the rest:**
   - the fault-table handler protocol for darwin in `docs/fault-tables.md`, and a darwin reference handler. darwin differs here: `si_addr` is at offset 24; `uc_mcontext` is a pointer, with X16 at +144 and PC at +272; `sigaction` must go through libSystem; SIGBUS and SIGSEGV must both be hooked.
-  - hardened-runtime binaries. First try the `com.apple.security.cs.allow-unsigned-executable-memory` entitlement (unchecked, from NyanVM's memory of Apple's documents), which may permit the mprotect scheme there as well. Only if it does not, `MAP_JIT`. Whether `MAP_JIT` is chosen automatically (for example, when mprotect RX fails) or by an option is decided then; an option would be new API.
+  - hardened-runtime binaries (result, 2026-12-30: the `allow-unsigned-executable-memory` entitlement lets the mprotect scheme run, and `allow-jit` alone gets the process killed, so `MAP_JIT` was not needed). First try the `com.apple.security.cs.allow-unsigned-executable-memory` entitlement (unchecked, from NyanVM's memory of Apple's documents), which may permit the mprotect scheme there as well. Only if it does not, `MAP_JIT`. Whether `MAP_JIT` is chosen automatically (for example, when mprotect RX fails) or by an option is decided then; an option would be new API.
   - the x/sys bump for CPU features;
   - a README target table row and a darwin entry in `e2e/README.md`.
 

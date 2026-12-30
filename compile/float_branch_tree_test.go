@@ -92,7 +92,7 @@ func TestFloatPredicateTreeTrailingCompare(t *testing.T) {
 								t.Fatalf("expected one remaining boolean test:\n%s", listing)
 							}
 						}
-						if runtime.GOOS != "linux" || runtime.GOARCH != arch {
+						if !nativeHost() || runtime.GOARCH != arch {
 							return
 						}
 						tpl, err := u.Template()
@@ -182,7 +182,7 @@ func TestFloatPredicateTreeKeepsSharedBoolean(t *testing.T) {
 				if arch == "amd64" && strings.Count(listing, "set") < 2 {
 					t.Fatalf("shared boolean was removed:\n%s", listing)
 				}
-				if runtime.GOOS != "linux" || runtime.GOARCH != arch {
+				if !nativeHost() || runtime.GOARCH != arch {
 					return
 				}
 				tpl, err := unit.Template()
@@ -253,7 +253,7 @@ func TestFloatPredicateTreeKeepFlagWrites(t *testing.T) {
 				if arch == "arm64" && (strings.Count(listing, "fcmp ") != 2 || strings.Count(listing, "cset ") != 1) {
 					t.Fatalf("missing fused comparison:\n%s", listing)
 				}
-				if runtime.GOARCH != arch || runtime.GOOS != "linux" {
+				if runtime.GOARCH != arch || !nativeHost() {
 					return
 				}
 				tpl, err := unit.Template()

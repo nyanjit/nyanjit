@@ -116,7 +116,7 @@ func TestStackAreaSkipZeroing(t *testing.T) {
 				if h, hs := stackSkipStores(arch, hl), stackSkipStores(arch, hsl); h != hs || h < stackSkipStores(arch, zl) {
 					t.Errorf("%s: %d stores under Harden with the option, %d without:\n%s\n---\n%s", name, hs, h, hsl, hl)
 				}
-				if arch != runtime.GOARCH || runtime.GOOS != "linux" {
+				if arch != runtime.GOARCH || !nativeHost() {
 					continue
 				}
 				template, err := skipped.Template()

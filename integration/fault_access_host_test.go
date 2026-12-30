@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || (darwin && arm64)
 
 package integration
 
@@ -20,7 +20,7 @@ import (
 )
 
 // Faulting accesses resumed by the test signal handler
-// (fault_handler_linux_test.go), on every target: each case runs on an
+// (fault_handler_host_test.go), on every target: each case runs on an
 // accessible address and on one whose access faults, at both tiers, in
 // several contexts, sealed and streamed.
 

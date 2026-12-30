@@ -13,8 +13,8 @@ import (
 
 func requireNativeFP(t *testing.T) {
 	t.Helper()
-	if runtime.GOOS != "linux" {
-		t.Skip("native floating point execution requires Linux")
+	if !nativeHost() {
+		t.Skip("no native floating point execution on this host")
 	}
 	switch runtime.GOARCH {
 	case "amd64", "arm64", "riscv64", "ppc64le", "386":

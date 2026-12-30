@@ -13,8 +13,8 @@ import (
 )
 
 func TestSHA256(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("executable backend tests currently run on Linux")
+	if !nativeHost() {
+		t.Skip("no executable backend on this host")
 	}
 	switch runtime.GOARCH {
 	case "amd64", "arm64", "386", "riscv64", "ppc64le", "loong64":

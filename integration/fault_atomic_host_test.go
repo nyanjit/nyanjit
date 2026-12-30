@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || (darwin && arm64)
 
 package integration
 
@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"github.com/nyanjit/nyanjit"
+	"os"
 	"runtime"
 	"syscall"
 	"testing"
@@ -150,25 +151,26 @@ func faultAtomicApply(op ir.Opcode, bits uint8, old, x, c uint64) (result, store
 }
 
 // faultAtomicPages maps a read-write page, a read-only page and an
-// inaccessible one.
+// inaccessible one, of the host's page size.
 func faultAtomicPages(t *testing.T) (mem []byte, rw, ro, none uintptr) {
 	t.Helper()
-	mem, err := syscall.Mmap(-1, 0, 3*4096, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_PRIVATE|syscall.MAP_ANON)
+	size := os.Getpagesize()
+	mem, err := syscall.Mmap(-1, 0, 3*size, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_PRIVATE|syscall.MAP_ANON)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { syscall.Munmap(mem) })
-	for k := range 1024 {
+	for k := range 2 * size / 8 {
 		binary.LittleEndian.PutUint64(mem[8*k:], faultWord0^uint64(k)*0x0101010101010101)
 	}
-	if err := syscall.Mprotect(mem[4096:8192], syscall.PROT_READ); err != nil {
+	if err := syscall.Mprotect(mem[size:2*size], syscall.PROT_READ); err != nil {
 		t.Fatal(err)
 	}
-	if err := syscall.Mprotect(mem[8192:], syscall.PROT_NONE); err != nil {
+	if err := syscall.Mprotect(mem[2*size:], syscall.PROT_NONE); err != nil {
 		t.Fatal(err)
 	}
 	base := uintptr(unsafe.Pointer(&mem[0]))
-	return mem, base, base + 4096, base + 8192
+	return mem, base, base + uintptr(size), base + 2*uintptr(size)
 }
 
 // faultWordAddress reports whether the target's byte and halfword

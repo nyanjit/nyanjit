@@ -11,7 +11,7 @@ import (
 )
 
 func TestEmissionReportLocations(t *testing.T) {
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
+	if !nativeHost() || runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
 		t.Skip("native target required")
 	}
 	b := NewBuilder()

@@ -32,8 +32,8 @@ func TestCPUProfileCrossEmission(t *testing.T) {
 	}
 }
 func TestCPUProfileNativeGate(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("callable backend requires Linux")
+	if !nativeHost() {
+		t.Skip("no callable backend on this host")
 	}
 	b := nyanjit.NewBuilder()
 	b.Return(b.Const(42))
@@ -89,8 +89,8 @@ func TestCPUProfileCompatibilityOptions(t *testing.T) {
 }
 
 func TestCPUProfileReport(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("callable backend requires Linux")
+	if !nativeHost() {
+		t.Skip("no callable backend on this host")
 	}
 	b := nyanjit.NewBuilder()
 	b.Return(b.Const(42))

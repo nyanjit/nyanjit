@@ -34,7 +34,7 @@ func reusedCompilers() []programCompiler {
 
 func hostSupported(t *testing.T) {
 	t.Helper()
-	if runtime.GOOS != "linux" || !slices.Contains(architectures, runtime.GOARCH) {
+	if !nativeHost() || !slices.Contains(architectures, runtime.GOARCH) {
 		t.Skipf("no native execution on %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
 }
@@ -143,7 +143,7 @@ func TestCrossAssembly(t *testing.T) {
 			programs := append(append(slices.Clone(Programs), divisionPrograms()...), structuredPrograms(arch)...)
 			for _, p := range programs {
 				var f *Function
-				if c.name != "ir" || runtime.GOOS == "linux" && arch == runtime.GOARCH {
+				if c.name != "ir" || nativeHost() && arch == runtime.GOARCH {
 					f, err = cc.Compile(p, target, false)
 					if err != nil {
 						t.Fatalf("%s %s %s: %v", c.name, arch, p.Name, err)

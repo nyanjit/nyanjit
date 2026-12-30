@@ -52,7 +52,7 @@ func BenchmarkCompile(b *testing.B) {
 
 // BenchmarkRun measures the generated loops on the host.
 func BenchmarkRun(b *testing.B) {
-	if runtime.GOOS != "linux" {
+	if !nativeHost() {
 		b.Skip("no native execution")
 	}
 	t, err := newTarget(runtime.GOARCH)

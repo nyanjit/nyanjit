@@ -28,7 +28,7 @@ func TestHostProfile(t *testing.T) {
 }
 
 func TestHostPMULL(t *testing.T) {
-	if runtime.GOOS != "linux" || runtime.GOARCH != "arm64" {
+	if runtime.GOARCH != "arm64" || runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("arm64 native CPU discovery")
 	}
 	if got, want := cpuprofile.Host().Has("pmull"), cpu.ARM64.HasPMULL; got != want {

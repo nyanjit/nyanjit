@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"runtime"
 	"testing"
 
 	"github.com/nyanjit/nyanjit"
@@ -153,7 +152,7 @@ func TestBranchCarriesFloatOperandOfIntegerPredicate(t *testing.T) {
 				t.Errorf("%v on %s: %v", c, arch, err)
 			}
 		}
-		if runtime.GOOS != "linux" {
+		if !nativeHost() {
 			continue
 		}
 		for name, f := range map[string]compile.Func{
@@ -214,7 +213,7 @@ func TestBranchFloatConvertOfComparedParameter(t *testing.T) {
 			t.Errorf("%s: %v", arch, err)
 		}
 	}
-	if runtime.GOOS != "linux" {
+	if !nativeHost() {
 		return
 	}
 	code, err := nyanjit.Compile(program, compile.TargetSpec{}, compile.Func{ABI: abi.C})

@@ -52,7 +52,7 @@ func assertUnitOffsets(t *testing.T, u *Unit) {
 	if code.AssembledSize() != u.Report().CodeBytes() {
 		t.Fatal("report byte count differs")
 	}
-	if runtime.GOOS == "linux" && runtime.GOARCH == u.report.Architecture {
+	if nativeHost() && runtime.GOARCH == u.report.Architecture {
 		emission, err := u.encoded()
 		if err != nil || !bytes.Equal(emission.Bytes, code.artifact().code) {
 			t.Fatalf("unit encoding differs from listed offsets: %v", err)
@@ -140,7 +140,7 @@ func checkUnitConcurrentOutputs(t *testing.T, p *ir.SealedProgram) {
 
 func TestUnitManagedGatewayOffsets(t *testing.T) {
 	WithSSAPipeline(t) // SSA pipeline: reads the SSA unit's emission
-	if runtime.GOOS != "linux" || !hostBackend() {
+	if !nativeHost() || !hostBackend() {
 		t.Skip("no native backend")
 	}
 	p := &ir.Program{Result: 2, Instructions: []ir.Instruction{
@@ -179,7 +179,7 @@ func TestUnitManagedGatewayOffsets(t *testing.T) {
 }
 
 func TestUnitTemplateBindsIndependentSymbols(t *testing.T) {
-	if runtime.GOOS != "linux" || !hostBackend() {
+	if !nativeHost() || !hostBackend() {
 		t.Skip("no native backend")
 	}
 	p := &ir.Program{Result: 2, Instructions: []ir.Instruction{{Op: ir.OpParam, Bits: 32}, {Op: ir.OpConst, Bits: 32, Symbol: "increment"}, {Op: ir.OpAdd, Bits: 32, A: 0, B: 1}}}

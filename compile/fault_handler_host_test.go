@@ -1,16 +1,20 @@
-//go:build linux
+//go:build linux || (darwin && arm64)
 
 package compile_test
 
 // The test signal handler for faulting accesses (docs/fault-tables.md): a
 // SIGSEGV and SIGBUS handler installed ahead of Go's that resumes a faulting
 // access at its fault target. It is itself generated code: a C-ABI function
-// of ContextForeign, which the kernel enters on the thread's signal stack.
-// The same file serves the other test packages that run faulting code
-// (the root package, compile, compile/scenariofuzz and compile/varfuzz).
+// of ContextForeign, which the kernel (on darwin, libSystem's signal
+// trampoline) enters on the thread's signal stack. The OS's signal frame
+// layout and signal actions are in fault_signal_linux_test.go and
+// fault_signal_darwin_test.go. The same files serve the other test
+// packages that run faulting code (compile, compile/scenariofuzz and
+// compile/varfuzz).
 
 import (
 	"encoding/binary"
+	"os"
 	"runtime"
 	"sync"
 	"syscall"
@@ -24,31 +28,13 @@ import (
 	"github.com/nyanjit/nyanjit/ir"
 )
 
-// faultSignalLayout locates, in the target's Linux signal frame, the
-// interrupted PC and the fault table's AddressRegister in the ucontext, and
-// si_addr in the siginfo. regs, when nonnegative, is the offset of a pointer
-// to the register block, which pc and carrier are then relative to
-// (ppc64le's uc_mcontext.regs).
+// faultSignalLayout locates, in the target's signal frame, the interrupted
+// PC and the fault table's AddressRegister in the ucontext, and si_addr in
+// the siginfo. regs, when nonnegative, is the offset of a pointer to the
+// register block, which pc and carrier are then relative to (ppc64le's
+// uc_mcontext.regs, darwin's uc_mcontext).
 type faultSignalLayout struct {
 	pc, carrier, regs, addr int
-}
-
-func faultSignalOffsets() faultSignalLayout {
-	switch runtime.GOARCH {
-	case "arm64":
-		return faultSignalLayout{pc: 440, carrier: 312, regs: -1, addr: 16}
-	case "amd64":
-		return faultSignalLayout{pc: 168, carrier: 64, regs: -1, addr: 16}
-	case "386":
-		return faultSignalLayout{pc: 76, carrier: 60, regs: -1, addr: 12}
-	case "riscv64":
-		return faultSignalLayout{pc: 176, carrier: 400, regs: -1, addr: 16}
-	case "loong64":
-		return faultSignalLayout{pc: 176, carrier: 280, regs: -1, addr: 16}
-	case "ppc64le":
-		return faultSignalLayout{pc: 256, carrier: 96, regs: 224, addr: 16}
-	}
-	return faultSignalLayout{pc: -1}
 }
 
 // testFaultHandler is the installed handler. Its table holds words of the
@@ -92,11 +78,11 @@ func installFaultHandlerOnce() string {
 	}
 	h := &testFaultHandler{table: table}
 	for _, sig := range []syscall.Signal{syscall.SIGSEGV, syscall.SIGBUS} {
-		// The kernel's struct sigaction starts with the handler; the
-		// rest (flags, restorer, mask) is kept as Go set it.
-		var previous [64]byte
-		if _, _, e := syscall.RawSyscall6(syscall.SYS_RT_SIGACTION, uintptr(sig), 0, uintptr(unsafe.Pointer(&previous[0])), 8, 0, 0); e != 0 {
-			return e.Error()
+		// The signal action starts with the handler; the rest (flags,
+		// mask and on Linux the restorer) is kept as Go set it.
+		var previous faultSignalAction
+		if err := faultGetAction(sig, &previous); err != nil {
+			return err.Error()
 		}
 		prev := *(*uintptr)(unsafe.Pointer(&previous[0]))
 		code, err := buildFaultHandler(uintptr(unsafe.Pointer(&table[0])), prev, layout)
@@ -109,8 +95,8 @@ func installFaultHandlerOnce() string {
 		}
 		action := previous
 		*(*uintptr)(unsafe.Pointer(&action[0])) = entry
-		if _, _, e := syscall.RawSyscall6(syscall.SYS_RT_SIGACTION, uintptr(sig), uintptr(unsafe.Pointer(&action[0])), 0, 8, 0, 0); e != 0 {
-			return e.Error()
+		if err := faultSetAction(sig, &action); err != nil {
+			return err.Error()
 		}
 		h.codes = append(h.codes, code)
 	}
@@ -262,16 +248,20 @@ func (h *testFaultHandler) add(t testing.TB, table compile.FaultTable, entry uin
 }
 
 // faultPages maps a readable and writable page followed by an inaccessible
-// one, and returns the mapping and the pages' addresses.
+// one, and returns the last 4096 accessible bytes and the inaccessible page
+// (mem, from good), and the addresses of both. darwin/arm64's pages are
+// 16 KiB, so the accessible bytes need not start a page.
 func faultPages(t testing.TB) (mem []byte, good, bad uintptr) {
 	t.Helper()
-	mem, err := syscall.Mmap(-1, 0, 2*4096, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_PRIVATE|syscall.MAP_ANON)
+	size := os.Getpagesize()
+	full, err := syscall.Mmap(-1, 0, 2*size, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_PRIVATE|syscall.MAP_ANON)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := syscall.Mprotect(mem[4096:], syscall.PROT_NONE); err != nil {
+	if err := syscall.Mprotect(full[size:], syscall.PROT_NONE); err != nil {
 		t.Fatal(err)
 	}
+	mem = full[size-4096:]
 	base := uintptr(unsafe.Pointer(&mem[0]))
 	return mem, base, base + 4096
 }

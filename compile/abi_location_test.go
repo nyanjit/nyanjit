@@ -41,7 +41,7 @@ func TestC386EntryLayout(t *testing.T) {
 }
 
 func TestExistingEntryLocations(t *testing.T) {
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" && runtime.GOARCH != "riscv64" {
+	if !nativeHost() || runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" && runtime.GOARCH != "riscv64" {
 		t.Skip("native target required")
 	}
 	for _, abi := range []abi.Flavor{abi.C, abi.Go} {
@@ -68,7 +68,7 @@ func TestExistingEntryLocations(t *testing.T) {
 }
 
 func TestPreflightCallLocations(t *testing.T) {
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" && runtime.GOARCH != "riscv64" {
+	if !nativeHost() || runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" && runtime.GOARCH != "riscv64" {
 		t.Skip("native target required")
 	}
 	effect, err := PreflightCall(callSpec("", abi.FunctionCall, abi.C, 2, nil, 0))

@@ -17121,3 +17121,49 @@ NyanVM ran the stage 2 binaries (`.agents-workspace/tmp/darwin-2-bin/RUN.md`) on
 - **Round 2b:** run 11 again (131 pass, the 3 expected skips) and the abicheck binary (5 pass).
 - **NyanVM against darwin-2 with `nyanjit_no_fakecgo`:** `./bt` passes, also with `NYANVM_INTERP=0`. `./vm` passes, and so do the guests: bash, perl, alpine, python with threads, ssl, sqlite3 and subprocess, and a 40,000-round loop.
 - **NyanVM's default build** does not link: nyanheft's hwfault package imports purego on darwin, and purego's `internal/fakecgo` defines `_cgo_init` too. README's fake cgo paragraph covers this case: build with `-tags nyanjit_no_fakecgo`. NyanVM and its user are choosing between the tag and dropping purego.
+
+## 2026-12-30 — darwin/arm64 stage 3
+
+Stage 3 of the darwin design (section 5), built by a subagent in a scratch tree of stage 2 (`.agents-workspace/tmp/darwin-3`), not yet run on a Mac. No exported identifier added or changed; no production Go or assembly changed: the stage is tests, the `golang.org/x/sys` bump and docs.
+
+- **Fault-table handler on darwin (item 1):** the reference handler was one Linux-only file copied into integration, compile, compile/scenariofuzz and compile/varfuzz. Each copy is now `fault_handler_host_test.go` (`linux || (darwin && arm64)`: the generated handler, its table, `faultPages`) and two OS halves: `fault_signal_linux_test.go` (Linux offsets, `rt_sigaction` on a 64-byte kernel action, as before) and `fault_signal_darwin_test.go`. darwin's layout reuses the `regs` pointer that ppc64le's `uc_mcontext.regs` needed: `{pc: 272, carrier: 144, regs: 48, addr: 24}`, checked against go1.27.4's `runtime/defs_darwin_arm64.go` (`siginfo`: six 32-bit fields, then `si_addr`; `ucontext`: `uc_onstack`, `uc_sigmask`, a 24-byte `stackt`, `uc_link`, `uc_mcsize`, then the `uc_mcontext` pointer; `mcontext64`: `exceptionstate64` of 16 bytes, then `regs64` `x[29]`, `fp`, `lr`, `sp`, `pc`) and `signal_darwin_arm64.go` (`regs()` is `uc_mcontext.ss`). `sigaction` is libSystem's, found with `dlsym` through `compile/testdata/dlprobe` and called with `execution.CallForeign`, on the 16-byte `usigactiont` (handler, `sa_mask`, `sa_flags`; Go's `setsig` sets `SA_SIGINFO|SA_ONSTACK|SA_RESTART` and an all-ones mask, which the handler keeps). Go's darwin handler is `sigtramp` or, with fake cgo, `cgoSigtramp` (a jump to it), both C functions, so the miss path's `TailCallC` is unchanged. `si_code > 0` still separates faults from `kill`: Go's `_SI_USER` is 0 on darwin. Rejected: a trampoline in the darwin production files (`dlprobe` already gives every libSystem function to tests, and `CallForeign` already crosses into C on both call paths); a third copy of the frame table inside the shared file behind `runtime.GOOS` (the OS halves keep `syscall.SYS_RT_SIGACTION` out of darwin builds).
+- **Pages:** `faultPages` mapped two 4 KiB pages; it now maps two host pages and returns the last 4096 accessible bytes before the guard page, so every test's 4096-byte window and `mem[4096]` (the first guard byte) hold with 16 KiB pages and are unchanged on Linux. `faultAtomicPages` maps three host pages.
+- **Fault tests enabled on darwin:** integration's `fault_access` and `fault_atomic` and compile's `fault_access` became `*_host_test.go`; compile's `TestLeafTailFault` was already untagged. Nothing in compile/varfuzz or compile/scenariofuzz was Linux-specific but the handler, so their `linux && (...)` tags became `(linux || (darwin && arm64)) && (...)` (38 files; `dispatch_linux_test.go` renamed `dispatch_host_test.go`; the cross-build tests stay Linux), which enables `TestVarFaults`, `TestScenarioFaults` and `TestFrameTableOracleFaults` and also fixes item 5: varfuzz's untagged eBPF and Wasm tests used `nativeLeafProgram` and the generator from Linux-only files, so `GOOS=darwin go vet ./compile/varfuzz` failed. Every faulting-access test that runs code now builds for darwin/arm64.
+- **CPU features (item 3):** `golang.org/x/sys` v0.31.0 to v0.42.0 in `backend/go.mod` and the root's indirect require (the `// indirect` marker kept as it was; `go mod tidy` would drop it because `compile/arm64_lse_linux_arm64_test.go` imports `x/sys/cpu`). v0.42.0's `cpu_darwin_arm64.go` reads `hw.optional` sysctls through `sysctlbyname`; on Linux the arm64 path is unchanged (riscv64 gains Zv* fields, loong64 a HWCAP file; cpuprofile reads neither). New `backend/cpuprofile/host_darwin_arm64_test.go` (`TestHostProfileDarwin`) logs the profile and wants crc32, sha1, sha2, pmull, lse and lrcpc and no SVE; `TestHostPMULL` runs on darwin/arm64 too. The Linux host profile is the same before and after (`armv8.0-a [crc32 fp lrcpc lse neon pmull sha1 sha2 sve sve2]` on the Cortex-X925).
+- **Host checks in tests (item 4):** `runtime.GOOS == "linux"` as "can run code" became `nativeHost()`: compile's production function in package compile, and a test helper of the same rule (`native_host_test.go`) in compile_test, integration, builder and the dctlogo, stackvm and sha256 examples; 32 compile tests, 5 integration tests, builder's `TestEmissionReportLocations` and the examples. Left as they are: `examples/elfwrite` (runs a Linux ELF), `compile/round12_retry_test.go` (a Linux/loong64 detail), `backend/cpuprofile/x86_test.go` (Linux x86 detection).
+- **Hardened runtime (item 2):** a probe in `.agents-workspace/tmp/darwin-3-bin/hardened/` (its own module, `replace` to darwin-3's backend, cgo-free, default tags so the fake cgo is linked) runs four cases, each in a child process: a raw `movz x0, #42; ret` bound into a 64 MiB arena and by `NewCode`, each plain C and Foreign. RUN.md signs it ad hoc with the hardened runtime and no entitlements, `allow-jit`, `allow-unsigned-executable-memory` and both. Not run; `MAP_JIT` not implemented.
+- **purego (from the coordinator, stage 2's Mac round):** NyanVM, through nyanheft's `hwfault` (purego on darwin), hit "duplicated definition of symbol _cgo_init": both fake cgos define it. README's darwin paragraph and platform table and `e2e/README.md` now say a darwin program that links purego must build with `-tags nyanjit_no_fakecgo`.
+- **Docs:** `docs/fault-tables.md` gains a darwin/arm64 subsection (installing through libSystem, chaining, frame slots, `si_code`, 16 KiB pages); README gains a platform table and a darwin paragraph (fault tables, host CPU detection, no CI, purego), and its stage 2 sentence that called the handler protocol Linux-only and the host profile undetected loses that clause; `e2e/README.md` gains a darwin/arm64 section on the manual Mac runs; ARCHITECTURE's faulting-access section a note on the handler's copies.
+- **Gates:** vet of both modules for darwin/arm64, with and without `nyanjit_no_fakecgo`, now with no exception (`compile/varfuzz` included), plus darwin builds; vet of the changed root packages and all of `backend` for Linux arm64, amd64, 386, riscv64, loong64 and ppc64le; `go test ./compile/ ./builder/ . ./integration/ ./foreign/` and `go -C backend test ./...` pass; the fault tests of varfuzz and scenariofuzz pass; under QEMU amd64 the changed tests of integration, compile, varfuzz and scenariofuzz, and the builder, cpuprofile and execution binaries pass.
+- **Listing differential** (darwin-2 against darwin-3, six targets, both tiers): jitbench kernels (432 rows), the signed-argument set (480) and 1,200 varfuzz programs (57,600 rows) are identical.
+- darwin test binaries and their runs are in `.agents-workspace/tmp/darwin-3-bin/RUN.md`.
+
+## 2026-12-30 — darwin/arm64 stage 3 on the Mac
+
+NyanVM ran the stage 3 binaries (`.agents-workspace/tmp/darwin-3-bin/RUN.md`) on the M1 Max (macOS 26.5.2, 25F84), after checking the sha256 sums. The logs are in `.agents-workspace/tmp/darwin-3-logs/`.
+
+- **Runs 1-8 pass, with exit 0:**
+  - the reference fault handler, through libSystem's `sigaction` and darwin's signal frame, with and without fake cgo;
+  - the compile, integration, varfuzz and scenariofuzz fault tests;
+  - the 704 subtests of the tests moved off `runtime.GOOS == "linux"`, with no skip;
+  - the builder test and the examples.
+- **Signal details:**
+  - `si_addr` is the first inaccessible byte, as on Linux: no "fault address, want" error appeared.
+  - Whether a guard page raises SIGBUS or SIGSEGV is not recorded, because both are hooked and no test logs the signal.
+- **Host profile:** `armv8.0-a [crc32 fp lrcpc lse neon pmull sha1 sha2]`, no SVE. This matches `sysctl` (FEAT_LSE, FEAT_LRCPC, armv8_crc32).
+- **Hardened runtime** (probe run 9, copies signed `codesign -s - --options runtime`, flags `0x10002(adhoc,runtime)`):
+
+  | variant | entitlements | result |
+  |---|---|---|
+  | 9a (control) | linker's ad hoc signature, no hardened runtime | all four cases pass |
+  | 9b | none | all four killed with SIGKILL |
+  | 9c | `allow-jit` | all four killed with SIGKILL |
+  | 9d | `allow-unsigned-executable-memory` | all four pass |
+  | 9e | both | all four pass |
+
+  The four cases are arena and `NewCode`, each called as a C entry and as a Foreign one.
+- **Decision:** design section 5 set the order: try the entitlement first, and use `MAP_JIT` only if it fails. The entitlement worked, so NyanJIT documents it and does not implement `MAP_JIT`.
+  - The refusal is a kill, not an `mprotect` error, so automatic detection was rejected: there is no error to fall back on.
+  - `MAP_JIT` stays a TODO, for programs that can hold only `allow-jit`.
+  - NyanVM saw the same with copies of its own binary: signed as in 9b it was killed, and as in 9d it ran.
+- **NyanVM on 6b5917f:** it builds for macOS with `-tags nyanjit_no_fakecgo`, its user's choice, because purego stays in nyanheft's hwfault. Its `./bt` (both modes), `./vm`, terminal tests and guests pass on the Mac; its suites pass on Linux at unchanged speed.

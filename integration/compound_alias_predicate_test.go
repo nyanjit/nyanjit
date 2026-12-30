@@ -3,7 +3,6 @@ package integration
 import (
 	"errors"
 	"fmt"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -144,7 +143,7 @@ func TestCompoundPredicateOverAliases(t *testing.T) {
 					t.Errorf("%v harden=%v on %s: %v", c, harden, arch, err)
 				}
 			}
-			if runtime.GOOS != "linux" {
+			if !nativeHost() {
 				continue
 			}
 			for _, f := range []compile.Func{

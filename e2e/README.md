@@ -485,3 +485,49 @@ tests on its supported targets (Linux amd64, arm64 and riscv64); its terminal
 dependencies are not part of the root module. External Docker `FROM` images are
 pinned to multi-platform manifest digests. Update the tags and digests together,
 verifying that the new index includes every platform used by the Dockerfile.
+
+## darwin/arm64
+
+darwin/arm64 has no runner in this matrix and no CI. Its tests are
+cross-built on Linux with `CGO_ENABLED=0` and run by hand on a Mac (so far an
+M1 Max with macOS 26):
+
+```sh
+export GOWORK=off GOOS=darwin GOARCH=arm64 CGO_ENABLED=0
+go -C backend test -c -o execution.test ./execution
+go -C backend test -c -o goregister.test ./goregister
+go -C backend test -c -o cpuprofile.test ./cpuprofile
+go test -c -o compile.test ./compile
+go test -c -o integration.test ./integration
+go test -c -o foreign.test ./foreign
+go test -c -o varfuzz.test ./compile/varfuzz
+go test -c -o scenariofuzz.test ./compile/scenariofuzz
+go -C backend test -c -tags nyanjit_no_fakecgo -o execution-nofakecgo.test ./execution
+```
+
+Go's linker signs darwin/arm64 executables ad hoc, which is all macOS needs to
+run them; they need no files beside them. Each run is bounded with
+`-test.timeout` and `-test.parallel 4`, and selects its tests with `-test.run`.
+The `nyanjit_no_fakecgo` builds cover the libSystem call path, where
+callbacks and Go-managed C calls return `ErrUnsupported`, so run only their
+own tests with them. A round's binaries go with their sha256 sums, command
+lines and expected results, and the outputs and exit codes come back for the
+journal.
+
+The Mac checks what Linux cannot: 16 KiB pages, an instruction cache that is
+not coherent with data writes (`TestArenaPageReuseWhileNeighboursRun`),
+goregister's module mirrors on a Mach-O executable, the fake cgo's threads
+started with libSystem's `pthread_create`, callbacks under Apple's stack
+argument packing, darwin's signal frames in the fault-table handler
+(`TestFaultAccess`, `TestFaultAccessAtomics`, `TestFaultAccessStubMoves`,
+`TestVarFaults`, `TestScenarioFaults`) and the host CPU profile from the
+`hw.optional` sysctls (`TestHostProfileDarwin`). A probe signed with the
+hardened runtime (`codesign --options runtime`) ran with the
+`com.apple.security.cs.allow-unsigned-executable-memory` entitlement. Without
+entitlements, or with `com.apple.security.cs.allow-jit` alone, macOS killed it
+with SIGKILL.
+
+A darwin program that also links purego (for example through a dependency
+that uses it on darwin) must build with `-tags nyanjit_no_fakecgo`: otherwise
+both fake cgo runtimes define `_cgo_init`, and the link fails with "duplicated
+definition of symbol _cgo_init".

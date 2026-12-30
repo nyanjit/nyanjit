@@ -44,7 +44,7 @@ func TestEmitAssemblyExplicitArchitecture(t *testing.T) {
 			}
 		})
 	}
-	if runtime.GOOS == "linux" {
+	if nativeHost() {
 		host, err := lowerListing(program, compile.TargetSpec{}, compile.Func{})
 		if err == nil {
 			explicit, err := lowerListing(program, compile.TargetSpec{Architecture: runtime.GOARCH}, compile.Func{})

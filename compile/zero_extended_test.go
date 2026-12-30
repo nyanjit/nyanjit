@@ -51,7 +51,7 @@ func TestNarrowedExpansionsDoNotRepeatMasks(t *testing.T) {
 				listing, _ := u.Listing()
 				t.Fatalf("%s op%d: %d masks, want %d parameter masks:\n%s", arch, op, masks, wantMasks, listing)
 			}
-			if runtime.GOOS != "linux" || runtime.GOARCH != arch {
+			if !nativeHost() || runtime.GOARCH != arch {
 				continue
 			}
 			template, err := u.Template()
@@ -133,7 +133,7 @@ func TestARM64ImmediateShiftMasks(t *testing.T) {
 			listing, _ := u.Listing()
 			t.Errorf("%v: %d masks, want one parameter mask:\n%s", op, masks, listing)
 		}
-		if runtime.GOOS != "linux" || runtime.GOARCH != "arm64" {
+		if !nativeHost() || runtime.GOARCH != "arm64" {
 			continue
 		}
 		tmpl, err := u.Template()

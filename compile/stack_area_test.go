@@ -63,7 +63,7 @@ func pointerBits(arch string) uint8 {
 // every entry, although the previous call wrote them.
 func TestStackAreaPlacement(t *testing.T) {
 	t.Run("zero pairs", stackZeroPairs)
-	if runtime.GOOS == "linux" {
+	if nativeHost() {
 		t.Run("entry", stackEntryLoops)
 	}
 	for _, arch := range stackArchitectures {

@@ -119,7 +119,7 @@ func TestNarrowSignedZeroComparisons(t *testing.T) {
 						t.Errorf("%v on %s: %v", c, arch, err)
 					}
 				}
-				if runtime.GOOS != "linux" {
+				if !nativeHost() {
 					continue
 				}
 				for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {

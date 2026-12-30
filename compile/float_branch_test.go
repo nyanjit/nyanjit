@@ -99,7 +99,7 @@ func testFloatBranchFusion(t *testing.T, arch string) {
 						if arch == "amd64" && eligible && (strings.Contains(listing, "cmp ") || strings.Contains(listing, "test ")) {
 							t.Fatalf("boolean retest remains:\n%s", listing)
 						}
-						if runtime.GOOS != "linux" || runtime.GOARCH != arch {
+						if !nativeHost() || runtime.GOARCH != arch {
 							return
 						}
 						tmpl, err := u.Template()

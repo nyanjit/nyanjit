@@ -41,7 +41,7 @@ func TestARM64MulAddResultWidth(t *testing.T) {
 		if !found {
 			t.Fatal("multiply-add not selected")
 		}
-		if runtime.GOARCH != "arm64" || runtime.GOOS != "linux" {
+		if runtime.GOARCH != "arm64" || !nativeHost() {
 			continue
 		}
 		tmpl, err := u.Template()
@@ -88,7 +88,7 @@ func TestARM64WordSignResultWidth(t *testing.T) {
 			if !strings.Contains(listing, view) {
 				t.Errorf("from %d result %d: missing %s:\n%s", from, result, view, listing)
 			}
-			if runtime.GOOS != "linux" || runtime.GOARCH != "arm64" {
+			if !nativeHost() || runtime.GOARCH != "arm64" {
 				continue
 			}
 			tmpl, err := u.Template()

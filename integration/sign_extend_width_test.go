@@ -1,7 +1,6 @@
 package integration
 
 import (
-	"runtime"
 	"testing"
 
 	"github.com/nyanjit/nyanjit"
@@ -42,7 +41,7 @@ func TestSignExtendToNarrowWidth(t *testing.T) {
 					t.Errorf("Bits=%d Imm=%d on %s: %v", bits, from, arch, err)
 				}
 			}
-			if runtime.GOOS != "linux" {
+			if !nativeHost() {
 				continue
 			}
 			code, err := nyanjit.Compile(program, compile.TargetSpec{}, compile.Func{ABI: abi.C})
