@@ -11,12 +11,14 @@ import (
 // a WordUnsigned word; lowering adds the sign extensions of WordSigned words
 // that the psABIs require, as GCC and Clang do:
 //
-//   - C call arguments (the caller extends): amd64 and 386 sign-extend 8- and
-//     16-bit arguments to 32 bits (Clang's amd64 callees rely on it);
-//     riscv64, loong64 and ppc64le sign-extend 8-, 16- and 32-bit arguments
-//     to 64 bits (their callees rely on it; riscv64 and loong64 extend
-//     every 32-bit argument, of either kind, from bit 31, which lowering
-//     already did); arm64 (AAPCS64: the callee extends) adds nothing.
+//   - C call arguments (the caller extends): amd64, 386 and arm64
+//     sign-extend 8- and 16-bit arguments to at least 32 bits (Clang's
+//     amd64 callees rely on it, and so do Apple's arm64 ones; AAPCS64
+//     leaves the upper bits unspecified, so Linux callees accept it, and
+//     arm64 keeps one rule on both); riscv64, loong64 and ppc64le
+//     sign-extend 8-, 16- and 32-bit arguments to 64 bits (their callees
+//     rely on it; riscv64 and loong64 extend every 32-bit argument, of
+//     either kind, from bit 31, which lowering already did).
 //   - C entry results (the callee extends): a narrow WordSigned result is
 //     sign-extended to the register, and so is a 32-bit WordUnsigned one on
 //     riscv64 and loong64, whose psABIs extend unsigned int from bit 31.
@@ -37,7 +39,7 @@ import (
 // narrow value has.
 func signExtendsArgument(architecture string, bits uint8) bool {
 	switch architecture {
-	case "amd64", "386", "riscv64", "loong64":
+	case "amd64", "386", "arm64", "riscv64", "loong64":
 		// riscv64 and loong64 sign-extend every 32-bit argument already
 		// (bridgeManagedCCalls, fixCallArguments).
 		return bits == 8 || bits == 16

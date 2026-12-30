@@ -1,4 +1,4 @@
-//go:build linux && (amd64 || arm64 || 386 || riscv64 || loong64 || ppc64le)
+//go:build (linux && (amd64 || arm64 || 386 || riscv64 || loong64 || ppc64le)) || (darwin && arm64)
 
 package execution
 
@@ -9,6 +9,23 @@ import (
 
 	"github.com/nyanjit/nyanjit/backend/abi"
 )
+
+// securityReturnBytes returns native code that returns at once.
+func securityReturnBytes() []byte {
+	switch runtime.GOARCH {
+	case "amd64", "386":
+		return []byte{0xc3}
+	case "arm64":
+		return []byte{0xc0, 0x03, 0x5f, 0xd6}
+	case "riscv64":
+		return []byte{0x67, 0x80, 0, 0}
+	case "loong64":
+		return []byte{0x20, 0, 0, 0x4c}
+	case "ppc64le":
+		return []byte{0x20, 0, 0x80, 0x4e}
+	}
+	panic("unsupported test architecture")
+}
 
 // TestNativeWordsAreHostWords checks that a Signature from SignatureOf,
 // whose int, uintptr and pointer words are NativeWidth, describes an entry

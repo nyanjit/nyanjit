@@ -15,10 +15,16 @@ func targetArchitecture(options compileOptions) string {
 	if options.Architecture != "" {
 		return options.Architecture
 	}
-	if runtime.GOOS != "linux" {
+	if !nativeHost() {
 		return ""
 	}
 	return runtime.GOARCH
+}
+
+// nativeHost reports whether this host's OS runs generated code: Linux, and
+// darwin on arm64 (experimental).
+func nativeHost() bool {
+	return runtime.GOOS == "linux" || runtime.GOOS == "darwin" && runtime.GOARCH == "arm64"
 }
 
 func validateEmissionTarget(options compileOptions, kind emissionKind) error {
@@ -38,8 +44,8 @@ func emissionCPU(options compileOptions, kind emissionKind) (abi.ResolvedCPU, er
 	default:
 		return abi.ResolvedCPU{}, unsupportedf("unknown emission architecture %q", architecture)
 	}
-	if kind.native() && (runtime.GOOS != "linux" || architecture != runtime.GOARCH) {
-		return abi.ResolvedCPU{}, fmt.Errorf("native emission requires the host Linux architecture: %w", ErrUnsupported)
+	if kind.native() && (!nativeHost() || architecture != runtime.GOARCH) {
+		return abi.ResolvedCPU{}, fmt.Errorf("native emission requires the host architecture on Linux or darwin/arm64: %w", ErrUnsupported)
 	}
 	requested, err := resolveCPUProfile(options)
 	if err != nil {

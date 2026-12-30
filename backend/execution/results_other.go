@@ -2,5 +2,7 @@
 
 package execution
 
-// No Go-ABI boundary exists here; NewCode rejects such hosts first.
+// No boundary for Go entries of several results exists here. NewCode
+// rejects such entries first: on darwin/arm64 by hostEntryError, elsewhere
+// because the host has no native execution.
 func enterResults(bool, *multiCall, uintptr) { panic(ErrUnsupported) }

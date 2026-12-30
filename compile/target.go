@@ -13,9 +13,13 @@ import (
 
 // TargetSpec says what code a Target generates.
 type TargetSpec struct {
-	// Architecture selects the Linux target: amd64, arm64, 386, riscv64,
-	// loong64 or ppc64le. Empty selects the host. Callable templates require
-	// the host architecture; other targets give reports and listings.
+	// Architecture selects the target: amd64, arm64, 386, riscv64, loong64
+	// or ppc64le, with Linux's C calling convention and system calls. arm64
+	// code also meets Apple's arm64 C rules, except for variadic calls,
+	// which NyanJIT does not make on arm64. Empty selects the host on Linux
+	// and, experimentally, on darwin/arm64 (see README). Callable templates
+	// require the host architecture; other targets give reports and
+	// listings.
 	Architecture string
 	// CPU selects an ISA level and extensions. Zero selects the detected host
 	// CPU for the host architecture, or the target's baseline otherwise.

@@ -5,7 +5,6 @@ package compile_test
 import (
 	"fmt"
 	"runtime"
-	"strconv"
 	"sync"
 	"testing"
 
@@ -136,9 +135,6 @@ func callChain(tb testing.TB, arity int, context compile.Context) *execution.Cod
 			Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 640}})
 	})
 }
-
-// callNative is the host's native word width.
-var callNative = uint8(strconv.IntSize)
 
 // callMaxArgs is the most C arguments a compiled call or entry takes.
 func callMaxArgs() int {

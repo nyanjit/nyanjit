@@ -1,4 +1,4 @@
-//go:build linux && (amd64 || arm64 || 386 || riscv64 || loong64 || ppc64le)
+//go:build (linux && (amd64 || arm64 || 386 || riscv64 || loong64 || ppc64le)) || (darwin && arm64)
 
 package execution
 

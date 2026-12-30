@@ -47,6 +47,8 @@ The table lives on the `Unit` only; `Template` and `Code` do not carry it, so ke
 
 ## The program's signal handler
 
+The protocol below is Linux's. On darwin/arm64 (experimental) the tables are the same, but no handler protocol is documented or tested yet: darwin's `siginfo_t` and `ucontext_t` differ (`si_addr` at offset 24; `uc_mcontext` is a pointer, with X16 at +144 and the PC at +272), `sigaction` must go through libSystem, and both `SIGBUS` and `SIGSEGV` must be hooked. Until that is done, use faulting accesses on Linux only.
+
 The handler is the program's own; nyanjit cannot check it, and a wrong `ucontext` offset, a lookup that is not async-signal-safe or a stale range gives silent corruption or a jump into unrelated code. It must:
 
 1. **Install ahead of Go's**, after the runtime has initialized: `rt_sigaction` for `SIGSEGV` and `SIGBUS` by raw system call, saving Go's actions, and installing the handler with Go's flags (`SA_SIGINFO | SA_ONSTACK | SA_RESTART`, and on amd64 Go's `SA_RESTORER` with its restorer) and mask. `SA_ONSTACK` makes it run on the thread's signal stack, which Go installs on every thread it creates.

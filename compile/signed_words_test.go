@@ -47,13 +47,13 @@ func signedListing(t *testing.T, arch string, tier compile.Tier, f compile.Func,
 
 // TestSignedWordListing checks where WordSigned words change code, on six
 // targets at both tiers and through the SSA pipeline: a C call sign-extends
-// its WordSigned 8- and 16-bit arguments on amd64, 386, riscv64 and loong64
-// (whose 32-bit ones are extended whatever their kind) and its 8-, 16- and
-// 32-bit ones on ppc64le, and none on arm64; a C entry sign-extends a
+// its WordSigned 8- and 16-bit arguments on amd64, 386, arm64, riscv64 and
+// loong64 (whose 32-bit ones are extended whatever their kind) and its 8-,
+// 16- and 32-bit ones on ppc64le; a C entry sign-extends a
 // narrow WordSigned result, unless compiled with Func.ZeroExtendedNarrow;
 // a Go call's and a Go entry's code is the same for either kind.
 func TestSignedWordListing(t *testing.T) {
-	arguments := map[string]int{"amd64": 2, "386": 2, "arm64": 0, "riscv64": 2, "loong64": 2, "ppc64le": 3}
+	arguments := map[string]int{"amd64": 2, "386": 2, "arm64": 2, "riscv64": 2, "loong64": 2, "ppc64le": 3}
 	external := compile.Func{ABI: abi.C, Context: compile.ContextExternal, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}}
 	managed := compile.Func{ABI: abi.Go, Context: compile.ContextGoManaged, Stack: compile.StackPolicy{Practice: abi.StackPlatform, BytesAvailable: 4096}, AssumePointerFree: true}
 	word := func(kind abi.WordKind, w uint8) abi.Word { return abi.Word{Kind: kind, Bits: w} }
@@ -79,9 +79,6 @@ func TestSignedWordListing(t *testing.T) {
 			signed, unsigned := signedListing(t, arch, tier, external, call(abi.C, abi.WordSigned)), signedListing(t, arch, tier, external, call(abi.C, abi.WordUnsigned))
 			if d := count(signed) - count(unsigned); d != arguments[arch] {
 				t.Errorf("C call: %d more sign extensions with WordSigned arguments, want %d:\n%s\nunsigned:\n%s", d, arguments[arch], signed, unsigned)
-			}
-			if arch == "arm64" && signed != unsigned {
-				t.Errorf("C call: WordSigned arguments change arm64 code:\n%s\nunsigned:\n%s", signed, unsigned)
 			}
 			if signed, unsigned := signedListing(t, arch, tier, managed, call(abi.Go, abi.WordSigned)), signedListing(t, arch, tier, managed, call(abi.Go, abi.WordUnsigned)); signed != unsigned {
 				t.Errorf("Go call: WordSigned words change code:\n%s\nunsigned:\n%s", signed, unsigned)

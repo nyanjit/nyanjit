@@ -47,7 +47,7 @@ func nativeWord(x uint64) uint64 { return uint64(uintptr(x)) }
 func signedArgumentWord(arch string, kind abi.WordKind, w uint8, x uint64) uint64 {
 	signed := kind == abi.WordSigned
 	switch {
-	case arch == "amd64" && signed && w < 32, (arch == "riscv64" || arch == "loong64") && (signed || w == 32), arch == "ppc64le" && signed:
+	case (arch == "amd64" || arch == "arm64") && signed && w < 32, (arch == "riscv64" || arch == "loong64") && (signed || w == 32), arch == "ppc64le" && signed:
 		return sext(x, w)
 	case arch == "386" && signed && w < 32:
 		return uint64(uint32(sext(x, w)))

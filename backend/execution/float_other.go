@@ -4,6 +4,8 @@ package execution
 
 import "github.com/nyanjit/nyanjit/backend/abi"
 
-// No float-passing boundary exists here; NewCode rejects such hosts first.
+// No float-passing boundary exists here. NewCode rejects such entries
+// first: on darwin/arm64 by hostEntryError, elsewhere because the host has
+// no native execution.
 func enterFloat(*floatPlan, bool, abi.Flavor, *floatCall, uintptr) { panic(ErrUnsupported) }
 func enterForeignFloat(*floatCall)                                 { panic(ErrUnsupported) }

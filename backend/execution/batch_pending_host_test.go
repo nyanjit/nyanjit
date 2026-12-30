@@ -1,10 +1,11 @@
-//go:build linux && (amd64 || arm64 || 386 || riscv64 || loong64 || ppc64le)
+//go:build (linux && (amd64 || arm64 || 386 || riscv64 || loong64 || ppc64le)) || (darwin && arm64)
 
 package execution
 
 import (
 	"errors"
 	"math/rand/v2"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -375,6 +376,9 @@ func TestBatchArenaClosedAndDiscard(t *testing.T) {
 
 // Go-managed templates are registered at Flush, and their pages stay.
 func TestBatchGoManaged(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		t.Skip("Go-managed code is not supported on darwin yet")
+	}
 	a, err := NewArena(1 << 20)
 	if err != nil {
 		t.Fatal(err)

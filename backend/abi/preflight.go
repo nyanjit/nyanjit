@@ -7,10 +7,16 @@ import (
 
 // MaxArguments returns the supported scalar entry arity and C call arity.
 func MaxArguments() int {
-	if runtime.GOOS != "linux" {
+	if !nativeHost() {
 		return 8
 	}
 	return MaxArgumentsFor(runtime.GOARCH)
+}
+
+// nativeHost reports whether an empty Architecture names this host: Linux,
+// and darwin on arm64.
+func nativeHost() bool {
+	return runtime.GOOS == "linux" || runtime.GOOS == "darwin" && runtime.GOARCH == "arm64"
 }
 
 // MaxArgumentsFor returns the supported scalar entry and C call arity for
@@ -28,7 +34,7 @@ func MaxArgumentsFor(architecture string) int {
 // MaxGoCallArguments returns the supported scalar argument count for an
 // outbound Go ABI call. It can exceed the generated function's entry arity.
 func MaxGoCallArguments() int {
-	if runtime.GOOS != "linux" {
+	if !nativeHost() {
 		return 8
 	}
 	return MaxGoCallArgumentsFor(runtime.GOARCH)
@@ -98,7 +104,7 @@ func PreflightCall(spec CallSpec) (CallEffect, error) {
 	} else if spec.ABI != C {
 		return CallEffect{}, ErrUnsupportedABI
 	}
-	if spec.Architecture == "" && runtime.GOOS != "linux" {
+	if spec.Architecture == "" && !nativeHost() {
 		return CallEffect{}, ErrUnsupported
 	}
 	var effect CallEffect

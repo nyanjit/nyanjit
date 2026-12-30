@@ -3503,3 +3503,21 @@ csel: a lead for if-conversion in the baseline engine.
   `loop`), so `miss -> back` is not a back edge. The engine's blocks have
   predecessors, but a dominator pass per function costs compile time,
   so measure that. The alternative, a mark on a label or jump, is new API.
+
+## 2026-12-30 — darwin/arm64 port
+
+Design: `.agents/docs/darwin-arm64-port-design.md` (approved 2026-12-30). Stage 1 is built (journal "darwin/arm64 stage 1").
+
+- [x] Stage 1 on the Mac (2026-12-30): NyanVM ran the darwin test binaries on dengaku.local (M1 Max, macOS 26.5.2, 16 KiB pages): all five runs pass after round 1b fixed `TestForeignFrameRecord`'s alignment check. NyanVM's `./bt`, `./vm` and real guests pass against the stage 1 tree; landed.
+- [ ] Stage 2, Go-managed code and callbacks:
+  - `backend/goregister` on darwin: the moduledata mirrors should be OS-independent, but Mach-O text layout needs a darwin test first;
+  - Go-managed entries, Go entries of several results and float entries (`enterFloat`, `enterResults`; `floatForeignC` through `syscall.syscall` with one argument), and lifting `hostEntryError` in `memory_darwin.go`;
+  - a darwin fake cgo (libSystem imports, `__error`, no `setres*id`, darwin's TLS contract for `_cgo_init`) for `RegisterForeignCallback` and the managed C bridges;
+  - callback argument decoding with Apple's stack packing (natural alignment).
+- [ ] Stage 3:
+  - the fault-table handler protocol for darwin in `docs/fault-tables.md` and a darwin reference handler (`si_addr` at 24; `uc_mcontext` a pointer, X16 at +144, PC at +272; `sigaction` through libSystem; both SIGBUS and SIGSEGV);
+  - hardened-runtime binaries: try `com.apple.security.cs.allow-unsigned-executable-memory` first, `MAP_JIT` only if it does not work (an option to choose it would be new API);
+  - the `golang.org/x/sys` bump (v0.42.0 or later) for darwin/arm64 CPU feature detection;
+  - a README target table row and a darwin entry in `e2e/README.md`.
+- [ ] Tests outside stage 1 that read `runtime.GOOS == "linux"` to decide whether code can run (for example `compile/unit_test.go`, `zero_extended_test.go`, `leaf_tail_test.go`) still take their report-only branches on darwin; move them to a host helper as their packages are enabled there. `GOOS=darwin go vet ./compile/varfuzz` fails on `nativeLeafProgram` (defined in a Linux-only file) at faa2105 already.
+- [ ] `TestArenaPageReuseWhileNeighboursRun` does not fail on the Cortex-X925 host even without the I-cache flush (its caches are coherent there), so it is a check for the M1 only.

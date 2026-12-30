@@ -1,4 +1,4 @@
-//go:build !linux || (!arm64 && !amd64 && !386 && !riscv64 && !ppc64le && !loong64)
+//go:build (!linux && !(darwin && arm64)) || (!arm64 && !amd64 && !386 && !riscv64 && !ppc64le && !loong64)
 
 package execution
 
@@ -27,3 +27,7 @@ func unreserveArena([]byte) error                       { return nil }
 func commitPages([]byte) error                          { return ErrUnsupported }
 func decommitPages([]byte) error                        { return nil }
 func foreignUnavailable() error                         { return ErrUnsupported }
+
+const foreignStackLimit = 1 << 20
+
+func hostEntryError(*CodeOptions) error { return nil }

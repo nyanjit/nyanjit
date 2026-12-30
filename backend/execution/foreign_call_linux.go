@@ -30,7 +30,8 @@ import "unsafe"
 //go:noescape
 func runtimeCgocall(fn uintptr, arg unsafe.Pointer) int32
 
-// foreignThunkABI0 is the address of foreignThunk (foreign_call_linux_*.s).
+// foreignThunkABI0 is the address of foreignThunk (foreign_call_linux_*.s,
+// foreign_call_arm64.s on arm64).
 var foreignThunkABI0 uintptr
 
 // foreignFrame is one C call, laid out for foreignThunk.

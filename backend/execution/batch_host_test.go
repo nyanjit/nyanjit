@@ -1,4 +1,4 @@
-//go:build linux && (amd64 || arm64 || 386 || riscv64 || loong64 || ppc64le)
+//go:build (linux && (amd64 || arm64 || 386 || riscv64 || loong64 || ppc64le)) || (darwin && arm64)
 
 package execution
 
@@ -7,10 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
-	"os"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -70,34 +68,11 @@ func batchTemplates(n int) []*Template {
 	return templates
 }
 
+// mapsRange is one mapping of the process and its permissions in
+// /proc/self/maps's form ("r-xp"): readMaps reads them (maps_*_test.go).
 type mapsRange struct {
 	lo, hi uint64
 	perms  string
-}
-
-func readMaps(t testing.TB) []mapsRange {
-	t.Helper()
-	data, err := os.ReadFile("/proc/self/maps")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var ranges []mapsRange
-	for _, line := range strings.Split(string(data), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 2 {
-			continue
-		}
-		lo, hi, ok := strings.Cut(f[0], "-")
-		if !ok {
-			continue
-		}
-		a, e1 := strconv.ParseUint(lo, 16, 64)
-		b, e2 := strconv.ParseUint(hi, 16, 64)
-		if e1 == nil && e2 == nil {
-			ranges = append(ranges, mapsRange{a, b, f[1]})
-		}
-	}
-	return ranges
 }
 
 // pagePermissions returns the permissions of the page holding address.

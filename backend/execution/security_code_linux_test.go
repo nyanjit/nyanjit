@@ -10,22 +10,6 @@ import (
 	"testing"
 )
 
-func securityReturnBytes() []byte {
-	switch runtime.GOARCH {
-	case "amd64", "386":
-		return []byte{0xc3}
-	case "arm64":
-		return []byte{0xc0, 0x03, 0x5f, 0xd6}
-	case "riscv64":
-		return []byte{0x67, 0x80, 0, 0}
-	case "loong64":
-		return []byte{0x20, 0, 0, 0x4c}
-	case "ppc64le":
-		return []byte{0x20, 0, 0x80, 0x4e}
-	}
-	panic("unsupported test architecture")
-}
-
 func TestSecurityManagedCallsAcceptWords(t *testing.T) {
 	for _, managed := range []bool{false, true} {
 		for _, aggregate := range []bool{false, true} {
