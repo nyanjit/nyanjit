@@ -230,7 +230,7 @@ Each fix should land with a regression test that fails before it.
 - [x] **F8 Bound managed registration cost.** Pool moduledata/code arenas or
   Fixed: 4096 permanent-registration budget, count/error API and lifetime docs; TestSecurityRegistrationBudget.
   batch functions per module; expose or enforce a registration budget; document
-  that managed `Bind` never frees (`backend/goregister/register_linux_abi64.go:344,415`).
+  that managed `Bind` never frees (`backend/goregister/register_abi64.go:344,415`).
   PoC: `poc/goreg-audit/maps`.
 - [x] **F9 Write a "Safety / trust model" section in README.md.** State that
   Fixed: README Safety / trust model describes checked boundaries and unsafe contracts.
@@ -313,7 +313,7 @@ the repo). V1 and V2 are blockers for publication.
 
 - [x] **V1 (Blocker, High) F1 bypass: chained generated calls exceed the stack
   cap.** The 640-byte cap is per entry (`backend/execution/code.go` entry check,
-  `backend/goregister/register_linux_abi64.go` frame check). Generated code can call
+  `backend/goregister/register_abi64.go` frame check). Generated code can call
   generated code through `Code.EntryAddress` + `CallGo` (as
   `examples/snake_termbox` does), and nothing bounds the chain.
   Fixed: callable CallGo checks fixed ordinary Go entries and rejects known trampolines; splittable host-target contract documented; TestGeneratedGoCallNestingRejected / TestGeneratedGoCallRecursionRejected / TestGoCallTrampolinesRejected; full six-target Go matrices green.
@@ -3506,14 +3506,13 @@ csel: a lead for if-conversion in the baseline engine.
 
 ## 2026-12-30 — darwin/arm64 port
 
-Design: `.agents/docs/darwin-arm64-port-design.md` (approved 2026-12-30). Stage 1 is built (journal "darwin/arm64 stage 1").
+Design: `.agents/docs/darwin-arm64-port-design.md` (approved 2026-12-30). Stage 1 is built (journal "darwin/arm64 stage 1") and ran on the Mac; stage 2 is built (journal "darwin/arm64 stage 2").
 
 - [x] Stage 1 on the Mac (2026-12-30): NyanVM ran the darwin test binaries on dengaku.local (M1 Max, macOS 26.5.2, 16 KiB pages): all five runs pass after round 1b fixed `TestForeignFrameRecord`'s alignment check. NyanVM's `./bt`, `./vm` and real guests pass against the stage 1 tree; landed.
-- [ ] Stage 2, Go-managed code and callbacks:
-  - `backend/goregister` on darwin: the moduledata mirrors should be OS-independent, but Mach-O text layout needs a darwin test first;
-  - Go-managed entries, Go entries of several results and float entries (`enterFloat`, `enterResults`; `floatForeignC` through `syscall.syscall` with one argument), and lifting `hostEntryError` in `memory_darwin.go`;
-  - a darwin fake cgo (libSystem imports, `__error`, no `setres*id`, darwin's TLS contract for `_cgo_init`) for `RegisterForeignCallback` and the managed C bridges;
-  - callback argument decoding with Apple's stack packing (natural alignment).
+- [x] Stage 2 on the Mac (2026-12-30): NyanVM ran `.agents-workspace/tmp/darwin-2-bin/RUN.md` on the M1 Max; every run passes after round 2b ported `instrument/abicheck` to darwin/arm64 (it refused darwin, so `TestManagedLeafPreservesAllocatedRegisters` failed). NyanVM's `./bt`, `./vm` and guests pass with `nyanjit_no_fakecgo`; its default build does not link, because nyanheft's hwfault imports purego on darwin (a second `_cgo_init`). Landed.
+- [ ] darwin with `CGO_ENABLED=1` (real `runtime/cgo`): `cgo.go` and `iscgo.go` build for it and C calls take `runtime.cgocall`, but no such build was made (no darwin C toolchain here).
+- [ ] darwin with `nyanjit_no_fakecgo` and another provider (purego's fake cgo): C calls still take the libSystem path and callbacks stay refused, as the stage 2 brief decided; using `runtime.cgocall` when `runtime.iscgo` is set, as Linux does, would give that build callbacks.
+- [ ] darwin compile tests: stage 2 moved or retagged 24 `compile` test files to `*_host_test.go` (Go-managed binds, tracebacks, split stacks, float and multi-result entries, callbacks through gateways, the area bridge, `foreign` wrappers); the other Linux-tagged execution tests in `compile` still build for Linux only. Their darwin `dlOpen`/`dlSym` (`compile/dl_darwin_test.go`, `foreign/dl_darwin_test.go`) use `dlsym(RTLD_DEFAULT)` through `compile/testdata/dlprobe`, so the library name is ignored.
 - [ ] Stage 3:
   - the fault-table handler protocol for darwin in `docs/fault-tables.md` and a darwin reference handler (`si_addr` at 24; `uc_mcontext` a pointer, X16 at +144, PC at +272; `sigaction` through libSystem; both SIGBUS and SIGSEGV);
   - hardened-runtime binaries: try `com.apple.security.cs.allow-unsigned-executable-memory` first, `MAP_JIT` only if it does not work (an option to choose it would be new API);

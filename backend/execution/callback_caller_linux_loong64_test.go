@@ -5,7 +5,7 @@ package execution
 // stackCallerCode is the machine code of a C function stackCaller(c *stackCall)
 // that loads the integer and floating point argument registers and the stack
 // arguments from c, calls c.target and stores the result registers back (see
-// callback_linux_test.go). It was assembled from Go assembly with the C
+// callback_host_test.go). It was assembled from Go assembly with the C
 // calling convention of this target and needs no relocation.
 var stackCallerCode = []byte{
 	0x63, 0x80, 0xff, 0x02, 0x61, 0x00, 0xc0, 0x29, 0x77, 0x20, 0xc0, 0x29,
@@ -29,7 +29,7 @@ var stackCallerCode = []byte{
 
 // regCheckerCode is the machine code of a C function regChecker(c *regCheck)
 // that loads sentinels into every callee-saved register, calls c.target and
-// stores the registers back (see callback_linux_test.go and testdata).
+// stores the registers back (see callback_host_test.go and testdata).
 var regCheckerCode = []byte{
 	0x63, 0x40, 0xfd, 0x02, 0x76, 0x00, 0xc0, 0x29, 0x77, 0x20, 0xc0, 0x29,
 	0x78, 0x40, 0xc0, 0x29, 0x79, 0x60, 0xc0, 0x29, 0x7a, 0x80, 0xc0, 0x29,

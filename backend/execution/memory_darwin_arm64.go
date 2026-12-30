@@ -16,6 +16,7 @@ import (
 //go:cgo_import_dynamic nj_mmap mmap "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic nj_mach_vm_region mach_vm_region "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic nj_mach_task_self_ mach_task_self_ "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic nj_dlsym dlsym "/usr/lib/libSystem.B.dylib"
 
 // The trampolines' addresses (memory_darwin_arm64.s).
 var (
@@ -24,6 +25,9 @@ var (
 	// machVMRegionTrampoline is mach_vm_region(mach_task_self_, ...) with
 	// its other arguments in a machVMRegionArgs; only tests use it.
 	machVMRegionTrampoline uintptr
+	// dlsymTrampoline is dlsym(RTLD_DEFAULT, name); only tests use it, to
+	// find libSystem functions to call.
+	dlsymTrampoline uintptr
 )
 
 //go:linkname syscallSyscall syscall.syscall

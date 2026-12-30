@@ -58,7 +58,3 @@ func decommitPages(pages []byte) error {
 // foreignStackLimit bounds a Foreign entry's frame, which runs on the
 // thread stack.
 const foreignStackLimit = 1 << 20
-
-// hostEntryError refuses entry kinds this host cannot call; Linux has them
-// all.
-func hostEntryError(*CodeOptions) error { return nil }

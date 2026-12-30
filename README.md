@@ -11,7 +11,7 @@ NyanJIT builds, compiles and runs native integer, floating point and SIMD code f
 
 Linux/amd64 and Linux/arm64 are the primary targets. Linux/386 (i686 + SSE2), Linux/riscv64, Linux/ppc64le (POWER8+, ELFv2) and Linux/loong64 (LA64 v1.0, optional LSX) have experimental backends with floating point arithmetic. The modules support Go 1.26 and 1.27, the managed-call path included (split prologues, Go calls of several result words, the write barrier and async-safe scopes are verified for both releases; other releases build, without them). Verified with Go 1.26.11 and 1.27.4; each release's later patch releases are accepted unchecked. Big-endian Linux/ppc64 is not supported: it builds, but reports the unsupported error like other unsupported platforms.
 
-darwin/arm64 (macOS on Apple silicon, `CGO_ENABLED=0`) is experimental, for the C ABI entries of integer and pointer words in `ContextNative` and `ContextForeign`: `Bind`, `BindIn`, `Arena.BindAll` and `Batch`, raw templates, `Code.Call`, `CallPair` and `EntryAddress`, and `execution.CallForeign`. Code is written to pages mapped read-write and sealed read-execute with `mprotect`, without `MAP_JIT`, so binaries signed with the hardened runtime are not supported yet. Foreign code runs on the system stack through the darwin runtime's libSystem call path, which needs no cgo, and its frame may be up to 256 KiB. Binding an entry with float words, a Go entry of several results or Go-managed code returns `execution.ErrUnsupported`, as `RegisterForeignCallback` does. arm64 code follows Apple's C rules on every OS (it sign-extends narrow signed C arguments, which AAPCS64 allows), except that NyanJIT makes no variadic C calls, whose arguments Apple passes on the stack. `Syscall` keeps the Linux convention, the [fault-table](docs/fault-tables.md) handler protocol is Linux-only, and an empty `TargetSpec.Architecture` gets the arm64 baseline CPU profile, without detected extensions. Pages are 16 KiB, so each binding takes at least 16 KiB of an arena.
+darwin/arm64 (macOS on Apple silicon, `CGO_ENABLED=0`) is experimental. It has the entry kinds of Linux/arm64: C ABI, `ContextGoManaged` and `ContextForeign` code, float words, Go entries of several results, `RegisterForeignCallback` and the C calls of Go-managed code. Code is written to pages mapped read-write and sealed read-execute with `mprotect`, without `MAP_JIT`, so binaries signed with the hardened runtime are not supported yet. As on Linux, a build without cgo supplies the runtime's cgo hooks itself (see [Safety / trust model](#safety--trust-model)), so C calls run through `runtime.cgocall`; built with `nyanjit_no_fakecgo` and without cgo, C calls take the darwin runtime's libSystem call path instead, and `RegisterForeignCallback` and Go-managed C calls return `execution.ErrUnsupported`. Foreign code runs on the system stack, and its frame may be up to 256 KiB. arm64 code follows Apple's C rules on every OS (it sign-extends narrow signed C arguments, which AAPCS64 allows, and callbacks read stack arguments packed by their natural size and alignment), except that NyanJIT makes no variadic C calls, whose arguments Apple passes on the stack. `Syscall` keeps the Linux convention, the [fault-table](docs/fault-tables.md) handler protocol is Linux-only, and an empty `TargetSpec.Architecture` gets the arm64 baseline CPU profile, without detected extensions. Pages are 16 KiB, so each binding takes at least 16 KiB of an arena.
 
 ## Design
 
@@ -752,7 +752,13 @@ itself, so the binary is dynamically linked against `libc.so.6` and
 `libpthread.so.0`. A binary can hold only one such provider: if it also links
 purego (whose `internal/fakecgo` is another), build with
 `-tags=nyanjit_no_fakecgo`; the link otherwise fails with "duplicated definition
-of symbol _cgo_init". With CGO_ENABLED=1, `runtime/cgo` provides them.
+of symbol _cgo_init". With CGO_ENABLED=1, `runtime/cgo` provides them. On
+darwin/arm64 the hooks come from `/usr/lib/libSystem.B.dylib`, which every
+darwin binary links. A darwin build with `-tags=nyanjit_no_fakecgo` and
+CGO_ENABLED=0 makes its C calls through the darwin runtime's libSystem call
+path, whether or not another provider is linked; there,
+`RegisterForeignCallback` and the C calls of `ContextGoManaged` code return
+errors matching `execution.ErrUnsupported`.
 
 For a static Linux executable that needs no Go-to-C transitions, use
 `CGO_ENABLED=0 go build -tags=nyanjit_no_fakecgo ./examples/add`.
@@ -816,7 +822,7 @@ All of these packages are public, supported APIs. NyanJIT is not published yet, 
 
 **Is a `Target` safe to share?** Yes. It is meant to be shared: its buffer pool is what makes repeated compilation cheap, and `NewTarget` returns the same Target for equal specs. With `Harden` disabled, the same program and function settings give identical output whether a Target is fresh or warm, and with or without concurrent use.
 
-**Which targets can execute code?** Linux/amd64 and Linux/arm64 are primary. Linux/386, riscv64, ppc64le (POWER8+) and loong64 are experimental, and so is darwin/arm64 for C ABI entries of integer words (see [What is NyanJIT](#what-is-nyanjit)). All six support integer, memory, control-flow, ABI and FP32/FP64 operations; ppc64le and loong64 also support C calls and callbacks and registered pointer-free Go calls. Unsupported lowering returns an error.
+**Which targets can execute code?** Linux/amd64 and Linux/arm64 are primary. Linux/386, riscv64, ppc64le (POWER8+) and loong64 are experimental, and so is darwin/arm64, with the entry kinds of Linux/arm64 (see [What is NyanJIT](#what-is-nyanjit)). All six support integer, memory, control-flow, ABI and FP32/FP64 operations; ppc64le and loong64 also support C calls and callbacks and registered pointer-free Go calls. Unsupported lowering returns an error.
 
 ## Development
 

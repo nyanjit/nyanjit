@@ -3,11 +3,8 @@
 package execution
 
 import (
-	"fmt"
 	"syscall"
 	"unsafe"
-
-	"github.com/nyanjit/nyanjit/backend/abi"
 )
 
 // darwin keeps Linux's scheme: code is written to private anonymous pages
@@ -74,19 +71,3 @@ func decommitPages(pages []byte) error {
 // runtime created: 512 KiB for secondary threads, with the rest left to
 // the runtime and the libSystem call path.
 const foreignStackLimit = 256 << 10
-
-// hostEntryError refuses, when the code is bound, the entry kinds whose
-// call boundaries darwin does not have yet: float words, which Code.Call
-// routes through floating point registers; several Go results; and
-// Go-managed code, which registers with the Go runtime.
-func hostEntryError(options *CodeOptions) error {
-	switch {
-	case options.hasFloats():
-		return fmt.Errorf("entries with float words on darwin: %w", ErrUnsupported)
-	case options.ABI == abi.Go && len(options.Signature.Results) > 1:
-		return fmt.Errorf("entries of several Go results on darwin: %w", ErrUnsupported)
-	case options.GoManaged:
-		return fmt.Errorf("binding Go-managed code on darwin: %w", ErrUnsupported)
-	}
-	return nil
-}

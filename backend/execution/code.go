@@ -143,9 +143,7 @@ type FrameRegistrar func(mem []byte) (linked bool, err error)
 // bytes must probe the thread stack's guard page itself, as compiled frames
 // do);
 // backend.ErrInvalidFunction for a GoCallTarget that is not an ordinary Go
-// function; ErrUnsupported where native or foreign execution is
-// unsupported, which on darwin/arm64 includes entries with float words,
-// Go entries of several results and Go-managed code;
+// function; ErrUnsupported where native or foreign execution is unsupported;
 // ErrClosed when options.Finalizers have already run; and otherwise the error
 // from mapping memory or from register.
 func NewCode(code []byte, options CodeOptions, register FrameRegistrar) (*Code, error) {
@@ -289,9 +287,6 @@ func prepareCode(code []byte, options CodeOptions, register FrameRegistrar, relo
 	}
 	if options.Foreign && !foreignSupported() {
 		return mapping{}, foreignUnavailable()
-	}
-	if err := hostEntryError(&options); err != nil {
-		return mapping{}, err
 	}
 	image, offset, err := mappingBody(code, options.Harden, register != nil, rand.Reader)
 	if err != nil {

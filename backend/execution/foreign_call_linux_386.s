@@ -2,7 +2,7 @@
 #include "go_asm.h"
 
 // foreignThunk(frame) is a cdecl function that runtime.cgocall runs on the
-// system stack (foreign_call_linux.go), entered with SP 12 mod 16 and the
+// system stack (foreign_call_cgo.go), entered with SP 12 mod 16 and the
 // frame at 4(SP). BX holds the frame and SI the goroutine stack's top
 // before the call; both are callee-saved, as are DI and BP, which the
 // thunk does not touch. All sixteen argument words go on the stack, which

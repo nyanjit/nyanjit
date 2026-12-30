@@ -1,4 +1,4 @@
-//go:build !(!nyanjit_no_goregister && linux && (arm64 || amd64 || 386 || riscv64 || ppc64le || loong64) && go1.26 && !go1.28)
+//go:build !(!nyanjit_no_goregister && ((linux && (arm64 || amd64 || 386 || riscv64 || ppc64le || loong64)) || (darwin && arm64)) && go1.26 && !go1.28)
 
 package compile
 

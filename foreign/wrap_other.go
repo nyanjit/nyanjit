@@ -1,4 +1,4 @@
-//go:build !(linux && (386 || amd64 || arm64 || riscv64 || ppc64le || loong64))
+//go:build !(linux && (386 || amd64 || arm64 || riscv64 || ppc64le || loong64)) && !(darwin && arm64)
 
 package foreign
 

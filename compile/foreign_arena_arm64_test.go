@@ -167,8 +167,12 @@ func TestForeignArenaConcurrentBindAll(t *testing.T) {
 // TestForeignFrameRecord checks that a ContextForeign function that makes a
 // call opens a frame record and points X29 at it, as Apple's arm64 rules
 // require: a C callee finds X29 within the caller's frame, just above its
-// own entry SP. On darwin the record also chains to the record of the
-// runtime's libSystem trampoline above it on the system stack.
+// own entry SP. The record either ends the chain or links to a record
+// above it on the system stack whose saved LR returns into Go code. Under
+// runtime.cgocall (Linux, and darwin with fake cgo) asmcgocall enters the
+// thunk with g0's saved frame pointer, which is zero, so the chain ends;
+// under darwin's libSystem call path (nyanjit_no_fakecgo) the record above
+// is runtime.syscallN_trampoline's.
 func TestForeignFrameRecord(t *testing.T) {
 	stub := func(words ...uint32) uintptr {
 		var code []byte
@@ -190,6 +194,7 @@ func TestForeignFrameRecord(t *testing.T) {
 	record := stub(0x910003e1, 0xcb0103a0, 0xd65f03c0)           // MOV X1, SP; SUB X0, X29, X1; RET
 	link := stub(0xaa1d03e1, 0xf9400022, 0xcb010040, 0xd65f03c0) // MOV X1, X29; LDR X2, [X1]; SUB X0, X2, X1; RET
 	ret := stub(0xaa1d03e1, 0xf9400022, 0xf9400440, 0xd65f03c0)  // MOV X1, X29; LDR X2, [X1]; LDR X0, [X2, #8]; RET
+	saved := stub(0xaa1d03e1, 0xf9400020, 0xd65f03c0)            // MOV X1, X29; LDR X0, [X1]; RET
 	for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
 		t.Run(fmt.Sprint(tier), func(t *testing.T) {
 			target, err := compile.NewTarget(compile.TargetSpec{Architecture: runtime.GOARCH, Tier: tier})
@@ -224,13 +229,13 @@ func TestForeignFrameRecord(t *testing.T) {
 			if d, l := call(record); int64(d) < 0 || d > 4096 || d%16 != 0 {
 				t.Fatalf("X29 is %d bytes above the callee's SP:\n%s", int64(d), l)
 			}
-			if runtime.GOOS != "darwin" {
+			if fp, _ := call(saved); fp == 0 {
 				return
 			}
-			// The record above is the runtime's libSystem trampoline's, Go
-			// assembly, whose frame keeps its record 8 bytes below its frame
-			// (saved FP at SP-8): 8-byte aligned, not 16. Its saved LR returns
-			// into Go code.
+			// The record above belongs to Go assembly (the runtime's
+			// libSystem trampoline), whose record sits 8 bytes below its
+			// frame (saved FP at SP-8): 8-byte aligned, not 16. Its saved
+			// LR returns into Go code.
 			if d, l := call(link); int64(d) <= 0 || d%8 != 0 || d > 256<<10 {
 				t.Fatalf("the caller's record is %d bytes above the function's:\n%s", int64(d), l)
 			}

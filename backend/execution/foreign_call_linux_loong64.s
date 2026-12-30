@@ -2,7 +2,7 @@
 #include "go_asm.h"
 
 // foreignThunk(frame) is a C ABI function that runtime.cgocall runs on the
-// system stack (foreign_call_linux.go). asmcgocall may enter it with SP only
+// system stack (foreign_call_cgo.go). asmcgocall may enter it with SP only
 // 8-byte aligned, so it opens an aligned frame and keeps the incoming SP
 // there. R23 (s0) holds the frame and R24 (s1) the goroutine stack's top
 // before the call; both are callee-saved.

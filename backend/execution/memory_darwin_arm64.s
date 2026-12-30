@@ -29,3 +29,11 @@ TEXT machVMRegion<>(SB),NOSPLIT,$0
 	RET
 GLOBL ·machVMRegionTrampoline(SB), NOPTR|RODATA, $8
 DATA ·machVMRegionTrampoline(SB)/8, $machVMRegion<>(SB)
+
+// dlsym(name) calls dlsym(RTLD_DEFAULT, name).
+TEXT dlsym<>(SB),NOSPLIT|NOFRAME,$0
+	MOVD	R0, R1
+	MOVD	$-2, R0	// RTLD_DEFAULT
+	JMP	nj_dlsym(SB)
+GLOBL ·dlsymTrampoline(SB), NOPTR|RODATA, $8
+DATA ·dlsymTrampoline(SB)/8, $dlsym<>(SB)

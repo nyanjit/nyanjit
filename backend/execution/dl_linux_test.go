@@ -30,6 +30,9 @@ var dlTable struct {
 	err               error
 }
 
+// dlFind finds a C library function for the callback tests.
+func dlFind(name string) (uintptr, error) { return dlMappedSymbol(name) }
+
 // dlMappedSymbol finds the default-version definition of name in the shared
 // objects mapped into this process.
 func dlMappedSymbol(name string) (uintptr, error) {

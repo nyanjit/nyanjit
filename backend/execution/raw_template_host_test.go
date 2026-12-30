@@ -63,32 +63,21 @@ func TestRawTemplatesBind(t *testing.T) {
 	}
 }
 
-// TestDeferredEntriesUnsupported checks that on darwin the entry kinds
-// whose call boundaries are not ported yet fail when bound, with
-// ErrUnsupported, not when called: float words, several Go results and
-// Go-managed code, through Bind, BindIn, BindAll, Batch.Add and NewCode;
-// and that RegisterForeignCallback returns it. Elsewhere the same
-// templates bind.
-func TestDeferredEntriesUnsupported(t *testing.T) {
-	darwin := runtime.GOOS == "darwin"
+// TestEntryKindsBind checks that entries with float words and Go entries of
+// several results, which stage 1 of the darwin port refused, bind on every
+// host through Bind, BindIn, BindAll, Batch.Add and NewCode
+// (TestBatchGoManaged covers Go-managed code).
+func TestEntryKindsBind(t *testing.T) {
 	f64 := abi.Word{Kind: abi.WordFloat, Bits: 64}
+	body := returnBytes(42, 8)
 	cases := []struct {
 		name    string
 		options CodeOptions
-		frame   goregister.Frame
 	}{
-		{"float parameter", CodeOptions{ABI: abi.C, Signature: abi.Signature{Params: []abi.Word{f64}}}, goregister.Frame{}},
-		{"float result", CodeOptions{ABI: abi.C, Signature: abi.Signature{Results: []abi.Word{f64}}}, goregister.Frame{}},
-		{"foreign float", CodeOptions{ABI: abi.C, Foreign: true, Signature: abi.Signature{Params: []abi.Word{f64}}}, goregister.Frame{}},
-		{"Go results", CodeOptions{ABI: abi.Go, Signature: abi.Signature{Results: []abi.Word{{Bits: 64}, {Bits: 64}}}}, goregister.Frame{}},
-	}
-	if darwin {
-		body := returnBytes(42, 8)
-		cases = append(cases, struct {
-			name    string
-			options CodeOptions
-			frame   goregister.Frame
-		}{"Go-managed", CodeOptions{ABI: abi.C, GoManaged: true}, goregister.Frame{Name: "deferred.test", CodeBytes: len(body), SP: []goregister.SPPoint{{PC: 0, Delta: 0}}, PointerFree: true}})
+		{"float parameter", CodeOptions{ABI: abi.C, Signature: abi.Signature{Params: []abi.Word{f64}}}},
+		{"float result", CodeOptions{ABI: abi.C, Signature: abi.Signature{Results: []abi.Word{f64}}}},
+		{"foreign float", CodeOptions{ABI: abi.C, Foreign: true, Signature: abi.Signature{Params: []abi.Word{f64}}}},
+		{"Go results", CodeOptions{ABI: abi.Go, Signature: abi.Signature{Results: []abi.Word{{Bits: 64}, {Bits: 64}}}}},
 	}
 	a, err := NewArena(1 << 20)
 	if err != nil {
@@ -96,17 +85,12 @@ func TestDeferredEntriesUnsupported(t *testing.T) {
 	}
 	defer a.Close()
 	for _, tc := range cases {
-		tm := NewTemplate(returnBytes(42, 8), nil, nil, tc.options, tc.frame)
+		tm := NewTemplate(body, nil, nil, tc.options, goregister.Frame{})
 		check := func(how string, c *Code, err error) {
 			t.Helper()
-			if darwin {
-				if !errors.Is(err, ErrUnsupported) || c != nil {
-					t.Errorf("%s through %s: %v, %v; want ErrUnsupported", tc.name, how, c, err)
-				}
-				return
-			}
 			if err != nil {
 				t.Errorf("%s through %s: %v", tc.name, how, err)
+				return
 			}
 			c.Close()
 		}
@@ -115,9 +99,7 @@ func TestDeferredEntriesUnsupported(t *testing.T) {
 		c, err = tm.BindIn(a, nil)
 		check("BindIn", c, err)
 		codes, err := a.BindAll([]*Template{returnTemplate(1, 0, false), tm}, nil)
-		if darwin {
-			check("BindAll", nil, err)
-		} else if err != nil {
+		if err != nil {
 			t.Errorf("%s through BindAll: %v", tc.name, err)
 		} else {
 			for _, c := range codes {
@@ -125,23 +107,12 @@ func TestDeferredEntriesUnsupported(t *testing.T) {
 			}
 		}
 		b := NewBatch()
-		_, err = b.Add(tm, nil)
-		if darwin {
-			check("Batch.Add", nil, err)
-		} else if err != nil {
+		if _, err = b.Add(tm, nil); err != nil {
 			t.Errorf("%s through Batch.Add: %v", tc.name, err)
 		}
 		b.Discard()
-		if !tc.options.GoManaged {
-			c, err = NewCode(returnBytes(42, 8), tc.options, nil)
-			check("NewCode", c, err)
-		}
+		c, err = NewCode(body, tc.options, nil)
+		check("NewCode", c, err)
 	}
 	checkArenaEmpty(t, a)
-	if !darwin {
-		return
-	}
-	if _, err := RegisterForeignCallback(func(x uintptr) uintptr { return x }); !errors.Is(err, ErrUnsupported) {
-		t.Errorf("RegisterForeignCallback: %v; want ErrUnsupported", err)
-	}
 }

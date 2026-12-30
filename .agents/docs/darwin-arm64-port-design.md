@@ -83,6 +83,8 @@ Notes:
 - **The frame.** It is a local of `callForeign` on the goroutine stack. The stack cannot move while the goroutine is in a system call, as under `cgocall`.
 - **NyanVM** does not use `Code.Call`. It needs only the bind gate. NyanJIT's own darwin tests use `Code.Call`.
 
+**Update after stage 2.** Callbacks need `runtime.cgocall`: after a callback, the runtime leaves `m.incgo` set, and only `cgocall`'s caller clears it. Stage 2 therefore adds a darwin fake cgo. It is on by default, as on Linux; the user chose this on 2026-12-30. In the default build every C call, Foreign entries included, goes through `runtime.cgocall`. The libSystem path described above is what `-tags nyanjit_no_fakecgo` builds get, and there callbacks and the managed C bridges return `ErrUnsupported`.
+
 **Foreign stack limit.** On Linux a Foreign frame may be up to 1 MiB (`code.go:266-270`), because it runs on the thread stack. On darwin, g0 of a thread that Go creates is its pthread stack, and the runtime keeps the default size (`runtime/os_darwin.go:236-241`), which is 512 KiB for secondary threads. `pthread_get_stacksize_np` reports 524 KiB on Go's threads (NyanVM's probe 3). The darwin limit is therefore 256 KiB, leaving the rest for the runtime and the probes. NyanVM uses 2048 bytes. Frames above 4096 bytes probe the stack at a 4 KiB stride, so they also hit darwin's 16 KiB guard page.
 
 ### 3.3 Apple's arm64 C rules

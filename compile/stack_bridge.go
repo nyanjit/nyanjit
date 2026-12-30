@@ -20,7 +20,7 @@ import (
 // cCallAreaBridge (cdeclCallAreaBridge on 386) with two arguments: a
 // typed pointer to the areas, the region, and the layout word. The runtime
 // adjusts the region pointer whenever it moves the stack, in the bridge's
-// prologue or during a callback. The bridge (c_area_bridge_linux.go)
+// prologue or during a callback. The bridge (c_area_bridge.go)
 //
 //  1. takes a buffer that agrees with the region modulo the areas' largest
 //     alignment, and at least 16 (stackRegionAlign), so that an area
@@ -316,7 +316,11 @@ func lowerAreaBridge(program *machineProgram, ins *machineInstruction, plan *sta
 	if kind != emitText && kind != emitLayoutText {
 		// The bridge's address belongs to the target process; a listing
 		// names it, as it does the gateways.
-		if linked, _ = areaBridgeLink(architecture, symbol); linked == 0 {
+		linked, _ = areaBridgeLink(architecture, symbol)
+		if linked == 0 && cBridgeUnavailable != nil {
+			return cBridgeUnavailable
+		}
+		if linked == 0 {
 			return fmt.Errorf("Go-managed C call with stack-derived arguments on %s: %w", architecture, ErrBackendLimit)
 		}
 		symbol = ""

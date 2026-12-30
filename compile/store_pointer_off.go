@@ -1,4 +1,4 @@
-//go:build !(nyanjit_go_write_barrier && !nyanjit_no_goregister && linux && (amd64 || arm64) && go1.26 && !go1.28)
+//go:build !(nyanjit_go_write_barrier && !nyanjit_no_goregister && ((linux && (amd64 || arm64)) || (darwin && arm64)) && go1.26 && !go1.28)
 
 package compile
 

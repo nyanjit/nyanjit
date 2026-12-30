@@ -2,7 +2,7 @@
 #include "go_asm.h"
 
 // foreignThunk(frame) is an ELFv2 C function that runtime.cgocall runs on
-// the system stack (foreign_call_linux.go) with the frame in R3. Its
+// the system stack (foreign_call_cgo.go) with the frame in R3. Its
 // 128-byte frame has the linkage area, a parameter save area for variadic
 // callees (32..95), callee-saved R14 (the frame) and R15 (the goroutine
 // stack's top before the call) at 96 and 104, and the results at 112 and

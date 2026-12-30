@@ -1,4 +1,4 @@
-//go:build linux && (amd64 || arm64 || 386 || riscv64 || ppc64le || loong64)
+//go:build (linux && (amd64 || arm64 || 386 || riscv64 || ppc64le || loong64)) || (darwin && arm64)
 
 package compile_test
 

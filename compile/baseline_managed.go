@@ -242,6 +242,9 @@ func (u *baselineUnit) linkBridges() ([]byte, []machine.Relocation, error) {
 			continue
 		}
 		if address, ok := areaBridgeLink(u.architecture, r.Symbol); ok {
+			if address == 0 && cBridgeUnavailable != nil {
+				return nil, nil, cBridgeUnavailable
+			}
 			if address == 0 {
 				return nil, nil, limitf("no area bridge for %s on this host", u.architecture)
 			}
@@ -262,6 +265,9 @@ func (u *baselineUnit) linkBridges() ([]byte, []machine.Relocation, error) {
 		address := cCallBridgeAddress(n)
 		if u.architecture == "386" {
 			address = cdeclCallBridgeAddress(n)
+		}
+		if address == 0 && cBridgeUnavailable != nil {
+			return nil, nil, cBridgeUnavailable
 		}
 		if address == 0 {
 			return nil, nil, limitf("a Go-managed C call with %d arguments, beyond the %s call gateways", n, u.architecture)

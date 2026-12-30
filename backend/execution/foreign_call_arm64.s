@@ -4,13 +4,13 @@
 #include "go_asm.h"
 
 // foreignThunk(frame) is a C ABI function that runtime.cgocall
-// (foreign_call_linux.go) or, on darwin, syscall.syscall
-// (foreign_darwin.go) runs on the system stack. R19 holds the frame and R20
-// the goroutine stack's top before the call; both are callee-saved in
-// AAPCS64 and Apple's arm64 convention, so the thunk saves them for its
-// caller. It opens no frame record: R29 keeps addressing its caller's.
-// Without callbacks into Go (darwin has none yet) the stack-top
-// adjustment is zero.
+// (foreign_call_cgo.go) or, on darwin without a cgo runtime,
+// syscall.syscall (foreign_darwin.go) runs on the system stack. R19 holds
+// the frame and R20 the goroutine stack's top before the call; both are
+// callee-saved in AAPCS64 and Apple's arm64 convention, so the thunk saves
+// them for its caller. It opens no frame record: R29 keeps addressing its
+// caller's. Without callbacks into Go (the libSystem path has none) the
+// stack-top adjustment is zero.
 TEXT foreignThunk<>(SB),NOSPLIT|NOFRAME,$0
 	SUB	$48, RSP
 	MOVD	R30, 0(RSP)

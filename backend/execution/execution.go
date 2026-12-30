@@ -4,10 +4,11 @@
 // Calls into C (CallForeign, the gateway of Go-managed code, entries of
 // ContextForeign) are one runtime.cgocall of a small per-target assembly
 // thunk, with the argument frame on the calling goroutine's stack; a Go
-// callback during the call may move that stack. On darwin/arm64 the thunk
-// runs through the runtime's libSystem call path (syscall.syscall) instead,
-// which needs no cgo. Code.Call enters the
-// integer entry kinds without allocating, apart from its variadic slice.
+// callback during the call may move that stack. On darwin/arm64 built with
+// nyanjit_no_fakecgo and without cgo, the thunk runs through the runtime's
+// libSystem call path (syscall.syscall) instead, which has no callbacks.
+// Code.Call enters the integer entry kinds without allocating, apart from
+// its variadic slice.
 //
 // Template.Bind and BindIn bind one template at a time; each makes its pages
 // executable on its own, which dominates their cost. Arena.BindAll binds
@@ -28,11 +29,7 @@ import (
 	"github.com/nyanjit/nyanjit/backend/machine"
 )
 
-// ErrUnsupported indicates that this platform has no executable call
-// boundary for the code. darwin/arm64 (experimental) has those of C ABI
-// entries of integer words only: binding an entry with float words, a Go
-// entry of several results or Go-managed code returns it there, and so does
-// RegisterForeignCallback.
+// ErrUnsupported indicates that this platform has no executable call boundary.
 var ErrUnsupported = errors.New("nyanjit: native execution is unsupported on this platform")
 
 // ErrInvalidCallback indicates that RegisterForeignCallback could not wrap the supplied value.
@@ -156,6 +153,7 @@ func CallForeignPair(address uintptr, args []uintptr) (lo, hi uintptr) {
 // the runtime binds that thread to an M for the duration of the callback. A Go panic
 // in fn unwinds through the C frames to the Go caller of the C call. Callbacks have
 // process lifetime; at most 65536 exist. It returns ErrUnsupported without a C-call
-// runtime (see the nyanjit_no_fakecgo build tag) and on darwin, and
+// runtime (see the nyanjit_no_fakecgo build tag; on darwin that tag without cgo
+// leaves only the libSystem call path, which has no callbacks), and
 // ErrInvalidCallback when fn cannot be wrapped or the limit is reached.
 func RegisterForeignCallback(fn any) (uintptr, error) { return registerForeignCallback(fn) }

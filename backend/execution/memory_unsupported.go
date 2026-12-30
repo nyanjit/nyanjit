@@ -29,5 +29,3 @@ func decommitPages([]byte) error                        { return nil }
 func foreignUnavailable() error                         { return ErrUnsupported }
 
 const foreignStackLimit = 1 << 20
-
-func hostEntryError(*CodeOptions) error { return nil }
