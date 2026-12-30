@@ -208,6 +208,11 @@ type baselineEngine struct {
 	// the target encoders take them (shuffleImmediates).
 	vshuffles [][2]uint64
 	effects   []abi.CallEffect
+	// plans are the conventions' effects lately looked up (callPlan),
+	// kept across the functions the engine lowers; nextPlan is the one to
+	// replace next.
+	plans    [4]bCallPlan
+	nextPlan uint8
 	// signedCalls lists the C calls that sign-extend WordSigned arguments
 	// (signedCallArguments), by record in increasing order.
 	signedCalls []bSignedCall

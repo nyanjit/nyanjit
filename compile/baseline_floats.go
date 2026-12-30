@@ -71,6 +71,62 @@ func baselineCall(architecture string, kind abi.CallKind, flavor abi.Flavor, cou
 	return cachedCall(architecture, kind, flavor, count, nil, floats)
 }
 
+// bCallPlan is baselineCall's effect for one convention and argument count,
+// with the engine's numbers for the registers it names. The effects of
+// cachedCall's cacheable keys are immutable and shared, so a plan stays valid
+// across the functions an engine lowers, whose calls and tail calls tend to
+// repeat a few signatures.
+type bCallPlan struct {
+	architecture string
+	kind         abi.CallKind
+	flavor       abi.Flavor
+	count        int
+	floats       floatPassing
+	effect       abi.CallEffect
+	// clobbers are the registers ClobberedRegisters and
+	// ClobberedFPRegisters name that the architecture numbers.
+	clobbers uint64
+	// args are ArgumentRegisters' numbers when argsOK: there are at most
+	// len(args), and the architecture numbers each.
+	args   [24]int8
+	argsOK bool
+}
+
+// callPlan returns baselineCall's effect and error for the arguments, and
+// the effect's plan when it has one (nil otherwise).
+func (e *baselineEngine) callPlan(kind abi.CallKind, flavor abi.Flavor, count int, floats floatPassing) (abi.CallEffect, *bCallPlan, error) {
+	architecture := e.target.architecture
+	for k := range e.plans {
+		p := &e.plans[k]
+		if p.architecture == architecture && p.count == count && p.floats == floats && p.kind == kind && p.flavor == flavor {
+			return p.effect, p, nil
+		}
+	}
+	effect, err := baselineCall(architecture, kind, flavor, count, floats)
+	// Only cachedCall's cacheable keys have shared, immutable effects.
+	if err != nil || count > 16 {
+		return effect, nil, err
+	}
+	p := &e.plans[int(e.nextPlan)%len(e.plans)]
+	e.nextPlan++
+	*p = bCallPlan{architecture: architecture, kind: kind, flavor: flavor, count: count, floats: floats, effect: effect}
+	for _, list := range [2][]string{effect.ClobberedRegisters, effect.ClobberedFPRegisters} {
+		for _, name := range list {
+			if reg, ok := e.arch.register(name); ok {
+				p.clobbers |= regBit(reg)
+			}
+		}
+	}
+	p.argsOK = len(effect.ArgumentRegisters) <= len(p.args)
+	for k, name := range effect.ArgumentRegisters {
+		if !p.argsOK {
+			break
+		}
+		p.args[k], p.argsOK = e.arch.register(name)
+	}
+	return effect, p, nil
+}
+
 // checkFloats checks the entry's float passing against the program and records the
 // entry's float registers: marked parameters are 32- or 64-bit, and a
 // float result requires every returned value to have its width.

@@ -490,6 +490,13 @@ func (e *baselineEngine) setVar(i uint32, r *bRec, k int) {
 // callEffect returns the effect of call record r, checking a custom effect
 // against the target's convention as Lower does.
 func (e *baselineEngine) callEffect(i uint32, r *bRec) (abi.CallEffect, error) {
+	effect, _, err := e.callEffectPlan(i, r)
+	return effect, err
+}
+
+// callEffectPlan is callEffect, which also returns the effect's plan
+// (callPlan) when the effect is the convention's, and nil otherwise.
+func (e *baselineEngine) callEffectPlan(i uint32, r *bRec) (abi.CallEffect, *bCallPlan, error) {
 	kind, flavor := abi.FunctionCall, abi.C
 	switch r.op {
 	case ir.OpSyscall:
@@ -499,18 +506,20 @@ func (e *baselineEngine) callEffect(i uint32, r *bRec) (abi.CallEffect, error) {
 	}
 	floats := e.callFloats(r)
 	multi := e.multiCall(i)
-	effect, err := baselineCall(e.target.architecture, kind, flavor, int(r.n)-1, floats)
+	effect, plan, err := e.callPlan(kind, flavor, int(r.n)-1, floats)
 	if multi != nil && err == nil {
 		effect, err = e.multiCallEffect(r, kind, flavor, floats, multi)
+		plan = nil
 	}
 	if err == nil && e.regionEntry() != 0 && kind == abi.FunctionCall {
 		effect, err = e.ebpfRegionCall(r, effect)
+		plan = nil
 	}
 	if err != nil {
-		return effect, err
+		return effect, nil, err
 	}
 	if r.fl&rfEffect == 0 {
-		return effect, nil
+		return effect, plan, nil
 	}
 	custom := &e.effects[r.imm]
 	mismatch := kind != abi.FunctionCall || custom.Kind != abi.FunctionCall || custom.ABI != flavor ||
@@ -535,7 +544,7 @@ func (e *baselineEngine) callEffect(i uint32, r *bRec) (abi.CallEffect, error) {
 		}
 	}
 	if mismatch {
-		return effect, callEffectMismatch(newMachineTarget(e.options))
+		return effect, nil, callEffectMismatch(newMachineTarget(e.options))
 	}
 	// Allocation keeps the conservative clobbers and adds the custom
 	// effect's (customClobbers); the report uses both.
@@ -544,7 +553,7 @@ func (e *baselineEngine) callEffect(i uint32, r *bRec) (abi.CallEffect, error) {
 			e.alloc.callers |= regBit(reg)
 		}
 	}
-	return effect, nil
+	return effect, plan, nil
 }
 
 // customClobbers returns the registers call record r's custom effect
@@ -588,7 +597,7 @@ func (e *baselineEngine) call(i uint32, r *bRec) error {
 	if e.options.Stack != abi.StackPlatform {
 		return ErrStackRequired
 	}
-	effect, err := e.callEffect(i, r)
+	effect, plan, err := e.callEffectPlan(i, r)
 	if err != nil {
 		return err
 	}
@@ -606,7 +615,7 @@ func (e *baselineEngine) call(i uint32, r *bRec) error {
 		if effect, err = e.bridgeEffect(r); err != nil {
 			return err
 		}
-		first = 0
+		plan, first = nil, 0
 		if floats != 0 {
 			if effect, adapter, err = e.floatBridge(r); err != nil {
 				return err
@@ -615,10 +624,14 @@ func (e *baselineEngine) call(i uint32, r *bRec) error {
 		}
 	}
 	clobber := e.customClobbers(r)
-	for _, list := range [2][]string{effect.ClobberedRegisters, effect.ClobberedFPRegisters} {
-		for _, name := range list {
-			if reg, ok := e.arch.register(name); ok {
-				clobber |= regBit(reg)
+	if plan != nil {
+		clobber |= plan.clobbers
+	} else {
+		for _, list := range [2][]string{effect.ClobberedRegisters, effect.ClobberedFPRegisters} {
+			for _, name := range list {
+				if reg, ok := e.arch.register(name); ok {
+					clobber |= regBit(reg)
+				}
 			}
 		}
 	}
@@ -648,12 +661,16 @@ func (e *baselineEngine) call(i uint32, r *bRec) error {
 	if len(registers)+1 > len(dsts) || len(registers)+first != len(args) {
 		return ErrBackendLimit
 	}
-	for k, name := range registers {
-		reg, ok := e.arch.register(name)
-		if !ok {
-			return ErrBackendLimit
+	if plan != nil && plan.argsOK && adapter < 0 {
+		copy(dsts[first:], plan.args[:len(registers)])
+	} else {
+		for k, name := range registers {
+			reg, ok := e.arch.register(name)
+			if !ok {
+				return ErrBackendLimit
+			}
+			dsts[k+first] = reg
 		}
-		dsts[k+first] = reg
 	}
 	liveAfter := func(v uint32) bool {
 		for j, x := range args {
@@ -733,9 +750,7 @@ func (e *baselineEngine) call(i uint32, r *bRec) error {
 		a.used |= regBit(adapterReg)
 	}
 	e.extendSignedArguments(i, args, dsts[:len(args)])
-	if fixer, ok := e.arch.(baselineCallFixer); ok {
-		fixer.fixCallArguments(e, r, args, dsts[:len(args)])
-	}
+	e.fixCallArguments(r, args, dsts[:len(args)])
 	if r.op == ir.OpSyscall {
 		e.put(bPhys{k: pkSyscall})
 	} else if area, ok := e.areaBridges[i]; bridge && ok {

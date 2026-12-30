@@ -126,11 +126,18 @@ type baselineRelaxer interface {
 	relax(e *baselineEngine, p *bPhys, pc, target int) bool
 }
 
-// baselineCallFixer is implemented by an architecture that adjusts an
-// outbound call's arguments once they are in their registers dsts (dsts[0]
-// is the target or system call number), just before the call.
-type baselineCallFixer interface {
-	fixCallArguments(e *baselineEngine, r *bRec, args []uint32, dsts []int8)
+// fixCallArguments lets an architecture adjust an outbound call's arguments
+// once they are in their registers dsts (dsts[0] is the target or system
+// call number), just before the call. The calls are static, not through an
+// interface, so that r and dsts stay on the caller's stack: an architecture
+// that adjusts its arguments adds a case.
+func (e *baselineEngine) fixCallArguments(r *bRec, args []uint32, dsts []int8) {
+	switch arch := e.arch.(type) {
+	case riscv64BaselineArch:
+		arch.fixCallArguments(e, r, args, dsts)
+	case loong64BaselineArch:
+		arch.fixCallArguments(e, r, args, dsts)
+	}
 }
 
 // baselineReporter is implemented by an architecture whose report differs

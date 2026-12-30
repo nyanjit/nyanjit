@@ -78,6 +78,8 @@ type originalBaselineEngine struct {
 	vconsts     [][2]uint64
 	vshuffles   [][2]uint64
 	effects     []abi.CallEffect
+	plans       [4]bCallPlan
+	nextPlan    uint8
 	signedCalls []bSignedCall
 	params      []uint32 // OpParam IDs in order
 	paramTypes  []reflect.Type

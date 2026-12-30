@@ -84,15 +84,19 @@ func (e *baselineEngine) tailCall(b int32) error {
 		return ErrStackRequired
 	}
 	r := bRec{op: ir.OpCallC, x: blk.argStart, n: uint16(blk.nArgs)}
-	effect, err := e.callEffect(noValue, &r)
+	effect, plan, err := e.callEffectPlan(noValue, &r)
 	if err != nil {
 		return err
 	}
 	// The callee's clobbers are this function's, for its report.
-	for _, list := range [2][]string{effect.ClobberedRegisters, effect.ClobberedFPRegisters} {
-		for _, name := range list {
-			if reg, ok := e.arch.register(name); ok {
-				a.used |= regBit(reg)
+	if plan != nil {
+		a.used |= plan.clobbers
+	} else {
+		for _, list := range [2][]string{effect.ClobberedRegisters, effect.ClobberedFPRegisters} {
+			for _, name := range list {
+				if reg, ok := e.arch.register(name); ok {
+					a.used |= regBit(reg)
+				}
 			}
 		}
 	}
@@ -110,12 +114,16 @@ func (e *baselineEngine) tailCall(b int32) error {
 			return ErrBackendLimit
 		}
 		dsts[0] = e.m.callTarget
-		for k, name := range effect.ArgumentRegisters {
-			reg, ok := e.arch.register(name)
-			if !ok {
-				return ErrBackendLimit
+		if plan != nil && plan.argsOK {
+			copy(dsts[1:], plan.args[:len(effect.ArgumentRegisters)])
+		} else {
+			for k, name := range effect.ArgumentRegisters {
+				reg, ok := e.arch.register(name)
+				if !ok {
+					return ErrBackendLimit
+				}
+				dsts[k+1] = reg
 			}
-			dsts[k+1] = reg
 		}
 		for k, v := range args {
 			if k == 0 && symbol != 0 {
@@ -125,9 +133,7 @@ func (e *baselineEngine) tailCall(b int32) error {
 			a.used |= regBit(dsts[k])
 		}
 		e.resolveMoves()
-		if fixer, ok := e.arch.(baselineCallFixer); ok {
-			fixer.fixCallArguments(e, &r, args, dsts[:len(args)])
-		}
+		e.fixCallArguments(&r, args, dsts[:len(args)])
 	}
 	a.hasCall, a.flags = true, true
 	e.put(bPhys{k: pkJump, imm: uint64(e.tailLabel(words, symbol))})
