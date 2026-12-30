@@ -8,7 +8,7 @@ import (
 // floatIntrinsicTarget is a selection target with an instruction of its
 // own for some scalar floating-point intrinsics: the rounding functions
 // that have IEEE 754's roundToIntegral semantics (FFloor, FCeil, FTrunc,
-// FRoundToEven) and FCopySign. For each one it answers, the math expansion
+// FRound, FRoundToEven) and FCopySign. For each one it answers, the math expansion
 // (expandMathSource) and the legalizer leave the call whole, and selection
 // gives it as a machine.SelectedFloatUnary, or for FCopySign a
 // machine.SelectedFloatBinary, whose Arithmetic is ir.OpIntrinsic and whose

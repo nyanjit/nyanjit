@@ -73,6 +73,10 @@ type wasmCodeBlock struct {
 	// instruction; folded marks the address values they replace.
 	folds  map[int]wasmFold
 	folded []bool
+	// frameValues are the aligned areas' addresses (wasmEmitter.frameOffset)
+	// by value: each is the frame's base plus the offset given, and reads
+	// none of its operands.
+	frameValues map[int]uint64
 	// borrowed marks the values of copies that read the local of the
 	// value they copy, a parameter's or a Var part's (wasmEmitter.alias),
 	// which they never release.
@@ -111,6 +115,11 @@ type wasmEmitter struct {
 	// frame is the size of the shadow stack frame that holds the stack
 	// areas, a multiple of 16, and fp the local of its base, -1 for none.
 	frame, fp int
+	// align is the alignment the prologue rounds the frame's base down to,
+	// 0 for none (wasmFrameAlign), and entry the local that keeps the
+	// stack pointer of the entry, which each way out restores.
+	align uint64
+	entry int
 	// What the report says.
 	calls, reads, writes, floats bool
 }
@@ -656,12 +665,38 @@ func (e *wasmEmitter) planBlock(block int) {
 		}
 	}
 	bound := wasmBounds(b)
-	// slot reports whether v is a stack slot's address.
-	slot := func(v int) bool {
-		return b.kind(v) == wasmDefined && defs[v] >= 0 && ins[defs[v]].Op == machine.SelectedSlotAddress
+	// slot reports v's offset from the frame's base when it is a stack
+	// slot's address or an aligned area's (wasmFrameOffset), and the
+	// rounding's instructions for the second.
+	rounding := map[int]bool{}
+	var chainBuffer []int
+	slot := func(v int) (uint64, bool) {
+		at, chain, ok := e.frameOffset(b, defs, v, chainBuffer[:0])
+		if ok {
+			for _, d := range chain {
+				rounding[d] = true
+			}
+		}
+		chainBuffer = chain
+		return at, ok
 	}
 	b.folds = map[int]wasmFold{}
 	b.folded = make([]bool, n)
+	b.frameValues = map[int]uint64{}
+	for i := range ins {
+		// An aligned area's address is the frame's base plus a constant,
+		// as the rounding's i32.add and i32.and would give it: at 32 bits,
+		// where its value is all an access reads (a wider and would keep
+		// a carry out of the low 32 bits).
+		if _, _, ok := wasmRoundDown(b, &ins[i]); ok && wasmSlotFoldEnabled && ins[i].Dst >= 0 && ins[i].Bits == 32 {
+			if at, ok := slot(ins[i].Dst); ok {
+				b.frameValues[ins[i].Dst] = at
+				for _, x := range wasmInputs(&ins[i], buffer[:0]) {
+					b.uses[x]--
+				}
+			}
+		}
+	}
 	for i := range ins {
 		switch ins[i].Op {
 		case machine.SelectedLoad8, machine.SelectedLoad16, machine.SelectedLoad32, machine.SelectedLoad64,
@@ -679,10 +714,11 @@ func (e *wasmEmitter) planBlock(block int) {
 			chain = append(chain, ins[d].A)
 			d = defs[ins[d].A]
 		}
-		if wasmSlotFoldEnabled && address == chain[len(chain)-1] && slot(address) {
+		if at, ok := slot(address); wasmSlotFoldEnabled && address == chain[len(chain)-1] && ok && at <= uint64(e.frame) {
 			// A slot's own address: the frame's base plus 4k, always
-			// within the frame. The address may have other uses.
-			b.folds[i] = wasmFold{offset: 4 * ins[d].Imm, frame: true}
+			// within the frame; or an aligned area's, the same. The
+			// address may have other uses.
+			b.folds[i] = wasmFold{offset: at, frame: true}
 			b.uses[address]--
 			continue
 		}
@@ -711,7 +747,7 @@ func (e *wasmEmitter) planBlock(block int) {
 		if add.Bits == 32 {
 			offset = uint64(uint32(offset))
 		}
-		if wasmSlotFoldEnabled && slot(base) {
+		if base, ok := slot(base); wasmSlotFoldEnabled && ok {
 			// A slot's address plus a constant: the frame's base plus
 			// the offset from it, 4k plus the constant modulo 2^32, as
 			// i32.add wraps, when that offset is within the frame. The
@@ -720,7 +756,7 @@ func (e *wasmEmitter) planBlock(block int) {
 			// i32.add gives (Q3). A constant that takes the address
 			// below the frame's base would pass 2^32 and trap: it stays
 			// an i32.add.
-			if at := (4*ins[defs[base]].Imm + offset) & 0xffffffff; at <= uint64(e.frame) {
+			if at := (base + offset) & 0xffffffff; at <= uint64(e.frame) {
 				b.folds[i] = wasmFold{offset: at, frame: true}
 				for _, v := range chain {
 					b.folded[v] = true
@@ -747,6 +783,19 @@ func (e *wasmEmitter) planBlock(block int) {
 			}
 		}
 	}
+	for i := len(ins) - 1; i >= 0; i-- {
+		if v := ins[i].Dst; rounding[i] && !b.folded[v] && b.uses[v] == 0 {
+			// An aligned area's rounding that every access folded: the
+			// and, then what it rounds, back to the slot's address.
+			b.folded[v] = true
+			if _, ok := b.frameValues[v]; ok {
+				continue // its operands are not read already
+			}
+			for _, x := range wasmInputs(&ins[i], buffer[:0]) {
+				b.uses[x]--
+			}
+		}
+	}
 	for i := range ins {
 		if v := ins[i].Dst; v >= 0 && ins[i].Op == machine.SelectedSlotAddress && b.uses[v] == 0 {
 			// Every access to the slot folded it.
@@ -767,6 +816,147 @@ func (e *wasmEmitter) planBlock(block int) {
 	for _, v := range e.terminatorUses(b) {
 		b.last[v] = end
 	}
+}
+
+// frameOffset reports v's offset from the frame's base, modulo 2^32, when
+// v is a stack slot's address (4k), or an aligned area's: such an address,
+// or it plus a constant, and a power of two no greater than the frame's
+// alignment (wasmFrameAlign) rounding it down, which is the frame's base
+// plus the offset rounded down, since the base's low bits are zero. Moves
+// and narrowings to 32 bits or more between them keep the low 32 bits,
+// all an address has. For an aligned area's it also appends the
+// instructions of the rounding to chain.
+func (e *wasmEmitter) frameOffset(b *wasmCodeBlock, defs []int, v int, chain []int) (uint64, []int, bool) {
+	ins := b.program.Instructions
+	if b.kind(v) != wasmDefined || defs[v] < 0 {
+		return 0, chain, false
+	}
+	d := defs[v]
+	if ins[d].Op == machine.SelectedSlotAddress {
+		return 4 * ins[d].Imm, chain, true
+	}
+	x, m, rounds := wasmRoundDown(b, &ins[d])
+	if !rounds || m > e.align {
+		return 0, chain, false
+	}
+	at, chain, ok := wasmSlotPlus(b, defs, x, append(chain, d))
+	return at & -m & 0xffffffff, chain, ok
+}
+
+// wasmLow32 follows v back through the moves and the narrowings to 32 bits
+// or more that define it, which keep its low 32 bits, appending their
+// instructions to chain, and returns the instruction that defines the
+// value they start from, or -1.
+func wasmLow32(b *wasmCodeBlock, defs []int, v int, chain []int) (int, []int) {
+	ins := b.program.Instructions
+	for range 8 {
+		if b.kind(v) != wasmDefined || defs[v] < 0 {
+			return -1, chain
+		}
+		d := defs[v]
+		if in := &ins[d]; in.Op != machine.SelectedMove && (in.Op != machine.SelectedNarrow || in.Imm < 32) {
+			return d, chain
+		}
+		chain = append(chain, d)
+		v = ins[d].A
+	}
+	return -1, chain
+}
+
+// wasmRoundDown reports whether in rounds a value of at least 32 bits down
+// to a multiple of a power of two m from 2 to stackMoveGuarantee, an and
+// with -m, and returns the value and m.
+func wasmRoundDown(b *wasmCodeBlock, in *machine.SelectedInstruction) (int, uint64, bool) {
+	if in.Arithmetic != ir.OpAnd || in.Bits != 0 && in.Bits < 32 {
+		return -1, 0, false
+	}
+	x, mask, ok := in.A, in.Imm, in.Op == machine.SelectedBinaryImmediate
+	if in.Op == machine.SelectedBinary {
+		if mask, ok = b.constantOf(in.B); !ok {
+			x = in.B
+			mask, ok = b.constantOf(in.A)
+		}
+	}
+	m := -mask & 0xffffffff
+	if !ok || m < 2 || m > stackMoveGuarantee || m&(m-1) != 0 {
+		return -1, 0, false
+	}
+	return x, m, true
+}
+
+// wasmSlotPlus reports the offset from the frame's base, modulo 2^32, of v
+// when it is a stack slot's address, or one plus a constant at 32 bits or
+// more, through moves and narrowings (wasmLow32); it appends the
+// instructions between to chain.
+func wasmSlotPlus(b *wasmCodeBlock, defs []int, v int, chain []int) (uint64, []int, bool) {
+	ins := b.program.Instructions
+	d, chain := wasmLow32(b, defs, v, chain)
+	if d < 0 {
+		return 0, chain, false
+	}
+	in := &ins[d]
+	if in.Op == machine.SelectedSlotAddress {
+		return 4 * in.Imm, chain, true
+	}
+	if in.Arithmetic != ir.OpAdd || in.Bits != 0 && in.Bits < 32 {
+		return 0, chain, false
+	}
+	base, offset, ok := in.A, in.Imm, in.Op == machine.SelectedBinaryImmediate
+	if in.Op == machine.SelectedBinary {
+		if offset, ok = b.constantOf(in.B); !ok {
+			base = in.B
+			offset, ok = b.constantOf(in.A)
+		}
+	}
+	if !ok {
+		return 0, chain, false
+	}
+	chain = append(chain, d)
+	slot, chain := wasmLow32(b, defs, base, chain)
+	if slot < 0 || ins[slot].Op != machine.SelectedSlotAddress {
+		return 0, chain, false
+	}
+	return (4*ins[slot].Imm + offset) & 0xffffffff, chain, true
+}
+
+// wasmFrameAlign is the alignment the prologue gives the frame's base so
+// that the aligned areas' addresses fold (frameOffset), 0 for none: the
+// largest power of two that rounds a stack slot's address down
+// (wasmRoundDown) in any block, and at least 16, which keeps a callee's
+// stack pointer 16-byte aligned too. Without it the rounding would be a
+// constant only if the caller's stack pointer were aligned, which only
+// the tool conventions promise.
+func (e *wasmEmitter) wasmFrameAlign() uint64 {
+	align := uint64(0)
+	if !wasmSlotFoldEnabled {
+		return 0
+	}
+	for block := range e.blocks {
+		b := &e.blocks[block]
+		ins := b.program.Instructions
+		defs := make([]int, len(b.program.Values))
+		for v := range defs {
+			defs[v] = -1
+		}
+		for i := range ins {
+			if v := ins[i].Dst; v >= 0 && v < len(defs) {
+				defs[v] = i
+			}
+		}
+		for i := range ins {
+			x, m, ok := wasmRoundDown(b, &ins[i])
+			if !ok || m <= align {
+				continue
+			}
+			if _, _, ok := wasmSlotPlus(b, defs, x, nil); ok {
+				align = m
+			}
+		}
+	}
+	if align != 0 {
+		align = max(align, 16)
+	}
+	return align
 }
 
 // terminatorUses are the values b's terminator reads: its result and
@@ -949,6 +1139,13 @@ func (e *wasmEmitter) emitInstruction(block, i int) (int, error) {
 		return 0, nil
 	}
 	t := b.types[in.Dst]
+	if at, ok := b.frameValues[in.Dst]; ok {
+		// An aligned area's address (planBlock).
+		e.slotOffset(at)
+		e.coerce(targetwasm.I32, t)
+		e.setDefined(e.define(block, in.Dst))
+		return 0, nil
+	}
 	var err error
 	switch in.Op {
 	case machine.SelectedMove:
@@ -1714,7 +1911,10 @@ func (e *wasmEmitter) global(o targetwasm.Opcode) {
 // enterFrame takes the shadow stack frame of the stack areas, words 4-byte
 // slots (design section 3, "Stack areas"): the stack pointer moves down by
 // the frame, rounded up to 16 to keep its alignment, and fp holds the new
-// value, the frame's base.
+// value, the frame's base. When the aligned areas' addresses fold
+// (wasmFrameAlign), the new value is also rounded down to their alignment,
+// and entry keeps the old one, which leaveFrame restores: the frame's
+// alignment then depends on nothing the caller does.
 func (e *wasmEmitter) enterFrame(words int) error {
 	if words == 0 {
 		return nil
@@ -1724,9 +1924,18 @@ func (e *wasmEmitter) enterFrame(words int) error {
 		return limitf("a %d-byte shadow stack frame on wasm", frame)
 	}
 	e.frame, e.fp = int(frame), e.newLocal(targetwasm.I32)
+	e.align = e.wasmFrameAlign()
 	e.global(targetwasm.GlobalGet)
+	if e.align != 0 {
+		e.entry = e.newLocal(targetwasm.I32)
+		e.tee(e.entry)
+	}
 	e.i32(uint32(e.frame))
 	e.op(targetwasm.I32Sub)
+	if e.align != 0 {
+		e.i32(uint32(-e.align))
+		e.op(targetwasm.I32And)
+	}
 	e.tee(e.fp)
 	e.global(targetwasm.GlobalSet)
 	return nil
@@ -1739,6 +1948,11 @@ func (e *wasmEmitter) leaveFrame() {
 	if e.frame == 0 {
 		return
 	}
+	if e.align != 0 {
+		e.get(e.entry)
+		e.global(targetwasm.GlobalSet)
+		return
+	}
 	e.get(e.fp)
 	e.i32(uint32(e.frame))
 	e.op(targetwasm.I32Add)
@@ -1746,10 +1960,13 @@ func (e *wasmEmitter) leaveFrame() {
 }
 
 // slotAddress pushes the address of stack slot k of the frame.
-func (e *wasmEmitter) slotAddress(k uint64) {
+func (e *wasmEmitter) slotAddress(k uint64) { e.slotOffset(4 * k) }
+
+// slotOffset pushes the frame's base plus at, modulo 2^32.
+func (e *wasmEmitter) slotOffset(at uint64) {
 	e.get(e.fp)
-	if k != 0 {
-		e.i32(uint32(4 * k))
+	if at != 0 {
+		e.i32(uint32(at))
 		e.op(targetwasm.I32Add)
 	}
 }
@@ -1912,6 +2129,9 @@ func (e *wasmEmitter) emitFloatUnary(block int, in *machine.SelectedInstruction,
 		return e.convertFormat(block, in.A, in.Bits, t)
 	case ir.OpIntrinsic:
 		// A rounding function selected whole (floatIntrinsicTarget).
+		if intrinsic.ID(in.Imm) == intrinsic.FRound {
+			return e.roundHalfAway(block, in.A, ft, t)
+		}
 		ops, ok := wasmFloatIntrinsics[intrinsic.ID(in.Imm)]
 		if !ok || intrinsic.ID(in.Imm) == intrinsic.FCopySign {
 			break
@@ -1924,6 +2144,55 @@ func (e *wasmEmitter) emitFloatUnary(block int, in *machine.SelectedInstruction,
 		return nil
 	}
 	return wasmUnsupported("float operation %v", in.Arithmetic)
+}
+
+// roundHalfAway pushes a, a float of type ft, rounded to an integer with
+// ties away from zero (FRound), as type t. Wasm has no such instruction;
+// with r = trunc(a), the result is
+//
+//	r + copysign(|a - r| >= 0.5 ? 1 : 0, r)
+//
+// in 26 bytes at binary64 and 22 at binary32 besides a's two reads, and it
+// is exact. Let p be the format's precision (53, or 24), so every float of
+// magnitude 2^(p-1) or more is an integer:
+//
+//   - a - r is exact, a's fractional part: a and r share their sign, and
+//     for |a| >= 1, |r| <= |a| < 2|r| (Sterbenz); for |a| < 1, r is a zero
+//     and a - r is a (a - (-0) included); an integer a gives +0;
+//   - so the compare is whether ties away from zero rounds |a| up, and then
+//     |r| < 2^(p-1) (an integer at or beyond it has no fraction), so r + 1
+//     with r's sign is exact, and also an integer;
+//   - trunc keeps a's sign, zeros included, so copysign takes a's sign from
+//     r, and a sum of operands of one sign has that sign: a in (-0.5, -0]
+//     gives -0 + -0, -0;
+//   - an infinity gives inf - inf, a NaN, which compares false, so the
+//     result is r + ±0, the infinity; a NaN stays a NaN, its payload the
+//     target's, as the other rounding functions have it.
+//
+// The scratch local holds r, which three instructions read.
+func (e *wasmEmitter) roundHalfAway(block, a int, ft, t targetwasm.ValType) error {
+	half := uint64(0x3fe0000000000000)
+	if ft == targetwasm.F32 {
+		half = 0x3f000000
+	}
+	r := e.scratch(ft)
+	if err := e.push(block, a, ft); err != nil {
+		return err
+	}
+	e.op(pick(ft, targetwasm.F32Trunc, targetwasm.F64Trunc))
+	e.tee(r)
+	if err := e.push(block, a, ft); err != nil {
+		return err
+	}
+	e.get(r)
+	e.op(pick(ft, targetwasm.F32Sub, targetwasm.F64Sub), pick(ft, targetwasm.F32Abs, targetwasm.F64Abs))
+	e.constant(ft, half)
+	e.op(pick(ft, targetwasm.F32Ge, targetwasm.F64Ge), pick(ft, targetwasm.F32ConvertI32U, targetwasm.F64ConvertI32U))
+	e.get(r)
+	e.op(pick(ft, targetwasm.F32Copysign, targetwasm.F64Copysign), pick(ft, targetwasm.F32Add, targetwasm.F64Add))
+	e.releaseLocal(ft, r)
+	e.coerce(ft, t)
+	return nil
 }
 
 // convertFormat pushes a, a float of the other format, converted to a

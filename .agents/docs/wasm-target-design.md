@@ -122,8 +122,9 @@ selection covers needs only an encoding in each, as with the native targets.
     are Wasm's `floor`, `ceil`, `trunc` and `nearest`, through a selection
     hook that only Wasm answers (`floatIntrinsicTarget`, section 14), which
     arm64's `FRINT*` and SSE4.1's `ROUNDSD` could answer later. `FRound`
-    (ties away from zero) has no instruction and expands through its math
-    recipe, as on every native target;
+    (ties away from zero) has no instruction; the same hook takes it whole
+    and the emitter gives it an exact short form of `trunc`, a compare and
+    `copysign` (section 14). Native targets keep its math recipe;
   - NaN bits of arithmetic are nondeterministic in Wasm, which the IR
     already allows;
   - `OpFConvert` keeps a NaN's payload with explicit integer code, as
@@ -161,6 +162,10 @@ selection covers needs only an encoding in each, as with the native targets.
   - a function with stack areas adjusts that global in its prologue and at
     every return. The shadow stack is not checked for overflow; it grows
     down into the area the module writer reserves (section 4);
+  - a function whose aligned areas' addresses fold rounds its frame's base
+    down to their alignment in the prologue, and restores the stack
+    pointer of the entry from a local, so nothing depends on the caller's
+    stack pointer being aligned (section 14);
   - spill slots don't exist.
 - **Calls:**
   - a direct call to a symbol is `call`, with a function index relocation.
@@ -747,12 +752,31 @@ answers it in one place); pattern-matching the legalizer's integer
 copysign (`(x & ~s) | (y & s)`) in the emitter, as `neg` and `abs` are,
 which needs use counts across three instructions.
 
+**`FRound` (second round, 2026-12-30).** `wasmSelection` answers `FRound`
+as well, and `wasmEmitter.roundHalfAway` gives, with r = `trunc(x)` in a
+scratch local, `r + copysign(f.convert_i32_u(|x - r| >= 0.5), r)`: 12
+instructions, 26 bytes at binary64 and 22 at binary32 besides x's two
+reads. It is exact. With p the precision (53, 24), every float of
+magnitude 2^(p-1) or more is an integer. x - r is exact, x's fractional
+part: for |x| >= 1, x and r share a sign and |r| <= |x| < 2|r|
+(Sterbenz); for |x| < 1, r is a zero and x - r is x; an integer gives +0.
+So the compare is whether ties away from zero rounds |x| up (ties
+included), and then |r| < 2^(p-1), so r ± 1 is exact. `trunc` keeps x's
+sign, zeros included, so copysign takes it from r, and a sum of two
+operands of one sign has that sign: x in (-0.5, -0] gives -0 + -0 = -0.
+An infinity gives inf - inf, a NaN, which compares false, so the result
+is the infinity plus a zero of its sign; a NaN stays a NaN, its payload
+the target's, as for the other rounding functions. Rejected:
+`select(r + copysign(1, x), r, cond)`, 11 bytes longer at binary64, and
+taking the sign from x - r, which gives +0 for x = -0. Selection's
+verifier models it as Go's `math.Round`. One-operation functions (body
+bytes, float words / integer words): 28/32 at binary32 and 32/35 at
+binary64, from 289/289 and 158/165 with the recipe, at both tiers.
+
 `FCopySign` is `copysign` whatever its operands' types: an integer-typed
 operand is reinterpreted, which keeps a NaN's payload, as `copysign` does,
-and is shorter than the integer form's two 64-bit masks. `FRound` keeps its
-recipe: a short exact Wasm form exists (`t = trunc(x)`, then
-`t + copysign(1, x)` when `|x - t| >= 0.5`) but needs a scratch local in
-the emitter's single-instruction forms; not done.
+and is shorter than the integer form's two 64-bit masks. `FRound` is taken
+whole too (second round, below).
 
 **Stack slot folds.** An access whose address is a stack slot's
 (`SelectedSlotAddress` k, the frame's base plus 4k), or such an address plus
@@ -764,8 +788,41 @@ that takes the address below the frame's base would pass 2^32 and trap in
 Wasm, so it stays an add. A slot address all of whose accesses fold is not
 emitted. An aligned area's address (`(slot + align - 4) & -align`) is not
 folded: that would assume the shadow stack pointer is 16-aligned at entry,
-which only the tool conventions promise. The frame is now taken before
-`planBlock`, which reads its size.
+which only the tool conventions promise (but see the second round,
+below). The frame is now taken before `planBlock`, which reads its size.
+
+**Aligned areas' folds (second round, 2026-12-30).** Option (a): the
+prologue aligns the frame itself. When any block rounds a stack slot's
+address (or one plus a constant, through moves and narrowings to 32 bits
+or more) down with an `and` of -m, m a power of two from 2 to
+`stackMoveGuarantee`, `wasmFrameAlign` takes A, the largest such m and at
+least 16, and the prologue becomes `global.get`, `local.tee` entry,
+`i32.const` frame, `i32.sub`, `i32.const` -A, `i32.and`, `local.tee` fp,
+`global.set`; every way out restores entry (`local.get`, `global.set`,
+shorter than re-adding the frame). The frame's base is then a multiple of
+A whatever the caller's stack pointer, so (fp + x) & -m = fp + (x & -m)
+modulo 2^32 for m <= A, and such an address is the frame's base plus a
+constant (`frameOffset`): an access to it, or to it plus a constant,
+folds as a slot's does, within the frame; any other use is
+`local.get fp; i32.const; i32.add` (`frameValues`); and the rounding's
+instructions that nothing else reads are not emitted. Section 3's
+contracts allow it: a function adjusts `__stack_pointer` in its prologue
+and restores it at every return, as clang's realigning prologue does, and
+the module writer and wasm-ld only give the global's initial value.
+Functions without such a rounding keep the old prologue. Option (b),
+leaving the fold off, was rejected: (a) needs no assumption about the
+caller and is smaller. On the 300 area programs of `TestWasmSlotFolds`:
+81,799 body bytes with the slot folds only, 76,185 with the aligned folds
+(6.9% smaller; 102,822 without any fold), 6,187 to 6,667 of 7,407
+accesses with an offset; realigning every function with a frame would
+give 76,418. The 2,000 programs of `TestWasmStackifySize` have no areas:
+439,327 bytes, unchanged. `TestWasmAlignedAreas` calls functions with
+areas aligned to 16, 8 and 64 through a hand-written caller that moves
+`__stack_pointer` down by 0 to 60 bytes, including odd amounts, at both
+tiers: the areas' addresses are aligned, a callee reading through an
+escaped address sees what the folded accesses stored, and the stack
+pointer comes back exactly. Left: an aligned area still takes the
+legalizer's slack slots, which entry zeroing stores to (TODO).
 
 **RegStackify moves.** When the in-place removal fails, the definition's
 tree (the shortest run of instructions before its `local.set` that leaves

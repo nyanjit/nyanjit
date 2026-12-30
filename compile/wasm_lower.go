@@ -32,10 +32,11 @@ func (wasmSelection) onesCountNative(uint8) bool { return true }
 // floatIntrinsic answers floatIntrinsicTarget: floor, ceil, trunc and
 // nearest are FFloor, FCeil, FTrunc and FRoundToEven exactly, at both
 // formats, and copysign is FCopySign. FRound, which rounds half away from
-// zero, has no instruction and keeps its recipe.
+// zero, has no instruction; the emitter gives it an exact short form of
+// trunc and copysign (wasmEmitter.roundHalfAway).
 func (wasmSelection) floatIntrinsic(id intrinsic.ID, _ uint8) bool {
 	switch id {
-	case intrinsic.FFloor, intrinsic.FCeil, intrinsic.FTrunc, intrinsic.FRoundToEven, intrinsic.FCopySign:
+	case intrinsic.FFloor, intrinsic.FCeil, intrinsic.FTrunc, intrinsic.FRound, intrinsic.FRoundToEven, intrinsic.FCopySign:
 		return true
 	}
 	return false

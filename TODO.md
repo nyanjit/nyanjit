@@ -1282,7 +1282,7 @@ Acceptance and measurements: [JOURNAL.md](.agents/docs/JOURNAL.md#2026-11-07--re
      splitting blocks. New IR, so new API. Upper bound from wao's no-check run:
      -6% memory-heavy, -9% SQLite.
 - [x] Diagnosis of wao's priorities (2026-11-10, report and prototype diff in
-  `.agents-workspace/tmp/codegen-diag-20261110/`; static arm64 counts only, nothing
+  `.agents-workspace/tmp/codegen-diag-20261110/` (its worktree was removed 2026-12-30; its diff is in `.agents-workspace/tmp/worktree-archive-20261230/`); static arm64 counts only, nothing
   executed or timed). No-API fixes, ranked:
   1. Preserved Var homes when the function calls (prototype P2): `compile/scoped_variables.go`
      offers preserved registers only when Vars outnumber volatile ones, and the
@@ -3442,10 +3442,13 @@ csel: a lead for if-conversion in the baseline engine.
   steps 4c and 4d"; design section 13). The rounding functions
   natively, `copysign` directly, stack slot offsets in `memarg.offset` and
   RegStackify's moves built (journal "Wasm rounding, slot folds and
-  RegStackify moves"; design section 14). Open for Wasm: `FRound` natively
-  (an exact short form, trunc and a conditional copysign of 1, needs a scratch local in the emitter);
-  aligned stack areas' offsets (the fold would assume a 16-aligned shadow
-  stack pointer at entry); `"memory64"` (refused; the user decided on 2026-12-30 that the emitters
+  RegStackify moves"; design section 14). `FRound` natively (trunc, a
+  compare and a copysign, with a scratch local) and aligned stack areas'
+  offsets (the prologue aligns the frame itself) built (journal "Wasm
+  FRound and aligned area folds"; design section 14). Open for Wasm: an
+  aligned area still takes the legalizer's slack slots (align - 4 bytes),
+  which entry zeroing stores to, although with the frame aligned the
+  layout could place it at an aligned offset instead; `"memory64"` (refused; the user decided on 2026-12-30 that the emitters
   are complete without it, since the design lists it as optional and
   nyanheft does not need it); vector programs in varfuzz (nyanheft's irgen programs stand in); the
   shadow stack is unchecked; a nyanheft test that runs its random programs

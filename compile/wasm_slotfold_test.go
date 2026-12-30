@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nyanjit/nyanjit/backend/abi"
+	"github.com/nyanjit/nyanjit/backend/machine"
+	"github.com/nyanjit/nyanjit/backend/target/wasm"
 	"github.com/nyanjit/nyanjit/compile"
 	"github.com/nyanjit/nyanjit/ir"
 )
@@ -142,5 +145,148 @@ func TestWasmSlotFolds(t *testing.T) {
 		len(cases), folded, total, without, with, 100*float64(without-with)/float64(without))
 	if with >= without {
 		t.Errorf("the slot folds did not shrink the bodies: %d bytes, %d without", with, without)
+	}
+}
+
+// wasmAlignedAreas builds aligned(x) over areas of 5 bytes at 1, 24 at 16,
+// 16 at 8 and 32 at 64: it stores x + k at offset 8 of area k (1 to 3) and
+// loads it back, and with peek, sums peek(area k), which reads the word at
+// offset 8 through the area's address, and puts the areas' misaligned low
+// bits at bit 40. Its result is 6x + 12, or 3x + 6 without peek.
+func wasmAlignedAreas(t *testing.T, peek bool) *ir.SealedProgram {
+	native := ir.Native()
+	r := &wasmRaw{}
+	r.p.StackAreas = []ir.StackArea{{Bytes: 5, Align: 1}, {Bytes: 24, Align: 16}, {Bytes: 16, Align: 8}, {Bytes: 32, Align: 64}}
+	x := r.add(ir.Instruction{Op: ir.OpParam, Bits: 64})
+	sum := r.add(ir.Instruction{Op: ir.OpConst, Bits: 64})
+	low := r.add(ir.Instruction{Op: ir.OpConst, Type: native, Bits: ir.NativeWidth})
+	var areas []int
+	for k := 1; k <= 3; k++ {
+		a := r.add(ir.Instruction{Op: ir.OpStackAddress, Type: native, Bits: ir.NativeWidth, Imm: uint64(k)})
+		areas = append(areas, a)
+		at := r.add(ir.Instruction{Op: ir.OpAdd, Type: native, Bits: ir.NativeWidth, A: a, B: r.native(8)})
+		r.add(ir.Instruction{Op: ir.OpStore64, A: at, B: r.add(ir.Instruction{Op: ir.OpAdd, Bits: 64, A: x, B: r.add(ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: uint64(k)})})})
+	}
+	for k, a := range areas {
+		at := r.add(ir.Instruction{Op: ir.OpAdd, Type: native, Bits: ir.NativeWidth, A: a, B: r.native(8)})
+		sum = r.add(ir.Instruction{Op: ir.OpAdd, Bits: 64, A: sum, B: r.add(ir.Instruction{Op: ir.OpLoad64, A: at})})
+		if !peek {
+			continue
+		}
+		target := r.add(ir.Instruction{Op: ir.OpConst, Type: native, Bits: ir.NativeWidth, Symbol: "peek"})
+		sum = r.add(ir.Instruction{Op: ir.OpAdd, Bits: 64, A: sum, B: r.add(ir.Instruction{Op: ir.OpCallC, Bits: 64, Args: []int{target, a}})})
+		align := uint64(r.p.StackAreas[k+1].Align)
+		low = r.add(ir.Instruction{Op: ir.OpOr, Type: native, Bits: ir.NativeWidth, A: low, B: r.add(ir.Instruction{Op: ir.OpAnd, Type: native, Bits: ir.NativeWidth, A: a, B: r.native(align - 1)})})
+	}
+	high := r.add(ir.Instruction{Op: ir.OpShiftLeft, Bits: 64, A: r.add(ir.Instruction{Op: ir.OpCastUnsigned, Bits: 64, A: low}), Imm: 40})
+	r.p.Result = r.add(ir.Instruction{Op: ir.OpAdd, Bits: 64, A: sum, B: high})
+	return r.seal(t)
+}
+
+// TestWasmAlignedAreas checks the folds of aligned areas' addresses, which
+// need the frame's base aligned: the prologue rounds it down to the
+// largest alignment, 64 here, whatever the caller's stack pointer, and
+// every return restores the stack pointer of the entry. shifted(x, d)
+// moves the stack pointer down by d bytes, calls aligned(x), and puts
+// any difference between the stack pointer after the call and before it
+// at bit 48; for each d at both tiers, the result must be 6x + 12. The
+// accesses alone (access(x), 3x + 6) leave no rounding but the
+// prologue's.
+func TestWasmAlignedAreas(t *testing.T) {
+	native := ir.Native()
+	r := &wasmRaw{}
+	q := r.add(ir.Instruction{Op: ir.OpParam, Type: native, Bits: ir.NativeWidth})
+	r.p.Result = r.add(ir.Instruction{Op: ir.OpLoad64, A: r.add(ir.Instruction{Op: ir.OpAdd, Type: native, Bits: ir.NativeWidth, A: q, B: r.native(8)})})
+	peek := r.seal(t)
+	for _, tier := range []compile.Tier{compile.TierOptimized, compile.TierBaseline} {
+		target := wasmTarget(t, tier)
+		m := &wasm.Module{Pages: wasmDiffPages, ReservedAt: wasmReservedAt, ReservedBytes: wasmReservedSize}
+		lowered := map[string]wasmLowered{}
+		for _, fn := range []wasmFunc{{"peek", peek}, {"aligned", wasmAlignedAreas(t, true)}, {"access", wasmAlignedAreas(t, false)}} {
+			l, err := wasmLower(target, wasmFuncOptions(), fn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.Add(l.function); err != nil {
+				t.Fatal(err)
+			}
+			lowered[fn.name] = l
+		}
+		for _, name := range []string{"aligned", "access"} {
+			l := lowered[name].listing
+			if !strings.Contains(l, "i32.sub\ni32.const -64\ni32.and\n") {
+				t.Errorf("%d/%s: the prologue does not align the frame to 64:\n%s", tier, name, l)
+			}
+		}
+		if l := lowered["access"].listing; strings.Count(l, "i32.and") != 1 || strings.Count(l, " offset=") < 6 {
+			t.Errorf("%d/access: want the accesses folded and no rounding but the prologue's:\n%s", tier, l)
+		}
+		for _, name := range []string{"aligned", "access"} {
+			// shifted(x, d): sp -= d; r = name(x); r ^= (sp - (sp at the
+			// call)) << 48; sp += d.
+			sp := wasm.NewByteAssembler()
+			sp.Locals([]wasm.Local{{Count: 1, Type: wasm.I32}})
+			sp.Symbol(wasm.GlobalGet, machine.RelocWasmGlobalIndex, "__stack_pointer")
+			sp.Index(wasm.LocalGet, 1)
+			sp.Op(wasm.I32WrapI64)
+			sp.Op(wasm.I32Sub)
+			sp.Index(wasm.LocalTee, 2)
+			sp.Symbol(wasm.GlobalSet, machine.RelocWasmGlobalIndex, "__stack_pointer")
+			sp.Index(wasm.LocalGet, 0)
+			sp.Symbol(wasm.Call, machine.RelocWasmFunctionIndex, name)
+			sp.Symbol(wasm.GlobalGet, machine.RelocWasmGlobalIndex, "__stack_pointer")
+			sp.Index(wasm.LocalGet, 2)
+			sp.Op(wasm.I32Sub)
+			sp.Op(wasm.I64ExtendI32U)
+			sp.I64Const(48)
+			sp.Op(wasm.I64Shl)
+			sp.Op(wasm.I64Xor)
+			sp.Index(wasm.LocalGet, 2)
+			sp.Index(wasm.LocalGet, 1)
+			sp.Op(wasm.I32WrapI64)
+			sp.Op(wasm.I32Add)
+			sp.Symbol(wasm.GlobalSet, machine.RelocWasmGlobalIndex, "__stack_pointer")
+			sp.Op(wasm.End)
+			if err := sp.Err(); err != nil {
+				t.Fatal(err)
+			}
+			sig := abi.Signature{Params: []abi.Word{{Bits: 64}, {Bits: 64}}, Results: []abi.Word{{Bits: 64}}}
+			if _, err := m.Add(wasm.Function{Name: "shifted_" + name, Signature: sig, Code: sp.Bytes(), Relocations: sp.Relocations()}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		module, err := m.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		type call struct {
+			name string
+			x, d uint64
+		}
+		var calls []call
+		var g wasmGroup
+		for _, name := range []string{"aligned", "access"} {
+			for _, d := range []uint64{0, 1, 4, 8, 12, 16, 20, 32, 36, 48, 52, 60} {
+				for _, x := range []uint64{0, 0x123456789, 1<<64 - 3} {
+					calls = append(calls, call{name, x, d})
+					g.Calls = append(g.Calls, wasmCallOf("shifted_"+name, abi.Signature{Params: []abi.Word{{Bits: 64}, {Bits: 64}}, Results: []abi.Word{{Bits: 64}}}, x, d))
+				}
+			}
+		}
+		replies := wasmRun(t, [][]byte{module}, []wasmGroup{g})
+		if replies[0].Error != "" {
+			t.Fatalf("%d: %s\n%s", tier, replies[0].Error, lowered["aligned"].listing)
+		}
+		for k, reply := range replies[0].Calls {
+			c := calls[k]
+			want := 6*c.x + 12
+			if c.name == "access" {
+				want = 3*c.x + 6
+			}
+			if got, err := reply.value(0); err != nil || got != want {
+				t.Errorf("%d: %s(%#x) below a stack pointer %d bytes down: got %#x (%v), want %#x\n%s", tier, c.name, c.x, c.d, got, err, want, lowered[c.name].listing)
+				break
+			}
+		}
 	}
 }

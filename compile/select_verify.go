@@ -542,6 +542,8 @@ func verifyFloatIntrinsic(id intrinsic.ID, width uint8, x, y uint64) uint64 {
 		round = math.Ceil
 	case intrinsic.FTrunc:
 		round = math.Trunc
+	case intrinsic.FRound:
+		round = math.Round
 	case intrinsic.FRoundToEven:
 		round = math.RoundToEven
 	default:
