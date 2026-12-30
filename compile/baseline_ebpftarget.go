@@ -303,7 +303,8 @@ func (x ebpfBaselineArch) size(e *baselineEngine, p *bPhys) int {
 		switch {
 		case ebpfFits32(p.imm) && int64(p.imm) >= 0:
 			return 0
-		case ebpfFits32(p.imm):
+		case ebpfFits32(p.imm) || p.imm <= 0xffffffff:
+			// The mov, 32-bit for an unsigned 32-bit constant (Constant).
 			return 8
 		}
 		return 16

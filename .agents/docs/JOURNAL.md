@@ -17219,3 +17219,44 @@ NyanVM ran round 4 (`.agents-workspace/tmp/darwin-4-bin/RUN.md`) on the M1 Max, 
   - `sample` put nearly all the busy time in `runtime.findfunc`. findfunc walks the module list, which gains a module for every registered Go-managed code.
   - On Linux (Cortex-X925, 4 cores, a loaded host) the same pair takes 6.3-7.0 s with or without preemption.
 - **Not investigated:** why darwin's preemption attempts come so often, and what goregister should do about it (TODO). It does not affect Foreign code such as NyanVM's.
+
+## 2026-12-30 — eBPF engine against SSA
+
+The TODO item on eBPF engine code (3c) asked for a measurement against SSA on nyanheft's translated blocks before any change. Report: `.agents-workspace/tmp/ebpf-measure/REPORT.md`. Harness: `ebpf-measure-tool/`, a `-modfile` with a replace onto nyanheft. Prototype: `ebpf-measure-proto/`.
+
+- **Corpus:** nyanheft's AOT lifters (`a64/aot`, `x86/aot`, 64-instruction blocks, window 2^20) over the arm64 host's and the amd64 sysroot's `libc.so.6` and `libm.so.6`: 4800 blocks, 716k IR instructions, at `RegionBits` 0 and 20. 3352 integer blocks take the engine at TierOptimized and SSA when forced. 1434 vector blocks take SSA at TierOptimized (region 0), and their engine code comes from TierBaseline. The engine's eBPF code is the same at both tiers.
+- **Engine against SSA:** on the 3352 blocks the engine has 353,357 slots against 395,650 at region 0, and 590,671 against 695,565 at region 20 (per-block geomean 0.942 and 0.924). It has 6,173 spills and reloads against 42,519, and 11,302 against 73,374. Mean frame depth is 3.5 against 18.2 bytes, max 144 against 488. On the vector blocks: 252,227 against 312,596 slots and 15,697 against 56,311 spills and reloads. SSA refuses 14 blocks over the 512-byte stack, which the engine lowers. Compile (Lower+Template, core 18, interleaved, minimums): engine 12.4 µs per block, SSA 139.6 µs at region 0; engine 27.8 µs, SSA 203.7 µs at region 20.
+- **Causes:** the wide compare immediates are 1.41% of the engine's code (0.85% under the region, 1.55% for vector blocks). All are ConfineAccesses bound checks against the window, such as `r9 = 1048572; if r0 > r9`, and SSA has the same 4,995. Registers across calls matter only in the 477 blocks with (softfloat) calls. There the engine reloads 3,967 values across calls against SSA's 2,610, an excess of 2.0% of those blocks' code and 0.22% of the corpus, but SSA still spills more there (8,210 against 7,530). Losing R7 to the region base costs 1.5% of those blocks' code.
+- **Prototype (wide immediates, the larger cause):** on eBPF, `branchCompare` records every `n.imm` branch as `pkCmpImm`, since the encoder's `CompareImmediate` already puts anything not a non-negative 32-bit value through R9, as the pkConst path did. It also records constant operands of 0..0x7fffffff below the width's sign bit as `pkCmpImm`, without Harden. The `pkCmpImm` size is 8 for an unsigned 32-bit value (Constant's 32-bit mov), not 16. That mis-size was latent and became reachable with the prototype. `go test ./compile -run EBPF` did not catch it; the varfuzz eBPF sweep and the rbpf check did, on the first run. Effect: slots -1.41% (region 0), -0.84% (region 20) and -1.55% (vector blocks), spills unchanged, compile time within noise.
+- **Tests (prototype):** compile EBPF tests, `backend/target/ebpf`, varfuzz EBPF at the default count, and `NYANJIT_VAR_SWEEP=3000` for the integer sweep and rbpf all pass. TestZZDiff (with TierBaseline configs) compared base against prototype over 1,055,046 lines on six native targets: 0 differences.
+- **Recommendation:** keep the engine for eBPF TierOptimized; routing to SSA would cost size, spills, stack and 7-11 times the compile time. Land the prototype with a compile-level test for a narrow negative compare immediate. Keep the across-call register item open at low priority (about 0.2% of the code). SSA's eBPF selection has the same wide-immediate gap.
+
+## 2026-12-30 — eBPF engine compare immediates
+
+This finishes the prototype from the entry above so it can land. No API change.
+
+- **Rule** (`branchCompare`): on eBPF a branch on a predicate immediate always records `pkCmpImm`. The encoder's `CompareImmediate` puts a value of 0..0x7fffffff in the jump and every other value in R9, as the old pkConst-into-R9 path did. A branch on a constant operand records `pkCmpImm` for 0..0x7fffffff without `Harden`. The prototype's extra condition, that the constant lie below its width's sign bit, is dropped. The compare reads the register image, so the immediate means what the constant's register would (`docs/ir.md` §5.3), and the Builder sign-extends both operands of a narrow signed compare first. A mutant that dropped the condition survived every test.
+- **Size:** `pkCmpImm` now sizes an unsigned 32-bit value at 8 bytes (Constant's 32-bit mov), not 16. The mis-size was latent, since only -4095..4095 reached `pkCmpImm` before. `go test ./compile -run EBPF` did not catch it; the varfuzz eBPF sweep did.
+- **Test** `TestEBPFCompareImmediates` (`compile/ebpf_compare_imm_test.go`) covers:
+  - every condition at 8, 16, 32 and 64 bits;
+  - 28 constants: both edges of -4095..4095, of each width, of 0x7fffffff/0x80000000 and of 2^32, and negative ones;
+  - three shapes: a CompareImmediate branch, a branch on a constant Value, and the compare as a value;
+  - the baseline, engine and SSA paths, with and without `RegionBits` 16.
+
+  That is 12,816 functions and 205,056 runs in the interpreter against irinterp. Each function's listing addresses must equal the encoded instruction starts, and no 64-bit jump may take a negative immediate (rbpf zero-extends it for eq/ne/unsigned). On the engine, a 32- or 64-bit branch on 0..0x7fffffff must be one jump with that immediate and no R9 load, and any other constant must reach the jump in R9.
+- **Mutations**, each caught (failures over 18 subtests):
+
+  | mutation | failing subtests | failures | caught by |
+  |---|---|---|---|
+  | size fix reverted | 4 | 80 | "encoded 8 bytes, sized 16" |
+  | 0x80000000 as an immediate in the encoder and the size table | 4 | 312 | negative-immediate form, wrong results |
+  | negative immediates kept in the jump | 12 | 1,360 | |
+  | the predicate-immediate rule reverted | 4 | 336 | form check |
+  | the constant-operand rule reverted | 8 | 624 | form check |
+  | a non-negative compare above 4095 sized 8 bytes too many | 8 | 1,504 | size check |
+
+- **Gates (proto tree):**
+  - `go test ./compile/ -run 'EBPF|Ebpf|ebpf'` and `go -C backend test ./target/ebpf/...` pass.
+  - varfuzz `-run EBPF` with `NYANJIT_VAR_SWEEP=3000` passes. That covers `TestEBPFIntegerSweep`, `TestEBPFIntegerSweepSSA`, `TestEBPFRBPFInstructions` and `TestEBPFRBPF`, with 3000 programs per shape on rbpf and 0 failures.
+  - `go test ./compile/` in full passes, and `go vet ./compile/` is clean.
+  - The listing differential of the entry above (0 differences on native targets) ran before the size fix and the dropped condition, both of which are eBPF-only code.

@@ -3460,14 +3460,26 @@ csel: a lead for if-conversion in the baseline engine.
   `RegionBits`, `v4`+`atomics`, floating point, calls), the per-operation
   and shape tests, and rbpf cover eBPF instead. Reopen if the generator
   gains a direct-call mode.
-- [ ] eBPF engine code (3c), which `TierOptimized` now takes before SSA:
-  the transit and cycle registers leave R6 and R7, not R6-R8, for values
-  live across calls (R6 alone under `RegionBits`, where R7 keeps the
-  base), so the engine spills where SSA keeps a register or recomputes;
-  and the engine has no immediate compares beyond -4095..4095 that eBPF's
-  32-bit immediates could take. Measure against SSA on nyanheft's
-  translated blocks before changing. (Stack areas at constant offsets
+- [x] eBPF engine compare immediates (3c): the engine branches on any
+  constant of 0..0x7fffffff with the jump's immediate (journal "eBPF
+  engine against SSA" and "eBPF engine compare immediates"). On nyanheft's
+  translated blocks, every wide compare was a window bounds check, 1.4% of
+  the engine's instructions. Measured there against SSA, the engine has
+  6-11% fewer instructions, 6.5-7 times fewer spills and compiles 7-11
+  times faster, so eBPF `TierOptimized` keeps the engine.
+- [ ] eBPF engine registers across calls (low priority): the transit and
+  cycle registers leave R6 and R7, not R6-R8, for values live across calls
+  (R6 alone under `RegionBits`, where R7 keeps the base). On nyanheft's
+  blocks only softfloat-calling blocks (10%) are affected: the engine
+  reloads 1,357 more values across calls than SSA there, 0.22% of the
+  corpus's code, and SSA still spills more overall. A third register is
+  worth about 1.5% of those blocks' code. (Stack areas at constant offsets
   fold onto R10 since 3d, the frame subtracted at encoding.)
+- [ ] eBPF SSA compare immediates: SSA's eBPF selection compares a wide
+  constant through R9 as the engine did, 4,995 times on nyanheft's
+  integer blocks (journal "eBPF engine against SSA"). Low priority while
+  `TierOptimized` takes the engine; it matters for the vector programs SSA
+  lowers (no `RegionBits`).
 - [ ] eBPF 3d follow-ups: rbpf accepts no atomic but the legacy add, so the
   `"atomics"` forms are checked only in the test interpreter (one thread);
   under `RegionBits` the 8- and 16-bit atomic loops need the region's base

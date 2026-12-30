@@ -1354,7 +1354,11 @@ func (e *baselineEngine) branchCompare(n *bPred, t, f, next int32) {
 	left := e.predicateOperand(n.value, e.narrowScratch(n.value, e.m.transit))
 	if n.withValue && e.isConst(n.other) && e.recs[n.other].fl&rfSymbol == 0 && (e.recs[n.other].imm <= 4095 || !e.options.Harden && arm64ShiftedCompare(e.target.architecture, int64(e.recs[n.other].imm)) ||
 		// A 64-bit constant of -4095 to -1 is the immediate a CMN takes.
-		!e.options.Harden && e.recs[n.other].bits == 64 && int64(e.recs[n.other].imm) >= -4095 && int64(e.recs[n.other].imm) < 0) {
+		!e.options.Harden && e.recs[n.other].bits == 64 && int64(e.recs[n.other].imm) >= -4095 && int64(e.recs[n.other].imm) < 0 ||
+		// eBPF's jumps take a non-negative 32-bit immediate (the encoder's
+		// CompareImmediate), compared with the register image as the
+		// constant's register would be.
+		!e.options.Harden && e.archID == archEBPF && e.recs[n.other].imm <= 0x7fffffff) {
 		// A small constant operand compares as an immediate.
 		e.put(bPhys{k: pkCmpImm, sub: uint8(cond), w: w, b: left, imm: e.recs[n.other].imm})
 	} else if n.withValue {
@@ -1363,7 +1367,10 @@ func (e *baselineEngine) branchCompare(n *bPred, t, f, next int32) {
 		if w == 64 && e.optimizeARM64() {
 			e.arm64BranchShift(n)
 		}
-	} else if n.imm >= -4095 && n.imm <= 4095 || !e.options.Harden && arm64ShiftedCompare(e.target.architecture, n.imm) {
+	} else if n.imm >= -4095 && n.imm <= 4095 || !e.options.Harden && arm64ShiftedCompare(e.target.architecture, n.imm) ||
+		// eBPF's encoder compares any constant (CompareImmediate): a
+		// 32-bit one in the jump, others through R9, as pkConst would.
+		e.archID == archEBPF {
 		e.put(bPhys{k: pkCmpImm, sub: uint8(cond), w: w, b: left, imm: uint64(n.imm)})
 	} else {
 		// On 386 a constant reaches an XMM register through EAX, which
