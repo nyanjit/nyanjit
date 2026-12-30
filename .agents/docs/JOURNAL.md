@@ -17313,3 +17313,13 @@ Round 4 found scenariofuzz's `TestScenarioTraceGoManaged` and `TestScenarioFault
   - `go -C backend vet ./goregister/` on all six targets and darwin;
   - `go -C backend test ./...`, `go test ./compile/ ./compile/scenariofuzz/ ./integration/`.
   - Not run: QEMU, because the QEMU 10 binaries and sysroots were deleted in the 2026-12-30 temp cleanup. The riscv64/loong64-only test changed only by an unused import.
+
+## 2026-12-31 — QEMU sysroots rebuilt; a 32-bit test bug
+
+The 2026-12-30 temp cleanup had deleted the QEMU 10 user binaries and the five cross sysroots that `nyanjit-qemu/run.sh` uses. At the user's direction the sysroots were rebuilt from Debian's `libc6` packages, at the same paths.
+- **Packages:** trixie `2.41-12+deb13u5` for amd64, i386, ppc64el and riscv64, and sid `2.44-7` for loong64, which has no stable release.
+- **Integrity:** each package's SHA256 was checked against Debian's `Packages` index, fetched over HTTPS, and extracted with `dpkg-deb -x`.
+- **Links:** `lib` and `lib64` point to `usr/lib` and `usr/lib64`, as on a merged-usr system.
+- **The host's QEMU 8.2.2** (`NYANJIT_QEMU_BIN=/usr/bin`) runs them, but crashed inside QEMU on amd64 ("QEMU internal SIGSEGV") and dumped core in ppc64le's full `backend/execution` run. QEMU 10 is needed.
+- **Bug found:** the 386 run of `backend/execution` failed `TestRawTemplatesBind` (darwin stage 1, d107fc6). It gave a plain C entry a 512-byte frame, above the 240-byte limit 32-bit hosts allow (`code.go`). No 386 run had caught it, because stage 1's QEMU runs were amd64 only. The test now uses 200 bytes, which fits every host, and the 386 suite passes.
+- **riscv64 under QEMU 8.2.2:** `TestArenaPageReuseWhileNeighboursRun` failed once ("round 1948: the new code returned 0, want 2048"). riscv64 flushes with the global `riscv_flush_icache` system call, so QEMU 8 is the suspect. It is to be rerun under QEMU 10.

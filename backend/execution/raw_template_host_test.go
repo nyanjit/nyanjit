@@ -33,7 +33,9 @@ func TestRawTemplatesBind(t *testing.T) {
 	} else {
 		c.Close()
 	}
-	stacked := NewTemplate(returnBytes(41, 0), nil, nil, CodeOptions{ABI: abi.C, StackBytes: 512}, goregister.Frame{})
+	// 200 bytes fits a non-foreign entry's stack on every host (240 bytes on
+	// 32-bit ones, 640 on 64-bit ones).
+	stacked := NewTemplate(returnBytes(41, 0), nil, nil, CodeOptions{ABI: abi.C, StackBytes: 200}, goregister.Frame{})
 	foreign := NewTemplate(returnBytes(43, 0), nil, nil, CodeOptions{ABI: abi.C, Foreign: true, StackBytes: 2048}, goregister.Frame{})
 	codes, err := a.BindAll([]*Template{filler, stacked, filler, foreign}, nil)
 	if err != nil {
