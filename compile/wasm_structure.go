@@ -172,6 +172,19 @@ func (e *wasmEmitter) emitBlock(x int, edge func(from int, out wasmEdge) error, 
 		return err
 	}
 	e.releaseBlock(x)
+	// Every way out starts from the definitions at the block's end: an
+	// earlier way's code may reuse a released local, and a later way's
+	// reads of that local name the block's definition, not the earlier
+	// way's, which RegStackify would otherwise count as read instead.
+	mark, way := -1, edge
+	edge = func(from int, out wasmEdge) error {
+		if mark < 0 {
+			mark = len(e.undo)
+		} else {
+			e.restoreDefs(mark)
+		}
+		return way(from, out)
+	}
 	switch b.step.Term {
 	case ir.TermReturn:
 		return e.emitReturn(x)

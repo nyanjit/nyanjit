@@ -112,6 +112,10 @@ type wasmEmitter struct {
 	// defs holds, by local, the index of the candidate local.set that last
 	// wrote it, or -1 (RegStackify).
 	defs []int
+	// undo lists each change to defs as the local and its earlier entry,
+	// so that a block's later ways out can start from the definitions at
+	// its end (emitBlock, restoreDefs).
+	undo []wasmDefChange
 	// frame is the size of the shadow stack frame that holds the stack
 	// areas, a multiple of 16, and fp the local of its base, -1 for none.
 	frame, fp int
@@ -193,11 +197,23 @@ func (e *wasmEmitter) getDefined(local int) {
 	e.body.code = append(e.body.code, wasmInsn{kind: wasmLocal, op: targetwasm.LocalGet, value: uint64(local), def: def})
 }
 
+// wasmDefChange is a change to wasmEmitter.defs: local's entry was old.
+type wasmDefChange struct{ local, old int }
+
 // written records that local no longer holds a candidate definition.
 func (e *wasmEmitter) written(local int) {
-	if local < len(e.defs) {
+	if local < len(e.defs) && e.defs[local] >= 0 {
+		e.undo = append(e.undo, wasmDefChange{local, e.defs[local]})
 		e.defs[local] = -1
 	}
+}
+
+// restoreDefs undoes the changes to defs after the first mark of them.
+func (e *wasmEmitter) restoreDefs(mark int) {
+	for i := len(e.undo) - 1; i >= mark; i-- {
+		e.defs[e.undo[i].local] = e.undo[i].old
+	}
+	e.undo = e.undo[:mark]
 }
 
 func (e *wasmEmitter) set(local int) {
@@ -211,6 +227,7 @@ func (e *wasmEmitter) setDefined(local int) {
 	for len(e.defs) <= local {
 		e.defs = append(e.defs, -1)
 	}
+	e.undo = append(e.undo, wasmDefChange{local, e.defs[local]})
 	e.defs[local] = len(e.body.code)
 	e.body.code = append(e.body.code, wasmInsn{kind: wasmLocal, op: targetwasm.LocalSet, value: uint64(local), candidate: true})
 }

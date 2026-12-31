@@ -3563,3 +3563,7 @@ Design: `.agents/docs/darwin-arm64-port-design.md` (approved 2026-12-30). Stage 
 - [ ] The SSA pipeline (the TierOptimized fallback, and `NYANJIT_INTERNAL_OPTIMIZED=ssa`) still materializes zeros for stores.
 - [ ] Zeros that reach a store through a label parameter (a merge of a zero and another value) keep their register: 43 of the remaining stores in nyancc's library and test corpus.
 - [ ] Big-endian zero stores (REV or the byte loop through X16/X17) could read XZR too; left out as rare.
+
+## 2026-12-31 — nyanheft's Wasm report
+
+- [ ] The eBPF target at TierOptimized refuses `RotateLeftBy` and `RotateRightBy` on vectors, by a scalar or a vector count ("assembler does not support operation"); TierBaseline accepts them (nyanheft uses that). Not blocking.
