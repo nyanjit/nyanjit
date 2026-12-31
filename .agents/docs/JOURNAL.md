@@ -17646,3 +17646,14 @@ the encoders are public API. The scratch is now the first of X16/X17
 register (B and C are the pair) is rejected; FORMS rows for both. Planting
 the old rule back fails `TestBitFieldInsertWords` on all three targets,
 `TestBitFieldInsertRejects` on arm64 and `TestDocumentedForms`.
+
+## 2026-12-31 — nyancc's measurement of void returns
+
+nyancc adopted resultless entry functions (aec8520, measured at 9d3eb2e) and compared them with returning a zero:
+
+- Kernel text, 630 arm64 files (Linux 6.18.71): 6,763,473 -> 6,745,541 bytes (-17,932, -0.27%).
+- SQLite 3.54.1 text: 1,014,671 -> 1,012,167 bytes (-2,504).
+- SQLite `speedtest1`: 0.3% fewer instructions; cycles unchanged within the noise (loaded host).
+- Example: a kernel `clear` function is now `str xzr; str wzr; strh wzr; str xzr; ret`, with no trailing `mov x0,#0`.
+- arm64 correctness: nyancc's root tests pass, SQLite's output matches GCC's in all 7 test sets, and 2,329 changed random programs agree with GCC. amd64 and 386 had signature tests only, no execution runs, at the time of the report.
+- As documented, a function whose only step is a resultless return is refused for having no instructions; nyancc emits an unused constant, which lowers to just `ret`.

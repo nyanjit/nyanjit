@@ -3570,7 +3570,7 @@ Design: `.agents/docs/darwin-arm64-port-design.md` (approved 2026-12-30). Stage 
 
 ## 2026-12-31 — Entry functions without a result
 
-- [ ] nyancc to adopt the form: `Results()` of no words and `Return()` with no value for C `void` functions, instead of returning a constant 0 (on arm64 a `mov x0, #0` before 8,898 of 20,531 `ret`s in its Linux objects). Front-end change on nyancc's side.
+- [x] nyancc to adopt the form: `Results()` of no words and `Return()` with no value for C `void` functions, instead of returning a constant 0 (on arm64 a `mov x0, #0` before 8,898 of 20,531 `ret`s in its Linux objects). Front-end change on nyancc's side. Done 2026-12-31 (journal "nyancc's measurement of void returns"): kernel text -0.27%, SQLite text -2,504 bytes; amd64 and 386 execution runs still to come on nyancc's side.
 - [x] WebAssembly: a `TermTailCall` in a function without a result lowered as a `return_call` typed with the caller's (empty) results, so a callee that returns a value failed Wasm's type check. The user chose a call, a `drop` and a `return` (no real tail call there); done 2026-12-31, `TestWasmResultlessTailCall`.
 - [ ] A function without a result that never returns (it only tail calls) is lowered as one whose derived Results are empty: `compile.Lower`'s sealed view cannot tell the two apart (`viewSignature`, `resultlessReturns`), so its report lists the result register and Wasm gives it an i64 result.
 - [ ] `compile.Emitter` fragments always carry a value: `AppendProgram` accepts a program without a result, and `Emit`/`EmitAssembly` then return `ErrInvalidFunction` (386: `ErrBackendLimit`, "invalid or wide branch result"). Reject it in `AppendProgram`, or give `Exit` a void form (API decision).
