@@ -22,7 +22,10 @@ type TargetSpec struct {
 	// listings.
 	Architecture string
 	// CPU selects an ISA level and extensions. Zero selects the detected host
-	// CPU for the host architecture, or the target's baseline otherwise.
+	// CPU when Architecture is empty (on a ppc64le host, its baseline), and
+	// the target's baseline whenever Architecture is set, even to the host's
+	// own architecture: name the CPU there, for example cpuprofile.Host(),
+	// to use the host's extensions.
 	CPU abi.CPUProfile
 	// Vectors selects how portable SIMD operations are lowered.
 	Vectors VectorPolicy
