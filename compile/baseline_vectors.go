@@ -145,7 +145,7 @@ func (e *baselineEngine) startVectors(mathFirst bool) {
 	v.l.source, v.l.out = &v.source, &v.out
 	v.l.arch, v.l.bits, v.l.info, v.l.mathNaN = arch, bits, vectorInfo(options), options.MathNaN
 	v.l.faultAccess = nil
-	if cryptoEnabled {
+	if CryptoLowering {
 		v.l.streamCrypto(e)
 	}
 	for id := range e.recs {
@@ -214,6 +214,7 @@ func (v *baselineVectors) segment(e *baselineEngine, seg *ir.Segment, from int) 
 	}
 	l.values = slices.Grow(l.values, len(seg.Code))[:end]
 	clear(l.values[base+from:])
+	l.startSegment()
 	l.boundary = slices.Grow(l.boundary, len(seg.Code))[:end+1]
 	for i := from; i < len(seg.Code); i++ {
 		ins := &seg.Code[i]
@@ -240,6 +241,11 @@ func (v *baselineVectors) segment(e *baselineEngine, seg *ir.Segment, from int) 
 			e.nativeVectors = true
 			if err := l.estimate(id, *ins, true); err != nil {
 				return nil, err
+			}
+		} else if e.streamCarryless(ins) {
+			e.nativeVectors = true
+			if err := l.carrylessLanes(id, *ins); err != nil {
+				return nil, baselineInvalid(id, ins.Op, "vector operation has invalid operands")
 			}
 		} else if err := l.operation(id, *ins); err != nil {
 			if errors.Is(err, ErrInvalidFunction) {

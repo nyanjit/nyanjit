@@ -1099,3 +1099,10 @@ The baseline engine uses it for a narrow load sign-extended to 32 bits.
 | `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sha2 V=A:3,B:3,C:4,D:5 Bits=32 Imm=15` | 4 | SHA256H2. |
 | `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sha2 V=A:3,B:3,C:4 Bits=32 Imm=16` | 4 | SHA256SU0. |
 | `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sha2 V=A:3,B:3,C:4,D:5 Bits=32 Imm=17` | 4 | SHA256SU1. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=aes V=A:3,B:3,C:4 Bits=8 Imm=18` | 4 | AESE V3.16B, V4.16B: the state in A, which must equal B, and the key in C. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=aes V=A:3,B:3,C:4 Bits=8 Imm=19` | 4 | AESD V3.16B, V4.16B. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=aes V=A:3,B:4 Bits=8 Imm=20` | 4 | AESMC V3.16B, V4.16B. A may differ from B. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=aes V=A:3,B:4 Bits=8 Imm=21` | 4 | AESIMC V3.16B, V4.16B. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=aes V=A:3,B:4,C:5 Bits=8 Imm=18` | rejected | AESE and AESD write their state: A must equal B. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=aes V=A:3,B:3,C:4 Bits=32 Imm=18` | rejected | AES works on bytes: Bits must be 8. |
+| `OpIntrinsic` | `Tag=nyanjit_crypto CPU=sha2 V=A:3,B:3,C:4 Bits=8 Imm=18` | rejected | Requires aes. |

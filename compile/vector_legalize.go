@@ -213,7 +213,7 @@ func legalizeVectorsWithStorage(source *ir.Program, options compileOptions, byte
 	defer indexes.release()
 	l := &vectorLegalizer{source: source, out: &ir.Program{Result: -1}, values: indexes.values, boundary: indexes.boundary, arch: arch, bits: bits, native: native, engine: engine, byteMemory: byteMemory, info: info, mathNaN: options.MathNaN,
 		skipZero: options.SkipStackAreaZeroing && !options.Harden, ebpf: ebpf, floatIntrinsics: options.floatIntrinsics}
-	if cryptoEnabled && engine && arch != "wasm" {
+	if CryptoLowering && engine && arch != "wasm" {
 		l.enableCrypto(options)
 	}
 	l.power10 = engine && arch == "ppc64le" && ppcLevel(options) == abi.PPC64Power10

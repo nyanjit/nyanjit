@@ -23,7 +23,10 @@ type Builder struct {
 	// a Builder from NewBuilder.
 	pointerBits uint8
 	err         error
-	finished    bool
+	// segmentErr is the Stream's first refusal of a segment. Operations
+	// after it fail only because they cannot append, so fail reports it.
+	segmentErr error
+	finished   bool
 }
 
 // NewBuilder creates a Builder whose operations do not return errors.
@@ -51,7 +54,13 @@ func NewBuilderFor(t compile.Target, f compile.Func) *Builder {
 		return b
 	}
 	b.stream = stream
-	b.inner = builder.NewSegmentBuilder(stream.Segment)
+	b.inner = builder.NewSegmentBuilder(func(seg *ir.Segment) error {
+		err := stream.Segment(seg)
+		if b.segmentErr == nil {
+			b.segmentErr = err
+		}
+		return err
+	})
 	return b
 }
 
@@ -166,6 +175,9 @@ func (b *Builder) failOp(err error) { b.fail(operationErrorAt(err, 3)) }
 
 func (b *Builder) fail(err error) {
 	if err != nil && b != nil && b.err == nil {
+		if b.segmentErr != nil && !errors.Is(err, b.segmentErr) {
+			err = b.segmentErr
+		}
 		b.err = limitError(err)
 	}
 }

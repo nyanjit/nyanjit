@@ -13,6 +13,8 @@ func (l *vectorLegalizer) streamCrypto(*baselineEngine) {}
 
 func (l *vectorLegalizer) enableCrypto(compileOptions) {}
 
+func (l *vectorLegalizer) startSegment() {}
+
 func nativeCRC(abi.ResolvedCPU) bool { return false }
 
 func (l *vectorLegalizer) cryptoOperation(int, ir.Instruction) error {

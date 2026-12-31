@@ -32,6 +32,12 @@ func isCRC(i *ir.Instruction) bool {
 	return i.Op == ir.OpIntrinsic && intrinsic.ID(i.Imm) == intrinsic.CRC32C
 }
 
+// isAES reports an AES round step, which has no portable expansion.
+func isAES(i *ir.Instruction) bool {
+	id := intrinsic.ID(i.Imm)
+	return i.Op == ir.OpIntrinsic && id >= intrinsic.AESE && id <= intrinsic.AESIMC
+}
+
 func hasCRC(p *ir.Program) bool {
 	for j := range p.Instructions {
 		if isCRC(&p.Instructions[j]) {

@@ -36,3 +36,13 @@ func TestHostPMULL(t *testing.T) {
 	}
 	t.Logf("pmull=%t", cpu.ARM64.HasPMULL)
 }
+
+func TestHostAES(t *testing.T) {
+	if runtime.GOARCH != "arm64" || runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("arm64 native CPU discovery")
+	}
+	if got, want := cpuprofile.Host().Has("aes"), cpu.ARM64.HasAES; got != want {
+		t.Fatalf("Host aes=%t, process HWCAP=%t", got, want)
+	}
+	t.Logf("aes=%t", cpu.ARM64.HasAES)
+}

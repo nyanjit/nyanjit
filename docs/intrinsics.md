@@ -101,9 +101,9 @@ The clears execute in program order and carry no result. They are neither memory
 
 ## Crypto functions
 
-Every build can name, validate and interpret these functions. CPU profiles and `Report().CPU()` describe hardware features, including `crc32`, `sha1` and `sha2`, even in an untagged build. `ID.Native` reports support on the specified CPU.
+Every build can name, validate and interpret these functions. CPU profiles and `Report().CPU()` describe hardware features, including `crc32`, `sha1`, `sha2` and `aes`, even in an untagged build. `ID.Native` reports support on the specified CPU.
 
-Build with `-tags nyanjit_crypto` to lower the calls to machine code, including portable expansions. Without the tag, lowering returns an error naming the tag that matches `compile.ErrUnsupported` via `errors.Is`.
+Build with `-tags nyanjit_crypto` to lower the calls to machine code, including portable expansions. Without the tag, lowering returns an error naming the tag that matches `compile.ErrUnsupported` via `errors.Is`. The constant `compile.CryptoLowering` is true in a build with the tag, so a program can check it before lowering.
 
 ```go
 // acc is a 32-bit scalar and word is an 8-, 16-, 32- or 64-bit scalar.
@@ -120,9 +120,23 @@ SHA arguments and results are `ir.Vec(4, 32)`. Each function follows its named I
 | amd64 sha | SHA1Rounds4(mode), SHA1NextE, SHA1Msg1, SHA1Msg2, SHA256Msg1, SHA256Msg2 (2), SHA256Rounds2 (3) |
 | arm64 sha1 | SHA1H (1), SHA1SU1 (2), SHA1C, SHA1P, SHA1M, SHA1SU0 (3) |
 | arm64 sha2 | SHA256SU0 (2), SHA256H, SHA256H2, SHA256SU1 (3) |
+| arm64 aes | AESMC, AESIMC (1), AESE, AESD (2) |
 
 SHA1Rounds4 takes a mode from 0 through 3. The second vector supplies the first message word with E already added. SHA256Rounds2 takes the message and constant sums as its third vector. SHA1H rotates lane 0 right by two and clears the other lanes.
 
-`ID.Result` checks arity and types. `ID.Native` reports CPU support. Vector policy, hardening, allocation checking or the selected lowering path can still require expansion. Expansion uses integer instructions and may substantially increase code size. No external call, symbol or runtime registry is involved.
+AES arguments and results are `ir.Vec(16, 8)`, with byte 0 the lowest lane, as the Arm instructions define the state: byte `r+4c` is row `r` of column `c` (FIPS-197 3.4). Each function is one Arm instruction:
 
-For raw IR use `OpIntrinsic`, the full ID in `Imm`, ordered input IDs in `Args`, and the result type and lane width in `Type` and `Bits`. Invalid IDs, including zero, are rejected. SHA vector reports identify the source position and common opcode. Inspect the source ID for the specific function.
+| Function | Result |
+|---|---|
+| `AESE(state, key)` | `ShiftRows(SubBytes(state ^ key))` |
+| `AESD(state, key)` | `InvSubBytes(InvShiftRows(state ^ key))` |
+| `AESMC(x)` | `MixColumns(x)` |
+| `AESIMC(x)` | `InvMixColumns(x)` |
+
+AES-128 encryption is nine rounds of `AESMC(AESE(state, k[i]))`, then `AESE(state, k[9]) ^ k[10]`. Decryption with AESD and AESIMC uses the equivalent inverse cipher (FIPS-197 5.3.5), whose middle round keys are `AESIMC` of the encryption keys. The functions do not expand keys. When AESMC (AESIMC) reads an AESE (AESD) result that has no other use, the two are usually adjacent in the listing and AESMC writes the register it reads, the pair Arm cores fuse. The compiler does not schedule for it. A TierBaseline Stream scalarizes vectors, as it does for SHA: it packs the arguments of each AES step into a register, and an AES result that feeds another AES step stays in its register.
+
+The AES functions have no portable expansion. Only arm64 with `aes` and a native vector lowering lowers them. On an arm64 profile without `aes`, on every other target, with vectors off, under `Func.Harden` and with the allocation checker, lowering returns an error that matches `compile.ErrUnsupported` in place of an expansion. amd64 AES-NI rounds order their steps differently, so the amd64 target has no form for these IDs. The IR interpreter evaluates them on every host.
+
+`ID.Result` checks arity and types. `ID.Native` reports CPU support. Vector policy, hardening, allocation checking or the selected lowering path can still require expansion, which the AES functions refuse. Expansion uses integer instructions and may substantially increase code size. No external call, symbol or runtime registry is involved.
+
+For raw IR use `OpIntrinsic`, the full ID in `Imm`, ordered input IDs in `Args`, and the result type and lane width in `Type` and `Bits`. Invalid IDs, including zero, are rejected. SHA and AES vector reports identify the source position and common opcode. Inspect the source ID for the specific function.

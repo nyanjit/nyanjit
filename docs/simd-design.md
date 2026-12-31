@@ -3,7 +3,13 @@
 The implemented API covers integer vectors, comparisons, `MaskBits`, lane
 access, memory operations and carryless multiplication. Native 128-bit lowering
 uses SSE2 on amd64/386, NEON on arm64 and optional LSX on loong64; other targets
-use scalar lanes. Programs with control flow or Vars also use scalar lanes.
+use scalar lanes. A sealed program with labels or Vars normally goes to the
+baseline engine at either tier, which keeps native 128-bit vectors whole
+across labels and in vector Vars on arm64, amd64, loong64 with LSX and
+ppc64le with VSX. Such a program uses scalar lanes on the other targets, with
+hardening or under the allocation checker (TierOptimized then falls back to
+the SSA pipeline), and when the engine refuses it. A Builder bound to a
+TierBaseline Target keeps vector lanes in general registers between segments.
 Scalar floating-point operations are separate from the integer vector API.
 
 The [IR specification](ir.md#47-vectors-and-masks) lists the implemented vector opcodes. Floating vector lanes, general mask operations, reductions, scalable vectors and a native vector call ABI are not currently supported.
@@ -128,8 +134,13 @@ lanes. It must rewrite every incoming edge and parameter consistently. An equal
 byte count is insufficient for label matching.
 
 Vector and mask values follow the same dominance rule as scalars (see docs/ir.md) and `Enter`/`Leave`. Vector and mask exports
-follow the same ownership rules as scalars. Programs containing labels or Vars
-use scalar legalization, including operations outside the loop or branch.
+follow the same ownership rules as scalars. A sealed program containing labels
+or Vars normally goes to the baseline engine at either tier. On arm64, amd64,
+loong64 with LSX and ppc64le with VSX it keeps native 128-bit vectors whole
+across labels and in vector Vars. On the other targets, with hardening, under
+the allocation checker, or when the engine refuses the program, it uses scalar
+legalization, including operations outside the loop or branch. A Builder bound
+to a TierBaseline Target keeps lanes in general registers between segments.
 
 No separate flow builder or mandatory loop abstraction is introduced. Pure
 literal expression trees, including splats of deferred literals, can be
@@ -319,8 +330,18 @@ unit, err := compile.Lower(target, program, compile.Func{ABI: abi.C})
 text, err := unit.Listing()
 ```
 
-Without this feature, with disabled SIMD, or in a labeled/Var program, legalization
-expands each selected product to scalar shifts, ANDs and XORs. This fallback also
+On arm64 and amd64 the product is native at both tiers: straight-line code at
+TierOptimized goes through the SSA pipeline, and the baseline engine lowers it
+at TierBaseline and across labels and in vector Vars at either tier, with the
+same instructions. A Builder bound to a TierBaseline Target keeps vector lanes in general
+registers between segments, so each 128-bit chunk packs both operands,
+multiplies them natively and extracts the product's two lanes. On amd64 the
+SSE2 64-bit lane inserts make that about 40 instructions a product.
+
+Without this feature, with disabled SIMD, in a labeled/Var program on 386, or
+in a labeled/Var program with hardening or under the allocation checker,
+legalization expands each selected product to scalar shifts, ANDs and XORs,
+about 450 instructions for one 128-bit chunk. This fallback also
 supports the other existing architectures and preserves the per-chunk low/high
 lane layout. Operand ownership, vector Types,
 selectors and raw IR operand widths are validated. ARM PMULL/PMULL2 are supported

@@ -46,6 +46,9 @@ func (c cryptoCPU) plan(i machine.Instruction, text bool) (word uint32, line str
 		}
 		return
 	}
+	if id >= intrinsic.AESE && id <= intrinsic.AESIMC {
+		return aesPlan(i, id, text)
+	}
 	if i.Bits != 32 || !validVectorRegister(i.A) || !validVectorRegister(i.B) || i.A != i.B && id != intrinsic.SHA1H {
 		return
 	}
@@ -102,6 +105,41 @@ func (c cryptoCPU) plan(i machine.Instruction, text bool) (word uint32, line str
 	}
 	return word | uint32(m)<<16 | uint32(n)<<5 | uint32(a), line
 }
+
+// aesPlan encodes an AES round step on bytes. AESE and AESD read and
+// write A (A = B, the state) and take the key in C; AESMC and AESIMC
+// read B.
+func aesPlan(i machine.Instruction, id intrinsic.ID, text bool) (word uint32, line string) {
+	if i.Bits != 8 || !validVectorRegister(i.A) || !validVectorRegister(i.B) {
+		return
+	}
+	var name string
+	n := i.B
+	switch id {
+	case intrinsic.AESE:
+		word, name = 0x4e284800, "aese"
+	case intrinsic.AESD:
+		word, name = 0x4e285800, "aesd"
+	case intrinsic.AESMC:
+		word, name = 0x4e286800, "aesmc"
+	case intrinsic.AESIMC:
+		word, name = 0x4e287800, "aesimc"
+	default:
+		return
+	}
+	if id == intrinsic.AESE || id == intrinsic.AESD {
+		if i.A != i.B || !validVectorRegister(i.C) {
+			return 0, ""
+		}
+		n = i.C
+	}
+	a, b := backend.VectorNumber(i.A), backend.VectorNumber(n)
+	if text {
+		line = fmt.Sprintf("%s v%d.16b, v%d.16b", name, a, b)
+	}
+	return word | uint32(b)<<5 | uint32(a), line
+}
+
 func cryptoSize(i machine.Instruction, p abi.ResolvedCPU) int {
 	var c cryptoCPU
 	c.set(p)

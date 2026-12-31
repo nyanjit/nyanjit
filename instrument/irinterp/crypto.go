@@ -7,8 +7,9 @@ import (
 	"github.com/nyanjit/nyanjit/ir"
 )
 
-// crypto evaluates the raw reflected CRC recurrence and SHA instructions
-// on little-endian lanes. Keep Intel's reversed state layout at the edges.
+// crypto evaluates the raw reflected CRC recurrence, SHA instructions on
+// little-endian lanes and AES round steps on bytes. Keep Intel's reversed
+// state layout at the edges.
 func (m *machine) crypto(i int, ins *ir.Instruction) bool {
 	id := intrinsic.ID(ins.Imm)
 	if id == intrinsic.CRC32C {
@@ -20,6 +21,10 @@ func (m *machine) crypto(i int, ins *ir.Instruction) bool {
 			x >>= 1
 		}
 		m.vals[i] = value{x: uint64(crc), t: merge(a, b)}
+		return true
+	}
+	if id >= intrinsic.AESE && id <= intrinsic.AESIMC {
+		m.aes(i, id, ins.Args)
 		return true
 	}
 	if id < intrinsic.SHA1NextE || id > intrinsic.SHA1Rounds4(3) {

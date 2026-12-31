@@ -550,7 +550,7 @@ var baselineShapes = func() (s [256]opShape) {
 	set(0, 0, false, true, ir.OpReturnAddress, ir.OpFrameAddress)
 	// The fault address (fault_access.go).
 	set(0, 0, false, true, ir.OpFaultAddress)
-	if cryptoEnabled {
+	if CryptoLowering {
 		set(2, 0, false, true, intrinsicOpcode)
 	}
 	for n := uint8(1); n <= 3; n++ {
@@ -884,8 +884,21 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 			return errBaselineVector
 		}
 	}
+	if selector, ok := carrylessSelector(ins); ok {
+		// A native piece of the legalizer (baselineNativeVector): one
+		// PMULL or PCLMULQDQ, a binary vector record with the selector.
+		if !e.nativeVectors {
+			return errBaselineVector
+		}
+		if len(ins.Args) != 2 || ins.Bits != 64 || ins.Type != ir.Vec(2, 64) {
+			return baselineInvalid(id, ins.Op, "invalid carryless multiplication")
+		}
+		local := *ins
+		local.Op, local.A, local.B, local.Imm = carrylessOp, ins.Args[0], ins.Args[1], selector
+		ins = &local
+	}
 	if isIntrinsic(ins.Op) {
-		if _, ok := carrylessSelector(ins); ok || scalarMath(ins) || !cryptoEnabled && !isEstimate(ins) {
+		if scalarMath(ins) || !CryptoLowering && !isEstimate(ins) {
 			return errBaselineVector
 		}
 		if len(ins.Args) < 1 || len(ins.Args) > 3 {

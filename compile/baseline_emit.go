@@ -1097,7 +1097,7 @@ func lowerBaselineSource(t Target, program ir.Input, source *ir.Program, f Func,
 	arch := t.resolved().architecture
 	// An engine-native CRC is an improvement even when both vector
 	// plans scalarize the same SHA operations.
-	preferCRC := cryptoEnabled && hasCRC(source) && !allocationCheckEnabled && !f.Harden && nativeCRC(t.resolved().cpu)
+	preferCRC := CryptoLowering && hasCRC(source) && !allocationCheckEnabled && !f.Harden && nativeCRC(t.resolved().cpu)
 	scalarize = scalarize || preferCRC
 	ssaScalar := source.Control != nil || len(source.Variables) != 0 || arch == "ppc64le"
 	compareVectors := false

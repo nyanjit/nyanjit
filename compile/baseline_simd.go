@@ -83,7 +83,7 @@ func engineVectorCandidate(p *ir.Program, arch string) bool {
 		}
 		t := ins.ValueType()
 		switch {
-		case isIntrinsic(ins.Op) && ins.Type.LaneBits == 32:
+		case isIntrinsic(ins.Op) && (ins.Type.LaneBits == 32 || isAES(ins)):
 			return true
 		case ins.Op == ir.OpVCompare:
 			if t.Lanes != 16 || ins.Bits != 8 || ins.Imm != uint64(ir.BranchEqual) || !(&vectorLegalizer{source: p}).onlyMaskBits(i) {
@@ -202,6 +202,10 @@ func baselineNativeVector(arch string, o ir.Opcode, t ir.Type, power10 bool) boo
 	case ir.OpVConst:
 		// The engines with a literal pool (baselineLiteralArch).
 		return arch == "arm64" || arch == "amd64"
+	case carrylessOp:
+		// PMULL or PCLMULQDQ for each 128-bit chunk, which the legalizer
+		// checks the CPU has (nativeVectorOperation).
+		return (arch == "arm64" || arch == "amd64") && t.LaneBits == 64 && t.Lanes%2 == 0
 	case ir.OpVInsert:
 		return arch == "arm64" || arch == "loong64" || t.LaneBits == 16
 	case ir.OpMul:
@@ -264,6 +268,9 @@ func (e *baselineEngine) vectorRecord(id int, ins *ir.Instruction, b int32) erro
 			o = bOpVScalar
 		}
 	case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor:
+		o = bOpVBinary
+	case carrylessOp:
+		// imm: the selector (instruction).
 		o = bOpVBinary
 	case ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic, ir.OpRotateLeft, ir.OpRotateRight:
 		o = bOpVShift
@@ -646,6 +653,10 @@ func (e *baselineEngine) lowerVector(r *bRec, dst int8, src [3]int8) {
 		p.sub, p.c = uint8(ir.OpVShuffle), src[1]
 	case bOpVBinary:
 		p.sub, p.c = uint8(r.x), src[1]
+		if e.archID == archARM64 && ir.Opcode(r.x) == carrylessOp && (r.imm == 1 || r.imm == 2) {
+			// A mixed selector first swaps one input's halves into V31.
+			e.alloc.used |= regBit(e.m.scratchFP)
+		}
 		if e.archID == archAMD64 && p.a == p.c && p.a != p.b {
 			// SSE2 is two-address: the encoder first copies B to A,
 			// which must not hold C. Its compares, float lanes, minimum,

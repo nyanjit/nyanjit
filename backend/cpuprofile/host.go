@@ -38,6 +38,9 @@ func detect() {
 		if cpu.ARM64.HasPMULL {
 			p.Extensions = append(p.Extensions, "pmull")
 		}
+		if cpu.ARM64.HasAES {
+			p.Extensions = append(p.Extensions, "aes")
+		}
 		if cpu.ARM64.HasSVE {
 			p.Extensions = append(p.Extensions, "sve")
 		}

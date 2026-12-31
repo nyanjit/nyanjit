@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	n "github.com/nyanjit/nyanjit"
+	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/backend/intrinsic"
 	"github.com/nyanjit/nyanjit/compile"
 	"github.com/nyanjit/nyanjit/ir"
@@ -67,7 +68,7 @@ func TestCryptoCross(t *testing.T) {
 					} else {
 						u, err = compile.Lower(target, p, f)
 					}
-					if testCryptoEnabled {
+					if compile.CryptoLowering {
 						if err != nil || u == nil {
 							t.Fatalf("%s %s tier %d bound %t: %v", id, arch, tier, bound, err)
 						}
@@ -79,4 +80,50 @@ func TestCryptoCross(t *testing.T) {
 		}
 	}
 	checkCryptoListings(t)
+}
+
+// TestCryptoRefusalInLoop checks that a bound Builder reports the
+// Stream's refusal of a crypto operation in a loop block, not the
+// failure of a later operation that could no longer append: SHA256H and
+// AESE without -tags nyanjit_crypto, and AESE on arm64 without aes.
+func TestCryptoRefusalInLoop(t *testing.T) {
+	for _, id := range []intrinsic.ID{intrinsic.SHA256H, intrinsic.AESE} {
+		if id == intrinsic.SHA256H && compile.CryptoLowering {
+			continue
+		}
+		typ := ir.Vec(4, 32)
+		if id == intrinsic.AESE {
+			typ = ir.Vec(16, 8)
+		}
+		for _, tier := range []compile.Tier{compile.TierBaseline, compile.TierOptimized} {
+			target, err := compile.NewTarget(compile.TargetSpec{Architecture: "arm64", Tier: tier, CPU: abi.CPUProfile{Extensions: []string{"sha2"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			b := n.NewBuilderFor(target, compile.Func{CheckSegments: true, Context: compile.ContextExternal})
+			ptr := b.ParamNative()
+			v, i := b.Var(b.VLoad(typ, ptr)), b.Var(b.ConstNative(0))
+			l := b.NewLabel()
+			b.Bind(l)
+			args := []n.Value{b.Get(v), b.Get(v), b.Get(v)}
+			if id == intrinsic.AESE {
+				args = args[:2]
+			}
+			b.Set(v, b.Intrinsic(id, args...))
+			next := b.Add(b.Get(i), b.ConstNative(1))
+			b.Set(i, next)
+			b.Branch(b.CompareImmediate(next, ir.BranchNotEqual, 4), l)
+			b.VStore(ptr, b.Get(v))
+			b.Return(b.ConstNative(0))
+			u, err := b.Lower()
+			// Without the tag every crypto ID gets the tag's error.
+			want := "nyanjit_crypto"
+			if compile.CryptoLowering {
+				want = "aes"
+			}
+			if u != nil || !errors.Is(err, compile.ErrUnsupported) || errors.Is(err, compile.ErrInvalidFunction) || !strings.Contains(err.Error(), want) {
+				t.Errorf("%v tier %d: unit %t, %v", id, tier, u != nil, err)
+			}
+		}
+	}
 }

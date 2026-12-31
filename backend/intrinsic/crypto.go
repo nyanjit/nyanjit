@@ -6,6 +6,8 @@ const cryptoStart ID = 1
 
 // CRC32C updates a 32-bit accumulator. SHA functions use four 32-bit lanes.
 // The two SHA families follow Intel and Arm lane order respectively.
+// AES functions use sixteen bytes, byte 0 the lowest lane, as the Arm
+// instructions define the state. They have no portable expansion.
 const (
 	CRC32C ID = cryptoStart + iota
 	SHA1NextE
@@ -24,6 +26,10 @@ const (
 	SHA256H2
 	SHA256SU0
 	SHA256SU1
+	AESE   // AESE(state, key ir.Vec(16, 8)) ir.Vec(16, 8) = ShiftRows(SubBytes(state ^ key)); arm64 "aes"
+	AESD   // AESD(state, key ir.Vec(16, 8)) ir.Vec(16, 8) = InvSubBytes(InvShiftRows(state ^ key))
+	AESMC  // AESMC(x ir.Vec(16, 8)) ir.Vec(16, 8) = MixColumns(x)
+	AESIMC // AESIMC(x ir.Vec(16, 8)) ir.Vec(16, 8) = InvMixColumns(x)
 	rounds4
 	cryptoEnd = rounds4 + 4
 )
@@ -60,6 +66,10 @@ var functions = [cryptoEnd]function{
 	SHA256H2:      {"SHA256H2", 3, "", "sha2"},
 	SHA256SU0:     {"SHA256SU0", 2, "", "sha2"},
 	SHA256SU1:     {"SHA256SU1", 3, "", "sha2"},
+	AESE:          {"AESE", 2, "", "aes"},
+	AESD:          {"AESD", 2, "", "aes"},
+	AESMC:         {"AESMC", 1, "", "aes"},
+	AESIMC:        {"AESIMC", 1, "", "aes"},
 	rounds4:       {"SHA1Rounds4(0)", 2, "sha", ""},
 	rounds4 + 1:   {"SHA1Rounds4(1)", 2, "sha", ""},
 	rounds4 + 2:   {"SHA1Rounds4(2)", 2, "sha", ""},
@@ -72,6 +82,9 @@ func (id ID) cryptoResult(args ...abi.ValueType) (abi.ValueType, bool) {
 		return abi.ValueType{}, false
 	}
 	t := abi.ValueType{Kind: abi.VectorKind, Lanes: 4, LaneBits: 32}
+	if id.aes() {
+		t = abi.ValueType{Kind: abi.VectorKind, Lanes: 16, LaneBits: 8}
+	}
 	if id == CRC32C {
 		t = abi.ValueType{Kind: abi.ScalarKind, Lanes: 1, LaneBits: 32}
 		x := args[1]
@@ -102,6 +115,9 @@ func (id ID) cryptoNative(cpu abi.ResolvedCPU) bool {
 	}
 	return false
 }
+
+// aes reports the AES round functions, which have no portable expansion.
+func (id ID) aes() bool { return id >= AESE && id <= AESIMC }
 
 func (id ID) cryptoName() string {
 	if id >= cryptoStart && id < cryptoEnd {

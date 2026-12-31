@@ -3,6 +3,8 @@
 package compile
 
 import (
+	"slices"
+
 	"github.com/nyanjit/nyanjit/backend/abi"
 	"github.com/nyanjit/nyanjit/backend/intrinsic"
 	"github.com/nyanjit/nyanjit/ir"
@@ -14,12 +16,37 @@ type shaWords [4]int
 type cryptoFeatures struct {
 	cpu    abi.ResolvedCPU
 	stream bool
+	// results holds this segment's hardware results in a Stream, by
+	// source ID: a later operation on one reads its register, not a
+	// packing of its extracted lanes, so AESMC can follow AESE in place.
+	results []streamResult
+}
+
+// streamResult is the native piece of hardware result source.
+type streamResult struct{ source, piece int }
+
+// startSegment forgets the last segment's results: a value is used in
+// its own block.
+func (l *vectorLegalizer) startSegment() { l.crypto.results = l.crypto.results[:0] }
+
+// streamInput is the native piece of input v in a Stream: the register of
+// v if it is an earlier hardware result, or v's lanes packed.
+func (l *vectorLegalizer) streamInput(t ir.Type, v int) int {
+	if k, ok := slices.BinarySearchFunc(l.crypto.results, v, func(r streamResult, v int) int { return r.source - v }); ok {
+		return l.crypto.results[k].piece
+	}
+	l.native = true
+	piece := l.pack(t, l.values[v].lanes).pieces[0].id
+	l.native = false
+	return piece
 }
 
 func (l *vectorLegalizer) enableCrypto(o compileOptions) { l.crypto.cpu = resolvedFeatures(o) }
 
 // Incremental Streams keep scalar lanes across segment boundaries. Pack
-// just the arguments of a hardware SHA operation and extract its result.
+// just the arguments of a hardware SHA or AES operation and extract its
+// result; a later hardware operation in the segment reads the result's
+// register instead (streamInput).
 func (l *vectorLegalizer) streamCrypto(e *baselineEngine) {
 	if e.options.Harden || allocationCheckEnabled {
 		return
@@ -69,23 +96,28 @@ func (l *vectorLegalizer) cryptoOperation(id int, i ir.Instruction) error {
 			native = native && len(l.values[v].pieces) == 1
 		}
 	}
+	if !native && fn >= intrinsic.AESE && fn <= intrinsic.AESIMC {
+		// The AES functions have no portable expansion.
+		return unsupportedf("%v requires arm64 aes and a native vector lowering", fn)
+	}
 	report := abi.VectorOperation{Position: id, Operation: uint8(i.Op), Type: i.Type, Lowering: abi.Scalarized}
 	if native {
 		report.Lowering = abi.Native
 		i.Args = make([]int, len(input))
 		for j, v := range input {
 			if l.crypto.stream {
-				l.native = true
-				i.Args[j] = l.pack(i.Type, l.values[v].lanes).pieces[0].id
-				l.native = false
+				i.Args[j] = l.streamInput(i.Type, v)
 			} else {
 				i.Args[j] = l.values[v].pieces[0].id
 			}
 		}
 		pieces := carve(&l.pieceArena, 1)
-		l.values[id] = legalizedValue{pieces: append(pieces, vectorPiece{l.emit(i), i.Type, true})}
+		piece := l.emit(i)
+		l.values[id] = legalizedValue{pieces: append(pieces, vectorPiece{piece, i.Type, true})}
 		if l.crypto.stream {
+			// Dead extracts emit nothing.
 			l.values[id] = legalizedValue{lanes: l.unpack(id)}
+			l.crypto.results = append(l.crypto.results, streamResult{id, piece})
 		}
 	} else {
 		var w [3]shaWords
