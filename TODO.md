@@ -3645,12 +3645,14 @@ Design: `.agents/docs/darwin-arm64-port-design.md` (approved 2026-12-30). Stage 
 
 ## 2026-12-31 — Constant entries and dead pinned Sets (nyancc kernel findings)
 
-- **Re-measure on nyancc's kernel corpus.** The landed rule for constant entries is
+- [x] **Re-measure on nyancc's kernel corpus.** The landed rule for constant entries is
   not nyancc's trial: in a function that calls, a constant takes only a free
   callee-saved register. nyancc's 630-file text and executed-instruction
   numbers were for the trial (any free register), which grew SQLite's text by
   1,640 bytes where the final rule shrinks it by 1,200. enqueue_task_fair's
   growth (+8 instructions) is unconfirmed under the final rule.
+  Done 2027-01-01 (journal "nyancc's measurement of constant entries and
+  dead pinned Sets"): kernel text -0.7%, enqueue_task_fair unchanged.
 - **A constant entry competes for callee-saved registers.** In SQLite,
   sqlite3Insert grows 72 bytes (+32 loads, -16 stores): the constant's
   callee-saved register is one that a value live across calls would have

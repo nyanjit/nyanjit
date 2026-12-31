@@ -17992,3 +17992,12 @@ whole corpus for six targets inside the emulated process and pass 1,400 s
 each on both, at the same point (a timed subset: base 679.7 s, tree
 677.2 s). varfuzz on 386 fails the same three eBPF oracle tests with
 identical seed lists on base and tree.
+
+## 2027-01-01 — nyancc's measurement of constant entries and dead pinned Sets
+
+nyancc measured 286ebae against 232d259 (which includes 88f0002), with the same nyancc tree on both sides: arm64, `-Os -fno-exceptions -fomit-frame-pointer`, sizes after nyancc's own passes over the finished code.
+
+- Text of 630 Linux kernel files: 5,841,698 -> 5,801,706 bytes (-39,992, -0.7%). By function: 2,836 smaller (-43,136 bytes), 318 larger (+2,500), 210 of those by one instruction.
+- `enqueue_task_fair`: 1,284 bytes on both sides; the 8 instructions it grew under nyancc's trial rule are gone with the landed one (callee-saved registers only in functions with calls).
+- Largest growth: `anon_pipe_write` 1,140 -> 1,216, `splice_to_socket` 1,004 -> 1,056, `__es_remove_extent` 1,016 -> 1,064, `blk_mq_dispatch_rq_list` 1,880 -> 1,924; not analyzed (the TODO item on a constant's callee-saved register displacing a value live across calls would fit). Largest gains: `dev_ifsioc` 2,624 -> 2,332, `blkdev_common_ioctl` 3,068 -> 2,880.
+- SQLite: text 933,506 -> 932,042 bytes; speedtest1 (size 40) 23,108.8 M -> 23,072.8 M instructions (-0.16%), same output. Cycles not measured (busy host). nyancc's full test suite had not run on 286ebae yet.
