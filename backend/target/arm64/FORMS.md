@@ -184,6 +184,26 @@ reject 31 with an `overlaid register` error naming the `xn` field.
 | `OpShiftByModulo` | `A=0 B=1 C=2 Bits=16 Arith=OpShiftRight` | 8 | B must be zero-extended. |
 | `OpShiftByModulo` | `A=0 B=1 C=2 Bits=64 Arith=OpRotateLeft` | rejected | Arith must be a shift. |
 
+## Bit-field insert
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpBitFieldInsert` | `A=0 B=0 C=1 Imm=4 Disp=4 Bits=8` | 4 | A = B with its Imm bits from bit Disp replaced by the low Imm bits of C: BFI, a BFM alias. Bits is 8, 16, 32 or 64; 8, 16 and 32 use the W form, which zero-extends. Imm is 1..Bits and Disp+Imm at most Bits. B must be zero-extended; C's other bits are ignored. Flags are unchanged. |
+| `OpBitFieldInsert` | `A=0 B=0 C=1 Imm=3 Disp=0 Bits=32` | 4 | Disp 0 is the BFXIL alias. |
+| `OpBitFieldInsert` | `A=0 B=0 C=1 Imm=8 Disp=40 Bits=64` | 4 | Bits 64 is the X form. |
+| `OpBitFieldInsert` | `A=0 B=0 C=1 Imm=1 Disp=63 Bits=64` | 4 | The top bit alone. |
+| `OpBitFieldInsert` | `A=0 B=0 C=31 Imm=4 Disp=4 Bits=32` | 4 | Register 31 is WZR/XZR in every field, so C=31 clears the field. |
+| `OpBitFieldInsert` | `A=0 B=2 C=1 Imm=4 Disp=4 Bits=32` | 8 | When A differs from B, MOV A, B (X form) comes first. |
+| `OpBitFieldInsert` | `A=1 B=2 C=1 Imm=4 Disp=4 Bits=32` | 12 | A is C and not B: MOV X16, C, then MOV A, B and BFI from X16. Clobbers X16. |
+| `OpBitFieldInsert` | `A=1 B=16 C=1 Imm=4 Disp=4 Bits=32` | 12 | When B or C is X16, C goes to X17 instead. Clobbers X17. |
+| `OpBitFieldInsert` | `A=16 B=1 C=16 Imm=4 Disp=4 Bits=32` | 12 | MOV X17, X16, then MOV X16, X1 and BFI from X17. |
+| `OpBitFieldInsert` | `A=17 B=16 C=17 Imm=4 Disp=4 Bits=32` | rejected | A is C and not B, and B and C are X16 and X17: no scratch register is left. |
+| `OpBitFieldInsert` | `A=0 B=0 C=1 Imm=0 Disp=4 Bits=32` | rejected | Imm must be 1..Bits. |
+| `OpBitFieldInsert` | `A=0 B=0 C=1 Imm=8 Disp=28 Bits=32` | rejected | Disp+Imm is above Bits. |
+| `OpBitFieldInsert` | `A=0 B=0 C=1 Imm=4 Disp=4 Bits=24` | rejected | Bits must be 8, 16, 32 or 64. |
+| `OpBitFieldInsert` | `A=0 B=0 C=1 Imm=4 Disp=4 Bits=0` | rejected | Bits is required. |
+| `OpBitFieldInsert` | `A=0 B=0 V=C:1 Imm=4 Disp=4 Bits=32` | rejected | GP registers only. |
+
 ## Selects
 
 | Opcode | Example | Bytes | Constraints |

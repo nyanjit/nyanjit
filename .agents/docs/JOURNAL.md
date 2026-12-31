@@ -17441,3 +17441,208 @@ nyancc compared its arm64 `-O2` output with GCC 13.3 and found three gaps: `*p =
 - **nyancc:** rebuilt against the tree (scratch modfile): `narrow` is `sub w1,w1,w2; strb w1,[x0]; mov x0,#0; ret`, `minus` `mov w0,#-1; ret`, `clear` `bic x0,x0,x1; ret`. nyancc's library and testdata C (35 objects; 2 of the 37 files do not compile freestanding on base either): 53,469 to 53,388 instructions, NOPs included (837 to 858 of loop alignment), so 52,632 to 52,530 without them. Two objects grew: `exit.c` by 1 (a 0xffffffff that was pinned in X20 across a loop, two moves and a callee save, is now one W-form MOVN in the loop; 2 alignment NOPs) and `memset_explicit.c` by 3: its byte loop loses the UBFX, but the function gains an entry `ubfx x1,x1,#0,#32` and 3 alignment NOPs. nyancc's stores carry `ByteOrderLittleEndian` (ord 1), and `lowUser`/`lowReader` accept only `ByteOrderNative`, so the store does not count as a low reader of the 32-bit Var it now reads.
 - **Gates** (`gates.sh`, the void round's gates retargeted, plus the arm64 forms tests and a forced-SSA run): `go test . ./compile/ ./builder/ ./integration/ ./ir/ ./opt/ ./instrument/...` passes but for `TestVariableSlotsSortScaling` (a timing ratio, 90x against a 64x limit under the host's load; alone it passed on the tree and failed on base in the same minute, as did `TestWasmScale`); `go -C backend test ./...` (18 packages), `go vet` native and `GOARCH=386` for both modules, `go test -tags nyanjit_alloc_check ./compile/` and the arm64 forms tests pass. `NYANJIT_INTERNAL_OPTIMIZED=ssa go test ./compile/` fails the same 45 tests on base and tree. After the last two edits, compile, builder, integration (this time with `TestVariableSlotsSortScaling`), backend, vet and alloc_check passed again.
 - **QEMU** (`nyanjit-qemu`, `qemu/run-all.sh`; test binaries of the commit before the last BIC edits, which change arm64 lowering only): amd64: compile (1,190 tests in 4 shards) and all 18 backend packages pass, backend/target with `TestSizeAgreesWithEncoding` skipped (it ran past 28 minutes under QEMU). 386: all 18 backend packages pass (backend/target with the same skip); compile fails only tests that fail on base as well (`TestEBPFRegionRefusals`, `TestEBPFRegionShapes`, `TestEBPFShapes`, `TestAllocationCheckerDisabledProgramLayout`, and `TestResultlessRun` 1 run in 30 on base) and `TestWasmRounding` (node: "Out of memory: Cannot allocate Wasm memory"; passes alone on both). riscv64: all 18 backend packages pass (backend/target with the skip), and compile (1,194 tests) fails only `TestWasmRounding` and `TestWasmShapes`, on the same node out-of-memory error; both pass alone. loong64: all 18 backend packages pass, and compile (1,187 tests) fails only `TestWasmRounding` (the same node error). ppc64le (power10): all 18 backend packages and compile (1,216 tests) pass.
+
+## 2026-12-31 — Bit-field inserts: machine.OpBitFieldInsert and the baseline merge
+
+nyancc's bit-field stores are `(old & keep) | ((v << s) & mask)`. arm64
+lowered them as `lsl; and; and; orr` around the load and the store, where
+GCC 13.3 -O2 emits one `bfi`. The user approved the design
+(arm64gaps/bfi/design.md) and four identifiers:
+- `machine.OpBitFieldInsert`. It is appended after `OpCallSymbol`, so
+  `OpIntrinsic` is now `OpBitFieldInsert + 1`.
+- `BitFieldInsert(machine.Instruction)` on the arm64 `ByteAssembler` and
+  `TextAssembler`.
+- `BitFieldInsert(machine.Instruction)` on the loong64 `ByteAssembler`.
+
+ppc64le needs no new identifier: its emitter expands the op with the
+unexported `rldimi`, and the engine reaches it through `ppcOut.expand`.
+
+**The op.** A = B with its Imm bits from bit Disp replaced by the low Imm
+bits of C. Imm and Disp are those of the `OpNarrow` extract. Bits is 8, 16,
+32 or 64, and the op reads and writes no flags.
+- It stays three-address, so A is never an input and no analysis that
+  assumes "A written, B..E read" changes.
+- When A differs from B, the expansion first moves B to A (8 bytes).
+- When A is C and not B, it first copies C to a scratch register (12
+  bytes): X16 on arm64, or X17 when B is X16; r20 on loong64, or r19 when
+  B is r20; r11 on ppc64le, or r12 when B is r11.
+- The encodings:
+  - arm64: BFM (BFI, or BFXIL at Disp 0), the W form for Bits up to 32
+    and the X form for 64. Register 31 is WZR/XZR.
+  - loong64: `bstrins.d` at every width. `bstrins.w` would sign-extend
+    bit 31.
+  - ppc64le: `rldimi A, C, Disp, 64-Disp-Imm`.
+- The words were checked against GNU as 2.42 (arm64) and Go's assembler
+  (loong64, ppc64le).
+- FORMS rows: arm64 13, loong64 6, ppc64 5. amd64, i386, riscv64 and ebpf
+  get one "unsupported" row each. wasm FORMS documents Wasm calls, not
+  machine ops, so it has none.
+
+**Recognition, in the baseline engine at both tiers (fieldInsert,
+compile/baseline_insert.go).**
+- The rewrite happens at record time, in `instruction`'s `OpOr` case, as
+  `moduloCount` does. The Or becomes the engine record `bOpInsert`
+  (opcode 253; the same round's `bOpAndNot` took 252): a = old, b = v,
+  imm = s, x = k.
+- The insert side is parsed as `[And(·, M)] of [ShiftLeft(·, s)] of up to
+  two of CastUnsigned(·) and And(·, m), of v`. It builds E, the bits the
+  insert side can hold: the masks, `full << s`, and each value's width
+  shifted by s. E must be a low run once shifted down by s. Every bit of E
+  is at s or above by construction, so no separate start test is needed.
+- **Kept side.** `And(old, K)` with K equal to ~E on the bits old may hold
+  (possibleBits: loads and casts hold their width, And their mask).
+  nyancc's keep masks are cut to the access width W while the merge runs
+  at R (W 8, R 32: mask 0xf0, keep 0x0f), so an exact R-bit complement
+  test would miss every 8- and 16-bit access. The R-bit complement is still
+  accepted.
+- **Locality.** The Ands, the shift and the casts must be in the Or's
+  block, so v and old live longer only inside it. They die unless something
+  else reads them.
+- A constant old or v keeps the And/Or, whose immediate forms are as short.
+- **Operand order.** The field is taken as the second Or operand first, as
+  nyancc writes it, unless only the swapped reading absorbs a shift.
+  Without that rule, `(v << 20) & 0xfff00000 | old & 0xfffff` became
+  `lsl; bfxil` instead of one `bfi`.
+- **Lowering (lowerInsert).** The result takes old's register when old dies
+  at the insert and def would pick no register of its own. Otherwise def
+  runs with v's register locked, so the 12-byte form arises only under
+  eviction.
+- **Follow-on rules.**
+  - The insert is a low reader (lowReader, lowUser): the field's source
+    when k ≤ 32, and on arm64 the W form's old. This removes the C entry's
+    `ubfm` of a 32-bit parameter that only an insert reads.
+  - `narrowOperation` turns `Cast32(insert64)` with the field below bit 32
+    into the W form. This removed the only rows where the merge was longer
+    than the And/Or: the cast's `ubfm` had cost one more instruction than
+    the 32-bit `orr` it replaced.
+
+**Rejected.**
+- An `OpNarrow` with C and Arithmetic as the insert: it would change what
+  `OpNarrow` reads, and the operand tables and loop lists assume it reads
+  only B.
+- An IR op (`OpInsertBits` with Builder methods): it would need new
+  semantics, irinterp, the wire format, the opt passes and lowering on every
+  path, and five of the targets have no instruction for it.
+- The lowering-time deferral that the extract fold uses: it has one
+  deferred slot and allows only constants between the records, but nyancc's
+  load sits between them.
+- Strict-subset keep masks, Add/Xor halves and the normalize-pair
+  look-through: nyancc said its tree emits none of them.
+- BFXIL from a shift for a field's later access: not measured yet.
+
+**Listings.**
+- nyancc's 8-bit store (W 8, R 32, keep 0x0f) on arm64 is
+  `ldrb; bfi; strb` at both tiers, from 8 instructions, as GCC's: alone
+  this round gave `ldrb; bfi; ubfm; strb`, and the same day's narrow-store
+  rule (`storedLow`) drops the store's narrowing cast. loong64 is `ld.bu; bstrins.d; bstrpick.d; st.b` and ppc64le is
+  `lbz; rldimi; rldicl; stb`.
+- The 32-bit store is `ldr; bfi; str`.
+- A two-access field whose later part is `And(ShiftRight(w, 12), 0xf)`
+  becomes `lsr; ldrb; bfxil; strb` on arm64.
+
+**Tests.**
+- compile/insert_exec_linux_test.go runs execution tests against irinterp
+  at both tiers, reporting with Errorf and asserting whether the merge
+  folded on the insert targets:
+  - TestInsertFields: every field form, boundary s and k, 8 width pairs,
+    both orders, and exact, cut, extra-bit and missing-bit keeps;
+  - TestInsertUses: other uses of every intermediate, a Var, a merge in a
+    later block;
+  - TestInsertGenerated: the directed generator, 400 seeded shapes;
+  - TestInsertNearMisses: masks with holes, masks above the shift, a source
+    narrowed below its field, a 64-bit Load8 as old;
+  - TestInsertNarrowed.
+- compile/insert_listing_test.go has exact listings on all three targets
+  at both tiers.
+- The backend tests check words, sizes, ImplicitWrites, listings and
+  rejections on each target.
+- The test buffers had to be on the heap: a stack array passed as a
+  uintptr moved under irinterp, which then wrote the old copy.
+
+**Planted faults** (Errorf lines / failing subtests):
+
+| fault | Errorf lines | failing subtests |
+| --- | --- | --- |
+| fold off (the revert) | 2414 | 1201 |
+| keep unchecked | 11502 | 1444 |
+| contiguity unchecked | 1040 | 151 |
+| field below its shift | 50 | 25 |
+| locality unchecked | 66 | 33 |
+| source width ignored | 50 | 10 |
+| loads not narrow in possibleBits | 2 | 1 |
+| dst takes old while old lives | 264 | 44 |
+| arm64 no MOV | 273 | 45 |
+| arm64 immr = Disp | 3960 | 663 |
+| arm64 A==C without scratch | 6 | 1 |
+| arm64 X16 scratch when B is X16 | 3 | backend test |
+| arm64 size without the copy | 6 | 1 |
+| loong64 msb off by one | 12 | backend test |
+| loong64 bstrins.w | 6 | backend test |
+| ppc64 mask off by one | 6 | backend test |
+| ppc64 no mr | 8 | 1 |
+| W form for a field above bit 32 | 7 | 7 |
+| W form keeping the 64-bit width | 397 | 202 |
+
+Two planted faults fail nothing: they are guards that cannot be reached, and
+both were kept.
+- lowUser accepting any field width: fieldMerge limits the field to the
+  source's width, and a 32-bit source holds at most 32 bits.
+- lowUser accepting old at 8 or 16 bits: lowBitsOnly asks only about
+  32-bit values.
+
+**Differentials** against arm64gaps/base:
+- The review-round harness (TestZZDiff, wide, six targets, both tiers):
+  no row changed and no row flipped between OK and ERR, in 4,715,420
+  lines. Seeds per tier: work 0-350, rand 70000-80000, varfuzz
+  30000-36000, scope 20000-24000, pscope 40000-46000. pscope had to be
+  cut from 15k to 6k seeds: the 15k run outran its 3000 s timeout. The
+  random generators do not build exact complement masks, so this shows
+  only that nothing else changed.
+- The directed generator (3000 shapes × 6 targets × 2 tiers):
+  - arm64, loong64 and ppc64le each changed 1054 rows per tier, every one
+    with an insert, none longer.
+  - Rows shorter or the same length: arm64 1033 and 21, loong64 and ppc64le
+    1036 and 18 each.
+  - Instructions saved per tier: arm64 3917, loong64 4816, ppc64le 4494.
+  - amd64, 386 and riscv64 are unchanged, and no row flipped between OK
+    and ERR.
+
+**Gates.**
+- root, compile, builder, integration, ir, opt and instrument: pass.
+- backend: 18 packages pass.
+- vet (host and 386): pass.
+- The nyanjit_alloc_check build of compile: pass.
+- compile/varfuzz and compile/scenariofuzz: pass.
+- QEMU (run.sh, QEMU 10):
+  - the full compile suite in 8 shards on loong64 (1188 tests) and
+    ppc64le POWER10 (1217 tests) passes, except TestEBPFInterpreterCopy,
+    which opens a path relative to the package directory and passes when
+    run from it;
+  - the insert, extract and peephole tests pass on ppc64le POWER8;
+  - the insert, extract, peephole, narrow and baseline tests pass on
+    amd64, 386 and riscv64.
+
+**Compile cost.** Instructions retired at TierBaseline, perf on core 19,
+pre and post alternating, median of 5 runs of 2000 compiles:
+- the jitbench kernels: tiny -0.36%, loop +0.12%, pressure -0.68%,
+  collatz -0.23%, fp +0.15%, all within the run-to-run spread;
+- a function of 64 nyancc byte stores: -8.1%.
+
+Wall-clock timing on core 5 was skipped, because the core was busy with
+another agent's work.
+
+**Merge and review (landing).** Merged with the same day's narrow stores,
+W-form MOVN, MVN and BIC: `bOpAndNot` had also taken opcode 252, so
+`bOpInsert` moved to 253, and the arm64 listings of `TestInsertListings`
+lost the store's `ubfm` (`ldrb; bfi; strb`, as GCC's). A listing
+differential of the merge against the BIC tree alone (rand, varfuzz and
+work at both tiers, 2,942,300 rows) is byte-identical. The landing's
+self-review found an encoder bug on all three targets: when A is C and not
+B, C went to the scratch register (X16, r20, r11) even when C was that
+register, so `mov x16, x16; mov x16, xB; bfi w16, w16` lost the field. The
+compiler never allocates those registers, so no compiled code changed, but
+the encoders are public API. The scratch is now the first of X16/X17
+(r20/r19, r11/r12) that is neither B nor C, and the one case with no such
+register (B and C are the pair) is rejected; FORMS rows for both. Planting
+the old rule back fails `TestBitFieldInsertWords` on all three targets,
+`TestBitFieldInsertRejects` on arm64 and `TestDocumentedForms`.

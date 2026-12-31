@@ -193,6 +193,8 @@ func validSizeFields(i machine.Instruction) bool {
 		return validWidth(i.Bits) && validModuloShift(i.Arithmetic)
 	case machine.OpNarrow, machine.OpSignExtend:
 		return i.Imm >= 1 && i.Imm <= 64 && (i.Op != machine.OpNarrow || i.Disp <= 64-i.Imm)
+	case machine.OpBitFieldInsert:
+		return validBitFieldInsert(i)
 	case machine.OpCountZeros:
 		return validWidth(i.Bits) && (i.Arithmetic == op.OpLeadingZeros || i.Arithmetic == op.OpTrailingZeros)
 	case machine.OpMulHigh, machine.OpMulHighSigned, machine.OpAndNot, machine.OpOnesCount:

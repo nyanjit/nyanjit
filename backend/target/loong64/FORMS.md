@@ -171,6 +171,19 @@ and size queries use the table without formatting or allocating names.
 | `OpScaled` | `A=4 B=5 C=6 Imm=8 Disp=0x1000` | 12 | Larger Disp: constant in r20 + `add.d` |
 | `OpScaled` | `A=4 B=5 C=40 Imm=8` | rejected | GP registers only |
 
+## Bit-field insert
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpBitFieldInsert` | `A=4 B=4 C=5 Imm=4 Disp=4 Bits=32` | 4 | A = B with its Imm bits from bit Disp replaced by the low Imm bits of C: `bstrins.d A, C, Disp+Imm-1, Disp` for every Bits (`bstrins.w` would sign-extend bit 31). Bits is 8, 16, 32 or 64, Imm is 1..Bits and Disp+Imm at most Bits. B must be zero-extended. |
+| `OpBitFieldInsert` | `A=4 B=6 C=5 Imm=8 Disp=40 Bits=64` | 8 | When A differs from B, `or A, B, r0` comes first. |
+| `OpBitFieldInsert` | `A=5 B=6 C=5 Imm=4 Disp=4 Bits=32` | 12 | A is C and not B: C goes to r20 first (r19 when B or C is r20). Clobbers that register. |
+| `OpBitFieldInsert` | `A=20 B=5 C=20 Imm=4 Disp=4 Bits=32` | 12 | C is r20, so it goes to r19. |
+| `OpBitFieldInsert` | `A=19 B=20 C=19 Imm=4 Disp=4 Bits=32` | rejected | A is C and not B, and B and C are r20 and r19: no scratch register is left. |
+| `OpBitFieldInsert` | `A=4 B=4 C=5 Imm=8 Disp=28 Bits=32` | rejected | Disp+Imm is above Bits. |
+| `OpBitFieldInsert` | `A=4 B=4 C=5 Imm=0 Disp=4 Bits=32` | rejected | Imm must be 1..Bits. |
+| `OpBitFieldInsert` | `A=4 B=4 C=5 Imm=4 Disp=4 Bits=0` | rejected | Bits is required. |
+
 ## Selection and comparison
 
 | Opcode | Example | Bytes | Constraints |

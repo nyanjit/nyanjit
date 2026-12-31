@@ -1193,6 +1193,8 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		if e.archID == archARM64 && r.op == ir.OpAnd {
 			e.andNot(r, b)
 		}
+	case ir.OpOr:
+		e.fieldInsert(r, b)
 	case ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy:
 		if !e.options.Harden {
 			e.moduloCount(r, b)

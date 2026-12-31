@@ -218,6 +218,8 @@ func (e *baselineEngine) lowerRecord(i uint32) error {
 		return nil
 	case bOpBlind, bOpBlindScaled, bOpBlindShift:
 		return e.lowerBlinded(i, r, k)
+	case bOpInsert:
+		return e.lowerInsert(i, r, k)
 	case ir.OpStackAddress:
 		if e.regionEntry() != 0 && !e.stackAddressUnused(i) {
 			// Masked, it would address the region (ebpf_region.go).
@@ -935,6 +937,15 @@ func (e *baselineEngine) lowBitsOnly(i uint32) bool {
 				return false
 			}
 			p = a.nu[k+1]
+		case bOpInsert:
+			if u.a == i && !e.lowUser(u, 0) || u.b == i && !e.lowUser(u, 1) {
+				return false
+			}
+			if u.a == i {
+				p = a.nu[k]
+			} else {
+				p = a.nu[k+1]
+			}
 		case ir.OpSet:
 			// The Var's content is read only through its low bits
 			// (markLowVars).
@@ -985,6 +996,10 @@ func (e *baselineEngine) lowUser(u *bRec, slot int) bool {
 		return slot == 0 && u.bits <= 32
 	case ir.OpStore8, ir.OpStore16, ir.OpStore32:
 		return slot == 1 && u.ord == uint8(ir.ByteOrderNative)
+	case bOpInsert:
+		// The field's low bits (fieldInsert), and on arm64 the W form's
+		// value inserted into.
+		return slot == 1 && u.x <= 32 || slot == 0 && u.bits == 32 && e.archID == archARM64
 	}
 	return false
 }

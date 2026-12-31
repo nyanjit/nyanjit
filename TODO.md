@@ -3594,3 +3594,12 @@ Design: `.agents/docs/darwin-arm64-port-design.md` (approved 2026-12-30). Stage 
 - [ ] `TestResultlessRun` (compile, from aec8520) fails now and then on 386 under QEMU on base as well (1 of 30 runs: "context 2, 0: stored 0, want 9"; in a full shard "stored 7, want 8"). Its `cell := new(uint64)` is only passed as a `uintptr`, so it may stay on the goroutine stack, which can move during a call; the other run tests allocate through `onHeap`. Likely a test bug, not checked further.
 - [ ] `TestSizeAgreesWithEncoding` (backend/target) runs past 28 minutes under QEMU on a loaded host (amd64 and 386 timed out); the package was rerun under QEMU with that test skipped. It passes natively.
 - [ ] `TestEBPFRegionRefusals`, `TestEBPFRegionShapes`, `TestEBPFShapes` (v3 baseline stack rows) and `TestAllocationCheckerDisabledProgramLayout` ("disabled baselineEngine size4020 original4016") fail on 386 (QEMU) on base as well; for the eBPF ones: on a 32-bit host the eBPF region programs are refused for embedding 32-bit layouts ("the program embeds the layouts or addresses of a process with 32-bit pointers") before the expected "native execution is unsupported on this platform".
+
+## 2026-12-31 — Bit-field inserts
+
+- [ ] BFXIL from a shift: a later access of a field that spans several storage units merges `And(ShiftRight(w, n), mask)` at bit 0, which stays `lsr; bfxil`; `bfxil Wd, Wn, #n, #k` would do both. Needs an `OpBitFieldInsert` form whose source field is not at bit 0 (a new field or Arithmetic). Not measured.
+- [ ] Kept masks that are a strict subset of the cleared bits (`And(old, K)` with K & E == 0 and K | E short of old's possible bits) could become `and` + `bfi`. No front end emits it.
+- [ ] Add or Xor of the two disjoint halves (`(old & ~M) + field`, `^ field`) is the same insert; not matched. nyancc's bit-field code uses Or only, but C source that combines halves itself is lowered as written.
+- [ ] The SSA fallback keeps the And/Or form; selecting `OpBitFieldInsert` in its arm64, loong64 and ppc64le lowering is a separate change.
+- [ ] A field reaching above a zero-extended narrow source (`Cast64(v32) & lowMask(40)`) could still be an insert (the register image is zero above 32 bits); `fieldMerge` limits the field to the source's width. No front end needs it.
+- [ ] nyancc to measure: static `bfi` counts and the header-field microbenchmark of the design (`.agents-workspace/tmp/arm64gaps/bfi/design.md` section 5).

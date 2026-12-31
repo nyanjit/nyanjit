@@ -148,6 +148,8 @@ var operandFields = [...]operandField{
 	machine.OpMoreStack:  fieldA,
 	// Hints: Imm is the op.HintKind.
 	machine.OpHint: fieldImm,
+	// Bit-field insert: Imm bits at bit Disp.
+	machine.OpBitFieldInsert: fieldsABC | fieldImm | fieldDisp | fieldBits,
 }
 
 // clearUnused zeroes the fields i's opcode does not read.

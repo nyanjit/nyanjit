@@ -584,6 +584,8 @@ func (p *expansion) operation(ins machine.Instruction, pc int) error {
 		if ins.FlagRequest != 0 && len(p.instructions) != 0 && ins.Imm < 64 {
 			p.instructions[len(p.instructions)-1].Record = true
 		}
+	case machine.OpBitFieldInsert:
+		return p.bitFieldInsert(ins)
 	case machine.OpSignExtend:
 		if ins.Imm > 64 {
 			return machine.ErrUnsupportedOperation

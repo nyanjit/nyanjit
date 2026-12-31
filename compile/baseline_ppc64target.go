@@ -1225,6 +1225,9 @@ func ppc64EncodeOp(e *baselineEngine, o *ppcOut, p *bPhys) error {
 	const r11, r12 = backend.Register(11), backend.Register(12)
 	emit := o.emit
 	switch opc {
+	case bOpInsert:
+		// A bit-field insert (fieldInsert): rldimi.
+		o.expand(e, bitFieldInsert(p))
 	case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor:
 		if p.k == pkOpImm {
 			imm := int64(p.imm)

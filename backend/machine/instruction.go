@@ -252,6 +252,14 @@ const (
 	OpHint
 	// OpCallSymbol emits a direct call to Symbol with a PC-relative relocation.
 	OpCallSymbol
+	// OpBitFieldInsert writes to A the Bits-wide value in B with its Imm
+	// bits from bit Disp replaced by the low Imm bits of C, a bit-field
+	// insert. Imm is 1..Bits and Disp+Imm at most Bits; Bits is 8, 16, 32
+	// or 64. B holds a zero-extended Bits-wide value, and so does the
+	// result; C's other bits are ignored. A may alias B or C. It reads and
+	// writes no flags. Targets without an insert instruction reject it;
+	// each target's FORMS.md lists the forms and their temporaries.
+	OpBitFieldInsert
 )
 
 // Valid reports whether op identifies a recognized allocated operation.

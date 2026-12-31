@@ -151,6 +151,12 @@ This does not introduce an allocatable x87 or MMX register class.
 | `OpShiftByModulo` | `A=0 HighA=2 B=0 HighB=2 C=1 HighC=3 Bits=64 Arith=OpShiftRight` | 31 | `and ECX, 63`, then the 32-bit crossing of `OpShiftBy` without its overflow branches. |
 | `OpShiftByModulo` | `A=0 B=0 C=1 Bits=32 Arith=OpRotateLeft` | rejected | Arith must be a shift. |
 
+## Bit-field insert
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpBitFieldInsert` | `A=0 B=0 C=1 Imm=4 Disp=4 Bits=32` | unsupported | No bit-field insert instruction; compile keeps the And/Or. |
+
 ## Wide multiply and carries
 
 | Opcode | Example | Bytes | Constraints |

@@ -156,6 +156,12 @@ view or native vector register class.
 | `OpShiftByModulo` | `A=10 B=11 C=12 Bits=16 Arith=OpShiftRightArithmetic` | 24 | Bits < 32 mask the count into x30 (`andi`); arithmetic shifts sign-extend into x31 and shifts other than a logical right one zero-extend A |
 | `OpShiftByModulo` | `A=10 B=11 C=12 Bits=8 Arith=OpShiftRight` | 8 | |
 
+## Bit-field insert
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpBitFieldInsert` | `A=10 B=10 C=11 Imm=4 Disp=4 Bits=32` | unsupported | No bit-field insert in the base ISA, Zbb or Zbs; compile keeps the And/Or. |
+
 ## Addressing and selection
 
 | Opcode | Example | Bytes | Constraints |

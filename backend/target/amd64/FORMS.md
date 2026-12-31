@@ -186,6 +186,12 @@ without constructing names.
 | `OpShiftByModulo` | `A=0 B=0 C=1 Bits=8 Arith=OpShiftRightArithmetic` | 13 | Below 32, `AND ECX, Bits-1` masks the count; arithmetic shifts sign-extend first, and shifts other than a logical right one zero-extend the result. |
 | `OpShiftByModulo` | `A=0 B=0 C=1 Bits=64 Arith=OpRotateRight` | rejected | Arith must be a shift. |
 
+## Bit-field insert
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpBitFieldInsert` | `A=0 B=0 C=1 Imm=4 Disp=4 Bits=32` | unsupported | No bit-field insert instruction; compile keeps the And/Or. |
+
 ## Selection
 
 | Opcode | Example | Bytes | Constraints |

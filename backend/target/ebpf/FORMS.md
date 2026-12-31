@@ -122,6 +122,12 @@ not listed here.
 | `OpShiftByModulo` | `A=1 B=1 C=3 Bits=32 Arith=OpShiftRight` | 16 | |
 | `OpShiftByModulo` | `A=1 B=2 C=3 Bits=8 Arith=OpShiftLeft` | 40 | narrower widths mask the count and the result |
 
+## Bit-field insert
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpBitFieldInsert` | `A=1 B=1 C=2 Imm=4 Disp=4 Bits=32` | unsupported | no bit-field insert |
+
 ## Addressing and selection
 
 | Opcode | Example | Bytes | Constraints |

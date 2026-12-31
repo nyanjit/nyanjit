@@ -2815,6 +2815,11 @@ func (e *baselineEngine) forwardCasts(b int32) {
 			if narrow {
 				r.a = low(r, 0, r.a)
 			}
+		case bOpInsert:
+			r.a, r.b = src(r.a), src(r.b)
+			if narrow {
+				r.a, r.b = low(r, 0, r.a), low(r, 1, r.b)
+			}
 		case ir.OpCastUnsigned:
 			if e.narrowOperation(blk, i, r, narrow) {
 				break
@@ -5164,7 +5169,8 @@ func (e *baselineEngine) hasWordCompare() bool {
 
 // narrowOperation makes record i (r), a narrowing cast (castNarrows) of
 // the record just before it, a 64-bit OpAdd, OpSub, OpMul, OpAnd, OpOr or
-// OpXor of two non-constant operands, compute that operation at 32 bits
+// OpXor of two non-constant operands, or a bit-field insert in the low 32
+// bits (bOpInsert), compute that operation at 32 bits
 // itself, and reports whether it did. On arm64 and amd64 the 32-bit form
 // zero-extends its result, which is the cast's register image, so the
 // cast's UBFX or MOV goes, and the 64-bit operation dies. The cast must be
@@ -5182,12 +5188,20 @@ func (e *baselineEngine) narrowOperation(blk *bBlock, i uint32, r *bRec, narrow 
 	s := &e.recs[r.a]
 	switch s.op {
 	case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor:
+	case bOpInsert:
+		// A field in the low 32 bits: the W form (fieldInsert).
+		if s.imm+uint64(s.x) > 32 {
+			return false
+		}
 	default:
 		return false
 	}
 	if s.fl&(rfAddress|rfFlagOnly) != 0 || e.isConst(s.a) || e.isConst(s.b) ||
 		e.alloc.words != 0 && e.alloc.liveOutHas(r.a) || e.blockReads(blk, r.a) != 1 {
 		return false
+	}
+	if s.op == bOpInsert {
+		r.x = s.x
 	}
 	r.op, r.a, r.b, r.imm = s.op, s.a, s.b, s.imm
 	return true
@@ -5322,6 +5336,10 @@ func (e *baselineEngine) lowReader(r *bRec, slot int) bool {
 		return r.imm <= 32 && slot == 0
 	case ir.OpStore8, ir.OpStore16, ir.OpStore32:
 		return slot == 1 && r.ord == uint8(ir.ByteOrderNative)
+	case bOpInsert:
+		// The field's low bits (fieldInsert), and on arm64 the W form's
+		// value inserted into.
+		return slot == 1 && r.x <= 32 || slot == 0 && r.bits == 32 && e.archID == archARM64
 	}
 	return false
 }

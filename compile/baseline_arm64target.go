@@ -38,6 +38,7 @@ type arm64Encoder interface {
 	SignExtend(backend.Register, backend.Register, uint8)
 	SignExtendInstruction(machine.Instruction)
 	NarrowInstruction(machine.Instruction)
+	BitFieldInsert(machine.Instruction)
 	Shift(op.Opcode, uint8, backend.Register, backend.Register, uint8)
 	Scaled(backend.Register, backend.Register, backend.Register, uint64, uint64)
 	ScaledInstruction(machine.Instruction)
@@ -866,6 +867,9 @@ func arm64EncodeOp(a arm64Encoder, p *bPhys) error {
 	bw := arm64OpWidth(w)
 	x16, x17 := breg(arm64X16), breg(arm64X17)
 	switch o {
+	case bOpInsert:
+		// A bit-field insert (fieldInsert): BFI or BFXIL.
+		a.BitFieldInsert(bitFieldInsert(p))
 	case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor:
 		switch {
 		case p.k == pkOpImm && o == ir.OpMul:

@@ -810,6 +810,9 @@ func loong64EncodeOp(a *targetloong64.ByteAssembler, p *bPhys) error {
 	o := ir.Opcode(p.sub)
 	r19, r20 := breg(loong64R19), breg(loong64R20)
 	switch o {
+	case bOpInsert:
+		// A bit-field insert (fieldInsert): bstrins.d.
+		a.BitFieldInsert(bitFieldInsert(p))
 	case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor:
 		if p.k == pkOpImm {
 			a.BinaryImmediate(o, 64, d, s0, p.imm)

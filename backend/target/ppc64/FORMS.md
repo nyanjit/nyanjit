@@ -192,6 +192,18 @@ arithmetic with an r0 source continues to use `addic` instead of `addi`.
 | `OpScaled` | `A=3 B=4 C=5 Imm=1 Disp=16` | 12 | A nonzero Disp adds the constant through r12. |
 | `OpScaled` | `A=3 B=4 C=5 Imm=8 Disp=0x123456789` | 32 | The constant length follows `OpConst`. |
 
+## Bit-field insert
+
+| Opcode | Example | Bytes | Constraints |
+| --- | --- | --- | --- |
+| `OpBitFieldInsert` | `A=3 B=3 C=4 Imm=4 Disp=4 Bits=32` | 4 | A = B with its Imm bits from bit Disp replaced by the low Imm bits of C: `rldimi A, C, Disp, 64-Disp-Imm` for every Bits. Bits is 8, 16, 32 or 64, Imm is 1..Bits and Disp+Imm at most Bits. B must be zero-extended. CR0 is unchanged. |
+| `OpBitFieldInsert` | `A=3 B=5 C=4 Imm=8 Disp=40 Bits=64` | 8 | When A differs from B, `mr A, B` comes first. |
+| `OpBitFieldInsert` | `A=4 B=5 C=4 Imm=4 Disp=4 Bits=32` | 12 | A is C and not B: `mr r11, C` first (r12 when B or C is r11). Clobbers that register. |
+| `OpBitFieldInsert` | `A=11 B=5 C=11 Imm=4 Disp=4 Bits=32` | 12 | C is r11, so it goes to r12. |
+| `OpBitFieldInsert` | `A=12 B=11 C=12 Imm=4 Disp=4 Bits=32` | rejected | A is C and not B, and B and C are r11 and r12: no scratch register is left. |
+| `OpBitFieldInsert` | `A=3 B=3 C=4 Imm=8 Disp=28 Bits=32` | rejected | Disp+Imm is above Bits. |
+| `OpBitFieldInsert` | `A=3 B=3 C=4 Imm=4 Disp=4 Bits=0` | rejected | Bits is required. |
+
 ## Selection and comparison
 
 | Opcode | Example | Bytes | Constraints |

@@ -565,6 +565,12 @@ func Visit(ins Instruction, assembler Assembler) error {
 			return ErrUnsupportedOperation
 		}
 		v.CallSymbol(ins.Symbol)
+	case OpBitFieldInsert:
+		v, ok := assembler.(interface{ BitFieldInsert(Instruction) })
+		if !ok {
+			return ErrUnsupportedOperation
+		}
+		v.BitFieldInsert(ins)
 	case OpCallC:
 		// Imm counts the FP argument registers a call uses (amd64 AL).
 		if v, ok := assembler.(interface{ CallCInstruction(Instruction) }); ok {

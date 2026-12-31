@@ -144,7 +144,7 @@ var opcodeNames = []string{
 	// Split prologue operations.
 	"OpStackCheck", "OpMoreStack",
 	// Hints.
-	"OpHint", "OpCallSymbol", "OpIntrinsic", "OpVZeroUpper", "OpVZeroAll",
+	"OpHint", "OpCallSymbol", "OpBitFieldInsert", "OpIntrinsic", "OpVZeroUpper", "OpVZeroAll",
 }
 
 func TestOpcodeNamesCoverMachine(t *testing.T) {

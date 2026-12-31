@@ -353,6 +353,11 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 			return 0
 		}
 		return 4
+	case machine.OpBitFieldInsert:
+		if !validBitFieldInsert(&ins) {
+			return 0
+		}
+		return bitFieldInsertSize(&ins)
 	case machine.OpLoadAddress, machine.OpStoreAddress:
 		width := ins.Bits
 		if width == 0 {
@@ -565,6 +570,13 @@ func ImplicitWrites(ins machine.Instruction) []backend.Register {
 			return nil
 		}
 		return []backend.Register{3, 30}
+	case machine.OpBitFieldInsert:
+		// A destination that is the field's source copies it to X16
+		// (X17 when B or C is X16).
+		if !validBitFieldInsert(&ins) || bitFieldInsertSize(&ins) != 12 {
+			return nil
+		}
+		return []backend.Register{bitFieldScratch(&ins)}
 	case machine.OpOnesCount:
 		// The AdvSIMD count works in V31.
 		if PhysicalSize(ins, abi.StackNoUse, 0) == 0 {

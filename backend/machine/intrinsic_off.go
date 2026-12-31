@@ -3,4 +3,4 @@
 package machine
 
 // OpIntrinsic identifies an inline intrinsic. Imm holds its intrinsic.ID.
-const OpIntrinsic Opcode = OpCallSymbol + 1
+const OpIntrinsic Opcode = OpBitFieldInsert + 1
