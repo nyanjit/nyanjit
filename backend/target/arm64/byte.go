@@ -133,6 +133,10 @@ func (e *ByteAssembler) binaryImmediate(operation op.Opcode, width uint8, dst, l
 	}
 	if base != 0 {
 		encoding, dataWidth, ok := logicalImmediatePlan(width, value)
+		if !ok && notImmediate(operation, width, value) {
+			e.words = append(e.words, notWord(width, uint32(dst), uint32(left)))
+			return
+		}
 		if !ok {
 			e.err = machine.ErrInvalidInstruction
 			return
@@ -836,6 +840,46 @@ func appendSPAdjust(words []uint32, amount int, subtract bool) []uint32 {
 	return words
 }
 
+// AndNot encodes OpAndNot: d = a &^ b, as BIC (shifted register), which
+// writes no flags; the W form, which zeroes bits 32-63, below 64 bits.
+func (e *ByteAssembler) AndNot(width uint8, d, a, b backend.Register) {
+	if !e.require(validGeneralRegisters(d, a, b) && validWidth(width)) {
+		return
+	}
+	e.words = append(e.words, andNotWord(width, uint32(d), uint32(a), uint32(b)))
+}
+
+// andNotWord is BIC rd, rn, rm, the W form below 64 bits.
+func andNotWord(width uint8, rd, rn, rm uint32) uint32 {
+	w := 0x8A200000 | rm<<16 | rn<<5 | rd
+	if width < 64 {
+		w &^= 1 << 31
+	}
+	return w
+}
+
+// notImmediate reports whether an XOR with value, which has no logical
+// immediate, is MVN: value is all ones in its register, 64 bits or below 64
+// bits the 32-bit pattern, as logicalImmediatePlan reads it.
+func notImmediate(operation op.Opcode, width uint8, value uint64) bool {
+	switch {
+	case operation != op.OpXor:
+		return false
+	case width == 64:
+		return value == ^uint64(0)
+	}
+	return (width == 8 || width == 16 || width == 32) && uint32(value) == 0xffffffff
+}
+
+// notWord is MVN rd, rm (ORN rd, ZR, rm), the W form below 64 bits.
+func notWord(width uint8, rd, rm uint32) uint32 {
+	w := 0xAA2003E0 | rm<<16 | rd
+	if width < 64 {
+		w &^= 1 << 31
+	}
+	return w
+}
+
 func binaryWord(operation op.Opcode, width uint8, rd, rn, rm uint32) uint32 {
 	var base uint32
 	switch operation {
@@ -866,8 +910,12 @@ func appendImmediateWords(words []uint32, rd uint32, value uint64) []uint32 {
 }
 
 // immediateWords returns the MOVZ or MOVN and MOVK words that put value in
-// rd, and their count.
+// rd, and their count: one W-form MOVN for a value wordMovN builds.
 func immediateWords(rd uint32, value uint64) (w [4]uint32, n int) {
+	if step, ok := wordMovN(value); ok {
+		w[0] = step.word(rd)
+		return w, 1
+	}
 	first, skip := uint32(0xD2800000), uint16(0) // MOVZ over the nonzero halves
 	if nonzeroHalves(^value) < nonzeroHalves(value) {
 		first, skip = 0x92800000, 0xffff // MOVN over the halves not all ones

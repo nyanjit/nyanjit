@@ -83,10 +83,14 @@ func (e *TextAssembler) Constant(dst backend.Register, value uint64) {
 	}
 	parts := immediatePlan(value)
 	for _, part := range parts.parts[:parts.n] {
+		width := uint8(64)
+		if part.word32 {
+			width = 32
+		}
 		if part.shift == 0 {
-			e.line("%s %s, #0x%x", part.op, registerName(xnOrZR, uint32(dst), 64), part.imm)
+			e.line("%s %s, #0x%x", part.op, registerName(xnOrZR, uint32(dst), width), part.imm)
 		} else {
-			e.line("%s %s, #0x%x, lsl #%d", part.op, registerName(xnOrZR, uint32(dst), 64), part.imm, part.shift)
+			e.line("%s %s, #0x%x, lsl #%d", part.op, registerName(xnOrZR, uint32(dst), width), part.imm, part.shift)
 		}
 	}
 }
@@ -106,6 +110,16 @@ func (e *TextAssembler) Move(dst, src backend.Register) {
 	if dst != src {
 		e.line("mov %s, %s", registerName(xnOrZR, uint32(dst), 64), registerName(xnOrZR, uint32(src), 64))
 	}
+}
+func (e *TextAssembler) AndNot(width uint8, d, a, b backend.Register) {
+	if !e.valid(func(enc *ByteAssembler) { enc.AndNot(width, d, a, b) }) {
+		return
+	}
+	view := uint8(64)
+	if width < 64 {
+		view = 32
+	}
+	e.line("bic %s, %s, %s", registerName(xnOrZR, uint32(d), view), registerName(xnOrZR, uint32(a), view), registerName(xnOrZR, uint32(b), view))
 }
 func (e *TextAssembler) Binary(operation op.Opcode, width uint8, dst, left, right backend.Register) {
 	if !e.valid(func(enc *ByteAssembler) { enc.Binary(operation, width, dst, left, right) }) {
@@ -179,6 +193,14 @@ func (e *TextAssembler) binaryImmediate(operation op.Opcode, width uint8, dst, l
 	viewWidth := uint8(64)
 	if operation == op.OpAnd || operation == op.OpOr || operation == op.OpXor {
 		_, dataWidth, ok := logicalImmediatePlan(width, value)
+		if !ok && notImmediate(operation, width, value) {
+			register := "X"
+			if width < 64 {
+				register = "W"
+			}
+			e.line("mvn %s, %s", registerNameFor(register, uint32(dst)), registerNameFor(register, uint32(left)))
+			return
+		}
 		if !ok {
 			panic("arm64: invalid logical immediate")
 		}

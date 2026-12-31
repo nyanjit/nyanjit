@@ -72,7 +72,7 @@ func (Policy) CanBinaryImmediate(operation op.Opcode, width uint8, value uint64)
 	}
 	if operation == op.OpAnd || operation == op.OpOr || operation == op.OpXor {
 		_, _, ok := logicalImmediatePlan(width, value)
-		return ok
+		return ok || notImmediate(operation, width, value)
 	}
 	return false
 }
@@ -84,7 +84,8 @@ func (Policy) BinaryImmediateZeroExtends(operation op.Opcode, width uint8, value
 		return true
 	}
 	_, dataWidth, ok := logicalImmediatePlan(width, value)
-	return ok && (dataWidth == 32 || value>>32 == 0)
+	// MVN W (notImmediate) zero-extends as well.
+	return ok && (dataWidth == 32 || value>>32 == 0) || !ok && notImmediate(operation, width, value)
 }
 func (Policy) CanCombineScaled() bool { return false }
 

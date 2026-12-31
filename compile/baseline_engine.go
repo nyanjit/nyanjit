@@ -568,6 +568,7 @@ var baselineShapes = func() (s [256]opShape) {
 	// Hints are ordered and touch nothing (hint.go).
 	set(0, 0, false, false, ir.OpHint, ir.OpVZeroUpper, ir.OpVZeroAll)
 	s[bOpCopy] = opShape{operands: 1, pure: true, value: true, ok: true}
+	s[bOpAndNot] = opShape{operands: 2, pure: true, value: true, ok: true}
 	// Vector records (baseline_simd.go).
 	s[bOpVLoad] = opShape{operands: 1, defFP: true, value: true, ok: true}
 	s[bOpVStore] = opShape{operands: 2, fpUse: 2, ok: true}
@@ -1189,6 +1190,9 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		if !e.options.Harden {
 			e.maskedExtension(r, b)
 		}
+		if e.archID == archARM64 && r.op == ir.OpAnd {
+			e.andNot(r, b)
+		}
 	case ir.OpShiftLeftBy, ir.OpShiftRightBy, ir.OpShiftRightArithmeticBy:
 		if !e.options.Harden {
 			e.moduloCount(r, b)
@@ -1242,7 +1246,7 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		e.memWrite, e.stores = true, true
 		e.markAddress(id, r, b)
 		if e.archID == archARM64 {
-			r.b = e.zeroWidened(r, b)
+			r.b = e.zeroWidened(e.storedLow(r, b), b)
 		}
 	case ir.OpStorePointer:
 		// Its slow path also loads the old pointer (store_pointer.go).
@@ -1257,6 +1261,53 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		}
 	}
 	return nil
+}
+
+// storedLow points the data of r, an 8-, 16- or 32-bit store of block b, at
+// the value its casts and sign extensions in b read, as long as each keeps
+// at least the store's width of its operand's low bits, and returns r: the
+// store writes the same bytes from that value (STRB, STRH and STR W, and the
+// byte stores of a big-endian one, read only those bits), so a cast that
+// nothing else reads dies. A narrower cast, such as to 8 bits under a 16-bit
+// store, stays.
+func (e *baselineEngine) storedLow(r *bRec, b int32) *bRec {
+	var w uint64
+	switch r.op {
+	case ir.OpStore8:
+		w = 8
+	case ir.OpStore16:
+		w = 16
+	case ir.OpStore32:
+		w = 32
+	default:
+		return r
+	}
+	n := uint32(len(e.recs))
+	for v := r.b; v < n && e.vblock[v] == uint32(b); v = r.b {
+		c := &e.recs[v]
+		kept := uint64(c.bits)
+		switch c.op {
+		case ir.OpCastUnsigned:
+		case ir.OpSignExtend:
+			kept = c.imm
+		default:
+			return r
+		}
+		if kept < w || c.a >= n {
+			return r
+		}
+		if w == 32 && c.op == ir.OpCastUnsigned && e.recs[c.a].resultBits() == 64 && op.ByteOrder(r.ord) != op.ByteOrderBigEndian {
+			// forwardCasts skips this one when it dies (lowReader),
+			// and keeps it for a word reload of the store that reads
+			// its register otherwise (reloadsStore).
+			return r
+		}
+		if s := &e.recs[c.a]; uint64(s.resultBits()) < w || s.op == ir.OpConst || s.op == ir.OpCompare || s.op == ir.OpFCompare || s.fl&rfDefFP != 0 || isVectorRecord(s.op) {
+			return r
+		}
+		r.b = c.a
+	}
+	return r
 }
 
 // zeroWidened returns the zero constant that the data of store r, of block
@@ -1630,6 +1681,38 @@ func (e *baselineEngine) maskedExtension(r *bRec, b int32) {
 			r.b = x.a
 		}
 		return
+	}
+}
+
+// andNot makes r, an arm64 OpAnd of block b, a bOpAndNot (BIC) when one
+// operand is an OpXor in b of a value y with all ones of r's width: r reads
+// the other operand and y, and the XOR and its constant die unless something
+// else reads them. An AND with a constant it can encode as an immediate
+// (foldable), in either operand, keeps its form: as the first operand,
+// bitTest still tests a single bit of the XOR.
+func (e *baselineEngine) andNot(r *bRec, b int32) {
+	n := uint32(len(e.recs))
+	constant := func(v uint32) bool { return v < n && e.recs[v].op == ir.OpConst }
+	ones := ^uint64(0)
+	if r.bits < 64 {
+		ones = 1<<r.bits - 1
+	}
+	for _, pair := range [2][2]uint32{{r.b, r.a}, {r.a, r.b}} {
+		x, other := pair[0], pair[1]
+		if x >= n || e.vblock[x] != uint32(b) || e.recs[x].op != ir.OpXor || e.recs[x].bits != r.bits {
+			continue
+		}
+		if constant(other) && e.recs[other].fl&rfSymbol == 0 && e.foldable(r, 1, e.recs[other].imm) {
+			return
+		}
+		s := &e.recs[x]
+		for _, q := range [2][2]uint32{{s.a, s.b}, {s.b, s.a}} {
+			y, c := q[0], q[1]
+			if constant(c) && e.recs[c].fl&rfSymbol == 0 && e.recs[c].imm == ones && !constant(y) {
+				r.op, r.a, r.b = bOpAndNot, other, y
+				return
+			}
+		}
 	}
 }
 

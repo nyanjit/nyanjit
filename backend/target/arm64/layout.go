@@ -59,6 +59,9 @@ func FrameLeaveSize(frame int) int {
 	return AdjustSize(frame) + 8 // saved FP and LR loads
 }
 
+// ImmediatePart is one wide move of a constant's expansion. Op is "movz",
+// "movn" or "movk" on the X register, or "movnw": MOVN on the W register,
+// which zeroes bits 32-63 (wordMovN).
 type ImmediatePart struct {
 	Op    string
 	Imm   uint16
@@ -71,7 +74,11 @@ func ImmediatePlan(value uint64) []ImmediatePart {
 	p := immediatePlan(value)
 	out := make([]ImmediatePart, p.n, 4)
 	for i, part := range p.parts[:p.n] {
-		out[i] = ImmediatePart{Op: part.op.String(), Imm: part.imm, Shift: part.shift}
+		name := part.op.String()
+		if part.word32 {
+			name = "movnw"
+		}
+		out[i] = ImmediatePart{Op: name, Imm: part.imm, Shift: part.shift}
 	}
 	return out
 }
@@ -96,15 +103,21 @@ func (o immediateOp) String() string {
 	return "movk"
 }
 
-// word encodes the 64-bit wide move of part into rd.
+// word encodes the wide move of part into rd: 64-bit, or the W form.
 func (part immediateStep) word(rd uint32) uint32 {
-	return 0x92800000 | uint32(part.op)<<29 | uint32(part.shift/16)<<21 | uint32(part.imm)<<5 | rd
+	w := 0x92800000 | uint32(part.op)<<29 | uint32(part.shift/16)<<21 | uint32(part.imm)<<5 | rd
+	if part.word32 {
+		w &^= 1 << 31
+	}
+	return w
 }
 
 type immediateStep struct {
 	op    immediateOp
 	imm   uint16
 	shift uint8
+	// word32 selects the W form (wordMovN).
+	word32 bool
 }
 
 type immediateParts struct {
@@ -124,10 +137,30 @@ func nonzeroHalves(v uint64) int {
 
 // immediateCount returns immediatePlan(value).n without building the plan.
 func immediateCount(value uint64) int {
+	if _, ok := wordMovN(value); ok {
+		return 1
+	}
 	return max(1, min(nonzeroHalves(value), nonzeroHalves(^value)))
 }
 
+// wordMovN returns the W-form MOVN that builds value, a 32-bit value with
+// an all-ones half that takes two 64-bit wide moves: a W write zeroes bits
+// 32-63. 0xffffffff is MOVN W, #0 and 0xffff1234 MOVN W, #0xedcb. A value
+// one MOVZ builds (0xffff, 0xffff0000) keeps it.
+func wordMovN(value uint64) (immediateStep, bool) {
+	if value>>32 != 0 || uint16(value) != 0xffff && uint16(value>>16) != 0xffff || value == 0xffff || value == 0xffff0000 {
+		return immediateStep{}, false
+	}
+	if uint16(value>>16) == 0xffff {
+		return immediateStep{op: immediateMovN, imm: ^uint16(value), word32: true}, true
+	}
+	return immediateStep{op: immediateMovN, imm: ^uint16(value >> 16), shift: 16, word32: true}, true
+}
+
 func immediatePlan(value uint64) immediateParts {
+	if step, ok := wordMovN(value); ok {
+		return immediateParts{parts: [4]immediateStep{step}, n: 1}
+	}
 	var halves [4]uint16
 	zeros, ones := 0, 0
 	for i := range halves {
@@ -284,7 +317,7 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 		}
 		switch ins.Arithmetic {
 		case op.OpAnd, op.OpOr, op.OpXor:
-			if _, _, ok := logicalImmediatePlan(ins.Bits, ins.Imm); !ok {
+			if _, _, ok := logicalImmediatePlan(ins.Bits, ins.Imm); !ok && !notImmediate(ins.Arithmetic, ins.Bits, ins.Imm) {
 				return 0
 			}
 		default:
@@ -488,8 +521,13 @@ func PhysicalSize(ins machine.Instruction, stack abi.StackPractice, goHomes int)
 		return 4
 	case machine.OpTailCall:
 		return tailCallSize(ins.Imm)
+	case machine.OpAndNot:
+		if !validWidth(ins.Bits) {
+			return 0
+		}
+		return 4
 	}
-	// OpInc, OpAndNot, OpLoop, OpLoadIncoming, OpSetCount, OpMulWide and
+	// OpInc, OpLoop, OpLoadIncoming, OpSetCount, OpMulWide and
 	// the C vector and condition saves have no arm64 encoding.
 	return 0
 }

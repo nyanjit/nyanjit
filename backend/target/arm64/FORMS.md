@@ -52,10 +52,14 @@ reject 31 with an `overlaid register` error naming the `xn` field.
 
 | Opcode | Example | Bytes | Constraints |
 | --- | --- | --- | --- |
-| `OpConst` | `A=0 Imm=0` | 4 | A is GP. One MOVZ/MOVN, plus one MOVK for each further 16-bit half. MOVN is chosen when more halves are 0xffff than zero. |
+| `OpConst` | `A=0 Imm=0` | 4 | A is GP. One MOVZ/MOVN, plus one MOVK for each further 16-bit half. MOVN is chosen when more halves are 0xffff than zero. A value below 2^32 with a 0xffff half, which would take MOVZ and MOVK, is one 32-bit MOVN (W form) instead, which zeroes bits 32-63; 0xffff and 0xffff0000 stay one MOVZ. |
 | `OpConst` | `A=0 Imm=0xffff` | 4 | One MOVZ. |
 | `OpConst` | `A=0 Imm=0x12345` | 8 | MOVZ plus MOVK. |
 | `OpConst` | `A=0 Imm=0xffffffffffff1234` | 4 | One MOVN. |
+| `OpConst` | `A=0 Imm=0xffffffff` | 4 | One 32-bit MOVN (W form), which zeroes bits 32-63. |
+| `OpConst` | `A=0 Imm=0xffff1234` | 4 | MOVN W0, #0xedcb. |
+| `OpConst` | `A=0 Imm=0x1234ffff` | 4 | MOVN W0, #0xedcb, LSL #16. |
+| `OpConst` | `A=0 Imm=0x1ffffffff` | 8 | Not below 2^32: MOVN plus MOVK. |
 | `OpConst` | `A=0 Imm=0x123456789abcdef0` | 16 | Four halves: MOVZ plus three MOVK. |
 | `OpConst` | `V=A:0 Bits=64 Imm=0x3ff0000000000000` | 4 | A is an FP register: FMOV Dd, #imm8 (Sd for Bits=32), which also zeroes the rest of the vector register. Imm is the Bits-wide bit pattern; only patterns FMOV's 8-bit immediate encodes are accepted: ±(16+m)/16 × 2^e for m 0..15 and e -3..4 (magnitudes 0.125 to 31.0). |
 | `OpConst` | `V=A:1 Bits=32 Imm=0xc1f80000` | 4 | FMOV S1, #-31.0. |
@@ -89,6 +93,10 @@ reject 31 with an `overlaid register` error naming the `xn` field.
 | `OpBinaryImmediate` | `A=0 B=1 Imm=0x5555555555555555 Bits=64 Arith=OpOr` | 4 | A repeating 2-bit pattern is encodable. |
 | `OpBinaryImmediate` | `A=0 B=1 Imm=0x1234 Bits=64 Arith=OpXor` | rejected | Not a rotated run of ones. Use a register `OpBinary`. |
 | `OpBinaryImmediate` | `A=0 B=1 Imm=0 Bits=64 Arith=OpAnd` | rejected | 0 and all-ones are never logical immediates. |
+| `OpBinaryImmediate` | `A=0 B=1 SImm=-1 Bits=64 Arith=OpXor` | 4 | An XOR with all ones, which has no logical immediate, is MVN Xd, Xn (ORN Xd, XZR, Xn). Below 64 bits Imm's low 32 bits are read, as for a logical immediate: all ones there is MVN Wd, Wn (W form), unless Imm also encodes, as 0xffffffff does. It writes no flags. |
+| `OpBinaryImmediate` | `A=0 B=1 SImm=-1 Bits=32 Arith=OpXor` | 4 | MVN W0, W1, which zeroes bits 32-63. |
+| `OpBinaryImmediate` | `A=0 B=1 Imm=0xffffffff Bits=32 Arith=OpXor` | 4 | The 64-bit pattern of 32 ones: EOR X0, X1, #0xffffffff. |
+| `OpBinaryImmediate` | `A=0 B=1 SImm=-1 Bits=64 Arith=OpOr` | rejected | Only OpXor takes MVN. |
 | `OpBinaryImmediate` | `A=0 B=1 Imm=3 Bits=64 Arith=OpMul` | rejected | There is no multiply-immediate form. |
 | `OpBinaryCarry` | `A=0 B=1 C=2 Arith=OpAdd` | 4 | Compatibility form. Visit rewrites it to `OpWordCarry` with Bits=32 and CarryFlags, which emits a single ADCS/SBCS W. Arith is OpAdd or OpSub. |
 | `OpBinaryCarry` | `A=0 B=1 C=2 Arith=OpMul` | rejected | Arith must be OpAdd or OpSub. |
@@ -135,7 +143,9 @@ reject 31 with an `overlaid register` error naming the `xn` field.
 | `OpWordCarry` | `A=0 B=1 C=2 D=3 E=4 Bits=64 Arith=OpAdd Carry=2` | 8 | CarryOperands: first ADDS/SUBS X16, D, E recomputes the carry from the low words. Clobbers X16. |
 | `OpWordCarry` | `A=0 B=1 C=2 D=3 Bits=32 Arith=OpSub Carry=0` | 12 | CarryValue or CarryBitValue (Carry=0 or 1): AND X16, D, #1, then a CMP that sets C, then SBCS/ADCS. Clobbers X16. |
 | `OpWordCarry` | `A=0 B=1 C=2 Bits=64 Arith=OpAdd Carry=4` | rejected | CarryMode must be 0..3. |
-| `OpAndNot` | `A=0 B=1 C=2 Bits=64` | unsupported | Not implemented by the byte assembler (no BIC form). |
+| `OpAndNot` | `A=0 B=1 C=2 Bits=64` | 4 | A = B &^ C: BIC (shifted register), which writes no flags. Bits is 8, 16, 32 or 64; 32 or less is the W form. |
+| `OpAndNot` | `A=0 B=1 C=2 Bits=32` | 4 | BIC W0, W1, W2, which zeroes bits 32-63. |
+| `OpAndNot` | `A=0 B=1 C=2 Bits=0` | rejected | Bits required. |
 | `OpDivide` | `A=0 B=1 C=2 Bits=64 Arith=OpDiv` | 4 | A = B / C (UDIV; OpDivSigned is SDIV). Arith is OpDiv, OpDivSigned, OpRem or OpRemSigned. Bits is 8, 16, 32 or 64, and 32 or less uses the W form. Imm is the `op.DivisionSemantics`; DivisionZero (0) and DivisionUnchecked (2) are the bare instructions, which give x/0 = 0 and MIN/-1 = MIN. Any aliasing is allowed. |
 | `OpDivide` | `A=1 B=1 C=2 Bits=32 Arith=OpRem` | 8 | A = B - (B/C)*C: UDIV into X16, then MSUB, which gives x%0 = x and MIN%-1 = 0. Clobbers X16. |
 | `OpDivide` | `A=0 B=1 C=2 Bits=64 Arith=OpDivSigned Imm=1` | 12 | DivisionAllOnes: CMP C, #0 before the division, then CSINV A, A, ZR, NE writes all ones for a zero divisor. Writes NZCV. Remainders need no fixup. |

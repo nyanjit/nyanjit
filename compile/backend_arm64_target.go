@@ -183,6 +183,9 @@ func (t *arm64Target) asyncWithheld() bool { return t.async }
 
 func (t *arm64Target) SupportsFloatFMA() bool { return t.profile.Has("fp") }
 
+// CanAndNot selects BIC for an AND of an XOR with all ones.
+func (t *arm64Target) CanAndNot(w uint8) bool { return w == 32 || w == 64 }
+
 // onesCountNative reports the AdvSIMD count, which every profile has.
 func (*arm64Target) onesCountNative(uint8) bool { return true }
 

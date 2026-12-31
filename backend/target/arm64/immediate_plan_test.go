@@ -17,6 +17,15 @@ func TestImmediatePlanOperations(t *testing.T) {
 		{^uint64(0), "movn 0x0<<0"},
 		{0xffff_ffff_edcb_0000, "movn 0xffff<<0 movk 0xedcb<<16"},
 		{0x123456789abcdef0, "movz 0xdef0<<0 movk 0x9abc<<16 movk 0x5678<<32 movk 0x1234<<48"},
+		// A W-form MOVN zeroes bits 32-63: a 32-bit value with an
+		// all-ones half that is not one MOVZ.
+		{0xffffffff, "movnw 0x0<<0"},
+		{0xffff1234, "movnw 0xedcb<<0"},
+		{0x1234ffff, "movnw 0xedcb<<16"},
+		{0xffff, "movz 0xffff<<0"},
+		{0xffff0000, "movz 0xffff<<16"},
+		{0x1ffffffff, "movn 0xfffe<<32 movk 0x0<<48"},
+		{0xffff_ffff_ffff_0000, "movn 0xffff<<0"},
 	} {
 		var got []string
 		for _, part := range ImmediatePlan(tc.value) {
@@ -28,7 +37,7 @@ func TestImmediatePlanOperations(t *testing.T) {
 	}
 	values := []uint64{0, 1, ^uint64(0), 0xffff, 0xffff0000, 0xffff_0000_ffff_0000, 0x0000_ffff_0000_ffff, 1 << 63}
 	for x := uint64(0x9e3779b97f4a7c15); len(values) < 4096; x = x*6364136223846793005 + 1442695040888963407 {
-		values = append(values, x, x&0xffff_0000_ffff_0000, x|0xffff_ffff_0000_0000, x&0xffff)
+		values = append(values, x, x&0xffff_0000_ffff_0000, x|0xffff_ffff_0000_0000, x&0xffff, x&0xffff_ffff|0xffff, x&0xffff_ffff|0xffff_0000)
 	}
 	for _, value := range values {
 		plan := immediatePlan(value)
@@ -43,6 +52,13 @@ func TestImmediatePlanOperations(t *testing.T) {
 			switch word >> 29 & 3 {
 			case 0:
 				built = ^(imm << shift)
+				if word>>31 == 0 {
+					// The W form zeroes bits 32-63.
+					if plan.n != 1 || shift > 16 {
+						t.Fatalf("%#x: W-form word %#x in a plan of %d", value, word, plan.n)
+					}
+					built = uint64(uint32(built))
+				}
 			case 2:
 				built = imm << shift
 			case 3:

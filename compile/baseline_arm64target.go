@@ -33,6 +33,7 @@ type arm64Encoder interface {
 	BinaryImmediate(op.Opcode, uint8, backend.Register, backend.Register, uint64)
 	BinaryNoFlags(op.Opcode, uint8, backend.Register, backend.Register, backend.Register)
 	BinaryImmediateNoFlags(op.Opcode, uint8, backend.Register, backend.Register, uint64)
+	AndNot(uint8, backend.Register, backend.Register, backend.Register)
 	Narrow(backend.Register, backend.Register, uint8)
 	SignExtend(backend.Register, backend.Register, uint8)
 	SignExtendInstruction(machine.Instruction)
@@ -227,6 +228,16 @@ const arm64StridePair = -3
 // reads its flags (fusedCompare).
 const arm64SetFlags = 1
 
+// arm64AndNot in the d of an OpAnd record selects BIC, b &^ c (bOpAndNot).
+const arm64AndNot = 2
+
+// bOpAndNot is a &^ b on arm64: an OpAnd of an OpXor of b with all ones
+// (andNot). It lowers as BIC, which writes no flags.
+const bOpAndNot ir.Opcode = 252
+
+// The and-not record stays clear of the vector and copy records.
+var _ [bOpAndNot - bOpVScalar - 1]struct{}
+
 func arm64OpWidth(w uint8) uint8 {
 	if w <= 32 {
 		return 32
@@ -244,6 +255,11 @@ func (x arm64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]in
 		return nil
 	}
 	switch r.op {
+	case bOpAndNot:
+		p := e.slot()
+		p.k, p.sub, p.w, p.a, p.b, p.c, p.d = pkOp, uint8(ir.OpAnd), r.bits, dst, src[0], src[1], arm64AndNot
+		p.sz = 4
+		return nil
 	case ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor, ir.OpMul, ir.OpShiftLeft, ir.OpShiftRight, ir.OpShiftRightArithmetic:
 		// The hot operations, written in place with their size.
 		p := e.slot()
@@ -317,7 +333,14 @@ func breg(r int8) backend.Register {
 	return backend.Register(r)
 }
 
+// arm64ImmediateWords counts the wide moves the arm64 encoder builds value
+// with: one W-form MOVN for a 32-bit value with an all-ones half that is not
+// one MOVZ (0xffff, 0xffff0000), else MOVZ or MOVN and a MOVK per further
+// half.
 func arm64ImmediateWords(value uint64) int {
+	if value>>32 == 0 && (uint16(value) == 0xffff || uint16(value>>16) == 0xffff) {
+		return 1
+	}
 	zeros, ones := 0, 0
 	for i := 0; i < 64; i += 16 {
 		h := uint16(value >> i)
@@ -620,7 +643,9 @@ func arm64EncodeFast(e *baselineEngine, a *targetarm64.ByteAssembler, p *bPhys, 
 				// The engine emits every compare right before its branch, so an
 				// operation's flags are never read but an ANDS's: use the
 				// flag-free forms.
-				if p.d == arm64SetFlags {
+				if o == ir.OpAnd && p.d == arm64AndNot {
+					a.AndNot(w, breg(p.a), breg(p.b), breg(p.c))
+				} else if p.d == arm64SetFlags {
 					a.Binary(o, w, breg(p.a), breg(p.b), breg(p.c))
 				} else {
 					a.BinaryNoFlags(o, w, breg(p.a), breg(p.b), breg(p.c))
@@ -847,6 +872,8 @@ func arm64EncodeOp(a arm64Encoder, p *bPhys) error {
 			arm64Scaled(a, bw, d, s0, s0, p.imm-1)
 		case p.k == pkOpImm:
 			arm64BinaryImmediate(a, o, bw, d, s0, p.imm, p.d == arm64SetFlags)
+		case o == ir.OpAnd && p.d == arm64AndNot:
+			a.AndNot(bw, d, s0, s1)
 		case p.d == arm64SetFlags:
 			a.Binary(o, bw, d, s0, s1)
 		default:
