@@ -3553,5 +3553,5 @@ Design: `.agents/docs/darwin-arm64-port-design.md` (approved 2026-12-30). Stage 
 
 ## 2026-12-31 — Baseline compile time for small foreign units
 
-- [ ] NyanVM to measure the call-plan change (`.agents-workspace/tmp/ctime/tree`, journal "baseline compile time for small foreign units") on its cold import workload, by instruction count.
+- [x] NyanVM to measure the call-plan change (`.agents-workspace/tmp/ctime/tree`, journal "baseline compile time for small foreign units") on its cold import workload, by instruction count. Done 2026-12-31: cold imports -7.6% of all instructions (journal "NyanVM's measurement of the call plans").
 - [ ] Per-unit output copies on the baseline tier: `finish` clones the physical program (3.7% of the stand-in), labels, symbols and relocations for the Unit, and `Template` copies the code and Signature again (`execution.NewTemplateWithResolver` copies by contract). Fewer copies would need the Unit to own engine buffers, or a template constructor that adopts its input (new API).

@@ -17350,3 +17350,15 @@ NyanVM reported that compiling is 44% of its CPU time when Python 3.14 imports 3
   - TestZZDiff with a TierBaseline copy of every configuration (work 0:350, rand 0:4000, varfuzz 0:3000, scope 0:1500, pscope 0:4000): 703,265 lines, 0 differences.
 - **Remaining costs per unit**, flat: allocation over 11.6 blocks (`enterBlock`, `nextUses`, `edge`/`fixState`, `analyzeUses`); the Unit's copies in `finish` (`slices.Clone` of the physical program, 3.7%, which FrameTable, async-safe ranges and listings read later); and Template's second copy of the code and Signature (`NewTemplateWithResolver` copies by contract). In NyanVM's profile the largest growslice outside NyanJIT is nyanheft's `Raw.TailCallC`.
 - **Gates:** `go vet ./...` (native and `GOARCH=386`), `go test ./compile/ ./builder/ ./integration/`, `go -C backend test ./...`, and the amd64 `compile` test binary under QEMU 10 (`nyanjit-qemu/run.sh`, run from `compile/`): all pass. The first full `compile` run failed `TestAllocationCheckerDisabledProgramLayout`, whose mirror of `baselineEngine` lacked the new fields. NyanVM's `bt` package builds against the tree.
+
+## 2026-12-31 — NyanVM's measurement of the call plans
+
+NyanVM measured fafe054's change (`ctime/base`, 8d10bc0, against `ctime/tree`) on its own workloads: whole-process medians of user-mode instructions, interleaved, pinned to X925 cores, 5 runs each for the first two and 6 for the rest. In millions, with the range in brackets:
+
+- Python cold imports (323 modules, .pyc present): 21964 [21744-22034] to 20296 [20126-20327], -7.6%.
+- The same without .pyc (compile): 56923 [56794-57391] to 54593 [54507-54965], -4.1%.
+- perl: 5500 [5437-5564] to 5200 [5119-5392], -5.5%.
+- `python3 -c`: 4086 [4024-4177] to 3948 [3907-3970], -3.4%.
+- bash: 2991 [2955-3108] to 2898 [2803-3011], -3.1% (the ranges overlap).
+
+CPU time, on a host at load 20 to 50, is only a hint: imports 2856 to 2718 ms, compile 6497 to 6284 ms. NyanVM's build included an unlanded change of its own that gives indirect exits two tail calls instead of one, so the saving on its main branch will be somewhat smaller. NyanVM has not run its test suites against the change, and its go.mod still pins 834475d.
