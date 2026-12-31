@@ -290,7 +290,10 @@ func (v *baselineVectors) segment(e *baselineEngine, seg *ir.Segment, from int) 
 	switch step.Term {
 	case ir.TermReturn:
 		var ok bool
-		if step.Result, ok = v.scalar(step.Result, end); !ok {
+		if step.Result == -1 && len(step.ResultParts) == 0 {
+			// A return in a function without a result: the engine checks
+			// the Signature.
+		} else if step.Result, ok = v.scalar(step.Result, end); !ok {
 			return nil, baselineInvalid(-1, 0, "segment result %d is not a preceding scalar", seg.Step.Result)
 		}
 		if step.ResultParts, err = v.scalars(step.ResultParts, end, "result part", false); err != nil {

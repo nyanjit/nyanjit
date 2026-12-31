@@ -38,7 +38,7 @@ func (e *baselineEngine) valueSwitch() error {
 		arm := &e.blocks[b]
 		// A result may refer to a constant in the entry or its own arm.
 		// Leave other cross-block references for the dominance check.
-		if arm.term != ir.TermReturn || arm.nRes != 0 || arm.result >= head.end && arm.result < arm.first {
+		if arm.term != ir.TermReturn || arm.nRes != 0 || arm.result == noValue || arm.result >= head.end && arm.result < arm.first {
 			return nil
 		}
 		for i := arm.first; i < arm.end; i++ {

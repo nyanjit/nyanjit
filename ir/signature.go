@@ -55,12 +55,22 @@ func entrySignature(p *Program) abi.Signature {
 }
 
 // returnValues returns the values a return with result and parts returns:
-// parts, or result alone.
+// parts, result alone, or none for result -1 (a return in a function
+// without a result).
 func returnValues(result int, parts []int) []int {
 	if len(parts) != 0 {
 		return parts
 	}
+	if result == -1 {
+		return nil
+	}
 	return []int{result}
+}
+
+// resultless reports whether p's Signature lists empty Results: p returns
+// no value, and its returns name none.
+func resultless(p *Program) bool {
+	return p.Signature.Results != nil && len(p.Signature.Results) == 0
 }
 
 // derivedResults returns the WordUnsigned result words of p's returns: at
@@ -142,6 +152,9 @@ func validateEntrySignature(p *Program, params []uint8) error {
 	check := func(result int, parts []int) error {
 		values := returnValues(result, parts)
 		if len(values) != len(sig.Results) {
+			if len(values) == 0 {
+				return invalidRule("a return names no value, but Signature lists %d result words", len(sig.Results))
+			}
 			return invalidRule("a return of %d values does not match the %d result words of Signature", len(values), len(sig.Results))
 		}
 		for i, id := range values {

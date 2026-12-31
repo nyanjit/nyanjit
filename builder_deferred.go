@@ -350,7 +350,8 @@ func (b *Builder) ParamWord(w abi.Word) Value {
 }
 
 // Results declares the words the function returns. Call it before the first
-// Return; without it, each returned value is a WordUnsigned word.
+// Return; without it, each returned value is a WordUnsigned word. With no
+// words the function has no result, and each Return returns no value.
 func (b *Builder) Results(words ...abi.Word) {
 	if b.ready() {
 		b.okDo(b.inner.Results(words...))
@@ -904,7 +905,8 @@ func (b *Builder) Branch(predicate Predicate, target Label) {
 
 // Return ends the block or function with values as its results: one scalar
 // or 128-bit value, a 128-bit result's two 64-bit halves, or a Go-ABI
-// function's several results (see builder.Builder.Return).
+// function's several results, or none after Results with no words (see
+// builder.Builder.Return).
 func (b *Builder) Return(values ...Value) {
 	if b.ready() {
 		b.okDo(b.inner.Return(values...))

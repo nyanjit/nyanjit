@@ -475,6 +475,10 @@ func allocateOnlineControl(e *Emitter, options compileOptions, kind emissionKind
 		}
 		switch next.kind {
 		case stepExit:
+			if next.void {
+				// The direct walk returns no value from a void exit.
+				return onlineControl{}, false, nil
+			}
 			x.block.exit = true
 			x.block.terminal = append(x.block.escaping, program.Result)
 			if len(program.ResultParts) == 2 {

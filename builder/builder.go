@@ -556,7 +556,8 @@ func (b *Builder) ParamWord(w abi.Word) (Value, error) {
 // Return, and on a Builder from NewSegmentBuilder before the entry block
 // ends, since the entry segment carries the Signature; without it, each
 // returned value is a WordUnsigned word. Every Return then returns values of
-// the declared widths, one per word. A C function returns one word, or the
+// the declared widths, one per word; with no words the function has no
+// result, and every Return returns no value. A C function returns one word, or the
 // two 64-bit WordUnsigned words of a 128-bit result; a Go-ABI function
 // returns up to the words Call describes for Go calls (on Go 1.26 and 1.27). A C entry (without
 // compile.Func.ZeroExtendedNarrow) returns a narrow WordSigned result
@@ -1327,9 +1328,17 @@ func (b *Builder) binary(operation op, x, y Value) (Value, error) {
 // here; lowering applies the target's limits, see Call). Every return
 // returns the words Results declared, if it was called; without it, each
 // returned value is a WordUnsigned word, and every return returns as many.
+// After Results with no words, Return takes no values: the function has no
+// result.
 func (b *Builder) Return(values ...Value) error {
 	var value Value
 	switch {
+	case len(values) == 0 && b != nil && b.sig.Results != nil && len(b.sig.Results) == 0:
+		err := b.returnValues(nil)
+		if err == nil {
+			b.returnSeen = true
+		}
+		return err
 	case len(values) == 1:
 		value = values[0]
 	case len(values) == 2 && values[0].Type() == ir.Scalar(64) && values[1].Type() == ir.Scalar(64) &&
@@ -1353,7 +1362,7 @@ func (b *Builder) Return(values ...Value) error {
 		}
 		return err
 	default:
-		return fmt.Errorf("Return: %d values; return 1 to %d values: %w", len(values), maxResultWords, ErrInvalidFunction)
+		return fmt.Errorf("Return: %d values; return 1 to %d values, or none after Results with no words: %w", len(values), maxResultWords, ErrInvalidFunction)
 	}
 	if b != nil && b.sig.Results != nil {
 		want := b.sig.Results
@@ -1388,15 +1397,22 @@ func (b *Builder) returnValues(values []Value) error {
 		}
 		parts[i] = value.id
 	}
+	// No values: a return in a function without a result names none.
+	result := -1
+	if len(parts) != 0 {
+		result = parts[0]
+	} else {
+		parts = nil
+	}
 	if b.seg != nil {
-		return b.segmentReturn(parts[0], parts)
+		return b.segmentReturn(result, parts)
 	}
 	if b.control != nil {
-		b.endControl(controlEnd{term: builderReturn, result: parts[0], resultParts: parts, to: -1, other: -1})
+		b.endControl(controlEnd{term: builderReturn, result: result, resultParts: parts, to: -1, other: -1})
 		return nil
 	}
 	b.returned = true
-	b.result = parts[0]
+	b.result = result
 	b.resultParts = parts
 	return nil
 }

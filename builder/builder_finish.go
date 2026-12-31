@@ -35,7 +35,8 @@ func (b *Builder) Finish() (*ir.SealedProgram, error) {
 	result := b.result
 	var control *ir.Control
 	if b.control == nil {
-		if !b.returned || result < 0 || result >= b.codeLen() {
+		resultless := b.sig.Results != nil && len(b.sig.Results) == 0
+		if !b.returned || result < 0 && !resultless || result >= b.codeLen() {
 			return nil, fmt.Errorf("Finish: function has no return: %w", ErrInvalidFunction)
 		}
 	} else {

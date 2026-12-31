@@ -263,6 +263,11 @@ func (e *baselineEngine) entryLayoutNow() (abiEntryLayout, error) {
 	if locations := e.floatEntry.resultLocations; len(locations) > 1 {
 		entry.result, entry.results = locations[0], locations
 	}
+	if e.resultless() && e.returns != 0 {
+		// The function has no result, and its report lists none. One
+		// that only tail calls passes its callee's result on.
+		entry.result, entry.results = abi.ValueLocation{}, nil
+	}
 	return entry, nil
 }
 

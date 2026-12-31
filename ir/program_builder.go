@@ -137,7 +137,8 @@ func (pb *ProgramBuilder) Param(entry Block, w abi.Word) int {
 }
 
 // Results declares the words every return of the program returns. Without
-// it, each returned value is a WordUnsigned word of its width.
+// it, each returned value is a WordUnsigned word of its width. With no
+// words, the function has no result: each Return names no value.
 func (pb *ProgramBuilder) Results(words ...abi.Word) {
 	switch {
 	case pb.err != nil:
@@ -348,9 +349,11 @@ func (pb *ProgramBuilder) Switch(from Block, selector int, cases []Block, otherw
 // Return ends block from by returning values, 1 to 32 of them, which match
 // the declared Results. One value is a scalar result; two 64-bit values are
 // a 128-bit result's low and high halves, or in a Go-ABI function two
-// results, and a Go-ABI function may return more.
+// results, and a Go-ABI function may return more. After Results with no
+// words, the function has no result and Return takes no values.
 func (pb *ProgramBuilder) Return(from Block, values ...int) {
-	if pb.err == nil && (len(values) == 0 || len(values) > maxResultWords) {
+	resultless := pb.sig.Results != nil && len(pb.sig.Results) == 0
+	if pb.err == nil && (len(values) == 0 && !resultless || len(values) > maxResultWords) {
 		pb.fail("Return takes 1 to %d values, not %d", maxResultWords, len(values))
 		return
 	}
@@ -586,7 +589,10 @@ func (pb *ProgramBuilder) Seal() (*SealedProgram, error) {
 		case TermTailCall, TermResume:
 			step.Args = remapAll(block.args[0])
 		case TermReturn:
-			step.Result = remap(block.result[0])
+			step.Result = -1
+			if len(block.result) != 0 {
+				step.Result = remap(block.result[0])
+			}
 			if len(block.result) > 1 {
 				step.ResultParts = remapAll(block.result)
 			}

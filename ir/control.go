@@ -177,7 +177,9 @@ const (
 	// TermBranch continues at To with Args when Predicate holds, and at
 	// Other with OtherArgs otherwise.
 	TermBranch
-	// TermReturn returns Result, or the several values ResultParts.
+	// TermReturn returns Result, or the several values ResultParts, or in
+	// a function without a result (Program.Signature lists empty Results)
+	// no value: Result is -1 and ResultParts empty.
 	TermReturn
 	// Tail calls (§9).
 	//
@@ -222,9 +224,12 @@ const (
 // its true and false edges, Predicate, Values (materialized predicate operands
 // and any additional exports), and Result (the segment result used when lowering
 // the predicate).
-// TermReturn uses Result and optionally ResultParts. Result is ignored on jumps.
+// TermReturn uses Result and optionally ResultParts; in a function without a
+// result (Program.Signature lists empty Results) its Result is -1 and its
+// ResultParts empty. Result is ignored on jumps.
 // TermTailCall uses Args only: Args[0] is the target and Args[1:] are the
-// arguments. Result is ignored on tail calls.
+// arguments. Result is ignored on tail calls, and in a function without a
+// result so is the callee's.
 // TermSwitch uses Selector, Cases, To (the default) and Args; its Result is 0
 // or -1.
 // TermResume uses Args only: the record, the value and the key. Its Result
@@ -242,7 +247,9 @@ type ControlStep struct {
 	Start, End       int
 	LeaveStart       int
 	LeaveEnd         int
-	// Result is ignored on TermJump steps and labels.
+	// Result is ignored on TermJump steps and labels. A TermReturn in a
+	// function without a result (Program.Signature lists empty Results)
+	// names no value: its Result is -1, as only there.
 	Result int
 	// ResultParts lists the values of a return of several result words, 2
 	// to 32 starting with Result: a 128-bit result's low and high 64-bit

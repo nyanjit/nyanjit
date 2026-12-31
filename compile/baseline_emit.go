@@ -875,9 +875,13 @@ func (u *baselineUnit) fillFrame(r *abi.EmissionReport) {
 func (u *baselineUnit) frameReport() abi.EmissionReport {
 	var r abi.EmissionReport
 	u.fillFrame(&r)
-	if len(u.entry.results) > 1 {
+	switch {
+	case len(u.entry.results) > 1:
 		r.ResultLocations = u.entry.results
-	} else {
+	case len(u.entry.result.Words) == 0:
+		// A function without a result (baselineEngine.resultless).
+		r.ResultLocations = []abi.ValueLocation{}
+	default:
 		r.ResultLocations = []abi.ValueLocation{u.entry.result}
 	}
 	return r

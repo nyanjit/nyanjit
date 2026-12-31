@@ -85,7 +85,8 @@ type bBlock struct {
 	first, end         uint32
 	argStart, argOther uint32
 	nArgs, nOther      uint32
-	// result is a return's (first) value; a return of several result words
+	// result is a return's (first) value, or noValue in a function without
+	// a result (resultless); a return of several result words
 	// lists them all, result first, in args[resStart:][:nRes] (nRes 0 for
 	// one value).
 	result, resStart   uint32
@@ -1405,6 +1406,15 @@ func (e *baselineEngine) terminator(b int32, step *ir.ControlStep) error {
 			e.cases = append(e.cases, int32(label))
 		}
 	case ir.TermReturn:
+		if e.resultless() {
+			// A function without a result returns no value (noValue).
+			if step.Result != -1 || len(step.ResultParts) != 0 {
+				return baselineInvalid(-1, 0, "segment %d: a return of value %d does not match the 0 result words of Signature (a function without a result)", b, step.Result)
+			}
+			blk.result = noValue
+			e.returns++
+			return nil
+		}
 		if blk.result, err = value(step.Result, "result"); err != nil {
 			return err
 		}

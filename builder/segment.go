@@ -452,15 +452,15 @@ func (b *Builder) emitSegment(end, varEnd, leaveEnd int, step ir.ControlStep, fi
 	return err
 }
 
-// segmentReturn ends the function's block with a return of result, or of
-// the 128-bit pair parts.
+// segmentReturn ends the function's block with a return of result, of
+// the 128-bit pair parts, or of no value for result -1.
 func (b *Builder) segmentReturn(result int, parts []int) error {
 	s := b.seg
 	if parts != nil {
 		s.wideReturn = true
 		s.use(parts[0], -1)
 		s.use(parts[1], -1)
-	} else {
+	} else if result >= 0 {
 		s.narrowReturn = true
 		s.use(result, -1)
 	}

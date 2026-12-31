@@ -346,6 +346,14 @@ func floatWordCount(words []abi.Word) int {
 	return n
 }
 
+// resultless reports whether the entry's Signature lists empty Results: the
+// function has no result, its returns name no value (bBlock.result is
+// noValue), nothing is moved into a result register, and the report lists
+// none.
+func (e *baselineEngine) resultless() bool {
+	return e.entry.Results != nil && len(e.entry.Results) == 0
+}
+
 // entrySignature returns the entry's Signature with nil lists derived as
 // ir derives them: a WordUnsigned word per parameter at its width (a
 // WordPointer for one with a ParameterTypes entry), and WordUnsigned result

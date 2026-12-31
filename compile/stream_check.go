@@ -1564,7 +1564,11 @@ func (c *streamChecker) step(step *ir.ControlStep, b int32, parameters int) erro
 			return checkInvalid(step.Selector, 0, "segment %d: switch selector must be a scalar of at most 64 bits or native", b)
 		}
 	}
-	if termUsesResult(step.Term) {
+	if step.Term == ir.TermReturn && c.resultless() {
+		if step.Result != -1 || len(step.ResultParts) != 0 {
+			return checkInvalid(-1, 0, "segment %d: a return of value %d does not match the 0 result words of Signature (a function without a result)", b, step.Result)
+		}
+	} else if step.Term == ir.TermBranch || step.Term == ir.TermReturn {
 		if err := value(step.Result, "Result"); err != nil {
 			return err
 		}
@@ -1602,6 +1606,9 @@ func (c *streamChecker) step(step *ir.ControlStep, b int32, parameters int) erro
 	}
 	switch step.Term {
 	case ir.TermReturn:
+		if c.resultless() {
+			break
+		}
 		if c.val(step.Result).valueType().Kind != ir.ScalarKind {
 			return checkInvalid(step.Result, 0, "segment %d: returned value must be a scalar", b)
 		}
@@ -1962,6 +1969,12 @@ func (c *streamChecker) faultEdges(block func(int32) int32, incoming []int) erro
 	return nil
 }
 
+// resultless reports whether the entry Signature lists empty Results: the
+// function has no result, and its returns name no value.
+func (c *streamChecker) resultless() bool {
+	return c.sig.Results != nil && len(c.sig.Results) == 0
+}
+
 // checkReturnSignature compares validated result IDs with the entry signature.
 // A nil result list leaves the signature implicit. An empty list is explicit.
 func (c *streamChecker) checkReturnSignature(values []int) error {
@@ -1985,6 +1998,10 @@ func (c *streamChecker) checkReturnSignature(values []int) error {
 func (c *streamChecker) finishSingle() error {
 	n := c.n
 	r := c.result
+	if c.resultless() {
+		// step checked that the return names no value.
+		return nil
+	}
 	if r < 0 || r >= n || !c.val(r).value() {
 		return checkInvalid(-1, 0, "Result %d must produce a value", r)
 	}

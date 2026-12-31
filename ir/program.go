@@ -65,12 +65,18 @@ type Program struct {
 	// of the IR widths; a listed word must have the IR value's width.
 	// Validation also requires a WordPointer for each parameter with a
 	// ParameterTypes entry (which a derived list gives it), at most 32
-	// result words, and listed results that every return matches. Lowering
+	// result words, and listed results that every return matches. A listed
+	// but empty Results ([]abi.Word{}, not nil) declares a function without
+	// a result: its returns name no value (Result -1, see ControlStep.Result)
+	// and nothing is moved into the result registers; a Go caller of the
+	// Code still receives one word of unspecified value. Lowering
 	// accepts one result word, a 128-bit result's two 64-bit WordUnsigned
 	// halves, or, in a Go-ABI function, as many words as the target's Go
 	// register convention returns.
 	Signature abi.Signature
-	// Result must name a value. Control programs may use -1 (no global result).
+	// Result must name a value, except -1 in a function without a result
+	// (Signature lists empty Results). Control programs may use -1 (no
+	// global result).
 	Result int
 	// ResultParts lists the values of a return of several result words, 2
 	// to 32 starting with Result: a 128-bit result's low and high 64-bit
@@ -204,11 +210,17 @@ func scopeMarkers(code []Instruction, exit ScopeExit) bool {
 
 func validateProgram(spec *Program, regionsOut *[]int, nativeOut *bool) error {
 	var inputBuffer [4]int
+	// A function whose Signature lists empty Results returns no value: its
+	// returns, and a straight-line Result, name none.
+	noResult := resultless(spec)
+	if noResult && spec.Control == nil && (spec.Result != -1 || len(spec.ResultParts) != 0) {
+		return invalidRule("program Result %d names a value, which does not match the 0 result words of Signature (a function without a result)", spec.Result)
+	}
 	if len(spec.Instructions) == 0 ||
-		spec.Control == nil && (spec.Result < 0 || spec.Result >= len(spec.Instructions)) {
+		spec.Control == nil && !noResult && (spec.Result < 0 || spec.Result >= len(spec.Instructions)) {
 		return invalidRule("program needs instructions and a Result in range")
 	}
-	if spec.Control == nil || spec.Result != -1 {
+	if spec.Control == nil && !noResult || spec.Control != nil && spec.Result != -1 {
 		if spec.Result < 0 || spec.Result >= len(spec.Instructions) || !variableValue(spec.Instructions[spec.Result]) {
 			return invalidRule("Result %d must produce a value", spec.Result)
 		}
@@ -226,7 +238,7 @@ func validateProgram(spec *Program, regionsOut *[]int, nativeOut *bool) error {
 			}
 		}
 	}
-	if spec.Control == nil && spec.Instructions[spec.Result].ValueType().Kind != ScalarKind {
+	if spec.Control == nil && !noResult && spec.Instructions[spec.Result].ValueType().Kind != ScalarKind {
 		return invalidAt(spec.Instructions, spec.Result, "program Result must be a scalar")
 	}
 	if err := validateStackAreas(spec.StackAreas); err != nil {
@@ -792,7 +804,11 @@ func validateProgram(spec *Program, regionsOut *[]int, nativeOut *bool) error {
 					return invalidAt(spec.Instructions, step.Selector, "step %d: switch selector must be a scalar of at most 64 bits or native", stepIndex)
 				}
 			}
-			if step.Term == TermBranch || step.Term == TermReturn {
+			if step.Term == TermReturn && noResult {
+				if step.Result != -1 || len(step.ResultParts) != 0 {
+					return invalidRule("step %d: a return of value %d does not match the 0 result words of Signature (a function without a result)", stepIndex, step.Result)
+				}
+			} else if step.Term == TermBranch || step.Term == TermReturn {
 				if !stepOperand(step.Result) || !variableValue(spec.Instructions[step.Result]) {
 					return invalidRule("step %d: Result %d must be a value defined before the segment's end", stepIndex, step.Result)
 				}
@@ -841,6 +857,9 @@ func validateProgram(spec *Program, regionsOut *[]int, nativeOut *bool) error {
 		firstResult, firstParts := -1, []int(nil)
 		for stepIndex, step := range control.Steps {
 			if step.IsLabel {
+				continue
+			}
+			if step.Term == TermReturn && noResult {
 				continue
 			}
 			if step.Term == TermReturn {

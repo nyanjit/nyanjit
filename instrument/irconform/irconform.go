@@ -105,6 +105,10 @@ func check(t testing.TB, target compile.Target, c Case, harden bool) {
 	if control := program.Control(); control != nil {
 		for _, step := range control.Steps {
 			if !step.IsLabel && step.Term == ir.TermReturn {
+				if step.Result < 0 {
+					// A function without a result returns no value.
+					break
+				}
 				result = program.Instructions()[step.Result]
 				if len(step.ResultParts) != 0 {
 					result.Type = ir.Type{Kind: ir.ScalarKind, Lanes: 1, LaneBits: 128}
@@ -112,7 +116,7 @@ func check(t testing.TB, target compile.Target, c Case, harden bool) {
 				break
 			}
 		}
-	} else {
+	} else if program.Result() >= 0 {
 		result = program.Instructions()[program.Result()]
 		if len(program.ResultParts()) != 0 {
 			result.Type = ir.Type{Kind: ir.ScalarKind, Lanes: 1, LaneBits: 128}

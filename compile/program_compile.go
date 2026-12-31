@@ -152,9 +152,10 @@ func preparedSource(source *ir.Program, sourceFacts *programFacts, promote bool,
 			return nil, nil, nil, nil, false, err
 		}
 	}
-	if snapshot.Control == nil && len(snapshot.ResultParts) == 0 && sourceStorePointers(snapshot) {
+	if snapshot.Control == nil && len(snapshot.ResultParts) == 0 && (sourceStorePointers(snapshot) || snapshot.Result == -1) {
 		// The control emitter places OpStorePointer's slow paths
-		// (store_pointer.go): a straight-line program becomes one block.
+		// (store_pointer.go), and returns no value from a function without
+		// a result (a void exit): a straight-line program becomes one block.
 		if snapshot, facts, err = switchSource(singleBlockProgram(snapshot)); err != nil {
 			return nil, nil, nil, nil, false, err
 		}
@@ -293,9 +294,14 @@ func sealedView(sealed *ir.SealedProgram, view *ir.Program) {
 // view that passes may seal again: its derived parameter words, which always
 // fit the IR, and its result words only when they list a kind other than
 // WordUnsigned, so a derived result list (the widest of returns that may
-// differ in width) is derived again rather than checked as listed.
+// differ in width) is derived again rather than checked as listed. The
+// empty Results of a function without a result stays listed: its returns,
+// or its straight-line Result, name no value (resultlessReturns).
 func viewSignature(sealed *ir.SealedProgram) abi.Signature {
 	sig := sealed.Signature()
+	if len(sig.Results) == 0 && resultlessReturns(sealed.Control(), sealed.Result()) {
+		return sig
+	}
 	for _, w := range sig.Results {
 		if w.Kind != abi.WordUnsigned {
 			return sig
@@ -303,6 +309,23 @@ func viewSignature(sealed *ir.SealedProgram) abi.Signature {
 	}
 	sig.Results = nil
 	return sig
+}
+
+// resultlessReturns reports whether a valid program of control and result
+// has no result: a straight-line Result or a return names no value (-1),
+// which validation allows only where Signature lists empty Results. A
+// function without a result and without a return (one that only tail
+// calls) is not told apart from one whose Results are derived as empty.
+func resultlessReturns(control *ir.Control, result int) bool {
+	if control == nil {
+		return result == -1
+	}
+	for _, step := range control.Steps {
+		if !step.IsLabel && step.Term == ir.TermReturn {
+			return step.Result == -1
+		}
+	}
+	return false
 }
 
 // derivedSignature returns p's entry Signature with a nil Results derived

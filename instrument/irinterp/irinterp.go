@@ -97,7 +97,9 @@ type Options struct {
 	Fault func(address uint64, bytes int, write bool) (faultAddress uint64, faulted bool)
 }
 
-// Result is a program's return value.
+// Result is a program's return value. A function without a result (its
+// Signature lists empty Results) returns a 64-bit 0 that is Unspecified,
+// since native callers receive one result word of unspecified value.
 type Result struct {
 	// Lo holds the result, zero-extended from its width. For a 128-bit
 	// result (ResultParts of two 64-bit values, which a Go-ABI function's
@@ -301,11 +303,11 @@ func (m *machine) countUses() {
 			}
 			if !step.IsLabel && step.Term == ir.TermSwitch {
 				m.uses[step.Selector]++
-			} else if !step.IsLabel && step.Term != ir.TermJump && step.Term != ir.TermTailCall && len(step.ResultParts) == 0 {
+			} else if !step.IsLabel && step.Term != ir.TermJump && step.Term != ir.TermTailCall && len(step.ResultParts) == 0 && step.Result >= 0 {
 				m.uses[step.Result]++
 			}
 		}
-	} else {
+	} else if m.program.Result() >= 0 {
 		m.uses[m.program.Result()]++
 		for _, id := range m.program.ResultParts() {
 			m.uses[id]++
@@ -451,6 +453,14 @@ func (m *machine) faults(i int) bool {
 
 func (m *machine) finish(result int, parts []int) error {
 	r := &m.result
+	if result < 0 && len(parts) == 0 {
+		// A function without a result (its Signature lists empty
+		// Results) returns 0. Natively the entry's one result word is
+		// unspecified, except on eBPF, which sets R0 to 0: any value
+		// matches.
+		r.Lo, r.Bits, r.Unspecified = 0, 64, true
+		return nil
+	}
 	if len(parts) > 2 || len(parts) == 2 && (width(&m.ops[parts[0]]) != 64 || width(&m.ops[parts[1]]) != 64) {
 		// Several results; a return of two 64-bit words is the 128-bit
 		// pair below.

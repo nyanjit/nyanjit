@@ -1996,7 +1996,10 @@ func (e *wasmEmitter) slotOffset(at uint64) {
 // a type index relocation (design section 3, "Calls"). Its results follow,
 // the further ones from the mCallResults after it. The call that ends a
 // TermTailCall block is return_call or return_call_indirect instead, of
-// the caller's results ("tail-call"), and has none to take.
+// the caller's results ("tail-call"), and has none to take; in a function
+// without a result whose callee returns a value it stays a call, whose
+// results are dropped before the return, since a
+// return_call needs the callee's results to be the caller's.
 func (e *wasmEmitter) emitCall(block, i int) (int, error) {
 	b := &e.blocks[block]
 	ins := b.program.Instructions
@@ -2010,6 +2013,13 @@ func (e *wasmEmitter) emitCall(block, i int) (int, error) {
 		return 0, fmt.Errorf("wasm: a call of %d arguments to a signature of %d: %w", len(in.Args)-1, len(sig.Params), ErrInvalidFunction)
 	}
 	tail := b.step.Term == ir.TermTailCall && b.calls[i] == len(b.segment.ops)-1
+	// voidTail: the tail call of a function without a result to a callee
+	// with results, which is no return_call (ir.TermTailCall: the callee's
+	// result is ignored).
+	voidTail := tail && len(e.results) == 0 && len(sig.Results) != 0
+	if voidTail {
+		tail = false
+	}
 	if tail {
 		sig.Results = e.results
 	}
@@ -2042,6 +2052,14 @@ func (e *wasmEmitter) emitCall(block, i int) (int, error) {
 		further++
 	}
 	if tail {
+		return further, nil
+	}
+	if voidTail {
+		for range sig.Results {
+			e.op(targetwasm.Drop)
+		}
+		e.leaveFrame()
+		e.op(targetwasm.Return)
 		return further, nil
 	}
 	// The results come off the stack last first.

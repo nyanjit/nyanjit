@@ -5,10 +5,12 @@ import (
 	"github.com/nyanjit/nyanjit/ir"
 )
 
-// termUsesResult reports when ControlStep.Result names a value.
-// In particular, jumps and tail calls may leave any ID in this field.
-func termUsesResult(term ir.ControlTerm) bool {
-	return term == ir.TermBranch || term == ir.TermReturn
+// termUsesResult reports when ControlStep.Result, result, names a value.
+// In particular, jumps and tail calls may leave any ID in this field, and a
+// return in a function without a result (Signature lists empty Results)
+// names none: its Result is -1.
+func termUsesResult(term ir.ControlTerm, result int) bool {
+	return (term == ir.TermBranch || term == ir.TermReturn) && result >= 0
 }
 
 // segmentArena backs the relocated copies controlSegment makes. The segments
@@ -55,6 +57,12 @@ func (b *loweringInput) controlSegment(step ir.ControlStep, predicate *ir.Predic
 			result = len(ops)
 			ops = append(ops, instruction{Op: opConst, Bits: 8})
 		}
+	}
+	if step.Term == ir.TermReturn && step.Result == -1 {
+		// A return in a function without a result names no value: the
+		// segment's result is a placeholder its void exit discards.
+		result = len(ops)
+		ops = append(ops, instruction{Op: opConst, Bits: 8})
 	}
 	if step.Term == ir.TermTailCall {
 		// The segment ends with an ordinary C call as its result; its exit
@@ -443,7 +451,7 @@ func lowerControlProgram(b *loweringInput, options compileOptions, kind emission
 			}
 			e.steps = append(e.steps, branch)
 		case ir.TermReturn:
-			e.steps = append(e.steps, emissionStep{kind: stepExit})
+			e.steps = append(e.steps, emissionStep{kind: stepExit, void: step.Result == -1})
 		case ir.TermTailCall:
 			e.steps = append(e.steps, emissionStep{kind: stepExit, tail: true})
 		case ir.TermSwitch:

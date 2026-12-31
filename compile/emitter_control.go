@@ -47,6 +47,9 @@ type emissionStep struct {
 	comparison     int64
 	// tail marks a stepExit that ends a TermTailCall segment (§9).
 	tail bool
+	// void marks a stepExit that returns no value, in a function without a
+	// result: its segment's result is a placeholder it discards.
+	void bool
 	// stepTable: the case labels, and the segment value that selects one;
 	// label is the default.
 	table    []ir.Label
@@ -816,6 +819,11 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 		if step.segment != nil && id+1 < len(e.steps) && e.steps[id+1].kind == stepJump &&
 			(len(e.steps[id+1].args) == 0 || target.RegisterBits() == 32 && !program.DirectExports && program.Values[program.Result].Words == 2) {
 			// A staged jump reads its exports, never the result pair.
+			program.DiscardResult = true
+		}
+		if id+1 < len(e.steps) && e.steps[id+1].kind == stepExit && e.steps[id+1].void {
+			// A void exit returns no value: nothing goes to the result
+			// registers.
 			program.DiscardResult = true
 		}
 		if err := reportControlEffects(&report, &hasCall, &program, options); err != nil {
@@ -2043,7 +2051,14 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				emitTailCallExit(stream, resources, entrySaveBase, frame, tailCallWords(target.Architecture(), previous.ops, previous.result), tailCallSymbol(stream, previous.ops, previous.result), target)
 				break
 			}
-			if wideReturn {
+			if step.void {
+				// No value to return: no result moves, except on eBPF,
+				// whose verifier rejects an exit that leaves R0 unset.
+				if target.Architecture() == "ebpf" {
+					stream.append(physicalInsn{Op: pConst, A: target.ResultRegister(), Imm: 0})
+					written[target.ResultRegister()] = true
+				}
+			} else if wideReturn {
 				if id == 0 || resultWordCounts[id-1] != 2 {
 					return emissionArtifact{}, abi.EmissionReport{}, ErrInvalidFunction
 				}
@@ -2095,7 +2110,7 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 				}
 				written[2] = true
 			}
-			if !wideReturn {
+			if !wideReturn && !step.void {
 				for _, move := range entryResultMoves(target, options, x87Slot) {
 					stream.append(move)
 				}
@@ -2305,7 +2320,26 @@ func (e *Emitter) lowerPass(options compileOptions, kind emissionKind) (emission
 	if splitManaged(&options) {
 		splitReport(&report)
 	}
+	if e.voidExits() {
+		// A function without a result lists no result register.
+		report.ResultRegisters, report.ResultLocations = []string{}, []abi.ValueLocation{}
+	}
 	return artifact, report, nil
+}
+
+// voidExits reports whether the steps return and every return is void: the
+// function has no result.
+func (e *Emitter) voidExits() bool {
+	exits := false
+	for _, step := range e.steps {
+		if step.kind == stepExit && !step.tail {
+			if !step.void {
+				return false
+			}
+			exits = true
+		}
+	}
+	return exits
 }
 
 // reportControlEffects records in report the calls and memory accesses of

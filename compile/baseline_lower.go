@@ -1098,7 +1098,15 @@ func (e *baselineEngine) terminate(b int32) error {
 	case ir.TermResume:
 		return e.resume(blk)
 	case ir.TermReturn:
-		if s, ok := e.arch.(baselineStackArch); ok {
+		if blk.result == noValue {
+			// A function without a result: nothing goes to the result
+			// registers, except on eBPF, whose verifier rejects an exit
+			// that leaves R0 unset.
+			e.resolveMoves()
+			if e.archID == archEBPF {
+				e.put(bPhys{k: pkConst, w: 64, a: e.m.results[0]})
+			}
+		} else if s, ok := e.arch.(baselineStackArch); ok {
 			if err := s.returnValue(e, blk); err != nil {
 				return err
 			}

@@ -1244,7 +1244,7 @@ func (s *baselineStackSource) stackBlock(b int, c *stackAddressCheck) (int, int)
 			for k, v := range parts {
 				c.returned(int(v), k)
 			}
-		} else {
+		} else if blk.result != noValue {
 			c.returned(int(blk.result), 0)
 		}
 	case ir.TermTailCall:

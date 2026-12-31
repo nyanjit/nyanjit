@@ -3567,3 +3567,13 @@ Design: `.agents/docs/darwin-arm64-port-design.md` (approved 2026-12-30). Stage 
 ## 2026-12-31 — nyanheft's Wasm report
 
 - [ ] The eBPF target at TierOptimized refuses `RotateLeftBy` and `RotateRightBy` on vectors, by a scalar or a vector count ("assembler does not support operation"); TierBaseline accepts them (nyanheft uses that). Not blocking.
+
+## 2026-12-31 — Entry functions without a result
+
+- [ ] nyancc to adopt the form: `Results()` of no words and `Return()` with no value for C `void` functions, instead of returning a constant 0 (on arm64 a `mov x0, #0` before 8,898 of 20,531 `ret`s in its Linux objects). Front-end change on nyancc's side.
+- [x] WebAssembly: a `TermTailCall` in a function without a result lowered as a `return_call` typed with the caller's (empty) results, so a callee that returns a value failed Wasm's type check. The user chose a call, a `drop` and a `return` (no real tail call there); done 2026-12-31, `TestWasmResultlessTailCall`.
+- [ ] A function without a result that never returns (it only tail calls) is lowered as one whose derived Results are empty: `compile.Lower`'s sealed view cannot tell the two apart (`viewSignature`, `resultlessReturns`), so its report lists the result register and Wasm gives it an i64 result.
+- [ ] `compile.Emitter` fragments always carry a value: `AppendProgram` accepts a program without a result, and `Emit`/`EmitAssembly` then return `ErrInvalidFunction` (386: `ErrBackendLimit`, "invalid or wide branch result"). Reject it in `AppendProgram`, or give `Exit` a void form (API decision).
+- [ ] The online control allocator (`NYANJIT_INTERNAL_ONLINE_ALLOCATION=1`) declines a void exit and the direct walk lowers the function; under the switch a void function can be longer than the same function returning 0 there (`TestResultlessListings` fails amd64 and 386 `ssa/branch` under the switch, besides the 26 tests that fail under it on base too).
+- [ ] Every program needs an instruction, so an empty `void f(void) {}` needs a placeholder (an unused `OpConst`) from the front end.
+- [ ] loong64 under QEMU 10: a `ContextGoManaged` C function that stores through its pointer parameter sometimes leaves no store, or fewer than its calls, in a fresh heap cell (base 671d2e8 too, returning 0: 1 to 3 failures in 2,160 subtest runs of `TestResultlessRun`'s functions with `-test.count 40`, always in the cell's first round, on the engine at either tier and on the SSA pipeline; the first `TestResultlessRun` run failed once that way). Other contexts and targets, and ppc64le at power8 and power10, did not show it. QEMU or code: unknown.

@@ -3190,7 +3190,9 @@ func (e *baselineEngine) nextUses(b int32) {
 			e.deferCompares(b)
 		}
 	case ir.TermReturn:
-		e.touch(blk.result, T)
+		if blk.result != noValue {
+			e.touch(blk.result, T)
+		}
 		for _, v := range e.returnParts(blk)[min(blk.nRes, 1):] {
 			e.touch(v, T)
 		}

@@ -42,7 +42,9 @@ type CodeOptions struct {
 	// sign-extended, whatever the code left above its width (a C entry's
 	// psABI may leave it extended otherwise). Func compares it with the Go
 	// function type. An empty
-	// Results is one 64-bit WordUnsigned result word. Results holds at most
+	// Results is one 64-bit WordUnsigned result word, of unspecified value
+	// when the entry has no result (an ir.Program Signature that lists
+	// empty Results, whose returns name no value). Results holds at most
 	// one word, the two 64-bit WordUnsigned words of a 128-bit C result on
 	// 64-bit hosts, or a Go entry's several results (which Call and
 	// CallPair refuse with ErrResultWidth; CallResults and Func return them).

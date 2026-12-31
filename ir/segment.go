@@ -46,7 +46,9 @@ type Segment struct {
 	// Program.ParameterTypes.
 	ParameterTypes []reflect.Type
 	// Signature is set on the first segment only, as for Program.Signature:
-	// the entry's parameter and result words, nil lists derived.
+	// the entry's parameter and result words, nil lists derived. Empty
+	// listed Results declare a function without a result, whose returns
+	// name no value (Step.Result -1).
 	Signature abi.Signature
 	// StackAreas declared in this segment. Their indices continue the
 	// table of earlier segments. List each area by the segment containing

@@ -488,7 +488,7 @@ func (e *baselineEngine) analyzeUses() error {
 				return err
 			}
 		}
-		if blk.term == ir.TermReturn || blk.term == ir.TermSwitch {
+		if blk.term == ir.TermSwitch || blk.term == ir.TermReturn && blk.result != noValue {
 			if err := use(blk.result, u, end); err != nil {
 				return err
 			}

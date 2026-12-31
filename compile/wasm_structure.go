@@ -207,7 +207,8 @@ func (e *wasmEmitter) emitBlock(x int, edge func(from int, out wasmEdge) error, 
 	case ir.TermSwitch:
 		return e.emitSwitch(x, edge, table)
 	case ir.TermTailCall:
-		// The body ends with the return_call (emitCall).
+		// The body ends with the return_call, or in a function without a
+		// result the call, its dropped results and the return (emitCall).
 		return nil
 	}
 	return wasmUnsupported("terminator %d", b.step.Term)

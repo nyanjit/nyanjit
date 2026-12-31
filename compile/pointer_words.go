@@ -46,10 +46,13 @@ func pointerWords(sig abi.Signature, result int) (args uint64, ptr bool) {
 	return args, result < len(sig.Results) && sig.Results[result].Kind == abi.WordPointer
 }
 
-// returnWords records the values a return returns, word by word.
+// returnWords records the values a return returns, word by word: none for
+// result -1, a return in a function without a result.
 func returnWords(c *stackAddressCheck, result int, parts []int) {
 	if len(parts) == 0 {
-		c.returned(result, 0)
+		if result >= 0 {
+			c.returned(result, 0)
+		}
 		return
 	}
 	for k, v := range parts {

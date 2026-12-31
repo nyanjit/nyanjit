@@ -279,7 +279,7 @@ func (l *vectorLegalizer) nativeMaskUses(id int, lane uint8) bool {
 	if c := l.source.Control; c != nil {
 		for _, step := range c.Steps {
 			if !step.IsLabel && (slices.Contains(step.Args, id) || slices.Contains(step.OtherArgs, id) || slices.Contains(step.Values, id) ||
-				termUsesResult(step.Term) && step.Result == id || step.Term == ir.TermSwitch && step.Selector == id) {
+				termUsesResult(step.Term, step.Result) && step.Result == id || step.Term == ir.TermSwitch && step.Selector == id) {
 				return false
 			}
 		}
