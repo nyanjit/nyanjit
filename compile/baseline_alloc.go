@@ -127,7 +127,7 @@ type baselineAllocState struct {
 	pwords      int
 	partIn      []uint64
 	partExposed []int32 // partLiveness's (block, part) pairs
-	// deadSets marks the entry block's Sets of pinned parts that nothing
+	// deadSets marks the current block's Sets of pinned parts that nothing
 	// reads, by record from the block's first (deadPinnedSets); partSeen is
 	// its scan's state.
 	deadSets, partSeen []uint64
@@ -2242,23 +2242,25 @@ func (e *baselineEngine) propagatePartWords(defs []uint64) {
 // register content nothing reads, so that setVar skips the move. Every Get
 // of the block reads the value a Set before it left, or the part's entry
 // content, as a copy (resolveVars), so the register is read only through
-// the part's content at the block's end: a Set is dead when a later Set of
-// the part follows in the block, or when it is the last and the part is not
-// live out. It runs for the entry block, whose declarations set every Var:
-// a Wasm local that every path writes before reading it loses its initial
-// zero. Part liveness must be known. A function with a Go call, which may
-// read Var homes, pins nothing (pinVars).
+// the part's content at the block's end, on each edge that leaves it (an
+// access ends its block, so its fault edge leaves from there too): a Set is
+// dead when a later Set of the part follows in the block, or when it is the
+// last and the part is not live out. In the entry block, whose declarations
+// set every Var, a Wasm local that every path writes before reading it
+// loses its initial zero; in a later block, so does a C temporary that only
+// passes a value on. Part liveness must be known. A function with a Go call,
+// which may read Var homes, pins nothing (pinVars).
 func (e *baselineEngine) deadPinnedSets(b int32) {
 	a := &e.alloc
 	a.deadSets = a.deadSets[:0]
-	if b != 0 || a.pinned == 0 || a.pwords == 0 {
+	blk := &e.blocks[b]
+	if !blk.vars || a.pinned == 0 || a.pwords == 0 {
 		return
 	}
-	blk := &e.blocks[b]
 	a.deadSets = growUint64(a.deadSets, (int(blk.end-blk.first)+63)/64)
 	a.partSeen = growUint64(a.partSeen, (len(e.partVar)+63)/64)
 	clear(a.deadSets)
-	clear(a.partSeen)
+	seen := false
 	for i := blk.end; i > blk.first; i-- {
 		r := &e.recs[i-1]
 		if r.op != ir.OpSet {
@@ -2267,6 +2269,10 @@ func (e *baselineEngine) deadPinnedSets(b int32) {
 		p := e.vars[r.x].part + int32(r.imm)
 		if e.vars[r.x].bits > 64 || e.pinAt(p, b) < 0 {
 			continue
+		}
+		if !seen {
+			clear(a.partSeen)
+			seen = true
 		}
 		w, bit := p/64, uint64(1)<<(p%64)
 		last := a.partSeen[w]&bit == 0
@@ -2279,13 +2285,13 @@ func (e *baselineEngine) deadPinnedSets(b int32) {
 }
 
 // deadSet reports whether deadPinnedSets marked record i, of the block
-// being lowered (deadSets is empty in every other block).
+// being lowered.
 func (e *baselineEngine) deadSet(i uint32) bool {
 	a := &e.alloc
 	if len(a.deadSets) == 0 {
 		return false
 	}
-	k := i - e.blocks[0].first
+	k := i - e.blocks[a.block].first
 	return a.deadSets[k/64]&(1<<(k%64)) != 0
 }
 
@@ -3669,6 +3675,29 @@ func (e *baselineEngine) fixState(t int32, args []uint32) {
 			reg = noReg
 			if free != 0 {
 				reg = int8(bits.TrailingZeros64(free))
+			}
+		}
+		if reg < 0 && a.varDirty[p] && e.isConst(c) && e.vars[e.partVar[p]].bits <= 64 && !late && !e.m.wide {
+			// A constant is in no register. In its home, this edge and every
+			// later one would store it and the block reload it: it takes a
+			// free register of its bank, leaving pinFree, which each edge
+			// fills. In a function that calls, only a callee-saved one: a
+			// call on the way would clobber another, so each edge would move
+			// the constant into it only for the call to store it. A Go call
+			// preserves none. The wide model (386) is left out: its 64-bit
+			// parts belong in the FP bank (defFP), which fpVotes does not
+			// say, and it never has more than pinFree registers free.
+			bank := bankGP
+			if a.fpVotes[p] > 0 {
+				bank = bankFP
+			}
+			if free := a.free & e.m.allocatable &^ a.pinned &^ taken & bankMask(bank); bits.OnesCount64(free) > pinFree && !e.hasGoCall {
+				if e.hasCall {
+					free &= e.m.saved
+				}
+				if free != 0 {
+					reg = int8(bits.TrailingZeros64(free))
+				}
 			}
 		}
 		if reg >= 0 && taken&regBit(reg) == 0 && a.pinned&regBit(reg) == 0 {

@@ -3642,3 +3642,59 @@ Design: `.agents/docs/darwin-arm64-port-design.md` (approved 2026-12-30). Stage 
 ## 2027-01-01 — nyanheft: Wasm locals of dead values
 
 - [ ] Wasm keeps a local for every value that crosses blocks for the whole function, though few are alive at once: in python's largest function through nyanheft's `aot.Units` (8,036 locals), 8,009 are written once and read 1-3 times, median 37 instructions later, and at most about 8 are alive at once in linear order. Reproducers, importing only nyanjit, in `.agents-workspace/tmp/wasm-dead-locals/` (from nyanheft, 2984c0e): (1) constants(n), an integer constant used after a branch is an `f64.const` in an f64 local read once through `i64.reinterpret_f64` (2 locals per call; why it gets the f64 type is unknown, and looks like a bug of its own); (2) copies(n), each round's copies of three Vars are dead before the next round's, but each takes 3 new locals (6 would do for any n). Locals: constants 6/22/202 and copies 9/33/303 at n = 2/10/100. Reusing a local once its value is dead (the pinned locals of 2984c0e included) would cover both.
+
+## 2026-12-31 — Constant entries and dead pinned Sets (nyancc kernel findings)
+
+- **Re-measure on nyancc's kernel corpus.** The landed rule for constant entries is
+  not nyancc's trial: in a function that calls, a constant takes only a free
+  callee-saved register. nyancc's 630-file text and executed-instruction
+  numbers were for the trial (any free register), which grew SQLite's text by
+  1,640 bytes where the final rule shrinks it by 1,200. enqueue_task_fair's
+  growth (+8 instructions) is unconfirmed under the final rule.
+- **A constant entry competes for callee-saved registers.** In SQLite,
+  sqlite3Insert grows 72 bytes (+32 loads, -16 stores): the constant's
+  callee-saved register is one that a value live across calls would have
+  taken (arm64 leaves one callee-saved register, then memory, for those).
+  A rule that weighs the part's reads after the join against the values
+  live across calls could avoid it; nothing in fixState knows those weights.
+- **A callee-saved register the function did not save before costs a
+  save and a restore.** Most rows that grow under the constant-entry rule
+  on amd64 that we inspected (rand seed 81748: frame 56 -> 72 bytes) gain
+  a prologue save; taking only callee-saved registers already in `a.used`
+  first, or charging the save, may avoid it. Unmeasured.
+- **amd64 loses LEA folds next to a constant entry** (scope seed 24537:
+  -6 `lea`, +23 `mov`, +6 `add` in skip mode): the constant now in a
+  register no longer folds as an immediate into the dead-flag LEA.
+- **The join's register is the lowest free one, not the one its reader
+  wants.** b1 ends `movz X1, #0x1; mov X0, X1; ret`: a join that returns the
+  part could take the result register (as def's return hint does for
+  values), saving the move on every path.
+- **An edge that enters a part both in a register and in its home
+  materializes a constant twice** (`movz X3, ...; movz X16, ...; str X16`)
+  instead of storing the register it just set (edge move scheduling).
+  Seen in varfuzz seed 539 with nyancc's trial rule, through the clean
+  entry of a calling loop; the final rule gives a constant no caller-saved
+  register there, but the loop-entry path of fixState (parts a call-free
+  loop reads and never sets enter stored) can still do it. Unmeasured.
+- **def's hint for a dead Set's value.** def still hints a pinned register
+  for a value whose next use is a dead Set outside the entry block (only the
+  entry block with shared pins drops the hint). The value then lands in the
+  pin, which is harmless (the part owns its pin wherever it is set) but can
+  displace the part's entry content when that is still read later in the
+  block. No listing in the differential showed a cost; unmeasured.
+- **deadPinnedSets scans every block with Var accesses** under
+  SkipDeadVarInitializers: +1.2-1.9% instructions in Lower on a synthetic
+  of 200 blocks each setting pinned Vars, +0.1-0.2% on instrument/workload.
+  A per-block "sets a pinned part" bit from the analysis pass would skip
+  blocks that only read Vars.
+- **The loop-reads path of fixState takes the GP bank unless fpVotes says
+  FP**, as the constant-entry rule did before its wide-model guard: on 386
+  a 64-bit part belongs in the FP bank (`defFP`). It cannot fire on 386
+  today (never more than pinFree registers free); using `defFP` for the
+  bank, or the same guard, would remove the trap.
+- **The 386 scenariofuzz suite runs past an hour under QEMU** on base as
+  well: TestFrameTableOracle and TestFrameTableOracleSSA compile the whole
+  corpus for six targets inside the emulated process (about 90 s
+  natively). QEMU gates should run them with `FRAMEORACLE_ARCH` limited, or
+  skip them under emulation; a killed TestFrameTableOracleSSA's child,
+  started through binfmt, can outlive it.

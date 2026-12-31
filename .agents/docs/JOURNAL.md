@@ -17743,3 +17743,252 @@ The AES intrinsics and the baseline engine's native carryless multiplication wer
 - **Independent review:** no wrong code, encoding, register use, crash or missing refusal. Adversarial programs at both tiers, sealed and bound, against irinterp: AES and SHA results held across a C call to a leaf that clobbers every caller-saved register, 30 AES results live across a call, 32 extra live vectors between AESE and AESMC, the state reused after destructive operations, a dead key taking the destination, lane access between crypto operations, results across a label and through a Var, a Var Set between producer and consumer, loops with calls, AES mixed with carryless products. Carryless selectors 00/01/10/11 at 2, 4 and 6 lanes with aliased operands, on arm64 profiles with and without pmull and on amd64 under QEMU at v1 to v3 with and without pclmulqdq; the amd64 XMM0 guard and arm64's V31 are scratch registers the allocator never assigns. Refusals are `ErrUnsupported` and never `ErrInvalidFunction`, also dead, unreachable or in non-final blocks.
 - **Fixed before landing:** the AES execution and Stream chain tests failed under `NYANJIT_INTERNAL_OPTIMIZED=ssa` at TierOptimized (the SSA pipeline has no AES lowering and refuses, which is right); they now skip that tier there. The docs/simd-design.md claims about labeled and Var programs overstated: a bound TierBaseline Builder keeps lanes in general registers, and with hardening or the allocation checker TierOptimized falls back to the SSA pipeline; and straight-line carryless code at TierOptimized goes through the SSA pipeline, not the engine (`engineVectorCandidate` counts no 64-bit-lane intrinsic), with the same instructions.
 - **Gates on the merge:** untagged and with `-tags nyanjit_crypto`: root, compile, builder, integration, ir, opt, instrument, backend (18 packages), vet (host and 386), and the alloc-check builds.
+
+## 2026-12-31 — Baseline engine: constants enter joins in registers, dead pinned Sets in every block
+
+nyancc reported two findings from profiling the Linux kernel it builds at
+`-O2` (TierOptimized, which lowers through the baseline engine), with
+trial fixes in its own scratch copy. The user approved building and
+verifying both. Both are in `compile/baseline_alloc.go`; base 9d3eb2e,
+rebased onto ebd6e57 without conflicts (hunk offsets of 5 lines only).
+
+**Finding 1: a constant Var part gets no register at a join.**
+`int b1(int c) { int r = 0; if (c) r = 1; return r; }` lowered to a
+frame, `str xzr`, `movz x16, #1; str x16` and a load before `ret`. Cause:
+`fixState` fixes a block's entry state at its first arriving edge from
+where each part is, and lists a part (the `forEachEndPart` callback) only
+if `a.vs[varCur[p]].reg >= 0`. On b1's first edge, the branch around the
+Set, r's content is its constant initializer, which is in no register, so
+r enters the join in its home: that edge and every later one store it,
+and the join loads it.
+
+Rule: a dirty part of at most 64 bits whose content is a constant takes a
+free register of its bank (`fpVotes`) at the first edge, while more than
+`pinFree` are free, unless the edge is late; the register then passes the
+existing checks of a part that has one (`late`/`header`/`callJoin`), and
+each edge materializes its constant there (`edge`'s `addMove`, no new
+move code). In a function that calls, only a free callee-saved register
+qualifies; in one with a Go call (or a managed context, whose C calls are
+bridged Go calls), none: a Go call preserves no register.
+
+nyancc's trial took any free register. On SQLite (nyancc at ebd6e57,
+3.54.1 amalgamation, arm64 `-O2`), text 973,058 bytes on the base, 974,698
+with the trial (+1,640; 119 functions grew by 3,348 bytes), 971,858 with
+the final rule (-1,200; 146 shrank by 2,088, 66 grew by 780), and 971,762
+with both fixes (-1,296). The trial's growth: in a function that calls,
+the lowest free register is a caller-saved one (often X0); the next call
+clobbers it, so the part is stored before the call, and the joins after
+calls expect it in a callee-saved register, so every path gains a move
+(sqlite3_db_status64: `mov x27, x0` on each switch case, +76 bytes).
+Whether nyancc's enqueue_task_fair (+8 instructions) grew for this reason
+is unchecked: the kernel build was not available here.
+
+Alternatives, measured as net instructions saved in the changed rows of
+the listing differential (9d3eb2e, opt tier, varfuzz 0-600 unless noted;
+the trial saved 16,144 and grew 638 rows by 2,976): requiring
+`partReadFirst` (its masks are valid only with calls or late entries; b1
+then kept its home); requiring part liveness, `a.pwords != 0` (rand 0-1000:
+519 instead of the trial's 2,655); keeping out of every loop with calls
+(14,485, more growth than the next); keeping out of a calling loop that
+never sets the part, which enters it clean (16,164 and 633 rows, subsumed
+by the callee-saved rule); skipping Go-call functions whose target block
+calls (15,813). On SQLite, which has the C functions with calls that the
+generators lack: with calls, read-first required (-464 bytes), callee-saved
+or else read-first (-1,016), callee-saved only (-1,200, kept). The Go-call
+exclusion came from the final differential: before it, the managed C
+configuration (whose calls are Go calls) changed 9,740 varfuzz rows, 2,548
+of them growing (+11,174); after it 558 rows, 12 growing (+12).
+
+Remaining growth (SQLite): a constant's callee-saved register is one a
+value live across calls would have taken (sqlite3Insert +72 bytes: +32
+loads, -16 stores); a join that returns the part keeps it in the lowest
+free register, so b1 ends `mov X0, X1; ret`.
+
+**Finding 2: dead Sets of pinned parts were dropped in the entry block
+only.** `deadPinnedSets` returned for `b != 0`. History: 7db41f6
+(2026-12-04, wao's dead initial zeros) wrote it for the entry block,
+"whose declarations set every Var", and its planted fault "deadSet
+consulted in any block" was equivalent only because deadSets was empty
+elsewhere; 2026-12-06 put it behind `SkipDeadVarInitializers`; 84a9b06
+(2026-12-16) excluded the entry block's dead Sets from pin spans
+(`shareEntry`) and guards `def`'s hint for block 0 only. Nothing recorded
+a safety reason. The rule's own argument holds in any block: every Get
+reads a Set's value or the entry content as a copy (`resolveVars`), so
+the register is read only through the part's content at the block's end,
+on its edges, and part liveness (`partLiveOut`) covers every successor:
+branch arms, switch cases, back edges and an access's fault edge (an
+access ends its block). Calls cannot read Var homes (a Go call pins
+nothing; Vars have no address; memory locals are stack areas), and a
+checkpointing function pins nothing. Pin sharing stays sound: pin spans
+include every block that sets a part (`partSpans`, `pinBlockSets`), so a
+dead Set outside block 0 writes only its own part's register.
+
+Change: the scan runs for every block with Var accesses (`blk.vars`),
+`deadSet` indexes from the current block, and `partSeen` is cleared only
+in a block that sets a pinned part. On READ_ONCE's shape (`depth` above)
+both `mov X11, X13` and `mov X10, X12` go. SQLite: -96 bytes in 3
+functions (sqlite3VdbeExec -64); nyancc's kernel measurement was larger
+(READ_ONCE and rcu_dereference are common there).
+
+**Tests:**
+- `TestBaselineConstantEntryListing` (arm64, both tiers): b1's exact
+  listing, six instructions, no frame. 2 failures (one per tier) without
+  fix 1.
+- `TestBaselineDeadSetListing` (arm64, both tiers): `depth`'s exact
+  listing, nyancc's lowering mirrored from its IR (each READ sets v, then
+  a temporary from v). 2 failures without fix 2.
+- `TestBaselineConstantEntryRun`: 400 generated programs, both tiers,
+  with and without `SkipDeadVarInitializers`, against irinterp (which
+  models the callee): constants per arm of diamonds and if-else chains,
+  loops entered from outside (with and without calls, the part read only
+  after the loop or in it), 32- and 64-bit, FP and 128-bit vector Vars,
+  24-36 Vars for pressure, calls between a Set and a join.
+- `TestBaselineDeadSetRun`: 400 generated programs, the same matrix,
+  pinned Vars in a loop set twice in a block with a Get between, read on
+  one arm (either) and set on the other, read only through the back edge,
+  set around calls, stored to a stack local whose address a callee reads,
+  set and overwritten on every path of the next block.
+- `TestBaselineDeadSetFaultEdge`: a pinned Var set (a copy of another,
+  so the Set is a move) before an access and again after it; only the
+  fault edge reads the first value. Real faults through the test fault
+  handler, against irinterp's fault model.
+- Natively 1,600 configurations each; under QEMU the same on amd64, 386,
+  riscv64, loong64, ppc64le (power10 and power8).
+
+**Planted faults** (on 9d3eb2e with the fixes, one at a time, arm64;
+counts of failing programs of 400, or Errorf lines; the fix-1 rows on
+`taken`, pinned registers, `a.free`, `stored`, width and bank were run
+with the trial rule, whose guards the final rule keeps):
+
+| Fault | Result |
+|---|---|
+| Fix 2: the last Set dead regardless of live-out (outside block 0) | caught: DeadSetRun 300, ConstantEntryRun 247, FaultEdge 8, DeadSetListing |
+| Fix 2: live-out from the first successor only | caught: DeadSetRun 24, ConstantEntryRun 2, FaultEdge 8 (before the generator varied which arm reads: DeadSetRun 0) |
+| Fix 2: an access's block ignores its fault edge | caught: FaultEdge 8 only (with a computed value the Set was no move, and the fault was equivalent: the value was defined in the pin) |
+| Fix 1: an edge does not materialize the constant into the entry register | caught: ConstantEntryRun 276 (0 with fix 1 off: the generator reaches the new entries) |
+| Fix 1: any free register with calls (nyancc's trial), or with Go calls | equivalent (code size only) |
+| Fix 1: ignore `taken`, take a pinned register, ignore `a.free` | equivalent for results: the existing `taken`/`pinned` check after the rule rejects the first two; listing only |
+| Fix 1: claim the home valid (`stored`) | equivalent: `edge` then stores the constant to the home too; listing only |
+| Fix 1: allow parts wider than 64 bits, or the GP bank for FP parts | not caught: no 128-bit constant content reached the rule; FP constants move between banks |
+
+**Listing differential** (ebd6e57 against ebd6e57 + fix 1 and + both,
+reviewer harness of the xzr round, all six targets, 19 configurations per
+target; a copy of the harness adds `ZZDIFF_SKIP=1`, which sets
+`SkipDeadVarInitializers` on every configuration, since fix 2 acts only
+with it and nyancc and wao set it). Seeds: work 0-350, rand 80000-90000,
+varfuzz 36000-42000, scope 24000-26000, pscope 55000-57000; rows 31,850,
+910,000, 546,000, 182,000 and 167,510 per pass. Instructions are counted
+in the changed rows' listings (native byte rows excluded); "grew" is rows
+whose listing is longer.
+
+| Pass | Tier | Gen | Rows changed | Net instructions saved | Rows grew (+instructions) |
+|---|---|---|---|---|---|
+| default, fix 1 | opt | rand | 3,612 | 9,577 | 44 (+81), all amd64 |
+| default, fix 1 | opt | varfuzz | 11,635 | 38,331 | 558 (+1,152) |
+| default, fix 1 | baseline | rand | 4,259 | 11,412 | 46 (+83) |
+| default, fix 1 | baseline | varfuzz | 11,629 | 38,340 | 553 (+1,136) |
+| skip, fix 1 | opt | rand | 7,449 | 16,333 | 1,047 (+2,027) |
+| skip, fix 1 | opt | varfuzz | 72,651 | 312,826 | 765 (+1,480) |
+| skip, fix 1 | opt | scope | 29,565 | 194,581 | 1,503 (+5,535) |
+| skip, fix 1 | opt | pscope | 1,685 | 4,739 | 184 (+420) |
+| skip, fix 1 | baseline | rand | 8,941 | 19,396 | 1,230 (+2,440) |
+| skip, fix 1 | baseline | varfuzz | 72,571 | 311,979 | 760 (+1,447) |
+| skip, fix 2 | opt | rand | 103,027 | 510,939 | 41 (+87) |
+| skip, fix 2 | opt | varfuzz | 231,260 | 1,181,308 | 307 (+694) |
+| skip, fix 2 | opt | scope | 126,145 | 1,254,304 | 0 |
+| skip, fix 2 | opt | pscope | 1,140 | 1,895 | 17 (+25) |
+| skip, fix 2 | baseline | rand | 131,497 | 659,991 | 41 (+82) |
+| skip, fix 2 | baseline | varfuzz | 231,251 | 1,186,685 | 289 (+482) |
+| skip, fix 2 | baseline | scope | 126,217 | 1,257,065 | 0 |
+| skip, fix 2 | baseline | pscope | 19,558 | 83,486 | 20 (+31) |
+
+work changes in no pass; scope and pscope change nowhere without the
+option (constants there are stored by their declarations). Fix 2 is off
+without the option by construction (`skipInit` gates `deadPinnedSets` and
+`setVar`). Over the changed rows fix 1 saves 1.3% of the instructions
+(default, opt, varfuzz) and fix 2 1.7% (skip, opt, varfuzz). Neither tier is
+meant to stay identical: both lower through the same engine. 386 changes
+little: fix 1 never fires there in these passes (more than pinFree free
+registers are rare), and fix 2's 386 rows barely change length (opt,
+rand: 7,196 rows, net 6 saved; varfuzz: 19,832 rows, net 182).
+
+Rows that grow under fix 1 take a callee-saved register the function did
+not save before (amd64 rand 81748: frame 56 -> 72 bytes and a save and
+restore more), or, on amd64, lose dead-flag LEA folds (scope 24537 in skip
+mode: -6 `lea`, +23 `mov`, +6 `add`); SQLite's sqlite3Insert (above)
+shows the third kind, a value live across calls displaced to memory.
+Under fix 2, 17-307 rows per pass grow by 1-7 instructions; they were not
+analyzed further (the largest, rand 81905 arm64 C/Plat128 +7, grows its
+frame from 32 to 128 bytes).
+
+OK<->ERR flips: all are the 128-byte stack configuration
+(`C/Plat128`, "call frame N exceeds the 128 bytes"), plus one row: default
+mode 14 ERR->OK and 2 OK->ERR at opt, 24 and 3 at baseline (frames shrink
+or grow by a slot or a register save); skip mode fix 1 155 (opt) and 240
+(baseline) ERR->OK, fix 2 196 and 301 ERR->OK, none OK->ERR. Error text
+changes (172 default, 2,917 and 1,756 skip, baseline only) are the frame
+sizes in the same message. The one other row: rand 81905 amd64 C/Plat128
+in skip mode was "FMA at value 51 is unavailable" before fix 2 and lowers
+after it: the FMA's only use was a dead Set, so the value is dead and never
+lowered, as dead pure values already are.
+
+Poison build of both: identical (ignoring error text) to the normal build
+on 895,600 rows (default and skip, opt: rand 80000-82500, varfuzz
+36000-37500, pscope 55000-56000).
+
+**Compile cost** (a benchmark process running Lower 100-1,500 times for
+the arm64 target, instructions retired, min of 7 alternating runs of
+ebd6e57, + fix 1 and + both on core 5, GOMAXPROCS=1; core 5 was shared with other
+projects' jobs, so task-clock, within 0.5%, is not reported as a result):
+fix 1 within +0.4% everywhere; fix 2, which runs only with
+`SkipDeadVarInitializers`, +0.1-0.2% on `instrument/workload` (all
+workloads at size 24, both tiers) and +1.2-1.9% on synthetic functions of
+200 and 2,000 blocks each setting pinned Vars; without the option +0.0%.
+
+**Gates** (ebd6e57 + both, final code): root, compile, builder, integration, ir, opt,
+instrument; backend (18 packages); vet on all six targets (root and
+backend); the allocation-checker and poison builds of compile;
+compile/scenariofuzz and compile/varfuzz. QEMU (QEMU 10, run.sh): the new tests on amd64, 386,
+riscv64, loong64 and ppc64le (power10 and power8), 1,600 configurations
+each; the full compile suite on amd64 and 386. amd64 failed only
+TestEBPFInterpreterCopy, which reads a source file relative to the package
+directory and passes when run from it; 386 failed
+TestAllocationCheckerDisabledProgramLayout, TestEBPFRegionRefusals,
+TestEBPFRegionShapes and TestEBPFShapes, which fail the same way on
+ebd6e57 itself (rerun on a 386 binary of ebd6e57 with the new tests), and
+TestEBPFInterpreterCopy as on amd64. compile/varfuzz and
+compile/scenariofuzz under QEMU on amd64 pass; on 386 varfuzz fails
+TestEBPFRBPF, TestEBPFIntegerSweep and TestEBPFIntegerSweepSSA with the
+same counts as ebd6e57's own 386 binary (6 of 400 per sweep, 4-5 of 300
+per rbpf configuration with calls); scenariofuzz on 386 was still running at hand-off.
+
+**nyancc at ebd6e57 + both:** b1 and depth compile to the listings above
+(`ubfx; mov x1,#0; cbz; mov x1,#1; mov x0,x1; ret`, and the loop without
+either move). Not committed; nyancc's kernel numbers should be remeasured
+with the final rule.
+
+**Independent review (before landing, on 88f0002).** No correctness bug.
+An adversarial generator (Var kinds of every bank, FP-voted integer
+constants, per-arm constants in diamonds, chains and switches, loops
+entered from outside with a second back edge carrying another constant,
+two OnFault loads sharing a handler with different constants, calls
+between a Set and its join, tail exits, dead Sets in later blocks, up to
+30 Vars; each function called from an optimized C caller keeping 14
+integer and 6 FP values live across it) ran about 1.1 million
+configurations at both tiers, with and without SkipDeadVarInitializers and
+Harden, against irinterp: 0 failures natively on arm64 (also with the
+allocation checker) and over 1,500 seeds each under QEMU for amd64, 386,
+riscv64, loong64 and ppc64le. Marking half the live-out last Sets dead
+failed 370 of 2,400 configurations, so the harness sees broken dead-Set
+marking. Removing the callee-saved-only restriction failed nothing: it is
+a cost choice, not a correctness one. One latent trap: the rule took the
+GP bank unless fpVotes said FP, but on the wide model (386) a 64-bit part
+belongs in the FP bank (`defFP`). It never fired on 386 (at most 4 GP and
+5 XMM registers free, never more than pinFree; 0 hits over 12,000
+configurations), and the landing excludes the wide model outright. The
+386 scenariofuzz run that hit its hour in the authors' run behaves the
+same on base: TestFrameTableOracle and TestFrameTableOracleSSA compile the
+whole corpus for six targets inside the emulated process and pass 1,400 s
+each on both, at the same point (a timed subset: base 679.7 s, tree
+677.2 s). varfuzz on 386 fails the same three eBPF oracle tests with
+identical seed lists on base and tree.
