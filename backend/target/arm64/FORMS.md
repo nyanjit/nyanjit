@@ -698,7 +698,7 @@ release store is the same `STLR`. An acquire load is `LDAPR{B,H}` when
 `WithCPU` selects a profile with `lrcpc` (FEAT_LRCPC), and `LDAR{B,H}`
 otherwise (`CPU=lrcpc` in an example selects that profile). A
 store reads no A. B, C and D are GP registers 0..30 other than X16 and X17,
-and A, where it is written, differs from every input.
+but a store's C may be 31, XZR (WZR), which stores zero; and A, where it is written, differs from every input.
 
 Without an LSE CPU profile the assembler emits the ARMv8.0 forms below. Loads are
 `LDAR{B,H}` and stores `STLR{B,H}`. A read-modify-write is an exclusive loop:
@@ -759,7 +759,7 @@ queries remain conservative for an LSE encoder.
 | `OpAtomic` | `A=6 B=4 C=5 D=6 Bits=32 Arith=OpAtomicCompareSwap` | rejected | A must differ from the replacement. |
 | `OpAtomic` | `A=3 B=16 Bits=64 Arith=OpAtomicLoad` | rejected | X16 and X17 are the loop temporaries. |
 | `OpAtomic` | `A=3 B=4 C=17 Bits=64 Arith=OpAtomicSwap` | rejected | |
-| `OpAtomic` | `B=4 C=31 Bits=64 Arith=OpAtomicStore` | rejected | Register 31 is not an operand. |
+| `OpAtomic` | `B=4 C=31 Bits=64 Arith=OpAtomicStore` | 4 | `STLR XZR, [X4]`: register 31 in a store's C is XZR (WZR), a store of zero. |
 
 
 ### LSE CPU-profile forms

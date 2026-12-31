@@ -77,7 +77,6 @@ func TestAtomicRejects(t *testing.T) {
 		{Op: machine.OpAtomic, Arithmetic: op.OpAtomicCompareSwap, Bits: 32, A: 6, B: 4, C: 5, D: 6},
 		{Op: machine.OpAtomic, Arithmetic: op.OpAtomicLoad, Bits: 64, A: 3, B: 16},
 		{Op: machine.OpAtomic, Arithmetic: op.OpAtomicSwap, Bits: 64, A: 17, B: 4, C: 5},
-		{Op: machine.OpAtomic, Arithmetic: op.OpAtomicStore, Bits: 64, B: 4, C: 31},
 		{Op: machine.OpAtomic, Arithmetic: op.OpAtomicLoad, Bits: 64, A: 3, B: backend.VectorRegister(1)},
 		{Op: machine.OpAtomic, Arithmetic: op.OpAtomicLoad, Bits: 64, A: 3, B: 4, ByteOrder: op.ByteOrderBigEndian},
 	}
@@ -88,6 +87,14 @@ func TestAtomicRejects(t *testing.T) {
 			if err := machine.Visit(ins, b); err == nil || atomicSize(ins, lse) != 0 {
 				t.Errorf("lse=%v %+v assembled", lse, ins)
 			}
+		}
+	}
+	// A store of register 31 stores XZR.
+	for _, w := range []uint8{8, 16, 32, 64} {
+		zero := machine.Instruction{Op: machine.OpAtomic, Arithmetic: op.OpAtomicStore, Bits: w, B: 4, C: 31}
+		b := NewByteAssembler(abi.StackPlatform, 0)
+		if err := machine.Visit(zero, b); err != nil || PhysicalSize(zero, abi.StackPlatform, 0) != 4 || b.Bytes()[0]&31 != 31 {
+			t.Errorf("%d-bit store of XZR: %v", w, err)
 		}
 	}
 	// A store reads no destination, so A may name an input.

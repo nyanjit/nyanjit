@@ -52,6 +52,8 @@ func TestARM64ZeroStoreRun(t *testing.T) {
 		zero(48, 8)
 		zero(56, 8)
 		zero(64, 4)
+		zero(72, 8)
+		zero(80, 4)
 		copy(want[40:48], []byte{5, 0, 0, 0, 0, 0, 0, 0})
 		if *data != want {
 			t.Errorf("tier %v:\n got %x\nwant %x", tier, data[:], want[:])

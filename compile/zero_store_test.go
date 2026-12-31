@@ -42,6 +42,9 @@ func zeroStoreProgram() *ir.Program {
 	// Big-endian zeros at p+56 and p+64.
 	at(ir.Instruction{Op: ir.OpStore64, Bits: 64, A: offset(56), B: z64, ByteOrder: ir.ByteOrderBigEndian})
 	at(ir.Instruction{Op: ir.OpStore32, Bits: 32, A: offset(64), B: z32, ByteOrder: ir.ByteOrderBigEndian})
+	// Release stores of zero at p+72 and p+80.
+	at(ir.Instruction{Op: ir.OpAtomicStore, Bits: 64, A: offset(72), B: z64, Imm: uint64(ir.MemoryOrderRelease)})
+	at(ir.Instruction{Op: ir.OpAtomicStore, Bits: 32, A: offset(80), B: z32, Imm: uint64(ir.MemoryOrderRelease)})
 	// Not a zero: 5 at p+40.
 	at(ir.Instruction{Op: ir.OpStore64, Bits: 64, A: offset(40), B: at(ir.Instruction{Op: ir.OpConst, Bits: 64, Imm: 5})})
 	return &ir.Program{Instructions: ops, Result: z64}
@@ -61,6 +64,7 @@ func TestARM64ZeroStoreListing(t *testing.T) {
 		want := []string{
 			`str XZR, \[X0\]`, `str WZR, \[X0, #8\]`, `strh WZR, \[X0, #12\]`, `strb WZR, \[X0, #14\]`,
 			`stur XZR, \[X0, #17\]`, `strb WZR, \[X0, X1\]`, `str XZR, \[X0, #48\]`, `str X\d+, \[X0, #40\]`,
+			`stlr XZR, \[X\d+\]`, `stlr WZR, \[X\d+\]`,
 		}
 		if tier == compile.TierOptimized {
 			want = append(want, `str XZR, \[X0, X1, lsl #3\]`, `str WZR, \[X0, X1, lsl #2\]`, `strh WZR, \[X0, X1, lsl #1\]`)

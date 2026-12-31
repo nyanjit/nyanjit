@@ -185,6 +185,9 @@ func (arm64BaselineArch) foldable(r *bRec, k int, imm uint64) bool {
 		// STR, STRH and STRB store XZR for a zero (arm64ZR). A big-endian
 		// store reverses or shifts its data in a register first.
 		return imm == 0 && (r.op == ir.OpStore8 || op.ByteOrder(r.ord) != op.ByteOrderBigEndian)
+	case ir.OpAtomicStore:
+		// STLR stores XZR as well.
+		return imm == 0
 	case ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor:
 		return (targetarm64.Policy{}).CanBinaryImmediate(r.op, arm64OpWidth(r.bits), imm)
 	case ir.OpMul:
@@ -255,6 +258,9 @@ func (x arm64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]in
 		e.alloc.used |= regBit(e.m.scratchFP)
 	}
 	if r.op >= ir.OpAtomicLoad && r.op <= ir.OpFence {
+		if r.op == ir.OpAtomicStore && src[1] == noReg {
+			src[1] = arm64ZR // a folded zero (foldable)
+		}
 		e.lowerAtomic(r, dst, src, 0, false)
 		return nil
 	}

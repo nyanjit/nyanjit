@@ -31,7 +31,8 @@ func atomicReadsC(operation op.Opcode) bool { return operation != op.OpAtomicLoa
 func atomicReadsD(operation op.Opcode) bool { return operation == op.OpAtomicCompareSwap }
 
 // validAtomic checks an OpAtomic: GP registers below 31, none of them X16 or
-// X17, and a destination distinct from every input it outlives.
+// X17, but for a store's C, which may be XZR (31), and a destination
+// distinct from every input it outlives.
 func validAtomic(ins *machine.Instruction) bool {
 	clearUnused(ins)
 	if ins.Op != machine.OpAtomic || !validWidth(ins.Bits) || !atomicOrder(ins.Arithmetic, ins.Imm) ||
@@ -40,13 +41,18 @@ func validAtomic(ins *machine.Instruction) bool {
 	}
 	usable := func(r backend.Register) bool { return validRegister(xn, uint32(r)) && r != 16 && r != 17 }
 	o := ins.Arithmetic
-	if !usable(ins.B) || atomicReadsC(o) && !usable(ins.C) || atomicReadsD(o) && !usable(ins.D) {
+	if !usable(ins.B) || atomicReadsC(o) && !usable(ins.C) && !atomicStoresZero(ins) || atomicReadsD(o) && !usable(ins.D) {
 		return false
 	}
 	if o == op.OpAtomicStore {
 		return true
 	}
 	return usable(ins.A) && ins.A != ins.B && (!atomicReadsC(o) || ins.A != ins.C) && (!atomicReadsD(o) || ins.A != ins.D)
+}
+
+// atomicStoresZero reports a store of XZR: register 31 in C.
+func atomicStoresZero(ins *machine.Instruction) bool {
+	return ins.Arithmetic == op.OpAtomicStore && ins.C == overlaidGPRegister
 }
 
 // atomicOrder reports whether atomic operation o takes the op.MemoryOrder
@@ -211,7 +217,7 @@ func atomicSize(ins machine.Instruction, lse bool) int {
 
 // Atomic implements OpAtomic.
 func (e *ByteAssembler) Atomic(ins machine.Instruction) error {
-	if ins.Arithmetic != op.OpAtomicStore && !e.requireRegister(xn, uint32(ins.A)) || !e.requireRegister(xn, uint32(ins.B)) || atomicReadsC(ins.Arithmetic) && !e.requireRegister(xn, uint32(ins.C)) || atomicReadsD(ins.Arithmetic) && !e.requireRegister(xn, uint32(ins.D)) {
+	if ins.Arithmetic != op.OpAtomicStore && !e.requireRegister(xn, uint32(ins.A)) || !e.requireRegister(xn, uint32(ins.B)) || atomicReadsC(ins.Arithmetic) && !atomicStoresZero(&ins) && !e.requireRegister(xn, uint32(ins.C)) || atomicReadsD(ins.Arithmetic) && !e.requireRegister(xn, uint32(ins.D)) {
 		return e.err
 	}
 	p := atomicPlan(ins, e.lse, e.rcpc, false)

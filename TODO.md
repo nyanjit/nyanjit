@@ -3558,7 +3558,7 @@ Design: `.agents/docs/darwin-arm64-port-design.md` (approved 2026-12-30). Stage 
 
 ## 2026-12-31 — arm64 zero stores use XZR
 
-- [ ] Release and sequentially consistent stores of zero (`OpAtomicStore`, STLR{B,H}) still materialize the zero: `validAtomic` rejects register 31 and FORMS documents `B=4 C=31 Bits=64 Arith=OpAtomicStore` as rejected. `.agents-workspace/tmp/xzr/xzr-atomic.patch` accepts 31 as a store's C (STLR XZR/WZR), folds the zero, and changes that row to 4 bytes with the Atomics prose; it needs the FORMS change approved. nyancc's corpus has 2 such stores (`atomic_flag_clear`).
+- [x] Release and sequentially consistent stores of zero (`OpAtomicStore`, STLR{B,H}) still materialize the zero: `validAtomic` rejects register 31 and FORMS documents `B=4 C=31 Bits=64 Arith=OpAtomicStore` as rejected. `.agents-workspace/tmp/xzr/xzr-atomic.patch` accepts 31 as a store's C (STLR XZR/WZR), folds the zero, and changes that row to 4 bytes with the Atomics prose; it needs the FORMS change approved. nyancc's corpus has 2 such stores (`atomic_flag_clear`). Done 2026-12-31: the user approved the FORMS row; landed with the patch.
 - [ ] FORMS does not name the store data field among register 31's XZR fields ("Register views and overlays"), though the encoders take it and the engine now emits it; a documenting row (for example `OpStoreOffset` `A=1 B=31 Disp=8`, STR XZR) needs approval.
 - [ ] The SSA pipeline (the TierOptimized fallback, and `NYANJIT_INTERNAL_OPTIMIZED=ssa`) still materializes zeros for stores.
 - [ ] Zeros that reach a store through a label parameter (a merge of a zero and another value) keep their register: 43 of the remaining stores in nyancc's library and test corpus.
