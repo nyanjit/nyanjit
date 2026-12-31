@@ -602,7 +602,7 @@ func stackZeroPairs(t *testing.T) {
 		if harden {
 			want = 0
 		}
-		if got := strings.Count(text, "stp X16, X16, [X8,"); got != want {
+		if got := strings.Count(text, "stp XZR, XZR, [X8,"); got != want {
 			t.Fatalf("workspace harden=%v: %d pairs, want %d\n%s", harden, got, want, text)
 		}
 	}
@@ -615,12 +615,12 @@ func stackZeroPairs(t *testing.T) {
 			}
 			next := 16
 			for _, line := range strings.Split(text, "\n") {
-				if !strings.Contains(line, "str X16, [SP,") && !strings.Contains(line, "stp X16, X16, [SP,") {
+				if !strings.Contains(line, "str XZR, [SP,") && !strings.Contains(line, "stp XZR, XZR, [SP,") {
 					continue
 				}
-				width, op := 8, "str X16,"
+				width, op := 8, "str XZR,"
 				if tier == compile.TierOptimized && next <= 504 && next+16 <= 16+8*words {
-					width, op = 16, "stp X16, X16,"
+					width, op = 16, "stp XZR, XZR,"
 				}
 				if !strings.Contains(line, fmt.Sprintf("%s [SP, #%d]", op, next)) {
 					t.Fatalf("%d words, tier %d: expected %s at %d, got %s", words, tier, op, next, line)

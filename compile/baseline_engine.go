@@ -1240,6 +1240,9 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 	case ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpStore64:
 		e.memWrite, e.stores = true, true
 		e.markAddress(id, r, b)
+		if e.archID == archARM64 {
+			r.b = e.zeroWidened(r, b)
+		}
 	case ir.OpStorePointer:
 		// Its slow path also loads the old pointer (store_pointer.go).
 		if bits != 64 || e.recs[r.b].resultBits() != 64 {
@@ -1253,6 +1256,29 @@ func (e *baselineEngine) instruction(id int, ins *ir.Instruction, b int32) error
 		}
 	}
 	return nil
+}
+
+// zeroWidened returns the zero constant that the data of store r, of block
+// b, widens through unsigned casts in b, or else r.b: the store reads the
+// constant instead, which arm64 stores as XZR (foldable), and the casts die
+// unless something else reads them.
+func (e *baselineEngine) zeroWidened(r *bRec, b int32) uint32 {
+	n := uint32(len(e.recs))
+	v := r.b
+	for v < n && e.vblock[v] == uint32(b) && e.recs[v].op == ir.OpCastUnsigned {
+		c := &e.recs[v]
+		if c.a >= n || c.bits < e.recs[c.a].resultBits() {
+			return r.b
+		}
+		v = c.a
+	}
+	if v == r.b {
+		return v
+	}
+	if c := &e.recs[v]; c.op != ir.OpConst || c.fl&rfSymbol != 0 || !e.foldable(r, 1, c.imm) {
+		return r.b
+	}
+	return v
 }
 
 // markAddress marks the OpAdd or OpAddScaled just before access r

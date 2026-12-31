@@ -230,11 +230,7 @@ func (e *baselineEngine) lowerDisplacedMemory(i uint32, r *bRec, k int, def uint
 	store := isStoreRecord(r.op)
 	data := noReg
 	if store {
-		bank := bankGP
-		if r.fpu&(1<<1) != 0 || e.fpStoreValue(r, r.b) {
-			bank = bankFP
-		}
-		data = e.use(r.b, bank, &lock)
+		data = e.storeData(r, &lock)
 	}
 	e.advance(r.a, a.nu[k])
 	if store {
@@ -319,6 +315,20 @@ func (e *baselineEngine) reloadsStore(i uint32, r *bRec, data, base int8, disp u
 	return false
 }
 
+// storeData returns the register store r reads its data from: e.use's, or
+// on arm64 register 31 (arm64ZR, XZR) for a zero the store folds
+// (foldable).
+func (e *baselineEngine) storeData(r *bRec, lock *uint64) int8 {
+	if v := r.b; e.archID == archARM64 && e.isConst(v) && e.recs[v].fl&rfSymbol == 0 && e.foldable(r, 1, e.recs[v].imm) {
+		return arm64ZR
+	}
+	bank := bankGP
+	if r.fpu&(1<<1) != 0 || e.fpStoreValue(r, r.b) {
+		bank = bankFP
+	}
+	return e.use(r.b, bank, lock)
+}
+
 // putMemory emits access r of data at base plus disp (noReg), or at
 // base plus index scaled by disp (zero means unscaled).
 func (e *baselineEngine) putMemory(r *bRec, data, base, index int8, disp uint64) {
@@ -365,15 +375,19 @@ func (e *baselineEngine) declareHome(p int32) {
 		e.writeBack(p)
 		return
 	}
-	e.constant(e.m.transit, v)
-	e.put(bPhys{k: pkSpill, a: e.m.transit, d: bDeclStore})
+	if e.zeroData(v) {
+		e.put(bPhys{k: pkSpill, a: arm64ZR, d: bDeclStore})
+	} else {
+		e.constant(e.m.transit, v)
+		e.put(bPhys{k: pkSpill, a: e.m.transit, d: bDeclStore})
+	}
 	a.declStores = append(a.declStores, p)
 	a.varDirty[p] = false
 }
 
 // resolveDeclarationStores gives each deferred declaration store of the
-// body its part's home, or removes it and the constant before it when the
-// part has none.
+// body its part's home, or removes it and the constant before it, if any,
+// when the part has none.
 func (e *baselineEngine) resolveDeclarationStores() {
 	a := &e.alloc
 	if len(a.declStores) == 0 {
@@ -391,7 +405,11 @@ func (e *baselineEngine) resolveDeclarationStores() {
 			q.imm = uint64(home)
 			q.sz = uint8(e.size(q))
 		} else {
-			q.k, body[i-1].k, dropped = bDropped, bDropped, true
+			q.k, dropped = bDropped, true
+			if q.a == e.m.transit {
+				// The constant the store reads (declareHome).
+				body[i-1].k = bDropped
+			}
 		}
 		k++
 	}

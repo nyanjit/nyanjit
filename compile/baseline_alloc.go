@@ -4441,6 +4441,8 @@ func (e *baselineEngine) moveTo(dst int16, v uint32) {
 	switch {
 	case s.reg >= 0:
 		e.put(bPhys{k: pkSpill, w: e.valueBits(v), a: s.reg, imm: slot})
+	case e.zeroData(v):
+		e.put(bPhys{k: pkSpill, a: arm64ZR, imm: slot})
 	case e.isConst(v):
 		e.constant(e.m.transit, v)
 		e.put(bPhys{k: pkSpill, a: e.m.transit, imm: slot})
@@ -4453,6 +4455,13 @@ func (e *baselineEngine) moveTo(dst int16, v uint32) {
 	default:
 		panic(fmt.Sprintf("baseline: value %d has no location", v))
 	}
+}
+
+// zeroData reports whether a store of constant v to a slot stores register
+// 31 (arm64ZR, XZR) in place of the constant in the transit register: an
+// arm64 zero.
+func (e *baselineEngine) zeroData(v uint32) bool {
+	return e.archID == archARM64 && e.isConst(v) && e.recs[v].fl&rfSymbol == 0 && e.recs[v].imm == 0
 }
 
 // copySlot copies a w-bit value from slot src to slot dst through the
@@ -4670,6 +4679,8 @@ func (e *baselineEngine) resolveMoves() {
 			} else if m.dst < bSlotLoc {
 				e.constant(int8(m.dst), m.value)
 				a.used |= regBit(int8(m.dst))
+			} else if e.zeroData(m.value) {
+				e.put(bPhys{k: pkSpill, a: arm64ZR, imm: uint64(m.dst - bSlotLoc)})
 			} else {
 				e.constant(e.m.transit, m.value)
 				e.put(bPhys{k: pkSpill, a: e.m.transit, imm: uint64(m.dst - bSlotLoc)})

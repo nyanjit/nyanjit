@@ -108,23 +108,32 @@ func (s *baselineStack) zeroRecords(e *baselineEngine) int {
 	if s.slots-s.record == s.first || e.skipAreaZero {
 		return 0
 	}
-	return 1 + int(s.slots-s.record-s.first) - s.zeroPairs(e)
+	n := int(s.slots-s.record-s.first) - s.zeroPairs(e)
+	if e.archID != archARM64 {
+		n++ // the transit register's zero
+	}
+	return n
 }
 
 // zero appends the records that zero every area slot through the transit
-// register, which holds no entry argument on any target.
+// register, which holds no entry argument on any target, or on arm64
+// from XZR (arm64ZR).
 func (s *baselineStack) zero(e *baselineEngine, add func(bPhys)) {
 	if s.slots-s.record == s.first || e.skipAreaZero {
 		return
 	}
-	add(bPhys{k: pkConst, a: e.m.transit, w: 64})
+	r := arm64ZR
+	if e.archID != archARM64 {
+		r = e.m.transit
+		add(bPhys{k: pkConst, a: r, w: 64})
+	}
 	slot := s.first
 	for range s.zeroPairs(e) {
-		add(bPhys{k: pkSpillPair, a: e.m.transit, b: e.m.transit, w: 64, imm: uint64(slot)})
+		add(bPhys{k: pkSpillPair, a: r, b: r, w: 64, imm: uint64(slot)})
 		slot += 2
 	}
 	for ; slot < s.slots-s.record; slot++ {
-		add(bPhys{k: pkSpill, a: e.m.transit, w: 64, imm: uint64(slot)})
+		add(bPhys{k: pkSpill, a: r, w: 64, imm: uint64(slot)})
 	}
 }
 

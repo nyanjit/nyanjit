@@ -111,10 +111,11 @@ func deadInitialLower(t *testing.T, build func(*n.Builder), skip, harden bool) s
 	return l
 }
 
-// deadInitialZeros counts the zeros listing l materializes before its first
-// branch.
+// deadInitialZeros counts the zeros listing l materializes or stores from
+// XZR before its first branch.
 func deadInitialZeros(l string) int {
-	zero := regexp.MustCompile(`^\s*[0-9a-f]+  movz [XW]\d+, #0x0$`)
+	zero := regexp.MustCompile(`^\s*[0-9a-f]+  (movz [XW]\d+, #0x0|str XZR, \[)`)
+	pair := regexp.MustCompile(`^\s*[0-9a-f]+  stp XZR, XZR, \[`)
 	branch := regexp.MustCompile(`^\s*[0-9a-f]+  (b\.|b |cbn?z |tbn?z |ret)`)
 	zeros := 0
 	for _, s := range strings.Split(l, "\n") {
@@ -123,6 +124,8 @@ func deadInitialZeros(l string) int {
 		}
 		if zero.MatchString(s) {
 			zeros++
+		} else if pair.MatchString(s) {
+			zeros += 2
 		}
 	}
 	return zeros
@@ -191,15 +194,15 @@ func deadInitialWideBuild(b *n.Builder) {
 
 // deadInitialWrites counts the zeros listing l writes to Vars before its
 // first branch: moves of zero into registers other than the transit
-// registers X16 and X17 (pinned Vars), and stores of a register that holds
-// zero (homes).
+// registers X16 and X17 (pinned Vars), and stores of XZR or of a register
+// that holds zero (homes).
 func deadInitialWrites(l string) int {
 	branch := regexp.MustCompile(`^\s*[0-9a-f]+  (b\.|b |cbn?z |tbn?z |ret)`)
 	zero := regexp.MustCompile(`^\s*[0-9a-f]+  movz X(\d+), #0x0$`)
-	store := regexp.MustCompile(`^\s*[0-9a-f]+  (str|stur) X(\d+), \[`)
-	pair := regexp.MustCompile(`^\s*[0-9a-f]+  stp X(\d+), X(\d+), \[`)
+	store := regexp.MustCompile(`^\s*[0-9a-f]+  (str|stur) X(\d+|ZR), \[`)
+	pair := regexp.MustCompile(`^\s*[0-9a-f]+  stp X(\d+|ZR), X(\d+|ZR), \[`)
 	write := regexp.MustCompile(`^\s*[0-9a-f]+  [a-z]+ X(\d+),`)
-	zeros, writes := map[string]bool{}, 0
+	zeros, writes := map[string]bool{"ZR": true}, 0
 	for _, s := range strings.Split(l, "\n") {
 		if branch.MatchString(s) {
 			break
@@ -279,13 +282,13 @@ func deadInitialHomes(l string) map[int]bool {
 }
 
 // deadInitialZeroedHomes returns the stack offsets that listing l stores a
-// zero to before its first branch.
+// zero (or XZR) to before its first branch.
 func deadInitialZeroedHomes(l string) map[int]bool {
 	branch := regexp.MustCompile(`^\s*[0-9a-f]+  (b\.|b |cbn?z |tbn?z |ret)`)
 	zero := regexp.MustCompile(`^\s*[0-9a-f]+  movz X(\d+), #0x0$`)
-	store := regexp.MustCompile(`^\s*[0-9a-f]+  str X(\d+), \[SP, #(\d+)\]$`)
+	store := regexp.MustCompile(`^\s*[0-9a-f]+  str X(\d+|ZR), \[SP, #(\d+)\]$`)
 	write := regexp.MustCompile(`^\s*[0-9a-f]+  [a-z]+ X(\d+),`)
-	zeros, out := map[string]bool{}, map[int]bool{}
+	zeros, out := map[string]bool{"ZR": true}, map[int]bool{}
 	for _, s := range strings.Split(l, "\n") {
 		if branch.MatchString(s) {
 			break

@@ -2265,11 +2265,7 @@ func (e *baselineEngine) lowerFoldedMemory(i uint32, r *bRec, k int, def uint32)
 	store := isStoreRecord(r.op)
 	data := noReg
 	if store {
-		bank := bankGP
-		if r.fpu&(1<<1) != 0 || e.fpStoreValue(r, r.b) {
-			bank = bankFP
-		}
-		data = e.use(r.b, bank, &lock)
+		data = e.storeData(r, &lock)
 	}
 	// The address's operands advance first: a store may store one of them.
 	e.advance(ar.a, a.nu[ka])

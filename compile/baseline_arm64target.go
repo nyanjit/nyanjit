@@ -107,6 +107,9 @@ const (
 	arm64X16 int8 = 16
 	arm64X17 int8 = 17
 	arm64V31 int8 = fpBase + 31
+	// arm64ZR is register 31 as a store's data: XZR (WZR). As a base it
+	// is SP (slotBase).
+	arm64ZR int8 = 31
 )
 
 var (
@@ -178,6 +181,10 @@ func (arm64BaselineArch) foldable(r *bRec, k int, imm uint64) bool {
 	case bOpVInsert:
 		// INS takes XZR for a zero scalar.
 		return imm == 0
+	case ir.OpStore8, ir.OpStore16, ir.OpStore32, ir.OpStore64:
+		// STR, STRH and STRB store XZR for a zero (arm64ZR). A big-endian
+		// store reverses or shifts its data in a register first.
+		return imm == 0 && (r.op == ir.OpStore8 || op.ByteOrder(r.ord) != op.ByteOrderBigEndian)
 	case ir.OpAdd, ir.OpSub, ir.OpAnd, ir.OpOr, ir.OpXor:
 		return (targetarm64.Policy{}).CanBinaryImmediate(r.op, arm64OpWidth(r.bits), imm)
 	case ir.OpMul:
@@ -287,6 +294,10 @@ func (x arm64BaselineArch) lower(e *baselineEngine, r *bRec, dst int8, src [3]in
 		if c, ok := e.fusedCompare(r.a); ok {
 			p.imm = uint64(c) | bFlagSelect
 		}
+	}
+	if isStoreRecord(r.op) && src[1] == noReg {
+		// A folded zero (foldable).
+		p.c = arm64ZR
 	}
 	e.put(p)
 	return nil
