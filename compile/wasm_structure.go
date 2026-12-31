@@ -245,7 +245,11 @@ func (e *wasmEmitter) emitSwitch(x int, edge func(from int, out wasmEdge) error,
 	if uint64(len(cases)) > 1<<32-1 {
 		return limitf("a switch of %d cases on wasm", len(cases))
 	}
-	if table != nil && len(args) == 0 {
+	copies := false
+	for _, edge := range b.edges {
+		copies = copies || e.copies(x, edge)
+	}
+	if table != nil && !copies {
 		targets, d, err := table(x, cases, otherwise)
 		if err != nil {
 			return err
@@ -298,11 +302,9 @@ func (e *wasmEmitter) copyArgs(from int, out wasmEdge) error {
 	if len(params) != len(out.args) {
 		return fmt.Errorf("wasm: an edge of %d arguments to a block of %d parameters: %w", len(out.args), len(params), ErrInvalidFunction)
 	}
-	// An argument that already is the parameter needs no copy.
 	moved := make([]bool, len(out.args))
 	for i, arg := range out.args {
-		b := &e.blocks[from]
-		moved[i] = !(from == out.to && b.kind(arg) == wasmLabelParam && int(b.segment.ops[arg].Imm) == i)
+		moved[i] = e.moves(from, out, i)
 		if moved[i] {
 			if err := e.push(from, arg, e.paramTypes[out.to][i]); err != nil {
 				return err
@@ -315,6 +317,33 @@ func (e *wasmEmitter) copyArgs(from int, out wasmEdge) error {
 		}
 	}
 	return nil
+}
+
+// moves reports whether edge out of block from copies its argument i: not
+// to a parameter that reads the value it is the same as (allocateParams),
+// nor from a parameter whose local already is the target's, as around a
+// loop.
+func (e *wasmEmitter) moves(from int, out wasmEdge, i int) bool {
+	if e.paramShared[out.to][i] {
+		return false
+	}
+	b := &e.blocks[from]
+	arg := out.args[i]
+	if b.kind(arg) != wasmLabelParam {
+		return true
+	}
+	k := int(b.segment.ops[arg].Imm)
+	return e.paramLocals[from][k] != e.paramLocals[out.to][i] || e.paramTypes[from][k] != e.paramTypes[out.to][i]
+}
+
+// copies reports whether edge out of block from copies any argument.
+func (e *wasmEmitter) copies(from int, out wasmEdge) bool {
+	for i := range out.args {
+		if e.moves(from, out, i) {
+			return true
+		}
+	}
+	return false
 }
 
 // emitReturn returns block x's result words: each in its word's Wasm type,

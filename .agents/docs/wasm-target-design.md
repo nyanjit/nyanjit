@@ -55,7 +55,11 @@ selection:
      consumed as a float, or the reverse, gets a `reinterpret` at the
      consumer. A Var or label parameter used both ways gets the integer
      type, with reinterprets at the FP uses;
-   - one local per Var part and per label parameter;
+   - one local per Var part and per label parameter, except a parameter
+     that receives one value on every edge (or itself, around a loop), as
+     threading passes a value through every block between its definition
+     and its use: it reads that value's local, and no edge copies to it
+     (`compile/wasm_params.go`, 2026-12-31);
    - an edge with label arguments assigns the parameter locals as a
      parallel copy, through temporaries when a cycle needs them.
 
@@ -550,6 +554,24 @@ its own local. The locals a terminator reads are freed before it: on each
 path through it they are read before the code of any block nested in it.
 Copies take over a dying source's local, or borrow a parameter's or a Var
 part's local when nothing writes it while the copy is live.
+
+**Parameters that are the same as a value** (2026-12-31,
+`compile/wasm_params.go`). Threading gives every block between a value's
+definition and its use a parameter for it, which was a local and a copy per
+block (nyanheft: 54 locals a function against LLVM's 7). `allocateParams`
+finds the parameters whose every edge that can run passes one value, another
+such parameter or the parameter itself, by Braun et al.'s removal of
+redundant phi SCCs (Tarjan's components of the parameters, taken in order;
+a component with one outer value is that value, one with several is taken
+again on its inner parameters; a work budget falls back to no sharing; an
+optimistic fixpoint tried first did not always end), checks that the value's
+block strictly dominates the parameter's and that the types agree, and gives them
+the value's local: an entry parameter's, a parameter's of its own, or for a
+value of a block a pinned local, which is never released, never borrowed by
+a copy and whose reads in later blocks name its definition for RegStackify.
+Constants keep their parameters. A switch whose edges then copy nothing uses
+its `br_table` directly. The native targets keep such parameters in the
+value's register, so the shared threading stays as it is.
 
 **The stackifier's graph** is `ir.Control`'s blocks in step order, with the
 successors of each terminator (`wasmGraph`, a port of nyanheft's

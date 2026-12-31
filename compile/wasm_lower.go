@@ -197,13 +197,19 @@ func emitWasm(input *loweringInput, options compileOptions, sel wasmSelection) (
 			return nil, err
 		}
 	}
-	// Each parameter and Var part has a local of its own.
-	e.paramLocals = make([][]int, len(e.blocks))
-	for block, types := range e.paramTypes {
-		for _, t := range types {
-			e.paramLocals[block] = append(e.paramLocals[block], e.newLocal(t))
+	succ := make([][]int, len(e.blocks))
+	switches := make([]bool, len(e.blocks))
+	for block := range e.blocks {
+		for _, edge := range e.blocks[block].edges {
+			succ[block] = append(succ[block], edge.to)
 		}
+		switches[block] = e.blocks[block].step.Term == ir.TermSwitch
 	}
+	g := newWasmGraph(succ, switches)
+	// A parameter that is the same as another value reads its local
+	// (wasm_params.go); every other parameter, and each Var part, has a
+	// local of its own.
+	e.allocateParams(g)
 	parts := make([]wasmVarPart, 0, len(e.varTypes))
 	for part := range e.varTypes {
 		parts = append(parts, part)
@@ -217,15 +223,6 @@ func emitWasm(input *loweringInput, options compileOptions, sel wasmSelection) (
 	for _, part := range parts {
 		e.vars[part] = e.newLocal(e.varTypes[part])
 	}
-	succ := make([][]int, len(e.blocks))
-	switches := make([]bool, len(e.blocks))
-	for block := range e.blocks {
-		for _, edge := range e.blocks[block].edges {
-			succ[block] = append(succ[block], edge.to)
-		}
-		switches[block] = e.blocks[block].step.Term == ir.TermSwitch
-	}
-	g := newWasmGraph(succ, switches)
 	// The frame's size bounds the stack slot folds of planBlock.
 	if err := e.enterFrame(len(input.source.StackAreas)); err != nil {
 		return nil, err

@@ -28,7 +28,10 @@ import (
 //   - entry parameters are the function's parameters, label parameters and
 //     Var parts have locals of their own for the whole function, of a float
 //     type when every value they receive is a float of their width and of
-//     the integer type otherwise;
+//     the integer type otherwise. A label parameter that receives one value
+//     on every edge, as threading makes them, reads that value's local
+//     instead, and a value of a block that such parameters read keeps a
+//     local of its own (wasm_params.go);
 //   - a block's other locals return to a per-type free list once their
 //     values are dead, so that the function declares about as many locals
 //     as are live at once.
@@ -83,6 +86,9 @@ type wasmCodeBlock struct {
 	borrowed []bool
 	// calls maps each SelectedCallC to its OpCallC in the segment.
 	calls map[int]int
+	// pinned are the values that later blocks read through parameters
+	// that are the same as them (wasm_params.go), with their locals.
+	pinned map[int]int
 }
 
 // wasmEmitter lowers one function.
@@ -97,9 +103,18 @@ type wasmEmitter struct {
 	paramTypes  [][]targetwasm.ValType
 	paramVector [][]bool // a v128 parameter, a 128-bit vector piece
 	paramLocals [][]int
-	vars        map[wasmVarPart]int
-	varTypes    map[wasmVarPart]targetwasm.ValType
-	varBits     map[wasmVarPart]uint8
+	// paramShared marks the parameters that read the local of the value
+	// they are the same as, which no edge sets (allocateParams), and
+	// sameValues are the values such parameters are the same as.
+	paramShared [][]bool
+	sameValues  []wasmSameValue
+	// pinned holds, by the pinned local of a value (wasmCodeBlock.pinned),
+	// the index of the local.set that defines it, -1 before it and -2 when
+	// a read came first, which makes that set no candidate.
+	pinned   map[int]int
+	vars     map[wasmVarPart]int
+	varTypes map[wasmVarPart]targetwasm.ValType
+	varBits  map[wasmVarPart]uint8
 	// captures are the immutable Var parts a scope's OpScopeEnter sets
 	// from its Args, in order, by scope ID.
 	captures map[uint64][]wasmVarPart
@@ -184,12 +199,28 @@ func (e *wasmEmitter) op(ops ...targetwasm.Opcode) {
 }
 
 func (e *wasmEmitter) get(local int) {
+	if _, ok := e.pinned[local]; ok {
+		e.getDefined(local)
+		return
+	}
 	e.body.code = append(e.body.code, wasmInsn{kind: wasmLocal, op: targetwasm.LocalGet, value: uint64(local)})
 }
 
 // getDefined reads a value's own local: RegStackify may keep the value on
-// the operand stack instead.
+// the operand stack instead. Every read of a pinned local names its
+// definition, wherever it is, so that RegStackify counts them all.
 func (e *wasmEmitter) getDefined(local int) {
+	if at, ok := e.pinned[local]; ok {
+		def := int32(0)
+		switch {
+		case at >= 0:
+			def = int32(at) + 1
+		case at == -1:
+			e.pinned[local] = -2
+		}
+		e.body.code = append(e.body.code, wasmInsn{kind: wasmLocal, op: targetwasm.LocalGet, value: uint64(local), def: def})
+		return
+	}
 	def := int32(0)
 	if local < len(e.defs) && e.defs[local] >= 0 {
 		def = int32(e.defs[local]) + 1
@@ -224,6 +255,13 @@ func (e *wasmEmitter) set(local int) {
 // setDefined sets a value's own local at its definition, a candidate for
 // RegStackify.
 func (e *wasmEmitter) setDefined(local int) {
+	if at, ok := e.pinned[local]; ok {
+		if at == -2 {
+			e.set(local)
+			return
+		}
+		e.pinned[local] = len(e.body.code)
+	}
 	for len(e.defs) <= local {
 		e.defs = append(e.defs, -1)
 	}
@@ -324,8 +362,12 @@ func (e *wasmEmitter) takeLocal(t targetwasm.ValType) int {
 	return e.newLocal(t)
 }
 
-// releaseLocal returns a block local of type t to the free list.
+// releaseLocal returns a block local of type t to the free list. A pinned
+// local is never released: later blocks read it.
 func (e *wasmEmitter) releaseLocal(t targetwasm.ValType, local int) {
+	if _, ok := e.pinned[local]; ok {
+		return
+	}
 	k := wasmTypeIndex(t)
 	e.free[k] = append(e.free[k], local)
 }
@@ -1055,6 +1097,9 @@ func (e *wasmEmitter) releaseDead(block, v, at int) {
 	if b.last[v] != at || b.kind(v) != wasmDefined || b.local[v] < 0 || b.borrowed[v] {
 		return
 	}
+	if _, ok := e.pinned[b.local[v]]; ok {
+		return
+	}
 	e.releaseLocal(b.types[v], b.local[v])
 	b.local[v] = -1
 	b.last[v] = -1 // released once
@@ -1079,6 +1124,10 @@ func (e *wasmEmitter) releaseBlock(block int) {
 // define gives v a local and returns it.
 func (e *wasmEmitter) define(block, v int) int {
 	b := &e.blocks[block]
+	if local, ok := b.pinned[v]; ok {
+		b.local[v] = local
+		return local
+	}
 	local := e.takeLocal(b.types[v])
 	b.local[v] = local
 	return local
@@ -1233,6 +1282,10 @@ func (e *wasmEmitter) emitInstruction(block, i int) (int, error) {
 func (e *wasmEmitter) alias(block, i int) bool {
 	b := &e.blocks[block]
 	in := &b.program.Instructions[i]
+	if _, ok := b.pinned[in.Dst]; ok {
+		// Its own local, which later blocks read.
+		return false
+	}
 	source := -1
 	switch in.Op {
 	case machine.SelectedMove:
